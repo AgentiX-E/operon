@@ -1,0 +1,65 @@
+# Verification guide
+
+Every public claim about Operon's behavior is produced by a command in `AgentiX-E/operon-docs/operon-lab`. This guide explains where the evidence lives and how to reproduce it.
+
+## 1. The evidence model
+
+- The lab is a set of 60 suites. Each suite writes `operon-lab/evidence/<suite>.json` containing its assertions, the values it measured, and an `acceptance` flag.
+- A full run writes `operon-lab/evidence/summary.json`: suite totals, passed counts, failed counts and the overall totals. The current full-run reading is 60 suites, 1,645 assertions, 1,636 passing, 0 failing, 9 not-run (missing optional backends).
+- A missing backend is recorded as **not-run with a reason**, never silently as a pass.
+- Documents are checked by the `docs` suite: every suite row, total, duration, error code, section reference and assertion name printed in `OPERON-TECHNICAL-PLAN.md`, `OPERON-WHITEPAPER.md` and `README.md` is compared against the evidence files or the source tree.
+
+## 2. Reproduce the lab
+
+```bash
+cd operon-docs/operon-lab
+npm ci
+node run.mjs               # everything
+node run.mjs formal        # one suite
+node run.mjs --names       # every assertion name from the last run
+node run.mjs docs          # the document gates
+```
+
+Optional dependencies are loaded from the environment at run time:
+
+- `z3-solver` (npm) enables the unbounded obligation check in-process;
+- `OPERON_CVC5` (cvc5 1.2.0 binary) adds the independent second opinion;
+- `OPERON_CVC5_ALETHE` (cvc5 1.1.2 binary) is the proof source read by a proof checker;
+- `OPERON_CARCARA` (path list) selects the proof checker build(s);
+- `OPERON_TLA2TOOLS` points at `tla2tools.jar` for the TLA+/TLC cross-check.
+
+Without these tools the formal suite still runs, still exits zero where the design says it must, and records the unproved obligations as not-run with the command that closes them. The `formal` workflow in CI pins all three branches: two solvers, all tools, and no solver.
+
+## 3. Verify the formal artifact
+
+```bash
+cd operon-docs/operon-lab
+node formal/certificate.mjs evidence/formal/certificate.json
+```
+
+The verifier hashes the six proved sources, checks the seven obligations and their independent second opinions, checks parity, blind spots, the ecosystem survey, the proof-checker counts (including refusing a checker summary with no supporting claims), and refuses any wall clock. It uses no solver, no JVM and no WASM. The portable core of the certificate is 6,652 bytes (4,705 compact) and is byte-identical across machines with or without optional tools; the full archive adds the optional cross-check and proof-survey sections.
+
+## 4. Verify attribution readings
+
+```bash
+cd operon-docs/operon-lab
+node run.mjs rca
+```
+
+The `rca` suite runs six attribution arms over 600 deterministic synthetic trajectories (5 seeds × two length strata × 60), reports exact/within-one/top-3/agent accuracy, `pass^5`, replay counts, edge F1 and state accuracy, with paired McNemar tests, bootstrap confidence intervals and Holm correction. Node, three-node Raft (leader kill, restart) and two-cluster federation runs use real processes and mutual TLS when the `db-stack` cluster build is available.
+
+These are controlled synthetic readings. **No external LLM failure-attribution benchmark has been run here, and no state-of-the-art claim is made.** The pre-registered external protocol (no-ground-truth first, length-stratified, cost reported, a real-replay versus LLM-verdict mechanism arm) is described in `OPERON-TECHNICAL-PLAN.md` §57.10.
+
+## 5. Continuous integration
+
+`.github/workflows/formal.yml` runs the formal suite in three configurations on every push touching the formal layer:
+
+1. `smt` — z3 in-process plus cvc5 1.2.0: two solvers, parity and the certificate;
+2. `all-tools` — adds TLA+/TLC, cvc5 1.1.2 as proof source and Carcara 1.1.0 as proof checker;
+3. `without-solver` — removes the solver: the suite must stay green and print the gap as not-run.
+
+`.github/workflows/formal-nightly.yml` weekly rebuilds the proof grid with two checker builds to keep the multi-build proof survey honest.
+
+## 6. Reporting
+
+Issues and design discussions use the repositories' issue trackers. When filing a defect, include the suite name and assertion name from `evidence/<suite>.json`, the command that reproduces it, and whether a backend was missing (not-run) or present.

@@ -1,0 +1,155 @@
+# User guide
+
+This guide explains how to use Operon: the concepts you work with, how to author and run a workflow, how runs are controlled and audited, and what the system refuses to do. Exact configuration keys, schemas and route tables live in `AgentiX-E/operon-docs`.
+
+## 1. Quick start
+
+The implementation and the reproducible lab live in `AgentiX-E/operon-docs`:
+
+```bash
+git clone https://github.com/AgentiX-E/operon-docs.git
+cd operon-docs/operon-lab
+npm ci
+node run.mjs --list     # list the 60 suites
+node run.mjs            # run all suites; writes evidence/<suite>.json
+```
+
+Each suite is an acceptance test whose assertions are named and stored in `evidence/<suite>.json`. `node run.mjs --names` lists every recorded assertion name. A suite's evidence file carries `acceptance: true` only when all its assertions pass; missing optional backends are recorded as not-run with a reason, never as passes.
+
+The lab has no third-party dependency in its core suites: most suites import only the Node standard library. Optional external tools (solvers, a TLA+ checker, host builds) are loaded at run time from the environment.
+
+## 2. Core concepts
+
+| Concept | Meaning |
+|---|---|
+| **Goal** | the user's natural-language statement of what should happen |
+| **Workflow definition (OWS)** | a closed, typed document describing tasks and control flow; the compiler's only input |
+| **Diagnostic** | a compile-time finding with an `instancePath` identifying the offending node and a stable code |
+| **Compiled program** | the validated target produced by `compile()` |
+| **Frozen artifact** | the content-addressed compiled program a run executes; referenced by digest |
+| **Run** | one execution of a frozen definition, identified by `runId` and an idempotency key |
+| **Position / checkpoint** | the committed step address of a run; the key for workflow resume |
+| **Generation** | the frozen definition a run is executing; replanning produces `g+1` for future work |
+| **Skill** | a reusable, scoped procedure that can be retrieved and edited under gates |
+| **Trace / journal entry** | an immutable fact about a run: span, status, guardrail, evaluation, approval |
+| **Attribution** | a read-only, evidence-bound analysis of where a failed run first departed and why |
+| **Evidence pack** | a content-addressed bundle of run records, decisions and attestations |
+
+## 3. Authoring a workflow definition
+
+A definition has a document header (`dsl: "1.1.0"`, `namespace`, `name`, `version`) and a body containing steps. It may also carry `input`, `use` (capability/registry references), `timeout`, `output`, `schedule` and `evaluate` blocks.
+
+The task vocabulary is closed: `call`, `do`, `fork`, `emit`, `for`, `listen`, `raise`, `run`, `set`, `switch`, `try`, `wait`. Shared fields are closed too (`if`, `input`, `output`, `export`, `timeout`, `then`, `metadata`). Anything outside these sets is a compile-time error, not a runtime surprise.
+
+You can write definitions by hand or let the planner produce them. Both go through the same `compile()`, the same conformance suite and the same replay checks. A small illustrative shape:
+
+```json
+{
+  "document": { "dsl": "1.1.0", "namespace": "billing", "name": "refund-diff", "version": "1.0.0" },
+  "do": [
+    { "kind": "call", "id": "fetch", "call": "billing.fetchDiffs", "then": "decide" }
+  ]
+}
+```
+
+(The exact task syntax is defined by the OWS schema; see `operon-docs` for the authoritative field list.)
+
+## 4. Compile, diagnose, repair and freeze
+
+1. **Compile** the definition with `compile()`. Success yields a `CompiledProgram`.
+2. **Read diagnostics** if compilation fails. Every diagnostic names a path inside the document and a reason (structure, expression, ordering, registry membership, policy).
+3. **Repair within bounds.** A bounded repair loop may change only defects a diagnostic attributes to a specific node. It never reformats or rewrites unrelated steps, and it stops at its configured budget.
+4. **Freeze.** The compiled program is content-addressed. Runs reference the digest, not a chat transcript, so two runs can be compared and audited.
+
+Rule of thumb: validation without a repair path converts a silent defect into a stopped service; a pipeline that repairs without bound converts a defect into a rewrite. Operon does neither: it rejects what it cannot attribute and repairs only what it can.
+
+## 5. Running and controlling a run
+
+A run advances through a position and commits checkpoints. Submission is idempotent: retrying the same request with the same idempotency key returns the same run instead of creating a second one.
+
+Three different continuation operations exist, and they are deliberately not one API:
+
+| Need | Key | Effect |
+|---|---|---|
+| Continue a workflow after a crash or pause | `position` | resumes execution from the exact committed step |
+| Replay events after a dropped connection | `lastEventId` | resends events; does not advance run state |
+| Deliver an answer to a suspended question | `threadId` / `interruptId` / `answerId` | starts a new run carrying the answer |
+
+Using the wrong key is a contract error, not a best-effort fallback. A step that must not run twice is protected by its step address and idempotency key.
+
+When a planner lacks required information, it does not guess: the definition compiles an AskUser interaction (question, allowed answers, expiry) and suspends the run. Answers return through the interaction channel above. Expired or stale answers are refused.
+
+## 6. Generations and replanning
+
+Replanning reads the behavior history of the current generation and produces the next definition, which is frozen as generation `g+1`. A running generation is never rewritten in place; runs already in flight finish on the generation they started with, and new runs use `g+1`. Old generations remain readable, so "which plan produced this run" is always answerable and the effect of a replan can be measured against its predecessor.
+
+## 7. Skills, memory and sandbox
+
+- **Skills** are retrieved, scaffolded and edited through a dedicated worker. Distillation has two clocks: a batch clock that distills experience into candidate skills, and a refinement trigger that decides when a skill may be edited. Skill changes are gated and measured; harmful edits must be detectable.
+- **Memory and host knowledge** are accessed through ports to host repositories (`cortex`, `microglia`). Host policy decisions are enforced by Operon; identity and audit contexts are carried through.
+- **Sandboxes** enforce isolation tiers (`S0` through `S4`), tool allowlists and egress rules. Execution can run in-process in a restricted shell, in a delegated interpreter, or in a container; the requested tier and the effective tier are recorded separately.
+
+## 8. Models and providers
+
+Models are used for planning, bounded repair proposals and optional reranking. They never adjudicate outcomes. Provider access sits behind provider-agnostic interfaces:
+
+- LLM providers are configured by injection; switching provider is a configuration change, not a code change.
+- Embedding providers follow the same rule, with an offline fallback possible.
+- **Secrets are never written into definitions, documents or repositories.** API keys enter through environment variables (CI secret stores) and are not logged.
+
+## 9. Configuration
+
+Configuration is closed: unknown keys and out-of-range values are rejected rather than ignored, and capability features default to off until enabled. Configuration falls into five groups for the attribution layer — `enabled`, `tracing`, `attribution`, `visualization`, `persistence` — with documented defaults (for example, attribution is disabled by default and a replay budget caps work per trace). The complete table of keys, defaults, bounds and error codes is maintained in `operon-docs`.
+
+## 10. APIs
+
+Operon exposes two planes:
+
+- **Control plane** — configure features, list and fetch runs/traces, inspect views.
+- **Data plane** — submit a run, append trace spans/provenance, seal a trace, record an attribution or replay, and stream UI events.
+
+The gateway fronts the view and linkage contracts under `/gateway/*` (including action dispatch and event streaming). The browser Playground is a client of those routes only; it never connects directly to the control plane. The authoritative OpenAPI description is shipped in `operon-docs/operon-lab/api/operon.openapi.yaml`.
+
+## 11. Failures and error codes
+
+Failures are explicit and typed. Error codes use domain prefixes (`E_*`); examples that appear in the runtime contracts include `E_NOT_LEADER` for a write sent to a Raft follower, `E_POLICY_DENY` for a denied policy decision, and the per-subsystem conflict/fencing codes such as `E_RCA_IDEM_CONFLICT`, `E_RCA_NOT_HOME` and `E_RCA_HOME_FENCED`.
+
+Rules:
+
+- **Fail closed.** An approval that cannot be verified, an expired answer, a stale digest or a fenced epoch blocks the action.
+- **No silent downgrade.** If an optional backend is absent, the result is `NOT RUN` with a reason and a reproduce command, not a pass.
+- **Idempotency conflicts are rejected** rather than overwriting the first accepted record.
+- **Error codes are catalogued**; documentation is checked against the implementation, so a documented code exists or is explicitly listed as declared-only.
+
+## 12. Deployment topologies
+
+- **Single node:** `bin/operon-node` composes the processes for one machine.
+- **Cluster:** `bin/operon-cluster` adds a replicated control plane and audit log over `db-stack`. Followers refuse writes; a leader change or full restart preserves committed state.
+- **Federation:** `bin/operon-federation` serves a read-only mirror of a home cluster. Promotion bumps the epoch; the old home is fenced; backfill catches the mirror up.
+
+While `AgentiX-E/db-stack`, `cortex` and `microglia` are under active development, their packages are consumed through local links; coordinates stay stable after release. Docker and Helm are not required deployment paths.
+
+## 13. Observability and evidence
+
+- **Traces** are built from immutable journal entries. Spans carry only `operon.*` attributes and are marked non-authoritative; evaluations and guardrails are recorded as facts.
+- **Views** are projections of the trace model. The vocabulary projects to OpenTelemetry GenAI and OpenInference without storing foreign keys.
+- **Live updates** use AG-UI events over SSE with monotonic event ids; event resume replays from `lastEventId` without advancing state.
+- **Evidence packs** package runs, approvals, replays and attestations with digests. Sign-off supports three modes: `dryrun` (rehearsal with no side effects), release signing, and freeze (blocks scheduling changes). Signatures are off by default.
+
+### Attribution
+
+Attribution answers which step first caused a failure, with evidence. It runs as a read-only layer over traces:
+
+- edges are labelled `compiled`, `observed` or `inferred`;
+- anomalies are `residual` (a value disagrees with its declared inputs) or `unknown` (missing declared provenance);
+- states are `source`, `dormant`, `propagated`, `clean`;
+- a candidate is accepted only after **real counterfactual replay** flips the final outcome; when no replay flips within budget, the verdict is `unattributed`;
+- records are advisory (`writesToSelectRound: false`) and can never rewrite the decision that produced the trace.
+
+## 14. Limits and non-goals
+
+- The compiler does not read natural language; the planner does, and must emit a definition.
+- Attribution does not select or re-rank optimization decisions; it produces advisory evidence.
+- External benchmarks (for example failure-attribution benchmarks) are not yet run in this project; no state-of-the-art claim is made. The local attribution readings are from a controlled synthetic world and are labelled as such.
+- The current stage is design validation with a reproducible lab, not a product release; release readiness is declared only when the documented gates pass.
+- No dependency on Docker or Helm; no single-vendor lock-in for LLMs or embedding models.
