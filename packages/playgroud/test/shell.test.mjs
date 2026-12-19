@@ -145,7 +145,7 @@ function buildGateway() {
   return { gateway, forwarded, frames };
 }
 
-test('the example shell renders a plan view in a real browser and posts selections through the real gateway', async () => {
+test('the example shell renders a plan view in a real browser and posts selections through the real gateway', { timeout: 60000 }, async () => {
   const { gateway, forwarded, frames } = buildGateway();
   const first = gateway.push({
     sessionId: 'sess-shell',
@@ -154,8 +154,9 @@ test('the example shell renders a plan view in a real browser and posts selectio
   });
   assert.equal(first.seq, 1);
   const server = await startShellServer({ gateway, bootSession: 'sess-shell' });
-  const browser = await launchBrowser();
+  let browser = null;
   try {
+    browser = await launchBrowser();
     await browser.navigate(`${server.url}/${shellIndex}`);
     await browser.waitFor("document.querySelectorAll('[role=\"treeitem\"]').length === 2");
 
@@ -255,7 +256,7 @@ test('the example shell renders a plan view in a real browser and posts selectio
     );
     assert.equal(refused, 'E_PLAYGROUND_SESSION');
   } finally {
-    await browser.close();
+    if (browser) await browser.close();
     await server.close();
   }
 });

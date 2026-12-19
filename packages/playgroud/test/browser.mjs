@@ -122,65 +122,105 @@ export async function launchBrowser() {
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
 
   let stderr = '';
-  const endpoint = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`no DevTools endpoint from chrome: ${stderr}`)), 20000);
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk.toString();
-      const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(stderr);
-      if (match) {
+  let endpoint;
+  try {
+    endpoint = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`no DevTools endpoint from chrome: ${stderr}`)), 20000);
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk.toString();
+        const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(stderr);
+        if (match) {
+          clearTimeout(timer);
+          resolve(match[1]);
+        }
+      });
+      child.once('exit', (code) => {
         clearTimeout(timer);
-        resolve(match[1]);
-      }
+        reject(new Error(`chrome exited before listening (${code}): ${stderr}`));
+      });
     });
-    child.once('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error(`chrome exited before listening (${code}): ${stderr}`));
+
+    const port = new URL(endpoint).port;
+    let targetUrl = null;
+    let exited = false;
+    let exitDetail = '';
+    child.once('exit', (code, signal) => {
+      exited = true;
+      exitDetail = `code=${code} signal=${signal}`;
     });
-  });
 
-  const port = new URL(endpoint).port;
-  let targetUrl = null;
-  let exited = false;
-  let exitDetail = '';
-  child.once('exit', (code, signal) => {
-    exited = true;
-    exitDetail = `code=${code} signal=${signal}`;
-  });
+    for (let attempt = 0; attempt < 200 && targetUrl === null; attempt += 1) {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) });
+      const targets = await response.json();
+      const page = targets.find((target) => target.type === 'page');
+      if (page?.webSocketDebuggerUrl) targetUrl = page.webSocketDebuggerUrl;
+      else await sleep(25);
+    }
+    if (targetUrl === null) throw new Error('chrome exposed no page target');
 
-  for (let attempt = 0; attempt < 200 && targetUrl === null; attempt += 1) {
-    const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) });
-    const targets = await response.json();
-    const page = targets.find((target) => target.type === 'page');
-    if (page?.webSocketDebuggerUrl) targetUrl = page.webSocketDebuggerUrl;
-    else await sleep(25);
-  }
-  if (targetUrl === null) throw new Error('chrome exposed no page target');
-
-  const cdp = await connectCdp(targetUrl);
-  child.once('exit', () => cdp.abort(`chrome exited (${exitDetail})`));
-  await cdp.send('Page.enable');
-  await cdp.send('Runtime.enable');
-  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-
-  return {
-    ...cdp,
-    async navigate(url) {
-      await cdp.send('Page.navigate', { url });
-    },
-    async close() {
-      cdp.abort('browser closed by test');
+    const cdp = await connectCdp(targetUrl);
+    const abandon = (reason) => {
+      cdp.abort(reason);
       cdp.close();
-      if (!exited) {
-        const done = new Promise((resolve) => child.once('exit', resolve));
+      try {
         child.kill('SIGKILL');
-        await Promise.race([done, sleep(5000)]);
+      } catch {
+        // The browser may already be gone.
       }
+      child.stderr.destroy();
+      child.unref();
       try {
         rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       } catch {
-        // A temporary profile left behind is not a test failure; the profile
-        // path is under the OS temporary directory.
+        // A temporary profile left behind is not a failure.
       }
-    },
-  };
+    };
+    try {
+      child.once('exit', () => cdp.abort(`chrome exited (${exitDetail})`));
+      await cdp.send('Page.enable');
+      await cdp.send('Runtime.enable');
+      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    } catch (error) {
+      abandon('browser setup failed');
+      throw error;
+    }
+
+    return {
+      ...cdp,
+      async navigate(url) {
+        await cdp.send('Page.navigate', { url });
+      },
+      async close() {
+        cdp.abort('browser closed by test');
+        cdp.close();
+        if (!exited) {
+          const done = new Promise((resolve) => child.once('exit', resolve));
+          child.kill('SIGKILL');
+          await Promise.race([done, sleep(5000)]);
+        }
+        child.stderr.destroy();
+        child.unref();
+        try {
+          rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        } catch {
+          // A temporary profile left behind is not a test failure; the profile
+          // path is under the OS temporary directory.
+        }
+      },
+    };
+  } catch (error) {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // The browser may already be gone.
+    }
+    child.stderr.destroy();
+    child.unref();
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      // A temporary profile left behind is not a test failure.
+    }
+    throw error;
+  }
 }
