@@ -10,7 +10,8 @@
 //   Render:     buildRenderTree, moveTreeFocus, RENDER_TAGS, RENDER_ATTRS
 //   Panels:     buildPanels, movePanelFocus, buildPanelBar, PANEL_LIMIT, PANEL_KEYS, PANEL_ORDER
 //   Review:     normalizeReview, buildReviewLayout, buildReviewTree, createReviewDrafts, draftKey,
-//               replyDraftKey, threadDraftKey, pendingDraftKey, REVIEW_DECISIONS, REVIEW_PENDING_MAX
+//               replyDraftKey, threadDraftKey, pendingDraftKey, createSyncedReviewDrafts,
+//               REVIEW_DECISIONS, REVIEW_PENDING_MAX
 //   Bus:        createSelectionClient, SELECTION_ACTION
 //   Entries:    createBuildEntry, createLearnEntry, createImportEntry, createImproveEntry
 //   Content:    canonical, digest
@@ -44,6 +45,9 @@ export {
   DRAFT_VERSION, REVIEW_DECISIONS, normalizeReview, buildReviewLayout, buildReviewTree, draftKey,
   replyDraftKey, threadDraftKey, pendingDraftKey, createReviewDrafts,
 } from './review.mjs';
+export {
+  DRAFT_SYNC_PATH, DRAFT_SYNC_KEY_MAX, DRAFT_SYNC_VALUE_MAX, createSyncedReviewDrafts,
+} from './draft-sync.mjs';
 export { SELECTION_ACTION, SELECTION_PATH, createSelectionClient } from './bus.mjs';
 export { BUILD_PHASES, BUILD_ACTIONS, actionsFor, createBuildEntry } from './entries/build.mjs';
 export { LEARN_REFUSALS, supportLabel, judgeCandidate, createLearnEntry } from './entries/learn.mjs';

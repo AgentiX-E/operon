@@ -123,6 +123,7 @@ export const CLUSTER_ROUTES = Object.freeze([
   route('POST', '/gateway/actions', 'gateway.actions', 'admin', { idempotent: false }),
   route('GET', '/gateway/stream', 'gateway.stream', 'read'),
   route('GET', '/gateway/snapshot/{viewId}', 'gateway.snapshot', 'read'),
+  route('POST', '/gateway/drafts', 'gateway.drafts', 'admin', { idempotent: false }),
   // §14.11 Tenant administration is platform-scoped and addressed by path
   route('GET', '/control/tenants', 'tenants.list', 'platform', { tenantScoped: false }),
   route('POST', '/control/tenants', 'tenants.create', 'platform', { tenantScoped: false }),

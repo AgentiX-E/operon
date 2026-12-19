@@ -299,6 +299,18 @@ export interface ReviewDrafts {
   discardPending(ref: ReviewDraftRef): void;
 }
 export function createReviewDrafts(opts: { storage: DraftStorage }): ReviewDrafts;
+export const DRAFT_SYNC_PATH: '/gateway/drafts';
+export const DRAFT_SYNC_KEY_MAX: number;
+export const DRAFT_SYNC_VALUE_MAX: number;
+export interface SyncedReviewDrafts extends ReviewDrafts {
+  pull(): Promise<number>;
+  idle(): Promise<void>;
+}
+export function createSyncedReviewDrafts(opts: {
+  storage: DraftStorage;
+  transport: Pick<Transport, 'request'>;
+  onError?: ((error: unknown) => void) | null;
+}): SyncedReviewDrafts;
 export function relativeLuminance(hex: string): number;
 export function contrastRatio(foreground: string, background: string): number;
 export function meetsContrast(foreground: string, background: string, opts?: { large?: boolean }): boolean;

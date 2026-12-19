@@ -22,7 +22,7 @@ import {
   buildPanelBar,
   movePanelFocus,
   PANEL_LIMIT,
-  createReviewDrafts,
+  createSyncedReviewDrafts,
 } from '../src/index.mjs';
 import { mountTree } from './mount.mjs';
 import { LABELS } from './labels.mjs';
@@ -64,7 +64,7 @@ function memoryStorage() {
   };
 }
 
-function start() {
+async function start() {
   const meta = document.querySelector('meta[name="operon-session"]');
   const session = meta ? meta.getAttribute('content') ?? '' : '';
   let transport;
@@ -87,10 +87,24 @@ function start() {
       // draft simply does not survive the page.
       storage = memoryStorage();
     }
-    drafts = createReviewDrafts({ storage });
+    drafts = createSyncedReviewDrafts({
+      storage,
+      transport,
+      onError: (error) => {
+        renderAlert(error?.code ?? 'E_PLAYGROUND_NETWORK', error?.message ?? 'draft sync failed', { transient: true });
+      },
+    });
   } catch (error) {
     renderAlert(error?.code ?? 'E_PLAYGROUND_CONFIG', error?.message ?? 'playground could not start');
     return;
+  }
+
+  // Drafts written in another session or device are merged before the stream
+  // paints, so a reload never flashes an empty composer over a saved draft.
+  try {
+    await drafts.pull();
+  } catch (error) {
+    renderAlert(error?.code ?? 'E_PLAYGROUND_NETWORK', error?.message ?? 'drafts could not be loaded', { transient: true });
   }
 
   const views = new Map();

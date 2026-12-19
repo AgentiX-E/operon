@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchBrowser } from './browser.mjs';
@@ -943,6 +943,117 @@ test('the review surface batches pending comments, restores them after reload an
     assert.equal(frames.filter((f) => f.hop === 'pep→gateway' && f.payload.effect === 'permit').length >= 2, true);
   } finally {
     if (browser) await browser.close();
+    await server.close();
+  }
+});
+
+test('review drafts synchronise through the gateway route across devices and are removed when submitted', { timeout: 90000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-review-sync-'));
+  const forwarded = [];
+  const frames = [];
+  const host = createHost({
+    dir,
+    policies: [
+      {
+        id: 'select.operator',
+        effect: 'permit',
+        subject: { roles: ['operator'] },
+        action: { names: ['view.select'] },
+        resource: { types: ['view'] },
+      },
+      {
+        id: 'review.submit.operator',
+        effect: 'permit',
+        subject: { roles: ['operator'] },
+        action: { names: ['review.submit'] },
+        resource: { types: ['review'] },
+      },
+    ],
+    views: new ViewRegistry(),
+    bus: new LinkageBus({ capacity: 8 }),
+    frames,
+    dispatch: (payload) => {
+      forwarded.push(payload);
+      return { performed: true };
+    },
+  });
+  const boot = host.openSession({ sub: 'user-1', roles: ['operator'], tenant: 't1' });
+  const handle = boot.handle;
+  const { gateway } = host;
+  gateway.push({ sessionId: handle, viewId: 'run.review', payload: reviewPayload(1) });
+  const server = await startShellServer({ gateway, bootSession: handle });
+  const draftStoreKey = 'operon.review.draft.v1:rev-1:r2:d-abc';
+  const subject = { sub: 'user-1', tenant: 't1' };
+  const storedDraft = () => {
+    const entries = host.drafts.list(subject);
+    return entries[draftStoreKey] === undefined ? null : JSON.parse(entries[draftStoreKey]).draft;
+  };
+  let first = null;
+  let second = null;
+  let third = null;
+  try {
+    // Device one writes a draft; the gateway stores it per user on disk,
+    // keyed by a digest, never by the session handle or subject.
+    first = await launchBrowser();
+    await first.navigate(`${server.url}/${shellIndex}`);
+    await first.waitFor("document.querySelector('[data-review-panel]') !== null");
+    await first.evaluate("document.querySelector('[data-review-draft]').focus()");
+    await first.send('Input.insertText', { text: 'cross device draft' });
+    await until(() => storedDraft() === 'cross device draft');
+    const raw = readFileSync(join(dir, 'drafts.json'), 'utf8');
+    assert.equal(raw.includes(handle), false);
+    assert.equal(raw.includes('user-1'), false);
+    assert.equal(raw.includes('cross device draft'), true);
+
+    // A second profile has empty localStorage and still finds the draft.
+    second = await launchBrowser();
+    await second.navigate(`${server.url}/${shellIndex}`);
+    await second.waitFor("document.querySelector('[data-review-panel]') !== null");
+    await second.waitFor("document.querySelector('[data-review-draft]').value === 'cross device draft'");
+    const pulled = await second.evaluate(`(() => ({
+      value: document.querySelector('[data-review-draft]').value,
+      disabled: document.querySelector('[data-review-send]').disabled,
+      stored: JSON.parse(localStorage.getItem(${JSON.stringify(draftStoreKey)})).draft,
+    }))()`);
+    assert.deepEqual(pulled, { value: 'cross device draft', disabled: false, stored: 'cross device draft' });
+
+    // Device two edits; device one's reload pulls the newer server value over
+    // its older local copy.
+    await second.evaluate(`(() => {
+      const area = document.querySelector('[data-review-draft]');
+      area.value = 'second device edit';
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await until(() => storedDraft() === 'second device edit');
+    await first.navigate(`${server.url}/${shellIndex}`);
+    await first.waitFor("document.querySelector('[data-review-panel]') !== null");
+    await first.waitFor("document.querySelector('[data-review-draft]').value === 'second device edit'");
+
+    // Sending the review discards the local draft and deletes the server copy:
+    // a fresh third profile sees an empty composer and no stored entry.
+    await first.evaluate("document.querySelector('[data-review-send]').focus()");
+    await pressEnter(first);
+    await until(() => forwarded.length === 1);
+    assert.equal(forwarded[0].args.comments, 'second device edit');
+    await until(() => storedDraft() === null);
+    const cleared = await first.evaluate(`(() => ({
+      value: document.querySelector('[data-review-draft]').value,
+      keys: Object.keys(localStorage),
+      alert: document.querySelector('[role="alert"]')?.getAttribute('data-error') ?? null,
+    }))()`);
+    assert.deepEqual(cleared, { value: '', keys: [], alert: null });
+
+    third = await launchBrowser();
+    await third.navigate(`${server.url}/${shellIndex}`);
+    await third.waitFor("document.querySelector('[data-review-panel]') !== null");
+    await third.waitFor("document.querySelector('[data-review-draft]').value === ''");
+    const fresh = await third.evaluate(`(() => ({
+      keys: Object.keys(localStorage),
+      disabled: document.querySelector('[data-review-send]').disabled,
+    }))()`);
+    assert.deepEqual(fresh, { keys: [], disabled: true });
+  } finally {
+    for (const browser of [first, second, third]) if (browser) await browser.close();
     await server.close();
   }
 });

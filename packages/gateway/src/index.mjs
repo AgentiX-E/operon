@@ -4,7 +4,8 @@
 // Renderer: arbitrate, ARBITER_ERRORS, RENDER_CAPABILITIES
 // Bus:      LinkageBus, BUS_ERRORS
 // Actions:  createActionPath, createDispatcher, ACTION_ERRORS, redactHeaders, subjectFromSession
-// Stream:   Gateway, foldEvents, STREAM_ERRORS, GATEWAY_ROUTES
+// Stream:   Gateway, foldEvents, STREAM_ERRORS, GATEWAY_ROUTES, DRAFT_ERRORS,
+//           DRAFT_KEY_MAX, DRAFT_VALUE_MAX
 // HTTP:     createGatewayServer, encodeFrame, encodeStream
 // Content:  canonical, digestOf
 
@@ -14,5 +15,7 @@ export { LinkageBus, BUS_ERRORS } from './bus.mjs';
 export { arbitrate, ARBITER_ERRORS, RENDER_CAPABILITIES } from './arbitrate.mjs';
 export { subjectFromSession } from './subject.mjs';
 export { createActionPath, createDispatcher, ACTION_ERRORS, redactHeaders } from './actions.mjs';
-export { Gateway, foldEvents, STREAM_ERRORS, GATEWAY_ROUTES } from './stream.mjs';
+export {
+  Gateway, foldEvents, STREAM_ERRORS, GATEWAY_ROUTES, DRAFT_ERRORS, DRAFT_KEY_MAX, DRAFT_VALUE_MAX,
+} from './stream.mjs';
 export { createGatewayServer, encodeFrame, encodeStream } from './http.mjs';

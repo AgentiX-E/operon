@@ -11,6 +11,10 @@
 //   4. everything, when the capability   404; a gateway that is off must look like
 //      is disabled                       one that was never deployed.
 //
+// The drafts route is the one browser-writable user state: a closed three-op
+// request (list / set / delete) forwarded to the host's depersonalised draft
+// port, so a reopened review finds its draft from another session or device.
+//
 // The stream is folded from one retained event list, which makes Last-Event-ID
 // a cursor: resume replays strictly after it, a cursor older than the window
 // falls back to a snapshot with a reason, and the snapshot endpoint and the
@@ -39,7 +43,22 @@ export const GATEWAY_ROUTES = Object.freeze([
   Object.freeze({ method: 'POST', path: '/gateway/actions' }),
   Object.freeze({ method: 'GET', path: '/gateway/stream' }),
   Object.freeze({ method: 'GET', path: '/gateway/snapshot/{viewId}' }),
+  Object.freeze({ method: 'POST', path: '/gateway/drafts' }),
 ]);
+
+export const DRAFT_ERRORS = Object.freeze({
+  UNWIRED: 'E_GATEWAY_DRAFTS_UNWIRED',
+  INPUT: 'E_GATEWAY_DRAFTS_INPUT',
+  LIMIT: 'E_GATEWAY_DRAFTS_LIMIT',
+});
+
+export const DRAFT_KEY_MAX = 240;
+export const DRAFT_VALUE_MAX = 262144;
+
+const DRAFT_KEY_CHARS = /^[A-Za-z0-9._:%~!*'()-]+$/;
+const validDraftKey = (key) => typeof key === 'string'
+  && key.length >= 1 && key.length <= DRAFT_KEY_MAX && DRAFT_KEY_CHARS.test(key);
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const fail = (code, message, detail = {}) => Object.assign(new Error(message), { code, ...detail });
 
@@ -75,10 +94,16 @@ export class Gateway {
 
   #actions = null;
 
-  constructor({ views, bus, state = null, enabled, capabilities = null, retain = 64, actions = null } = {}) {
+  #drafts = null;
+
+  constructor({ views, bus, state = null, enabled, capabilities = null, retain = 64, actions = null, drafts = null } = {}) {
     if (!views) throw fail(STREAM_ERRORS.CONFIG, 'a gateway needs a view registry', {});
     if (!bus) throw fail(STREAM_ERRORS.CONFIG, 'a gateway needs a linkage bus', {});
     if (!Number.isInteger(retain) || retain < 1) throw fail(STREAM_ERRORS.CONFIG, 'retain must be a positive integer', { retain });
+    if (drafts !== null && (typeof drafts !== 'object' || typeof drafts.list !== 'function'
+      || typeof drafts.set !== 'function' || typeof drafts.delete !== 'function')) {
+      throw fail(STREAM_ERRORS.CONFIG, 'a drafts port provides list, set and delete', {});
+    }
     const active = capabilities === null ? (enabled ?? true) : gatewayEnabledFrom(capabilities);
     this.views = views;
     this.bus = bus;
@@ -86,6 +111,7 @@ export class Gateway {
     this.enabled = active;
     this.retain = retain;
     this.#actions = actions;
+    this.#drafts = drafts;
   }
 
   openSession(sessionId) {
@@ -175,6 +201,10 @@ export class Gateway {
     if (!sessionId) return { status: 400, body: { code: STREAM_ERRORS.SESSION } };
     if (!this.#sessions.has(sessionId)) return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
 
+    if (method === 'POST' && path === '/gateway/drafts') {
+      return this.#draftsHandler({ sessionId, body });
+    }
+
     if (method === 'GET' && path === '/gateway/stream') {
       const stream = this.openStream({ sessionId, lastEventId: headers['last-event-id'] ?? null });
       return { status: 200, body: stream, headers: { 'content-type': 'text/event-stream' } };
@@ -186,6 +216,57 @@ export class Gateway {
     }
 
     return { status: 404, body: { code: STREAM_ERRORS.ROUTE } };
+  }
+
+  /**
+   * User draft state through a closed three-operation request.
+   *
+   * The port receives the session handle and resolves it on the host side, so a
+   * revoked user becomes a named 404 instead of an empty list. Every refusal
+   * happens before the port is touched.
+   */
+  #draftsHandler({ sessionId, body }) {
+    if (!this.#drafts) return { status: 501, body: { code: DRAFT_ERRORS.UNWIRED } };
+    if (!isPlainObject(body)) {
+      return { status: 400, body: { code: DRAFT_ERRORS.INPUT, detail: 'a draft request is a JSON object' } };
+    }
+    const op = body.op;
+    if (op !== 'list' && op !== 'set' && op !== 'delete') {
+      return { status: 400, body: { code: DRAFT_ERRORS.INPUT, detail: 'a draft operation is list, set or delete', op: op ?? null } };
+    }
+    const allowed = op === 'list' ? ['op'] : (op === 'set' ? ['key', 'op', 'value'] : ['key', 'op']);
+    const extra = Object.keys(body).filter((name) => !allowed.includes(name)).sort();
+    if (extra.length > 0) {
+      return { status: 400, body: { code: DRAFT_ERRORS.INPUT, detail: `a ${op} request carries only ${allowed.join(', ')}`, extra } };
+    }
+    if (op === 'list') {
+      const entries = this.#drafts.list(sessionId);
+      if (entries === null) return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
+      return { status: 200, body: { entries } };
+    }
+    if (!validDraftKey(body.key)) {
+      return { status: 400, body: { code: DRAFT_ERRORS.INPUT, detail: `a draft key is 1..${DRAFT_KEY_MAX} characters of [A-Za-z0-9._:%~!*'()-]` } };
+    }
+    if (op === 'delete') {
+      const deleted = this.#drafts.delete(sessionId, body.key);
+      if (deleted === null) return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
+      return { status: 200, body: { deleted, key: body.key } };
+    }
+    if (typeof body.value !== 'string') {
+      return { status: 400, body: { code: DRAFT_ERRORS.INPUT, detail: 'a draft value is a string' } };
+    }
+    if (body.value.length > DRAFT_VALUE_MAX) {
+      return {
+        status: 413,
+        body: { code: DRAFT_ERRORS.LIMIT, detail: `a draft value holds at most ${DRAFT_VALUE_MAX} characters`, limit: DRAFT_VALUE_MAX },
+      };
+    }
+    const stored = this.#drafts.set(sessionId, body.key, body.value);
+    if (stored === null) return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
+    if (!stored) {
+      return { status: 409, body: { code: DRAFT_ERRORS.LIMIT, detail: 'the draft store holds too many keys for this user' } };
+    }
+    return { status: 200, body: { stored: true, key: body.key } };
   }
 
   /**

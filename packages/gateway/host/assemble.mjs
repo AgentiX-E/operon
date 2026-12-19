@@ -11,6 +11,7 @@ import { HOST_ERRORS, fail } from './errors.mjs';
 import { createFileSessionStore, DEFAULT_SESSION_TTL_MS } from './sessions.mjs';
 import { createGrantPdp } from './pdp.mjs';
 import { createFileDecisionStore } from './decisions.mjs';
+import { createFileDraftStore } from './drafts.mjs';
 
 export function createHost({
   dir,
@@ -25,18 +26,30 @@ export function createHost({
   capabilities,
   retain,
   frames = [],
+  drafts: providedDrafts = null,
 } = {}) {
   if (!nonEmpty(dir)) fail(HOST_ERRORS.INPUT, 'a host needs a state directory');
   if (!views || !bus) fail(HOST_ERRORS.INPUT, 'a host needs a view registry and a linkage bus');
   if (dispatch !== undefined && typeof dispatch !== 'function') {
     fail(HOST_ERRORS.INPUT, 'a host dispatcher is a function when present');
   }
+  if (providedDrafts !== null && (typeof providedDrafts !== 'object'
+    || typeof providedDrafts.list !== 'function' || typeof providedDrafts.set !== 'function'
+    || typeof providedDrafts.delete !== 'function')) {
+    fail(HOST_ERRORS.INPUT, 'a host draft store provides list, set and delete');
+  }
   const sessions = createFileSessionStore({ file: join(dir, 'sessions.json'), ttlMs: sessionTtlMs, clock });
   const pdp = createGrantPdp({ policies });
   const decisions = createFileDecisionStore({ file: join(dir, 'decisions.json') });
+  const draftStore = providedDrafts ?? createFileDraftStore({ file: join(dir, 'drafts.json') });
+  const drafts = Object.freeze({
+    list: (sessionId) => resolveSubject(sessions, sessionId, (subject) => draftStore.list(subject)),
+    set: (sessionId, key, value) => resolveSubject(sessions, sessionId, (subject) => draftStore.set(subject, key, value)),
+    delete: (sessionId, key) => resolveSubject(sessions, sessionId, (subject) => draftStore.delete(subject, key)),
+  });
   const dispatcher = createDispatcher({ decisions, run: dispatch, frames });
   const actions = createActionPath({ sessions, pep: pdp, decisions, dispatcher, frames });
-  const gateway = new Gateway({ views, bus, state, enabled, capabilities, retain, actions });
+  const gateway = new Gateway({ views, bus, state, enabled, capabilities, retain, actions, drafts });
 
   /** Issue a session handle and open its gateway stream session. */
   function openSession(subject, options = {}) {
@@ -46,8 +59,14 @@ export function createHost({
   }
 
   return Object.freeze({
-    gateway, sessions, pdp, decisions, dispatcher, actions, frames, openSession,
+    gateway, sessions, pdp, decisions, drafts: draftStore, dispatcher, actions, frames, openSession,
   });
+}
+
+/** Resolve a session handle to a subject before touching per-user drafts. */
+function resolveSubject(sessions, sessionId, action) {
+  const subject = sessions.get(sessionId);
+  return subject === null ? null : action(subject);
 }
 
 function nonEmpty(v) {

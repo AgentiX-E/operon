@@ -9,6 +9,7 @@ import {
   LinkageBus, BUS_ERRORS,
   subjectFromSession, createActionPath, createDispatcher, ACTION_ERRORS, redactHeaders,
   Gateway, foldEvents, STREAM_ERRORS, GATEWAY_ROUTES,
+  DRAFT_ERRORS, DRAFT_KEY_MAX, DRAFT_VALUE_MAX,
 } from '../src/index.mjs';
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src');
@@ -483,8 +484,14 @@ test('gateway configuration validates ports, retain and the capability echo', ()
   assert.equal(new Gateway({ views, bus, enabled: false }).enabled, false);
   assert.equal(new Gateway({ views, bus, enabled: true }).enabled, true);
   assert.deepEqual(GATEWAY_ROUTES.map((r) => `${r.method} ${r.path}`), [
-    'POST /gateway/actions', 'GET /gateway/stream', 'GET /gateway/snapshot/{viewId}',
+    'POST /gateway/actions', 'GET /gateway/stream', 'GET /gateway/snapshot/{viewId}', 'POST /gateway/drafts',
   ]);
+  // A drafts port must expose all three operations; a partial object is a wiring bug.
+  for (const bad of ['x', 5, {}, { list() {} }, { list() {}, set() {} }, { list() {}, set() {}, delete: 'no' }]) {
+    assert.throws(() => new Gateway({ views, bus, drafts: bad }), isCode(STREAM_ERRORS.CONFIG));
+  }
+  const drafts = { list: () => ({}), set: () => true, delete: () => false };
+  assert.equal(new Gateway({ views, bus, drafts }).handle({ method: 'POST', path: '/gateway/drafts' }).status, 400);
 });
 
 test('gateway retains a bounded cursor window and folds one consistent world', () => {
@@ -642,4 +649,138 @@ test('gateway router forwards a wired action path without requiring an open stre
   });
   assert.equal(denied.status, 404);
   assert.equal(denied.body.code, ACTION_ERRORS.SESSION_UNKNOWN);
+});
+
+
+function sampleDrafts({ capacity = Infinity } = {}) {
+  const users = new Map([['s1', new Map([['operon.review.draft.v1:r:1:d', 'kept']])]]);
+  const calls = [];
+  return {
+    calls,
+    users,
+    list(sessionId) {
+      calls.push(['list', sessionId]);
+      const entries = users.get(sessionId);
+      return entries === undefined ? null : Object.fromEntries(entries);
+    },
+    set(sessionId, key, value) {
+      calls.push(['set', sessionId, key, value]);
+      const entries = users.get(sessionId);
+      if (entries === undefined) return null;
+      if (!entries.has(key) && entries.size >= capacity) return false;
+      entries.set(key, value);
+      return true;
+    },
+    delete(sessionId, key) {
+      calls.push(['delete', sessionId, key]);
+      const entries = users.get(sessionId);
+      if (entries === undefined) return null;
+      return entries.delete(key);
+    },
+  };
+}
+
+test('the drafts route requires an open session, validates its body and maps port refusals', () => {
+  const drafts = sampleDrafts();
+  const { gateway } = sampleGateway({ drafts });
+  gateway.openSession('s1');
+
+  const post = (body, session = 's1') => gateway.handle({
+    method: 'POST',
+    path: '/gateway/drafts',
+    headers: session === null ? {} : { 'x-operon-session': session },
+    body,
+  });
+
+  // Session errors mirror the stream: a handle is required and must be open.
+  assert.equal(post({ op: 'list' }, null).status, 400);
+  assert.equal(post({ op: 'list' }, null).body.code, STREAM_ERRORS.SESSION);
+  assert.equal(post({ op: 'list' }, 'ghost').status, 404);
+  assert.equal(post({ op: 'list' }, 'ghost').body.code, STREAM_ERRORS.SESSION_UNKNOWN);
+
+  // A gateway without a drafts port answers 501, never a silent success.
+  const bare = sampleGateway().gateway;
+  bare.openSession('s1');
+  assert.equal(
+    bare.handle({ method: 'POST', path: '/gateway/drafts', headers: { 'x-operon-session': 's1' }, body: { op: 'list' } }).status,
+    501,
+  );
+  assert.equal(
+    bare.handle({ method: 'POST', path: '/gateway/drafts', headers: { 'x-operon-session': 's1' }, body: { op: 'list' } }).body.code,
+    DRAFT_ERRORS.UNWIRED,
+  );
+
+  // Only POST is routed; other methods fall through to the route refusal.
+  assert.equal(
+    gateway.handle({ method: 'GET', path: '/gateway/drafts', headers: { 'x-operon-session': 's1' } }).body.code,
+    STREAM_ERRORS.ROUTE,
+  );
+
+  // Body shape: an object with one of three closed operations and no extra keys.
+  for (const bad of [
+    null, [], 'list', {}, { op: 'sync' }, { op: 'list', key: 'x' },
+    { op: 'set', key: 'k' }, { op: 'set', value: 'v' },
+    { op: 'set', key: '', value: 'v' }, { op: 'set', key: 'bad key', value: 'v' },
+    { op: 'set', key: 'bad/slash', value: 'v' }, { op: 'set', key: 'k'.repeat(DRAFT_KEY_MAX + 1), value: 'v' },
+    { op: 'set', key: 'k', value: 5 }, { op: 'set', key: 'k', value: 'v', extra: true },
+    { op: 'delete', key: 'bad key' }, { op: 'delete' }, { op: 'delete', key: 'k', value: 'v' },
+  ]) {
+    const refused = post(bad);
+    assert.equal(refused.status, 400, JSON.stringify(bad));
+    assert.equal(refused.body.code, DRAFT_ERRORS.INPUT, JSON.stringify(bad));
+  }
+  const tooLong = post({ op: 'set', key: 'k', value: 'v'.repeat(DRAFT_VALUE_MAX + 1) });
+  assert.equal(tooLong.status, 413);
+  assert.equal(tooLong.body.code, DRAFT_ERRORS.LIMIT);
+
+  // list returns the port's entries for the named session.
+  const listed = post({ op: 'list' });
+  assert.equal(listed.status, 200);
+  assert.deepEqual(listed.body, { entries: { 'operon.review.draft.v1:r:1:d': 'kept' } });
+  assert.deepEqual(drafts.calls.at(-1), ['list', 's1']);
+
+  // set stores a bounded string; a full store is a 409, never a silent drop.
+  const stored = post({ op: 'set', key: 'operon.review.pending.v1:r:1:d', value: '[]' });
+  assert.equal(stored.status, 200);
+  assert.deepEqual(stored.body, { stored: true, key: 'operon.review.pending.v1:r:1:d' });
+  assert.deepEqual(drafts.calls.at(-1), ['set', 's1', 'operon.review.pending.v1:r:1:d', '[]']);
+  assert.equal(post({ op: 'list' }).body.entries['operon.review.pending.v1:r:1:d'], '[]');
+  const full = sampleGateway({ drafts: sampleDrafts({ capacity: 1 }) }).gateway;
+  full.openSession('s1');
+  const capped = full.handle({
+    method: 'POST',
+    path: '/gateway/drafts',
+    headers: { 'x-operon-session': 's1' },
+    body: { op: 'set', key: 'another', value: 'v' },
+  });
+  assert.equal(capped.status, 409);
+  assert.equal(capped.body.code, DRAFT_ERRORS.LIMIT);
+  // Refreshing a key that already exists still succeeds at capacity.
+  assert.equal(full.handle({
+    method: 'POST', path: '/gateway/drafts', headers: { 'x-operon-session': 's1' },
+    body: { op: 'set', key: 'operon.review.draft.v1:r:1:d', value: 'changed' },
+  }).status, 200);
+
+  // delete reports whether the key existed.
+  assert.deepEqual(post({ op: 'delete', key: 'missing' }).body, { deleted: false, key: 'missing' });
+  assert.deepEqual(post({ op: 'delete', key: 'operon.review.draft.v1:r:1:d' }).body, {
+    deleted: true, key: 'operon.review.draft.v1:r:1:d',
+  });
+  assert.equal(post({ op: 'list' }).body.entries['operon.review.draft.v1:r:1:d'], undefined);
+
+  // A session open in the gateway whose user the host no longer resolves is 404,
+  // not a 500 and not an empty list.
+  const gone = sampleDrafts();
+  gone.users.delete('s1');
+  const orphan = sampleGateway({ drafts: gone }).gateway;
+  orphan.openSession('s1');
+  for (const body of [
+    { op: 'list' }, { op: 'set', key: 'k', value: 'v' }, { op: 'delete', key: 'k' },
+  ]) {
+    const refused = orphan.handle({
+      method: 'POST', path: '/gateway/drafts', headers: { 'x-operon-session': 's1' }, body,
+    });
+    assert.equal(refused.status, 404, JSON.stringify(body));
+    assert.equal(refused.body.code, STREAM_ERRORS.SESSION_UNKNOWN, JSON.stringify(body));
+  }
 });

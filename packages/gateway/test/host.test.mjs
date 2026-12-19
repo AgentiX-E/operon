@@ -7,8 +7,10 @@ import { ViewRegistry, LinkageBus } from '../src/index.mjs';
 import {
   createFileSessionStore, createGrantPdp, createFileDecisionStore, createHost,
   createReviewBoard, REVIEW_BOARD_PENDING_MAX,
+  createFileDraftStore, DRAFT_FILE_VERSION, DRAFT_MAX_ENTRIES,
   HOST_ERRORS, PDP_EFFECTS,
 } from '../host/index.mjs';
+import { DRAFT_KEY_MAX, DRAFT_VALUE_MAX, STREAM_ERRORS } from '../src/index.mjs';
 
 const isCode = (code) => (err) => {
   assert.equal(err?.code, code, `expected ${code}, got ${err?.code}: ${err?.message}`);
@@ -606,4 +608,167 @@ test('the review board validates actions, context and documents and rejects inva
   assert.equal(snap.threads[0].status, 'open');
   assert.deepEqual(snap.threads[0].replies, [{ author: null, body: 'hello' }]);
   assert.equal(snap.threads[0].resolvedBy, null);
+});
+
+
+const alice = { sub: 'alice', tenant: 't1' };
+const bob = { sub: 'bob', tenant: 't1' };
+const DRAFT_KEY = 'operon.review.draft.v1:rev-1:r2:d-abc';
+
+test('the file-backed draft store isolates users, persists drafts and enforces its bounds', () => {
+  withDir((dir) => {
+    const file = join(dir, 'drafts.json');
+    const store = createFileDraftStore({ file });
+    assert.equal(Object.isFrozen(store), true);
+    const empty = store.list(alice);
+    assert.deepEqual(empty, {});
+    assert.equal(Object.isFrozen(empty), true);
+
+    assert.equal(store.set(alice, DRAFT_KEY, 'first'), true);
+    assert.equal(store.set(alice, 'operon.review.pending.v1:rev-1:r2:d-abc', '[]'), true);
+    assert.equal(store.set(bob, DRAFT_KEY, 'bob text'), true);
+    assert.equal(store.set({ sub: 'alice', tenant: 't2' }, DRAFT_KEY, 'other tenant'), true);
+    assert.deepEqual(store.list(alice), {
+      [DRAFT_KEY]: 'first',
+      'operon.review.pending.v1:rev-1:r2:d-abc': '[]',
+    });
+    assert.deepEqual(store.list(bob), { [DRAFT_KEY]: 'bob text' });
+    assert.deepEqual(store.list({ sub: 'alice', tenant: 't2' }), { [DRAFT_KEY]: 'other tenant' });
+    assert.deepEqual(store.list({ sub: 'carol', tenant: 't1' }), {});
+
+    // The file keys users by a digest: no handle, sub or tenant is stored in
+    // plaintext, while the draft text itself is the value the user wrote.
+    const raw = snapshot(dir, 'drafts.json');
+    const parsed = JSON.parse(raw);
+    assert.equal(parsed.version, DRAFT_FILE_VERSION);
+    assert.equal(Object.keys(parsed.users).length, 3);
+    for (const key of Object.keys(parsed.users)) assert.match(key, /^[0-9a-f]{64}$/);
+    assert.equal(raw.includes('alice'), false);
+    assert.equal(raw.includes('"bob"'), false);
+    assert.equal(raw.includes('t1'), false);
+    assert.equal(raw.includes('first'), true);
+
+    // A second instance on the same file reloads the drafts.
+    const reloaded = createFileDraftStore({ file });
+    assert.deepEqual(reloaded.list(alice), store.list(alice));
+    assert.deepEqual(reloaded.list(bob), { [DRAFT_KEY]: 'bob text' });
+
+    // Deleting removes a key, reports whether it existed, and drops an empty bucket.
+    assert.equal(reloaded.delete(alice, DRAFT_KEY), true);
+    assert.equal(reloaded.delete(alice, DRAFT_KEY), false);
+    assert.deepEqual(reloaded.list(alice), { 'operon.review.pending.v1:rev-1:r2:d-abc': '[]' });
+    assert.equal(reloaded.delete(alice, 'operon.review.pending.v1:rev-1:r2:d-abc'), true);
+    assert.deepEqual(reloaded.list(alice), {});
+    const remaining = JSON.parse(snapshot(dir, 'drafts.json'));
+    assert.equal(JSON.stringify(remaining.users).includes('first'), false);
+    assert.equal(remaining.users[Object.keys(parsed.users)[0]], undefined);
+    assert.equal(Object.keys(remaining.users).length, 2);
+
+    // A per-store entry cap refuses a new key but lets an existing key update.
+    const tiny = createFileDraftStore({ file: join(dir, 'tiny.json'), maxEntries: 1 });
+    assert.equal(tiny.set(alice, 'k1', 'one'), true);
+    assert.equal(tiny.set(alice, 'k2', 'two'), false);
+    assert.equal(tiny.set(alice, 'k1', 'updated'), true);
+    assert.deepEqual(tiny.list(alice), { k1: 'updated' });
+    assert.equal(tiny.set(bob, 'k1', 'separate cap'), true);
+
+    // Input validation is a closed check on both paths.
+    for (const bad of [
+      () => createFileDraftStore(),
+      () => createFileDraftStore({ file: '' }),
+      () => createFileDraftStore({ file, maxEntries: 0 }),
+      () => createFileDraftStore({ file, maxEntries: 1.5 }),
+    ]) assert.throws(bad, isCode(HOST_ERRORS.INPUT));
+    for (const subject of [null, {}, { sub: '' }, { sub: 'a', tenant: 5 }]) {
+      assert.throws(() => store.list(subject), isCode(HOST_ERRORS.INPUT));
+      assert.throws(() => store.set(subject, 'k', 'v'), isCode(HOST_ERRORS.INPUT));
+      assert.throws(() => store.delete(subject, 'k'), isCode(HOST_ERRORS.INPUT));
+    }
+    assert.throws(() => store.set(alice, '', 'v'), isCode(HOST_ERRORS.INPUT));
+    assert.throws(() => store.set(alice, 'bad key', 'v'), isCode(HOST_ERRORS.INPUT));
+    assert.throws(() => store.set(alice, 'k'.repeat(DRAFT_KEY_MAX + 1), 'v'), isCode(HOST_ERRORS.INPUT));
+    assert.throws(() => store.set(alice, 'k', 5), isCode(HOST_ERRORS.INPUT));
+    assert.throws(() => store.set(alice, 'k', 'v'.repeat(DRAFT_VALUE_MAX + 1)), isCode(HOST_ERRORS.INPUT));
+    assert.throws(() => store.delete(alice, 'bad key'), isCode(HOST_ERRORS.INPUT));
+    assert.throws(() => store.delete(alice, null), isCode(HOST_ERRORS.INPUT));
+
+    // A damaged or over-capacity file is refused, never read as empty (which
+    // would let the next write erase every draft).
+    const corrupts = [
+      'not json',
+      JSON.stringify({ version: 2, users: {} }),
+      JSON.stringify({ version: 1, users: [] }),
+      JSON.stringify({ version: 1, users: { nothex: {} } }),
+      JSON.stringify({ version: 1, users: { ['a'.repeat(64)]: [] } }),
+      JSON.stringify({ version: 1, users: { ['a'.repeat(64)]: { 'bad key': 'v' } } }),
+      JSON.stringify({ version: 1, users: { ['a'.repeat(64)]: { k: 5 } } }),
+      JSON.stringify({ version: 1, users: { ['a'.repeat(64)]: { k: 'v'.repeat(DRAFT_VALUE_MAX + 1) } } }),
+      JSON.stringify({ version: 1, users: { ['a'.repeat(64)]: { k1: 'a', k2: 'b' } } }),
+    ];
+    corrupts.forEach((text, index) => {
+      const badFile = join(dir, `corrupt-${index}.json`);
+      writeFileSync(badFile, text);
+      assert.throws(
+        () => createFileDraftStore({ file: badFile, maxEntries: index === corrupts.length - 1 ? 1 : DRAFT_MAX_ENTRIES }),
+        isCode(HOST_ERRORS.DRAFT_STORE),
+        `case ${index}`,
+      );
+    });
+  });
+});
+
+test('the assembled host wires the draft route to per-user storage across sessions and restarts', () => {
+  withDir((dir) => {
+    const makeHost = () => createHost({
+      dir,
+      policies: [],
+      views: new ViewRegistry(),
+      bus: new LinkageBus(),
+    });
+    assert.throws(
+      () => createHost({ dir, policies: [], views: new ViewRegistry(), bus: new LinkageBus(), drafts: {} }),
+      isCode(HOST_ERRORS.INPUT),
+    );
+    const host = makeHost();
+    const first = host.openSession({ sub: 'u1', roles: ['operator'], tenant: 't1' });
+    const second = host.openSession({ sub: 'u1', roles: ['operator'], tenant: 't1' });
+    const other = host.openSession({ sub: 'u2', roles: ['operator'], tenant: 't1' });
+    assert.notEqual(first.handle, second.handle);
+    assert.equal(Object.isFrozen(host.drafts), true);
+
+    const post = (session, body) => host.gateway.handle({
+      method: 'POST',
+      path: '/gateway/drafts',
+      headers: { 'x-operon-session': session },
+      body,
+    });
+    assert.equal(post(first.handle, { op: 'set', key: DRAFT_KEY, value: 'across sessions' }).status, 200);
+    assert.deepEqual(post(second.handle, { op: 'list' }).body, { entries: { [DRAFT_KEY]: 'across sessions' } });
+    assert.deepEqual(post(other.handle, { op: 'list' }).body, { entries: {} });
+
+    const raw = snapshot(dir, 'drafts.json');
+    assert.equal(raw.includes(first.handle), false);
+    assert.equal(raw.includes(second.handle), false);
+    assert.equal(raw.includes('"u1"'), false);
+
+    // A revocation on the host store makes the still-open gateway session a
+    // named 404 through the same port instead of serving or writing drafts.
+    assert.equal(host.sessions.revoke(other.handle), true);
+    assert.equal(post(other.handle, { op: 'list' }).status, 404);
+    assert.equal(post(other.handle, { op: 'list' }).body.code, STREAM_ERRORS.SESSION_UNKNOWN);
+    assert.equal(post(other.handle, { op: 'set', key: 'k', value: 'v' }).status, 404);
+    assert.equal(post(other.handle, { op: 'delete', key: 'k' }).status, 404);
+
+    // A new host process on the same directory keeps the session and the draft.
+    const restarted = makeHost();
+    restarted.gateway.openSession(second.handle);
+    assert.deepEqual(restarted.gateway.handle({
+      method: 'POST',
+      path: '/gateway/drafts',
+      headers: { 'x-operon-session': second.handle },
+      body: { op: 'list' },
+    }).body, { entries: { [DRAFT_KEY]: 'across sessions' } });
+    assert.equal(post(second.handle, { op: 'delete', key: DRAFT_KEY }).body.deleted, true);
+    assert.deepEqual(post(first.handle, { op: 'list' }).body, { entries: {} });
+  });
 });
