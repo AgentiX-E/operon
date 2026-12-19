@@ -47,7 +47,9 @@ All packages live in a pnpm workspace under the `@agentix-e` scope:
 | `packages/gateway` (`@agentix-e/operon-gateway`) | `bin/operon-gateway` | view descriptors, AG-UI events, SSE, renderer adjudication, linkage bus |
 | `@agentix-e/operon-playground` | static assets | browser client that talks only to `/gateway/*` routes |
 
-Dependency direction is strictly downward: `specs` depends on nothing; `workflow` depends on `specs`; `sandbox` and `skills` depend on `specs`; `agent` depends on `workflow`, `sandbox`, `skills` and optional host services; `node`, `cluster` and `federation` wire packages together; `gateway` fronts the control and data planes. Host capabilities (`db-stack`, `cortex`, `microglia`) are consumed through ports and linked locally while those repositories are unpublished; package coordinates do not change when they are released.
+Dependency direction is strictly downward: `specs` depends on nothing; `workflow` depends on `specs`; `sandbox` and `skills` depend on `specs`; `agent` depends on `workflow` and `sandbox` but never imports `skills` (skills are injected through the `SkillIndex` port); `node`, `cluster` and `federation` wire packages together; `gateway` fronts the control and data planes. Host capabilities (`db-stack`, `cortex`, `microglia`) are consumed through ports and linked locally while those repositories are unpublished; package coordinates do not change when they are released.
+
+**Source status.** `packages/specs`, `packages/agent` and `packages/skills` exist as importable package sources in this repository, and their CI runs the dependency-boundary gate (`scripts/check-imports.mjs`) and a per-file coverage gate (`scripts/coverage.mjs`, bytes / lines / branches / functions, threshold 95%). The remaining coordinates are specified and not yet implemented here. In the current sources `agent` and `skills` consume the `workflow` and `sandbox` contracts as port types from `specs`; they never import `db-*`, `operon-lab` or the assembly packages. `packages/agent` exports the assembly surface — `createAgent`, `createWorker`, plan/compile/diagnose/repair/resolve/replan, `interpretStep`/`runGates`/`commitBatch`, `parseVerdict`/`DecisionGuard`, AskUser, AG-UI event folding, `BehaviorLog` and the review protocol — so a host never re-exports laboratory code.
 
 Four capability bits — `agent`, `sandbox`, `skills`, `gateway` — decide which processes a deployment runs. Profiles (`core`, `memory`, `full`) are nested sets over those bits.
 
@@ -68,6 +70,16 @@ Four capability bits — `agent`, `sandbox`, `skills`, `gateway` — decide whic
 - **Cluster.** `@agentix-e/operon-cluster` replicates authority events, checkpoints and audit chains through a Raft log built on `db-stack`. Followers reject writes with `E_NOT_LEADER`; retries are idempotent; the cluster survives leader loss and full restart.
 - **Federation.** `@agentix-e/operon-federation` maintains a read-only mirror of a home cluster. Promotion advances an epoch; writes go only to the current home; stale home writes are fenced (`E_*_HOME_FENCED`); backfill reconciles history.
 - **Host integration.** Host repositories supply identity, policy decisions and durable stores through explicit ports. Policy is evaluated by the host PDP; Operon enforces the decision and records the authority context. Fail-closed is the default: an unverifiable approval or policy check blocks the action.
+
+### The generic persistence port
+
+Every assembly receives persistence as one nine-method `StoragePort` declared in `@agentix-e/operon-specs`: `append`, `read`, `position`, `fold`, `checkpoint`, `fence`, `mirror`, `view`, `promote`. There is no tenth method; a backend that cannot support a method refuses with `E_STORAGE_UNSUPPORTED` rather than fabricating success.
+
+- **Writes follow one fixed order:** idempotent fold → epoch fence → compare-and-set. Swapping any two steps produces either a rejected legitimate retry, a livelock, or two writers in different epochs.
+- **Idempotency has two scopes:** `content` (default) binds a key to one payload digest and refuses a different payload with `E_STORAGE_IDEMPOTENCY_CONFLICT`; `intent` folds retries that express the same intent and keeps the first writer's payload.
+- **Reads report their barrier.** `read` returns the observed `position`, the backend's `appliedPosition` and `barrier: satisfied | pending`; `view` reports `asOf` alongside `appliedPosition`; `position()` separates `committedPosition` from `appliedPosition`. A committed entry is never presented as an applied one.
+- **Hosts own the backend.** A replicated-log host maps `append` to a proposal whose CAS and idempotency checks run at apply time inside the state machine, reads behind a `waitForApplied` barrier, `fence` and `promote` to epoch records in the log, `mirror` to immutable-reference copy, and `fold` / `view` to deterministic replay of the applied prefix. A single-node backend uses an fsync'd digest-chained log with the same contract.
+- **Assembly stays separable.** `operon-node`, `operon-cluster` and `operon-federation` consume `StoragePort`; a host such as NovaDB can implement the port and assemble only `@agentix-e/operon-agent` and `@agentix-e/operon-skills` without importing any assembly package. The full contract — request and receipt shapes, error codes, and the backend mapping — is specified in `OPERON-TECHNICAL-PLAN.md` §3.10.
 
 ## 6. Observability and evidence
 

@@ -18,6 +18,17 @@ Each suite is an acceptance test whose assertions are named and stored in `evide
 
 The lab has no third-party dependency in its core suites: most suites import only the Node standard library. Optional external tools (solvers, a TLA+ checker, host builds) are loaded at run time from the environment.
 
+The package sources for `@agentix-e/operon-specs`, `@agentix-e/operon-agent` and `@agentix-e/operon-skills` live in `packages/` of this repository with their tests and CI gates:
+
+```bash
+npm ci
+node scripts/check-imports.mjs
+node --test packages/*/test/*.test.mjs
+node scripts/coverage.mjs
+```
+
+They are consumed by local path until published. `packages/agent` and `packages/skills` depend only on `packages/specs` and never import each other.
+
 ## 2. Core concepts
 
 | Concept | Meaning |
@@ -126,6 +137,8 @@ Rules:
 - **Single node:** `bin/operon-node` composes the processes for one machine.
 - **Cluster:** `bin/operon-cluster` adds a replicated control plane and audit log over `db-stack`. Followers refuse writes; a leader change or full restart preserves committed state.
 - **Federation:** `bin/operon-federation` serves a read-only mirror of a home cluster. Promotion bumps the epoch; the old home is fenced; backfill catches the mirror up.
+
+Persistence is supplied by the host as a nine-method `StoragePort` (`append`, `read`, `position`, `fold`, `checkpoint`, `fence`, `mirror`, `view`, `promote`). Writes obey a fixed order — idempotent fold → epoch fence → compare-and-set — and reads report the position they observed together with the applied barrier. A host with its own replicated log (for example NovaDB over `db-stack`) implements the port and can assemble only `operon-agent` and `operon-skills`, without importing `operon-node`, `operon-cluster` or `operon-federation`.
 
 While `AgentiX-E/db-stack`, `cortex` and `microglia` are under active development, their packages are consumed through local links; coordinates stay stable after release. Docker and Helm are not required deployment paths.
 
