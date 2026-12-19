@@ -8,7 +8,7 @@ import { until, normalizeAx, startShellServer } from './shell-harness.mjs';
 import {
   ViewRegistry, LinkageBus,
 } from '../../gateway/src/index.mjs';
-import { createHost } from '../../gateway/host/index.mjs';
+import { createHost, createReviewBoard } from '../../gateway/host/index.mjs';
 
 const shellIndex = 'packages/playgroud/shell/index.html';
 
@@ -696,6 +696,251 @@ test('the review surface opens an inline thread composer on a diff line, persist
     const textbox = ax.find((n) => n.role === 'textbox' && n.name === 'New thread on docs/a.md:11');
     assert.ok(textbox, 'the inline composer textbox keeps its accessible name');
     assert.equal(textbox.props.disabled, undefined, 'the draft stays editable after the session ended');
+  } finally {
+    if (browser) await browser.close();
+    await server.close();
+  }
+});
+
+test('the review surface batches pending comments, restores them after reload and submits one review.pending action', { timeout: 90000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-review-pending-'));
+  const forwarded = [];
+  const frames = [];
+  const board = createReviewBoard({ review: reviewDoc() });
+  let lsn = 1;
+  let handle = null;
+  let gatewayRef = null;
+  const host = createHost({
+    dir,
+    policies: [
+      {
+        id: 'select.operator',
+        effect: 'permit',
+        subject: { roles: ['operator'] },
+        action: { names: ['view.select'] },
+        resource: { types: ['view'] },
+      },
+      {
+        id: 'review.actions',
+        effect: 'permit',
+        subject: { roles: ['operator'] },
+        action: { names: ['review.pending', 'review.decide'] },
+        resource: { types: ['review'] },
+      },
+    ],
+    views: new ViewRegistry(),
+    bus: new LinkageBus({ capacity: 8 }),
+    frames,
+    dispatch: ({ actionId, args, evaluationId }) => {
+      forwarded.push({ actionId, args, evaluationId });
+      const snapshot = board.apply({ actionId, args, actor: 'user-1' });
+      lsn += 1;
+      gatewayRef.push({
+        sessionId: handle,
+        viewId: 'run.review',
+        payload: { kind: 'agent.run', lsn, data: { runId: 'r1', review: snapshot } },
+      });
+      return { performed: true };
+    },
+  });
+  const boot = host.openSession({ sub: 'user-1', roles: ['operator'], tenant: 't1' });
+  handle = boot.handle;
+  gatewayRef = host.gateway;
+  gatewayRef.push({ sessionId: handle, viewId: 'run.review', payload: reviewPayload(1) });
+  const server = await startShellServer({ gateway: gatewayRef, bootSession: handle });
+  const pendingKey = 'operon.review.pending.v1:rev-1:r2:d-abc';
+  let browser = null;
+  try {
+    browser = await launchBrowser();
+    await browser.navigate(`${server.url}/${shellIndex}`);
+    await browser.waitFor("document.querySelector('[data-review-panel]') !== null");
+
+    const initial = await browser.evaluate(`(() => {
+      const section = document.querySelector('[data-review-pending]');
+      return {
+        label: section.getAttribute('aria-label'),
+        role: section.getAttribute('role'),
+        count: section.querySelector('[data-review-pending-count]').textContent,
+        empty: section.textContent.includes('No pending comments'),
+        submit: section.querySelector('[data-review-pending-submit]').disabled,
+        items: section.querySelectorAll('[data-review-pending-item]').length,
+      };
+    })()`);
+    assert.deepEqual(initial, {
+      label: 'Pending review', role: 'region', count: '0', empty: true, submit: true, items: 0,
+    });
+
+    // Add the first comment to the pending review from the inline composer.
+    await browser.evaluate("document.querySelector('[data-review-comment=\\\"11\\\"]').focus()");
+    await pressEnter(browser);
+    await browser.waitFor("document.querySelector('[data-review-composer]') !== null");
+    assert.equal(await browser.evaluate("document.querySelector('[data-review-pending-add]').disabled"), true);
+    await browser.send('Input.insertText', { text: 'first pending note' });
+    await browser.waitFor("document.querySelector('[data-review-pending-add]').disabled === false");
+    await browser.evaluate("document.querySelector('[data-review-pending-add]').focus()");
+    await pressEnter(browser);
+    await browser.waitFor("document.querySelector('[data-review-composer]') === null");
+    const afterFirst = await browser.evaluate(`(() => ({
+      keys: Object.keys(localStorage),
+      stored: JSON.parse(localStorage.getItem(${JSON.stringify(pendingKey)})),
+      count: document.querySelector('[data-review-pending-count]').textContent,
+      items: [...document.querySelectorAll('[data-review-pending-item]')].map((li) => li.getAttribute('data-review-pending-item')),
+      submit: document.querySelector('[data-review-pending-submit]').disabled,
+      focused: document.activeElement?.getAttribute('data-review-comment'),
+    }))()`);
+    assert.deepEqual(afterFirst, {
+      keys: [pendingKey],
+      stored: {
+        version: 1,
+        reviewId: 'rev-1',
+        revision: 'r2',
+        digest: 'd-abc',
+        items: [{ file: 'docs/a.md', line: 11, body: 'first pending note' }],
+      },
+      count: '1',
+      items: ['docs/a.md:11'],
+      submit: false,
+      focused: '11',
+    });
+
+    // Switch files and queue a second comment; the batch stays ordered by
+    // file and line regardless of insertion order.
+    await browser.evaluate("document.querySelector('[data-review-file=\\\"src/b.mjs\\\"]').focus()");
+    await pressEnter(browser);
+    await browser.waitFor("document.querySelector('main h2').textContent === 'src/b.mjs'");
+    await browser.evaluate("document.querySelector('[data-review-comment=\\\"2\\\"]').focus()");
+    await pressEnter(browser);
+    await browser.waitFor("document.querySelector('[data-review-composer]')?.getAttribute('data-review-composer') === 'src/b.mjs:2'");
+    await browser.send('Input.insertText', { text: 'second pending note' });
+    await browser.waitFor("document.querySelector('[data-review-pending-add]').disabled === false");
+    await browser.evaluate("document.querySelector('[data-review-pending-add]').focus()");
+    await pressEnter(browser);
+    await browser.waitFor("document.querySelectorAll('[data-review-pending-item]').length === 2");
+    const afterSecond = await browser.evaluate(`(() => ({
+      items: [...document.querySelectorAll('[data-review-pending-item]')].map((li) => li.getAttribute('data-review-pending-item')),
+      stored: JSON.parse(localStorage.getItem(${JSON.stringify(pendingKey)})).items,
+      focused: document.activeElement?.getAttribute('data-review-comment'),
+    }))()`);
+    assert.deepEqual(afterSecond.items, ['docs/a.md:11', 'src/b.mjs:2']);
+    assert.deepEqual(afterSecond.stored.map((item) => `${item.file}:${item.line}`), ['docs/a.md:11', 'src/b.mjs:2']);
+    assert.equal(afterSecond.focused, '2');
+
+    // Reload: the pending batch is restored from storage.
+    await browser.navigate(`${server.url}/${shellIndex}`);
+    await browser.waitFor("document.querySelectorAll('[data-review-pending-item]').length === 2");
+    const restored = await browser.evaluate(`(() => ({
+      items: [...document.querySelectorAll('[data-review-pending-item]')].map((li) => li.getAttribute('data-review-pending-item')),
+      submit: document.querySelector('[data-review-pending-submit]').disabled,
+      composer: document.querySelector('[data-review-composer]') !== null,
+    }))()`);
+    assert.deepEqual(restored, { items: ['docs/a.md:11', 'src/b.mjs:2'], submit: false, composer: false });
+
+    // Removing one pending comment persists the remaining batch and moves
+    // focus to the next remove control.
+    await browser.evaluate(`(() => {
+      const button = [...document.querySelectorAll('[data-review-pending-remove]')]
+        .find((b) => b.getAttribute('data-review-pending-file') === 'docs/a.md' && b.getAttribute('data-review-pending-remove') === '11');
+      button.focus();
+    })()`);
+    await pressEnter(browser);
+    await browser.waitFor("document.querySelectorAll('[data-review-pending-item]').length === 1");
+    const afterRemove = await browser.evaluate(`(() => ({
+      items: [...document.querySelectorAll('[data-review-pending-item]')].map((li) => li.getAttribute('data-review-pending-item')),
+      stored: JSON.parse(localStorage.getItem(${JSON.stringify(pendingKey)})).items,
+      focused: document.activeElement?.getAttribute('data-review-pending-remove'),
+      focusedFile: document.activeElement?.getAttribute('data-review-pending-file'),
+    }))()`);
+    assert.deepEqual(afterRemove, {
+      items: ['src/b.mjs:2'],
+      stored: [{ file: 'src/b.mjs', line: 2, body: 'second pending note' }],
+      focused: '2',
+      focusedFile: 'src/b.mjs',
+    });
+
+    // Queue one more comment so the batch action carries two anchors.
+    await browser.evaluate("document.querySelector('[data-review-comment=\\\"10\\\"]').focus()");
+    await pressEnter(browser);
+    await browser.waitFor("document.querySelector('[data-review-composer]')?.getAttribute('data-review-composer') === 'docs/a.md:10'");
+    await browser.send('Input.insertText', { text: 'third pending note' });
+    await browser.waitFor("document.querySelector('[data-review-pending-add]').disabled === false");
+    await browser.evaluate("document.querySelector('[data-review-pending-add]').focus()");
+    await pressEnter(browser);
+    await browser.waitFor("document.querySelectorAll('[data-review-pending-item]').length === 2");
+    assert.deepEqual(
+      await browser.evaluate("[...document.querySelectorAll('[data-review-pending-item]')].map((li) => li.getAttribute('data-review-pending-item'))"),
+      ['docs/a.md:10', 'src/b.mjs:2'],
+    );
+
+    // Submit the whole pending review with one action; the host board adds
+    // both threads, recomputes openCount and pushes the new snapshot live.
+    await browser.evaluate("document.querySelector('[data-review-pending-submit]').focus()");
+    await pressEnter(browser);
+    await until(() => forwarded.length === 1);
+    assert.equal(forwarded[0].actionId, 'review.pending');
+    assert.deepEqual(forwarded[0].args, {
+      viewId: 'run.review',
+      reviewId: 'rev-1',
+      revision: 'r2',
+      digest: 'd-abc',
+      threads: [
+        { file: 'docs/a.md', line: 10, body: 'third pending note' },
+        { file: 'src/b.mjs', line: 2, body: 'second pending note' },
+      ],
+    });
+    assert.equal(typeof forwarded[0].evaluationId, 'string');
+    assert.equal(frames.some((f) => f.hop === 'pep→gateway' && f.payload.effect === 'permit'), true);
+    await browser.waitFor("document.querySelector('[data-lsn=\\\"2\\\"]') !== null");
+    const afterBatch = await browser.evaluate(`(() => ({
+      pendingCount: document.querySelector('[data-review-pending-count]').textContent,
+      submit: document.querySelector('[data-review-pending-submit]').disabled,
+      stored: localStorage.getItem(${JSON.stringify(pendingKey)}),
+      openCount: document.querySelector('[data-review-open-count]').textContent,
+      threads: [...document.querySelectorAll('[data-thread-id]')].map((li) => ({
+        id: li.getAttribute('data-thread-id'),
+        status: li.getAttribute('data-thread-status'),
+        text: li.textContent,
+      })),
+      focused: document.activeElement?.getAttribute('data-review-comment'),
+    }))()`);
+    assert.equal(afterBatch.pendingCount, '0');
+    assert.equal(afterBatch.submit, true);
+    assert.equal(afterBatch.stored, null);
+    assert.equal(afterBatch.openCount, '3');
+    assert.deepEqual(afterBatch.threads.map((t) => [t.id, t.status]), [
+      ['th-3', 'open'], ['th-1', 'open'], ['th-2', 'closed'], ['th-4', 'open'],
+    ]);
+    assert.ok(afterBatch.threads[0].text.includes('third pending note'));
+    assert.ok(afterBatch.threads[3].text.includes('second pending note'));
+    assert.equal(afterBatch.focused, '10');
+    const snapshot = board.snapshot();
+    assert.equal(snapshot.openCount, 3);
+    assert.deepEqual(snapshot.threads[2], {
+      id: 'th-3',
+      status: 'open',
+      anchor: { file: 'docs/a.md', line: 10, quote: 'same' },
+      replies: [{ author: 'user-1', body: 'third pending note' }],
+      resolvedBy: null,
+    });
+    assert.deepEqual(snapshot.threads[3].anchor, { file: 'src/b.mjs', line: 2, quote: 'const b = 2;' });
+
+    // Approving advances the host state to approved; the pushed snapshot
+    // disables every decision button in the UI.
+    await browser.evaluate("document.querySelector('[data-review-decide=\\\"approve\\\"]').focus()");
+    await pressEnter(browser);
+    await until(() => forwarded.length === 2);
+    assert.equal(forwarded[1].actionId, 'review.decide');
+    assert.deepEqual(forwarded[1].args, {
+      viewId: 'run.review', reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', decision: 'approve',
+    });
+    await browser.waitFor("document.querySelector('[data-lsn=\\\"3\\\"]') !== null");
+    const decided = await browser.evaluate(`(() => ({
+      status: document.querySelector('[data-review-status]').textContent,
+      statusAttr: document.querySelector('[data-review-status]').getAttribute('data-review-status'),
+      disabled: [...document.querySelectorAll('[data-review-decide]')].map((b) => b.disabled),
+    }))()`);
+    assert.deepEqual(decided, { status: 'Approved', statusAttr: 'approved', disabled: [true, true, true] });
+    assert.equal(board.snapshot().status, 'approved');
+    assert.equal(frames.filter((f) => f.hop === 'pep→gateway' && f.payload.effect === 'permit').length >= 2, true);
   } finally {
     if (browser) await browser.close();
     await server.close();

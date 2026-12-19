@@ -25,16 +25,75 @@ export const REVIEW_STATUSES = Object.freeze(['open', 'changes-requested', 'appr
 export const REVIEW_THREAD_STATUSES = Object.freeze(['open', 'closed', 'orphaned']);
 export const REVIEW_FILE_STATUSES = Object.freeze(['added', 'modified', 'deleted', 'renamed']);
 export const REVIEW_DRAFT_MAX = 65536;
+export const REVIEW_PENDING_MAX = 64;
 export const DRAFT_VERSION = 1;
 
 const DRAFT_PREFIX = 'operon.review.draft.v1';
 const REPLY_DRAFT_PREFIX = 'operon.review.reply.v1';
 const THREAD_DRAFT_PREFIX = 'operon.review.thread.v1';
+const PENDING_DRAFT_PREFIX = 'operon.review.pending.v1';
 const LINE_KINDS = Object.freeze(['context', 'add', 'delete']);
 const MARKERS = Object.freeze({ context: ' ', add: '+', delete: '-' });
 
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const nonEmpty = (value) => typeof value === 'string' && value.length > 0;
+const EMPTY_PENDING = Object.freeze([]);
+
+function validPendingItem(item) {
+  return isPlainObject(item)
+    && nonEmpty(item.file)
+    && Number.isInteger(item.line) && item.line >= 1
+    && typeof item.body === 'string' && item.body.trim().length > 0;
+}
+
+function pendingAnchor(item) {
+  return `${item.file}\u0000${item.line}`;
+}
+
+// Two stable passes order by file, then line, without a comparator branch.
+function orderedPending(items) {
+  const sorted = [...items];
+  sorted.sort((a, b) => a.line - b.line);
+  sorted.sort((a, b) => Number(a.file > b.file) - Number(a.file < b.file));
+  return sorted;
+}
+
+/** Validate a pending batch on the write path: structural errors throw. */
+function pendingBatch(items) {
+  if (!Array.isArray(items)) fail(PLAYGROUND_ERRORS.VIEW, 'pending review comments are an array');
+  if (items.length > REVIEW_PENDING_MAX) {
+    fail(PLAYGROUND_ERRORS.VIEW, `a pending review holds at most ${REVIEW_PENDING_MAX} comments`);
+  }
+  const seen = new Set();
+  const out = [];
+  for (const item of items) {
+    if (!validPendingItem(item)) {
+      fail(PLAYGROUND_ERRORS.VIEW, 'a pending comment carries a file, an integer line >= 1 and a non-blank body');
+    }
+    const anchor = pendingAnchor(item);
+    if (seen.has(anchor)) {
+      fail(PLAYGROUND_ERRORS.VIEW, 'pending comment anchors are unique', { file: item.file, line: item.line });
+    }
+    seen.add(anchor);
+    out.push(Object.freeze({ file: item.file, line: item.line, body: item.body }));
+  }
+  return Object.freeze(orderedPending(out));
+}
+
+/** Read a stored pending batch leniently: any corruption means no batch. */
+function storedPending(items) {
+  if (!Array.isArray(items) || items.length > REVIEW_PENDING_MAX) return EMPTY_PENDING;
+  const seen = new Set();
+  const out = [];
+  for (const item of items) {
+    if (!validPendingItem(item)) return EMPTY_PENDING;
+    const anchor = pendingAnchor(item);
+    if (seen.has(anchor)) return EMPTY_PENDING;
+    seen.add(anchor);
+    out.push(Object.freeze({ file: item.file, line: item.line, body: item.body }));
+  }
+  return Object.freeze(orderedPending(out));
+}
 
 function validRevision(value) {
   return nonEmpty(value) || (Number.isInteger(value) && value >= 0);
@@ -201,7 +260,7 @@ function validateComposer(composer) {
 /** Derive the three-pane layout: file navigation, diff rows, sorted threads. */
 export function buildReviewLayout(review, options = {}) {
   if (!isPlainObject(options)) fail(PLAYGROUND_ERRORS.VIEW, 'review layout options are an object');
-  const { activeFile = null, draft = '', replies = {}, composer: composerInput = null } = options;
+  const { activeFile = null, draft = '', replies = {}, composer: composerInput = null, pending: pendingInput = [] } = options;
   if (activeFile !== null && !nonEmpty(activeFile)) {
     fail(PLAYGROUND_ERRORS.VIEW, 'activeFile is a non-empty string or null');
   }
@@ -216,6 +275,7 @@ export function buildReviewLayout(review, options = {}) {
   const composer = composerInput === null
     ? null
     : Object.freeze({ file: composerInput.file, line: composerInput.line, draft: composerInput.draft });
+  const pending = pendingBatch(pendingInput);
   const normalized = normalizeReview(review);
 
   const counts = { open: 0, closed: 0, orphaned: 0 };
@@ -318,6 +378,7 @@ export function buildReviewLayout(review, options = {}) {
     }),
     draft,
     composer,
+    pending,
   });
 }
 
@@ -344,6 +405,22 @@ function assertLayout(layout) {
     }
   }
   if (layout.composer !== undefined && layout.composer !== null) validateComposer(layout.composer);
+  if (!Array.isArray(layout.pending)) fail(PLAYGROUND_ERRORS.VIEW, 'a review layout carries pending comments');
+  const pendingSeen = new Set();
+  for (const item of layout.pending) {
+    if (!validPendingItem(item)) {
+      fail(PLAYGROUND_ERRORS.VIEW, 'a review layout pending comment carries file, line and body');
+    }
+    const anchor = pendingAnchor(item);
+    if (pendingSeen.has(anchor)) fail(PLAYGROUND_ERRORS.VIEW, 'a review layout pending comment anchors are unique');
+    pendingSeen.add(anchor);
+  }
+}
+
+function pendingAddAttrs(draft, agentAlive) {
+  const attrs = { type: 'button', 'data-review-pending-add': '' };
+  if (!agentAlive || draft.trim().length === 0) attrs.disabled = '';
+  return attrs;
 }
 
 /** Render the three-pane review surface as a data-only render tree. */
@@ -400,6 +477,9 @@ export function buildReviewTree(layout, labels = {}) {
               'aria-label': `${label('review.thread.comment')} ${composer.file}:${composer.line}`,
             }, [text(composer.draft)]),
             element('button', threadSendAttrs, [text(label('review.thread.send'))]),
+            element('button', pendingAddAttrs(composer.draft, layout.agentAlive), [
+              text(label('review.pending.add')),
+            ]),
             element('button', { type: 'button', 'data-review-thread-cancel': '' }, [
               text(label('review.thread.cancel')),
             ]),
@@ -443,6 +523,39 @@ export function buildReviewTree(layout, labels = {}) {
     element('textarea', { 'data-review-draft': '', 'aria-label': label('review.draft') }, [text(layout.draft)]),
     element('button', sendAttrs, [text(label('review.send'))]),
   ]));
+  const pending = layout.pending;
+  const pendingChildren = [
+    element('h2', {}, [text(label('review.pending'))]),
+    element('p', {}, [
+      element('span', {}, [text(label('review.pending.count'))]),
+      text(': '),
+      element('span', { 'data-review-pending-count': String(pending.length) }, [text(String(pending.length))]),
+    ]),
+  ];
+  if (pending.length === 0) {
+    pendingChildren.push(element('p', {}, [text(label('review.pending.empty'))]));
+  } else {
+    pendingChildren.push(element('ol', {}, pending.map((item) => element('li', {
+      'data-review-pending-item': `${item.file}:${item.line}`,
+    }, [
+      element('p', {}, [text(`${item.file}:${item.line}`)]),
+      element('p', {}, [text(item.body)]),
+      element('button', {
+        type: 'button',
+        'data-review-pending-remove': String(item.line),
+        'data-review-pending-file': item.file,
+        'aria-label': `${label('review.pending.remove')} ${item.file}:${item.line}`,
+      }, [text(label('review.pending.remove'))]),
+    ]))));
+  }
+  const pendingSubmitAttrs = { type: 'button', 'data-review-pending-submit': '' };
+  if (!layout.agentAlive || pending.length === 0) pendingSubmitAttrs.disabled = '';
+  pendingChildren.push(element('button', pendingSubmitAttrs, [text(label('review.pending.submit'))]));
+  asideChildren.push(element('section', {
+    'data-review-pending': '',
+    role: 'region',
+    'aria-label': label('review.pending'),
+  }, pendingChildren));
   if (layout.threads.length === 0) {
     asideChildren.push(element('p', {}, [text(label('review.noThreads'))]));
   } else {
@@ -514,6 +627,11 @@ export function threadDraftKey(ref, file, line) {
     fail(PLAYGROUND_ERRORS.VIEW, 'a thread draft line is an integer >= 1');
   }
   return `${THREAD_DRAFT_PREFIX}:${encodeURIComponent(ref.reviewId)}:${encodeURIComponent(String(ref.revision))}:${encodeURIComponent(ref.digest)}:${encodeURIComponent(file)}:${encodeURIComponent(String(line))}`;
+}
+
+export function pendingDraftKey(ref) {
+  checkRef(ref, 'pending draft');
+  return `${PENDING_DRAFT_PREFIX}:${encodeURIComponent(ref.reviewId)}:${encodeURIComponent(String(ref.revision))}:${encodeURIComponent(ref.digest)}`;
 }
 
 /** A draft store over an injected synchronous storage (getItem/setItem/removeItem). */
@@ -626,7 +744,58 @@ export function createReviewDrafts(options = {}) {
     remove(threadDraftKey(ref, file, line));
   }
 
+  function loadPending(ref) {
+    const key = pendingDraftKey(ref);
+    const fields = refFields(ref);
+    let raw;
+    try {
+      raw = storage.getItem(key);
+    } catch {
+      return EMPTY_PENDING;
+    }
+    if (typeof raw !== 'string') return EMPTY_PENDING;
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return EMPTY_PENDING;
+    }
+    if (!isPlainObject(parsed) || parsed.version !== DRAFT_VERSION
+      || parsed.reviewId !== fields.reviewId || parsed.revision !== fields.revision
+      || parsed.digest !== fields.digest) {
+      return EMPTY_PENDING;
+    }
+    return storedPending(parsed.items);
+  }
+
+  function savePending(input) {
+    if (!isPlainObject(input)) fail(PLAYGROUND_ERRORS.VIEW, 'a pending draft write is an object');
+    const key = pendingDraftKey(input);
+    const items = pendingBatch(input.items);
+    if (items.length === 0) {
+      remove(key);
+      return;
+    }
+    const value = JSON.stringify({
+      version: DRAFT_VERSION,
+      reviewId: input.reviewId,
+      revision: input.revision,
+      digest: input.digest,
+      items: items.map((item) => ({ file: item.file, line: item.line, body: item.body })),
+    });
+    try {
+      storage.setItem(key, value);
+    } catch {
+      fail(PLAYGROUND_ERRORS.VIEW, 'pending review storage refused the write');
+    }
+  }
+
+  function discardPending(ref) {
+    remove(pendingDraftKey(ref));
+  }
+
   return Object.freeze({
     save, load, discard, saveReply, loadReply, discardReply, saveThread, loadThread, discardThread,
+    loadPending, savePending, discardPending,
   });
 }

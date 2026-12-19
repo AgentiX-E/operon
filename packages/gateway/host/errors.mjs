@@ -8,6 +8,7 @@ export const HOST_ERRORS = Object.freeze({
   SESSION_STORE: 'E_HOST_SESSION_STORE',
   PDP_POLICY: 'E_HOST_PDP_POLICY',
   DECISION_STORE: 'E_HOST_DECISION_STORE',
+  REVIEW: 'E_HOST_REVIEW',
 });
 
 export class HostError extends Error {

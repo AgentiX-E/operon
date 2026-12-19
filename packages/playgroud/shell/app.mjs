@@ -135,6 +135,7 @@ function start() {
       replies,
       composer: null,
       threadDraft: '',
+      pending: drafts.loadPending(ref),
     };
     reviewByView.set(viewId, state);
     return state;
@@ -168,11 +169,37 @@ function start() {
     renderView(viewId, next);
   }
 
+  // A live push re-renders the whole panel. Without carrying the active
+  // control's identifying attributes across the mount, a streamed update
+  // drops keyboard focus to the document body mid-action.
+  const FOCUS_ATTRS = [
+    'data-review-comment', 'data-review-comment-file', 'data-review-reply', 'data-review-reply-send',
+    'data-review-resolve', 'data-review-decide', 'data-review-file', 'data-review-pending-remove',
+    'data-review-pending-file', 'data-review-pending-submit', 'data-review-pending-add',
+    'data-review-draft', 'data-review-send', 'data-review-thread-draft', 'data-review-thread-send',
+    'data-review-thread-cancel',
+  ];
+
+  function captureFocus(container) {
+    const active = document.activeElement;
+    if (!active || !container.contains(active)) return null;
+    const entries = FOCUS_ATTRS.filter((name) => active.hasAttribute(name))
+      .map((name) => [name, active.getAttribute(name)]);
+    return entries.length > 0 ? entries : null;
+  }
+
+  function restoreFocus(container, entries) {
+    const match = [...container.querySelectorAll('*')]
+      .find((node) => entries.every(([name, value]) => node.getAttribute(name) === value));
+    if (match) match.focus();
+  }
+
   function renderView(viewId, focusId = null) {
     const entry = views.get(viewId);
     const container = containers.get(viewId);
     if (!entry || !container) return;
     const targetFocus = focusId ?? focusByView.get(viewId) ?? null;
+    const carried = focusId === null ? captureFocus(container) : null;
     let reviewOptions;
     if (entry.model.review) {
       const state = reviewState(viewId, entry.model.review);
@@ -183,6 +210,7 @@ function start() {
         composer: state.composer === null
           ? null
           : { file: state.composer.file, line: state.composer.line, draft: state.threadDraft },
+        pending: state.pending,
       };
     }
     const tree = buildRenderTree(entry.model, LABELS, {
@@ -191,7 +219,9 @@ function start() {
       review: reviewOptions,
     });
     mountTree(document, container, tree);
-    if (targetFocus !== null) {
+    if (carried !== null) {
+      restoreFocus(container, carried);
+    } else if (targetFocus !== null) {
       const target = [...container.querySelectorAll('[data-step-id]')]
         .find((node) => node.getAttribute('data-step-id') === targetFocus);
       if (target) target.focus();
@@ -254,6 +284,91 @@ function start() {
     } catch (error) {
       renderAlert(error?.code ?? 'E_PLAYGROUND_BUS', error?.message ?? 'thread could not be added');
     }
+  }
+
+  // Adding to a pending review is a local draft operation: the comment is
+  // queued under the review revision and can be edited or removed before one
+  // batch action submits the whole review.
+  function addPending(viewId) {
+    const entry = views.get(viewId);
+    const review = entry?.model.review;
+    if (!review || !review.agentAlive) return;
+    const state = reviewState(viewId, review);
+    if (state.composer === null || state.threadDraft.trim().length === 0) return;
+    const { file, line } = state.composer;
+    const ref = { reviewId: state.reviewId, revision: state.revision, digest: state.digest };
+    const items = state.pending.filter((item) => !(item.file === file && item.line === line));
+    items.push({ file, line, body: state.threadDraft });
+    try {
+      drafts.savePending({ ...ref, items });
+    } catch (error) {
+      renderAlert(error?.code ?? 'E_PLAYGROUND_VIEW', error?.message ?? 'pending review could not be saved');
+      return;
+    }
+    let discardError = null;
+    try {
+      drafts.discardThread(ref, file, line);
+    } catch (error) {
+      discardError = error;
+    }
+    state.pending = drafts.loadPending(ref);
+    state.composer = null;
+    state.threadDraft = '';
+    if (discardError === null) clearAlert();
+    else renderAlert(discardError?.code ?? 'E_PLAYGROUND_VIEW', discardError?.message ?? 'thread draft could not be discarded');
+    renderView(viewId);
+    focusReviewComment(viewId, file, line);
+  }
+
+  function removePending(viewId, file, line) {
+    const entry = views.get(viewId);
+    const review = entry?.model.review;
+    if (!review) return;
+    const state = reviewState(viewId, review);
+    const ref = { reviewId: state.reviewId, revision: state.revision, digest: state.digest };
+    const remaining = state.pending.filter((item) => !(item.file === file && item.line === line));
+    try {
+      if (remaining.length === 0) drafts.discardPending(ref);
+      else drafts.savePending({ ...ref, items: remaining });
+    } catch (error) {
+      renderAlert(error?.code ?? 'E_PLAYGROUND_VIEW', error?.message ?? 'pending review could not be updated');
+      return;
+    }
+    state.pending = drafts.loadPending(ref);
+    clearAlert();
+    renderView(viewId);
+    const container = containers.get(viewId);
+    const next = container?.querySelector('[data-review-pending-remove]');
+    if (next) next.focus();
+    else focusReviewComment(viewId, file, line);
+  }
+
+  async function submitPending(viewId) {
+    const entry = views.get(viewId);
+    const review = entry?.model.review;
+    if (!review) return;
+    const state = reviewState(viewId, review);
+    if (!review.agentAlive || state.pending.length === 0) return;
+    const ref = { reviewId: state.reviewId, revision: state.revision, digest: state.digest };
+    const threads = state.pending.map((item) => ({ file: item.file, line: item.line, body: item.body }));
+    try {
+      await stream.postAction({
+        actionId: 'review.pending',
+        resource: { type: 'review', id: review.reviewId },
+        args: { viewId, ...ref, threads },
+      });
+      drafts.discardPending(ref);
+    } catch (error) {
+      renderAlert(error?.code ?? 'E_PLAYGROUND_BUS', error?.message ?? 'pending review could not be sent');
+      return;
+    }
+    state.pending = [];
+    clearAlert();
+    renderView(viewId);
+    const container = containers.get(viewId);
+    const comment = container?.querySelector('[data-review-comment]');
+    if (comment) comment.focus();
+    else if (container) container.focus();
   }
 
   function cancelThread(viewId) {
@@ -533,6 +648,8 @@ function start() {
         }
         const send = mount.querySelector('[data-review-thread-send]');
         if (send) send.disabled = !review.agentAlive || threadArea.value.trim().length === 0;
+        const pendingAdd = mount.querySelector('[data-review-pending-add]');
+        if (pendingAdd) pendingAdd.disabled = !review.agentAlive || threadArea.value.trim().length === 0;
         return;
       }
       const reply = target.closest('[data-review-reply]');
@@ -677,6 +794,25 @@ function start() {
     const threadCancel = target.closest('[data-review-thread-cancel]');
     if (threadCancel) {
       cancelThread(viewId);
+      return;
+    }
+    const pendingAdd = target.closest('[data-review-pending-add]');
+    if (pendingAdd) {
+      addPending(viewId);
+      return;
+    }
+    const pendingRemove = target.closest('[data-review-pending-remove]');
+    if (pendingRemove) {
+      removePending(
+        viewId,
+        pendingRemove.getAttribute('data-review-pending-file'),
+        Number(pendingRemove.getAttribute('data-review-pending-remove')),
+      );
+      return;
+    }
+    const pendingSubmit = target.closest('[data-review-pending-submit]');
+    if (pendingSubmit) {
+      submitPending(viewId);
       return;
     }
     const send = target.closest('[data-review-send]');

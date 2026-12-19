@@ -8,6 +8,7 @@ import {
   REVIEW_THREAD_STATUSES,
   REVIEW_FILE_STATUSES,
   REVIEW_DRAFT_MAX,
+  REVIEW_PENDING_MAX,
   DRAFT_VERSION,
   REVIEW_DECISIONS,
   normalizeReview,
@@ -16,6 +17,7 @@ import {
   draftKey,
   replyDraftKey,
   threadDraftKey,
+  pendingDraftKey,
   createReviewDrafts,
   buildViewModel,
   buildRenderTree,
@@ -64,6 +66,12 @@ const LABELS = Object.freeze({
   'review.thread.comment': 'New thread on',
   'review.thread.send': 'Add comment',
   'review.thread.cancel': 'Cancel',
+  'review.pending': 'Pending review',
+  'review.pending.count': 'Pending comments',
+  'review.pending.empty': 'No pending comments',
+  'review.pending.add': 'Add to pending review',
+  'review.pending.remove': 'Remove',
+  'review.pending.submit': 'Submit pending review',
 });
 
 /** A valid review document in intentionally unsorted order. */
@@ -862,4 +870,217 @@ test('the review tree anchors inline thread composers to diff lines and stores t
   assert.equal(find(treeWithComposer, (n) => n.tag === 'tr' && n.attrs['data-review-composer'] === 'docs/a.md:11') !== null, true);
   assert.deepEqual(texts(find(treeWithComposer, (n) => n.attrs['data-review-thread-draft'] !== undefined), []), ['through the view']);
   assert.equal(find(buildRenderTree(model, LABELS), (n) => n.tag === 'tr' && 'data-review-composer' in n.attrs), null);
+});
+
+test('pending review drafts batch comments by file and line and survive across store instances', () => {
+  const ref = { reviewId: 'rev-1', revision: 'r2', digest: 'd-abc' };
+  assert.equal(pendingDraftKey(ref), 'operon.review.pending.v1:rev-1:r2:d-abc');
+  v(() => pendingDraftKey(null));
+  v(() => pendingDraftKey({ reviewId: 'rev-1', revision: 'r2', digest: '' }));
+
+  const storage = memoryStorage();
+  const drafts = createReviewDrafts({ storage });
+  assert.deepEqual(drafts.loadPending(ref), []);
+  drafts.savePending({
+    ...ref,
+    items: [
+      { file: 'src/b.mjs', line: 2, body: 'second' },
+      { file: 'docs/a.md', line: 11, body: 'first' },
+    ],
+  });
+  assert.deepEqual(JSON.parse(storage.map.get(pendingDraftKey(ref))), {
+    version: DRAFT_VERSION,
+    reviewId: 'rev-1',
+    revision: 'r2',
+    digest: 'd-abc',
+    items: [
+      { file: 'docs/a.md', line: 11, body: 'first' },
+      { file: 'src/b.mjs', line: 2, body: 'second' },
+    ],
+  });
+  const loaded = drafts.loadPending(ref);
+  assert.equal(Object.isFrozen(loaded), true);
+  assert.equal(Object.isFrozen(loaded[0]), true);
+  assert.deepEqual(loaded, [
+    { file: 'docs/a.md', line: 11, body: 'first' },
+    { file: 'src/b.mjs', line: 2, body: 'second' },
+  ]);
+  assert.deepEqual(createReviewDrafts({ storage }).loadPending(ref), loaded);
+  assert.deepEqual(drafts.loadPending({ ...ref, revision: 'r3' }), []);
+  assert.deepEqual(drafts.loadPending({ ...ref, digest: 'd-2' }), []);
+
+  drafts.savePending({ ...ref, items: [{ file: 'a', line: 9, body: 'nine' }, { file: 'a', line: 2, body: 'two' }] });
+  assert.deepEqual(drafts.loadPending(ref).map((item) => item.line), [2, 9]);
+
+  // An empty batch clears the stored key rather than keeping an empty record.
+  drafts.savePending({ ...ref, items: [] });
+  assert.equal(storage.map.has(pendingDraftKey(ref)), false);
+  assert.deepEqual(drafts.loadPending(ref), []);
+
+  drafts.savePending({ ...ref, items: [{ file: 'a', line: 2, body: 'two' }] });
+  drafts.discardPending(ref);
+  assert.equal(storage.map.has(pendingDraftKey(ref)), false);
+  assert.deepEqual(drafts.loadPending(ref), []);
+
+  // The batch is independent from the summary, reply and per-line drafts.
+  drafts.save({ ...ref, draft: 'summary' });
+  drafts.saveThread({ ...ref, file: 'a', line: 2, draft: 'thread' });
+  drafts.saveReply({ ...ref, threadId: 'th-1', draft: 'reply' });
+  drafts.savePending({ ...ref, items: [{ file: 'a', line: 2, body: 'batch' }] });
+  drafts.discardPending(ref);
+  assert.equal(drafts.load(ref), 'summary');
+  assert.equal(drafts.loadThread(ref, 'a', 2), 'thread');
+  assert.equal(drafts.loadReply(ref, 'th-1'), 'reply');
+
+  v(() => drafts.savePending(null));
+  v(() => drafts.savePending({ ...ref }));
+  v(() => drafts.savePending({ ...ref, items: 'x' }));
+  v(() => drafts.savePending({ ...ref, items: [null] }));
+  v(() => drafts.savePending({ ...ref, items: [{ file: '', line: 1, body: 'x' }] }));
+  v(() => drafts.savePending({ ...ref, items: [{ file: 'a', line: 0, body: 'x' }] }));
+  v(() => drafts.savePending({ ...ref, items: [{ file: 'a', line: 1, body: '' }] }));
+  v(() => drafts.savePending({ ...ref, items: [{ file: 'a', line: 1, body: '   ' }] }));
+  v(() => drafts.savePending({ ...ref, items: [{ file: 'a', line: 1, body: 5 }] }));
+  v(() => drafts.savePending({
+    ...ref,
+    items: [{ file: 'a', line: 1, body: 'x' }, { file: 'a', line: 1, body: 'y' }],
+  }));
+  const many = Array.from({ length: REVIEW_PENDING_MAX + 1 }, (_, i) => ({ file: 'a', line: i + 1, body: 'x' }));
+  v(() => drafts.savePending({ ...ref, items: many }));
+  v(() => drafts.loadPending(null));
+
+  const key = pendingDraftKey(ref);
+  const corrupt = [
+    'not json',
+    '[]',
+    JSON.stringify({ version: 2, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', items: [] }),
+    JSON.stringify({ version: 1, reviewId: 'other', revision: 'r2', digest: 'd-abc', items: [] }),
+    JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r3', digest: 'd-abc', items: [] }),
+    JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'other', items: [] }),
+    JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', items: 'x' }),
+    JSON.stringify({
+      version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc',
+      items: [{ file: 'a', line: 1, body: 'x' }, { file: 'a', line: 1, body: 'y' }],
+    }),
+    JSON.stringify({
+      version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc',
+      items: [{ file: 'a', line: 1, body: 'x' }, { file: 'a', line: 2, body: 'y' }]
+        .concat(Array.from({ length: REVIEW_PENDING_MAX }, (_, i) => ({ file: 'b', line: i + 1, body: 'z' }))),
+    }),
+    JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', items: [null] }),
+    JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', items: [{ file: '', line: 1, body: 'x' }] }),
+    JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', items: [{ file: 'a', line: 0, body: 'x' }] }),
+    JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', items: [{ file: 'a', line: 1, body: ' ' }] }),
+    JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', items: [{ file: 'a', line: 1, body: 2 }] }),
+  ];
+  for (const raw of corrupt) {
+    storage.setItem(key, raw);
+    assert.deepEqual(drafts.loadPending(ref), [], raw);
+  }
+  storage.setItem(key, JSON.stringify({
+    version: 1,
+    reviewId: 'rev-1',
+    revision: 'r2',
+    digest: 'd-abc',
+    items: [
+      { file: 'b', line: 1, body: 'b1' },
+      { file: 'a', line: 5, body: 'a5' },
+      { file: 'a', line: 2, body: 'a2' },
+    ],
+  }));
+  assert.deepEqual(drafts.loadPending(ref).map((item) => `${item.file}:${item.line}`), ['a:2', 'a:5', 'b:1']);
+
+  const denied = {
+    getItem() { throw new Error('denied'); },
+    setItem() { throw new Error('quota'); },
+    removeItem() { throw new Error('denied'); },
+  };
+  const hostile = createReviewDrafts({ storage: denied });
+  assert.deepEqual(hostile.loadPending(ref), []);
+  v(() => hostile.savePending({ ...ref, items: [{ file: 'a', line: 1, body: 'x' }] }));
+  v(() => hostile.savePending({ ...ref, items: [] }));
+  v(() => hostile.discardPending(ref));
+});
+
+test('buildReviewLayout normalizes pending batches and the tree renders the pending review region', () => {
+  const pending = [
+    { file: 'src/b.mjs', line: 2, body: 'second' },
+    { file: 'docs/a.md', line: 11, body: 'first' },
+  ];
+  const layout = buildReviewLayout(doc(), { pending });
+  assert.equal(Object.isFrozen(layout.pending), true);
+  assert.equal(Object.isFrozen(layout.pending[0]), true);
+  assert.deepEqual(layout.pending.map((item) => `${item.file}:${item.line}`), ['docs/a.md:11', 'src/b.mjs:2']);
+  assert.deepEqual(buildReviewLayout(doc()).pending, []);
+  assert.deepEqual(pending, [
+    { file: 'src/b.mjs', line: 2, body: 'second' },
+    { file: 'docs/a.md', line: 11, body: 'first' },
+  ], 'the input batch is not mutated');
+
+  v(() => buildReviewLayout(doc(), { pending: null }));
+  v(() => buildReviewLayout(doc(), { pending: [{ file: 'a', line: 1, body: ' ' }] }));
+  v(() => buildReviewLayout(doc(), { pending: [null] }));
+  v(() => buildReviewLayout(doc(), {
+    pending: [{ file: 'a', line: 1, body: 'x' }, { file: 'a', line: 1, body: 'y' }],
+  }));
+  v(() => buildReviewLayout(doc(), {
+    pending: Array.from({ length: REVIEW_PENDING_MAX + 1 }, (_, i) => ({ file: 'a', line: i + 1, body: 'x' })),
+  }));
+
+  const tree = buildReviewTree(layout, LABELS);
+  const section = find(tree, (n) => n.attrs['data-review-pending'] !== undefined);
+  assert.equal(section.tag, 'section');
+  assert.equal(section.attrs.role, 'region');
+  assert.equal(section.attrs['aria-label'], 'Pending review');
+  const count = find(section, (n) => n.attrs['data-review-pending-count'] !== undefined);
+  assert.deepEqual(texts(count, []), ['2']);
+  const items = findAll(section, (n) => n.tag === 'li' && 'data-review-pending-item' in n.attrs);
+  assert.deepEqual(items.map((li) => li.attrs['data-review-pending-item']), ['docs/a.md:11', 'src/b.mjs:2']);
+  assert.ok(texts(items[0], []).includes('docs/a.md:11'));
+  assert.ok(texts(items[0], []).includes('first'));
+  const remove = find(items[0], (n) => n.attrs['data-review-pending-remove'] !== undefined);
+  assert.equal(remove.tag, 'button');
+  assert.equal(remove.attrs['data-review-pending-file'], 'docs/a.md');
+  assert.equal(remove.attrs['data-review-pending-remove'], '11');
+  assert.equal(remove.attrs['aria-label'], 'Remove docs/a.md:11');
+  assert.deepEqual(texts(remove, []), ['Remove']);
+  const submit = find(section, (n) => n.attrs['data-review-pending-submit'] !== undefined);
+  assert.deepEqual(texts(submit, []), ['Submit pending review']);
+  assert.equal('disabled' in submit.attrs, false);
+
+  const empty = buildReviewTree(buildReviewLayout(doc()), LABELS);
+  const emptySection = find(empty, (n) => n.attrs['data-review-pending'] !== undefined);
+  assert.equal(texts(emptySection, []).includes('No pending comments'), true);
+  assert.equal(findAll(emptySection, (n) => n.tag === 'li').length, 0);
+  assert.equal(find(empty, (n) => n.attrs['data-review-pending-submit'] !== undefined).attrs.disabled, '');
+
+  const composerTree = buildReviewTree(buildReviewLayout(doc(), {
+    activeFile: 'docs/a.md', composer: { file: 'docs/a.md', line: 11, draft: 'batch me' },
+  }), LABELS);
+  const add = find(composerTree, (n) => n.attrs['data-review-pending-add'] !== undefined);
+  assert.equal(add.tag, 'button');
+  assert.equal(add.attrs.type, 'button');
+  assert.deepEqual(texts(add, []), ['Add to pending review']);
+  assert.equal('disabled' in add.attrs, false);
+  const blankTree = buildReviewTree(buildReviewLayout(doc(), {
+    activeFile: 'docs/a.md', composer: { file: 'docs/a.md', line: 11, draft: '  ' },
+  }), LABELS);
+  assert.equal(find(blankTree, (n) => n.attrs['data-review-pending-add'] !== undefined).attrs.disabled, '');
+
+  const goneTree = buildReviewTree(buildReviewLayout({ ...doc(), agentAlive: false }, { pending }), LABELS);
+  assert.equal(find(goneTree, (n) => n.attrs['data-review-pending-submit'] !== undefined).attrs.disabled, '');
+  assert.equal('disabled' in find(goneTree, (n) => n.attrs['data-review-pending-remove'] !== undefined).attrs, false);
+  const goneComposer = buildReviewTree(buildReviewLayout({ ...doc(), agentAlive: false }, {
+    activeFile: 'docs/a.md', composer: { file: 'docs/a.md', line: 11, draft: 'kept' },
+  }), LABELS);
+  assert.equal(find(goneComposer, (n) => n.attrs['data-review-pending-add'] !== undefined).attrs.disabled, '');
+
+  for (const node of [...findAll(tree, () => true), ...findAll(composerTree, () => true)]) {
+    assert.ok(RENDER_TAGS.includes(node.tag), `tag ${node.tag}`);
+    for (const key of Object.keys(node.attrs)) assert.ok(RENDER_ATTRS.includes(key), `attr ${key}`);
+  }
+
+  v(() => buildReviewTree({ ...layout, pending: null }, LABELS));
+  v(() => buildReviewTree({ ...layout, pending: [{ file: 'a', line: 1 }] }, LABELS));
+  v(() => buildReviewTree({ ...layout, pending: [{ file: 'a', line: 1, body: 'x' }, { file: 'a', line: 1, body: 'y' }] }, LABELS));
 });

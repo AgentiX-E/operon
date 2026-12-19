@@ -222,6 +222,7 @@ export const REVIEW_STATUSES: readonly ['open', 'changes-requested', 'approved',
 export const REVIEW_THREAD_STATUSES: readonly ['open', 'closed', 'orphaned'];
 export const REVIEW_FILE_STATUSES: readonly ['added', 'modified', 'deleted', 'renamed'];
 export const REVIEW_DRAFT_MAX: 65536;
+export const REVIEW_PENDING_MAX: 64;
 export const DRAFT_VERSION: 1;
 export const REVIEW_DECISIONS: readonly ['approve', 'request-changes', 'comment'];
 export interface ReviewLine { readonly kind: 'context' | 'add' | 'delete'; readonly content: string; }
@@ -246,7 +247,14 @@ export interface ReviewDocument {
   readonly threads: readonly ReviewThread[];
 }
 export interface ReviewComposer { readonly file: string; readonly line: number; readonly draft: string; }
-export interface ReviewLayoutOptions { activeFile?: string | null; draft?: string; replies?: Record<string, string>; composer?: ReviewComposer | null; }
+export interface ReviewPendingItem { readonly file: string; readonly line: number; readonly body: string; }
+export interface ReviewLayoutOptions {
+  activeFile?: string | null;
+  draft?: string;
+  replies?: Record<string, string>;
+  composer?: ReviewComposer | null;
+  pending?: readonly ReviewPendingItem[];
+}
 export interface ReviewLayout {
   readonly reviewId: string;
   readonly revision: string | number;
@@ -261,6 +269,7 @@ export interface ReviewLayout {
   readonly counts: Readonly<{ files: number; threads: number; open: number; closed: number; orphaned: number }>;
   readonly draft: string;
   readonly composer: ReviewComposer | null;
+  readonly pending: readonly ReviewPendingItem[];
 }
 export function normalizeReview(input: unknown): ReviewDocument;
 export function buildReviewLayout(review: unknown, options?: ReviewLayoutOptions): ReviewLayout;
@@ -269,6 +278,7 @@ export interface ReviewDraftRef { reviewId: string; revision: string | number; d
 export function draftKey(ref: ReviewDraftRef): string;
 export function replyDraftKey(ref: ReviewDraftRef, threadId: string): string;
 export function threadDraftKey(ref: ReviewDraftRef, file: string, line: number): string;
+export function pendingDraftKey(ref: ReviewDraftRef): string;
 export interface DraftStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -284,6 +294,9 @@ export interface ReviewDrafts {
   saveThread(input: ReviewDraftRef & { file: string; line: number; draft: string }): void;
   loadThread(ref: ReviewDraftRef, file: string, line: number): string | null;
   discardThread(ref: ReviewDraftRef, file: string, line: number): void;
+  savePending(input: ReviewDraftRef & { items: readonly ReviewPendingItem[] }): void;
+  loadPending(ref: ReviewDraftRef): readonly ReviewPendingItem[];
+  discardPending(ref: ReviewDraftRef): void;
 }
 export function createReviewDrafts(opts: { storage: DraftStorage }): ReviewDrafts;
 export function relativeLuminance(hex: string): number;

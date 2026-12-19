@@ -67,4 +67,10 @@ export const LABELS = Object.freeze({
   'review.thread.comment': 'New thread on',
   'review.thread.send': 'Add comment',
   'review.thread.cancel': 'Cancel',
+  'review.pending': 'Pending review',
+  'review.pending.count': 'Pending comments',
+  'review.pending.empty': 'No pending comments',
+  'review.pending.add': 'Add to pending review',
+  'review.pending.remove': 'Remove',
+  'review.pending.submit': 'Submit pending review',
 });

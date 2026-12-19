@@ -34,8 +34,11 @@ export const RENDER_ATTRS = Object.freeze([
   'aria-selected', 'aria-setsize', 'colspan', 'data-action-id', 'data-lsn', 'data-panel-tab', 'data-region-id',
   'data-requires', 'data-review-comment', 'data-review-comment-file', 'data-review-composer',
   'data-review-decide', 'data-review-draft', 'data-review-file', 'data-review-open-count',
-  'data-review-panel', 'data-review-reply', 'data-review-reply-send', 'data-review-resolve', 'data-review-send',
-  'data-review-status', 'data-review-thread-cancel', 'data-review-thread-draft', 'data-review-thread-send',
+  'data-review-panel', 'data-review-pending', 'data-review-pending-add', 'data-review-pending-count',
+  'data-review-pending-file', 'data-review-pending-item', 'data-review-pending-remove',
+  'data-review-pending-submit', 'data-review-reply', 'data-review-reply-send', 'data-review-resolve',
+  'data-review-send', 'data-review-status', 'data-review-thread-cancel', 'data-review-thread-draft',
+  'data-review-thread-send',
   'data-step-id', 'data-thread-id', 'data-thread-status', 'data-view-id', 'data-view-kind',
   'dir', 'disabled', 'id', 'lang', 'role', 'scope', 'tabindex', 'type',
 ]);

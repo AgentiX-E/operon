@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { ViewRegistry, LinkageBus } from '../src/index.mjs';
 import {
   createFileSessionStore, createGrantPdp, createFileDecisionStore, createHost,
+  createReviewBoard, REVIEW_BOARD_PENDING_MAX,
   HOST_ERRORS, PDP_EFFECTS,
 } from '../host/index.mjs';
 
@@ -362,4 +363,247 @@ test('an assembled host runs the real gateway over real ports: issue, permit, de
     assert.throws(() => createHost({ dir, policies: [], views: null, bus: new LinkageBus() }), isCode(HOST_ERRORS.INPUT));
     assert.throws(() => createHost({ dir, policies: [], views: new ViewRegistry(), bus: new LinkageBus(), dispatch: 'run' }), isCode(HOST_ERRORS.INPUT));
   });
+});
+
+const boardDoc = () => ({
+  reviewId: 'rev-1',
+  revision: 'r2',
+  digest: 'd-abc',
+  status: 'open',
+  agentAlive: true,
+  openCount: 99,
+  files: [{
+    path: 'docs/a.md',
+    status: 'modified',
+    hunks: [{
+      oldStart: 10,
+      newStart: 10,
+      lines: [
+        { kind: 'delete', content: 'old line' },
+        { kind: 'context', content: 'same' },
+        { kind: 'add', content: 'new line' },
+      ],
+    }],
+  }],
+  threads: [
+    { id: 'th-2', status: 'closed', anchor: { file: 'docs/a.md', line: 11, quote: 'new line' }, replies: [], resolvedBy: 'bob' },
+    { id: 'th-1', status: 'open', anchor: { file: 'docs/a.md', line: 11, quote: 'new line' }, replies: [], resolvedBy: null },
+  ],
+});
+
+const boardArgs = (extra = {}) => ({ reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', ...extra });
+const isReviewCode = isCode(HOST_ERRORS.REVIEW);
+
+test('the review board applies thread, batch, reply, resolve and decide actions to frozen snapshots', () => {
+  const board = createReviewBoard({ review: boardDoc() });
+  const initial = board.snapshot();
+  assert.equal(initial.openCount, 1);
+  assert.equal(Object.isFrozen(initial), true);
+  assert.equal(Object.isFrozen(initial.threads[0]), true);
+
+  const withThread = board.apply({
+    actionId: 'review.thread',
+    args: boardArgs({ file: 'docs/a.md', line: 10, body: 'on context' }),
+    actor: 'alice',
+  });
+  assert.equal(withThread.threads.length, 3);
+  assert.deepEqual(withThread.threads[2], {
+    id: 'th-3',
+    status: 'open',
+    anchor: { file: 'docs/a.md', line: 10, quote: 'same' },
+    replies: [{ author: 'alice', body: 'on context' }],
+    resolvedBy: null,
+  });
+  assert.equal(withThread.openCount, 2);
+  assert.equal(board.snapshot().openCount, 2);
+
+  const batched = board.apply({
+    actionId: 'review.pending',
+    args: boardArgs({
+      threads: [
+        { file: 'docs/a.md', line: 11, body: 'first' },
+        { file: 'docs/a.md', line: 10, body: 'second' },
+      ],
+    }),
+  });
+  assert.equal(batched.threads.length, 5);
+  assert.deepEqual(batched.threads.slice(3).map((t) => [t.id, t.anchor.line, t.anchor.quote, t.status]), [
+    ['th-4', 11, 'new line', 'open'],
+    ['th-5', 10, 'same', 'open'],
+  ]);
+  assert.equal(batched.openCount, 4);
+
+  const replied = board.apply({
+    actionId: 'review.reply',
+    args: boardArgs({ threadId: 'th-1', body: 'fixed' }),
+    actor: 'alice',
+  });
+  assert.deepEqual(replied.threads[1].replies, [{ author: 'alice', body: 'fixed' }]);
+
+  const anon = board.apply({
+    actionId: 'review.reply',
+    args: boardArgs({ threadId: 'th-1', body: 'anonymous note' }),
+  });
+  assert.deepEqual(anon.threads[1].replies[1], { author: null, body: 'anonymous note' });
+
+  const resolved = board.apply({
+    actionId: 'review.resolve',
+    args: boardArgs({ threadId: 'th-1' }),
+    actor: 'bob',
+  });
+  assert.equal(resolved.threads[1].status, 'closed');
+  assert.equal(resolved.threads[1].resolvedBy, 'bob');
+  assert.equal(resolved.openCount, 3);
+
+  const decided = board.apply({
+    actionId: 'review.decide',
+    args: boardArgs({ decision: 'approve' }),
+    actor: 'alice',
+  });
+  assert.equal(decided.status, 'approved');
+  assert.throws(() => board.apply({
+    actionId: 'review.decide',
+    args: boardArgs({ decision: 'comment' }),
+  }), isReviewCode);
+
+  const changes = createReviewBoard({ review: boardDoc() });
+  assert.equal(changes.apply({
+    actionId: 'review.decide',
+    args: boardArgs({ decision: 'request-changes' }),
+  }).status, 'changes-requested');
+
+  const commented = createReviewBoard({ review: boardDoc() });
+  assert.equal(commented.apply({
+    actionId: 'review.decide',
+    args: boardArgs({ decision: 'comment' }),
+  }).status, 'open');
+
+  // A generated id skips an id already used by the existing threads.
+  const colliding = createReviewBoard({
+    review: {
+      ...boardDoc(),
+      threads: [{ id: 'th-2', anchor: { file: 'docs/a.md', line: 11, quote: 'new line' } }],
+    },
+  });
+  const added = colliding.apply({
+    actionId: 'review.thread',
+    args: boardArgs({ file: 'docs/a.md', line: 10, body: 'x' }),
+  });
+  assert.equal(added.threads[1].id, 'th-3');
+});
+
+test('the review board validates actions, context and documents and rejects invalid ones loudly', () => {
+  const board = createReviewBoard({ review: boardDoc() });
+  const before = JSON.stringify(board.snapshot());
+  assert.throws(() => board.apply(null), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => board.apply({ actionId: '', args: {} }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => board.apply({ actionId: 'review.thread', args: null }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => board.apply({ actionId: 'review.thread', args: boardArgs({ file: 'a' }), actor: 5 }), isCode(HOST_ERRORS.INPUT));
+
+  // Stale or missing review context is refused.
+  assert.throws(() => board.apply({
+    actionId: 'review.thread', args: { reviewId: 'other', revision: 'r2', digest: 'd-abc', file: 'docs/a.md', line: 10, body: 'x' },
+  }), isReviewCode);
+  assert.throws(() => board.apply({
+    actionId: 'review.thread', args: { reviewId: 'rev-1', revision: 'r3', digest: 'd-abc', file: 'docs/a.md', line: 10, body: 'x' },
+  }), isReviewCode);
+  assert.throws(() => board.apply({
+    actionId: 'review.thread', args: { reviewId: 'rev-1', revision: 'r2', digest: 'd-9', file: 'docs/a.md', line: 10, body: 'x' },
+  }), isReviewCode);
+  assert.throws(() => board.apply({
+    actionId: 'review.thread', args: { file: 'docs/a.md', line: 10, body: 'x' },
+  }), isReviewCode);
+
+  // Thread specs must anchor a commentable new line in a known file.
+  for (const bad of [
+    { file: '', line: 10, body: 'x' },
+    { file: 'docs/a.md', line: 0, body: 'x' },
+    { file: 'docs/a.md', line: 10, body: '  ' },
+    { file: 'docs/a.md', line: 10, body: 5 },
+    { file: 'missing.md', line: 10, body: 'x' },
+    { file: 'docs/a.md', line: 9, body: 'x' },
+  ]) {
+    assert.throws(() => board.apply({
+      actionId: 'review.thread', args: boardArgs(bad),
+    }), isReviewCode, JSON.stringify(bad));
+  }
+
+  // A pending batch is atomic: a bad second comment leaves the board intact.
+  assert.throws(() => board.apply({
+    actionId: 'review.pending',
+    args: boardArgs({ threads: [{ file: 'docs/a.md', line: 10, body: 'ok' }, { file: 'docs/a.md', line: 9, body: 'bad' }] }),
+  }), isReviewCode);
+  assert.throws(() => board.apply({
+    actionId: 'review.pending',
+    args: boardArgs({ threads: [{ file: 'docs/a.md', line: 10, body: 'a' }, { file: 'docs/a.md', line: 10, body: 'b' }] }),
+  }), isReviewCode);
+  assert.throws(() => board.apply({
+    actionId: 'review.pending', args: boardArgs({ threads: [] }),
+  }), isReviewCode);
+  assert.throws(() => board.apply({
+    actionId: 'review.pending', args: boardArgs({ threads: 'x' }),
+  }), isReviewCode);
+  assert.throws(() => board.apply({
+    actionId: 'review.pending',
+    args: boardArgs({
+      threads: Array.from({ length: REVIEW_BOARD_PENDING_MAX + 1 }, (_, i) => ({ file: 'docs/a.md', line: 10, body: `n${i}` })),
+    }),
+  }), isReviewCode);
+
+  // Replies and resolves require an existing open thread and non-blank body.
+  assert.throws(() => board.apply({ actionId: 'review.reply', args: boardArgs({ threadId: '', body: 'x' }) }), isReviewCode);
+  assert.throws(() => board.apply({ actionId: 'review.reply', args: boardArgs({ threadId: 'th-1', body: ' ' }) }), isReviewCode);
+  assert.throws(() => board.apply({ actionId: 'review.reply', args: boardArgs({ threadId: 'missing', body: 'x' }) }), isReviewCode);
+  assert.throws(() => board.apply({ actionId: 'review.reply', args: boardArgs({ threadId: 'th-2', body: 'x' }) }), isReviewCode);
+  assert.throws(() => board.apply({ actionId: 'review.resolve', args: boardArgs({ threadId: '' }) }), isReviewCode);
+  assert.throws(() => board.apply({ actionId: 'review.resolve', args: boardArgs({ threadId: 'missing' }) }), isReviewCode);
+  assert.throws(() => board.apply({ actionId: 'review.resolve', args: boardArgs({ threadId: 'th-2' }) }), isReviewCode);
+  assert.throws(() => board.apply({ actionId: 'review.decide', args: boardArgs({ decision: 'reject' }) }), isReviewCode);
+  assert.throws(() => board.apply({ actionId: 'review.submit', args: boardArgs({ comments: 'x' }) }), isReviewCode);
+  assert.equal(JSON.stringify(board.snapshot()), before, 'rejected actions leave the snapshot untouched');
+
+  // Document validation is a closed shape.
+  assert.throws(() => createReviewBoard(), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: null }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), reviewId: '' } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), revision: 1.5 } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), digest: '' } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), status: 'done' } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), agentAlive: 'yes' } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), files: 'x' } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), threads: 'x' } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), files: [{ path: '' }] } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), files: [{ path: 'a' }, { path: 'a' }] } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), files: [{ path: 'a', status: 'x' }] } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), files: [{ path: 'a', hunks: 'x' }] } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), files: [{ path: 'a', hunks: [{ oldStart: -1, newStart: 0, lines: [] }] }] } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), files: [{ path: 'a', hunks: [{ oldStart: 0, newStart: 0, lines: 'x' }] }] } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), files: [{ path: 'a', hunks: [{ oldStart: 0, newStart: 0, lines: [{ kind: 'x', content: '' }] }] }] } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), threads: [{ id: '' }] } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), threads: [{ id: 'a' }, { id: 'a' }] } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), threads: [{ id: 'a', status: 'x', anchor: { file: 'f', line: 1, quote: 'q' } }] } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), threads: [{ id: 'a', anchor: { file: '', line: 1, quote: 'q' } }] } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), threads: [{ id: 'a', anchor: { file: 'f', line: 1, quote: 'q' }, replies: 'x' }] } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), threads: [{ id: 'a', anchor: { file: 'f', line: 1, quote: 'q' }, replies: [{ body: '' }] }] } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), threads: [{ id: 'a', anchor: { file: 'f', line: 1, quote: 'q' }, replies: [{ body: 'x', author: 5 }] }] } }), isCode(HOST_ERRORS.INPUT));
+
+  // Defaults are applied when optional fields are omitted.
+  const empty = createReviewBoard({ review: { reviewId: 'r', revision: 0, digest: 'd' } });
+  assert.deepEqual(empty.snapshot(), {
+    reviewId: 'r', revision: 0, digest: 'd', status: 'open', agentAlive: true,
+    openCount: 0, files: [], threads: [],
+  });
+  const defaults = createReviewBoard({
+    review: {
+      reviewId: 'r', revision: 'r1', digest: 'd',
+      files: [{ path: 'a' }],
+      threads: [{ id: 't', anchor: { file: 'a', line: 1, quote: 'q' }, replies: [{ body: 'hello' }] }],
+    },
+  });
+  const snap = defaults.snapshot();
+  assert.equal(snap.files[0].status, 'modified');
+  assert.deepEqual(snap.files[0].hunks, []);
+  assert.equal(snap.threads[0].status, 'open');
+  assert.deepEqual(snap.threads[0].replies, [{ author: null, body: 'hello' }]);
+  assert.equal(snap.threads[0].resolvedBy, null);
 });
