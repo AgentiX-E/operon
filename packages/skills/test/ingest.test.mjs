@@ -71,3 +71,42 @@ test('ingest covers heading-only documents, punctuation headings, and code with 
   assert.equal(emptyCode.chunks.length, 0);
   assert.equal(emptyCode.title, 'file://empty.js');
 });
+
+test('ingest handles parser edge cases without backtracking regexes', () => {
+  // slug: leading, trailing and repeated separators collapse; punctuation-only falls back
+  assert.deepEqual(ingest({ text: '# plain body\nbody' }).chunks[0].steps, [{ op: 'plain-body' }]);
+  assert.deepEqual(ingest({ text: '# -- Foo, Bar! --\nbody' }).chunks[0].steps, [{ op: 'foo-bar' }]);
+  // headings: seven hashes, no whitespace, and bare hash are body text, not headings
+  const notHeadings = ingest({ text: '####### seven\n#NoSpace\n# \nbody' });
+  assert.equal(notHeadings.chunks.length, 1);
+  assert.equal(notHeadings.chunks[0].heading, 'document');
+  // heading with extra spacing is trimmed
+  assert.equal(ingest({ text: '##   spaced\ntext' }).chunks[0].heading, 'spaced');
+
+  // code: export async, export const, async class, indented, identifiers with $ and digits
+  const code = ingest({
+    kind: 'code',
+    text: [
+      'export async function runTask() {}',
+      'export const value = 1;',
+      'async class Box2 {}',
+      '  let $x_1 = 2;',
+      'function 中文() {}',
+      'export',
+      'let',
+      'function   ',
+      'let solo',
+    ].join('\n'),
+  });
+  assert.deepEqual(code.chunks.map((c) => c.heading), ['runTask', 'value', 'Box2', '$x_1', 'solo']);
+
+  // video: spaces around colons, leading colon, trailing colon, timestamp-only line
+  const video = ingest({
+    kind: 'video',
+    text: ['00:05  a : b : c', '00:06 :lead', '00:07 save:', '00:08'].join('\n'),
+  });
+  assert.deepEqual(video.chunks[0].steps, [{ op: 'act', action: 'b: c', label: 'a' }]);
+  assert.deepEqual(video.chunks[1].steps, [{ op: 'act', action: 'lead', label: '' }]);
+  assert.deepEqual(video.chunks[2].steps, [{ op: 'act', action: '', label: 'save' }]);
+  assert.deepEqual(video.chunks[3].steps, [{ op: 'act', action: '', label: '' }]);
+});

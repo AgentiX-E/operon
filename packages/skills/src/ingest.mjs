@@ -16,17 +16,84 @@ export class IngestError extends Error {
   }
 }
 
-const slug = (value) => String(value).toLowerCase().trim()
-  .replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') || 'step';
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+const SPACE = /\s/;
+const IDENT_START = /[A-Za-z_$]/;
+const IDENT_PART = /[\w$]/;
+const KEYWORDS = ['function', 'class', 'def', 'const', 'let'];
+
+// Scan instead of running a quantified negated class over arbitrary input: the
+// replacement is the same, and its cost stays linear in the input length.
+const slug = (value) => {
+  let out = '';
+  for (const ch of String(value).toLowerCase().trim()) {
+    if (WORD_CHAR.test(ch)) out += ch;
+    else if (out.length > 0 && !out.endsWith('-')) out += '-';
+  }
+  const trimmed = out.endsWith('-') ? out.slice(0, -1) : out;
+  return trimmed || 'step';
+};
+
+// `^#{1,6}\s+(.+)$` on a trimmed line, without the adjacent quantifiers.
+const headingOf = (line) => {
+  let hashes = 0;
+  while (hashes < line.length && line[hashes] === '#') hashes += 1;
+  if (hashes < 1 || hashes > 6) return null;
+  const rest = line.slice(hashes);
+  if (rest.length < 2 || !SPACE.test(rest[0])) return null;
+  return rest.slice(1).trim();
+};
+
+// `(?:export\s+)?(?:async\s+)?(?:function|class|def|const|let)\s+name`
+const afterKeyword = (text, word) => {
+  if (!text.startsWith(word)) return null;
+  const next = text[word.length];
+  if (next === undefined || !SPACE.test(next)) return null;
+  return text.slice(word.length).trimStart();
+};
+
+const signatureOf = (line) => {
+  let rest = line.trimStart();
+  const exported = afterKeyword(rest, 'export');
+  if (exported !== null) rest = exported;
+  const asynchronous = afterKeyword(rest, 'async');
+  if (asynchronous !== null) rest = asynchronous;
+  for (const keyword of KEYWORDS) {
+    const body = afterKeyword(rest, keyword);
+    if (body === null) continue;
+    if (!IDENT_START.test(body[0] ?? '')) return null;
+    let end = 1;
+    while (end < body.length && IDENT_PART.test(body[end])) end += 1;
+    return body.slice(0, end);
+  }
+  return null;
+};
+
+// `split(/\s*:\s*/)`: colons split the line and surrounding spaces are
+// dropped, including when the colon is the first or the last character.
+const splitColon = (text) => {
+  const parts = [];
+  let start = 0;
+  for (;;) {
+    const colon = text.indexOf(':', start);
+    if (colon === -1) { parts.push(text.slice(start)); break; }
+    let left = colon;
+    while (left > start && SPACE.test(text[left - 1])) left -= 1;
+    parts.push(text.slice(start, left));
+    start = colon + 1;
+    while (start < text.length && SPACE.test(text[start])) start += 1;
+  }
+  return parts;
+};
 
 function extractDocument(text) {
   const chunks = [];
   let current = { heading: 'document', lines: [] };
   for (const line of text.split('\n')) {
-    const match = /^#{1,6}\s+(.+)$/.exec(line.trim());
-    if (match) {
+    const heading = headingOf(line.trim());
+    if (heading !== null) {
       if (current.lines.some((l) => l.trim().length > 0)) chunks.push(current);
-      current = { heading: match[1].trim(), lines: [] };
+      current = { heading, lines: [] };
     } else {
       current.lines.push(line);
     }
@@ -44,8 +111,7 @@ function extractDocument(text) {
 }
 
 function extractCode(text) {
-  const signatures = [...text.matchAll(/(?:^|\n)\s*(?:export\s+)?(?:async\s+)?(?:function|class|def|const|let)\s+([A-Za-z_$][\w$]*)/g)]
-    .map((m) => m[1]);
+  const signatures = text.split('\n').map(signatureOf).filter((name) => name !== null);
   const uniq = [...new Set(signatures)];
   return uniq.map((name, index) => ({
     index,
@@ -59,7 +125,7 @@ function extractVideo(text) {
   return text.split('\n').map((line) => line.trim()).filter(Boolean)
     .map((line, index) => {
       const cleaned = line.replace(/^\d{1,2}:\d{2}(?::\d{2})?\s*/, '').trim();
-      const [head, ...rest] = cleaned.split(/\s*:\s*/);
+      const [head, ...rest] = splitColon(cleaned);
       return {
         index,
         heading: index === 0 ? 'actions' : `action-${index}`,
