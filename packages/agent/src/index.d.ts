@@ -177,3 +177,34 @@ export interface FrozenAgent {
 export class AgentConfigError extends Error { code: 'E_AGENT_CONFIG'; details: Record<string, unknown> }
 export function hash(value: unknown): string;
 export function canonical(value: unknown): string;
+
+export const OUTBOX_ERRORS: Readonly<Record<string, string>>;
+export interface OutboxEntry {
+  instanceId: string;
+  taskPointer: string;
+  attempt: number;
+  payload: unknown;
+  idempotencyKey: string;
+  digest: string;
+}
+export function createOutboxEntry(input: { instanceId: string; taskPointer: string; attempt?: number; payload?: unknown }): Readonly<OutboxEntry>;
+export function planOutbox(entries: ReadonlyArray<unknown>, options?: { maxAttempts?: number }): {
+  entries: ReadonlyArray<OutboxEntry>;
+  folded: number;
+  foldedKeys: ReadonlyArray<string>;
+  exhausted: number;
+  exhaustedKeys: ReadonlyArray<string>;
+};
+export function dispatchOutbox(entries: ReadonlyArray<unknown>, options: {
+  deliver(entry: Readonly<OutboxEntry>): unknown | Promise<unknown>;
+  maxAttempts?: number;
+}): Promise<{
+  delivered: number;
+  folded: number;
+  ackedKey: string | null;
+  failedKey: string | null;
+  attempts: number;
+  pending: number;
+  exhausted: boolean;
+  code: string | null;
+}>;

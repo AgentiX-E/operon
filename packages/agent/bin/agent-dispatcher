@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+// bin/agent-dispatcher -- deliver outbox entries through a host-injected sink.
+//
+// One JSON job on stdin:
+//   { "entries": [{ "instanceId", "taskPointer", "attempt", "payload" }],
+//     "maxAttempts": 5, "deliverModule": "/abs/path/to/sink.mjs" }
+// The sink module must export `deliver(entry)`; its path may also come from
+// OPERON_AGENT_DISPATCH_MODULE. Entry construction is done here through
+// createOutboxEntry, so a caller cannot forge an idempotency key.
+
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createOutboxEntry, dispatchOutbox, OUTBOX_ERRORS } from '../src/outbox.mjs';
+
+const output = (value, code) => {
+  process.stdout.write(`${JSON.stringify(value)}\n`);
+  process.exitCode = code;
+};
+const invalid = (message) => output({ ok: false, code: 'E_AGENT_JOB_INVALID', message }, 2);
+
+let job;
+try {
+  job = JSON.parse(readFileSync(0, 'utf8'));
+} catch (err) {
+  invalid(`job is not valid JSON: ${err.message}`);
+}
+if (job !== undefined) {
+  if (job === null || typeof job !== 'object' || Array.isArray(job)) invalid('job must be an object');
+  else await run(job);
+}
+
+async function run(input) {
+  if (!Array.isArray(input.entries)) {
+    invalid('entries must be an array');
+    return;
+  }
+  const modulePath = input.deliverModule ?? process.env.OPERON_AGENT_DISPATCH_MODULE;
+  if (typeof modulePath !== 'string' || modulePath.length === 0) {
+    output({ ok: false, code: OUTBOX_ERRORS.SINK_CONTRACT, message: 'no deliverModule or OPERON_AGENT_DISPATCH_MODULE' }, 2);
+    return;
+  }
+  let sink;
+  try {
+    sink = await import(pathToFileURL(resolve(modulePath)).href);
+  } catch (err) {
+    output({ ok: false, code: OUTBOX_ERRORS.SINK_CONTRACT, message: `sink module failed to load: ${err.message}` }, 2);
+    return;
+  }
+  if (typeof sink.deliver !== 'function') {
+    output({ ok: false, code: OUTBOX_ERRORS.SINK_CONTRACT, message: 'sink module must export deliver(entry)' }, 2);
+    return;
+  }
+  let entries;
+  try {
+    entries = input.entries.map((entry) => createOutboxEntry(entry));
+  } catch (err) {
+    output({ ok: false, code: err.code ?? OUTBOX_ERRORS.ENTRY_INVALID, message: err.message }, 2);
+    return;
+  }
+  let result;
+  try {
+    result = await dispatchOutbox(entries, {
+      deliver: sink.deliver,
+      maxAttempts: input.maxAttempts ?? 5,
+    });
+  } catch (err) {
+    output({ ok: false, code: err.code ?? OUTBOX_ERRORS.SINK_CONTRACT, message: err.message }, 2);
+    return;
+  }
+  const ok = result.pending === 0 && !result.exhausted && result.code === null;
+  output({ ...result, ok }, ok ? 0 : 1);
+}

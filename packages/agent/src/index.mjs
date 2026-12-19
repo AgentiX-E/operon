@@ -23,4 +23,5 @@ export {
 export { toEvents, foldAgUiEvents, applyJsonPatch, AguiError, AGUI_ERRORS } from './agui.mjs';
 export { BehaviorLog, redact, redactionComplete } from './history.mjs';
 export { ReviewStore, ReviewError } from './review.mjs';
+export { createOutboxEntry, planOutbox, dispatchOutbox, OUTBOX_ERRORS } from './outbox.mjs';
 export { hash, canonical } from './hash.mjs';

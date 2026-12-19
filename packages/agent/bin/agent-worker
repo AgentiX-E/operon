@@ -1,0 +1,127 @@
+#!/usr/bin/env node
+// bin/agent-worker -- compile a draft or definition and run the pure loop.
+//
+// One JSON job on stdin:
+//   { "draft": { "goal", "steps" } | "definition": { ... },
+//     "mode": "compile" | "run", "input": ..., "values": ...,
+//     "registry": { "tools": [...], "skills": [...] }, "limits": { ... },
+//     "maxRounds": 3, "maxEdits": 10 }
+// One JSON result on stdout. Exit 0 on success, 1 on a named stage refusal,
+// 2 on a malformed job. No step is interpreted before validation, repair,
+// capability resolution and compilation have all succeeded.
+
+import { readFileSync } from 'node:fs';
+import {
+  planToDefinition, diagnose, repairDefinition, resolveCapabilities, compileDraft,
+  interpretStep, runGates,
+} from '../src/index.mjs';
+
+const output = (value, code) => {
+  process.stdout.write(`${JSON.stringify(value)}\n`);
+  process.exitCode = code;
+};
+
+const invalid = (message) => output({ ok: false, code: 'E_AGENT_JOB_INVALID', message }, 2);
+
+let job;
+try {
+  job = JSON.parse(readFileSync(0, 'utf8'));
+} catch (err) {
+  invalid(`job is not valid JSON: ${err.message}`);
+}
+if (job !== undefined) {
+  if (job === null || typeof job !== 'object' || Array.isArray(job)) invalid('job must be an object');
+  else run(job);
+}
+
+function run(input) {
+  const hasDraft = input.draft !== undefined;
+  const hasDefinition = input.definition !== undefined;
+  if (hasDraft === hasDefinition) {
+    invalid('job needs exactly one of draft or definition');
+    return;
+  }
+  const mode = input.mode ?? 'run';
+  if (mode !== 'compile' && mode !== 'run') {
+    invalid('mode must be compile or run');
+    return;
+  }
+
+  let definition;
+  try {
+    definition = hasDraft ? planToDefinition(input.draft) : input.definition;
+  } catch (err) {
+    output({ ok: false, code: err.code ?? 'E_PLAN_INVALID', stage: 'plan', message: err.message }, 1);
+    return;
+  }
+
+  const diagnostics = diagnose(definition);
+  let repaired = null;
+  let candidate = definition;
+  if (diagnostics.length > 0) {
+    repaired = repairDefinition(definition, {
+      maxRounds: input.maxRounds ?? 3,
+      maxEdits: input.maxEdits ?? 10,
+    });
+    candidate = repaired.definition;
+    if (!repaired.ok) {
+      output({
+        ok: false, stage: 'validate', diagnostics: repaired.remaining, repairs: repaired.rounds,
+      }, 1);
+      return;
+    }
+  }
+
+  if (input.registry !== undefined && input.registry !== null) {
+    const resolved = resolveCapabilities(candidate, input.registry);
+    if (!resolved.resolved) {
+      output({ ok: false, stage: 'resolve', missing: resolved.missing, bindings: resolved.bindings }, 1);
+      return;
+    }
+  }
+
+  const compiled = compileDraft(candidate);
+  if (!compiled.ok) {
+    output({ ok: false, stage: 'compile', diagnostics: compiled.diagnostics }, 1);
+    return;
+  }
+  const program = compiled.program;
+  const repairs = repaired ? repaired.rounds : [];
+  if (mode === 'compile') {
+    output({
+      ok: true, mode, digest: program.digest, instructions: program.instructions.length,
+      diagnostics, repairs,
+    }, 0);
+    return;
+  }
+
+  let state = {
+    pc: 0,
+    values: input.values ?? (input.input === undefined ? {} : { input: input.input }),
+    effects: [],
+    steps: 0,
+    toolCalls: 0,
+    done: program.instructions.length === 0,
+  };
+  for (let guard = 0; !state.done && guard <= program.instructions.length; guard += 1) {
+    const step = program.instructions[state.pc];
+    const out = interpretStep(state, step, program);
+    if (out.fault) {
+      output({ ok: false, stage: 'interpret', fault: out.fault, digest: program.digest, state: out.state }, 1);
+      return;
+    }
+    const gates = runGates({ state, effect: out.effect, limits: input.limits ?? {} });
+    if (!gates.ok) {
+      output({
+        ok: false, stage: 'gates', first: gates.first, refusals: gates.refusals,
+        digest: program.digest, state: out.state, repairs,
+      }, 1);
+      return;
+    }
+    state = out.state;
+  }
+  output({
+    ok: true, mode, digest: program.digest, instructions: program.instructions.length,
+    diagnostics, repairs, state, effects: state.effects.length,
+  }, 0);
+}

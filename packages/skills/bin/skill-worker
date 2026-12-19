@@ -1,0 +1,59 @@
+#!/usr/bin/env node
+// bin/skill-worker -- run one skill operation from a JSON job on stdin.
+//
+// Ops: gates { skill, registry, holdout }, search { docs, query, topK },
+// induce { traces, minTraces }, ingest { kind, source, text }.
+// Gates, search, induction and ingestion are pure; the worker only shapes the
+// result and maps a refusal to a non-zero exit code.
+
+import { readFileSync } from 'node:fs';
+import { evaluateGates, buildIndex, search, induceSkill, ingest } from '../src/index.mjs';
+
+const output = (value, code) => {
+  process.stdout.write(`${JSON.stringify(value)}\n`);
+  process.exitCode = code;
+};
+const invalid = (message) => output({ ok: false, code: 'E_SKILL_JOB_INVALID', message }, 2);
+
+let job;
+try {
+  job = JSON.parse(readFileSync(0, 'utf8'));
+} catch (err) {
+  invalid(`job is not valid JSON: ${err.message}`);
+}
+if (job !== undefined) {
+  if (job === null || typeof job !== 'object' || Array.isArray(job)) invalid('job must be an object');
+  else run(job);
+}
+
+function run(input) {
+  try {
+    switch (input.op) {
+      case 'gates': {
+        const result = evaluateGates(input.skill, { registry: input.registry, holdout: input.holdout });
+        output({ ...result }, result.ok ? 0 : 1);
+        return;
+      }
+      case 'search': {
+        const hits = search(buildIndex(input.docs ?? []), input.query ?? '', { topK: input.topK ?? 5 })
+          .map((hit) => ({ id: hit.id, score: hit.score, path: hit.doc.path ?? [], name: hit.doc.name ?? null }));
+        output({ ok: true, op: 'search', result: { hits } }, 0);
+        return;
+      }
+      case 'induce': {
+        const result = induceSkill(input.traces, { minTraces: input.minTraces ?? 1 });
+        output({ ok: true, op: 'induce', result }, 0);
+        return;
+      }
+      case 'ingest': {
+        const resource = ingest({ kind: input.kind, source: input.source, text: input.text });
+        output({ ok: true, op: 'ingest', result: resource }, 0);
+        return;
+      }
+      default:
+        output({ ok: false, code: 'E_SKILL_OP_UNKNOWN', message: `unknown op ${String(input.op)}` }, 2);
+    }
+  } catch (err) {
+    output({ ok: false, code: err.code ?? 'E_SKILL_JOB_INVALID', message: err.message }, 2);
+  }
+}

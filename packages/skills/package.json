@@ -15,6 +15,10 @@
     "@agentix-e/operon-specs": "0.1.0"
   },
   "files": [
-    "src"
-  ]
+    "src",
+    "bin"
+  ],
+  "bin": {
+    "skill-worker": "./bin/skill-worker"
+  }
 }

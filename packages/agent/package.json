@@ -15,6 +15,11 @@
     "@agentix-e/operon-specs": "0.1.0"
   },
   "files": [
-    "src"
-  ]
+    "src",
+    "bin"
+  ],
+  "bin": {
+    "agent-worker": "./bin/agent-worker",
+    "agent-dispatcher": "./bin/agent-dispatcher"
+  }
 }

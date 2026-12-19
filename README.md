@@ -52,8 +52,8 @@ Read the [user guide](docs/user-guide.md) for the concepts and workflows, and th
 ```bash
 npm ci                                   # links the workspace packages under node_modules/@agentix-e
 node scripts/check-imports.mjs           # dependency boundaries, export surface, private/bin shape
-node --test packages/*/test/*.test.mjs   # 144 tests
+node --test packages/*/test/*.test.mjs   # 153 tests
 node scripts/coverage.mjs                # v8 coverage per file: bytes, lines, branches, functions
 ```
 
-The coverage gate requires at least 95% on every dimension for every source file (currently 100.00% on all four dimensions for all 52 source files); the boundary gate forbids `agent` from importing `skills` (and vice versa), forbids `workflow` and `sandbox` from importing each other or `agent`/`skills`, forbids `gateway` from importing any domain package, forbids any package from importing `db-stack`, `operon-lab` or assembly packages, keeps `sandbox` and `gateway` private, and requires every declared export and bin.
+The coverage gate requires at least 95% on every dimension for every source file (currently 100.00% on all four dimensions for all 54 source files); the boundary gate forbids `agent` from importing `skills` (and vice versa), forbids `workflow` and `sandbox` from importing each other or `agent`/`skills`, forbids `gateway` from importing any domain package, forbids any package from importing `db-stack`, `operon-lab` or assembly packages, keeps `sandbox` and `gateway` private, and requires every declared export and bin.

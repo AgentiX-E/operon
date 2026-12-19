@@ -63,7 +63,7 @@ for (const [pkg, count] of Object.entries(expectedDeps)) {
   }
 }
 
-for (const pkg of ['workflow', 'sandbox', 'gateway']) {
+for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills']) {
   const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
   if (pkg === 'workflow' && manifest.private === true) {
     failures.push('packages/workflow/package.json: must not be private');
@@ -86,7 +86,8 @@ const required = {
   specs: ['STORAGE_METHODS', 'ASK_FIELDS', 'ASK_ERRORS', 'BEHAVIOR_FORBIDDEN_FIELDS', 'SKILL_GATE_ORDER', 'NO_POSITION'],
   agent: ['createAgent', 'createWorker', 'planToDefinition', 'compileDraft', 'repairDefinition', 'resolveCapabilities',
     'interpretStep', 'runGates', 'commitBatch', 'parseVerdict', 'DecisionGuard', 'createAskEnvelope', 'answerAsk',
-    'AskSession', 'toEvents', 'foldAgUiEvents', 'applyJsonPatch', 'BehaviorLog', 'ReviewStore'],
+    'AskSession', 'toEvents', 'foldAgUiEvents', 'applyJsonPatch', 'BehaviorLog', 'ReviewStore',
+    'createOutboxEntry', 'planOutbox', 'dispatchOutbox', 'OUTBOX_ERRORS'],
   skills: ['evaluateGates', 'SkillWiki', 'AliasLedger', 'buildIndex', 'search', 'ingest', 'induceSkill',
     'applyEdit', 'refineSkill', 'dueDistill', 'refineSignal'],
   workflow: ['WorkflowError', 'WORKFLOW_ERRORS', 'validateDefinition', 'compileDefinition', 'collectCalls',
