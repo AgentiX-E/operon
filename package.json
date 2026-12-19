@@ -1,0 +1,16 @@
+{
+  "name": "@agentix-e/operon",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test packages/*/test/*.test.mjs",
+    "coverage": "node scripts/coverage.mjs",
+    "check": "node scripts/check-imports.mjs && node --test packages/*/test/*.test.mjs"
+  },
+  "workspaces": [
+    "packages/*"
+  ]
+}

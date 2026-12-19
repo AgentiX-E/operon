@@ -1,0 +1,15 @@
+{
+  "name": "@agentix-e/operon-specs",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Shared contracts and closed vocabularies for Operon. Types and data only: no implementation, no defaults, no environment access.",
+  "main": "./src/index.mjs",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.mjs"
+    }
+  },
+  "files": ["src"]
+}

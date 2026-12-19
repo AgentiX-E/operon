@@ -1,0 +1,22 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/check-imports.mjs
+      - run: node --test packages/*/test/*.test.mjs
+      - run: node scripts/coverage.mjs
+      - name: Check type declarations parse
+        run: |
+          node -e "const fs=require('fs'); for (const p of ['packages/specs/src/index.d.ts','packages/agent/src/index.d.ts','packages/skills/src/index.d.ts']) { const t=fs.readFileSync(p,'utf8'); if (!t.includes('export')) { console.error('empty declarations', p); process.exit(1); } }"

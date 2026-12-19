@@ -1,0 +1,176 @@
+// AG-UI bridge folding: snapshot first, deltas after, interrupts carried whole.
+//
+// A delta applied to a state the client never received patches the wrong
+// baseline, and no amount of event sorting repairs that. The fold therefore
+// refuses a delta that arrives before the single snapshot, refuses a second
+// snapshot, and reports the interrupt as the complete question object rather
+// than as a fragment the client would have to reassemble.
+
+import { AGUI_EVENT_TYPES } from '@agentix-e/operon-specs';
+
+export const AGUI_ERRORS = Object.freeze({
+  UNKNOWN_EVENT: 'E_AGUI_UNKNOWN_EVENT',
+  NO_SNAPSHOT: 'E_AGUI_NO_SNAPSHOT',
+  DUPLICATE_SNAPSHOT: 'E_AGUI_DUPLICATE_SNAPSHOT',
+  BAD_PATCH: 'E_AGUI_BAD_PATCH',
+});
+
+export class AguiError extends Error {
+  constructor(code, message, details = {}) {
+    super(message);
+    this.name = 'AguiError';
+    this.code = code;
+    this.details = details;
+  }
+}
+
+const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+const tokens = (path) => {
+  if (typeof path !== 'string' || !path.startsWith('/')) return null;
+  return path.slice(1).split('/').map((t) => t.replace(/~1/g, '/').replace(/~0/g, '~'));
+};
+
+/**
+ * RFC 6902 subset: add, replace, remove. Returns a new document; the input is
+ * never mutated. Any invalid path or op raises rather than silently skipping.
+ */
+export function applyJsonPatch(document, patch) {
+  if (!Array.isArray(patch)) throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'patch must be an array');
+  let doc = clone(document);
+  for (const op of patch) {
+    if (op === null || typeof op !== 'object' || !['add', 'replace', 'remove'].includes(op.op)) {
+      throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'unsupported patch op', { op: op?.op });
+    }
+    const parts = tokens(op.path);
+    if (!parts || parts.length === 0) throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'invalid path', { path: op.path });
+    let parent = doc;
+    for (const token of parts.slice(0, -1)) {
+      if (parent === null || typeof parent !== 'object' || !(token in parent)) {
+        throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'path does not exist', { path: op.path });
+      }
+      parent = parent[token];
+    }
+    const leaf = parts.at(-1);
+    if (op.op === 'remove') {
+      if (Array.isArray(parent)) {
+        const index = Number(leaf);
+        if (!Number.isInteger(index) || index < 0 || index >= parent.length) {
+          throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'array index out of range', { path: op.path });
+        }
+        parent.splice(index, 1);
+      } else {
+        if (!(leaf in parent)) throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'path does not exist', { path: op.path });
+        delete parent[leaf];
+      }
+      continue;
+    }
+    if (op.value === undefined) throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'add/replace needs a value', { path: op.path });
+    if (Array.isArray(parent)) {
+      if (op.op === 'add') {
+        const index = leaf === '-' ? parent.length : Number(leaf);
+        if (!Number.isInteger(index) || index < 0 || index > parent.length) {
+          throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'array index out of range', { path: op.path });
+        }
+        parent.splice(index, 0, clone(op.value));
+      } else {
+        const index = Number(leaf);
+        if (!Number.isInteger(index) || index < 0 || index >= parent.length) {
+          throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'array index out of range', { path: op.path });
+        }
+        parent[index] = clone(op.value);
+      }
+    } else {
+      if (op.op === 'replace' && !(leaf in parent)) {
+        throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'replace target does not exist', { path: op.path });
+      }
+      parent[leaf] = clone(op.value);
+    }
+  }
+  return doc;
+}
+
+/**
+ * Build the event sequence for one run view:
+ *   RUN_STARTED -> STATE_SNAPSHOT (exactly one) -> STATE_DELTA* ->
+ *   TEXT_MESSAGE_CONTENT* -> CUSTOM on_interrupt? -> RUN_FINISHED?
+ */
+export function toEvents(run) {
+  if (run === null || typeof run !== 'object' || typeof run.runId !== 'string') {
+    throw new AguiError(AGUI_ERRORS.UNKNOWN_EVENT, 'run needs a runId');
+  }
+  const events = [
+    { type: 'RUN_STARTED', runId: run.runId },
+    { type: 'STATE_SNAPSHOT', runId: run.runId, snapshot: clone(run.state ?? {}) },
+  ];
+  for (const delta of run.patches ?? []) {
+    events.push({ type: 'STATE_DELTA', runId: run.runId, delta: clone(delta) });
+  }
+  for (const message of run.messages ?? []) {
+    events.push({
+      type: 'TEXT_MESSAGE_CONTENT',
+      runId: run.runId,
+      messageId: message.id ?? 'm-0',
+      role: message.role ?? 'assistant',
+      delta: message.content ?? '',
+    });
+  }
+  if (run.interrupt) {
+    events.push({
+      type: 'CUSTOM',
+      runId: run.runId,
+      name: 'on_interrupt',
+      value: clone(run.interrupt),
+    });
+  }
+  if (run.finished) {
+    events.push({ type: 'RUN_FINISHED', runId: run.runId, status: run.status ?? 'completed' });
+  }
+  return events;
+}
+
+/** Fold an event sequence back into a client-visible state. */
+export function foldAgUiEvents(events) {
+  if (!Array.isArray(events)) throw new AguiError(AGUI_ERRORS.UNKNOWN_EVENT, 'events must be an array');
+  const view = {
+    runId: null,
+    snapshot: null,
+    messages: [],
+    interrupt: null,
+    finished: false,
+    status: null,
+    deltaCount: 0,
+  };
+  for (const event of events) {
+    if (event === null || typeof event !== 'object' || !AGUI_EVENT_TYPES.includes(event.type)) {
+      throw new AguiError(AGUI_ERRORS.UNKNOWN_EVENT, 'unknown event type', { type: event?.type });
+    }
+    switch (event.type) {
+      case 'RUN_STARTED':
+        view.runId = event.runId;
+        break;
+      case 'STATE_SNAPSHOT':
+        if (view.snapshot !== null) throw new AguiError(AGUI_ERRORS.DUPLICATE_SNAPSHOT, 'snapshot arrived twice');
+        view.snapshot = clone(event.snapshot);
+        break;
+      case 'STATE_DELTA':
+        if (view.snapshot === null) throw new AguiError(AGUI_ERRORS.NO_SNAPSHOT, 'delta arrived before snapshot');
+        view.snapshot = applyJsonPatch(view.snapshot, event.delta);
+        view.deltaCount += 1;
+        break;
+      case 'TEXT_MESSAGE_CONTENT':
+        view.messages.push({ messageId: event.messageId, role: event.role, content: event.delta });
+        break;
+      case 'CUSTOM':
+        if (event.name === 'on_interrupt') view.interrupt = clone(event.value);
+        break;
+      case 'RUN_INTERRUPTED':
+        view.interrupt = clone(event.value ?? event.question ?? null);
+        break;
+      case 'RUN_FINISHED':
+        view.finished = true;
+        view.status = event.status ?? 'completed';
+        break;
+    }
+  }
+  return view;
+}

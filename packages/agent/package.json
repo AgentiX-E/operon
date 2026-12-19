@@ -1,0 +1,20 @@
+{
+  "name": "@agentix-e/operon-agent",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Operon agent: planning, compilation, bounded repair, pure step interpretation, verdicts, AskUser, AG-UI folding, behaviour history, and review protocol.",
+  "main": "./src/index.mjs",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.mjs"
+    }
+  },
+  "dependencies": {
+    "@agentix-e/operon-specs": "0.1.0"
+  },
+  "files": [
+    "src"
+  ]
+}

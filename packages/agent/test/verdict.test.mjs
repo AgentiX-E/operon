@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parseVerdict, DecisionGuard, VERDICT_ERRORS } from '../src/verdict.mjs';
+
+test('parseVerdict accepts only a bare object with status, score, reason', () => {
+  const good = parseVerdict('{"status":"pass","score":0.9,"reason":"ok"}');
+  assert.equal(good.ok, true);
+  assert.deepEqual(good.verdict, { status: 'pass', score: 0.9, reason: 'ok' });
+  assert.equal(Object.isFrozen(good.verdict), true);
+  assert.equal(parseVerdict(42).error, VERDICT_ERRORS.NOT_JSON);
+  assert.equal(parseVerdict('not json').error, VERDICT_ERRORS.NOT_JSON);
+  assert.equal(parseVerdict('[]').error, VERDICT_ERRORS.NOT_JSON);
+  assert.equal(parseVerdict('null').error, VERDICT_ERRORS.NOT_JSON);
+  assert.equal(parseVerdict('{"status":"pass","score":0.5,"reason":"ok","extra":1}').error, VERDICT_ERRORS.UNKNOWN_FIELD);
+  assert.equal(parseVerdict('{"status":"pass","score":0.5}').error, VERDICT_ERRORS.MISSING_FIELD);
+  assert.equal(parseVerdict('{"status":"maybe","score":0.5,"reason":"x"}').error, VERDICT_ERRORS.BAD_STATUS);
+  assert.equal(parseVerdict('{"status":"pass","score":2,"reason":"x"}').error, VERDICT_ERRORS.BAD_SCORE);
+  assert.equal(parseVerdict('{"status":"pass","score":"1","reason":"x"}').error, VERDICT_ERRORS.BAD_SCORE);
+  assert.equal(parseVerdict('{"status":"pass","score":0.5,"reason":""}').error, VERDICT_ERRORS.BAD_REASON);
+});
+
+test('DecisionGuard maps verdicts to accept/reject/escalate with reasons', () => {
+  assert.throws(() => new DecisionGuard({ minScore: 2 }), TypeError);
+  const guard = new DecisionGuard({ minScore: 0.8 });
+  assert.deepEqual(guard.decide({ status: 'pass', score: 0.9, reason: 'x' }), { decision: 'accept', reason: 'verdict-pass' });
+  assert.deepEqual(guard.decide({ status: 'fail', score: 0.0, reason: 'x' }), { decision: 'reject', reason: 'verdict-fail' });
+  assert.deepEqual(guard.decide({ status: 'needs_human', score: 1, reason: 'x' }), { decision: 'escalate', reason: 'verdict-needs-human' });
+  assert.deepEqual(guard.decide({ status: 'pass', score: 0.5, reason: 'x' }), { decision: 'escalate', reason: 'below-min-score' });
+  assert.deepEqual(guard.decide({ status: 'pass', score: 0.9, reason: 'x' }, { irreversible: true, requireExplicitForIrreversible: true }),
+    { decision: 'escalate', reason: 'irreversible-requires-explicit' });
+  assert.equal(guard.decide({ status: 'pass', score: 0.9, reason: 'x' }, { irreversible: true }).decision, 'accept');
+  assert.deepEqual(guard.decide(null), { decision: 'escalate', reason: 'invalid-verdict' });
+  assert.deepEqual(guard.decide({ status: 'weird' }), { decision: 'escalate', reason: 'invalid-verdict' });
+
+  const permissive = new DecisionGuard({ minScore: 0, acceptStatuses: ['pass', 'needs_human'] });
+  assert.equal(permissive.decide({ status: 'needs_human', score: 0.1, reason: 'x' }).decision, 'accept');
+  assert.equal(permissive.decide({ status: 'fail', score: 0.1, reason: 'x' }).decision, 'reject');
+});

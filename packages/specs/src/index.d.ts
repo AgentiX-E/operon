@@ -1,0 +1,301 @@
+// @agentix-e/operon-specs -- type declarations.
+// Types and closed-vocabulary constants only; no implementation, no defaults,
+// no environment access.
+
+export const CAPABILITIES: readonly ['agent', 'sandbox', 'skills', 'gateway'];
+export const TASK_KINDS: readonly [
+  'call', 'do', 'fork', 'emit', 'for', 'listen', 'raise', 'run', 'set', 'switch', 'try', 'wait',
+];
+export const RUN_STATES: readonly [
+  'created', 'running', 'waiting', 'suspended', 'completed', 'failed', 'cancelled',
+];
+
+export const STORAGE_METHODS: readonly [
+  'append', 'read', 'position', 'fold', 'checkpoint', 'fence', 'mirror', 'view', 'promote',
+];
+export const STORAGE_IDEMPOTENCY_SCOPES: readonly ['content', 'intent'];
+export const STORAGE_WRITE_ORDER: readonly ['idempotent-fold', 'epoch-fence', 'cas'];
+export const STORAGE_ERRORS: Readonly<{
+  EPOCH_FENCED: 'E_STORAGE_EPOCH_FENCED';
+  POSITION_CONFLICT: 'E_STORAGE_POSITION_CONFLICT';
+  IDEMPOTENCY_CONFLICT: 'E_STORAGE_IDEMPOTENCY_CONFLICT';
+  NOT_FOUND: 'E_STORAGE_NOT_FOUND';
+  READ_ONLY: 'E_STORAGE_READ_ONLY';
+  UNSUPPORTED: 'E_STORAGE_UNSUPPORTED';
+  SCHEMA: 'E_STORAGE_SCHEMA';
+}>;
+
+export const ASK_FIELDS: readonly [
+  'questionId', 'questionHash', 'slots', 'options', 'defaultPolicy', 'blocking',
+  'timeoutTicks', 'dedupeKey', 'generation', 'irreversible', 'actorScope', 'source',
+];
+export const ASK_ERRORS: readonly [
+  'E_ASK_UNKNOWN_FIELD', 'E_ASK_MISSING_REQUIRED', 'E_ASK_GENERATION_MISMATCH',
+  'E_ASK_DUPLICATE_ANSWER', 'E_ASK_EXPIRED', 'E_ASK_CLOSED', 'E_ASK_UNAUTHORIZED_ACTOR',
+];
+export const ASK_POLICIES: readonly ['safe-guess-with-assumption', 'suspend-for-human'];
+export const ASK_ANSWER_FIELDS: readonly [
+  'answerId', 'questionHash', 'optionValue', 'value', 'generation', 'actor', 'atTick',
+];
+
+export const BEHAVIOR_FORBIDDEN_FIELDS: readonly [
+  'reflection', 'optimization', 'skillGeneration', 'trainingSignal',
+  'promptUpdate', 'reward', 'gradient',
+];
+export const BEHAVIOR_ALLOWED_FIELDS: readonly string[];
+export const BEHAVIOR_ERRORS: Readonly<Record<string, string>>;
+
+export const SKILL_GATE_ORDER: readonly ['safety', 'executability', 'completeness', 'lift'];
+export const SKILL_ERRORS: Readonly<Record<string, string>>;
+
+export const VERDICT_STATUSES: readonly ['pass', 'fail', 'needs_human'];
+export const DECISIONS: readonly ['accept', 'reject', 'escalate'];
+
+export const AGUI_EVENT_TYPES: readonly [
+  'RUN_STARTED', 'STATE_SNAPSHOT', 'STATE_DELTA', 'TEXT_MESSAGE_CONTENT',
+  'CUSTOM', 'RUN_INTERRUPTED', 'RUN_FINISHED',
+];
+
+export const REVIEW_DECISIONS: readonly ['approve', 'request-changes', 'comment'];
+export const REVIEW_ERRORS: Readonly<Record<string, string>>;
+
+// ── Branded primitives ───────────────────────────────────────────────────
+
+export type Position = number & { readonly __brand: 'Position' };
+export const NO_POSITION: Position;
+export type JsonValue =
+  | string | number | boolean | null
+  | JsonValue[] | { [key: string]: JsonValue };
+
+// ── Five-key thin envelope ───────────────────────────────────────────────
+
+export interface Envelope<T> {
+  results: T[];
+  applied: number;
+  degraded: boolean;
+  checks: Record<string, unknown>;
+  explain: Record<string, unknown>;
+}
+
+// ── StoragePort ──────────────────────────────────────────────────────────
+//
+// The generic persistence port a host injects into an assembly. Nine methods;
+// no tenth. Every write obeys the fixed order
+//   idempotent fold -> epoch fence -> CAS
+// and reports the position it committed at. Every read reports the position it
+// observed together with the applied barrier, never a silently stale view.
+
+export interface StorageIdempotency {
+  key: string;
+  /** content: same key must carry the same digest; intent: same key replays. */
+  scope: 'content' | 'intent';
+}
+
+export interface StorageRequest<T> {
+  epoch: number;
+  /** CAS guard: null means "append at the current head". */
+  expectedPosition: Position | null;
+  idempotency?: StorageIdempotency;
+  body: T;
+}
+
+export interface StorageReceipt {
+  position: Position;
+  digest: string;
+  replayed: boolean;
+  /** Position the backend had actually applied when the receipt was written. */
+  appliedPosition: Position;
+}
+
+export interface StorageError extends Error {
+  code:
+    | 'E_STORAGE_EPOCH_FENCED'
+    | 'E_STORAGE_POSITION_CONFLICT'
+    | 'E_STORAGE_IDEMPOTENCY_CONFLICT'
+    | 'E_STORAGE_NOT_FOUND'
+    | 'E_STORAGE_READ_ONLY'
+    | 'E_STORAGE_UNSUPPORTED'
+    | 'E_STORAGE_SCHEMA';
+  details: Record<string, unknown>;
+}
+
+export interface PositionReport {
+  position: Position;
+  committedPosition: Position;
+  appliedPosition: Position;
+  epoch: number;
+}
+
+export interface ReadRequest {
+  after: Position;
+  limit?: number;
+  /** When true, a read behind appliedPosition reports barrier 'pending'. */
+  requireApplied?: boolean;
+}
+
+export interface ReadResult {
+  records: Array<{ position: Position; digest: string; body: JsonValue }>;
+  position: Position;
+  appliedPosition: Position;
+  barrier: 'satisfied' | 'pending';
+}
+
+export interface FoldRequest {
+  projection: string;
+  from: Position | null;
+  to: Position | null;
+  epoch: number;
+}
+
+export interface FoldResult {
+  projection: string;
+  position: Position;
+  digest: string;
+  state: JsonValue;
+}
+
+export interface CheckpointRequest {
+  runId: string;
+  position: Position;
+  digest: string;
+  epoch: number;
+}
+
+export interface CheckpointResult {
+  runId: string;
+  position: Position;
+  digest: string;
+  written: boolean;
+}
+
+export interface FenceRequest {
+  owner: string;
+  epoch: number;
+}
+
+export interface FenceResult {
+  owner: string;
+  epoch: number;
+  fenced: boolean;
+}
+
+export interface MirrorRequest {
+  sourceCluster: string;
+  upTo: Position;
+  ref: string;
+}
+
+export interface MirrorResult {
+  mirrored: number;
+  position: Position;
+  ref: string;
+}
+
+export interface ViewRequest {
+  name: string;
+  params?: Record<string, JsonValue>;
+  atPosition?: Position;
+}
+
+export interface ViewResult {
+  name: string;
+  asOf: Position;
+  appliedPosition: Position;
+  rows: JsonValue[];
+}
+
+export interface PromoteRequest {
+  ref: string;
+  expectedDigest: string;
+  epoch: number;
+}
+
+export interface PromoteResult {
+  position: Position;
+  digest: string;
+  promoted: boolean;
+}
+
+export interface StoragePort {
+  append<T>(req: StorageRequest<T>): Promise<StorageReceipt>;
+  read(req: ReadRequest): Promise<ReadResult>;
+  position(): Promise<PositionReport>;
+  fold(req: FoldRequest): Promise<FoldResult>;
+  checkpoint(req: CheckpointRequest): Promise<CheckpointResult>;
+  fence(req: FenceRequest): Promise<FenceResult>;
+  mirror(req: MirrorRequest): Promise<MirrorResult>;
+  view(req: ViewRequest): Promise<ViewResult>;
+  promote(req: PromoteRequest): Promise<PromoteResult>;
+}
+
+// ── Ports injected into an assembly ──────────────────────────────────────
+
+export interface SandboxRunRequest {
+  command: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  tier?: 'S0' | 'S1' | 'S2' | 'S3' | 'S4';
+  timeoutMs?: number;
+}
+
+export interface SandboxRunResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  artifacts?: Array<{ path: string; digest: string }>;
+}
+
+export interface SandboxProvider {
+  run(req: SandboxRunRequest): Promise<SandboxRunResult>;
+}
+
+export interface IWorkflowClient {
+  start(def: unknown, input: JsonValue, opts: Record<string, unknown>): Promise<{ runId: string; position: Position; digest: string }>;
+  signal(runId: string, event: unknown): Promise<void>;
+  inspect(runId: string): Promise<unknown>;
+}
+
+export interface AgentConfig {
+  workflow: IWorkflowClient;
+  sandbox: SandboxProvider;
+  history: BehaviorLog;
+  skillIndex?: SkillIndex;
+  memory?: MemoryPort;
+  limits?: { maxReplan?: number; maxSteps?: number; maxToolCalls?: number };
+}
+
+export interface BehaviorRecord {
+  runId: string;
+  generation: number;
+  parentLsn: string;
+  kind: string;
+  [key: string]: JsonValue;
+}
+
+export interface BehaviorLog {
+  append(record: BehaviorRecord): { ok: boolean; lsn?: number; digest?: string; error?: string; field?: string };
+  read(afterLsn?: number): BehaviorRecord[];
+  head(): { lsn: number; digest: string };
+  verify(): { ok: boolean; error?: string; lsn?: number };
+}
+
+export interface SkillIndex {
+  retrieve(query: string, opts?: { topK?: number }): SkillEntry[];
+}
+
+export interface SkillEntry {
+  id: string;
+  path?: string[];
+  steps: Array<{ op: string; [key: string]: JsonValue }>;
+  [key: string]: JsonValue;
+}
+
+export interface MemoryPort {
+  remember(entry: Record<string, JsonValue>): Promise<void>;
+  recall(query: string): Promise<Array<Record<string, JsonValue>>>;
+}
+
+export interface PolicyDecision {
+  allow: boolean;
+  reason?: string;
+}

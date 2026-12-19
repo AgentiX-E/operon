@@ -1,0 +1,26 @@
+// @agentix-e/operon-agent -- public export surface.
+//
+// Assembly:  createAgent, createWorker
+// Compile:   planToDefinition, compileDraft, diagnose, repairDefinition,
+//            resolveCapabilities, replan
+// Loop:      interpretStep, runGates, commitBatch
+// Verdict:   parseVerdict, DecisionGuard
+// AskUser:   createAskEnvelope, validateAskEnvelope, answerAsk, AskSession
+// AG-UI:     toEvents, foldAgUiEvents, applyJsonPatch
+// History:   BehaviorLog, redact, redactionComplete
+// Review:    ReviewStore
+
+export { createAgent, createWorker, AgentConfigError } from './assembly.mjs';
+export {
+  planToDefinition, diagnose, compileDraft, repairDefinition, resolveCapabilities,
+  replan, CompileError, COMPILER_ERRORS,
+} from './compiler.mjs';
+export { interpretStep, runGates, commitBatch, LOOP_ERRORS } from './loop.mjs';
+export { parseVerdict, DecisionGuard, VERDICT_ERRORS } from './verdict.mjs';
+export {
+  createAskEnvelope, validateAskEnvelope, answerAsk, AskSession, AskError,
+} from './askuser.mjs';
+export { toEvents, foldAgUiEvents, applyJsonPatch, AguiError, AGUI_ERRORS } from './agui.mjs';
+export { BehaviorLog, redact, redactionComplete } from './history.mjs';
+export { ReviewStore, ReviewError } from './review.mjs';
+export { hash, canonical } from './hash.mjs';
