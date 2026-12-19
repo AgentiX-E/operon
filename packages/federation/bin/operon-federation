@@ -1,0 +1,84 @@
+#!/usr/bin/env node
+// bin/operon-federation -- drive the federation edge with one JSON job.
+//
+// Jobs (one object on stdin, one JSON result on stdout):
+//   { "op": "reference", "reference": {...} }
+//   { "op": "replicate", "epoch"?: 1, "payloads"?: [...] }
+//   { "op": "promote", "epoch"?: 1, "payloads"?: [...], "to": 2 }
+//   { "op": "read", "epoch"?: 1, "payloads"?: [...], "partition"?: true }
+//   { "op": "parity", "left": {...}, "right": {...} }
+// Malformed jobs exit 2; named refusals exit 1; success exits 0.
+
+import { readFileSync } from 'node:fs';
+import {
+  FEDERATION_ERRORS, assertParity, createFederation, createSite, verifyReference,
+} from '../src/index.mjs';
+
+const output = (value, code) => {
+  process.stdout.write(`${JSON.stringify(value)}\n`);
+  process.exitCode = code;
+};
+const invalid = (message) => output({ ok: false, code: FEDERATION_ERRORS.JOB_INVALID, message }, 2);
+
+let job;
+try {
+  job = JSON.parse(readFileSync(0, 'utf8'));
+} catch (err) {
+  invalid(`job is not valid JSON: ${err.message}`);
+}
+if (job !== undefined) {
+  if (job === null || typeof job !== 'object' || Array.isArray(job)) invalid('job must be an object');
+  else run(job);
+}
+
+function pair(input) {
+  const epoch = input.epoch ?? 1;
+  const home = createSite({ epoch });
+  const mirror = createSite({ epoch, role: 'mirror' });
+  const edge = createFederation({ home, mirror });
+  for (const payload of input.payloads ?? []) edge.write(payload);
+  return { home, edge };
+}
+
+function run(input) {
+  try {
+    const op = input.op;
+    if (op === 'reference') {
+      output({ ok: true, reference: verifyReference(input.reference) }, 0);
+      return;
+    }
+    if (op === 'replicate') {
+      const { home, edge } = pair(input);
+      const summary = edge.replicate();
+      output({ ok: true, references: home.entries().map((entry) => entry.reference), summary }, 0);
+      return;
+    }
+    if (op === 'promote') {
+      const { home, edge } = pair(input);
+      edge.replicate();
+      const promoted = edge.promote(input.to);
+      let fenced = null;
+      try {
+        home.append({ after: 'promotion' });
+      } catch (err) {
+        fenced = err.code;
+      }
+      output({ ok: true, promoted, fenced, read: edge.read() }, 0);
+      return;
+    }
+    if (op === 'read') {
+      const { edge } = pair(input);
+      edge.replicate();
+      if (input.partition === true) edge.setPartition(true);
+      output({ ok: true, read: edge.read() }, 0);
+      return;
+    }
+    if (op === 'parity') {
+      output({ ok: true, ...assertParity(input.left, input.right) }, 0);
+      return;
+    }
+    invalid(`unknown op ${JSON.stringify(op)}`);
+  } catch (err) {
+    output({ ok: false, code: err.code, message: err.message }, 1);
+  }
+}

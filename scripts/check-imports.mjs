@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
 
-const PACKAGES = ['specs', 'agent', 'skills', 'workflow', 'sandbox', 'gateway', 'node', 'cluster'];
+const PACKAGES = ['specs', 'agent', 'skills', 'workflow', 'sandbox', 'gateway', 'node', 'cluster', 'federation'];
 const importRe = /(?:from\s+|import\s*\()\s*['"]([^'"]+)['"]/g;
 for (const pkg of PACKAGES) {
   const dir = join(root, 'packages', pkg, 'src');
@@ -54,7 +54,7 @@ for (const pkg of PACKAGES) {
   }
 }
 
-const expectedDeps = { specs: 0, agent: 1, skills: 1, workflow: 1, sandbox: 1, gateway: 1, node: 1, cluster: 1 };
+const expectedDeps = { specs: 0, agent: 1, skills: 1, workflow: 1, sandbox: 1, gateway: 1, node: 1, cluster: 1, federation: 1 };
 for (const [pkg, count] of Object.entries(expectedDeps)) {
   const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
   const deps = Object.keys(manifest.dependencies ?? {});
@@ -63,7 +63,7 @@ for (const [pkg, count] of Object.entries(expectedDeps)) {
   }
 }
 
-for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'node', 'cluster']) {
+for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'node', 'cluster', 'federation']) {
   const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
   if (pkg === 'workflow' && manifest.private === true) {
     failures.push('packages/workflow/package.json: must not be private');
@@ -79,6 +79,9 @@ for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'node', 
   }
   if (pkg === 'cluster' && manifest.private === true) {
     failures.push('packages/cluster/package.json: must not be private');
+  }
+  if (pkg === 'federation' && manifest.private === true) {
+    failures.push('packages/federation/package.json: must not be private');
   }
   for (const [name, target] of Object.entries(manifest.bin ?? {})) {
     if (typeof target !== 'string' || target === '') failures.push(`packages/${pkg}/package.json: bin ${name} has no target`);
@@ -120,6 +123,9 @@ const required = {
     'readHeader', 'authenticate', 'authorize', 'readExpectedLsn', 'createIdempotencyStore',
     'CLUSTER_ROUTES', 'resolveRoute', 'splitTarget', 'parseCursor', 'resumeEvents', 'encodeSseFrame',
     'encodeSseEvents', 'createCluster', 'createClusterServer'],
+  federation: ['FederationError', 'FEDERATION_ERRORS', 'canonical', 'hash', 'createReference',
+    'verifyReference', 'decisionDigest', 'assertParity', 'createSite', 'SITE_ROLES', 'SITE_CONTRACT',
+    'createFederation'],
 };
 for (const [pkg, names] of Object.entries(required)) {
   const mod = await import(pathToFileURL(join(root, 'packages', pkg, 'src', 'index.mjs')).href);

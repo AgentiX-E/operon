@@ -18,7 +18,7 @@ Each suite is an acceptance test whose assertions are named and stored in `evide
 
 The lab has no third-party dependency in its core suites: most suites import only the Node standard library. Optional external tools (solvers, a TLA+ checker, host builds) are loaded at run time from the environment.
 
-The package sources for `@agentix-e/operon-specs`, `@agentix-e/operon-workflow`, `@agentix-e/operon-sandbox`, `@agentix-e/operon-gateway`, `@agentix-e/operon-agent`, `@agentix-e/operon-skills`, `@agentix-e/operon-node` and `@agentix-e/operon-cluster` live in `packages/` of this repository with their tests and CI gates:
+The package sources for `@agentix-e/operon-specs`, `@agentix-e/operon-workflow`, `@agentix-e/operon-sandbox`, `@agentix-e/operon-gateway`, `@agentix-e/operon-agent`, `@agentix-e/operon-skills`, `@agentix-e/operon-node`, `@agentix-e/operon-cluster` and `@agentix-e/operon-federation` live in `packages/` of this repository with their tests and CI gates:
 
 ```bash
 npm ci
@@ -27,7 +27,7 @@ node --test packages/*/test/*.test.mjs
 node scripts/coverage.mjs
 ```
 
-They are consumed by local path until published; `packages/sandbox` is private and carries the `sandbox-gateway` executable, `packages/gateway` is private and carries `operon-gateway`, `packages/workflow` carries `operon-worker`, `packages/agent` carries `agent-worker` and `agent-dispatcher`, `packages/skills` carries `skill-worker`, `packages/node` carries `operon-node` (capability resolution, the single-host assembly lifecycle, and the reference `StoragePort` over a digest-chained fsync journal), and `packages/cluster` carries `operon-cluster` (route table, RFC 9457 problems, five-key envelope, PEP authorization, idempotency window, SSE resumption and injected-port dispatch).
+They are consumed by local path until published; `packages/sandbox` is private and carries the `sandbox-gateway` executable, `packages/gateway` is private and carries `operon-gateway`, `packages/workflow` carries `operon-worker`, `packages/agent` carries `agent-worker` and `agent-dispatcher`, `packages/skills` carries `skill-worker`, `packages/node` carries `operon-node` (capability resolution, the single-host assembly lifecycle, and the reference `StoragePort` over a digest-chained fsync journal), `packages/cluster` carries `operon-cluster` (route table, RFC 9457 problems, five-key envelope, PEP authorization, idempotency window, SSE resumption and injected-port dispatch), and `packages/federation` carries `operon-federation` (home and mirror sites, immutable references, degraded mirror reads, epoch-fenced promotion and decision parity).
 
 CLI entry points read one JSON job from stdin and print one JSON result:
 
@@ -36,7 +36,8 @@ CLI entry points read one JSON job from stdin and print one JSON result:
 - `skill-worker` takes `{op}` with one of `gates`, `search`, `induce`, `ingest` and returns the pure result; a gate refusal exits 1 with its stable code.
 - `operon-node` takes `{op}` as `capabilities` (profile or bits to echo and process plan), `assemble` (resolve capabilities, validate and open storage, run the lifecycle and report position), `append` (append through the reference storage with the fixed fold → fence → CAS order), or `position`; a malformed job exits 2 and a refusal exits 1 with its stable code.
 - `operon-cluster` takes `{op}` as `routes` (the frozen route manifest), `route` (resolve a method and path to its operation, scope, idempotency flag, params and query), `problem` (map a code to its RFC 9457 document), or `envelope` (validate the five-key envelope); a malformed job exits 2 and a refusal exits 1 with its stable code.
-- Every package other than `specs` depends only on `packages/specs`; `packages/agent` and `packages/skills` never import each other, `workflow` and `sandbox` never import each other or `agent`/`skills`, and `gateway` and `cluster` import no domain package.
+- `operon-federation` takes `{op}` as `reference` (verify an immutable reference), `replicate` (write payloads on the home and report the replication summary and references), `promote` (replicate, promote to a higher epoch and report the fenced old home), `read` (report the mirror projection, optionally partitioned) or `parity` (compare two decision digests); a malformed job exits 2 and a refusal exits 1 with its stable code.
+- Every package other than `specs` depends only on `packages/specs`; `packages/agent` and `packages/skills` never import each other, `workflow` and `sandbox` never import each other or `agent`/`skills`, and `gateway`, `cluster` and `federation` import no domain package.
 
 ## 2. Core concepts
 

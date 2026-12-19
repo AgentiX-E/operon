@@ -1,0 +1,24 @@
+{
+  "name": "@agentix-e/operon-federation",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Operon federation assembly: home and mirror sites, immutable content references, read-only mirror replication, epoch-fenced promotion and cross-DC decision parity.",
+  "main": "./src/index.mjs",
+  "types": "./src/index.d.ts",
+  "bin": {
+    "operon-federation": "./bin/operon-federation"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.mjs"
+    }
+  },
+  "dependencies": {
+    "@agentix-e/operon-specs": "0.1.0"
+  },
+  "files": [
+    "src",
+    "bin"
+  ]
+}
