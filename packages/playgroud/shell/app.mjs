@@ -22,6 +22,7 @@ import {
   buildPanelBar,
   movePanelFocus,
   PANEL_LIMIT,
+  createReviewDrafts,
 } from '../src/index.mjs';
 import { mountTree } from './mount.mjs';
 import { LABELS } from './labels.mjs';
@@ -54,12 +55,22 @@ function clearAlert({ onlyTransient = false } = {}) {
   alert.remove();
 }
 
+function memoryStorage() {
+  const values = new Map();
+  return {
+    getItem: (key) => (values.has(key) ? values.get(key) : null),
+    setItem: (key, value) => { values.set(key, String(value)); },
+    removeItem: (key) => { values.delete(key); },
+  };
+}
+
 function start() {
   const meta = document.querySelector('meta[name="operon-session"]');
   const session = meta ? meta.getAttribute('content') ?? '' : '';
   let transport;
   let stream;
   let selection;
+  let drafts;
   try {
     transport = createTransport({
       baseUrl: window.location.origin,
@@ -68,6 +79,15 @@ function start() {
     });
     stream = createSessionStream({ transport, session });
     selection = createSelectionClient({ transport, session });
+    let storage;
+    try {
+      storage = window.localStorage;
+    } catch {
+      // A profile that denies storage still gets the review surface; the
+      // draft simply does not survive the page.
+      storage = memoryStorage();
+    }
+    drafts = createReviewDrafts({ storage });
   } catch (error) {
     renderAlert(error?.code ?? 'E_PLAYGROUND_CONFIG', error?.message ?? 'playground could not start');
     return;
@@ -78,6 +98,7 @@ function start() {
   const focusByView = new Map();
   const collapsedByView = new Map();
   const typeAheadByView = new Map();
+  const reviewByView = new Map();
   let activeViewId = null;
   let layout = null;
   let barSignature = null;
@@ -89,6 +110,26 @@ function start() {
 
   function collapsedFor(viewId) {
     return collapsedByView.get(viewId) ?? new Set();
+  }
+
+  // Per-view review state: the selected file is view state, and the draft is
+  // loaded from the injected draft store whenever the review's revision key
+  // changes. A new revision never inherits another revision's draft.
+  function reviewState(viewId, review) {
+    const key = `${review.reviewId}|${review.revision}|${review.digest}`;
+    const existing = reviewByView.get(viewId);
+    if (existing && existing.key === key) return existing;
+    const saved = drafts.load({ reviewId: review.reviewId, revision: review.revision, digest: review.digest });
+    const state = {
+      key,
+      reviewId: review.reviewId,
+      revision: review.revision,
+      digest: review.digest,
+      activeFile: null,
+      draft: saved ?? '',
+    };
+    reviewByView.set(viewId, state);
+    return state;
   }
 
   function resetTypeAhead(viewId) {
@@ -124,9 +165,15 @@ function start() {
     const container = containers.get(viewId);
     if (!entry || !container) return;
     const targetFocus = focusId ?? focusByView.get(viewId) ?? null;
+    let reviewOptions;
+    if (entry.model.review) {
+      const state = reviewState(viewId, entry.model.review);
+      reviewOptions = { activeFile: state.activeFile, draft: state.draft };
+    }
     const tree = buildRenderTree(entry.model, LABELS, {
       focusId: targetFocus,
       collapsed: [...collapsedFor(viewId)],
+      review: reviewOptions,
     });
     mountTree(document, container, tree);
     if (targetFocus !== null) {
@@ -134,6 +181,14 @@ function start() {
         .find((node) => node.getAttribute('data-step-id') === targetFocus);
       if (target) target.focus();
     }
+  }
+
+  function focusReviewFile(viewId, path) {
+    const container = containers.get(viewId);
+    if (!container) return;
+    const button = [...container.querySelectorAll('[data-review-file]')]
+      .find((node) => node.getAttribute('data-review-file') === path);
+    if (button) button.focus();
   }
 
   // The views become an accessible tablist: one tab per panel, roles and
@@ -202,6 +257,7 @@ function start() {
         focusByView.delete(viewId);
         collapsedByView.delete(viewId);
         resetTypeAhead(viewId);
+        reviewByView.delete(viewId);
       }
     }
     syncPanels();
@@ -247,6 +303,56 @@ function start() {
       renderAlert(error?.code ?? 'E_PLAYGROUND_BUS', error?.message ?? 'action failed');
     }
   }
+
+  // Submitting a review is an action on the action path (PEP, reference,
+  // dispatcher); the shell never carries a decision itself. The draft is
+  // discarded only after the gateway accepted the action.
+  async function submitReview(viewId) {
+    const entry = views.get(viewId);
+    const review = entry?.model.review;
+    if (!review) return;
+    const state = reviewState(viewId, review);
+    if (!review.agentAlive || state.draft.trim().length === 0) return;
+    const ref = { reviewId: state.reviewId, revision: state.revision, digest: state.digest };
+    try {
+      await stream.postAction({
+        actionId: 'review.submit',
+        resource: { type: 'review', id: review.reviewId },
+        args: { viewId, ...ref, comments: state.draft },
+      });
+      drafts.discard(ref);
+      state.draft = '';
+      clearAlert();
+      renderView(viewId);
+      const container = containers.get(viewId);
+      const area = container?.querySelector('[data-review-draft]');
+      if (area) area.focus();
+    } catch (error) {
+      renderAlert(error?.code ?? 'E_PLAYGROUND_BUS', error?.message ?? 'review could not be sent');
+    }
+  }
+
+  root.addEventListener('input', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const area = target ? target.closest('[data-review-draft]') : null;
+    if (!area) return;
+    const mount = area.closest('[data-view-mount]');
+    const viewId = mount ? mount.getAttribute('data-view-mount') : null;
+    const entry = viewId ? views.get(viewId) : null;
+    const review = entry?.model.review;
+    if (!review) return;
+    const state = reviewState(viewId, review);
+    state.draft = area.value;
+    const ref = { reviewId: state.reviewId, revision: state.revision, digest: state.digest };
+    try {
+      if (state.draft.length === 0) drafts.discard(ref);
+      else drafts.save({ ...ref, draft: state.draft });
+    } catch (error) {
+      renderAlert(error?.code ?? 'E_PLAYGROUND_VIEW', error?.message ?? 'draft could not be saved');
+    }
+    const send = mount.querySelector('[data-review-send]');
+    if (send) send.disabled = !review.agentAlive || state.draft.trim().length === 0;
+  });
 
   root.addEventListener('keydown', (event) => {
     const tab = event.target instanceof Element ? event.target.closest('[data-panel-tab]') : null;
@@ -322,6 +428,22 @@ function start() {
     const mount = target.closest('[data-view-mount]');
     const viewId = mount ? mount.getAttribute('data-view-mount') : null;
     if (!viewId) return;
+    const reviewFile = target.closest('[data-review-file]');
+    if (reviewFile) {
+      const entry = views.get(viewId);
+      const review = entry?.model.review;
+      if (!review) return;
+      const state = reviewState(viewId, review);
+      state.activeFile = reviewFile.getAttribute('data-review-file');
+      renderView(viewId);
+      focusReviewFile(viewId, state.activeFile);
+      return;
+    }
+    const send = target.closest('[data-review-send]');
+    if (send) {
+      submitReview(viewId);
+      return;
+    }
     const item = target.closest('[data-step-id]');
     if (item) {
       const stepId = item.getAttribute('data-step-id');

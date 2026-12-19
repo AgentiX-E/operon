@@ -148,6 +148,7 @@ export interface ViewModel {
   readonly titleKey: string;
   readonly regions: readonly Record<string, unknown>[];
   readonly tree: { readonly role: 'tree'; readonly nodes: readonly Record<string, unknown>[] } | null;
+  readonly review: ReviewDocument | null;
 }
 export function validateView(viewId: string, payload: unknown): Record<string, unknown>;
 export function buildPlanTree(data: unknown): { readonly role: 'tree'; readonly nodes: readonly Record<string, unknown>[] };
@@ -180,7 +181,7 @@ export interface TreeOptions {
 export function buildRenderTree(
   model: ViewModel,
   labels?: Record<string, string>,
-  options?: TreeOptions & { focusId?: string | null },
+  options?: TreeOptions & { focusId?: string | null; review?: ReviewLayoutOptions },
 ): RenderElement;
 export function visibleTreeNodes(model: ViewModel, options?: TreeOptions): readonly Record<string, unknown>[];
 export function moveTreeFocus(
@@ -217,6 +218,63 @@ export interface PanelLayout {
 export function buildPanels(views: readonly PanelView[], opts?: { activeViewId?: string | null; limit?: number }): PanelLayout;
 export function movePanelFocus(layout: PanelLayout, key: string): string | null;
 export function buildPanelBar(layout: PanelLayout, labels?: Record<string, string>): RenderElement;
+export const REVIEW_STATUSES: readonly ['open', 'changes-requested', 'approved', 'rejected'];
+export const REVIEW_THREAD_STATUSES: readonly ['open', 'closed', 'orphaned'];
+export const REVIEW_FILE_STATUSES: readonly ['added', 'modified', 'deleted', 'renamed'];
+export const REVIEW_DRAFT_MAX: 65536;
+export const DRAFT_VERSION: 1;
+export interface ReviewLine { readonly kind: 'context' | 'add' | 'delete'; readonly content: string; }
+export interface ReviewHunk { readonly oldStart: number; readonly newStart: number; readonly lines: readonly ReviewLine[]; }
+export interface ReviewFile { readonly path: string; readonly status: string; readonly hunks: readonly ReviewHunk[]; }
+export interface ReviewReply { readonly author: string | null; readonly body: string; }
+export interface ReviewThread {
+  readonly id: string;
+  readonly status: 'open' | 'closed' | 'orphaned';
+  readonly anchor: { readonly file: string; readonly line: number; readonly quote: string };
+  readonly replies: readonly ReviewReply[];
+  readonly resolvedBy: string | null;
+}
+export interface ReviewDocument {
+  readonly reviewId: string;
+  readonly revision: string | number;
+  readonly digest: string;
+  readonly status: string;
+  readonly agentAlive: boolean;
+  readonly openCount: number;
+  readonly files: readonly ReviewFile[];
+  readonly threads: readonly ReviewThread[];
+}
+export interface ReviewLayoutOptions { activeFile?: string | null; draft?: string; }
+export interface ReviewLayout {
+  readonly reviewId: string;
+  readonly revision: string | number;
+  readonly digest: string;
+  readonly status: string;
+  readonly agentAlive: boolean;
+  readonly openCount: number;
+  readonly activeFile: string | null;
+  readonly files: readonly Record<string, unknown>[];
+  readonly rows: readonly Record<string, unknown>[];
+  readonly threads: readonly Record<string, unknown>[];
+  readonly counts: Readonly<{ files: number; threads: number; open: number; closed: number; orphaned: number }>;
+  readonly draft: string;
+}
+export function normalizeReview(input: unknown): ReviewDocument;
+export function buildReviewLayout(review: unknown, options?: ReviewLayoutOptions): ReviewLayout;
+export function buildReviewTree(layout: ReviewLayout, labels?: Record<string, string>): RenderElement;
+export interface ReviewDraftRef { reviewId: string; revision: string | number; digest: string; }
+export function draftKey(ref: ReviewDraftRef): string;
+export interface DraftStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+export interface ReviewDrafts {
+  save(input: ReviewDraftRef & { draft: string }): void;
+  load(ref: ReviewDraftRef): string | null;
+  discard(ref: ReviewDraftRef): void;
+}
+export function createReviewDrafts(opts: { storage: DraftStorage }): ReviewDrafts;
 export function relativeLuminance(hex: string): number;
 export function contrastRatio(foreground: string, background: string): number;
 export function meetsContrast(foreground: string, background: string, opts?: { large?: boolean }): boolean;

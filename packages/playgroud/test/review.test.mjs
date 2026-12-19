@@ -1,0 +1,582 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  PLAYGROUND_ERRORS,
+  RENDER_TAGS,
+  RENDER_ATTRS,
+  REVIEW_STATUSES,
+  REVIEW_THREAD_STATUSES,
+  REVIEW_FILE_STATUSES,
+  REVIEW_DRAFT_MAX,
+  DRAFT_VERSION,
+  normalizeReview,
+  buildReviewLayout,
+  buildReviewTree,
+  draftKey,
+  createReviewDrafts,
+  buildViewModel,
+  buildRenderTree,
+} from '../src/index.mjs';
+
+const code = (expected) => (error) => {
+  assert.equal(error?.code, expected, `expected ${expected}, got ${error?.code}: ${error?.message}`);
+  return true;
+};
+const v = (fn) => assert.throws(fn, code(PLAYGROUND_ERRORS.VIEW));
+
+const LABELS = Object.freeze({
+  'review.nav': 'Files',
+  'review.document': 'Review document',
+  'review.threads': 'Threads',
+  'review.openCount': 'Open threads',
+  'review.column.old': 'Old line',
+  'review.column.new': 'New line',
+  'review.column.line': 'Line',
+  'review.noChanges': 'No textual changes',
+  'review.noFile': 'No file selected',
+  'review.noFiles': 'No changed files',
+  'review.noThreads': 'No threads',
+  'review.agentGone': 'Agent session ended; draft is kept',
+  'review.draft': 'Review draft',
+  'review.send': 'Send review',
+  'review.reply.unknownAuthor': 'Unknown author',
+  'review.thread.status.open': 'Open',
+  'review.thread.status.closed': 'Resolved',
+  'review.thread.status.orphaned': 'Orphaned',
+});
+
+/** A valid review document in intentionally unsorted order. */
+const doc = () => ({
+  reviewId: 'rev-1',
+  revision: 'r2',
+  digest: 'd-abc',
+  status: 'open',
+  agentAlive: true,
+  files: [
+    {
+      path: 'src/b.mjs',
+      status: 'modified',
+      hunks: [{
+        oldStart: 1,
+        newStart: 1,
+        lines: [
+          { kind: 'context', content: 'const a = 1;' },
+          { kind: 'add', content: 'const b = 2;' },
+        ],
+      }],
+    },
+    {
+      path: 'docs/a.md',
+      hunks: [{
+        oldStart: 10,
+        newStart: 10,
+        lines: [
+          { kind: 'delete', content: 'old line' },
+          { kind: 'context', content: 'same' },
+          { kind: 'add', content: 'new line' },
+        ],
+      }],
+    },
+  ],
+  threads: [
+    {
+      id: 'th-2',
+      status: 'closed',
+      anchor: { file: 'docs/a.md', line: 11, quote: 'new line' },
+      replies: [{ author: 'bob', body: 'done' }],
+      resolvedBy: 'bob',
+    },
+    {
+      id: 'th-1',
+      status: 'open',
+      anchor: { file: 'docs/a.md', line: 11, quote: 'new line' },
+      replies: [{ author: 'alice', body: 'fix this <b>now</b>' }],
+    },
+    {
+      id: 'th-3',
+      status: 'orphaned',
+      anchor: { file: 'gone.txt', line: 2, quote: 'x' },
+      replies: [],
+    },
+  ],
+  openCount: 1,
+});
+
+function findAll(node, predicate, out = []) {
+  if (node.kind === 'element' && predicate(node)) out.push(node);
+  if (node.kind === 'element') for (const child of node.children) findAll(child, predicate, out);
+  return out;
+}
+
+function find(node, predicate) {
+  return findAll(node, predicate)[0] ?? null;
+}
+
+function texts(node, out = []) {
+  if (node.kind === 'text') out.push(node.text);
+  else for (const child of node.children) texts(child, out);
+  return out;
+}
+
+function memoryStorage() {
+  const map = new Map();
+  return {
+    map,
+    getItem: (key) => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => { map.set(key, String(value)); },
+    removeItem: (key) => { map.delete(key); },
+  };
+}
+
+test('review vocabularies are the closed sets the model normalizes against', () => {
+  assert.deepEqual([...REVIEW_STATUSES], ['open', 'changes-requested', 'approved', 'rejected']);
+  assert.deepEqual([...REVIEW_THREAD_STATUSES], ['open', 'closed', 'orphaned']);
+  assert.deepEqual([...REVIEW_FILE_STATUSES], ['added', 'modified', 'deleted', 'renamed']);
+  assert.equal(DRAFT_VERSION, 1);
+  assert.equal(REVIEW_DRAFT_MAX, 65536);
+});
+
+test('normalizeReview is deterministic, frozen, defaults optional fields and never mutates input', () => {
+  const input = doc();
+  const review = normalizeReview(input);
+  assert.equal(Object.isFrozen(review), true);
+  assert.equal(Object.isFrozen(review.files), true);
+  assert.equal(Object.isFrozen(review.files[0].hunks), true);
+  assert.equal(Object.isFrozen(review.files[0].hunks[0].lines), true);
+  assert.equal(Object.isFrozen(review.threads), true);
+  assert.deepEqual(review.files.map((f) => f.path), ['docs/a.md', 'src/b.mjs']);
+  assert.deepEqual(review.files.map((f) => f.status), ['modified', 'modified']);
+  assert.equal(review.openCount, 1);
+  assert.equal(review.agentAlive, true);
+  assert.equal(review.status, 'open');
+  assert.deepEqual(review.threads.map((t) => t.id), ['th-1', 'th-2', 'th-3']);
+  assert.deepEqual(review.threads.map((t) => t.status), ['open', 'closed', 'orphaned']);
+  assert.equal(review.threads[1].resolvedBy, 'bob');
+  assert.equal(review.threads[2].resolvedBy, null);
+  assert.deepEqual(review.threads[2].replies, []);
+  assert.deepEqual(review.threads[0].replies, [{ author: 'alice', body: 'fix this <b>now</b>' }]);
+  assert.equal(input.files[0].path, 'src/b.mjs', 'input order is untouched');
+  assert.deepEqual(normalizeReview(review), review, 'normalization is idempotent');
+
+  const minimal = normalizeReview({ reviewId: 'r', revision: 0, digest: 'd' });
+  assert.deepEqual(minimal.files, []);
+  assert.deepEqual(minimal.threads, []);
+  assert.equal(minimal.openCount, 0);
+  assert.equal(minimal.status, 'open');
+  assert.equal(minimal.agentAlive, true);
+
+  const derived = { ...doc() };
+  delete derived.openCount;
+  assert.equal(normalizeReview(derived).openCount, 1);
+
+  const bareThread = normalizeReview({
+    reviewId: 'r', revision: 0, digest: 'd',
+    threads: [{ id: 't', anchor: { file: 'a', line: 1, quote: 'q' } }],
+  });
+  assert.deepEqual(bareThread.threads[0].replies, []);
+  assert.equal(bareThread.threads[0].status, 'open');
+});
+
+test('normalizeReview refuses malformed documents with E_PLAYGROUND_VIEW', () => {
+  const bad = (mutate) => () => {
+    const d = doc();
+    mutate(d);
+    return normalizeReview(d);
+  };
+  v(() => normalizeReview(null));
+  v(() => normalizeReview([]));
+  v(bad((d) => { d.reviewId = ''; }));
+  v(bad((d) => { delete d.reviewId; }));
+  v(bad((d) => { d.revision = ''; }));
+  v(bad((d) => { d.revision = -1; }));
+  v(bad((d) => { d.revision = 1.5; }));
+  v(bad((d) => { d.digest = ''; }));
+  v(bad((d) => { delete d.digest; }));
+  v(bad((d) => { d.status = 'merged'; }));
+  v(bad((d) => { d.agentAlive = 'yes'; }));
+  v(bad((d) => { d.files = {}; }));
+  v(bad((d) => { d.threads = {}; }));
+  v(bad((d) => { d.files[0].path = ''; }));
+  v(bad((d) => { d.files.push({ path: 'docs/a.md' }); }));
+  v(bad((d) => { d.files[0].status = 'copied'; }));
+  v(bad((d) => { d.files[0].hunks = {}; }));
+  v(bad((d) => { d.files[0].hunks = [null]; }));
+  v(bad((d) => { d.files[0].hunks[0].oldStart = -1; }));
+  v(bad((d) => { d.files[0].hunks[0].newStart = 1.5; }));
+  v(bad((d) => { delete d.files[0].hunks[0].oldStart; }));
+  v(bad((d) => { d.files[0].hunks[0].lines = {}; }));
+  v(bad((d) => { d.files[0].hunks[0].lines[0].kind = 'move'; }));
+  v(bad((d) => { d.files[0].hunks[0].lines[0].content = 5; }));
+  v(bad((d) => { d.threads[0].id = ''; }));
+  v(bad((d) => { d.threads[1].id = 'th-2'; }));
+  v(bad((d) => { d.threads[0].status = 'resolved'; }));
+  v(bad((d) => { d.threads[0].anchor = null; }));
+  v(bad((d) => { d.threads[0].anchor.file = ''; }));
+  v(bad((d) => { d.threads[0].anchor.line = 0; }));
+  v(bad((d) => { d.threads[0].anchor.line = 1.5; }));
+  v(bad((d) => { d.threads[0].anchor.quote = ''; }));
+  v(bad((d) => { d.threads[0].replies = {}; }));
+  v(bad((d) => { d.threads[0].replies[0].body = ''; }));
+  v(bad((d) => { d.threads[0].replies[0].author = 5; }));
+  v(bad((d) => { d.openCount = 2; }));
+  v(bad((d) => { d.openCount = -1; }));
+  v(bad((d) => { d.openCount = 1.5; }));
+  v(bad((d) => { d.openCount = '1'; }));
+});
+
+test('buildReviewLayout derives line numbers, markers, anchors and counts per file', () => {
+  const layout = buildReviewLayout(doc(), {});
+  assert.equal(layout.reviewId, 'rev-1');
+  assert.equal(layout.revision, 'r2');
+  assert.equal(layout.digest, 'd-abc');
+  assert.equal(layout.status, 'open');
+  assert.equal(layout.agentAlive, true);
+  assert.equal(layout.openCount, 1);
+  assert.equal(layout.activeFile, 'docs/a.md');
+  assert.equal(layout.draft, '');
+  assert.equal(Object.isFrozen(layout), true);
+  assert.deepEqual(
+    layout.files.map((f) => ({
+      path: f.path, active: f.active, additions: f.additions, deletions: f.deletions,
+      threads: f.threads, openThreads: f.openThreads,
+    })),
+    [
+      { path: 'docs/a.md', active: true, additions: 1, deletions: 1, threads: 2, openThreads: 1 },
+      { path: 'src/b.mjs', active: false, additions: 1, deletions: 0, threads: 0, openThreads: 0 },
+    ],
+  );
+  assert.deepEqual(
+    layout.rows.map((r) => ({
+      kind: r.kind, oldLine: r.oldLine, newLine: r.newLine, marker: r.marker, content: r.content,
+    })),
+    [
+      { kind: 'delete', oldLine: 10, newLine: null, marker: '-', content: 'old line' },
+      { kind: 'context', oldLine: 11, newLine: 10, marker: ' ', content: 'same' },
+      { kind: 'add', oldLine: null, newLine: 11, marker: '+', content: 'new line' },
+    ],
+  );
+  assert.deepEqual(layout.rows.map((r) => r.threadIds), [[], [], ['th-1', 'th-2']]);
+  assert.equal(new Set(layout.rows.map((r) => r.id)).size, 3);
+  assert.deepEqual(layout.threads.map((t) => t.id), ['th-1', 'th-2', 'th-3']);
+  assert.deepEqual(layout.threads.map((t) => t.file), ['docs/a.md', 'docs/a.md', 'gone.txt']);
+  assert.deepEqual(layout.threads.map((t) => t.replyCount), [1, 1, 0]);
+  assert.deepEqual(layout.counts, { files: 2, threads: 3, open: 1, closed: 1, orphaned: 1 });
+
+  const second = buildReviewLayout(doc(), { activeFile: 'src/b.mjs', draft: 'please fix' });
+  assert.equal(second.activeFile, 'src/b.mjs');
+  assert.deepEqual(second.files.map((f) => f.active), [false, true]);
+  assert.deepEqual(
+    second.rows.map((r) => [r.kind, r.oldLine, r.newLine, r.marker, r.content]),
+    [
+      ['context', 1, 1, ' ', 'const a = 1;'],
+      ['add', null, 2, '+', 'const b = 2;'],
+    ],
+  );
+  assert.deepEqual(second.rows.map((r) => r.threadIds), [[], []]);
+  assert.equal(second.draft, 'please fix');
+
+  assert.equal(buildReviewLayout(doc(), { activeFile: 'nope' }).activeFile, 'docs/a.md');
+  v(() => buildReviewLayout(doc(), null));
+  v(() => buildReviewLayout(doc(), 'x'));
+  v(() => buildReviewLayout(doc(), { activeFile: '' }));
+  v(() => buildReviewLayout(doc(), { activeFile: 5 }));
+  v(() => buildReviewLayout(doc(), { draft: 5 }));
+});
+
+test('buildReviewLayout handles no files, multiple hunks and anonymous replies', () => {
+  const empty = normalizeReview({ reviewId: 'rev-0', revision: 0, digest: 'd', files: [] });
+  const emptyLayout = buildReviewLayout(empty);
+  assert.equal(emptyLayout.activeFile, null);
+  assert.deepEqual(emptyLayout.files, []);
+  assert.deepEqual(emptyLayout.rows, []);
+  assert.deepEqual(emptyLayout.counts, { files: 0, threads: 0, open: 0, closed: 0, orphaned: 0 });
+
+  const multi = normalizeReview({
+    reviewId: 'rev-2',
+    revision: 'r1',
+    digest: 'd2',
+    files: [{
+      path: 'one.txt',
+      status: 'added',
+      hunks: [
+        { oldStart: 0, newStart: 1, lines: [{ kind: 'add', content: 'a' }] },
+        { oldStart: 1, newStart: 2, lines: [{ kind: 'add', content: 'a' }] },
+      ],
+    }],
+    threads: [{
+      id: 't1',
+      anchor: { file: 'one.txt', line: 1, quote: 'a' },
+      replies: [{ body: 'anonymous note' }, { author: null, body: 'null author' }],
+    }],
+  });
+  const layout = buildReviewLayout(multi);
+  assert.equal(layout.rows.length, 2);
+  assert.equal(new Set(layout.rows.map((r) => r.id)).size, 2, 'identical lines in different hunks stay distinct');
+  assert.deepEqual(layout.rows.map((r) => r.newLine), [1, 2]);
+  assert.deepEqual(layout.rows.map((r) => r.threadIds), [['t1'], []]);
+  assert.deepEqual(layout.threads[0].replies.map((r) => r.author), [null, null]);
+  assert.equal(layout.files[0].status, 'added');
+});
+
+test('buildReviewTree renders landmarks, a read-only diff table, threads and a draft control inside the closed sets', () => {
+  const layout = buildReviewLayout(doc(), {});
+  const tree = buildReviewTree(layout, LABELS);
+  assert.equal(tree.tag, 'div');
+  assert.equal(tree.attrs['data-review-panel'], 'rev-1');
+  assert.equal(find(tree, (n) => n.tag === 'nav').attrs['aria-label'], 'Files');
+  assert.equal(find(tree, (n) => n.tag === 'main').attrs['aria-label'], 'Review document');
+  assert.equal(find(tree, (n) => n.tag === 'aside').attrs['aria-label'], 'Threads');
+
+  const fileButtons = findAll(tree, (n) => n.tag === 'button' && 'data-review-file' in n.attrs);
+  assert.deepEqual(fileButtons.map((b) => b.attrs['data-review-file']), ['docs/a.md', 'src/b.mjs']);
+  assert.equal(fileButtons[0].attrs['aria-current'], 'true');
+  assert.equal('aria-current' in fileButtons[1].attrs, false);
+  assert.deepEqual(texts(fileButtons[0]), ['docs/a.md', ' ', '+1 -1']);
+  assert.deepEqual(texts(fileButtons[1]), ['src/b.mjs', ' ', '+1 -0']);
+
+  const h2s = findAll(tree, (n) => n.tag === 'h2').map((n) => texts(n, []).join(''));
+  assert.deepEqual(h2s.slice(0, 3), ['Files', 'docs/a.md', 'Threads']);
+
+  const table = find(tree, (n) => n.tag === 'table');
+  assert.ok(table);
+  const headers = findAll(table, (n) => n.tag === 'th');
+  assert.deepEqual(headers.map((h) => [texts(h, []).join(''), h.attrs.scope]), [
+    ['Old line', 'col'], ['New line', 'col'], ['Line', 'col'],
+  ]);
+  const rowCells = findAll(table, (n) => n.tag === 'tr').slice(1).map((tr) => findAll(tr, (n) => n.tag === 'td').map((td) => texts(td, []).join('')));
+  assert.deepEqual(rowCells, [
+    ['10', '', '-old line'],
+    ['11', '10', ' same'],
+    ['', '11', '+new line'],
+  ]);
+
+  const openCount = find(tree, (n) => n.attrs['data-review-open-count'] === '1');
+  assert.ok(openCount);
+  assert.deepEqual(texts(openCount, []), ['1']);
+
+  const threadItems = findAll(tree, (n) => n.tag === 'li' && 'data-thread-id' in n.attrs);
+  assert.deepEqual(threadItems.map((li) => li.attrs['data-thread-id']), ['th-1', 'th-2', 'th-3']);
+  assert.deepEqual(threadItems.map((li) => li.attrs['data-thread-status']), ['open', 'closed', 'orphaned']);
+  assert.ok(texts(threadItems[0], []).includes('fix this <b>now</b>'), 'reply markup stays a text node');
+  assert.ok(texts(threadItems[0], []).includes('Open'));
+  assert.ok(texts(threadItems[1], []).includes('Resolved'));
+  assert.ok(texts(threadItems[2], []).includes('Orphaned'));
+
+  const draft = find(tree, (n) => n.tag === 'textarea');
+  assert.equal(draft.attrs['data-review-draft'], '');
+  assert.equal(draft.attrs['aria-label'], 'Review draft');
+  assert.deepEqual(texts(draft, []), ['']);
+  const send = find(tree, (n) => n.attrs['data-review-send'] !== undefined);
+  assert.equal(send.attrs.disabled, '');
+  assert.deepEqual(texts(send, []), ['Send review']);
+
+  // Every node and attribute is inside the renderer's closed allowlists.
+  for (const node of findAll(tree, () => true)) {
+    assert.ok(RENDER_TAGS.includes(node.tag), `tag ${node.tag}`);
+    for (const key of Object.keys(node.attrs)) assert.ok(RENDER_ATTRS.includes(key), `attr ${key}`);
+  }
+  assert.equal(findAll(tree, (n) => n.tag === 'b').length, 0);
+});
+
+test('buildReviewTree covers empty states, active file, draft state and an ended agent session', () => {
+  const labels = LABELS;
+  const emptyFiles = buildReviewLayout(normalizeReview({ reviewId: 'r0', revision: 1, digest: 'd0' }));
+  const emptyTree = buildReviewTree(emptyFiles, labels);
+  assert.equal(find(emptyTree, (n) => n.tag === 'main').children[0].children[0].text, 'No file selected');
+  assert.deepEqual(texts(find(emptyTree, (n) => n.tag === 'main'), []).slice(1), ['No textual changes']);
+  assert.equal(texts(find(emptyTree, (n) => n.tag === 'nav'), []).includes('No changed files'), true);
+  assert.equal(texts(find(emptyTree, (n) => n.tag === 'aside'), []).includes('No threads'), true);
+  assert.equal(findAll(emptyTree, (n) => n.tag === 'table').length, 0);
+
+  const noHunks = buildReviewLayout(normalizeReview({
+    reviewId: 'r1', revision: 1, digest: 'd1', files: [{ path: 'empty.txt' }], threads: [],
+  }));
+  const noHunksTree = buildReviewTree(noHunks, labels);
+  assert.equal(texts(find(noHunksTree, (n) => n.tag === 'main'), []).includes('No textual changes'), true);
+  assert.equal(findAll(noHunksTree, (n) => n.tag === 'table').length, 0);
+
+  const active = buildReviewLayout(doc(), { activeFile: 'src/b.mjs', draft: '   ' });
+  const activeTree = buildReviewTree(active, labels);
+  const activeButtons = findAll(activeTree, (n) => n.tag === 'button' && 'data-review-file' in n.attrs);
+  assert.equal(activeButtons[0].attrs['aria-current'], undefined);
+  assert.equal(activeButtons[1].attrs['aria-current'], 'true');
+  assert.deepEqual(texts(find(activeTree, (n) => n.tag === 'textarea'), []), ['   ']);
+  assert.equal(find(activeTree, (n) => n.attrs['data-review-send'] !== undefined).attrs.disabled, '');
+
+  const ready = buildReviewLayout(doc(), { draft: 'needs work' });
+  const readyTree = buildReviewTree(ready, labels);
+  const send = find(readyTree, (n) => n.attrs['data-review-send'] !== undefined);
+  assert.equal('disabled' in send.attrs, false);
+
+  const gone = buildReviewLayout({ ...doc(), agentAlive: false }, { draft: 'kept' });
+  const goneTree = buildReviewTree(gone, labels);
+  const note = find(goneTree, (n) => n.tag === 'p' && n.attrs.role === 'note');
+  assert.deepEqual(texts(note, []), ['Agent session ended; draft is kept']);
+  assert.equal(find(goneTree, (n) => n.attrs['data-review-send'] !== undefined).attrs.disabled, '');
+  assert.deepEqual(texts(find(goneTree, (n) => n.tag === 'textarea'), []), ['kept']);
+  const anonymous = buildReviewLayout(normalizeReview({
+    reviewId: 'r3', revision: 1, digest: 'd3', threads: [{
+      id: 't1', anchor: { file: 'x', line: 1, quote: 'q' }, replies: [{ body: 'no author' }],
+    }],
+  }));
+  const anonymousTree = buildReviewTree(anonymous, labels);
+  assert.ok(texts(anonymousTree, []).includes('Unknown author'));
+});
+
+test('buildReviewTree falls back to label keys and refuses malformed layouts and catalogs', () => {
+  const layout = buildReviewLayout(doc());
+  const bare = buildReviewTree(layout, {});
+  assert.equal(find(bare, (n) => n.tag === 'nav').attrs['aria-label'], 'review.nav');
+  assert.equal(find(bare, (n) => n.tag === 'main').attrs['aria-label'], 'review.document');
+  assert.equal(find(bare, (n) => n.tag === 'aside').attrs['aria-label'], 'review.threads');
+  const withoutOptional = { ...LABELS };
+  delete withoutOptional['review.noThreads'];
+  assert.ok(findAll(buildReviewTree(buildReviewLayout(doc()), withoutOptional), () => true).length > 0);
+
+  v(() => buildReviewTree(null, LABELS));
+  v(() => buildReviewTree({ ...layout, reviewId: '' }, LABELS));
+  v(() => buildReviewTree({ ...layout, files: 'x' }, LABELS));
+  v(() => buildReviewTree({ ...layout, rows: null }, LABELS));
+  v(() => buildReviewTree({ ...layout, threads: {} }, LABELS));
+  v(() => buildReviewTree({ ...layout, draft: 5 }, LABELS));
+  v(() => buildReviewTree({ ...layout, agentAlive: 'yes' }, LABELS));
+  v(() => buildReviewTree({ ...layout, openCount: -1 }, LABELS));
+  v(() => buildReviewTree({ ...layout, activeFile: '' }, LABELS));
+  v(() => buildReviewTree(layout, []));
+  v(() => buildReviewTree(layout, { 'review.nav': '' }));
+});
+
+test('review drafts persist by content-addressed key and survive across store instances', () => {
+  const storage = memoryStorage();
+  const drafts = createReviewDrafts({ storage });
+  const ref = { reviewId: 'rev/1', revision: 2, digest: 'd-1' };
+  assert.equal(draftKey(ref), 'operon.review.draft.v1:rev%2F1:2:d-1');
+  assert.equal(drafts.load(ref), null);
+
+  drafts.save({ ...ref, draft: 'hello draft' });
+  assert.equal(drafts.load(ref), 'hello draft');
+  assert.equal(storage.map.size, 1);
+  const stored = JSON.parse(storage.map.get(draftKey(ref)));
+  assert.deepEqual(stored, {
+    version: DRAFT_VERSION, reviewId: 'rev/1', revision: 2, digest: 'd-1', draft: 'hello draft',
+  });
+
+  const reopened = createReviewDrafts({ storage });
+  assert.equal(reopened.load(ref), 'hello draft');
+
+  const otherRevision = { ...ref, revision: 3 };
+  reopened.save({ ...otherRevision, draft: 'next revision' });
+  assert.equal(reopened.load(ref), 'hello draft');
+  assert.equal(reopened.load(otherRevision), 'next revision');
+  assert.equal(reopened.load({ ...ref, digest: 'd-2' }), null);
+
+  reopened.discard(ref);
+  assert.equal(reopened.load(ref), null);
+  assert.equal(reopened.load(otherRevision), 'next revision');
+
+  const max = 'x'.repeat(REVIEW_DRAFT_MAX);
+  reopened.save({ ...ref, draft: max });
+  assert.equal(reopened.load(ref), max);
+  assert.equal(reopened.load(ref).length, REVIEW_DRAFT_MAX);
+});
+
+test('review drafts treat unreadable stored entries as absent and refuse bad input or writes loudly', () => {
+  const storage = memoryStorage();
+  const drafts = createReviewDrafts({ storage });
+  const ref = { reviewId: 'rev-1', revision: 'r1', digest: 'd-1' };
+  const key = draftKey(ref);
+
+  storage.setItem(key, 'not json');
+  assert.equal(drafts.load(ref), null);
+  storage.setItem(key, JSON.stringify({ version: 2, reviewId: 'rev-1', revision: 'r1', digest: 'd-1', draft: 'x' }));
+  assert.equal(drafts.load(ref), null);
+  storage.setItem(key, JSON.stringify({ version: 1, reviewId: 'other', revision: 'r1', digest: 'd-1', draft: 'x' }));
+  assert.equal(drafts.load(ref), null);
+  storage.setItem(key, JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r1', digest: 'd-1', draft: 5 }));
+  assert.equal(drafts.load(ref), null);
+  storage.setItem(key, '[]');
+  assert.equal(drafts.load(ref), null);
+  storage.setItem(key, JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-1', draft: 'x' }));
+  assert.equal(drafts.load(ref), null);
+  storage.setItem(key, JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r1', digest: 'd-2', draft: 'x' }));
+  assert.equal(drafts.load(ref), null);
+
+  v(() => draftKey({ reviewId: '', revision: 1, digest: 'd' }));
+  v(() => draftKey({ reviewId: 'r', revision: -1, digest: 'd' }));
+  v(() => draftKey({ reviewId: 'r', revision: 1.5, digest: 'd' }));
+  v(() => draftKey({ reviewId: 'r', revision: '', digest: 'd' }));
+  v(() => draftKey({ reviewId: 'r', revision: 1, digest: '' }));
+  v(() => drafts.save({ ...ref, draft: 5 }));
+  v(() => drafts.save({ ...ref, draft: 'x'.repeat(REVIEW_DRAFT_MAX + 1) }));
+  v(() => drafts.save(null));
+  v(() => drafts.load(null));
+  v(() => drafts.discard(null));
+  v(() => createReviewDrafts());
+  v(() => createReviewDrafts(null));
+  v(() => createReviewDrafts({ storage: {} }));
+  v(() => createReviewDrafts({ storage: { getItem() {}, setItem() {} } }));
+  v(() => createReviewDrafts({ storage: { getItem() {}, removeItem() {} } }));
+  v(() => createReviewDrafts({ storage: { setItem() {}, removeItem() {} } }));
+
+  const denied = {
+    getItem() { throw new Error('denied'); },
+    setItem() { throw new Error('quota'); },
+    removeItem() { throw new Error('denied'); },
+  };
+  const hostile = createReviewDrafts({ storage: denied });
+  assert.equal(hostile.load(ref), null, 'an unreadable storage cannot break rendering');
+  v(() => hostile.save({ ...ref, draft: 'x' }));
+  v(() => hostile.discard(ref));
+});
+
+test('a view carrying a review projects it into the model and render tree without repeating the raw data', () => {
+  const labels = { ...LABELS };
+  const reviewDoc = doc();
+  const model = buildViewModel('v-run', {
+    kind: 'agent.run',
+    lsn: 4,
+    data: { runId: 'r1', review: reviewDoc },
+  });
+  assert.equal(model.review.reviewId, 'rev-1');
+  assert.equal(Object.isFrozen(model.review), true);
+  assert.equal(model.tree, null);
+
+  const tree = buildRenderTree(model, labels, { review: { activeFile: 'src/b.mjs', draft: 'draft text' } });
+  const dts = findAll(tree, (n) => n.tag === 'dt').map((n) => n.children[0].text);
+  assert.deepEqual(dts, ['runId'], 'the review document is not echoed as generic run data');
+  assert.equal(find(tree, (n) => n.attrs['data-review-panel'] === 'rev-1') !== null, true);
+  assert.deepEqual(texts(find(tree, (n) => n.tag === 'textarea'), []), ['draft text']);
+  const activeButton = find(tree, (n) => n.attrs['data-review-file'] === 'src/b.mjs');
+  assert.equal(activeButton.attrs['aria-current'], 'true');
+
+  const defaults = buildRenderTree(model, labels);
+  assert.deepEqual(texts(find(defaults, (n) => n.tag === 'textarea'), []), ['']);
+  assert.equal(find(defaults, (n) => n.attrs['data-review-file'] === 'docs/a.md').attrs['aria-current'], 'true');
+
+  const reviewOnly = buildViewModel('v-run', {
+    kind: 'agent.run', lsn: 5, data: { review: reviewDoc },
+  });
+  const reviewOnlyTree = buildRenderTree(reviewOnly, labels);
+  assert.equal(findAll(reviewOnlyTree, (n) => n.tag === 'dt').length, 0);
+  assert.ok(find(reviewOnlyTree, (n) => n.attrs['data-review-panel'] === 'rev-1'));
+
+  const plain = buildViewModel('v-run', {
+    kind: 'agent.run', lsn: 6, data: { runId: 'r2' },
+  });
+  assert.equal(plain.review, null);
+
+  v(() => buildViewModel('v-run', {
+    kind: 'agent.run', lsn: 7, data: { review: { reviewId: 'bad' } },
+  }));
+  v(() => buildRenderTree(model, labels, { review: null }));
+  v(() => buildRenderTree(model, labels, { review: { draft: 5 } }));
+
+  const oddData = { ...buildViewModel('v-run', { kind: 'agent.run', lsn: 8, data: {} }), data: ['x'], review: normalizeReview(doc()) };
+  const oddTree = buildRenderTree(oddData, labels);
+  assert.ok(find(oddTree, (n) => n.attrs['data-review-panel'] === 'rev-1'));
+  assert.equal(findAll(oddTree, (n) => n.tag === 'dl').length, 0);
+
+  const scalar = buildViewModel('v-run', { kind: 'agent.run', lsn: 9, data: 'plain text' });
+  assert.equal(scalar.review, null);
+  assert.equal(findAll(buildRenderTree(scalar, labels), (n) => n.tag === 'dt').length, 0);
+});

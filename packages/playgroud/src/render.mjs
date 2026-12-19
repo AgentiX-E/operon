@@ -21,15 +21,20 @@
 // createElement + textContent + setAttribute). Nothing here touches a DOM.
 
 import { PLAYGROUND_ERRORS, fail } from './errors.mjs';
+import { buildReviewLayout, buildReviewTree } from './review.mjs';
 
 export const RENDER_NODE_KINDS = Object.freeze(['element', 'text']);
 export const RENDER_TAGS = Object.freeze([
-  'section', 'header', 'h1', 'div', 'p', 'ul', 'li', 'ol', 'dl', 'dt', 'dd', 'button', 'span',
+  'section', 'nav', 'main', 'aside', 'header', 'h1', 'h2', 'div', 'p',
+  'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+  'textarea', 'button', 'span',
 ]);
 export const RENDER_ATTRS = Object.freeze([
-  'aria-controls', 'aria-expanded', 'aria-label', 'aria-level', 'aria-posinset', 'aria-selected', 'aria-setsize',
-  'data-action-id', 'data-lsn', 'data-panel-tab', 'data-region-id', 'data-requires', 'data-step-id',
-  'data-view-id', 'data-view-kind', 'dir', 'id', 'lang', 'role', 'tabindex', 'type',
+  'aria-controls', 'aria-current', 'aria-expanded', 'aria-label', 'aria-level', 'aria-posinset',
+  'aria-selected', 'aria-setsize', 'data-action-id', 'data-lsn', 'data-panel-tab', 'data-region-id',
+  'data-requires', 'data-review-draft', 'data-review-file', 'data-review-open-count', 'data-review-panel',
+  'data-review-send', 'data-step-id', 'data-thread-id', 'data-thread-status', 'data-view-id', 'data-view-kind',
+  'dir', 'disabled', 'id', 'lang', 'role', 'scope', 'tabindex', 'type',
 ]);
 export const TREE_KEYS = Object.freeze([
   'ArrowDown', 'ArrowUp', 'Home', 'End', 'ArrowLeft', 'ArrowRight',
@@ -244,6 +249,18 @@ function buildTreeElement(tree, labels, focusId, collapsedSet, treeLabel) {
   return element('ul', { role: 'tree', 'aria-label': treeLabel }, index.roots.map(renderNode));
 }
 
+// When a view carries a review projection, the document is rendered by the
+// review surface, not echoed a second time as generic data.
+function bodyData(model) {
+  if (!model.review) return model.data;
+  if (!isPlainObject(model.data)) return null;
+  const rest = {};
+  for (const key of Object.keys(model.data)) {
+    if (key !== 'review') rest[key] = model.data[key];
+  }
+  return Object.keys(rest).length === 0 ? null : rest;
+}
+
 function buildRegionChildren(region, model, labels, focusId, collapsedSet, regionLabel) {
   if (region.id === 'body') {
     if (model.tree !== null && model.tree !== undefined) {
@@ -252,7 +269,9 @@ function buildRegionChildren(region, model, labels, focusId, collapsedSet, regio
       }
       return [buildTreeElement(model.tree, labels, focusId, collapsedSet, regionLabel)];
     }
-    return [buildDataNode(model.data, new Set(), 0)];
+    const data = bodyData(model);
+    if (data === null) return [];
+    return [buildDataNode(data, new Set(), 0)];
   }
   if (region.role === 'toolbar') {
     if (!Array.isArray(region.actions)) {
@@ -305,6 +324,15 @@ export function buildRenderTree(model, labels = {}, options = {}) {
     );
   });
 
+  const children = [
+    element('header', {}, [element('h1', {}, [text(title)])]),
+    ...regions,
+  ];
+  if (model.review) {
+    const reviewOptions = options?.review === undefined ? {} : options.review;
+    children.push(buildReviewTree(buildReviewLayout(model.review, reviewOptions), labels));
+  }
+
   return element(
     'section',
     {
@@ -316,10 +344,7 @@ export function buildRenderTree(model, labels = {}, options = {}) {
       'data-view-kind': model.kind,
       'data-lsn': String(model.lsn),
     },
-    [
-      element('header', {}, [element('h1', {}, [text(title)])]),
-      ...regions,
-    ],
+    children,
   );
 }
 

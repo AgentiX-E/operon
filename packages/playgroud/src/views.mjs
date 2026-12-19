@@ -8,6 +8,7 @@
 
 import { PLAYGROUND_VIEW_KINDS } from '@agentix-e/operon-specs';
 import { PLAYGROUND_ERRORS, fail } from './errors.mjs';
+import { normalizeReview } from './review.mjs';
 
 export const VIEW_KINDS = PLAYGROUND_VIEW_KINDS;
 export const WCAG_CONTRAST = Object.freeze({ body: 4.5, large: 3 });
@@ -139,6 +140,9 @@ export function buildViewModel(viewId, payload, { locale = 'en', direction = 'lt
       params: Object.freeze({ fields: view.redacted }),
     });
   }
+  const review = isPlainObject(view.data) && Object.prototype.hasOwnProperty.call(view.data, 'review')
+    ? normalizeReview(view.data.review)
+    : null;
   return Object.freeze({
     viewId: view.viewId,
     kind: view.kind,
@@ -149,6 +153,7 @@ export function buildViewModel(viewId, payload, { locale = 'en', direction = 'lt
     titleKey: `view.${view.kind}.title`,
     regions: Object.freeze(regions.map((region) => Object.freeze(region))),
     tree: view.kind === 'agent.plan' ? buildPlanTree(view.data) : null,
+    review,
   });
 }
 
