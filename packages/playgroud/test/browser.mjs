@@ -142,6 +142,7 @@ export async function launchBrowser() {
 
     const port = new URL(endpoint).port;
     let targetUrl = null;
+    let lastTargetError = null;
     let exited = false;
     let exitDetail = '';
     child.once('exit', (code, signal) => {
@@ -149,14 +150,24 @@ export async function launchBrowser() {
       exitDetail = `code=${code} signal=${signal}`;
     });
 
+    // The DevTools banner is printed before the HTTP endpoint is necessarily
+    // accepting connections, and a busy CI runner can take a moment to bind;
+    // a transient connection refusal is retried until the deadline or exit.
     for (let attempt = 0; attempt < 200 && targetUrl === null; attempt += 1) {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) });
-      const targets = await response.json();
-      const page = targets.find((target) => target.type === 'page');
-      if (page?.webSocketDebuggerUrl) targetUrl = page.webSocketDebuggerUrl;
-      else await sleep(25);
+      if (exited) throw new Error(`chrome exited before a page target (${exitDetail}): ${stderr}`);
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) });
+        const targets = await response.json();
+        const page = targets.find((target) => target.type === 'page');
+        if (page?.webSocketDebuggerUrl) targetUrl = page.webSocketDebuggerUrl;
+      } catch (error) {
+        lastTargetError = error;
+      }
+      if (targetUrl === null) await sleep(25);
     }
-    if (targetUrl === null) throw new Error('chrome exposed no page target');
+    if (targetUrl === null) {
+      throw new Error(`chrome exposed no page target${lastTargetError ? `: ${lastTargetError.message}` : ''}`);
+    }
 
     const cdp = await connectCdp(targetUrl);
     const abandon = (reason) => {
