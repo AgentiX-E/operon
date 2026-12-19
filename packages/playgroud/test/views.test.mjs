@@ -1,0 +1,138 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  PLAYGROUND_ERRORS,
+  VIEW_KINDS,
+  WCAG_CONTRAST,
+  ACTION_FIELDS,
+  validateView,
+  buildPlanTree,
+  buildViewModel,
+  nextFocus,
+  relativeLuminance,
+  contrastRatio,
+  meetsContrast,
+} from '../src/index.mjs';
+
+const code = (expected) => (error) => {
+  assert.equal(error?.code, expected, `expected ${expected}, got ${error?.code}: ${error?.message}`);
+  return true;
+};
+const v = (fn) => assert.throws(fn, code(PLAYGROUND_ERRORS.VIEW));
+
+const run = { kind: 'agent.run', lsn: 3, data: { runId: 'r1' } };
+
+test('view kinds are the six documented ones and payloads validate strictly', () => {
+  assert.deepEqual([...VIEW_KINDS], ['agent.run', 'agent.plan', 'agent.lineage', 'agent.diagnostics', 'skill.wiki', 'skill.candidate']);
+  assert.deepEqual([...ACTION_FIELDS], ['id', 'labelKey', 'requires']);
+  const view = validateView('v-1', {
+    ...run,
+    actions: [{ id: 'a1', labelKey: 'action.a1.label', requires: 'run.read' }],
+    redacted: ['secret'],
+  });
+  assert.equal(view.kind, 'agent.run');
+  assert.deepEqual(view.actions, [{ id: 'a1', labelKey: 'action.a1.label', requires: 'run.read' }]);
+  assert.deepEqual(view.redacted, ['secret']);
+  assert.equal(Object.isFrozen(view), true);
+  assert.equal(Object.isFrozen(view.actions), true);
+
+  v(() => validateView('', run));
+  v(() => validateView('v', null));
+  v(() => validateView('v', { ...run, kind: 'agent.other' }));
+  v(() => validateView('v', { ...run, lsn: -1 }));
+  v(() => validateView('v', { ...run, lsn: 1.2 }));
+  const { data, ...noData } = run;
+  assert.equal(data.runId, 'r1');
+  v(() => validateView('v', noData));
+  v(() => validateView('v', { ...run, actions: 'x' }));
+  v(() => validateView('v', { ...run, actions: [{}] }));
+  v(() => validateView('v', { ...run, actions: [{ id: 'a', labelKey: 'k', requires: '' }] }));
+  v(() => validateView('v', { ...run, redacted: 'x' }));
+  v(() => validateView('v', { ...run, redacted: [''] }));
+});
+
+test('buildPlanTree orders nodes for keyboard traversal and refuses bad plans', () => {
+  const tree = buildPlanTree({
+    steps: [
+      { path: 'do.0', kind: 'do' },
+      { path: 'do.0/do.1', kind: 'call' },
+      { path: 'do.2', kind: 'listen' },
+    ],
+  });
+  assert.equal(tree.role, 'tree');
+  assert.deepEqual(tree.nodes.map((n) => n.id), ['do.0', 'do.0/do.1', 'do.2']);
+  assert.deepEqual(tree.nodes.map((n) => n.level), [1, 2, 1]);
+  assert.deepEqual(tree.nodes.map((n) => n.tabIndex), [0, -1, -1]);
+  assert.equal(tree.nodes[0].posInSet, 1);
+  assert.equal(tree.nodes[0].setSize, 3);
+  assert.equal(tree.nodes[0].role, 'treeitem');
+  assert.equal(tree.nodes[1].labelKey, 'plan.call.label');
+  assert.deepEqual(tree.nodes[1].params, { path: 'do.0/do.1', kind: 'call' });
+
+  v(() => buildPlanTree({}));
+  v(() => buildPlanTree({ steps: ['x'] }));
+  v(() => buildPlanTree({ steps: [{ path: 'a' }] }));
+  v(() => buildPlanTree({ steps: [{ path: 'a', kind: 'do' }, { path: 'a', kind: 'do' }] }));
+});
+
+test('buildViewModel derives regions, actions, redaction and the plan tree without copy', () => {
+  const model = buildViewModel('v-plan', {
+    kind: 'agent.plan',
+    lsn: 9,
+    data: { steps: [{ path: 'do.0', kind: 'do' }] },
+    actions: [{ id: 'run', labelKey: 'action.run.label' }],
+    redacted: ['token'],
+  }, { locale: 'zh', direction: 'rtl' });
+  assert.equal(model.titleKey, 'view.agent.plan.title');
+  assert.equal(model.locale, 'zh');
+  assert.equal(model.direction, 'rtl');
+  assert.deepEqual(model.regions.map((r) => r.id), ['body', 'actions', 'redaction']);
+  assert.equal(model.regions[0].labelKey, 'view.agent.plan.body');
+  assert.deepEqual(model.regions[1].actions, [{ id: 'run', labelKey: 'action.run.label', requires: null, enabled: true }]);
+  assert.deepEqual(model.regions[2].params, { fields: ['token'] });
+  assert.equal(model.tree.nodes.length, 1);
+  assert.equal(Object.isFrozen(model), true);
+
+  const simple = buildViewModel('v-run', run);
+  assert.equal(simple.tree, null);
+  assert.equal(simple.locale, 'en');
+  assert.equal(simple.regions.length, 1);
+  v(() => buildViewModel('v-run', run, { locale: '' }));
+  v(() => buildViewModel('v-run', run, { direction: 'up' }));
+});
+
+test('nextFocus walks the tree then the actions and wraps', () => {
+  const model = buildViewModel('v-plan', {
+    kind: 'agent.plan',
+    lsn: 1,
+    data: { steps: [{ path: 'a', kind: 'do' }, { path: 'b', kind: 'call' }] },
+    actions: [{ id: 'run', labelKey: 'action.run.label' }],
+  });
+  assert.equal(nextFocus(model, null), 'a');
+  assert.equal(nextFocus(model, 'a'), 'b');
+  assert.equal(nextFocus(model, 'b'), 'run');
+  assert.equal(nextFocus(model, 'run'), 'a');
+  assert.equal(nextFocus(model, 'unknown'), 'a');
+  const bare = buildViewModel('v-run', run);
+  assert.equal(nextFocus(bare, null), null);
+  assert.equal(nextFocus(bare, 'x'), null);
+});
+
+test('WCAG contrast: the two thresholds and the ratio itself', () => {
+  assert.deepEqual({ ...WCAG_CONTRAST }, { body: 4.5, large: 3 });
+  assert.equal(relativeLuminance('#000000'), 0);
+  assert.equal(relativeLuminance('#ffffff'), 1);
+  assert.equal(relativeLuminance('#fff'), 1);
+  assert.ok(Math.abs(contrastRatio('#000000', '#ffffff') - 21) < 1e-9);
+  assert.ok(Math.abs(contrastRatio('#ffffff', '#000000') - 21) < 1e-9);
+  assert.ok(Math.abs(contrastRatio('#767676', '#ffffff') - 4.5422) < 0.0001);
+  assert.equal(meetsContrast('#767676', '#ffffff'), true);
+  assert.equal(meetsContrast('#777777', '#ffffff'), false);
+  assert.equal(meetsContrast('#949494', '#ffffff'), false, '3.03:1 fails for body text');
+  assert.equal(meetsContrast('#949494', '#ffffff', { large: false }), false);
+  assert.equal(meetsContrast('#949494', '#ffffff', { large: true }), true);
+  v(() => contrastRatio('red', '#ffffff'));
+  v(() => contrastRatio('#12', '#ffffff'));
+  v(() => contrastRatio(undefined, '#ffffff'));
+  v(() => contrastRatio(null, '#ffffff'));
+});

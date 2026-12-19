@@ -1,0 +1,20 @@
+{
+  "name": "@agentix-e/operon-playground",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Operon Playground client: the static, dependency-free client for the four product entries, the gateway session stream and the AG-UI client state machine.",
+  "main": "./src/index.mjs",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.mjs"
+    }
+  },
+  "dependencies": {
+    "@agentix-e/operon-specs": "0.1.0"
+  },
+  "files": [
+    "src"
+  ]
+}

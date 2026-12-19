@@ -1,0 +1,228 @@
+// @agentix-e/operon-playground -- type declarations.
+
+export const PLAYGROUND_ERRORS: Readonly<Record<string, string>>;
+
+export class PlaygroundError extends Error {
+  constructor(code: string, message: string, details?: Record<string, unknown>);
+  readonly code: string;
+  readonly details: Record<string, unknown>;
+}
+
+export function canonical(value: unknown): string;
+export function digest(value: unknown): string;
+
+export const ENVELOPE_KEYS: readonly ['results', 'applied', 'degraded', 'checks', 'explain'];
+export const FORBIDDEN_BODY_KEYS: readonly ['decision', 'effect', 'policy', 'policies', 'obligations'];
+export const HTTP_METHODS: readonly ['GET', 'POST', 'PUT', 'DELETE'];
+export const SESSION_HEADER: 'x-operon-session';
+
+export interface OwnedEnvelope {
+  readonly results: readonly unknown[];
+  readonly applied: number;
+  readonly degraded: boolean;
+  readonly checks: Record<string, unknown>;
+  readonly explain: Record<string, unknown>;
+}
+
+export interface TransportOptions {
+  baseUrl: string;
+  fetchImpl?: typeof fetch;
+  session?: string | null;
+  headers?: Record<string, string>;
+}
+
+export interface TransportRequest {
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  path: string;
+  body?: Record<string, unknown> | null;
+  session?: string | null;
+  idempotencyKey?: string | null;
+}
+
+export interface Transport {
+  readonly baseUrl: string;
+  request(req?: TransportRequest): Promise<unknown>;
+  requestEnvelope(req?: TransportRequest): Promise<OwnedEnvelope>;
+  stream(req: { path: string; session?: string | null; lastEventId?: string | null }): Promise<Response>;
+}
+
+export function normaliseBaseUrl(baseUrl: string): string;
+export function assertSessionHandle(value: unknown): string;
+export function validateEnvelope(value: unknown): OwnedEnvelope;
+export function problemFrom(status: number, text: string): PlaygroundError;
+export function createTransport(opts?: TransportOptions): Transport;
+
+export const SSE_CONTENT_TYPE: 'text/event-stream';
+export interface SseFrame {
+  readonly id: string;
+  readonly event: string;
+  readonly data: string;
+}
+export class SseDecoder {
+  push(chunk: string | Uint8Array): SseFrame[];
+  end(): SseFrame[];
+  readonly lastEventId: string;
+  readonly retry: number | null;
+}
+export function decodeSseStream(
+  stream: AsyncIterable<string | Uint8Array>,
+  onFrame?: (frame: SseFrame) => void,
+): Promise<{ count: number; lastEventId: string; retry: number | null }>;
+
+export const PATCH_OPS: readonly ['add', 'remove', 'replace', 'move', 'copy', 'test'];
+export function applyPatch(document: unknown, patch: unknown): unknown;
+
+export const AGUI_MODEL_KEYS: readonly string[];
+export const MESSAGE_ROLES_CLIENT_ONLY: readonly ['activity', 'reasoning'];
+export interface AguiModel {
+  readonly hasSnapshot: boolean;
+  readonly state: unknown;
+  readonly messages: readonly Record<string, unknown>[];
+  readonly interrupts: Readonly<Record<string, Record<string, unknown>>>;
+  readonly answered: Readonly<Record<string, string>>;
+  readonly needsSnapshot: string | null;
+}
+export interface AguiEvent {
+  type: 'STATE_SNAPSHOT' | 'STATE_DELTA' | 'MESSAGES_SNAPSHOT' | 'MESSAGES_DELTA' | 'CUSTOM';
+  snapshot?: unknown;
+  delta?: unknown;
+  messages?: readonly Record<string, unknown>[];
+  message?: Record<string, unknown>;
+  name?: 'on_interrupt' | 'on_answer' | string;
+  value?: Record<string, unknown>;
+}
+export function createAguiModel(): AguiModel;
+export function applyAguiEvent(
+  model: AguiModel,
+  event: AguiEvent,
+): { model: AguiModel; status: 'applied' | 'resync' | 'ignored'; reason?: string };
+export function openInterrupts(model: AguiModel): Array<{ interruptId: string; question: Record<string, unknown> }>;
+export function createAnswer(
+  model: AguiModel,
+  input: { interruptId: string; optionValue?: string; value?: unknown },
+): {
+  folded: boolean;
+  answerId: string;
+  body: Record<string, unknown> | null;
+  event: AguiEvent | null;
+};
+
+export const STREAM_EVENTS: readonly ['state_snapshot', 'state_delta', 'end'];
+export const STREAM_ROUTES: Readonly<{ stream: string; actions: string; snapshot: string }>;
+export interface StreamSyncResult {
+  readonly resync: boolean;
+  readonly reason: string | null;
+  readonly views: Record<string, unknown>;
+  readonly lsn: number;
+  readonly cursor: string | null;
+  readonly ended: boolean;
+  readonly applied: number;
+}
+export interface SessionStream {
+  sync(opts?: { lastEventId?: string | null; onEvent?: (event: Record<string, unknown>) => void }): Promise<StreamSyncResult>;
+  fetchView(view: { viewId: string }): Promise<{ viewId: string; lsn: number; payload: unknown; digest: string }>;
+  postAction(action: {
+    actionId: string; runId?: string | null; resource?: unknown; args?: unknown;
+  }): Promise<unknown>;
+  answerInterrupt(input: { runId: string; interruptId: string; body: Record<string, unknown> }): Promise<unknown>;
+}
+export function createSessionStream(opts: { transport: Transport; session: string }): SessionStream;
+
+export const VIEW_KINDS: readonly string[];
+export const WCAG_CONTRAST: Readonly<{ body: 4.5; large: 3 }>;
+export const ACTION_FIELDS: readonly ['id', 'labelKey', 'requires'];
+export interface ViewPayload {
+  kind: string;
+  lsn: number;
+  data: unknown;
+  actions?: Array<{ id: string; labelKey: string; requires?: string }>;
+  redacted?: string[];
+}
+export interface ViewModel {
+  readonly viewId: string;
+  readonly kind: string;
+  readonly lsn: number;
+  readonly locale: string;
+  readonly direction: 'ltr' | 'rtl';
+  readonly titleKey: string;
+  readonly regions: readonly Record<string, unknown>[];
+  readonly tree: { readonly role: 'tree'; readonly nodes: readonly Record<string, unknown>[] } | null;
+}
+export function validateView(viewId: string, payload: unknown): Record<string, unknown>;
+export function buildPlanTree(data: unknown): { readonly role: 'tree'; readonly nodes: readonly Record<string, unknown>[] };
+export function buildViewModel(
+  viewId: string,
+  payload: unknown,
+  opts?: { locale?: string; direction?: 'ltr' | 'rtl' },
+): ViewModel;
+export function nextFocus(model: ViewModel, currentId?: string | null): string | null;
+export function relativeLuminance(hex: string): number;
+export function contrastRatio(foreground: string, background: string): number;
+export function meetsContrast(foreground: string, background: string, opts?: { large?: boolean }): boolean;
+
+export const SELECTION_ACTION: 'view.select';
+export const SELECTION_PATH: '/gateway/actions';
+export interface SelectionClient {
+  select(input: { viewId: string; selection: Record<string, unknown> }): Promise<{
+    viewId: string;
+    selection: Record<string, unknown>;
+    digest: string;
+    response: unknown;
+  }>;
+  currentSelection(viewId: string): unknown;
+}
+export function createSelectionClient(opts: { transport: Transport; session: string; actionId?: string }): SelectionClient;
+
+export const BUILD_PHASES: readonly string[];
+export const BUILD_ACTIONS: Readonly<Record<string, readonly string[]>>;
+export function actionsFor(phase: string): readonly string[];
+export interface BuildEntry {
+  getState(): Record<string, unknown>;
+  submit(goal: string): Promise<Record<string, unknown>>;
+  inspect(runId?: string): Promise<Record<string, unknown>>;
+  planDiff(input: { runId?: string; from: number; to: number }): Promise<Record<string, unknown>>;
+  trigger(input?: { runId?: string; definitionDigest?: string }): Promise<Record<string, unknown>>;
+  replan(input: { runId?: string; reason: string }): Promise<Record<string, unknown>>;
+}
+export function createBuildEntry(opts: { transport: Transport; agentId: string; sessionId: string }): BuildEntry;
+
+export const LEARN_REFUSALS: readonly string[];
+export function supportLabel(support: unknown): string;
+export function judgeCandidate(input: {
+  holdout: { with: number; without: number };
+  refusals?: readonly string[];
+}): { verdict: 'candidate' | 'refused'; refusal: string | null };
+export interface LearnEntry {
+  getState(): Record<string, unknown>;
+  listHistory(opts?: { afterLsn?: number }): Promise<readonly unknown[]>;
+  select(runIds: readonly string[]): readonly string[];
+  induce(opts?: { context?: Record<string, unknown> | null }): Promise<Record<string, unknown>>;
+  register(input: { reviewToken: string; evidence: Record<string, unknown> }): Promise<Record<string, unknown>>;
+}
+export function createLearnEntry(opts: { transport: Transport; agentId: string }): LearnEntry;
+
+export const INGEST_KINDS: readonly ['doc', 'video', 'code', 'ops'];
+export const EXTRACTOR_STATUSES: readonly ['pending', 'running', 'done', 'failed'];
+export const GATE_REFUSALS: Readonly<Record<string, string>>;
+export const IMPORT_BENEFIT_BOUNDARY: Readonly<Record<string, unknown>>;
+export function summarizeExtractors(extractors: unknown): Readonly<Record<string, number>>;
+export interface ImportEntry {
+  getState(): Record<string, unknown>;
+  ingest(input: { uri: string; kind: string }): Promise<Record<string, unknown>>;
+  viewWiki(input: { path: string }): Promise<readonly unknown[]>;
+}
+export function createImportEntry(opts: { transport: Transport }): ImportEntry;
+
+export const EDIT_OPS: readonly ['add', 'delete', 'replace'];
+export const EDIT_STEP_BOUND: 2;
+export const DEFAULT_TRIALS: 5;
+export const SUPPRESS_AFTER: 3;
+export function decideAcceptance(input: {
+  baseline: number; candidate: number; stepsBefore: number; stepsAfter: number;
+}): { readonly accepted: boolean; readonly reason: 'strict-lift' | 'regression' | 'fewer-steps' | 'no-improvement' };
+export interface ImproveEntry {
+  getState(): Record<string, unknown>;
+  propose(input: { digest: string; failureRunIds: readonly string[] }): Promise<Record<string, unknown>>;
+  evaluate(opts?: { digest?: string; editId?: string; trials?: number }): Promise<Record<string, unknown>>;
+}
+export function createImproveEntry(opts: { transport: Transport }): ImproveEntry;

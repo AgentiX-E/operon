@@ -101,6 +101,23 @@ export const AGUI_EVENT_TYPES = Object.freeze([
   'CUSTOM', 'RUN_INTERRUPTED', 'RUN_FINISHED',
 ]);
 
+// ── Playground client vocabulary ──────────────────────────────────────────
+// Four product entries, six view kinds and the client side of AG-UI. The
+// vocabulary lives here so the client, the gateway and the documents name the
+// same closed sets.
+
+export const PLAYGROUND_ENTRIES = Object.freeze(['build', 'learn', 'import', 'improve']);
+
+export const PLAYGROUND_VIEW_KINDS = Object.freeze([
+  'agent.run', 'agent.plan', 'agent.lineage', 'agent.diagnostics', 'skill.wiki', 'skill.candidate',
+]);
+
+export const AGUI_CLIENT_EVENTS = Object.freeze([
+  'STATE_SNAPSHOT', 'STATE_DELTA', 'MESSAGES_SNAPSHOT', 'MESSAGES_DELTA', 'CUSTOM',
+]);
+
+export const AGUI_CUSTOM_NAMES = Object.freeze(['on_interrupt', 'on_answer']);
+
 // ── Review protocol ──────────────────────────────────────────────────────
 
 export const REVIEW_DECISIONS = Object.freeze(['approve', 'request-changes', 'comment']);

@@ -19,6 +19,14 @@ test('specs exports frozen closed vocabularies with exact sizes', () => {
   assert.deepEqual([...specs.SKILL_GATE_ORDER], ['safety', 'executability', 'completeness', 'lift']);
   assert.equal(specs.NO_POSITION, -1);
   assert.equal(specs.AGUI_EVENT_TYPES.length, 7);
+  assert.deepEqual([...specs.PLAYGROUND_ENTRIES], ['build', 'learn', 'import', 'improve']);
+  assert.deepEqual([...specs.PLAYGROUND_VIEW_KINDS], [
+    'agent.run', 'agent.plan', 'agent.lineage', 'agent.diagnostics', 'skill.wiki', 'skill.candidate',
+  ]);
+  assert.deepEqual([...specs.AGUI_CLIENT_EVENTS], [
+    'STATE_SNAPSHOT', 'STATE_DELTA', 'MESSAGES_SNAPSHOT', 'MESSAGES_DELTA', 'CUSTOM',
+  ]);
+  assert.deepEqual([...specs.AGUI_CUSTOM_NAMES], ['on_interrupt', 'on_answer']);
   assert.equal(specs.STORAGE_ERRORS.EPOCH_FENCED, 'E_STORAGE_EPOCH_FENCED');
   assert.equal(specs.SKILL_ERRORS.E_SKILL_NO_LIFT, 'E_SKILL_NO_LIFT');
   assert.equal(specs.REVIEW_ERRORS.SELF_REVIEW, 'E_REVIEW_SELF_REVIEW');

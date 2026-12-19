@@ -16,11 +16,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
 
-const PACKAGES = ['specs', 'agent', 'skills', 'workflow', 'sandbox', 'gateway', 'node', 'cluster', 'federation'];
+const PACKAGES = ['specs', 'agent', 'skills', 'workflow', 'sandbox', 'gateway', 'node', 'cluster', 'federation', 'playgroud'];
 const importRe = /(?:from\s+|import\s*\()\s*['"]([^'"]+)['"]/g;
 for (const pkg of PACKAGES) {
   const dir = join(root, 'packages', pkg, 'src');
-  for (const file of readdirSync(dir).filter((f) => f.endsWith('.mjs'))) {
+  // Recursive: a nested module is still a module. The Playground keeps its
+  // entries and AG-UI client in subdirectories, and a boundary that only reads
+  // the top level would not see an import placed one level down.
+  for (const file of readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('.mjs'))) {
     const source = readFileSync(join(dir, file), 'utf8');
     const rel = `packages/${pkg}/src/${file}`;
     const specs = [...source.matchAll(importRe)].map((m) => m[1]);
@@ -44,6 +47,9 @@ for (const pkg of PACKAGES) {
       if (pkg === 'gateway' && (/\.\.\/(agent|skills|workflow|sandbox)\//.test(spec) || /operon-(agent|skills|workflow|sandbox)/.test(spec))) {
         failures.push(`${rel}: gateway must not import a domain package (${spec})`);
       }
+      if (pkg === 'playgroud' && nodeBuiltin) {
+        failures.push(`${rel}: playgroud is a browser client and must not import ${spec}`);
+      }
     }
     if (/(?:operon-lab|db-stack|micro-kinetic|cortex)/i.test(source)) {
       failures.push(`${rel}: must not reference the lab or a domain engine`);
@@ -54,7 +60,7 @@ for (const pkg of PACKAGES) {
   }
 }
 
-const expectedDeps = { specs: 0, agent: 1, skills: 1, workflow: 1, sandbox: 1, gateway: 1, node: 1, cluster: 1, federation: 1 };
+const expectedDeps = { specs: 0, agent: 1, skills: 1, workflow: 1, sandbox: 1, gateway: 1, node: 1, cluster: 1, federation: 1, playgroud: 1 };
 for (const [pkg, count] of Object.entries(expectedDeps)) {
   const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
   const deps = Object.keys(manifest.dependencies ?? {});
@@ -63,7 +69,7 @@ for (const [pkg, count] of Object.entries(expectedDeps)) {
   }
 }
 
-for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'node', 'cluster', 'federation']) {
+for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'node', 'cluster', 'federation', 'playgroud']) {
   const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
   if (pkg === 'workflow' && manifest.private === true) {
     failures.push('packages/workflow/package.json: must not be private');
@@ -82,6 +88,12 @@ for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'node', 
   }
   if (pkg === 'federation' && manifest.private === true) {
     failures.push('packages/federation/package.json: must not be private');
+  }
+  if (pkg === 'playgroud') {
+    if (manifest.private === true) failures.push('packages/playgroud/package.json: must not be private');
+    if (manifest.name !== '@agentix-e/operon-playground') failures.push('packages/playgroud/package.json: package name must be @agentix-e/operon-playground');
+    if (Object.keys(manifest.bin ?? {}).length !== 0) failures.push('packages/playgroud/package.json: a static client ships no bin');
+    continue;
   }
   for (const [name, target] of Object.entries(manifest.bin ?? {})) {
     if (typeof target !== 'string' || target === '') failures.push(`packages/${pkg}/package.json: bin ${name} has no target`);
@@ -126,6 +138,18 @@ const required = {
   federation: ['FederationError', 'FEDERATION_ERRORS', 'canonical', 'hash', 'createReference',
     'verifyReference', 'decisionDigest', 'assertParity', 'createSite', 'SITE_ROLES', 'SITE_CONTRACT',
     'createFederation'],
+  playgroud: ['PLAYGROUND_ERRORS', 'PlaygroundError', 'canonical', 'digest', 'ENVELOPE_KEYS',
+    'FORBIDDEN_BODY_KEYS', 'HTTP_METHODS', 'SESSION_HEADER', 'normaliseBaseUrl', 'assertSessionHandle',
+    'validateEnvelope', 'problemFrom', 'createTransport', 'SSE_CONTENT_TYPE', 'SseDecoder', 'decodeSseStream',
+    'PATCH_OPS', 'applyPatch', 'AGUI_MODEL_KEYS', 'MESSAGE_ROLES_CLIENT_ONLY', 'createAguiModel',
+    'applyAguiEvent', 'openInterrupts', 'createAnswer', 'STREAM_EVENTS', 'STREAM_ROUTES',
+    'createSessionStream', 'VIEW_KINDS', 'WCAG_CONTRAST', 'ACTION_FIELDS', 'validateView', 'buildPlanTree',
+    'buildViewModel', 'nextFocus', 'relativeLuminance', 'contrastRatio', 'meetsContrast',
+    'SELECTION_ACTION', 'SELECTION_PATH', 'createSelectionClient', 'BUILD_PHASES', 'BUILD_ACTIONS',
+    'actionsFor', 'createBuildEntry', 'LEARN_REFUSALS', 'supportLabel', 'judgeCandidate',
+    'createLearnEntry', 'INGEST_KINDS', 'EXTRACTOR_STATUSES', 'GATE_REFUSALS', 'IMPORT_BENEFIT_BOUNDARY',
+    'summarizeExtractors', 'createImportEntry', 'EDIT_OPS', 'EDIT_STEP_BOUND', 'DEFAULT_TRIALS',
+    'SUPPRESS_AFTER', 'decideAcceptance', 'createImproveEntry'],
 };
 for (const [pkg, names] of Object.entries(required)) {
   const mod = await import(pathToFileURL(join(root, 'packages', pkg, 'src', 'index.mjs')).href);

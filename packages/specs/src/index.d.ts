@@ -56,6 +56,15 @@ export const AGUI_EVENT_TYPES: readonly [
   'CUSTOM', 'RUN_INTERRUPTED', 'RUN_FINISHED',
 ];
 
+export const PLAYGROUND_ENTRIES: readonly ['build', 'learn', 'import', 'improve'];
+export const PLAYGROUND_VIEW_KINDS: readonly [
+  'agent.run', 'agent.plan', 'agent.lineage', 'agent.diagnostics', 'skill.wiki', 'skill.candidate',
+];
+export const AGUI_CLIENT_EVENTS: readonly [
+  'STATE_SNAPSHOT', 'STATE_DELTA', 'MESSAGES_SNAPSHOT', 'MESSAGES_DELTA', 'CUSTOM',
+];
+export const AGUI_CUSTOM_NAMES: readonly ['on_interrupt', 'on_answer'];
+
 export const REVIEW_DECISIONS: readonly ['approve', 'request-changes', 'comment'];
 export const REVIEW_ERRORS: Readonly<Record<string, string>>;
 

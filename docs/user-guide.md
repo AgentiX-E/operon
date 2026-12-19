@@ -18,7 +18,7 @@ Each suite is an acceptance test whose assertions are named and stored in `evide
 
 The lab has no third-party dependency in its core suites: most suites import only the Node standard library. Optional external tools (solvers, a TLA+ checker, host builds) are loaded at run time from the environment.
 
-The package sources for `@agentix-e/operon-specs`, `@agentix-e/operon-workflow`, `@agentix-e/operon-sandbox`, `@agentix-e/operon-gateway`, `@agentix-e/operon-agent`, `@agentix-e/operon-skills`, `@agentix-e/operon-node`, `@agentix-e/operon-cluster` and `@agentix-e/operon-federation` live in `packages/` of this repository with their tests and CI gates:
+The package sources for `@agentix-e/operon-specs`, `@agentix-e/operon-workflow`, `@agentix-e/operon-sandbox`, `@agentix-e/operon-gateway`, `@agentix-e/operon-agent`, `@agentix-e/operon-skills`, `@agentix-e/operon-node`, `@agentix-e/operon-cluster`, `@agentix-e/operon-federation` and `@agentix-e/operon-playground` live in `packages/` of this repository with their tests and CI gates:
 
 ```bash
 npm ci
@@ -27,7 +27,7 @@ node --test packages/*/test/*.test.mjs
 node scripts/coverage.mjs
 ```
 
-They are consumed by local path until published; `packages/sandbox` is private and carries the `sandbox-gateway` executable, `packages/gateway` is private and carries `operon-gateway`, `packages/workflow` carries `operon-worker`, `packages/agent` carries `agent-worker` and `agent-dispatcher`, `packages/skills` carries `skill-worker`, `packages/node` carries `operon-node` (capability resolution, the single-host assembly lifecycle, and the reference `StoragePort` over a digest-chained fsync journal), `packages/cluster` carries `operon-cluster` (route table, RFC 9457 problems, five-key envelope, PEP authorization, idempotency window, SSE resumption and injected-port dispatch), and `packages/federation` carries `operon-federation` (home and mirror sites, immutable references, degraded mirror reads, epoch-fenced promotion and decision parity).
+They are consumed by local path until published; `packages/sandbox` is private and carries the `sandbox-gateway` executable, `packages/gateway` is private and carries `operon-gateway`, `packages/workflow` carries `operon-worker`, `packages/agent` carries `agent-worker` and `agent-dispatcher`, `packages/skills` carries `skill-worker`, `packages/node` carries `operon-node` (capability resolution, the single-host assembly lifecycle, and the reference `StoragePort` over a digest-chained fsync journal), `packages/cluster` carries `operon-cluster` (route table, RFC 9457 problems, five-key envelope, PEP authorization, idempotency window, SSE resumption and injected-port dispatch), and `packages/federation` carries `operon-federation` (home and mirror sites, immutable references, degraded mirror reads, epoch-fenced promotion and decision parity), and `packages/playgroud` is the public, browser-safe `@agentix-e/operon-playground` client library: it carries no bin, depends only on `specs`, imports no Node built-in, and exposes the deterministic client model and transport over the gateway routes (no DOM renderer).
 
 CLI entry points read one JSON job from stdin and print one JSON result:
 
@@ -130,6 +130,16 @@ Operon exposes two planes:
 - **Data plane** — submit a run, append trace spans/provenance, seal a trace, record an attribution or replay, and stream UI events.
 
 The gateway fronts the view and linkage contracts under `/gateway/*` (including action dispatch and event streaming). The browser Playground is a client of those routes only; it never connects directly to the control plane. The authoritative OpenAPI description is shipped in `operon-docs/operon-lab/api/operon.openapi.yaml`.
+
+### Playground client
+
+`@agentix-e/operon-playground` is the browser-side library for the four product entries (`build`, `learn`, `import`, `improve`). It is a client, not a gateway: every decision stays on the server.
+
+- **Session handle, not a token.** Requests carry the `x-operon-session` handle only; an `Authorization` header or any token-shaped value is refused before sending. Request bodies must not contain `decision`, `effect`, `policy`, `policies` or `obligations`.
+- **Envelope validation.** Every response is checked for the exact five-key envelope (`results`, `applied`, `degraded`, `checks`, `explain`) before the client reads it.
+- **Events.** The SSE decoder implements WHATWG framing (byte order mark, CR/LF/CRLF across chunks, comments, multi-line data joined with newlines, dispatch on a blank line, `id`/`retry` rules). AG-UI state snapshots replace the model, deltas apply atomically to the last snapshot and ask for a resync on drift, and answers are derived from their content so a retry folds onto the same `answerId`.
+- **Views and selection.** View models flatten plan trees into `treeitem` rows, compute focus order and check WCAG contrast locally; selection changes are published through the bus as `view.select` actions, and a publisher cannot withdraw a published selection.
+- **Entries.** Each entry maps one product flow to the gateway routes and validates the server's state, gate and acceptance results without re-implementing planning, distillation, ingestion or improvement.
 
 ## 11. Failures and error codes
 
