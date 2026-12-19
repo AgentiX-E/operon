@@ -1,0 +1,187 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ViewRegistry, LinkageBus, Gateway, createGatewayServer, encodeFrame, encodeStream,
+  createActionPath, ACTION_ERRORS, STREAM_ERRORS, VIEW_ERRORS,
+} from '../src/index.mjs';
+
+const frozen = (value) => {
+  if (value && typeof value === 'object') {
+    for (const v of Object.values(value)) frozen(v);
+    Object.freeze(value);
+  }
+  return value;
+};
+
+function liveGateway({ actions = null } = {}) {
+  const views = new ViewRegistry();
+  views.register({
+    viewId: 'run.account',
+    project: ({ state, lsn }) => ({ tenant: state.tenant, lsn }),
+  });
+  const gateway = new Gateway({
+    views,
+    bus: new LinkageBus({ capacity: 8 }),
+    state: frozen({ tenant: 't1' }),
+    actions,
+  });
+  gateway.openSession('s1');
+  return { gateway, views };
+}
+
+test('SSE frame encoding is a cursor-bearing wire format with optional retry and id', () => {
+  assert.equal(
+    encodeFrame({ id: 7, event: 'state_delta', data: { a: 1 } }),
+    'id: 7\nevent: state_delta\ndata: {"a":1}\n\n',
+  );
+  assert.equal(
+    encodeFrame({ event: 'end', data: {}, retry: 40 }),
+    'retry: 40\nevent: end\ndata: {}\n\n',
+  );
+  assert.equal(
+    encodeStream({ mode: 'snapshot', snapshot: { lsn: 0, views: {}, digest: 'd' }, events: [] }),
+    'event: state_snapshot\ndata: {"lsn":0,"views":{},"digest":"d"}\n\nevent: end\ndata: {"asOfLsn":0}\n\n',
+  );
+  const resumed = encodeStream({
+    mode: 'resume',
+    events: [
+      { seq: 2, type: 'ViewUpdated', viewId: 'v', payload: 1 },
+      { seq: 3, type: 'STATE_SNAPSHOT', coalesced: 1 },
+    ],
+  });
+  assert.match(resumed, /id: 2\nevent: state_delta\ndata: /);
+  assert.match(resumed, /id: 3\nevent: STATE_SNAPSHOT\ndata: /);
+  assert.match(resumed, /event: end\ndata: \{"asOfLsn":3\}\n\n$/);
+});
+
+test('the HTTP adapter serves snapshots, resumable streams and action refusals over a socket', async () => {
+  assert.throws(() => createGatewayServer(), TypeError);
+  assert.throws(() => createGatewayServer({ gateway: {} }), TypeError);
+
+  const { gateway } = liveGateway();
+  for (let i = 1; i <= 3; i += 1) {
+    gateway.push({ sessionId: 's1', viewId: 'run.account', payload: { n: i } });
+  }
+  const server = createGatewayServer({ gateway });
+  const { url } = await server.listen();
+  try {
+    const snapshot = await fetch(`${url}/gateway/snapshot/run.account?ignored=1`, {
+      headers: { 'x-operon-session': 's1' },
+    });
+    assert.equal(snapshot.status, 200);
+    const snapshotBody = await snapshot.json();
+    assert.equal(snapshotBody.snapshot.lsn, 3);
+    assert.deepEqual(snapshotBody.snapshot.payload, { n: 3 });
+
+    const fresh = await fetch(`${url}/gateway/stream`, { headers: { 'x-operon-session': 's1' } });
+    assert.equal(fresh.status, 200);
+    assert.equal(fresh.headers.get('content-type'), 'text/event-stream');
+    const freshText = await fresh.text();
+    assert.match(freshText, /^id: 3\nevent: state_snapshot\ndata: /);
+    assert.match(freshText, /event: end\ndata: \{"asOfLsn":3\}\n\n$/);
+
+    const resumed = await fetch(`${url}/gateway/stream`, {
+      headers: { 'x-operon-session': 's1', 'last-event-id': '1' },
+    });
+    const resumedText = await resumed.text();
+    assert.match(resumedText, /^id: 2\nevent: state_delta\ndata: /);
+    assert.match(resumedText, /\nid: 3\nevent: state_delta\ndata: /);
+    assert.equal(resumedText.includes('\nid: 1\n'), false);
+    assert.match(resumedText, /event: end\ndata: \{"asOfLsn":3\}\n\n$/);
+
+    const beyond = await fetch(`${url}/gateway/stream`, {
+      headers: { 'x-operon-session': 's1', 'last-event-id': '99' },
+    });
+    assert.match(await beyond.text(), /event: end\ndata: \{"asOfLsn":0\}\n\n$/);
+
+    gateway.openSession('empty');
+    const empty = await fetch(`${url}/gateway/stream`, { headers: { 'x-operon-session': 'empty' } });
+    assert.match(await empty.text(), /^event: state_snapshot\ndata: \{"lsn":0/);
+
+    const token = await fetch(`${url}/gateway/stream`, {
+      headers: { 'x-operon-session': 's1', authorization: 'Bearer host-token' },
+    });
+    assert.equal(token.status, 401);
+    assert.equal((await token.json()).code, STREAM_ERRORS.TOKEN);
+
+    const forbidden = await fetch(`${url}/gateway/actions`, {
+      method: 'POST',
+      headers: { 'x-operon-session': 's1', 'content-type': 'application/json' },
+      body: JSON.stringify({ actionId: 'approve', policy: { rules: [] } }),
+    });
+    assert.equal(forbidden.status, 400);
+    assert.equal((await forbidden.json()).code, STREAM_ERRORS.NOT_AUTHORITY);
+
+    const emptyBody = await fetch(`${url}/gateway/actions`, { method: 'POST', headers: { 'x-operon-session': 's1' } });
+    assert.equal(emptyBody.status, 500);
+    assert.equal((await emptyBody.json()).code, ACTION_ERRORS.UNWIRED);
+
+    const invalid = await fetch(`${url}/gateway/actions`, {
+      method: 'POST',
+      headers: { 'x-operon-session': 's1' },
+      body: '{not json',
+    });
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).code, ACTION_ERRORS.INPUT);
+
+    const head = await fetch(`${url}/gateway/snapshot/run.account`, {
+      method: 'HEAD',
+      headers: { 'x-operon-session': 's1' },
+    });
+    assert.equal(head.status, 404);
+    assert.equal(head.headers.get('content-type'), 'application/json');
+
+    const missing = await fetch(`${url}/gateway/snapshot/run.nope`, { headers: { 'x-operon-session': 's1' } });
+    assert.equal(missing.status, 404);
+    assert.equal((await missing.json()).code, VIEW_ERRORS.UNKNOWN);
+  } finally {
+    await server.close();
+  }
+});
+
+test('the HTTP adapter forwards a wired action and normalises failures to JSON', async () => {
+  const decisions = new Map();
+  const actions = createActionPath({
+    sessions: new Map([['sess-9', { sub: 'u-9', roles: ['ops'] }]]),
+    pep: { authorize: ({ action }) => ({ effect: 'permit', evaluationId: 'eval-1', actorScope: 'session:u-9', action }) },
+    decisions: { put: (d) => decisions.set(d.evaluationId, d) },
+    dispatcher: { dispatch: ({ opId }) => ({ opId, performed: true }) },
+  });
+  const { gateway } = liveGateway({ actions });
+  const server = createGatewayServer({ gateway });
+  const { url } = await server.listen();
+  try {
+    const allowed = await fetch(`${url}/gateway/actions`, {
+      method: 'POST',
+      headers: { 'x-operon-session': 'sess-9', 'content-type': 'application/json' },
+      body: JSON.stringify({ actionId: 'approve', args: {} }),
+    });
+    assert.equal(allowed.status, 202);
+    const body = await allowed.json();
+    assert.equal(body.forwarded, true);
+    assert.equal(body.evaluationId, 'eval-1');
+  } finally {
+    await server.close();
+  }
+
+  const disabled = new Gateway({ views: new ViewRegistry(), bus: new LinkageBus(), enabled: false });
+  const offServer = createGatewayServer({ gateway: disabled });
+  const off = await offServer.listen();
+  try {
+    const response = await fetch(`${off.url}/gateway/stream`);
+    assert.equal(response.status, 404);
+    assert.equal((await response.json()).code, STREAM_ERRORS.DISABLED);
+  } finally {
+    await offServer.close();
+  }
+
+  const broken = createGatewayServer({ gateway: { handle: () => { throw new Error('boom'); } } });
+  const down = await broken.listen();
+  try {
+    const response = await fetch(`${down.url}/gateway/stream`);
+    assert.equal(response.status, 500);
+    assert.equal((await response.json()).code, STREAM_ERRORS.INTERNAL);
+  } finally {
+    await broken.close();
+  }
+});

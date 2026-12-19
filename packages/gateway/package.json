@@ -1,0 +1,25 @@
+{
+  "name": "@agentix-e/operon-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Operon gateway: view descriptor dispatch, pure projection and redaction, renderer arbitration, bounded linkage bus, cursor-addressed stream, and action reference forwarding.",
+  "main": "./src/index.mjs",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.mjs"
+    }
+  },
+  "bin": {
+    "operon-gateway": "./bin/operon-gateway"
+  },
+  "dependencies": {
+    "@agentix-e/operon-specs": "0.1.0"
+  },
+  "files": [
+    "src",
+    "bin"
+  ]
+}

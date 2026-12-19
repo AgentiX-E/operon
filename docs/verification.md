@@ -41,7 +41,7 @@ node --test packages/*/test/*.test.mjs   # all package tests
 node scripts/coverage.mjs                # per-file v8 coverage: bytes, lines, branches, functions
 ```
 
-`scripts/coverage.mjs` fails when any source file is below 95% in any of the four dimensions; the report lists each file's four numbers, so a regression is visible in the job log. There are 5 packages, 43 source files and 127 tests. `scripts/check-imports.mjs` fails when `agent` imports `skills` (or the reverse), when `workflow` or `sandbox` imports each other or `agent`/`skills`, when any package imports `db-stack`, `operon-lab` or an assembly package, when `sandbox` stops being private or a package loses its declared bin, or when a declared export is missing. The `docs` suite in `operon-lab` is the gate for the design documents, not for these packages.
+`scripts/coverage.mjs` fails when any source file is below 95% in any of the four dimensions; the report lists each file's four numbers, so a regression is visible in the job log. There are 6 packages, 52 source files and 144 tests. `scripts/check-imports.mjs` fails when `agent` imports `skills` (or the reverse), when `workflow` or `sandbox` imports each other or `agent`/`skills`, when `gateway` imports any domain package, when any package imports `db-stack`, `operon-lab` or an assembly package, when `sandbox` or `gateway` stops being private or a package loses its declared bin, or when a declared export is missing. The `docs` suite in `operon-lab` is the gate for the design documents, not for these packages.
 
 ## 3. Verify the formal artifact
 

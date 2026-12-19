@@ -2,8 +2,9 @@
 // Dependency boundary and export-surface gate for every package.
 //
 // 1. specs imports nothing; the other packages import only specs and local
-//    modules (plus node builtins). agent must never import skills, and
-//    workflow and sandbox must never import each other.
+//    modules (plus node builtins). agent must never import skills, workflow
+//    and sandbox must never import each other, and gateway imports no domain
+//    package (it is a transport adapter over ports).
 // 2. No package names operon-lab, db-stack or a domain engine.
 // 3. The documented export surface exists at runtime, sandbox stays private
 //    and every declared bin is present.
@@ -15,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
 
-const PACKAGES = ['specs', 'agent', 'skills', 'workflow', 'sandbox'];
+const PACKAGES = ['specs', 'agent', 'skills', 'workflow', 'sandbox', 'gateway'];
 const importRe = /(?:from\s+|import\s*\()\s*['"]([^'"]+)['"]/g;
 for (const pkg of PACKAGES) {
   const dir = join(root, 'packages', pkg, 'src');
@@ -40,6 +41,9 @@ for (const pkg of PACKAGES) {
       if ((pkg === 'workflow' || pkg === 'sandbox') && (spec.includes('operon-agent') || spec.includes('operon-skills'))) {
         failures.push(`${rel}: ${pkg} must not import agent or skills (${spec})`);
       }
+      if (pkg === 'gateway' && (/\.\.\/(agent|skills|workflow|sandbox)\//.test(spec) || /operon-(agent|skills|workflow|sandbox)/.test(spec))) {
+        failures.push(`${rel}: gateway must not import a domain package (${spec})`);
+      }
     }
     if (/(?:operon-lab|db-stack|micro-kinetic|cortex)/i.test(source)) {
       failures.push(`${rel}: must not reference the lab or a domain engine`);
@@ -50,7 +54,7 @@ for (const pkg of PACKAGES) {
   }
 }
 
-const expectedDeps = { specs: 0, agent: 1, skills: 1, workflow: 1, sandbox: 1 };
+const expectedDeps = { specs: 0, agent: 1, skills: 1, workflow: 1, sandbox: 1, gateway: 1 };
 for (const [pkg, count] of Object.entries(expectedDeps)) {
   const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
   const deps = Object.keys(manifest.dependencies ?? {});
@@ -59,13 +63,16 @@ for (const [pkg, count] of Object.entries(expectedDeps)) {
   }
 }
 
-for (const pkg of ['workflow', 'sandbox']) {
+for (const pkg of ['workflow', 'sandbox', 'gateway']) {
   const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
   if (pkg === 'workflow' && manifest.private === true) {
     failures.push('packages/workflow/package.json: must not be private');
   }
   if (pkg === 'sandbox' && manifest.private !== true) {
     failures.push('packages/sandbox/package.json: must stay private');
+  }
+  if (pkg === 'gateway' && manifest.private !== true) {
+    failures.push('packages/gateway/package.json: must stay private');
   }
   for (const [name, target] of Object.entries(manifest.bin ?? {})) {
     if (typeof target !== 'string' || target === '') failures.push(`packages/${pkg}/package.json: bin ${name} has no target`);
@@ -92,6 +99,10 @@ const required = {
     'isPrivateAddress', 'createEgressRule', 'createEgressPolicy', 'createEgressGuard', 'EGRESS_DECISIONS',
     'createApprovalAuthority', 'scriptedChannel',
     'queuedChannel', 'createSandboxGateway'],
+  gateway: ['canonical', 'digestOf', 'ViewRegistry', 'VIEW_ERRORS', 'LinkageBus', 'BUS_ERRORS',
+    'arbitrate', 'ARBITER_ERRORS', 'RENDER_CAPABILITIES', 'subjectFromSession', 'createActionPath',
+    'createDispatcher', 'ACTION_ERRORS', 'redactHeaders', 'Gateway', 'foldEvents', 'STREAM_ERRORS',
+    'GATEWAY_ROUTES', 'createGatewayServer', 'encodeFrame', 'encodeStream'],
 };
 for (const [pkg, names] of Object.entries(required)) {
   const mod = await import(pathToFileURL(join(root, 'packages', pkg, 'src', 'index.mjs')).href);

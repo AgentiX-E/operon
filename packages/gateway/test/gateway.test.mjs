@@ -1,0 +1,639 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  canonical, digestOf, ViewRegistry, VIEW_ERRORS,
+  arbitrate, ARBITER_ERRORS, RENDER_CAPABILITIES,
+  LinkageBus, BUS_ERRORS,
+  subjectFromSession, createActionPath, createDispatcher, ACTION_ERRORS, redactHeaders,
+  Gateway, foldEvents, STREAM_ERRORS, GATEWAY_ROUTES,
+} from '../src/index.mjs';
+
+const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src');
+const isCode = (code) => (err) => Boolean(err) && err.code === code;
+const frozen = (value) => {
+  if (value && typeof value === 'object') {
+    for (const v of Object.values(value)) frozen(v);
+    Object.freeze(value);
+  }
+  return value;
+};
+
+test('canonical serialisation is order-independent and digests content only', () => {
+  assert.equal(canonical({ b: 1, a: [true, null, { d: 4, c: 3 }] }), '{"a":[true,null,{"c":3,"d":4}],"b":1}');
+  assert.equal(canonical(undefined), 'null');
+  assert.equal(canonical('x'), '"x"');
+  assert.equal(canonical(7), '7');
+  assert.equal(digestOf({ b: 1, a: 2 }), digestOf({ a: 2, b: 1 }));
+  assert.notEqual(digestOf({ a: 1 }), digestOf({ a: 2 }));
+  assert.match(digestOf({}), /^sha256:[0-9a-f]{64}$/);
+});
+
+test('view registry refuses malformed descriptors at registration', () => {
+  const views = new ViewRegistry();
+  assert.throws(() => views.register(), isCode(VIEW_ERRORS.DESCRIPTOR));
+  assert.throws(() => views.register({ viewId: '', project: () => ({}) }), isCode(VIEW_ERRORS.DESCRIPTOR));
+  assert.throws(() => views.register({ viewId: 'v', project: 5 }), isCode(VIEW_ERRORS.DESCRIPTOR));
+  assert.throws(() => views.register({ viewId: 'v', project: () => ({}), applicable: 'yes' }), isCode(VIEW_ERRORS.DESCRIPTOR));
+  assert.throws(() => views.register({ viewId: 'v', project: () => ({}), redact: 'token' }), isCode(VIEW_ERRORS.REDACTION));
+  assert.throws(() => views.register({ viewId: 'v', project: () => ({}), redact: [''] }), isCode(VIEW_ERRORS.REDACTION));
+  assert.throws(() => views.register({ viewId: 'v', project: () => ({}), redact: [5] }), isCode(VIEW_ERRORS.REDACTION));
+  const descriptor = views.register({ viewId: 'v', project: () => ({ ok: true }) });
+  assert.equal(descriptor.kind, 'card');
+  assert.deepEqual(descriptor.redact, []);
+  assert.throws(() => views.register({ viewId: 'v', project: () => ({}) }), isCode(VIEW_ERRORS.DESCRIPTOR));
+  assert.equal(views.size, 1);
+});
+
+test('views dispatch by applicability predicate and project purely without mutating state', () => {
+  const views = new ViewRegistry();
+  views.register({
+    viewId: 'run.tree',
+    kind: 'tree',
+    applicable: (s) => Array.isArray(s.steps) && s.steps.length > 0,
+    project: ({ state }) => ({ steps: state.steps.map((s) => ({ id: s.id, kind: s.kind })) }),
+  });
+  views.register({
+    viewId: 'run.diagnostics',
+    kind: 'table',
+    applicable: (s) => Array.isArray(s.diagnostics) && s.diagnostics.length > 0,
+    project: ({ state, lsn }) => ({ rows: state.diagnostics.map((d) => d.instancePath), lsn }),
+  });
+  views.register({
+    viewId: 'run.account',
+    kind: 'card',
+    applicable: () => true,
+    project: ({ state }) => ({ tenant: state.tenant, token: state.credentials.token, nested: { secret: 'x' } }),
+    redact: ['token', 'nested.secret'],
+  });
+  views.register({
+    viewId: 'run.defaulted',
+    project: () => ({ plain: 1 }),
+  });
+  views.register({
+    viewId: 'run.broken',
+    applicable: () => { throw new Error('predicate failed'); },
+    project: () => ({}),
+  });
+  assert.equal(views.descriptors().map((d) => d.viewId).join(','), 'run.account,run.broken,run.defaulted,run.diagnostics,run.tree');
+  assert.equal(views.dispatch({ steps: [], diagnostics: [], tenant: 't1' }).map((d) => d.viewId).join(','), 'run.account,run.defaulted');
+  assert.equal(
+    views.dispatch({ steps: [{ id: 's1', kind: 'call' }], diagnostics: [], tenant: 't1' }).map((d) => d.viewId).join(','),
+    'run.account,run.defaulted,run.tree',
+  );
+  assert.equal(
+    views.dispatch({ steps: [{ id: 's1', kind: 'call' }], diagnostics: [{ instancePath: '/do/0' }], tenant: 't1' }).map((d) => d.viewId).join(','),
+    'run.account,run.defaulted,run.diagnostics,run.tree',
+  );
+
+  const state = frozen({ tenant: 't1', steps: [{ id: 's1', kind: 'call' }], diagnostics: [], credentials: { token: 'sec_live_1' } });
+  const a = views.snapshot({ viewId: 'run.tree', state, lsn: 7 });
+  const b = views.snapshot({ viewId: 'run.tree', state, lsn: 7 });
+  const c = views.snapshot({ viewId: 'run.tree', state, lsn: 8 });
+  assert.equal(a.digest, b.digest);
+  assert.notEqual(a.digest, c.digest);
+  assert.equal(a.lsn, 7);
+  assert.equal('omitted' in a, false);
+  assert.equal(state.credentials.token, 'sec_live_1');
+  const diagnostics = views.snapshot({ viewId: 'run.diagnostics', state, lsn: 2 });
+  assert.deepEqual(diagnostics.payload, { rows: [], lsn: 2 });
+  assert.equal(views.snapshot({ viewId: 'run.defaulted', state, lsn: 1 }).payload.plain, 1);
+
+  const account = views.snapshot({ viewId: 'run.account', state, lsn: 3 });
+  assert.deepEqual(account.payload, { tenant: 't1', nested: {} });
+  assert.deepEqual(account.omitted, ['token', 'nested.secret']);
+  assert.throws(() => views.snapshot({ viewId: 'run.nope', state, lsn: 1 }), isCode(VIEW_ERRORS.UNKNOWN));
+});
+
+test('redaction refuses a declared path missing at the leaf, after a null or after a non-object', () => {
+  const cases = [
+    { payload: { a: 1 }, redact: ['b'] },
+    { payload: { a: null }, redact: ['a.b.c'] },
+    { payload: { a: 5 }, redact: ['a.b.c'] },
+  ];
+  for (const item of cases) {
+    const views = new ViewRegistry();
+    views.register({ viewId: 'v', project: () => item.payload, redact: item.redact });
+    assert.throws(() => views.snapshot({ viewId: 'v', state: {}, lsn: 1 }), isCode(VIEW_ERRORS.REDACTION));
+  }
+});
+
+test('renderer arbitration ranks deterministically and tells the loser', () => {
+  assert.throws(() => arbitrate({ renderers: [] }), isCode(ARBITER_ERRORS.INPUT));
+  assert.throws(() => arbitrate({ renderers: [], viewId: '' }), isCode(ARBITER_ERRORS.INPUT));
+  assert.throws(() => arbitrate({ renderers: [null], viewId: 'v' }), isCode(ARBITER_ERRORS.INPUT));
+  assert.throws(() => arbitrate({ renderers: [{}], viewId: 'v' }), isCode(ARBITER_ERRORS.INPUT));
+  assert.throws(
+    () => arbitrate({ renderers: [{ id: 'x', capabilities: ['hologram'], views: ['v'] }], viewId: 'v' }),
+    isCode(ARBITER_ERRORS.CAPABILITY),
+  );
+
+  const renderers = [
+    { id: 'playground', priority: 10, capabilities: [...RENDER_CAPABILITIES], views: ['run.tree', 'run.account'] },
+    { id: 'terminal', priority: 5, capabilities: ['custom'], views: ['run.tree'] },
+    { id: 'monitor', priority: 5, capabilities: ['patch'], views: [] },
+  ];
+  const first = arbitrate({ renderers, viewId: 'run.tree' });
+  assert.equal(first.owner, 'playground');
+  assert.equal(first.ownerMode, 'patch');
+  assert.equal(first.conflict, true);
+  assert.equal(first.reason, 'PRIORITY');
+  assert.deepEqual(first.losers, [{
+    id: 'terminal', mode: 'snapshot', reason: 'SECONDARY_RENDERER', capability: 'snapshot-only',
+  }]);
+  assert.equal(arbitrate({ renderers: [...renderers].reverse(), viewId: 'run.tree' }).owner, 'playground');
+
+  const account = arbitrate({ renderers, viewId: 'run.account' });
+  assert.equal(account.owner, 'playground');
+  assert.equal(account.conflict, false);
+  assert.equal(account.reason, 'ONLY_CLAIMANT');
+  assert.deepEqual(account.losers, []);
+
+  const unclaimed = arbitrate({ renderers, viewId: 'run.lineage' });
+  assert.deepEqual(unclaimed, { owner: null, ownerMode: 'snapshot', losers: [], conflict: false, reason: 'NO_RENDERER' });
+
+  const wildcard = arbitrate({
+    renderers: [
+      { id: 'b', priority: 1, views: '*' },
+      { id: 'a', capabilities: ['patch'] },
+      { id: 'c', priority: 1, views: ['v'] },
+    ],
+    viewId: 'v',
+  });
+  assert.equal(wildcard.owner, 'b');
+  assert.equal(wildcard.ownerMode, 'snapshot');
+  assert.deepEqual(wildcard.losers.map((l) => [l.id, l.capability]), [
+    ['c', 'snapshot-only'],
+  ]);
+
+  const tie = arbitrate({
+    renderers: [
+      { id: 'same', priority: 2, capabilities: ['patch'], views: ['v'] },
+      { id: 'same', priority: 2, capabilities: ['patch'], views: ['v'] },
+    ],
+    viewId: 'v',
+  });
+  assert.equal(tie.owner, 'same');
+  assert.equal(tie.losers[0].capability, 'patch-available-but-not-owner');
+
+  assert.throws(
+    () => arbitrate({ renderers, viewId: 'run.tree', strict: true }),
+    isCode(ARBITER_ERRORS.CONFLICT),
+  );
+
+  const unpinned = arbitrate({
+    renderers: [
+      { id: 'z', views: ['v'] },
+      { id: 'm', views: ['v'] },
+      { id: 'b', priority: 1, views: ['v'] },
+      { id: 'a', priority: 1, views: ['v'] },
+    ],
+    viewId: 'v',
+  });
+  assert.equal(unpinned.owner, 'a');
+  assert.deepEqual(unpinned.losers.map((l) => l.id), ['b', 'm', 'z']);
+});
+
+test('linkage bus bounds slow subscribers and coalesces them into one snapshot', () => {
+  assert.throws(() => new LinkageBus().open(5), isCode(BUS_ERRORS.SESSION));
+  assert.throws(() => new LinkageBus().open(''), isCode(BUS_ERRORS.SESSION));
+  const bus = new LinkageBus({ capacity: 2 });
+  assert.equal(bus.open('sess-1').seq, 0);
+  assert.equal(bus.open('sess-1').seq, 0);
+  bus.open('sess-2');
+
+  const fast = bus.subscribe({ sessionId: 'sess-1', rendererId: 'playground' });
+  assert.equal(fast.rendererId, 'playground');
+  assert.equal(fast.mode, 'patch');
+  const defaults = bus.subscribe({ sessionId: 'sess-1' });
+  assert.match(defaults.rendererId, /^renderer-\d+$/);
+  assert.equal(bus.subscriberCount, 2);
+  const other = bus.subscribe({ sessionId: 'sess-2', mode: 'snapshot' });
+  assert.equal(other.mode, 'snapshot');
+
+  assert.equal(bus.pause(fast.id), fast.id);
+  assert.equal(bus.resume(fast.id), fast.id);
+  assert.equal(bus.pause(defaults.id), defaults.id);
+  assert.throws(() => bus.pause('ghost'), isCode(BUS_ERRORS.SUBSCRIBER));
+  assert.throws(() => bus.resume('ghost'), isCode(BUS_ERRORS.SUBSCRIBER));
+  assert.throws(() => bus.drain('ghost'), isCode(BUS_ERRORS.SUBSCRIBER));
+
+  const seqs = [];
+  for (let i = 0; i < 4; i += 1) {
+    const result = bus.publish({ sessionId: 'sess-1', event: { type: 'ViewUpdated', viewId: 'run.tree', payload: { n: i } } });
+    seqs.push(result.seq);
+    assert.equal(result.delivered, 2);
+  }
+  assert.deepEqual(seqs, [1, 2, 3, 4]);
+  assert.deepEqual(bus.sessions(), ['sess-1', 'sess-2']);
+
+  const fastDrain = bus.drain(fast.id);
+  assert.equal(fastDrain.events.length, 4);
+  assert.equal(fastDrain.coalesced, 0);
+  const slowDrain = bus.drain(defaults.id);
+  assert.ok(slowDrain.events.length <= 2);
+  const marker = slowDrain.events[slowDrain.events.length - 1];
+  assert.equal(marker.type, 'STATE_SNAPSHOT');
+  assert.equal(marker.coalesced, slowDrain.dropped);
+  assert.ok(slowDrain.dropped > 0);
+  assert.equal(bus.drain(defaults.id).dropped, 0);
+
+  // A capacity of one exercises the snapshot-replacement branch during overflow.
+  const tight = new LinkageBus({ capacity: 1 });
+  tight.open('s');
+  const slow = tight.subscribe({ sessionId: 's' });
+  tight.pause(slow.id);
+  tight.publish({ sessionId: 's', event: { type: 'ViewUpdated', payload: 1 } });
+  tight.publish({ sessionId: 's', event: { type: 'ViewUpdated', payload: 2 } });
+  tight.publish({ sessionId: 's', event: { type: 'ViewUpdated', payload: 3 } });
+  const tightDrain = tight.drain(slow.id);
+  assert.equal(tightDrain.events.length, 1);
+  assert.equal(tightDrain.events[0].type, 'STATE_SNAPSHOT');
+  assert.equal(tight.subscriberCount, 1);
+  assert.equal(tight.unsubscribe(slow.id), true);
+  assert.equal(tight.subscriberCount, 0);
+
+  assert.throws(() => bus.subscribe({ sessionId: 'missing' }), isCode(BUS_ERRORS.SESSION));
+  assert.throws(() => bus.publish({ sessionId: 'missing', event: {} }), isCode(BUS_ERRORS.SESSION));
+  assert.equal(bus.close(), true);
+  assert.equal(bus.close(), true);
+  assert.equal(bus.closed, true);
+  assert.throws(() => bus.subscribe({ sessionId: 'sess-1' }), isCode(BUS_ERRORS.CLOSED));
+  assert.throws(() => bus.publish({ sessionId: 'sess-1', event: {} }), isCode(BUS_ERRORS.CLOSED));
+  assert.equal(bus.sessions().length, 0);
+
+  const source = readFileSync(resolve(SRC, 'bus.mjs'), 'utf8');
+  assert.equal(/commitCAS|DurableRuntime|\/journal\/|journal\.mjs/.test(source), false);
+});
+
+test('subjectFromSession isolates the user identity and drops credentials', () => {
+  assert.deepEqual(subjectFromSession(null), { type: 'anonymous', id: 'anonymous', roles: ['anonymous'], attrs: {}, actingFor: [] });
+  assert.deepEqual(subjectFromSession({}), { type: 'anonymous', id: 'anonymous', roles: ['anonymous'], attrs: {}, actingFor: [] });
+  const full = subjectFromSession({
+    sub: 'u-1', roles: ['ops'], tenant: 't1', email: 'a@b', department: 'fin', credential: 'sec_live_1', actingFor: ['u-0', 'u-2'],
+  });
+  assert.deepEqual(full, {
+    type: 'user',
+    id: 'u-1',
+    roles: ['authenticated', 'ops'],
+    attrs: { tenant: 't1', email: 'a@b', department: 'fin' },
+    actingFor: ['u-0', 'u-2'],
+    agent: { id: 'operon-agent', roles: ['agent'], actingFor: ['u-1'] },
+  });
+  assert.equal(JSON.stringify(full).includes('sec_live_1'), false);
+  const minimal = subjectFromSession({ sub: 'u-2', actingFor: 'u-1' }, { agentId: 'custom-agent' });
+  assert.deepEqual(minimal.roles, ['authenticated']);
+  assert.deepEqual(minimal.attrs, { tenant: null, email: null, department: null });
+  assert.deepEqual(minimal.actingFor, ['u-1']);
+  assert.equal(minimal.agent.id, 'custom-agent');
+});
+
+test('redactHeaders removes named and credential-shaped values', () => {
+  assert.deepEqual(redactHeaders(), {});
+  assert.deepEqual(redactHeaders({
+    authorization: 'Bearer abc',
+    cookie: 'sid=1',
+    'x-api-key': 'k',
+    'x-auth-token': 't',
+    'x-operon-session': 'Bearer leaked',
+    'x-safe': 'ok',
+    'x-num': 5,
+  }), {
+    authorization: '<redacted:credential>',
+    cookie: '<redacted:credential>',
+    'x-api-key': '<redacted:credential>',
+    'x-auth-token': '<redacted:credential>',
+    'x-operon-session': '<redacted:credential>',
+    'x-safe': 'ok',
+    'x-num': 5,
+  });
+  assert.equal(redactHeaders({ 'x-operon-session': 'sess-9' })['x-operon-session'], 'sess-9');
+});
+
+function sampleActions({ permit = true, decisionExtras = {}, session = { sub: 'u-9', roles: ['ops'], tenant: 't1', credential: 'sec_live_1' } } = {}) {
+  const store = new Map();
+  const frames = [];
+  const actionPath = createActionPath({
+    sessions: new Map([['sess-9', session]]),
+    frames,
+    pep: {
+      authorize: ({ action }) => {
+        if (!permit) {
+          return { effect: 'escalate', action, reason: 'needs-admin', accessRequestId: 'ar-1', ...decisionExtras };
+        }
+        return { effect: 'permit', evaluationId: 'eval-1', actorScope: 'session:u-9', action, ...decisionExtras };
+      },
+    },
+    decisions: { put: (d) => store.set(d.evaluationId, d) },
+    dispatcher: { dispatch: ({ opId }) => ({ opId, performed: true }) },
+  });
+  return { actionPath, store, frames };
+}
+
+test('action path validates the caller and refuses a graph it cannot resolve', () => {
+  assert.throws(() => createActionPath({}), isCode(ACTION_ERRORS.UNWIRED));
+  assert.throws(() => createActionPath({ pep: {}, decisions: {} }), isCode(ACTION_ERRORS.UNWIRED));
+  const { actionPath, frames } = sampleActions();
+
+  assert.deepEqual(actionPath.post(), { status: 400, body: { code: ACTION_ERRORS.SESSION } });
+  assert.equal(actionPath.post({ headers: { authorization: 'Bearer tok' } }).status, 401);
+  assert.equal(actionPath.post({ headers: { Authorization: 'Basic x' } }).status, 401);
+  assert.equal(actionPath.post({ headers: { 'x-operon-session': 'Bearer leaked' } }).status, 401);
+  assert.equal(actionPath.post({ headers: { 'x-operon-session': 'ghp_token' } }).status, 401);
+  assert.equal(actionPath.post({ headers: { 'x-operon-session': 'sk-live' } }).status, 401);
+  assert.equal(actionPath.post({ headers: { 'x-operon-session': 'xoxb-1' } }).status, 401);
+  assert.equal(actionPath.post({ headers: { 'x-operon-session': 'eyJhbGciOiJIUzI1NiJ.abc' } }).status, 401);
+  assert.equal(actionPath.post({ headers: { 'x-operon-session': 'nope' }, body: { actionId: 'a' } }).status, 404);
+
+  for (const key of ['decision', 'effect', 'policy', 'policies', 'obligations']) {
+    const result = actionPath.post({ headers: { 'x-operon-session': 'sess-9' }, body: { actionId: 'a', [key]: true } });
+    assert.equal(result.status, 400);
+    assert.equal(result.body.code, ACTION_ERRORS.NOT_AUTHORITY);
+    assert.deepEqual(result.body.keys, [key]);
+  }
+  assert.equal(actionPath.post({ headers: { 'x-operon-session': 'sess-9' }, body: null }).body.code, ACTION_ERRORS.INPUT);
+  assert.equal(actionPath.post({ headers: { 'x-operon-session': 'sess-9' }, body: {} }).status, 400);
+  assert.equal(actionPath.post({ headers: { 'x-operon-session': 'sess-9' }, body: { actionId: 5 } }).status, 400);
+  assert.equal(actionPath.post({ headers: { 'x-operon-session': 'sess-9' }, body: { action: { name: 7 } } }).status, 400);
+
+  const allowed = actionPath.post({
+    headers: { 'x-operon-session': 'sess-9', cookie: 'sid=1', 'x-safe': 'ok' },
+    body: { actionId: 'approve', resource: { type: 'run', id: 'r1' }, runId: 'r1', args: { a: 1 } },
+  });
+  assert.equal(allowed.status, 202);
+  assert.equal(allowed.body.forwarded, true);
+  assert.equal(allowed.body.evaluationId, 'eval-1');
+  assert.equal(allowed.body.performed, true);
+  const viaName = actionPath.post({
+    headers: { 'x-operon-session': 'sess-9' },
+    body: { action: { name: 'approve' } },
+  });
+  assert.equal(viaName.status, 202);
+
+  assert.equal(
+    frames.some((f) => f.hop === 'browser→gateway' && f.payload.headers.cookie === '<redacted:credential>'),
+    true,
+  );
+  assert.equal(
+    frames.some((f) => f.hop === 'browser→gateway' && f.payload.headers.authorization === '<redacted:credential>'),
+    true,
+  );
+  assert.equal(JSON.stringify(frames).includes('sid=1'), false);
+  assert.equal(JSON.stringify(frames).includes('Bearer tok'), false);
+
+  const missingEval = sampleActions({ decisionExtras: { evaluationId: undefined } });
+  assert.throws(
+    () => missingEval.actionPath.post({ headers: { 'x-operon-session': 'sess-9' }, body: { actionId: 'approve' } }),
+    isCode(ACTION_ERRORS.UNATTRIBUTED),
+  );
+  const missingScope = sampleActions({ decisionExtras: { actorScope: undefined } });
+  assert.throws(
+    () => missingScope.actionPath.post({ headers: { 'x-operon-session': 'sess-9' }, body: { actionId: 'approve' } }),
+    isCode(ACTION_ERRORS.UNATTRIBUTED),
+  );
+
+  const denied = sampleActions({ permit: false });
+  const refusal = denied.actionPath.post({ headers: { 'x-operon-session': 'sess-9' }, body: { actionId: 'refund' } });
+  assert.deepEqual(refusal, {
+    status: 403,
+    body: { code: ACTION_ERRORS.DENIED, effect: 'escalate', reason: 'needs-admin', accessRequestId: 'ar-1' },
+  });
+  const bareDeny = createActionPath({
+    sessions: new Map([['sess-9', { sub: 'u-9' }]]),
+    pep: { authorize: () => ({ effect: 'deny' }) },
+    decisions: { put: () => {} },
+    dispatcher: { dispatch: () => ({}) },
+  }).post({ headers: { 'x-operon-session': 'sess-9' }, body: { actionId: 'refund' } });
+  assert.deepEqual(bareDeny.body, { code: ACTION_ERRORS.DENIED, effect: 'deny', reason: null, accessRequestId: null });
+});
+
+test('dispatcher reloads the decision and checks all four reference facts', () => {
+  assert.throws(() => createDispatcher({}), isCode(ACTION_ERRORS.UNWIRED));
+  const decisions = new Map();
+  const frames = [];
+  const dispatcher = createDispatcher({
+    decisions: { get: (id) => decisions.get(id) ?? null },
+    frames,
+    run: ({ actionId }) => ({ ran: actionId }),
+  });
+  assert.throws(() => dispatcher.dispatch({ actionId: 'a' }), isCode(ACTION_ERRORS.UNATTRIBUTED));
+  assert.throws(
+    () => dispatcher.dispatch({ actionId: 'a', evaluationId: 'missing' }),
+    isCode(ACTION_ERRORS.UNATTRIBUTED),
+  );
+  decisions.set('eval-deny', { effect: 'deny', action: 'a', actorScope: 's' });
+  assert.throws(
+    () => dispatcher.dispatch({ actionId: 'a', evaluationId: 'eval-deny', actorScope: 's' }),
+    isCode(ACTION_ERRORS.DENIED),
+  );
+  decisions.set('eval-1', { effect: 'permit', action: 'a', actorScope: 's' });
+  assert.throws(
+    () => dispatcher.dispatch({ actionId: 'a', evaluationId: 'eval-1', actorScope: 'other' }),
+    isCode(ACTION_ERRORS.UNATTRIBUTED),
+  );
+  assert.throws(
+    () => dispatcher.dispatch({ actionId: 'b', evaluationId: 'eval-1', actorScope: 's' }),
+    isCode(ACTION_ERRORS.UNATTRIBUTED),
+  );
+  assert.deepEqual(dispatcher.dispatch({ actionId: 'a', evaluationId: 'eval-1', actorScope: 's', args: { x: 1 } }), { ran: 'a' });
+
+  const plain = createDispatcher({ decisions: { get: () => ({ effect: 'permit', action: 'a', actorScope: 's' }) } });
+  assert.deepEqual(plain.dispatch({ opId: 'op-1', actionId: 'a', evaluationId: 'e', actorScope: 's' }), { opId: 'op-1' });
+  assert.equal(frames.some((f) => f.hop === 'dispatcher→effect'), true);
+});
+
+function sampleGateway(options = {}) {
+  const views = new ViewRegistry();
+  views.register({
+    viewId: 'run.account',
+    project: ({ state, lsn }) => ({ tenant: state.tenant, lsn }),
+    redact: [],
+  });
+  const bus = new LinkageBus({ capacity: 8 });
+  const gateway = new Gateway({
+    views,
+    bus,
+    state: frozen({ tenant: 't1' }),
+    ...options,
+  });
+  return { views, bus, gateway };
+}
+
+test('gateway configuration validates ports, retain and the capability echo', () => {
+  const views = new ViewRegistry();
+  const bus = new LinkageBus();
+  assert.throws(() => new Gateway({ bus }), isCode(STREAM_ERRORS.CONFIG));
+  assert.throws(() => new Gateway({ views }), isCode(STREAM_ERRORS.CONFIG));
+  assert.throws(() => new Gateway({ views, bus, retain: 0 }), isCode(STREAM_ERRORS.CONFIG));
+  assert.throws(() => new Gateway({ views, bus, retain: 1.5 }), isCode(STREAM_ERRORS.CONFIG));
+  assert.throws(() => new Gateway({ views, bus, capabilities: 5 }), isCode(STREAM_ERRORS.CONFIG));
+  assert.throws(() => new Gateway({ views, bus, capabilities: [] }), isCode(STREAM_ERRORS.CONFIG));
+  assert.throws(() => new Gateway({ views, bus, capabilities: { gateway: true } }), isCode(STREAM_ERRORS.CONFIG));
+  assert.throws(
+    () => new Gateway({ views, bus, capabilities: { agent: true, sandbox: true, skills: true, gateway: 1 } }),
+    isCode(STREAM_ERRORS.CONFIG),
+  );
+  const on = new Gateway({ views, bus, capabilities: { agent: true, sandbox: false, skills: false, gateway: true } });
+  assert.equal(on.enabled, true);
+  const off = new Gateway({ views, bus, capabilities: { agent: true, sandbox: true, skills: true, gateway: false } });
+  assert.equal(off.enabled, false);
+  assert.equal(new Gateway({ views, bus }).enabled, true);
+  assert.equal(new Gateway({ views, bus, enabled: false }).enabled, false);
+  assert.equal(new Gateway({ views, bus, enabled: true }).enabled, true);
+  assert.deepEqual(GATEWAY_ROUTES.map((r) => `${r.method} ${r.path}`), [
+    'POST /gateway/actions', 'GET /gateway/stream', 'GET /gateway/snapshot/{viewId}',
+  ]);
+});
+
+test('gateway retains a bounded cursor window and folds one consistent world', () => {
+  const { gateway, views, bus } = sampleGateway({ retain: 2 });
+  assert.deepEqual(new Gateway({ views, bus }).snapshot(), { lsn: 0, views: {}, digest: digestOf({ lsn: 0, views: {} }) });
+  assert.deepEqual(gateway.openSession('s1'), { sessionId: 's1' });
+  assert.deepEqual(gateway.openSession('s1'), { sessionId: 's1' });
+  gateway.openSession('s0');
+  assert.throws(
+    () => gateway.push({ sessionId: 'missing', viewId: 'run.account', payload: {} }),
+    isCode(STREAM_ERRORS.SESSION_UNKNOWN),
+  );
+  for (let i = 1; i <= 3; i += 1) {
+    const pushed = gateway.push({ sessionId: 's1', viewId: 'run.account', payload: { n: i } });
+    assert.equal(pushed.seq, i);
+  }
+  // Session-less snapshot takes the first session in sorted order.
+  assert.deepEqual(gateway.snapshot(), { lsn: 0, views: {}, digest: digestOf({ lsn: 0, views: {} }) });
+  gateway.push({ sessionId: 's0', viewId: 'run.account', payload: { n: 99 } });
+  assert.deepEqual(gateway.snapshot().views, { 'run.account': { n: 99 } });
+  const explicit = gateway.snapshot('s1');
+  assert.equal(explicit.lsn, 3);
+  assert.deepEqual(explicit.views, { 'run.account': { n: 3 } });
+  assert.equal(gateway.snapshot('missing').lsn, 0);
+
+  const view = gateway.snapshotOf('run.account', 's1');
+  assert.equal(view.viewId, 'run.account');
+  assert.equal(view.lsn, 3);
+  assert.deepEqual(view.payload, { n: 3 });
+  assert.equal(view.digest, digestOf({ viewId: 'run.account', lsn: 3, payload: { n: 3 } }));
+  assert.throws(() => gateway.snapshotOf('run.nope', 's1'), isCode(VIEW_ERRORS.UNKNOWN));
+
+  assert.throws(() => gateway.openStream(), isCode(STREAM_ERRORS.SESSION_UNKNOWN));
+  const fresh = gateway.openStream({ sessionId: 's1' });
+  assert.equal(fresh.mode, 'snapshot');
+  assert.equal(fresh.snapshot.lsn, 3);
+  assert.equal(fresh.events.length, 2);
+  assert.equal(gateway.openStream({ sessionId: 's1', lastEventId: '' }).mode, 'snapshot');
+  assert.equal(gateway.openStream({ sessionId: 's1', lastEventId: undefined }).mode, 'snapshot');
+  const resumed = gateway.openStream({ sessionId: 's1', lastEventId: '1' });
+  assert.equal(resumed.mode, 'resume');
+  assert.deepEqual(resumed.events.map((e) => e.seq), [2, 3]);
+  const boundary = gateway.openStream({ sessionId: 's1', lastEventId: '2' });
+  assert.equal(boundary.mode, 'resume');
+  assert.deepEqual(boundary.events.map((e) => e.seq), [3]);
+  const stale = gateway.openStream({ sessionId: 's1', lastEventId: '0' });
+  assert.equal(stale.mode, 'snapshot');
+  assert.equal(stale.reason, STREAM_ERRORS.CURSOR);
+  assert.equal(stale.snapshot.lsn, 3);
+  assert.throws(() => gateway.openStream({ sessionId: 's1', lastEventId: 'abc' }), isCode(STREAM_ERRORS.CURSOR));
+  assert.throws(() => gateway.openStream({ sessionId: 's1', lastEventId: '-1' }), isCode(STREAM_ERRORS.CURSOR));
+  assert.throws(() => gateway.openStream({ sessionId: 's1', lastEventId: '1.5' }), isCode(STREAM_ERRORS.CURSOR));
+  gateway.openSession('s2');
+  const empty = gateway.openStream({ sessionId: 's2', lastEventId: '0' });
+  assert.equal(empty.mode, 'resume');
+  assert.deepEqual(empty.events, []);
+  assert.deepEqual(foldEvents(), {});
+  assert.deepEqual(foldEvents([
+    { type: 'STATE_SNAPSHOT', viewId: 'x', payload: 1 },
+    { type: 'ViewUpdated', payload: 2 },
+    { type: 'ViewUpdated', viewId: 'a', payload: 1 },
+    { type: 'ViewUpdated', viewId: 'a', payload: 3 },
+  ]), { a: 3 });
+});
+
+test('gateway router refuses tokens, missing sessions, unknown routes and unwired actions', () => {
+  const { gateway } = sampleGateway();
+  const off = new Gateway({ views: gateway.views, bus: new LinkageBus(), enabled: false });
+  assert.equal(off.handle({ method: 'GET', path: '/gateway/stream' }).status, 404);
+  assert.equal(off.handle({ method: 'GET', path: '/gateway/stream' }).body.code, STREAM_ERRORS.DISABLED);
+
+  assert.equal(gateway.handle({ method: 'GET', path: null }).body.code, STREAM_ERRORS.ROUTE);
+  assert.equal(gateway.handle({ method: 'GET', path: '/elsewhere' }).body.code, STREAM_ERRORS.ROUTE);
+  assert.equal(gateway.handle({ method: 'GET', path: '/gateway/elsewhere' }).body.code, STREAM_ERRORS.SESSION);
+  for (const headers of [{ authorization: 'Bearer host-token' }, { Authorization: 'Bearer host-token' }]) {
+    const refused = gateway.handle({ method: 'GET', path: '/gateway/stream', headers });
+    assert.equal(refused.status, 401);
+    assert.equal(refused.body.code, STREAM_ERRORS.TOKEN);
+  }
+  assert.equal(gateway.handle({ method: 'GET', path: '/gateway/stream' }).body.code, STREAM_ERRORS.SESSION);
+  assert.equal(
+    gateway.handle({ method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': 'ghost' } }).body.code,
+    STREAM_ERRORS.SESSION_UNKNOWN,
+  );
+
+  gateway.openSession('s1');
+  gateway.push({ sessionId: 's1', viewId: 'run.account', payload: { n: 1 } });
+  const stream = gateway.handle({ method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': 's1' } });
+  assert.equal(stream.status, 200);
+  assert.equal(stream.headers['content-type'], 'text/event-stream');
+  assert.equal(stream.body.mode, 'snapshot');
+  const resumed = gateway.handle({
+    method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': 's1', 'last-event-id': '0' },
+  });
+  assert.equal(resumed.body.mode, 'resume');
+  assert.equal(resumed.body.events.length, 1);
+
+  const snapshot = gateway.handle({
+    method: 'GET', path: '/gateway/snapshot/run.account', headers: { 'x-operon-session': 's1' },
+  });
+  assert.equal(snapshot.status, 200);
+  assert.equal(snapshot.body.snapshot.lsn, 1);
+  const unknownView = gateway.handle({
+    method: 'GET', path: '/gateway/snapshot/run.missing', headers: { 'x-operon-session': 's1' },
+  });
+  assert.equal(unknownView.status, 404);
+  assert.equal(unknownView.body.code, VIEW_ERRORS.UNKNOWN);
+  assert.equal(
+    gateway.handle({ method: 'GET', path: '/gateway/snapshot/bad%20id', headers: { 'x-operon-session': 's1' } }).body.code,
+    STREAM_ERRORS.ROUTE,
+  );
+  assert.equal(
+    gateway.handle({ method: 'GET', path: '/gateway/elsewhere', headers: { 'x-operon-session': 's1' } }).body.code,
+    STREAM_ERRORS.ROUTE,
+  );
+  assert.equal(
+    gateway.handle({ method: 'POST', path: '/gateway/snapshot/run.account', headers: { 'x-operon-session': 's1' } }).body.code,
+    STREAM_ERRORS.ROUTE,
+  );
+
+  // Actions are refused for forbidden bodies before any action path is required.
+  const post = (body) => gateway.handle({ method: 'POST', path: '/gateway/actions', headers: {}, body });
+  assert.equal(post({ policy: {} }).status, 400);
+  assert.equal(post({ policy: {} }).body.code, STREAM_ERRORS.NOT_AUTHORITY);
+  assert.equal(post({ decision: { effect: 'permit' } }).status, 400);
+  assert.equal(post({ effect: 'permit' }).status, 400);
+  assert.equal(post({ effect: 'permit' }).body.code, STREAM_ERRORS.NOT_AUTHORITY);
+  assert.equal(post({ actionId: 'approve' }).status, 500);
+  assert.equal(post({ actionId: 'approve' }).body.code, ACTION_ERRORS.UNWIRED);
+  assert.equal(gateway.handle({ method: 'POST', path: '/gateway/actions' }).body.code, ACTION_ERRORS.UNWIRED);
+});
+
+test('gateway router forwards a wired action path without requiring an open stream', () => {
+  const { actionPath } = sampleActions();
+  const { gateway } = sampleGateway({ actions: actionPath });
+  const allowed = gateway.handle({
+    method: 'POST',
+    path: '/gateway/actions',
+    headers: { 'x-operon-session': 'sess-9' },
+    body: { actionId: 'approve', args: { x: 1 } },
+  });
+  assert.equal(allowed.status, 202);
+  assert.equal(allowed.body.forwarded, true);
+  const denied = gateway.handle({
+    method: 'POST',
+    path: '/gateway/actions',
+    headers: { 'x-operon-session': 'ghost' },
+    body: { actionId: 'approve' },
+  });
+  assert.equal(denied.status, 404);
+  assert.equal(denied.body.code, ACTION_ERRORS.SESSION_UNKNOWN);
+});

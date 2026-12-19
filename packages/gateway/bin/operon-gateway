@@ -1,0 +1,8 @@
+#!/usr/bin/env node
+// Report the gateway route manifest as JSON. The process itself is an assembly
+// concern; this entry keeps the coordinate and its routes observable without
+// starting a network listener.
+
+import { GATEWAY_ROUTES, STREAM_ERRORS } from '../src/index.mjs';
+
+process.stdout.write(`${JSON.stringify({ routes: GATEWAY_ROUTES, capability: 'gateway', disabled: STREAM_ERRORS.DISABLED })}\n`);

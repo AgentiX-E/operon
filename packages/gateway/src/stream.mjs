@@ -1,0 +1,211 @@
+// The router: the only place a browser may talk to, and the four answers it
+// gives.
+//
+// The gateway is a transport adapter over ports that already exist, so the
+// interesting part is what it refuses:
+//
+//   1. a browser bearing a token         401; the gateway takes a session handle.
+//   2. an action with no permit          403; the host's PDP decides.
+//   3. an action carrying a policy       400; accepting a rule set here would make
+//      or a decision                     the gateway a second authorization engine.
+//   4. everything, when the capability   404; a gateway that is off must look like
+//      is disabled                       one that was never deployed.
+//
+// The stream is folded from one retained event list, which makes Last-Event-ID
+// a cursor: resume replays strictly after it, a cursor older than the window
+// falls back to a snapshot with a reason, and the snapshot endpoint and the
+// stream end at the same digest.
+
+import { CAPABILITIES } from '@agentix-e/operon-specs';
+import { digestOf } from './hash.mjs';
+import { VIEW_ERRORS } from './views.mjs';
+import { ACTION_ERRORS } from './actions.mjs';
+
+export { ACTION_ERRORS };
+
+export const STREAM_ERRORS = {
+  DISABLED: 'E_GATEWAY_DISABLED',
+  CONFIG: 'E_GATEWAY_CONFIG_INVALID',
+  SESSION: 'E_GATEWAY_SESSION_REQUIRED',
+  SESSION_UNKNOWN: 'E_GATEWAY_SESSION_UNKNOWN',
+  ROUTE: 'E_GATEWAY_ROUTE_UNKNOWN',
+  TOKEN: 'E_GATEWAY_TOKEN_IN_BROWSER',
+  NOT_AUTHORITY: 'E_GATEWAY_NOT_AUTHORITY',
+  CURSOR: 'E_GATEWAY_CURSOR_UNKNOWN',
+  INTERNAL: 'E_GATEWAY_INTERNAL',
+};
+
+export const GATEWAY_ROUTES = Object.freeze([
+  Object.freeze({ method: 'POST', path: '/gateway/actions' }),
+  Object.freeze({ method: 'GET', path: '/gateway/stream' }),
+  Object.freeze({ method: 'GET', path: '/gateway/snapshot/{viewId}' }),
+]);
+
+const fail = (code, message, detail = {}) => Object.assign(new Error(message), { code, ...detail });
+
+const sortedCapabilities = [...CAPABILITIES].sort();
+
+/** Validate a four-key capability echo and report whether gateway is on. */
+function gatewayEnabledFrom(capabilities) {
+  if (typeof capabilities !== 'object' || Array.isArray(capabilities)) {
+    throw fail(STREAM_ERRORS.CONFIG, 'capabilities must be an object with the four capability keys', {});
+  }
+  const keys = Object.keys(capabilities).sort();
+  if (keys.length !== sortedCapabilities.length || keys.some((k, i) => k !== sortedCapabilities[i])) {
+    throw fail(STREAM_ERRORS.CONFIG, `capabilities must carry exactly ${CAPABILITIES.join(', ')}`, { keys });
+  }
+  if (Object.values(capabilities).some((v) => typeof v !== 'boolean')) {
+    throw fail(STREAM_ERRORS.CONFIG, 'every capability flag must be boolean', {});
+  }
+  return capabilities.gateway === true;
+}
+
+/** Fold a retained event list into the view map it describes: last write wins. */
+export function foldEvents(events = []) {
+  const views = {};
+  for (const event of events) {
+    if (event.type === 'STATE_SNAPSHOT' || event.viewId === undefined) continue;
+    views[event.viewId] = event.payload;
+  }
+  return views;
+}
+
+export class Gateway {
+  #sessions = new Map();
+
+  #actions = null;
+
+  constructor({ views, bus, state = null, enabled, capabilities = null, retain = 64, actions = null } = {}) {
+    if (!views) throw fail(STREAM_ERRORS.CONFIG, 'a gateway needs a view registry', {});
+    if (!bus) throw fail(STREAM_ERRORS.CONFIG, 'a gateway needs a linkage bus', {});
+    if (!Number.isInteger(retain) || retain < 1) throw fail(STREAM_ERRORS.CONFIG, 'retain must be a positive integer', { retain });
+    const active = capabilities === null ? (enabled ?? true) : gatewayEnabledFrom(capabilities);
+    this.views = views;
+    this.bus = bus;
+    this.state = state;
+    this.enabled = active;
+    this.retain = retain;
+    this.#actions = actions;
+  }
+
+  openSession(sessionId) {
+    this.bus.open(sessionId);
+    if (!this.#sessions.has(sessionId)) this.#sessions.set(sessionId, { events: [] });
+    return { sessionId };
+  }
+
+  /** A view changed. One retained copy for the cursor, one fan-out for the sockets. */
+  push({ sessionId, viewId, payload }) {
+    const session = this.#sessions.get(sessionId);
+    if (!session) throw fail(STREAM_ERRORS.SESSION_UNKNOWN, `no session ${sessionId} is open`, { sessionId });
+    const { seq } = this.bus.publish({ sessionId, event: { type: 'ViewUpdated', viewId, payload } });
+    session.events.push({ seq, type: 'ViewUpdated', viewId, payload });
+    if (session.events.length > this.retain) session.events.splice(0, session.events.length - this.retain);
+    return { seq, digest: digestOf({ viewId, payload }) };
+  }
+
+  /** The whole world a client would need if it had no stream at all. */
+  snapshot(sessionId = null) {
+    const events = this.#eventsOf(this.#session(sessionId));
+    const views = foldEvents(events);
+    const lsn = events.length ? events[events.length - 1].seq : 0;
+    return { lsn, views, digest: digestOf({ lsn, views }) };
+  }
+
+  snapshotOf(viewId, sessionId = null) {
+    const all = this.snapshot(sessionId);
+    if (!(viewId in all.views)) throw fail(VIEW_ERRORS.UNKNOWN, `no view ${viewId} has been pushed in this gateway`, { viewId, pushed: Object.keys(all.views).sort() });
+    return { viewId, lsn: all.lsn, payload: all.views[viewId], digest: digestOf({ viewId, lsn: all.lsn, payload: all.views[viewId] }) };
+  }
+
+  /**
+   * Open the stream at a cursor.
+   *
+   * `resume`   strictly after the cursor, from the retained window;
+   * `snapshot` no cursor, or a cursor the window can no longer serve. The second
+   *            case carries `reason`, because starting over and being too far
+   *            behind are different operational facts.
+   */
+  openStream({ sessionId, lastEventId = null } = {}) {
+    const session = this.#sessions.get(sessionId);
+    if (!session) throw fail(STREAM_ERRORS.SESSION_UNKNOWN, `no session ${sessionId} is open`, { sessionId });
+
+    if (lastEventId === null || lastEventId === undefined || lastEventId === '') {
+      return { mode: 'snapshot', sessionId, snapshot: this.snapshot(sessionId), events: this.#eventsOf(session) };
+    }
+
+    const cursor = Number(lastEventId);
+    if (!Number.isInteger(cursor) || cursor < 0) throw fail(STREAM_ERRORS.CURSOR, `${JSON.stringify(lastEventId)} is not a cursor`, { lastEventId });
+    const oldest = session.events.length ? session.events[0].seq : 0;
+    // The window starts at `oldest`; a client whose next wanted event is before
+    // it is handed a snapshot with a reason rather than a replay with a hole.
+    if (cursor + 1 < oldest) {
+      return { mode: 'snapshot', sessionId, reason: STREAM_ERRORS.CURSOR, snapshot: this.snapshot(sessionId), events: this.#eventsOf(session) };
+    }
+    return { mode: 'resume', sessionId, events: this.#eventsOf(session).filter((e) => e.seq > cursor) };
+  }
+
+  handle({ method, path, headers = {}, body = null } = {}) {
+    if (!this.enabled) return { status: 404, body: { code: STREAM_ERRORS.DISABLED } };
+    if (typeof path !== 'string' || !path.startsWith('/gateway/')) return { status: 404, body: { code: STREAM_ERRORS.ROUTE } };
+
+    if (headers.authorization || headers.Authorization) {
+      return { status: 401, body: { code: STREAM_ERRORS.TOKEN, detail: 'the gateway takes a session handle, never a token' } };
+    }
+
+    const sessionId = headers['x-operon-session'];
+
+    // Actions first, and they do not consult this process's open streams. An
+    // approval does not require a live SSE connection; the action path resolves
+    // the session against the host's session store, the authority for "who is
+    // this", not against a socket this process happens to hold.
+    if (method === 'POST' && path === '/gateway/actions') {
+      return this.#actionsHandler({ headers, body });
+    }
+
+    if (!sessionId) return { status: 400, body: { code: STREAM_ERRORS.SESSION } };
+    if (!this.#sessions.has(sessionId)) return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
+
+    if (method === 'GET' && path === '/gateway/stream') {
+      const stream = this.openStream({ sessionId, lastEventId: headers['last-event-id'] ?? null });
+      return { status: 200, body: stream, headers: { 'content-type': 'text/event-stream' } };
+    }
+
+    const snapshotPath = /^\/gateway\/snapshot\/([A-Za-z0-9._-]+)$/.exec(path);
+    if (method === 'GET' && snapshotPath) {
+      try { return { status: 200, body: { snapshot: this.snapshotOf(snapshotPath[1], sessionId) } }; } catch (err) { return { status: 404, body: { code: err.code } }; }
+    }
+
+    return { status: 404, body: { code: STREAM_ERRORS.ROUTE } };
+  }
+
+  /**
+   * The one route that is not a projection.
+   *
+   * The refusals live here as well as in `actions.mjs` on purpose: a body that
+   * carries `decision` must be refused even by a deployment that forgot to wire
+   * the port.
+   */
+  #actionsHandler({ headers, body }) {
+    if (body && 'policy' in body) return { status: 400, body: { code: STREAM_ERRORS.NOT_AUTHORITY } };
+    if (body && ('decision' in body || 'effect' in body)) {
+      return { status: 400, body: { code: STREAM_ERRORS.NOT_AUTHORITY, detail: 'the browser may not supply a decision' } };
+    }
+    if (!this.#actions) return { status: 500, body: { code: ACTION_ERRORS.UNWIRED, detail: 'no policy engine and dispatcher are wired into this gateway' } };
+    return this.#actions.post({ headers, body });
+  }
+
+  #eventsOf(session) {
+    return session ? session.events : [];
+  }
+
+  /**
+   * The session a session-less call means: the first id in sorted order when
+   * there are more, so a snapshot does not depend on iteration order.
+   */
+  #session(sessionId) {
+    if (sessionId) return this.#sessions.get(sessionId) ?? null;
+    const ids = [...this.#sessions.keys()].sort();
+    return ids.length ? this.#sessions.get(ids[0]) : null;
+  }
+}
