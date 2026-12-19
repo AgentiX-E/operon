@@ -1,0 +1,25 @@
+{
+  "name": "@agentix-e/operon-sandbox",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Operon sandbox: provider registry, tier admission, egress policy and whitelist persistence, one-time approvals, HITL channels, and the normalized sandbox gateway.",
+  "main": "./src/index.mjs",
+  "types": "./src/index.d.ts",
+  "bin": {
+    "sandbox-gateway": "./bin/sandbox-gateway"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.mjs"
+    }
+  },
+  "dependencies": {
+    "@agentix-e/operon-specs": "0.1.0"
+  },
+  "files": [
+    "src",
+    "bin"
+  ]
+}

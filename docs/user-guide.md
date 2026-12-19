@@ -18,7 +18,7 @@ Each suite is an acceptance test whose assertions are named and stored in `evide
 
 The lab has no third-party dependency in its core suites: most suites import only the Node standard library. Optional external tools (solvers, a TLA+ checker, host builds) are loaded at run time from the environment.
 
-The package sources for `@agentix-e/operon-specs`, `@agentix-e/operon-agent` and `@agentix-e/operon-skills` live in `packages/` of this repository with their tests and CI gates:
+The package sources for `@agentix-e/operon-specs`, `@agentix-e/operon-workflow`, `@agentix-e/operon-sandbox`, `@agentix-e/operon-agent` and `@agentix-e/operon-skills` live in `packages/` of this repository with their tests and CI gates:
 
 ```bash
 npm ci
@@ -27,7 +27,7 @@ node --test packages/*/test/*.test.mjs
 node scripts/coverage.mjs
 ```
 
-They are consumed by local path until published. `packages/agent` and `packages/skills` depend only on `packages/specs` and never import each other.
+They are consumed by local path until published; `packages/sandbox` is private and carries the `sandbox-gateway` executable, while `packages/workflow` carries `operon-worker`. Every package other than `specs` depends only on `packages/specs`; `packages/agent` and `packages/skills` never import each other, and `workflow` and `sandbox` never import each other or `agent`/`skills`.
 
 ## 2. Core concepts
 

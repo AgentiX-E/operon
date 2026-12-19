@@ -1,0 +1,16 @@
+#!/usr/bin/env node
+// Run one compiled workflow definition from stdin as JSON:
+//   { "definition": { ... }, "input": { ... } }
+// Prints the terminal result as JSON. Functions are not loaded from stdin;
+// use the library for runs that call external functions.
+
+import { readFileSync } from 'node:fs';
+import { compileDefinition } from '../src/definition.mjs';
+import { runProgram } from '../src/interpret.mjs';
+
+const raw = readFileSync(0, 'utf8');
+const job = JSON.parse(raw);
+const compiled = compileDefinition(job.definition);
+const result = runProgram(compiled, job.input ?? null);
+process.stdout.write(`${JSON.stringify({ digest: compiled.digest, status: result.status, output: result.state.output, fault: result.fault, waiting: result.waiting ?? null })}\n`);
+process.exitCode = result.status === 'completed' ? 0 : 1;

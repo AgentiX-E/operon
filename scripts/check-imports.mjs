@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// Dependency boundary and export-surface gate for the three packages.
+// Dependency boundary and export-surface gate for every package.
 //
 // 1. specs imports nothing; the other packages import only specs and local
-//    modules (plus node builtins). agent must never import skills.
+//    modules (plus node builtins). agent must never import skills, and
+//    workflow and sandbox must never import each other.
 // 2. No package names operon-lab, db-stack or a domain engine.
-// 3. The documented export surface exists at runtime.
+// 3. The documented export surface exists at runtime, sandbox stays private
+//    and every declared bin is present.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
@@ -13,8 +15,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
 
+const PACKAGES = ['specs', 'agent', 'skills', 'workflow', 'sandbox'];
 const importRe = /(?:from\s+|import\s*\()\s*['"]([^'"]+)['"]/g;
-for (const pkg of ['specs', 'agent', 'skills']) {
+for (const pkg of PACKAGES) {
   const dir = join(root, 'packages', pkg, 'src');
   for (const file of readdirSync(dir).filter((f) => f.endsWith('.mjs'))) {
     const source = readFileSync(join(dir, file), 'utf8');
@@ -34,6 +37,9 @@ for (const pkg of ['specs', 'agent', 'skills']) {
       if (pkg === 'skills' && spec.includes('operon-agent')) {
         failures.push(`${rel}: skills must not import agent (${spec})`);
       }
+      if ((pkg === 'workflow' || pkg === 'sandbox') && (spec.includes('operon-agent') || spec.includes('operon-skills'))) {
+        failures.push(`${rel}: ${pkg} must not import agent or skills (${spec})`);
+      }
     }
     if (/(?:operon-lab|db-stack|micro-kinetic|cortex)/i.test(source)) {
       failures.push(`${rel}: must not reference the lab or a domain engine`);
@@ -44,12 +50,28 @@ for (const pkg of ['specs', 'agent', 'skills']) {
   }
 }
 
-const expectedDeps = { specs: 0, agent: 1, skills: 1 };
+const expectedDeps = { specs: 0, agent: 1, skills: 1, workflow: 1, sandbox: 1 };
 for (const [pkg, count] of Object.entries(expectedDeps)) {
   const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
   const deps = Object.keys(manifest.dependencies ?? {});
   if (deps.length !== count || (count === 1 && deps[0] !== '@agentix-e/operon-specs')) {
     failures.push(`packages/${pkg}/package.json: unexpected dependencies ${JSON.stringify(deps)}`);
+  }
+}
+
+for (const pkg of ['workflow', 'sandbox']) {
+  const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
+  if (pkg === 'workflow' && manifest.private === true) {
+    failures.push('packages/workflow/package.json: must not be private');
+  }
+  if (pkg === 'sandbox' && manifest.private !== true) {
+    failures.push('packages/sandbox/package.json: must stay private');
+  }
+  for (const [name, target] of Object.entries(manifest.bin ?? {})) {
+    if (typeof target !== 'string' || target === '') failures.push(`packages/${pkg}/package.json: bin ${name} has no target`);
+  }
+  if (Object.keys(manifest.bin ?? {}).length === 0) {
+    failures.push(`packages/${pkg}/package.json: missing worker/gateway bin`);
   }
 }
 
@@ -60,6 +82,15 @@ const required = {
     'AskSession', 'toEvents', 'foldAgUiEvents', 'applyJsonPatch', 'BehaviorLog', 'ReviewStore'],
   skills: ['evaluateGates', 'SkillWiki', 'AliasLedger', 'buildIndex', 'search', 'ingest', 'induceSkill',
     'applyEdit', 'refineSkill', 'dueDistill', 'refineSignal'],
+  workflow: ['WorkflowError', 'WORKFLOW_ERRORS', 'validateDefinition', 'compileDefinition', 'collectCalls',
+    'evaluate', 'evaluateArg', 'evaluationOrLiteral', 'initialState', 'stepOnce', 'runProgram',
+    'createJournal', 'createRuntime', 'createLeaseRegistry', 'createWorker', 'createWorkflowClient',
+    'createTriggers', 'TRIGGER_KINDS', 'projectRuns', 'toPosition', 'comparePositions', 'NO_POSITION'],
+  sandbox: ['SandboxError', 'SANDBOX_ERRORS', 'TIERS', 'assertTier', 'resolveAdmission', 'createProviderRegistry',
+    'validateRunRequest', 'WHITELIST_SCHEMA_VERSION', 'emptyWhitelistState', 'digestState', 'validateWhitelistState',
+    'createMemoryWhitelistStore', 'createFileWhitelistStore', 'normalizeHost', 'normalizeUrl', 'isPrivateHost',
+    'createEgressRule', 'createEgressPolicy', 'EGRESS_DECISIONS', 'createApprovalAuthority', 'scriptedChannel',
+    'queuedChannel', 'createSandboxGateway'],
 };
 for (const [pkg, names] of Object.entries(required)) {
   const mod = await import(pathToFileURL(join(root, 'packages', pkg, 'src', 'index.mjs')).href);

@@ -1,0 +1,8 @@
+#!/usr/bin/env node
+// Report the sandbox tier ladder as JSON. The gateway process itself is an
+// assembly concern; this entry keeps the coordinate and its capability table
+// observable without starting a network listener.
+
+import { TIERS } from '../src/tiers.mjs';
+
+process.stdout.write(`${JSON.stringify({ tiers: TIERS })}\n`);

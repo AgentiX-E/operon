@@ -17,7 +17,7 @@ test('specs exports frozen closed vocabularies with exact sizes', () => {
   assert.equal(specs.ASK_ERRORS.length, 7);
   assert.equal(specs.BEHAVIOR_FORBIDDEN_FIELDS.length, 7);
   assert.deepEqual([...specs.SKILL_GATE_ORDER], ['safety', 'executability', 'completeness', 'lift']);
-  assert.equal(specs.NO_POSITION, 0);
+  assert.equal(specs.NO_POSITION, -1);
   assert.equal(specs.AGUI_EVENT_TYPES.length, 7);
   assert.equal(specs.STORAGE_ERRORS.EPOCH_FENCED, 'E_STORAGE_EPOCH_FENCED');
   assert.equal(specs.SKILL_ERRORS.E_SKILL_NO_LIFT, 'E_SKILL_NO_LIFT');

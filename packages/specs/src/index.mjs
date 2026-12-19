@@ -115,4 +115,4 @@ export const REVIEW_ERRORS = Object.freeze({
 });
 
 // Positions start at 1 in a replicated log; 0 is the empty cursor.
-export const NO_POSITION = 0;
+export const NO_POSITION = -1;

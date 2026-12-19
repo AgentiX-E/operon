@@ -16,8 +16,9 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const threshold = Number(process.env.COVERAGE_THRESHOLD ?? 95);
 
+const packages = readdirSync(join(root, 'packages')).sort();
 const testFiles = [];
-for (const pkg of ['specs', 'agent', 'skills']) {
+for (const pkg of packages) {
   const dir = join(root, 'packages', pkg, 'test');
   for (const file of readdirSync(dir).sort()) {
     if (file.endsWith('.test.mjs')) testFiles.push(join(dir, file));
@@ -47,30 +48,34 @@ for (const file of readdirSync(rawDir).filter((f) => f.endsWith('.json'))) {
     const pathname = decodeURIComponent(new URL(script.url).pathname);
     if (!pathname.startsWith(srcRoot)) continue;
     const rel = pathname.slice(root.length + 1);
-    if (!/^packages\/(specs|agent|skills)\/src\/.+\.mjs$/.test(rel)) continue;
-    if (!files.has(rel)) files.set(rel, { spans: [], functions: new Map(), blocks: new Map() });
+    if (!/^packages\/[^/]+\/src\/.+\.mjs$/.test(rel)) continue;
+    if (!files.has(rel)) files.set(rel, { spans: [], runs: [], functions: new Map(), blocks: new Map() });
     const executed = (script.functions ?? []).some((fn) => (fn.ranges ?? []).some((r) => r.count > 0));
     if (!executed) continue; // a process that merely parsed the module observes nothing
     const entry = files.get(rel);
+    const run = [];
     for (const fn of script.functions ?? []) {
       const ranges = [...(fn.ranges ?? [])].sort((a, b) => (b.endOffset - b.startOffset) - (a.endOffset - a.startOffset));
-      for (const r of ranges) entry.spans.push({ start: r.startOffset, end: r.endOffset, count: r.count });
+      for (const r of ranges) {
+        entry.spans.push({ start: r.startOffset, end: r.endOffset, count: r.count });
+        run.push({ start: r.startOffset, end: r.endOffset, count: r.count });
+      }
       if (ranges.length > 0) {
         const first = ranges[0];
         const key = `${fn.functionName}@${first.startOffset}`;
         const fnEntry = entry.functions.get(key) ?? { name: fn.functionName || '(anonymous)', covered: false };
         if (first.count > 0) fnEntry.covered = true;
         entry.functions.set(key, fnEntry);
-        // nested block ranges carry branch/block counts; a block is covered if
-        // any process observed a positive count for that exact range.
+        // nested block ranges carry branch/block counts; remember every block
+        // start offset, then resolve the effective innermost count per process.
         for (const r of ranges.slice(1)) {
           const bkey = String(r.startOffset);
-          const block = entry.blocks.get(bkey) ?? { count: 0 };
-          if (r.count > 0) block.count += 1;
+          const block = entry.blocks.get(bkey) ?? { offset: r.startOffset, name: fn.functionName || '(anonymous)' };
           entry.blocks.set(bkey, block);
         }
       }
     }
+    entry.runs.push(run);
   }
 }
 
@@ -130,11 +135,26 @@ for (const rel of [...files.keys()].sort()) {
   const fnPct = fns.length === 0 ? 100 : (fnCovered / fns.length) * 100;
 
   const blocks = [...entry.blocks.values()];
+  const effectiveCount = (offset) => {
+    let best = 0;
+    for (const run of entry.runs) {
+      let innermost = null;
+      for (const span of run) {
+        if (span.start <= offset && offset < span.end) {
+          if (innermost === null || (span.end - span.start) < (innermost.end - innermost.start)) innermost = span;
+        }
+      }
+      if (innermost !== null && innermost.count > best) best = innermost.count;
+    }
+    return best;
+  };
+  for (const block of blocks) block.count = effectiveCount(block.offset);
   const blockCovered = blocks.filter((r) => r.count > 0).length;
+  entry.uncoveredBranches = blocks.filter((r) => r.count === 0);
   const branchPct = blocks.length === 0 ? 100 : (blockCovered / blocks.length) * 100;
 
   if (bytePct < threshold || linePct < threshold || fnPct < threshold || branchPct < threshold) failed = true;
-  rows.push({ rel, bytePct, linePct, fnPct, branchPct, fnCovered, fnTotal: fns.length, uncovered });
+  rows.push({ rel, bytePct, linePct, fnPct, branchPct, fnCovered, fnTotal: fns.length, uncovered, uncoveredBranches: entry.uncoveredBranches });
 }
 
 console.log('| file | bytes | lines | branches | functions |');
@@ -148,8 +168,10 @@ console.log(`\nthreshold ${threshold}% per dimension; ${rows.length} source file
 if (process.env.COVERAGE_SHOW_UNCOVERED === '1') {
   for (const r of rows) {
     for (const [a, b] of r.uncovered) {
-      const line = sourceLine(join(root, r.rel), a);
-      console.log(`UNCOVERED ${r.rel}:L${line} (${b - a}b)`);
+      console.log(`UNCOVERED ${r.rel}:L${sourceLine(join(root, r.rel), a)} (${b - a}b)`);
+    }
+    for (const block of r.uncoveredBranches ?? []) {
+      console.log(`UNCOVERED_BRANCH ${r.rel}:L${sourceLine(join(root, r.rel), block.offset)} (${block.offset} ${block.name})`);
     }
   }
 }
