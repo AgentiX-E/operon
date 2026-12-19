@@ -192,6 +192,31 @@ export function typeAheadTreeFocus(
   currentId?: string | null,
   options?: TreeOptions & { labels?: Record<string, string> },
 ): string | null;
+export const PANEL_LIMIT: 4;
+export const PANEL_KEYS: readonly ['ArrowRight', 'ArrowLeft', 'Home', 'End'];
+export const PANEL_ORDER: readonly string[];
+export interface PanelView {
+  viewId: string;
+  kind: string;
+  lsn: number;
+}
+export interface Panel {
+  readonly viewId: string;
+  readonly kind: string;
+  readonly lsn: number;
+  readonly tabId: string;
+  readonly panelId: string;
+  readonly active: boolean;
+  readonly tabIndex: 0 | -1;
+}
+export interface PanelLayout {
+  readonly activeViewId: string | null;
+  readonly panels: readonly Panel[];
+  readonly overflow: readonly string[];
+}
+export function buildPanels(views: readonly PanelView[], opts?: { activeViewId?: string | null; limit?: number }): PanelLayout;
+export function movePanelFocus(layout: PanelLayout, key: string): string | null;
+export function buildPanelBar(layout: PanelLayout, labels?: Record<string, string>): RenderElement;
 export function relativeLuminance(hex: string): number;
 export function contrastRatio(foreground: string, background: string): number;
 export function meetsContrast(foreground: string, background: string, opts?: { large?: boolean }): boolean;

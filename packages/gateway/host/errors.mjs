@@ -1,0 +1,24 @@
+// Named refusals for the example host wiring around the gateway.
+//
+// These are host-adapter codes, not gateway or domain codes: a deployment that
+// keeps its sessions and decisions elsewhere never sees them.
+
+export const HOST_ERRORS = Object.freeze({
+  INPUT: 'E_HOST_INPUT',
+  SESSION_STORE: 'E_HOST_SESSION_STORE',
+  PDP_POLICY: 'E_HOST_PDP_POLICY',
+  DECISION_STORE: 'E_HOST_DECISION_STORE',
+});
+
+export class HostError extends Error {
+  constructor(code, message, details = {}) {
+    super(message);
+    this.name = 'HostError';
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export const fail = (code, message, details = {}) => {
+  throw new HostError(code, message, details);
+};

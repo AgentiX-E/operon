@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './browser.mjs';
 import {
-  ViewRegistry, LinkageBus, Gateway, createActionPath, createDispatcher, encodeStream,
+  ViewRegistry, LinkageBus, encodeStream,
 } from '../../gateway/src/index.mjs';
+import { createHost } from '../../gateway/host/index.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const shellIndex = 'packages/playgroud/shell/index.html';
@@ -35,6 +37,23 @@ const planPayload = (lsn, steps) => ({
   actions: [{ id: 'run', labelKey: 'action.run.label', requires: 'run.write' }],
   redacted: ['token'],
 });
+
+const wikiPayload = (lsn) => ({
+  kind: 'skill.wiki',
+  lsn,
+  data: { pages: ['install', 'rollback'] },
+});
+
+/** A readable view of Chromium's accessibility tree: role, name and states. */
+function normalizeAx(nodes) {
+  return nodes
+    .filter((node) => node.ignored !== true)
+    .map((node) => ({
+      role: (node.role?.value ?? '').replace(/[^a-z]/gi, '').toLowerCase(),
+      name: node.name?.value ?? '',
+      props: Object.fromEntries((node.properties ?? []).map((p) => [p.name, p.value?.value])),
+    }));
+}
 
 /**
  * Serve the shell and its package sources over a real socket and route every
@@ -113,47 +132,48 @@ function startShellServer({ gateway, bootSession }) {
   });
 }
 
-function buildGateway() {
-  const sessions = new Map([['sess-shell', { sub: 'user-1', roles: ['operator'], tenant: 't1' }]]);
-  const decisions = new Map();
+/**
+ * The real host assembly: file-backed sessions and decisions, the reference
+ * PDP and a dispatcher. One rule permits an operator to select a view; every
+ * other action — including the toolbar's `run` — falls through to the default
+ * deny.
+ */
+function buildHost(dir) {
   const forwarded = [];
   const frames = [];
-  let evaluation = 0;
-  const actions = createActionPath({
-    sessions,
-    frames,
-    pep: {
-      authorize: ({ action }) => ({
+  const host = createHost({
+    dir,
+    policies: [
+      {
+        id: 'select.operator',
         effect: 'permit',
-        evaluationId: `eval-${++evaluation}`,
-        actorScope: 'tenant:t1',
-        action,
-      }),
-    },
-    decisions: { put: (decision) => decisions.set(decision.evaluationId, decision) },
-    dispatcher: createDispatcher({
-      decisions: { get: (id) => decisions.get(id) ?? null },
-      frames,
-      run: (payload) => {
-        forwarded.push(payload);
-        return { performed: true };
+        subject: { roles: ['operator'] },
+        action: { names: ['view.select'] },
+        resource: { types: ['view'] },
       },
-    }),
+    ],
+    views: new ViewRegistry(),
+    bus: new LinkageBus({ capacity: 8 }),
+    frames,
+    dispatch: (payload) => {
+      forwarded.push(payload);
+      return { performed: true };
+    },
   });
-  const gateway = new Gateway({ views: new ViewRegistry(), bus: new LinkageBus({ capacity: 8 }), actions });
-  gateway.openSession('sess-shell');
-  return { gateway, forwarded, frames };
+  const boot = host.openSession({ sub: 'user-1', roles: ['operator'], tenant: 't1' });
+  return { host, gateway: host.gateway, forwarded, frames, handle: boot.handle };
 }
 
-test('the example shell renders a plan view in a real browser and posts selections through the real gateway', { timeout: 60000 }, async () => {
-  const { gateway, forwarded, frames } = buildGateway();
+test('the example shell renders panels in a real browser, passes the accessibility tree and posts selections through the real gateway', { timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-shell-'));
+  const { gateway, forwarded, frames, handle } = buildHost(dir);
   const first = gateway.push({
-    sessionId: 'sess-shell',
+    sessionId: handle,
     viewId: 'run.plan',
     payload: planPayload(1, [{ path: 'do.0', kind: 'do' }, { path: 'do.0/do.1', kind: 'call' }]),
   });
   assert.equal(first.seq, 1);
-  const server = await startShellServer({ gateway, bootSession: 'sess-shell' });
+  const server = await startShellServer({ gateway, bootSession: handle });
   let browser = null;
   try {
     browser = await launchBrowser();
@@ -164,6 +184,8 @@ test('the example shell renders a plan view in a real browser and posts selectio
       const section = document.querySelector('section[data-view-kind="agent.plan"]');
       const items = [...document.querySelectorAll('[role="treeitem"]')];
       const buttons = [...document.querySelectorAll('[data-action-id]')];
+      const tabs = [...document.querySelectorAll('[data-panel-tab]')];
+      const tabpanel = document.querySelector('[data-view-mount="run.plan"]');
       return {
         lang: section.getAttribute('lang'),
         dir: section.getAttribute('dir'),
@@ -184,6 +206,22 @@ test('the example shell renders a plan view in a real browser and posts selectio
         buttons: buttons.map((el) => ({ id: el.getAttribute('data-action-id'), text: el.textContent })),
         note: document.querySelector('[role="note"] p')?.textContent ?? null,
         bodyLabel: document.querySelector('[data-region-id="body"]').getAttribute('aria-label'),
+        tablistLabel: document.querySelector('[role="tablist"]').getAttribute('aria-label'),
+        tabs: tabs.map((el) => ({
+          id: el.getAttribute('id'),
+          text: el.textContent,
+          controls: el.getAttribute('aria-controls'),
+          selected: el.getAttribute('aria-selected'),
+          tabindex: el.getAttribute('tabindex'),
+          view: el.getAttribute('data-panel-tab'),
+        })),
+        panel: {
+          role: tabpanel.getAttribute('role'),
+          id: tabpanel.getAttribute('id'),
+          labelledby: tabpanel.getAttribute('aria-labelledby'),
+          tabindex: tabpanel.getAttribute('tabindex'),
+          hidden: tabpanel.hasAttribute('hidden'),
+        },
       };
     })()`);
     assert.equal(dom.alert, null);
@@ -199,6 +237,94 @@ test('the example shell renders a plan view in a real browser and posts selectio
     ]);
     assert.deepEqual(dom.buttons, [{ id: 'run', text: 'Run' }]);
     assert.equal(dom.note, 'token');
+    assert.equal(dom.tablistLabel, 'Views');
+    assert.deepEqual(dom.tabs, [{
+      id: 'panel-tab-1', text: 'Plan', controls: 'panel-1', selected: 'true', tabindex: '0', view: 'run.plan',
+    }]);
+    assert.deepEqual(dom.panel, { role: 'tabpanel', id: 'panel-1', labelledby: 'panel-tab-1', tabindex: '0', hidden: false });
+
+    // The real accessibility tree: a tree with an expanded parent and a tablist.
+    const initialAx = normalizeAx(await browser.axTree());
+    assert.equal(initialAx.filter((n) => n.role === 'tablist').length, 1);
+    assert.equal(initialAx.find((n) => n.role === 'tablist').name, 'Views');
+    const initialTabs = initialAx.filter((n) => n.role === 'tab');
+    assert.deepEqual(initialTabs.map((n) => [n.name, n.props.selected]), [['Plan', true]]);
+    const initialItems = initialAx.filter((n) => n.role === 'treeitem');
+    assert.deepEqual(initialItems.map((n) => [n.name, n.props.expanded]), [['Do', true], ['Call', undefined]]);
+    assert.equal(initialAx.some((n) => n.role === 'tabpanel'), true);
+
+    // A second view arrives: the tablist is ordered by kind, the open panel
+    // stays open, and the inactive panel is hidden from the accessibility tree.
+    const second = gateway.push({ sessionId: handle, viewId: 'skill.wiki', payload: wikiPayload(1) });
+    assert.equal(second.seq, 2);
+    await browser.waitFor("document.querySelectorAll('[data-panel-tab]').length === 2");
+    const twoTabs = await browser.evaluate(`(() => ({
+      tabs: [...document.querySelectorAll('[data-panel-tab]')].map((el) => ({
+        view: el.getAttribute('data-panel-tab'),
+        text: el.textContent,
+        selected: el.getAttribute('aria-selected'),
+        tabindex: el.getAttribute('tabindex'),
+        controls: el.getAttribute('aria-controls'),
+      })),
+      panels: [...document.querySelectorAll('[data-view-mount]')].map((el) => ({
+        view: el.getAttribute('data-view-mount'),
+        id: el.getAttribute('id'),
+        role: el.getAttribute('role'),
+        labelledby: el.getAttribute('aria-labelledby'),
+        tabindex: el.getAttribute('tabindex'),
+        hidden: el.hasAttribute('hidden'),
+      })),
+    }))()`);
+    assert.deepEqual(twoTabs.tabs, [
+      { view: 'run.plan', text: 'Plan', selected: 'true', tabindex: '0', controls: 'panel-1' },
+      { view: 'skill.wiki', text: 'Skill wiki', selected: 'false', tabindex: '-1', controls: 'panel-2' },
+    ]);
+    assert.deepEqual(twoTabs.panels, [
+      { view: 'run.plan', id: 'panel-1', role: 'tabpanel', labelledby: 'panel-tab-1', tabindex: '0', hidden: false },
+      { view: 'skill.wiki', id: 'panel-2', role: 'tabpanel', labelledby: 'panel-tab-2', tabindex: '0', hidden: true },
+    ]);
+    const axTwo = normalizeAx(await browser.axTree());
+    assert.deepEqual(axTwo.filter((n) => n.role === 'tab').map((n) => [n.name, n.props.selected]), [
+      ['Plan', true], ['Skill wiki', false],
+    ]);
+    // The hidden panel's content (its data keys) is not in the accessibility tree.
+    assert.equal(axTwo.some((n) => n.name === 'pages'), false);
+    assert.equal(axTwo.filter((n) => n.role === 'tabpanel').length, 1);
+
+    // Tabs move with the WAI-ARIA Tabs keys: ArrowRight wraps, End/Home clamp,
+    // and selection never reorders the tabs.
+    await browser.evaluate("document.querySelector('[data-panel-tab=\"run.plan\"]').focus()");
+    await browser.pressKey({ key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+    await browser.waitFor(
+      "document.activeElement?.getAttribute('data-panel-tab') === 'skill.wiki'"
+      + " && document.querySelector('[data-view-mount=\"skill.wiki\"]').hasAttribute('hidden') === false",
+    );
+    const switched = await browser.evaluate(`(() => ({
+      order: [...document.querySelectorAll('[data-panel-tab]')].map((el) => el.getAttribute('data-panel-tab')),
+      selected: [...document.querySelectorAll('[data-panel-tab]')].map((el) => el.getAttribute('aria-selected')),
+      tabindex: [...document.querySelectorAll('[data-panel-tab]')].map((el) => el.getAttribute('tabindex')),
+      hidden: [...document.querySelectorAll('[data-view-mount]')].map((el) => el.hasAttribute('hidden')),
+    }))()`);
+    assert.deepEqual(switched, {
+      order: ['run.plan', 'skill.wiki'],
+      selected: ['false', 'true'],
+      tabindex: ['-1', '0'],
+      hidden: [true, false],
+    });
+    const axSwitched = normalizeAx(await browser.axTree());
+    assert.equal(axSwitched.some((n) => n.name === 'pages'), true);
+    assert.equal(axSwitched.some((n) => n.role === 'tree'), false);
+    await browser.pressKey({ key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+    await browser.waitFor("document.activeElement?.getAttribute('data-panel-tab') === 'run.plan'");
+    await browser.pressKey({ key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
+    await browser.waitFor("document.activeElement?.getAttribute('data-panel-tab') === 'skill.wiki'");
+    await browser.pressKey({ key: 'Home', code: 'Home', windowsVirtualKeyCode: 36 });
+    await browser.waitFor("document.activeElement?.getAttribute('data-panel-tab') === 'run.plan'");
+    // Clicking a tab selects it too.
+    await browser.evaluate("document.querySelector('[data-panel-tab=\"skill.wiki\"]').click()");
+    await browser.waitFor("document.querySelector('[data-panel-tab=\"skill.wiki\"]').getAttribute('aria-selected') === 'true'");
+    await browser.evaluate("document.querySelector('[data-panel-tab=\"run.plan\"]').click()");
+    await browser.waitFor("document.querySelector('[data-panel-tab=\"run.plan\"]').getAttribute('aria-selected') === 'true'");
 
     // Left/Right open and close branches per WAI-ARIA APG tree view:
     // Left closes an open parent without moving focus, Right opens a closed
@@ -212,6 +338,12 @@ test('the example shell renders a plan view in a real browser and posts selectio
       + " && document.querySelector('[data-step-id=\"do.0\"]').getAttribute('aria-expanded') === 'false'",
     );
     assert.equal(await browser.evaluate("document.querySelectorAll('[role=\"group\"]').length"), 0);
+    // The collapsed branch leaves the real accessibility tree, not just the DOM.
+    const collapsedAx = normalizeAx(await browser.axTree());
+    assert.deepEqual(collapsedAx.filter((n) => n.role === 'treeitem').map((n) => [n.name, n.props.expanded]), [
+      ['Do', false],
+    ]);
+    assert.equal(collapsedAx.some((n) => n.name === 'Call'), false);
     await browser.pressKey({ key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
     await browser.waitFor(
       "document.querySelectorAll('[role=\"treeitem\"]').length === 2"
@@ -231,7 +363,23 @@ test('the example shell renders a plan view in a real browser and posts selectio
     await browser.pressKey({ key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
     await browser.waitFor("document.activeElement?.getAttribute('data-step-id') === 'do.0/do.1'");
 
-    // Enter selects through the linkage bus and the real gateway action path.
+    // A refused action (the default deny: no rule permits `run`) renders the
+    // gateway's refusal and is not erased by the next healthy stream poll.
+    await browser.evaluate("document.querySelector('[data-action-id=\"run\"]').click()");
+    await browser.waitFor("document.querySelector('[role=\"alert\"]')?.getAttribute('data-error') === 'E_PERMISSION_DENIED'");
+    await sleep(600);
+    assert.equal(
+      await browser.evaluate("document.querySelector('[role=\"alert\"]')?.getAttribute('data-error') ?? null"),
+      'E_PERMISSION_DENIED',
+    );
+    assert.equal(forwarded.length, 0);
+    const refused = server.requests.filter((r) => r.path === '/gateway/actions').at(-1);
+    assert.equal(refused.method, 'POST');
+    assert.equal(refused.headers['x-operon-session'], handle);
+
+    // Enter selects through the linkage bus and the real gateway action path;
+    // the permitted selection also clears the refusal alert.
+    await browser.evaluate("document.querySelector('[data-step-id=\"do.0/do.1\"]').focus()");
     await browser.pressKey({ key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await until(() => forwarded.length === 1);
     assert.equal(forwarded[0].actionId, 'view.select');
@@ -239,16 +387,17 @@ test('the example shell renders a plan view in a real browser and posts selectio
       viewId: 'run.plan',
       selection: { stepId: 'do.0/do.1' },
     });
-    const actionRequest = server.requests.find((r) => r.path === '/gateway/actions');
-    assert.equal(actionRequest.method, 'POST');
-    assert.equal(actionRequest.headers['x-operon-session'], 'sess-shell');
-    assert.equal(actionRequest.headers.authorization, undefined);
+    const selectRequest = server.requests.filter((r) => r.path === '/gateway/actions').at(-1);
+    assert.equal(selectRequest.method, 'POST');
+    assert.equal(selectRequest.headers['x-operon-session'], handle);
+    assert.equal(selectRequest.headers.authorization, undefined);
     assert.ok(frames.some((frame) => frame.hop === 'pep→gateway'));
+    await browser.waitFor("document.querySelector('[role=\"alert\"]') === null");
 
     // A caught-up client resumes at its cursor instead of forcing snapshots:
     // the gateway reports the session's latest position on an empty resume.
     await until(() => server.requests.filter(
-      (r) => r.path === '/gateway/stream' && r.headers['last-event-id'] === '1',
+      (r) => r.path === '/gateway/stream' && r.headers['last-event-id'] === '2',
     ).length >= 2);
     const streamRequests = server.requests.filter((r) => r.path === '/gateway/stream');
     const fresh = streamRequests.filter((r) => r.headers['last-event-id'] === undefined);
@@ -257,8 +406,8 @@ test('the example shell renders a plan view in a real browser and posts selectio
     assert.equal(alerts, null);
 
     // A live delta from the real gateway reaches the browser on the next resume.
-    const second = gateway.push({
-      sessionId: 'sess-shell',
+    const third = gateway.push({
+      sessionId: handle,
       viewId: 'run.plan',
       payload: planPayload(2, [
         { path: 'do.0', kind: 'do' },
@@ -266,7 +415,7 @@ test('the example shell renders a plan view in a real browser and posts selectio
         { path: 'do.2', kind: 'listen' },
       ]),
     });
-    assert.equal(second.seq, 2);
+    assert.equal(third.seq, 3);
     await browser.waitFor("document.querySelectorAll('[role=\"treeitem\"]').length === 3");
     const labelsAfterDelta = await browser.evaluate(
       "[...document.querySelectorAll('[role=\"treeitem\"]')].map((el) => el.querySelector('span').textContent)",
@@ -283,7 +432,7 @@ test('the example shell renders a plan view in a real browser and posts selectio
       { id: 'do.2', level: '1', pos: '2', size: '2' },
     ]);
     await until(() => server.requests.some(
-      (r) => r.path === '/gateway/stream' && r.headers['last-event-id'] === '2',
+      (r) => r.path === '/gateway/stream' && r.headers['last-event-id'] === '3',
     ));
 
     // Type-ahead moves focus to the next visible label with the typed prefix;
@@ -298,15 +447,21 @@ test('the example shell renders a plan view in a real browser and posts selectio
     await browser.pressKey({ key: 'o', code: 'KeyO', windowsVirtualKeyCode: 79 });
     await browser.waitFor("document.activeElement?.getAttribute('data-step-id') === 'do.0'");
 
+    // The host stores session digests only: the handle used throughout this
+    // test is not present in the session file.
+    const sessionFile = readFileSync(join(dir, 'sessions.json'), 'utf8');
+    assert.equal(sessionFile.includes(handle), false);
+
     // Boot without a session handle renders the named refusal instead of a blank page.
     await browser.navigate(`${server.url}/${shellIndex}?anonymous=1`);
     await browser.waitFor("document.querySelector('[role=\"alert\"]')?.getAttribute('data-error') ?? null");
-    const refused = await browser.evaluate(
+    const refusedBoot = await browser.evaluate(
       "document.querySelector('[role=\"alert\"]').getAttribute('data-error')",
     );
-    assert.equal(refused, 'E_PLAYGROUND_SESSION');
+    assert.equal(refusedBoot, 'E_PLAYGROUND_SESSION');
   } finally {
     if (browser) await browser.close();
     await server.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

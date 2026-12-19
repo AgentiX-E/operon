@@ -1,0 +1,60 @@
+// The host's decision authority: where the gateway records what the PDP said.
+//
+// The boundary carries only an `evaluationId`; the dispatcher reloads the
+// record from here and re-checks effect, action and actor scope. This store
+// keeps the decisions on disk so a dispatcher in a restarted process resolves
+// the same ids instead of treating every reference as fabricated.
+
+import { existsSync, readFileSync } from 'node:fs';
+import { HOST_ERRORS, fail } from './errors.mjs';
+import { writeAtomicJson } from './atomic.mjs';
+
+export const DECISION_FILE_VERSION = 1;
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const nonEmpty = (v) => typeof v === 'string' && v.length > 0;
+
+const copy = (value) => JSON.parse(JSON.stringify(value));
+
+function loadFile(file) {
+  if (!existsSync(file)) return { version: DECISION_FILE_VERSION, decisions: {} };
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    fail(HOST_ERRORS.DECISION_STORE, 'the decision store file is not valid JSON', { file });
+  }
+  if (!isPlainObject(parsed) || parsed.version !== DECISION_FILE_VERSION || !isPlainObject(parsed.decisions)) {
+    fail(HOST_ERRORS.DECISION_STORE, 'the decision store file has an unknown shape', { file });
+  }
+  for (const [id, decision] of Object.entries(parsed.decisions)) {
+    if (!isPlainObject(decision) || decision.evaluationId !== id || !nonEmpty(decision.effect)) {
+      fail(HOST_ERRORS.DECISION_STORE, 'the decision store file carries a malformed record', { file, id });
+    }
+  }
+  return parsed;
+}
+
+export function createFileDecisionStore({ file } = {}) {
+  if (!nonEmpty(file)) fail(HOST_ERRORS.INPUT, 'a decision store needs a file path');
+  const data = loadFile(file);
+
+  /** Record a decision by its evaluationId (the gateway's `decisions.put` port). */
+  function put(decision) {
+    if (!isPlainObject(decision) || !nonEmpty(decision.evaluationId) || !nonEmpty(decision.effect)) {
+      fail(HOST_ERRORS.INPUT, 'a decision carries an evaluationId and an effect');
+    }
+    data.decisions[decision.evaluationId] = copy(decision);
+    writeAtomicJson(file, data);
+    return Object.freeze(copy(decision));
+  }
+
+  /** Reload a decision by id (the dispatcher's `decisions.get` port). */
+  function get(evaluationId) {
+    if (!nonEmpty(evaluationId)) return null;
+    const stored = data.decisions[evaluationId];
+    return stored === undefined ? null : Object.freeze(copy(stored));
+  }
+
+  return Object.freeze({ put, get });
+}

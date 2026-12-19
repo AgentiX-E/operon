@@ -179,6 +179,7 @@ export async function launchBrowser() {
       child.once('exit', () => cdp.abort(`chrome exited (${exitDetail})`));
       await cdp.send('Page.enable');
       await cdp.send('Runtime.enable');
+      await cdp.send('Accessibility.enable');
       await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     } catch (error) {
       abandon('browser setup failed');
@@ -189,6 +190,11 @@ export async function launchBrowser() {
       ...cdp,
       async navigate(url) {
         await cdp.send('Page.navigate', { url });
+      },
+      /** Chromium's real accessibility tree for the page. */
+      async axTree() {
+        const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+        return nodes;
       },
       async close() {
         cdp.abort('browser closed by test');

@@ -27,9 +27,9 @@ export const RENDER_TAGS = Object.freeze([
   'section', 'header', 'h1', 'div', 'p', 'ul', 'li', 'ol', 'dl', 'dt', 'dd', 'button', 'span',
 ]);
 export const RENDER_ATTRS = Object.freeze([
-  'aria-expanded', 'aria-label', 'aria-level', 'aria-posinset', 'aria-setsize',
-  'data-action-id', 'data-lsn', 'data-region-id', 'data-requires', 'data-step-id',
-  'data-view-id', 'data-view-kind', 'dir', 'lang', 'role', 'tabindex', 'type',
+  'aria-controls', 'aria-expanded', 'aria-label', 'aria-level', 'aria-posinset', 'aria-selected', 'aria-setsize',
+  'data-action-id', 'data-lsn', 'data-panel-tab', 'data-region-id', 'data-requires', 'data-step-id',
+  'data-view-id', 'data-view-kind', 'dir', 'id', 'lang', 'role', 'tabindex', 'type',
 ]);
 export const TREE_KEYS = Object.freeze([
   'ArrowDown', 'ArrowUp', 'Home', 'End', 'ArrowLeft', 'ArrowRight',

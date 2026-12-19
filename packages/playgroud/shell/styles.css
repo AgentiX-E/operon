@@ -103,3 +103,27 @@ button:focus-visible {
   background: #fef2f2;
   color: #7f1d1d;
 }
+
+[data-shell="panel-bar"] [role="tablist"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  border-bottom: 1px solid #d2d6dc;
+  margin-bottom: 0.75rem;
+}
+
+[data-shell="panel-bar"] [role="tab"] {
+  font: inherit;
+  padding: 0.375rem 0.75rem;
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 0.25rem 0.25rem 0 0;
+  cursor: pointer;
+}
+
+[data-shell="panel-bar"] [role="tab"][aria-selected="true"] {
+  background: #fff;
+  border-color: #d2d6dc;
+  font-weight: 600;
+}

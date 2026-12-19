@@ -2,7 +2,9 @@
 //
 // It owns no domain decision. It reads the session handle from a server-
 // rendered <meta name="operon-session"> tag, streams views from /gateway/stream
-// with Last-Event-ID cursor resumption, renders each view through the package's
+// with Last-Event-ID cursor resumption, composes the session's views into an
+// accessible tablist of panels (deterministic order, bounded count, active
+// selection as roving tabindex), renders each panel through the package's
 // data-only render tree, moves tree focus and toggles branches with the
 // WAI-ARIA tree keys (including Left/Right and type-ahead), and publishes a
 // selection through the linkage bus client. Every failure renders the named
@@ -16,6 +18,10 @@ import {
   buildRenderTree,
   moveTreeFocus,
   typeAheadTreeFocus,
+  buildPanels,
+  buildPanelBar,
+  movePanelFocus,
+  PANEL_LIMIT,
 } from '../src/index.mjs';
 import { mountTree } from './mount.mjs';
 import { LABELS } from './labels.mjs';
@@ -24,21 +30,28 @@ const RECONNECT_MS = 400;
 const TYPE_AHEAD_MS = 500;
 const root = document.getElementById('app');
 
-function renderAlert(code, message) {
+// A transport error may go away on the next successful poll, so it is marked
+// transient and cleared by a healthy sync. A refused action or selection is
+// the user's last answer: only the next successful user action clears it — a
+// poll landing 400 ms later must not erase the refusal before it is read.
+function renderAlert(code, message, { transient = false } = {}) {
   let alert = root.querySelector('[role="alert"]');
   if (!alert) {
     alert = document.createElement('div');
     alert.setAttribute('role', 'alert');
-    alert.setAttribute('data-error', code);
     root.prepend(alert);
   }
   alert.setAttribute('data-error', code);
+  if (transient) alert.setAttribute('data-transient', 'true');
+  else alert.removeAttribute('data-transient');
   alert.textContent = `${code}: ${message}`;
 }
 
-function clearAlert() {
+function clearAlert({ onlyTransient = false } = {}) {
   const alert = root.querySelector('[role="alert"]');
-  if (alert) alert.remove();
+  if (!alert) return;
+  if (onlyTransient && alert.getAttribute('data-transient') !== 'true') return;
+  alert.remove();
 }
 
 function start() {
@@ -65,6 +78,14 @@ function start() {
   const focusByView = new Map();
   const collapsedByView = new Map();
   const typeAheadByView = new Map();
+  let activeViewId = null;
+  let layout = null;
+  let barSignature = null;
+  const barHost = document.createElement('div');
+  barHost.setAttribute('data-shell', 'panel-bar');
+  const panelHost = document.createElement('div');
+  panelHost.setAttribute('data-shell', 'panels');
+  root.append(barHost, panelHost);
 
   function collapsedFor(viewId) {
     return collapsedByView.get(viewId) ?? new Set();
@@ -115,24 +136,75 @@ function start() {
     }
   }
 
-  function syncContainers() {
+  // The views become an accessible tablist: one tab per panel, roles and
+  // roving tabindex from the package's pure layout, only the active panel
+  // reachable (the others keep updating behind `hidden`).
+  function syncPanels({ focusActiveTab = false } = {}) {
+    const list = [...views.entries()].map(([viewId, entry]) => ({
+      viewId,
+      kind: entry.payload.kind,
+      lsn: entry.payload.lsn,
+    }));
+    layout = buildPanels(list, { activeViewId, limit: PANEL_LIMIT });
+    activeViewId = layout.activeViewId;
+    const signature = layout.panels.map((panel) => `${panel.viewId}:${panel.active ? '1' : '0'}`).join('|');
+    if (signature !== barSignature) {
+      mountTree(document, barHost, buildPanelBar(layout, LABELS));
+      barSignature = signature;
+    }
+    const visible = new Set(layout.panels.map((panel) => panel.viewId));
     for (const [viewId, container] of [...containers.entries()]) {
-      if (!views.has(viewId)) {
+      if (!visible.has(viewId)) {
         container.remove();
         containers.delete(viewId);
+      }
+    }
+    for (let index = 0; index < layout.panels.length; index += 1) {
+      const panel = layout.panels[index];
+      let container = containers.get(panel.viewId);
+      if (!container) {
+        container = document.createElement('div');
+        container.setAttribute('data-view-mount', panel.viewId);
+        containers.set(panel.viewId, container);
+      }
+      container.setAttribute('role', 'tabpanel');
+      container.setAttribute('id', panel.panelId);
+      container.setAttribute('aria-labelledby', panel.tabId);
+      // WAI-ARIA APG: a tabpanel is focusable so Tab reaches its content even
+      // when the panel holds only text (a data-only view has no inner control).
+      container.setAttribute('tabindex', '0');
+      if (panel.active) container.removeAttribute('hidden');
+      else container.setAttribute('hidden', '');
+      const at = index;
+      if (panelHost.children[at] !== container) {
+        panelHost.insertBefore(container, panelHost.children[at] ?? null);
+      }
+      renderView(panel.viewId);
+    }
+    if (focusActiveTab) {
+      const active = layout.panels.find((panel) => panel.active);
+      const tab = active
+        ? [...barHost.querySelectorAll('[data-panel-tab]')]
+          .find((node) => node.getAttribute('data-panel-tab') === active.viewId)
+        : null;
+      if (tab) tab.focus();
+    }
+  }
+
+  function activatePanel(viewId) {
+    activeViewId = viewId;
+    syncPanels({ focusActiveTab: true });
+  }
+
+  function syncViews() {
+    for (const viewId of [...views.keys()]) {
+      if (!views.has(viewId)) {
+        focusByView.delete(viewId);
         collapsedByView.delete(viewId);
         resetTypeAhead(viewId);
       }
     }
-    for (const viewId of views.keys()) {
-      if (!containers.has(viewId)) {
-        const container = document.createElement('div');
-        container.setAttribute('data-view-mount', viewId);
-        root.appendChild(container);
-        containers.set(viewId, container);
-      }
-      renderView(viewId);
-    }
+    syncPanels();
   }
 
   function applyEvent(event) {
@@ -146,7 +218,7 @@ function start() {
       }
       views.clear();
       for (const [viewId, entry] of next) views.set(viewId, entry);
-      syncContainers();
+      syncViews();
       return;
     }
     if (event.event === 'state_delta') {
@@ -154,7 +226,7 @@ function start() {
         payload: event.payload,
         model: buildViewModel(event.viewId, event.payload, { locale: 'en', direction: 'ltr' }),
       });
-      syncContainers();
+      syncViews();
     }
   }
 
@@ -177,6 +249,20 @@ function start() {
   }
 
   root.addEventListener('keydown', (event) => {
+    const tab = event.target instanceof Element ? event.target.closest('[data-panel-tab]') : null;
+    if (tab) {
+      const viewId = tab.getAttribute('data-panel-tab');
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        activatePanel(viewId);
+        return;
+      }
+      const next = movePanelFocus(layout, event.key);
+      if (next === null) return;
+      event.preventDefault();
+      activatePanel(next);
+      return;
+    }
     const item = event.target instanceof Element ? event.target.closest('[data-step-id]') : null;
     if (!item) return;
     const mount = item.closest('[data-view-mount]');
@@ -228,6 +314,11 @@ function start() {
   root.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
+    const tab = target.closest('[data-panel-tab]');
+    if (tab) {
+      activatePanel(tab.getAttribute('data-panel-tab'));
+      return;
+    }
     const mount = target.closest('[data-view-mount]');
     const viewId = mount ? mount.getAttribute('data-view-mount') : null;
     if (!viewId) return;
@@ -248,9 +339,9 @@ function start() {
     let result;
     try {
       result = await stream.sync({ lastEventId: cursor, onEvent: applyEvent });
-      clearAlert();
+      clearAlert({ onlyTransient: true });
     } catch (error) {
-      renderAlert(error?.code ?? 'E_PLAYGROUND_NETWORK', error?.message ?? 'gateway request failed');
+      renderAlert(error?.code ?? 'E_PLAYGROUND_NETWORK', error?.message ?? 'gateway request failed', { transient: true });
       window.setTimeout(pump, RECONNECT_MS);
       return;
     }

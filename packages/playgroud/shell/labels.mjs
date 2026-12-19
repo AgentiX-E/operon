@@ -24,4 +24,11 @@ export const LABELS = Object.freeze({
   'plan.try.label': 'Try',
   'action.run.label': 'Run',
   'action.export.label': 'Export',
+  'panel.tablist': 'Views',
+  'panel.agent.plan.label': 'Plan',
+  'panel.agent.run.label': 'Run',
+  'panel.agent.lineage.label': 'Lineage',
+  'panel.agent.diagnostics.label': 'Diagnostics',
+  'panel.skill.wiki.label': 'Skill wiki',
+  'panel.skill.candidate.label': 'Skill candidate',
 });
