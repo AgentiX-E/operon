@@ -7,6 +7,7 @@
 //   AG-UI:      createAguiModel, applyAguiEvent, createAnswer, openInterrupts, applyPatch
 //   Stream:     createSessionStream, STREAM_EVENTS, STREAM_ROUTES
 //   Views:      validateView, buildViewModel, buildPlanTree, nextFocus, contrastRatio, meetsContrast
+//   Render:     buildRenderTree, moveTreeFocus, RENDER_TAGS, RENDER_ATTRS
 //   Bus:        createSelectionClient, SELECTION_ACTION
 //   Entries:    createBuildEntry, createLearnEntry, createImportEntry, createImproveEntry
 //   Content:    canonical, digest
@@ -28,6 +29,9 @@ export {
   VIEW_KINDS, WCAG_CONTRAST, ACTION_FIELDS,
   validateView, buildPlanTree, buildViewModel, nextFocus, relativeLuminance, contrastRatio, meetsContrast,
 } from './views.mjs';
+export {
+  RENDER_NODE_KINDS, RENDER_TAGS, RENDER_ATTRS, TREE_KEYS, MAX_DATA_DEPTH, buildRenderTree, moveTreeFocus,
+} from './render.mjs';
 export { SELECTION_ACTION, SELECTION_PATH, createSelectionClient } from './bus.mjs';
 export { BUILD_PHASES, BUILD_ACTIONS, actionsFor, createBuildEntry } from './entries/build.mjs';
 export { LEARN_REFUSALS, supportLabel, judgeCandidate, createLearnEntry } from './entries/learn.mjs';

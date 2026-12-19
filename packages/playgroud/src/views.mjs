@@ -105,6 +105,7 @@ export function buildViewModel(viewId, payload, { locale = 'en', direction = 'lt
     viewId: view.viewId,
     kind: view.kind,
     lsn: view.lsn,
+    data: view.data,
     locale,
     direction,
     titleKey: `view.${view.kind}.title`,

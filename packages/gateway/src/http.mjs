@@ -37,7 +37,9 @@ export function encodeStream(stream) {
     event: event.type === 'ViewUpdated' ? 'state_delta' : event.type,
     data: event,
   }));
-  const asOfLsn = stream.events.length ? stream.events[stream.events.length - 1].seq : 0;
+  const asOfLsn = Number.isInteger(stream.asOfLsn)
+    ? stream.asOfLsn
+    : (stream.events.length ? stream.events[stream.events.length - 1].seq : 0);
   const end = encodeFrame({ event: 'end', data: { asOfLsn } });
   return `${frames.join('')}${end}`;
 }

@@ -142,7 +142,16 @@ export class Gateway {
     if (cursor + 1 < oldest) {
       return { mode: 'snapshot', sessionId, reason: STREAM_ERRORS.CURSOR, snapshot: this.snapshot(sessionId), events: this.#eventsOf(session) };
     }
-    return { mode: 'resume', sessionId, events: this.#eventsOf(session).filter((e) => e.seq > cursor) };
+    return {
+      mode: 'resume',
+      sessionId,
+      events: this.#eventsOf(session).filter((e) => e.seq > cursor),
+      // The end of a resume is the session's latest position, not the last
+      // replayed event: a client that is already caught up (no replayed
+      // events) or ahead of the log (cursor > latest) must see the real
+      // position, so caught-up stays put and ahead triggers a resync.
+      asOfLsn: session.events.length ? session.events[session.events.length - 1].seq : 0,
+    };
   }
 
   handle({ method, path, headers = {}, body = null } = {}) {

@@ -144,6 +144,7 @@ export interface ViewModel {
   readonly lsn: number;
   readonly locale: string;
   readonly direction: 'ltr' | 'rtl';
+  readonly data: unknown;
   readonly titleKey: string;
   readonly regions: readonly Record<string, unknown>[];
   readonly tree: { readonly role: 'tree'; readonly nodes: readonly Record<string, unknown>[] } | null;
@@ -156,6 +157,29 @@ export function buildViewModel(
   opts?: { locale?: string; direction?: 'ltr' | 'rtl' },
 ): ViewModel;
 export function nextFocus(model: ViewModel, currentId?: string | null): string | null;
+
+export const RENDER_NODE_KINDS: readonly ['element', 'text'];
+export const RENDER_TAGS: readonly string[];
+export const RENDER_ATTRS: readonly string[];
+export const TREE_KEYS: readonly ['ArrowDown', 'ArrowUp', 'Home', 'End'];
+export const MAX_DATA_DEPTH: 32;
+export interface RenderText {
+  readonly kind: 'text';
+  readonly text: string;
+}
+export interface RenderElement {
+  readonly kind: 'element';
+  readonly tag: string;
+  readonly attrs: Readonly<Record<string, string>>;
+  readonly children: readonly RenderNode[];
+}
+export type RenderNode = RenderText | RenderElement;
+export function buildRenderTree(
+  model: ViewModel,
+  labels?: Record<string, string>,
+  options?: { focusId?: string | null },
+): RenderElement;
+export function moveTreeFocus(model: ViewModel, key: string, currentId?: string | null): string | null;
 export function relativeLuminance(hex: string): number;
 export function contrastRatio(foreground: string, background: string): number;
 export function meetsContrast(foreground: string, background: string, opts?: { large?: boolean }): boolean;

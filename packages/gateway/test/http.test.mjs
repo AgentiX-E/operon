@@ -52,6 +52,8 @@ test('SSE frame encoding is a cursor-bearing wire format with optional retry and
   assert.match(resumed, /id: 2\nevent: state_delta\ndata: /);
   assert.match(resumed, /id: 3\nevent: STATE_SNAPSHOT\ndata: /);
   assert.match(resumed, /event: end\ndata: \{"asOfLsn":3\}\n\n$/);
+  assert.equal(encodeStream({ mode: 'resume', events: [], asOfLsn: 4 }), 'event: end\ndata: {"asOfLsn":4}\n\n');
+  assert.equal(encodeStream({ mode: 'resume', events: [] }), 'event: end\ndata: {"asOfLsn":0}\n\n');
 });
 
 test('the HTTP adapter serves snapshots, resumable streams and action refusals over a socket', async () => {
@@ -92,7 +94,9 @@ test('the HTTP adapter serves snapshots, resumable streams and action refusals o
     const beyond = await fetch(`${url}/gateway/stream`, {
       headers: { 'x-operon-session': 's1', 'last-event-id': '99' },
     });
-    assert.match(await beyond.text(), /event: end\ndata: \{"asOfLsn":0\}\n\n$/);
+    // A cursor ahead of the log sees the session's real latest position, so
+    // the client detects the divergence and asks for a snapshot.
+    assert.match(await beyond.text(), /event: end\ndata: \{"asOfLsn":3\}\n\n$/);
 
     gateway.openSession('empty');
     const empty = await fetch(`${url}/gateway/stream`, { headers: { 'x-operon-session': 'empty' } });

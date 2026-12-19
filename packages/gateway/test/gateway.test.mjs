@@ -527,6 +527,11 @@ test('gateway retains a bounded cursor window and folds one consistent world', (
   const resumed = gateway.openStream({ sessionId: 's1', lastEventId: '1' });
   assert.equal(resumed.mode, 'resume');
   assert.deepEqual(resumed.events.map((e) => e.seq), [2, 3]);
+  assert.equal(resumed.asOfLsn, 3);
+  const caughtUp = gateway.openStream({ sessionId: 's1', lastEventId: '3' });
+  assert.equal(caughtUp.mode, 'resume');
+  assert.deepEqual(caughtUp.events, []);
+  assert.equal(caughtUp.asOfLsn, 3);
   const boundary = gateway.openStream({ sessionId: 's1', lastEventId: '2' });
   assert.equal(boundary.mode, 'resume');
   assert.deepEqual(boundary.events.map((e) => e.seq), [3]);
@@ -541,6 +546,7 @@ test('gateway retains a bounded cursor window and folds one consistent world', (
   const empty = gateway.openStream({ sessionId: 's2', lastEventId: '0' });
   assert.equal(empty.mode, 'resume');
   assert.deepEqual(empty.events, []);
+  assert.equal(empty.asOfLsn, 0);
   assert.deepEqual(foldEvents(), {});
   assert.deepEqual(foldEvents([
     { type: 'STATE_SNAPSHOT', viewId: 'x', payload: 1 },

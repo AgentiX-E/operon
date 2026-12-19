@@ -91,6 +91,7 @@ test('buildViewModel derives regions, actions, redaction and the plan tree witho
   assert.deepEqual(model.regions[1].actions, [{ id: 'run', labelKey: 'action.run.label', requires: null, enabled: true }]);
   assert.deepEqual(model.regions[2].params, { fields: ['token'] });
   assert.equal(model.tree.nodes.length, 1);
+  assert.deepEqual(model.data, { steps: [{ path: 'do.0', kind: 'do' }] });
   assert.equal(Object.isFrozen(model), true);
 
   const simple = buildViewModel('v-run', run);
