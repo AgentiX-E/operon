@@ -46,7 +46,7 @@ const snapshot = (run) => ({
   position: run.position,
 });
 
-export function createWorker({ runtime, functions = {}, workerId = 'worker-1', leaseTicks = 5, leases = createLeaseRegistry() } = {}) {
+export function createWorker({ runtime, functions = {}, workerId = 'worker-1', leaseTicks = 5, leases = createLeaseRegistry(), epoch = runtime.position().epoch } = {}) {
   const runs = new Map();
 
   return {
@@ -88,10 +88,11 @@ export function createWorker({ runtime, functions = {}, workerId = 'worker-1', l
       const commit = runtime.commitCAS({
         runId,
         idempotencyKey: `step:${runId}:${run.pc}:${payloadDigest.slice(0, 16)}`,
-        epoch: runtime.position().epoch,
+        epoch,
         event: { kind, runId, generation: run.generation, taskPath: String(run.pc) },
         payloadDigest,
       });
+      if (!commit.ok) throw new WorkflowError(commit.code, `advance refused: ${commit.error}`);
       const position = toPosition(commit.lsn);
       runtime.checkpoint(runId, position, payloadDigest);
       if (!step.done) run.pc = step.pc;

@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import {
   createMemoryWhitelistStore, createFileWhitelistStore, digestState, emptyWhitelistState,
   validateWhitelistState, WHITELIST_SCHEMA_VERSION,
-  createEgressPolicy, createEgressRule, normalizeHost, normalizeUrl, isPrivateHost, EGRESS_DECISIONS,
+  createEgressPolicy, createEgressRule, normalizeHost, normalizeUrl, isPrivateHost, isPrivateAddress,
+  createEgressGuard, EGRESS_DECISIONS,
   SandboxError, SANDBOX_ERRORS,
 } from '../src/index.mjs';
 
@@ -25,13 +26,17 @@ test('host names normalize once: lowercase, trailing dots stripped, IPv6 bracket
 
 test('private address detection covers IPv4, IPv6, mapped and literals', () => {
   for (const host of [
-    'localhost', '::1', '10.0.0.1', '127.8.9.10', '169.254.1.1', '172.16.0.1', '172.31.255.255',
+    'localhost', '::1', '::', '10.0.0.1', '127.8.9.10', '169.254.1.1', '172.16.0.1', '172.31.255.255',
     '192.168.1.1', '198.18.0.1', '198.19.255.255', '::ffff:127.0.0.1', 'fc00::1', 'fd12:3456::1',
-    'fe80::1', 'febf::1',
+    'fe80::1', 'febf::1', '0.0.0.0', '100.64.0.1', '100.127.255.255', '192.0.0.1', '192.0.2.1',
+    '192.88.99.1', '198.51.100.1', '203.0.113.1', '224.0.0.1', '240.0.0.1',
   ]) {
     assert.equal(isPrivateHost(host), true, host);
   }
-  for (const host of ['8.8.8.8', 'example.com', '172.32.0.1', '198.20.0.1', '999.1.1.1', '1.2.3', '2001:db8::1']) {
+  for (const host of [
+    '8.8.8.8', 'example.com', '172.32.0.1', '198.20.0.1', '999.1.1.1', '1.2.3', '2001:db8::1',
+    '100.128.0.1', '192.0.3.1', '198.51.101.1', '203.0.114.1', '::ffff:8.8.8.8',
+  ]) {
     assert.equal(isPrivateHost(host), false, host);
   }
 });
@@ -283,4 +288,122 @@ test('egress policy defaults its clock to Date.now', () => {
     () => stalePolicy.authorize({ runId: 'r1', url: 'https://stale.example.com/' }),
     isCode(SANDBOX_ERRORS.EGRESS_ASK_UNAVAILABLE),
   );
+});
+
+test('private address detection fails closed on non-IP input and covers mapped forms', () => {
+  assert.equal(isPrivateAddress('8.8.8.8'), false);
+  assert.equal(isPrivateAddress('2001:db8::1'), false);
+  assert.equal(isPrivateAddress('fc00::1'), true);
+  assert.equal(isPrivateAddress('::ffff:127.0.0.1'), true);
+  assert.equal(isPrivateAddress('::ffff:8.8.8.8'), false);
+  assert.equal(isPrivateAddress('not-an-ip'), true);
+  assert.equal(isPrivateAddress(5), true);
+});
+
+test('egress guard pins resolved addresses and refuses any private answer', async () => {
+  assert.throws(() => createEgressGuard(), TypeError);
+  assert.throws(() => createEgressGuard({ policy: {} }), TypeError);
+  const store = createMemoryWhitelistStore();
+  store.update((state) => ({
+    ...state,
+    entries: [
+      createEgressRule({ host: 'api.example.com' }, 0),
+      createEgressRule({ host: '8.8.8.8' }, 0),
+      createEgressRule({ host: '2001:db8::1' }, 0),
+    ],
+  }));
+  const policy = createEgressPolicy({ store, now: () => 0 });
+  assert.throws(() => createEgressGuard({ policy }), TypeError);
+
+  const publicAnswers = [
+    { address: '93.184.216.34', family: 4 },
+    { address: '93.184.216.35', family: 4 },
+  ];
+  let asked = 0;
+  const guard = createEgressGuard({
+    policy,
+    resolve: async (host) => {
+      asked += 1;
+      assert.equal(host, 'api.example.com');
+      return publicAnswers;
+    },
+  });
+  const decision = await guard.authorize({ runId: 'r1', url: 'https://api.example.com/x' });
+  assert.equal(decision.allowed, true);
+  assert.equal(decision.via, 'whitelist');
+  assert.equal(decision.host, 'api.example.com');
+  assert.equal(decision.port, 443);
+  assert.equal(decision.method, 'GET');
+  assert.deepEqual(decision.pinned, publicAnswers);
+  assert.equal(Object.isFrozen(decision), true);
+  assert.equal(Object.isFrozen(decision.pinned), true);
+  assert.equal(Object.isFrozen(decision.pinned[0]), true);
+  assert.equal(asked, 1);
+
+  // A public name that resolves to a private address is refused.
+  const privateGuard = createEgressGuard({
+    policy,
+    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+  });
+  await assert.rejects(
+    () => privateGuard.authorize({ runId: 'r1', url: 'https://api.example.com/' }),
+    isCode(SANDBOX_ERRORS.EGRESS_PRIVATE_ADDRESS),
+  );
+  // Every answer must be public, not just the first.
+  const mixedGuard = createEgressGuard({
+    policy,
+    resolve: async () => [
+      { address: '93.184.216.34', family: 4 },
+      { address: '10.0.0.7', family: 4 },
+    ],
+  });
+  await assert.rejects(
+    () => mixedGuard.authorize({ runId: 'r1', url: 'https://api.example.com/' }),
+    isCode(SANDBOX_ERRORS.EGRESS_PRIVATE_ADDRESS),
+  );
+
+  // An IP literal is checked and pinned without asking the resolver.
+  let resolvedLiterals = 0;
+  const literalGuard = createEgressGuard({
+    policy,
+    resolve: () => {
+      resolvedLiterals += 1;
+      return [];
+    },
+  });
+  const v4 = await literalGuard.authorize({ runId: 'r1', url: 'https://8.8.8.8/x' });
+  assert.deepEqual(v4.pinned, [{ address: '8.8.8.8', family: 4 }]);
+  const v6 = await literalGuard.authorize({ runId: 'r1', url: 'https://[2001:db8::1]/x' });
+  assert.deepEqual(v6.pinned, [{ address: '2001:db8::1', family: 6 }]);
+  assert.equal(resolvedLiterals, 0);
+
+  // Policy refusals happen before DNS, so a denied host never triggers a lookup.
+  let looked = 0;
+  const refusedGuard = createEgressGuard({
+    policy,
+    resolve: () => {
+      looked += 1;
+      return publicAnswers;
+    },
+  });
+  await assert.rejects(
+    () => refusedGuard.authorize({ runId: 'r1', url: 'https://blocked.example.com/' }),
+    isCode(SANDBOX_ERRORS.EGRESS_ASK_UNAVAILABLE),
+  );
+  assert.equal(looked, 0);
+});
+
+test('egress guard refuses empty or malformed resolver answers', async () => {
+  const store = createMemoryWhitelistStore();
+  store.update((state) => ({ ...state, entries: [createEgressRule({ host: 'api.example.com' }, 0)] }));
+  const policy = createEgressPolicy({ store, now: () => 0 });
+  const badAnswers = [undefined, [], [null], [5], [{ address: 5 }], [{ address: '' }], [{ address: 'nope' }]];
+  for (const answer of badAnswers) {
+    const guard = createEgressGuard({ policy, resolve: async () => answer });
+    await assert.rejects(
+      () => guard.authorize({ runId: 'r1', url: 'https://api.example.com/' }),
+      isCode(SANDBOX_ERRORS.EGRESS_DNS),
+      JSON.stringify(answer),
+    );
+  }
 });

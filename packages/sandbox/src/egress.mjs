@@ -9,6 +9,7 @@
 // allow-once is bound to the method the human saw; deny is remembered for the
 // run; allow-forever and allow-until are written through the single update().
 
+import { isIP } from 'node:net';
 import { SandboxError, SANDBOX_ERRORS } from './errors.mjs';
 
 export const EGRESS_DECISIONS = Object.freeze(['allow-once', 'deny', 'allow-forever', 'allow-until']);
@@ -30,21 +31,43 @@ export function normalizeHost(input) {
   return bare.includes(':') ? `[${bare}]` : bare;
 }
 
-function isPrivateIpv4(ip) {
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
-  const [a, b] = parts;
-  return a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
-    || (a === 192 && b === 168) || (a === 198 && (b === 18 || b === 19));
+// Special-use IPv4 ranges that must never be reachable from a tool call.
+const V4_BLOCKS = Object.freeze([
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
+  ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
+  ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
+]);
+
+const v4ToInt = (ip) => ip.split('.').reduce((acc, part) => (((acc << 8) >>> 0) + Number(part)) >>> 0, 0);
+
+/** True for any address that must not be dialled; non-IP input fails closed. */
+export function isPrivateAddress(ip) {
+  if (typeof ip !== 'string') return true;
+  const family = isIP(ip);
+  if (family === 4) {
+    const value = v4ToInt(ip);
+    return V4_BLOCKS.some(([base, bits]) => {
+      const mask = (0xffffffff << (32 - bits)) >>> 0;
+      return ((value & mask) >>> 0) === ((v4ToInt(base) & mask) >>> 0);
+    });
+  }
+  if (family === 6) {
+    const lower = ip.toLowerCase();
+    if (lower === '::' || lower === '::1') return true;
+    if (/^f[cd][0-9a-f]{2}:/.test(lower) || /^fe[89ab][0-9a-f]:/.test(lower)) return true;
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
+    if (mapped) return isPrivateAddress(mapped[1]);
+    return false;
+  }
+  return true;
 }
 
 export function isPrivateHost(host) {
   const bare = host.replace(/^\[|\]$/g, '');
-  if (bare === 'localhost' || bare === '::1') return true;
-  if (isPrivateIpv4(bare)) return true;
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(bare);
-  if (mapped) return isPrivateIpv4(mapped[1]);
-  return /^f[cd][0-9a-f]{2}:/i.test(bare) || /^fe[89ab][0-9a-f]:/i.test(bare);
+  if (bare === 'localhost') return true;
+  if (isIP(bare) === 0) return false;
+  return isPrivateAddress(bare);
 }
 
 export function normalizeUrl(raw) {

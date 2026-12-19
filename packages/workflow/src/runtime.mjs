@@ -21,8 +21,12 @@ export function createRuntime({ journal = createJournal(), epoch = 0 } = {}) {
 
   return {
     commitCAS({ runId = '', idempotencyKey = null, expectedPosition = null, epoch: writeEpoch = currentEpoch, event = {}, payloadDigest } = {}) {
+      const digest = payloadDigest ?? hash(event);
       if (idempotencyKey !== null && seen.has(idempotencyKey)) {
         const prior = seen.get(idempotencyKey);
+        if (prior.payloadDigest !== digest) {
+          return { ok: false, error: 'IDEMPOTENT_CONFLICT', code: WORKFLOW_ERRORS.IDEMPOTENT_CONFLICT };
+        }
         return { ok: true, applied: prior.lsn, lsn: prior.lsn, duplicate: true };
       }
       if (writeEpoch < currentEpoch) {
@@ -32,7 +36,6 @@ export function createRuntime({ journal = createJournal(), epoch = 0 } = {}) {
       if (expectedPosition !== null && expectedPosition !== head.lsn) {
         return { ok: false, error: 'CAS_CONFLICT', code: WORKFLOW_ERRORS.CAS_CONFLICT };
       }
-      const digest = payloadDigest ?? hash(event);
       const entry = journal.append({
         kind: event.kind ?? 'Commit',
         runId,

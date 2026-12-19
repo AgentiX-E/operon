@@ -43,7 +43,7 @@ export function createWorkflowClient({ runtime, worker, functions = {}, nowTick 
       if (!commit.ok) throw new WorkflowError(commit.code, `start refused: ${commit.error}`);
       const handle = { runId, position: toPosition(commit.lsn), digest: compiled.digest };
       byKey.set(idempotencyKey, handle);
-      worker.addRun(runId, compiled, input ?? null);
+      if (worker.getRun(runId) === null) worker.addRun(runId, compiled, input ?? null);
       return handle;
     },
 

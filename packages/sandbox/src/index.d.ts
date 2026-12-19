@@ -52,6 +52,7 @@ export const EGRESS_DECISIONS: readonly ['allow-once', 'deny', 'allow-forever', 
 export function normalizeHost(input: string): string;
 export function normalizeUrl(raw: string): { host: string; port: number | null; effectivePort: number; explicitPort: boolean; url: string };
 export function isPrivateHost(host: string): boolean;
+export function isPrivateAddress(ip: string): boolean;
 export function createEgressRule(rule: Record<string, unknown>, nowMs: number): Readonly<EgressRule>;
 export function createEgressPolicy(options: {
   store: WhitelistStore;
@@ -61,6 +62,17 @@ export function createEgressPolicy(options: {
   authorize(args: { runId: string; url: string; method?: string }): { allowed: boolean; via: string; host: string; port: number; method: string };
   isAllowOnceActive(key: string): boolean;
   deniedHosts(runId: string): string[];
+};
+
+export function createEgressGuard(options: {
+  policy: {
+    authorize(args: { runId: string; url: string; method?: string }): { allowed: boolean; via: string; host: string; port: number; method: string };
+  };
+  resolve: (host: string) => Promise<Array<{ address: string }>> | Array<{ address: string }>;
+}): {
+  authorize(args: { runId: string; url: string; method?: string }): Promise<
+    Readonly<{ allowed: boolean; via: string; host: string; port: number; method: string; pinned: ReadonlyArray<{ address: string; family: number }> }>
+  >;
 };
 
 export interface ApprovalToken {

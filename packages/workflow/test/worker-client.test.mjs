@@ -292,3 +292,37 @@ test('projection folds every event kind, skips unknown runs and reports stalenes
   assert.equal(waiting.runs.r1.status, 'waiting');
   assert.equal(projectRuns([]).asOfLsn, 0);
 });
+
+test('a worker is fenced when the runtime epoch advances past the one it was created in', () => {
+  const runtime = createRuntime();
+  const worker = createWorker({ runtime, workerId: 'w1' });
+  const compiled = compileDefinition(make([{ set: { a: 1 } }]));
+  worker.addRun('r1', compiled, null);
+  worker.lease('r1', 0);
+  runtime.fence(2);
+  assert.throws(
+    () => worker.advance('r1', 0),
+    (err) => err instanceof WorkflowError && err.code === WORKFLOW_ERRORS.EPOCH_FENCED,
+  );
+  assert.equal(runtime.journal.head().lsn, 0);
+  assert.equal(worker.getRun('r1').status, 'created');
+});
+
+test('two clients sharing a runtime share one idempotency domain without resetting a run', () => {
+  const runtime = createRuntime();
+  const worker = createWorker({ runtime });
+  const clientA = createWorkflowClient({ runtime, worker });
+  const clientB = createWorkflowClient({ runtime, worker });
+  const clientC = createWorkflowClient({ runtime, worker });
+  const definition = make([{ set: { a: 1 } }]);
+  const first = clientA.start(definition, null, { idempotencyKey: 'shared-key' });
+  const folded = clientB.start(definition, null, { idempotencyKey: 'shared-key' });
+  assert.deepEqual(folded, first);
+  assert.equal(runtime.journal.head().lsn, 1);
+  const other = make([{ set: { b: 2 } }]);
+  assert.throws(
+    () => clientC.start(other, null, { idempotencyKey: 'shared-key' }),
+    (err) => err instanceof WorkflowError && err.code === WORKFLOW_ERRORS.IDEMPOTENT_CONFLICT,
+  );
+  assert.equal(clientA.drive(first.runId).status, 'completed');
+});

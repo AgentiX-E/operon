@@ -80,8 +80,10 @@ test('commitCAS orders idempotent fold, epoch fence and CAS', () => {
 
   // 1. Fold: the same key returns the original receipt even if the epoch has moved.
   runtime.fence(2);
-  const replay = runtime.commitCAS({ runId: 'r1', idempotencyKey: 'k1', epoch: 0, expectedPosition: 99 });
+  const replay = runtime.commitCAS({ runId: 'r1', idempotencyKey: 'k1', epoch: 0, expectedPosition: 99, event: { kind: 'RunStarted' } });
   assert.deepEqual(replay, { ok: true, applied: 1, lsn: 1, duplicate: true });
+  const conflictReplay = runtime.commitCAS({ runId: 'r1', idempotencyKey: 'k1', event: { kind: 'RunCompleted' } });
+  assert.deepEqual(conflictReplay, { ok: false, error: 'IDEMPOTENT_CONFLICT', code: WORKFLOW_ERRORS.IDEMPOTENT_CONFLICT });
 
   // 2. Fence: an old epoch is refused before CAS can succeed.
   const fenced = runtime.commitCAS({ runId: 'r1', idempotencyKey: 'k2', epoch: 1, expectedPosition: 1 });

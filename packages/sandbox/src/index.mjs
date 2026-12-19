@@ -11,8 +11,9 @@ export {
 } from './whitelist.mjs';
 export {
   createEgressPolicy, createEgressRule, normalizeUrl, normalizeHost,
-  isPrivateHost, EGRESS_DECISIONS,
+  isPrivateHost, isPrivateAddress, EGRESS_DECISIONS,
 } from './egress.mjs';
+export { createEgressGuard } from './egress-guard.mjs';
 export { createApprovalAuthority } from './approval.mjs';
 export { scriptedChannel, queuedChannel } from './hitl.mjs';
 export { createSandboxGateway } from './gateway.mjs';

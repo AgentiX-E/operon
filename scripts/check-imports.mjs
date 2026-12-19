@@ -89,7 +89,8 @@ const required = {
   sandbox: ['SandboxError', 'SANDBOX_ERRORS', 'TIERS', 'assertTier', 'resolveAdmission', 'createProviderRegistry',
     'validateRunRequest', 'WHITELIST_SCHEMA_VERSION', 'emptyWhitelistState', 'digestState', 'validateWhitelistState',
     'createMemoryWhitelistStore', 'createFileWhitelistStore', 'normalizeHost', 'normalizeUrl', 'isPrivateHost',
-    'createEgressRule', 'createEgressPolicy', 'EGRESS_DECISIONS', 'createApprovalAuthority', 'scriptedChannel',
+    'isPrivateAddress', 'createEgressRule', 'createEgressPolicy', 'createEgressGuard', 'EGRESS_DECISIONS',
+    'createApprovalAuthority', 'scriptedChannel',
     'queuedChannel', 'createSandboxGateway'],
 };
 for (const [pkg, names] of Object.entries(required)) {

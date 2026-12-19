@@ -11,7 +11,9 @@ import { WorkflowError, WORKFLOW_ERRORS } from './errors.mjs';
 
 const SHARED_KEYS = new Set(['name', 'if', 'then', 'with', 'output', 'metadata', 'timeout', ...TASK_KINDS]);
 const RUN_FORMS = ['workflow', 'container', 'script', 'shell'];
+const PINNED_IMAGE = /^[^@]+@sha256:[0-9a-f]{64}$/;
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isArgv = (value) => Array.isArray(value) && value.every((arg) => typeof arg === 'string');
 
 export function entryOf(task) {
   const kind = TASK_KINDS.find((k) => k in task) ?? null;
@@ -160,15 +162,26 @@ function validateTask(task, path, add) {
           }
         }
       } else if (form === 'container') {
-        if (!isObject(body.container) || typeof body.container.image !== 'string' || body.container.image === '') {
-          add(`${path}/run/container/image`, 'run.container.image must be pinned to a digest');
+        const container = body.container;
+        if (!isObject(container) || typeof container.image !== 'string' || !PINNED_IMAGE.test(container.image)) {
+          add(`${path}/run/container/image`, 'run.container.image must be pinned as repo@sha256:<64 hex>');
+        }
+        if (isObject(container) && !isArgv(container.command)) {
+          add(`${path}/run/container/command`, 'run.container.command must be an argv array of strings');
         }
       } else if (form === 'script') {
-        if (!isObject(body.script) || typeof body.script.runtime !== 'string' || typeof body.script.source !== 'string') {
-          add(`${path}/run/script`, 'run.script needs runtime and source strings');
+        const script = body.script;
+        if (!isObject(script) || !['python', 'node'].includes(script.runtime)) {
+          add(`${path}/run/script/runtime`, 'run.script.runtime must be python or node');
         }
-      } else if (!isObject(body.shell) || !Array.isArray(body.shell.command)) {
-        add(`${path}/run/shell/command`, 'run.shell.command must be an argv array');
+        if (!isObject(script) || typeof script.source !== 'string' || script.source === '') {
+          add(`${path}/run/script/source`, 'run.script.source must be a non-empty content-addressed handle');
+        }
+      } else {
+        const shell = body.shell;
+        if (!isObject(shell) || !isArgv(shell.command)) {
+          add(`${path}/run/shell/command`, 'run.shell.command must be an argv array of strings, not a shell string');
+        }
       }
       return;
     }
