@@ -12,12 +12,28 @@ export const PATCH_OPS = Object.freeze(['add', 'remove', 'replace', 'move', 'cop
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const clone = (v) => JSON.parse(JSON.stringify(v));
+const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+// RFC 6901 allows any member name, but a patch path is untrusted input: naming
+// a prototype member would let one patch rewrite the prototype of every object
+// in the realm. Refuse those names outright rather than try to escape them.
+const PROTOTYPE_TOKENS = new Set(['__proto__', 'prototype', 'constructor']);
+
+function safeToken(token) {
+  if (PROTOTYPE_TOKENS.has(token)) {
+    fail(PLAYGROUND_ERRORS.PATCH, 'a patch path may not name a prototype member', { token });
+  }
+  return token;
+}
+
+function writeMember(parent, key, value) {
+  Object.defineProperty(parent, key, { value, writable: true, enumerable: true, configurable: true });
+}
 
 function pointer(path) {
   if (typeof path !== 'string') fail(PLAYGROUND_ERRORS.PATCH, 'a patch path is a string', { path: path ?? null });
   if (path === '') return [];
   if (!path.startsWith('/')) fail(PLAYGROUND_ERRORS.PATCH, 'a patch path starts with /', { path });
-  return path.slice(1).split('/').map((t) => t.replace(/~1/g, '/').replace(/~0/g, '~'));
+  return path.slice(1).split('/').map((t) => safeToken(t.replace(/~1/g, '/').replace(/~0/g, '~')));
 }
 
 function arrayIndex(token, length, { allowEnd }) {
@@ -34,7 +50,7 @@ function parentOf(doc, tokens, path) {
   for (const token of tokens.slice(0, -1)) {
     if (Array.isArray(parent)) {
       parent = parent[arrayIndex(token, parent.length, { allowEnd: false })];
-    } else if (isPlainObject(parent) && token in parent) {
+    } else if (isPlainObject(parent) && hasOwn(parent, token)) {
       parent = parent[token];
     } else {
       fail(PLAYGROUND_ERRORS.PATCH, 'a patch path does not exist', { path });
@@ -51,7 +67,7 @@ function readAt(doc, tokens, path) {
   for (const token of tokens) {
     if (Array.isArray(value)) {
       value = value[arrayIndex(token, value.length, { allowEnd: false })];
-    } else if (isPlainObject(value) && token in value) {
+    } else if (isPlainObject(value) && hasOwn(value, token)) {
       value = value[token];
     } else {
       fail(PLAYGROUND_ERRORS.PATCH, 'a patch path does not exist', { path });
@@ -65,7 +81,7 @@ function addAt(doc, tokens, value, path) {
   const parent = parentOf(doc, tokens, path);
   const leaf = tokens.at(-1);
   if (Array.isArray(parent)) parent.splice(arrayIndex(leaf, parent.length, { allowEnd: true }), 0, clone(value));
-  else parent[leaf] = clone(value);
+  else writeMember(parent, leaf, clone(value));
   return doc;
 }
 
@@ -74,7 +90,7 @@ function removeAt(doc, tokens, path) {
   const parent = parentOf(doc, tokens, path);
   const leaf = tokens.at(-1);
   if (Array.isArray(parent)) return parent.splice(arrayIndex(leaf, parent.length, { allowEnd: false }), 1)[0];
-  if (!(leaf in parent)) fail(PLAYGROUND_ERRORS.PATCH, 'a patch path does not exist', { path });
+  if (!hasOwn(parent, leaf)) fail(PLAYGROUND_ERRORS.PATCH, 'a patch path does not exist', { path });
   const removed = parent[leaf];
   delete parent[leaf];
   return removed;
@@ -85,7 +101,7 @@ function replaceAt(doc, tokens, value, path) {
   const parent = parentOf(doc, tokens, path);
   const leaf = tokens.at(-1);
   if (Array.isArray(parent)) parent[arrayIndex(leaf, parent.length, { allowEnd: false })] = clone(value);
-  else if (leaf in parent) parent[leaf] = clone(value);
+  else if (hasOwn(parent, leaf)) writeMember(parent, leaf, clone(value));
   else fail(PLAYGROUND_ERRORS.PATCH, 'replace needs an existing member', { path });
   return doc;
 }
@@ -98,7 +114,7 @@ function sameJson(a, b) {
   if (isPlainObject(a) && isPlainObject(b)) {
     const ka = Object.keys(a);
     const kb = Object.keys(b);
-    return ka.length === kb.length && ka.every((k) => k in b && sameJson(a[k], b[k]));
+    return ka.length === kb.length && ka.every((k) => hasOwn(b, k) && sameJson(a[k], b[k]));
   }
   return false;
 }

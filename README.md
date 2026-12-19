@@ -52,7 +52,7 @@ Read the [user guide](docs/user-guide.md) for the concepts and workflows, and th
 ```bash
 npm ci                                   # links the workspace packages under node_modules/@agentix-e
 node scripts/check-imports.mjs           # dependency boundaries, export surface, private/bin shape
-node --test packages/*/test/*.test.mjs   # 293 tests
+node --test packages/*/test/*.test.mjs   # 294 tests
 node scripts/coverage.mjs                # v8 coverage per file: bytes, lines, branches, functions
 ```
 

@@ -99,6 +99,20 @@ test('applyPatch refuses malformed ops, paths, indexes and mismatches', () => {
   assert.deepEqual(doc, { a: 1 });
 });
 
+test('applyPatch refuses prototype member paths and never pollutes Object.prototype', () => {
+  for (const bad of ['/__proto__', '/a/__proto__', '/constructor/prototype/x', '/a/prototype']) {
+    p(() => applyPatch({ a: {} }, [{ op: 'add', path: bad, value: { polluted: true } }]));
+  }
+  p(() => applyPatch({ a: {} }, [{ op: 'replace', path: '/__proto__/x', value: 1 }]));
+  p(() => applyPatch({ a: {} }, [{ op: 'remove', path: '/__proto__' }]));
+  p(() => applyPatch({ a: {} }, [{ op: 'copy', from: '/__proto__', path: '/b' }]));
+  p(() => applyPatch({ a: {} }, [{ op: 'move', from: '/a', path: '/__proto__/x' }]));
+  p(() => applyPatch({ a: {} }, [{ op: 'test', path: '/constructor', value: {} }]));
+  assert.equal(({}).polluted, undefined);
+  assert.equal(Object.prototype.polluted, undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call({}, '__proto__'), false);
+});
+
 test('applyPatch compares nested test values and copies objects deeply', () => {
   const doc = { a: { x: 1, y: 2 }, list: [{ k: 1 }] };
   const out = applyPatch(doc, [
