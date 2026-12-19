@@ -1,0 +1,60 @@
+#!/usr/bin/env node
+// bin/operon-cluster -- drive the cluster routing layer with one JSON job.
+//
+// Jobs (one object on stdin, one JSON result on stdout):
+//   { "op": "routes" }
+//   { "op": "route", "method": "GET", "path": "/workflows/runs/r-1" }
+//   { "op": "problem", "code": "E_CLUSTER_CAS_FORMAT" }
+//   { "op": "envelope", "input": {...five keys...} }
+// Malformed jobs exit 2; named refusals exit 1; success exits 0.
+
+import { readFileSync } from 'node:fs';
+import {
+  CLUSTER_ERRORS, CLUSTER_ROUTES, createEnvelope, problemOf, resolveRoute, splitTarget,
+} from '../src/index.mjs';
+
+const output = (value, code) => {
+  process.stdout.write(`${JSON.stringify(value)}\n`);
+  process.exitCode = code;
+};
+const invalid = (message) => output({ ok: false, code: CLUSTER_ERRORS.JOB_INVALID, message }, 2);
+
+let job;
+try {
+  job = JSON.parse(readFileSync(0, 'utf8'));
+} catch (err) {
+  invalid(`job is not valid JSON: ${err.message}`);
+}
+if (job !== undefined) {
+  if (job === null || typeof job !== 'object' || Array.isArray(job)) invalid('job must be an object');
+  else run(job);
+}
+
+function run(input) {
+  try {
+    const op = input.op ?? 'routes';
+    if (op === 'routes') {
+      output({ ok: true, count: CLUSTER_ROUTES.length, routes: CLUSTER_ROUTES }, 0);
+      return;
+    }
+    if (op === 'route') {
+      const { pathname, query } = splitTarget(input.path);
+      const { route, params } = resolveRoute(input.method, pathname);
+      output({ ok: true, operation: route.operation, scope: route.scope,
+        idempotent: route.idempotent, params, query }, 0);
+      return;
+    }
+    if (op === 'problem') {
+      output({ ok: true, ...problemOf({ code: input.code }) }, 0);
+      return;
+    }
+    if (op === 'envelope') {
+      output({ ok: true, envelope: createEnvelope(input.input) }, 0);
+      return;
+    }
+    invalid(`unknown op ${JSON.stringify(op)}`);
+  } catch (err) {
+    output({ ok: false, code: err.code ?? CLUSTER_ERRORS.INTERNAL, message: err.message,
+      ...(err.code === CLUSTER_ERRORS.METHOD_NOT_ALLOWED ? { allow: err.details.allow } : {}) }, 1);
+  }
+}

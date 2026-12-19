@@ -1,0 +1,24 @@
+{
+  "name": "@agentix-e/operon-cluster",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Operon cluster control plane: route table, RFC 9457 problems, five-key envelopes, PEP authorization, Idempotency-Key window, SSE resumption and injected port dispatch.",
+  "main": "./src/index.mjs",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.mjs"
+    }
+  },
+  "bin": {
+    "operon-cluster": "./bin/operon-cluster"
+  },
+  "dependencies": {
+    "@agentix-e/operon-specs": "0.1.0"
+  },
+  "files": [
+    "src",
+    "bin"
+  ]
+}

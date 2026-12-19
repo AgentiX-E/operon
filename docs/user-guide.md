@@ -18,7 +18,7 @@ Each suite is an acceptance test whose assertions are named and stored in `evide
 
 The lab has no third-party dependency in its core suites: most suites import only the Node standard library. Optional external tools (solvers, a TLA+ checker, host builds) are loaded at run time from the environment.
 
-The package sources for `@agentix-e/operon-specs`, `@agentix-e/operon-workflow`, `@agentix-e/operon-sandbox`, `@agentix-e/operon-gateway`, `@agentix-e/operon-agent`, `@agentix-e/operon-skills` and `@agentix-e/operon-node` live in `packages/` of this repository with their tests and CI gates:
+The package sources for `@agentix-e/operon-specs`, `@agentix-e/operon-workflow`, `@agentix-e/operon-sandbox`, `@agentix-e/operon-gateway`, `@agentix-e/operon-agent`, `@agentix-e/operon-skills`, `@agentix-e/operon-node` and `@agentix-e/operon-cluster` live in `packages/` of this repository with their tests and CI gates:
 
 ```bash
 npm ci
@@ -27,7 +27,7 @@ node --test packages/*/test/*.test.mjs
 node scripts/coverage.mjs
 ```
 
-They are consumed by local path until published; `packages/sandbox` is private and carries the `sandbox-gateway` executable, `packages/gateway` is private and carries `operon-gateway`, `packages/workflow` carries `operon-worker`, `packages/agent` carries `agent-worker` and `agent-dispatcher`, `packages/skills` carries `skill-worker`, and `packages/node` carries `operon-node` (capability resolution, the single-host assembly lifecycle, and the reference `StoragePort` over a digest-chained fsync journal).
+They are consumed by local path until published; `packages/sandbox` is private and carries the `sandbox-gateway` executable, `packages/gateway` is private and carries `operon-gateway`, `packages/workflow` carries `operon-worker`, `packages/agent` carries `agent-worker` and `agent-dispatcher`, `packages/skills` carries `skill-worker`, `packages/node` carries `operon-node` (capability resolution, the single-host assembly lifecycle, and the reference `StoragePort` over a digest-chained fsync journal), and `packages/cluster` carries `operon-cluster` (route table, RFC 9457 problems, five-key envelope, PEP authorization, idempotency window, SSE resumption and injected-port dispatch).
 
 CLI entry points read one JSON job from stdin and print one JSON result:
 
@@ -35,7 +35,8 @@ CLI entry points read one JSON job from stdin and print one JSON result:
 - `agent-dispatcher` takes `{entries, maxAttempts?, deliverModule?}` and delivers through the module's `deliver(entry)` export (or `OPERON_AGENT_DISPATCH_MODULE`). It folds duplicate idempotency keys, stops at the first failure, reports `pending` and `exhausted`, and never rewrites an entry's key.
 - `skill-worker` takes `{op}` with one of `gates`, `search`, `induce`, `ingest` and returns the pure result; a gate refusal exits 1 with its stable code.
 - `operon-node` takes `{op}` as `capabilities` (profile or bits to echo and process plan), `assemble` (resolve capabilities, validate and open storage, run the lifecycle and report position), `append` (append through the reference storage with the fixed fold → fence → CAS order), or `position`; a malformed job exits 2 and a refusal exits 1 with its stable code.
-- Every package other than `specs` depends only on `packages/specs`; `packages/agent` and `packages/skills` never import each other, `workflow` and `sandbox` never import each other or `agent`/`skills`, and `gateway` imports no domain package.
+- `operon-cluster` takes `{op}` as `routes` (the frozen route manifest), `route` (resolve a method and path to its operation, scope, idempotency flag, params and query), `problem` (map a code to its RFC 9457 document), or `envelope` (validate the five-key envelope); a malformed job exits 2 and a refusal exits 1 with its stable code.
+- Every package other than `specs` depends only on `packages/specs`; `packages/agent` and `packages/skills` never import each other, `workflow` and `sandbox` never import each other or `agent`/`skills`, and `gateway` and `cluster` import no domain package.
 
 ## 2. Core concepts
 
@@ -143,7 +144,7 @@ Rules:
 ## 12. Deployment topologies
 
 - **Single node:** `bin/operon-node` composes the processes for one machine.
-- **Cluster:** `bin/operon-cluster` adds a replicated control plane and audit log over `db-stack`. Followers refuse writes; a leader change or full restart preserves committed state.
+- **Cluster:** `bin/operon-cluster` fronts the control plane with the route table, problem documents, envelopes, PEP authorization, idempotency window and SSE resumption; the replicated log and audit trail come from the host storage over `db-stack`. Followers refuse writes; a leader change or full restart preserves committed state.
 - **Federation:** `bin/operon-federation` serves a read-only mirror of a home cluster. Promotion bumps the epoch; the old home is fenced; backfill catches the mirror up.
 
 Persistence is supplied by the host as a nine-method `StoragePort` (`append`, `read`, `position`, `fold`, `checkpoint`, `fence`, `mirror`, `view`, `promote`). Writes obey a fixed order — idempotent fold → epoch fence → compare-and-set — and reads report the position they observed together with the applied barrier. A host with its own replicated log (for example NovaDB over `db-stack`) implements the port and can assemble only `operon-agent` and `operon-skills`, without importing `operon-node`, `operon-cluster` or `operon-federation`.
