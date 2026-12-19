@@ -93,6 +93,7 @@ test('dispatchOutbox reports exhausted and wraps a code-less failure as a named 
   assert.equal(exhausted.attempts, 3);
   assert.equal(exhausted.pending, 1);
 
+  await assert.rejects(() => dispatchOutbox('nope', { deliver: () => true }), (err) => err.code === OUTBOX_ERRORS.ENTRY_INVALID);
   await assert.rejects(() => dispatchOutbox([e1], { deliver: 'not-a-function' }), (err) => err.code === OUTBOX_ERRORS.SINK_CONTRACT);
   await assert.rejects(() => dispatchOutbox([e1], { deliver: () => true, maxAttempts: 0 }), (err) => err.code === OUTBOX_ERRORS.ENTRY_INVALID);
 });

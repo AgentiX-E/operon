@@ -1,0 +1,24 @@
+{
+  "name": "@agentix-e/operon-node",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Operon node assembly: capability bits and profiles, the single-host assembly root, and a digest-chained fsync reference implementation of StoragePort.",
+  "main": "./src/index.mjs",
+  "types": "./src/index.d.ts",
+  "bin": {
+    "operon-node": "./bin/operon-node"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.mjs"
+    }
+  },
+  "dependencies": {
+    "@agentix-e/operon-specs": "0.1.0"
+  },
+  "files": [
+    "src",
+    "bin"
+  ]
+}

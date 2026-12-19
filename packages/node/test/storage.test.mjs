@@ -1,0 +1,356 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createNodeStorage, StorageError, STORAGE_ERRORS, canonical, hash } from '../src/index.mjs';
+
+const isCode = (code) => (err) => Boolean(err) && err.code === code;
+const tmpStore = () => join(mkdtempSync(join(tmpdir(), 'operon-node-')), 'nested', 'storage.json');
+const appendBody = (storage, body, extra = {}) => storage.append({ epoch: 0, expectedPosition: null, body, ...extra });
+
+test('canonical JSON sorts keys at every level and hashes equal values equally', () => {
+  assert.equal(canonical({ b: 1, a: [true, null, { d: 4, c: 3 }] }), '{"a":[true,null,{"c":3,"d":4}],"b":1}');
+  assert.equal(canonical('x'), '"x"');
+  assert.equal(canonical(7), '7');
+  assert.equal(hash({ b: 1, a: 2 }), hash({ a: 2, b: 1 }));
+  assert.notEqual(hash({ a: 1 }), hash({ a: 2 }));
+});
+
+test('a fresh reference storage reports an empty position and appends with a digest chain', async () => {
+  const storage = createNodeStorage();
+  assert.deepEqual(await storage.position(), { position: 0, committedPosition: 0, appliedPosition: 0, epoch: 0 });
+  const first = await appendBody(storage, { n: 1 });
+  assert.equal(first.position, 1);
+  assert.equal(first.replayed, false);
+  assert.equal(first.appliedPosition, 1);
+  assert.match(first.digest, /^[0-9a-f]{64}$/);
+  const second = await storage.append({ epoch: 0, expectedPosition: 1, body: { n: 1 } });
+  assert.equal(second.position, 2);
+  assert.notEqual(second.digest, first.digest);
+  assert.deepEqual(await storage.position(), { position: 2, committedPosition: 2, appliedPosition: 2, epoch: 0 });
+});
+
+test('append folds idempotency keys by scope and refuses a key spent on different content', async () => {
+  const storage = createNodeStorage();
+  const first = await appendBody(storage, { tool: 'read' }, { idempotency: { key: 'k1', scope: 'content' } });
+  const replay = await appendBody(storage, { tool: 'read' }, { idempotency: { key: 'k1', scope: 'content' } });
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.position, first.position);
+  assert.equal(replay.digest, first.digest);
+  assert.equal((await storage.position()).position, 1);
+  await assert.rejects(
+    appendBody(storage, { tool: 'write' }, { idempotency: { key: 'k1', scope: 'content' } }),
+    isCode(STORAGE_ERRORS.IDEMPOTENCY_CONFLICT),
+  );
+  const intentFirst = await appendBody(storage, { n: 1 }, { idempotency: { key: 'k2', scope: 'intent' } });
+  const intentReplay = await appendBody(storage, { n: 2 }, { idempotency: { key: 'k2', scope: 'intent' } });
+  assert.equal(intentReplay.replayed, true);
+  assert.equal(intentReplay.position, intentFirst.position);
+  // A key first spent under intent folds a later content claim as well.
+  const afterIntent = await appendBody(storage, { n: 3 }, { idempotency: { key: 'k2', scope: 'content' } });
+  assert.equal(afterIntent.replayed, true);
+  assert.equal((await storage.position()).position, 2);
+});
+
+test('the write order is idempotent fold, then epoch fence, then CAS', async () => {
+  const storage = createNodeStorage();
+  const first = await appendBody(storage, { n: 1 }, { idempotency: { key: 'k', scope: 'content' } });
+  const fenced = await storage.fence({ owner: 'w1', epoch: 2 });
+  assert.deepEqual(fenced, { owner: 'w1', epoch: 2, fenced: true });
+  assert.equal((await storage.position()).epoch, 2);
+  // Fold happens before the fence: a replay still succeeds from a stale epoch.
+  const replay = await appendBody(storage, { n: 1 }, { epoch: 1, idempotency: { key: 'k', scope: 'content' } });
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.position, first.position);
+  // Fence happens before CAS: a stale epoch wins over a mismatched position.
+  await assert.rejects(
+    storage.append({ epoch: 1, expectedPosition: 99, body: { n: 2 } }),
+    isCode(STORAGE_ERRORS.EPOCH_FENCED),
+  );
+  await assert.rejects(
+    storage.append({ epoch: 2, expectedPosition: 99, body: { n: 2 } }),
+    (err) => {
+      assert.equal(err.code, STORAGE_ERRORS.POSITION_CONFLICT);
+      assert.deepEqual(err.details, { expected: 99, actual: 1 });
+      return true;
+    },
+  );
+  assert.equal((await storage.position()).position, 1);
+  const ok = await storage.append({ epoch: 2, expectedPosition: 1, body: { n: 2 } });
+  assert.equal(ok.position, 2);
+});
+
+test('fences are monotone, idempotent at the same epoch, and refuse a lower epoch', async () => {
+  const storage = createNodeStorage();
+  assert.deepEqual(await storage.fence({ owner: 'w0', epoch: 0 }), { owner: 'w0', epoch: 0, fenced: false });
+  assert.deepEqual(await storage.fence({ owner: 'w1', epoch: 2 }), { owner: 'w1', epoch: 2, fenced: true });
+  assert.deepEqual(await storage.fence({ owner: 'w2', epoch: 2 }), { owner: 'w1', epoch: 2, fenced: false });
+  await assert.rejects(storage.fence({ owner: 'w3', epoch: 1 }), isCode(STORAGE_ERRORS.EPOCH_FENCED));
+  assert.deepEqual(await storage.fence({ owner: 'w4', epoch: 3 }), { owner: 'w4', epoch: 3, fenced: true });
+});
+
+test('checkpoints are monotone per run and idempotent at the same position and digest', async () => {
+  const storage = createNodeStorage();
+  assert.deepEqual(
+    await storage.checkpoint({ runId: 'r1', position: 2, digest: 'd2', epoch: 0 }),
+    { runId: 'r1', position: 2, digest: 'd2', written: true },
+  );
+  assert.deepEqual(
+    await storage.checkpoint({ runId: 'r1', position: 2, digest: 'd2', epoch: 0 }),
+    { runId: 'r1', position: 2, digest: 'd2', written: false },
+  );
+  await assert.rejects(
+    storage.checkpoint({ runId: 'r1', position: 2, digest: 'other', epoch: 0 }),
+    isCode(STORAGE_ERRORS.POSITION_CONFLICT),
+  );
+  await assert.rejects(
+    storage.checkpoint({ runId: 'r1', position: 1, digest: 'd1', epoch: 0 }),
+    isCode(STORAGE_ERRORS.POSITION_CONFLICT),
+  );
+  assert.equal((await storage.checkpoint({ runId: 'r1', position: 3, digest: 'd3', epoch: 0 })).written, true);
+  await storage.fence({ owner: 'w', epoch: 4 });
+  await assert.rejects(
+    storage.checkpoint({ runId: 'r2', position: 1, digest: 'd1', epoch: 3 }),
+    isCode(STORAGE_ERRORS.EPOCH_FENCED),
+  );
+});
+
+test('reads honour cursors, limits and the applied barrier', async () => {
+  const storage = createNodeStorage();
+  await appendBody(storage, { n: 1 });
+  await appendBody(storage, { n: 2 });
+  await appendBody(storage, { n: 3 });
+  const all = await storage.read({ after: -1 });
+  assert.deepEqual(all.records.map((r) => r.body.n), [1, 2, 3]);
+  assert.equal(all.barrier, 'satisfied');
+  assert.equal(all.position, 3);
+  const page = await storage.read({ after: 0, limit: 2 });
+  assert.deepEqual(page.records.map((r) => r.position), [1, 2]);
+  const none = await storage.read({ after: 1, limit: 0 });
+  assert.deepEqual(none.records, []);
+  const tail = await storage.read({ after: 3 });
+  assert.deepEqual(tail.records, []);
+
+  const lagging = createNodeStorage({ autoApply: false });
+  const lr = await appendBody(lagging, { n: 1 });
+  assert.equal(lr.appliedPosition, 0);
+  const pending = await lagging.read({ after: 0, requireApplied: true });
+  assert.equal(pending.barrier, 'pending');
+  assert.deepEqual(pending.records, []);
+  assert.equal(pending.position, 1);
+  assert.equal(pending.appliedPosition, 0);
+  const unguarded = await lagging.read({ after: 0 });
+  assert.equal(unguarded.barrier, 'satisfied');
+  assert.equal(unguarded.records.length, 1);
+  assert.equal((await lagging.position()).appliedPosition, 0);
+  assert.deepEqual(await lagging.apply(1), { appliedPosition: 1 });
+  const satisfied = await lagging.read({ after: 0, requireApplied: true });
+  assert.equal(satisfied.barrier, 'satisfied');
+  assert.equal(satisfied.records.length, 1);
+  await assert.rejects(lagging.apply(2), isCode(STORAGE_ERRORS.SCHEMA));
+  await assert.rejects(lagging.apply(0), isCode(STORAGE_ERRORS.SCHEMA));
+  await assert.rejects(lagging.apply(-1), isCode(STORAGE_ERRORS.SCHEMA));
+});
+
+test('fold projects closed intervals deterministically for function and object projections', async () => {
+  const projections = {
+    sum: (state, record) => (state ?? 0) + record.body.n,
+    boxed: { initial: { total: 0 }, step: (state, record) => ({ total: state.total + record.body.n }) },
+    plain: { step: (state, record) => (state ?? 0) + record.body.n },
+  };
+  const storage = createNodeStorage({ projections });
+  await appendBody(storage, { n: 1 });
+  await appendBody(storage, { n: 2 });
+  await appendBody(storage, { n: 3 });
+  const full = await storage.fold({ projection: 'sum', from: null, to: null, epoch: 7 });
+  assert.equal(full.state, 6);
+  assert.equal(full.position, 3);
+  const again = await storage.fold({ projection: 'sum', from: null, to: null, epoch: 7 });
+  assert.deepEqual(again, full);
+  const other = await storage.fold({ projection: 'sum', from: null, to: null, epoch: 8 });
+  assert.notEqual(other.digest, full.digest);
+  const middle = await storage.fold({ projection: 'sum', from: 2, to: 3, epoch: 0 });
+  assert.equal(middle.state, 5);
+  assert.equal(middle.position, 3);
+  const boxed = await storage.fold({ projection: 'boxed', from: null, to: null, epoch: 0 });
+  assert.deepEqual(boxed.state, { total: 6 });
+  const plain = await storage.fold({ projection: 'plain', from: 2, to: 2, epoch: 0 });
+  assert.equal(plain.state, 2);
+  const zero = await storage.fold({ projection: 'sum', from: 0, to: 0, epoch: 0 });
+  assert.equal(zero.state, null);
+  assert.equal(zero.position, 0);
+  await assert.rejects(storage.fold({ projection: 'sum', from: 4, to: null, epoch: 0 }), isCode(STORAGE_ERRORS.NOT_FOUND));
+  await assert.rejects(storage.fold({ projection: 'sum', from: null, to: 4, epoch: 0 }), isCode(STORAGE_ERRORS.NOT_FOUND));
+  await assert.rejects(storage.fold({ projection: 'sum', from: 3, to: 2, epoch: 0 }), isCode(STORAGE_ERRORS.SCHEMA));
+  await assert.rejects(storage.fold({ projection: 'missing', from: null, to: null, epoch: 0 }), isCode(STORAGE_ERRORS.NOT_FOUND));
+  await assert.rejects(storage.fold({ projection: 7, from: null, to: null, epoch: 0 }), isCode(STORAGE_ERRORS.SCHEMA));
+  const broken = createNodeStorage({ projections: { broken: {}, weird: 7 } });
+  await assert.rejects(broken.fold({ projection: 'broken', from: null, to: null, epoch: 0 }), isCode(STORAGE_ERRORS.SCHEMA));
+  await assert.rejects(broken.fold({ projection: 'weird', from: null, to: null, epoch: 0 }), isCode(STORAGE_ERRORS.SCHEMA));
+
+  const empty = createNodeStorage({ projections: { sum: projections.sum } });
+  const emptyFold = await empty.fold({ projection: 'sum', from: null, to: null, epoch: 0 });
+  assert.equal(emptyFold.position, 0);
+  assert.equal(emptyFold.state, null);
+});
+
+test('views project a prefix, report the applied cursor and refuse unknown or future views', async () => {
+  const views = {
+    scaled: ({ records, params }) => records.map((r) => r.body.n * (params.scale ?? 1)),
+    count: ({ records }) => records.length,
+  };
+  const storage = createNodeStorage({ views });
+  await appendBody(storage, { n: 1 });
+  await appendBody(storage, { n: 2 });
+  const head = await storage.view({ name: 'count' });
+  assert.deepEqual(head, { name: 'count', asOf: 2, appliedPosition: 2, rows: 2 });
+  const prefix = await storage.view({ name: 'scaled', params: { scale: 10 }, atPosition: 1 });
+  assert.deepEqual(prefix.rows, [10]);
+  assert.equal(prefix.asOf, 1);
+  await assert.rejects(storage.view({ name: 'missing' }), isCode(STORAGE_ERRORS.NOT_FOUND));
+  await assert.rejects(storage.view({ name: 'count', atPosition: 3 }), isCode(STORAGE_ERRORS.NOT_FOUND));
+  await assert.rejects(storage.view({ name: 'count', params: [] }), isCode(STORAGE_ERRORS.SCHEMA));
+  await assert.rejects(storage.view({ name: 'count', atPosition: -1 }), isCode(STORAGE_ERRORS.SCHEMA));
+});
+
+test('mirror copies immutable references up to a source position and stays read-only until promoted', async () => {
+  const source = createNodeStorage();
+  await appendBody(source, { n: 1 });
+  await appendBody(source, { n: 2 });
+  await appendBody(source, { n: 3 });
+  const mirror = createNodeStorage({ readOnly: true, source, views: { count: ({ records }) => records.length } });
+  const first = await mirror.mirror({ sourceCluster: 'home', upTo: 2, ref: 'r1' });
+  assert.deepEqual(first, { mirrored: 2, position: 2, ref: 'r1' });
+  const second = await mirror.mirror({ sourceCluster: 'home', upTo: 3, ref: 'r2' });
+  assert.equal(second.mirrored, 1);
+  assert.equal(second.position, 3);
+  const mirrored = await mirror.read({ after: 0 });
+  assert.deepEqual(mirrored.records.map((r) => r.body.n), [1, 2, 3]);
+  const headDigest = mirrored.records[2].digest;
+  const firstDigest = mirrored.records[1].digest;
+  const view = await mirror.view({ name: 'count', atPosition: 2 });
+  assert.equal(view.asOf, 2);
+
+  await assert.rejects(appendBody(mirror, { n: 9 }), isCode(STORAGE_ERRORS.READ_ONLY));
+  await assert.rejects(mirror.checkpoint({ runId: 'r', position: 1, digest: 'd', epoch: 0 }), isCode(STORAGE_ERRORS.READ_ONLY));
+  await assert.rejects(mirror.fence({ owner: 'w', epoch: 1 }), isCode(STORAGE_ERRORS.READ_ONLY));
+
+  const plain = createNodeStorage();
+  await assert.rejects(plain.mirror({ sourceCluster: 'home', upTo: 1, ref: 'r' }), isCode(STORAGE_ERRORS.UNSUPPORTED));
+
+  await assert.rejects(
+    mirror.promote({ ref: 'nope', expectedDigest: headDigest, epoch: 1 }),
+    isCode(STORAGE_ERRORS.NOT_FOUND),
+  );
+  await assert.rejects(
+    mirror.promote({ ref: 'r2', expectedDigest: 'wrong', epoch: 1 }),
+    isCode(STORAGE_ERRORS.POSITION_CONFLICT),
+  );
+  const promoted = await mirror.promote({ ref: 'r2', expectedDigest: headDigest, epoch: 1 });
+  assert.deepEqual(promoted, { position: 3, digest: headDigest, promoted: true });
+  const repeated = await mirror.promote({ ref: 'r2', expectedDigest: headDigest, epoch: 1 });
+  assert.equal(repeated.promoted, false);
+  const another = await mirror.promote({ ref: 'r1', expectedDigest: firstDigest, epoch: 1 });
+  assert.equal(another.promoted, true);
+  await assert.rejects(
+    mirror.promote({ ref: 'r2', expectedDigest: headDigest, epoch: 0 }),
+    isCode(STORAGE_ERRORS.EPOCH_FENCED),
+  );
+  const nextEpoch = await mirror.promote({ ref: 'r2', expectedDigest: headDigest, epoch: 2 });
+  assert.equal(nextEpoch.promoted, true);
+  const written = await mirror.append({ epoch: 2, expectedPosition: 3, body: { n: 4 } });
+  assert.equal(written.position, 4);
+});
+
+test('state survives a restart through the fsync journal file', async () => {
+  const file = tmpStore();
+  const first = createNodeStorage({ file });
+  await first.append({
+    epoch: 0,
+    expectedPosition: null,
+    idempotency: { key: 'persist', scope: 'content' },
+    body: { n: 1 },
+  });
+  await first.checkpoint({ runId: 'run-1', position: 1, digest: 'd1', epoch: 0 });
+  await first.fence({ owner: 'w1', epoch: 2 });
+  assert.equal(existsSync(file), true);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).head, 1);
+
+  const reopened = createNodeStorage({ file });
+  assert.deepEqual(await reopened.position(), { position: 1, committedPosition: 1, appliedPosition: 1, epoch: 2 });
+  const replay = await reopened.append({
+    epoch: 2,
+    expectedPosition: null,
+    idempotency: { key: 'persist', scope: 'content' },
+    body: { n: 1 },
+  });
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.position, 1);
+  assert.equal((await reopened.checkpoint({ runId: 'run-1', position: 1, digest: 'd1', epoch: 2 })).written, false);
+  assert.equal((await reopened.fence({ owner: 'w9', epoch: 2 })).owner, 'w1');
+  const next = await reopened.append({ epoch: 2, expectedPosition: 1, body: { n: 2 } });
+  assert.equal(next.position, 2);
+});
+
+test('every port method refuses malformed requests with E_STORAGE_SCHEMA', async () => {
+  assert.throws(() => createNodeStorage(null), isCode(STORAGE_ERRORS.SCHEMA));
+  assert.throws(() => createNodeStorage({ file: '' }), isCode(STORAGE_ERRORS.SCHEMA));
+  assert.throws(() => createNodeStorage({ readOnly: 'yes' }), isCode(STORAGE_ERRORS.SCHEMA));
+  assert.throws(() => createNodeStorage({ autoApply: 1 }), isCode(STORAGE_ERRORS.SCHEMA));
+  assert.throws(() => createNodeStorage({ projections: [] }), isCode(STORAGE_ERRORS.SCHEMA));
+  assert.throws(() => createNodeStorage({ views: null }), isCode(STORAGE_ERRORS.SCHEMA));
+  assert.throws(() => createNodeStorage({ source: 'x' }), isCode(STORAGE_ERRORS.SCHEMA));
+  assert.throws(() => createNodeStorage({ source: {} }), isCode(STORAGE_ERRORS.SCHEMA));
+
+  const storage = createNodeStorage();
+  const schema = (promise) => assert.rejects(promise, (err) => err instanceof StorageError && err.code === STORAGE_ERRORS.SCHEMA);
+  await schema(storage.append(null));
+  await schema(storage.append({ expectedPosition: null, body: 1 }));
+  await schema(storage.append({ epoch: -1, expectedPosition: null, body: 1 }));
+  await schema(storage.append({ epoch: 0, expectedPosition: -1, body: 1 }));
+  await schema(storage.append({ epoch: 0, expectedPosition: '0', body: 1 }));
+  await schema(storage.append({ epoch: 0, expectedPosition: null }));
+  await schema(storage.append({ epoch: 0, expectedPosition: null, body: undefined }));
+  await schema(storage.append({ epoch: 0, expectedPosition: null, body: Number.NaN }));
+  await schema(storage.append({ epoch: 0, expectedPosition: null, body: [undefined] }));
+  await schema(storage.append({ epoch: 0, expectedPosition: null, body: { bad: undefined } }));
+  await schema(storage.append({ epoch: 0, expectedPosition: null, body: 1, idempotency: null }));
+  await schema(storage.append({ epoch: 0, expectedPosition: null, body: 1, idempotency: { key: '', scope: 'content' } }));
+  await schema(storage.append({ epoch: 0, expectedPosition: null, body: 1, idempotency: { key: 'k', scope: 'other' } }));
+
+  await schema(storage.read(null));
+  await schema(storage.read({ after: 'x' }));
+  await schema(storage.read({ after: -2 }));
+  await schema(storage.read({ after: 0, limit: -1 }));
+  await schema(storage.read({ after: 0, requireApplied: 'yes' }));
+
+  await schema(storage.fold(null));
+  await schema(storage.fold({ projection: '', from: null, to: null, epoch: 0 }));
+  await schema(storage.fold({ projection: 'p', from: -1, to: null, epoch: 0 }));
+  await schema(storage.fold({ projection: 'p', to: 'x', from: null, epoch: 0 }));
+  await schema(storage.fold({ projection: 'p', from: null, to: null, epoch: -1 }));
+
+  await schema(storage.checkpoint(null));
+  await schema(storage.checkpoint({ runId: '', position: 0, digest: 'd', epoch: 0 }));
+  await schema(storage.checkpoint({ runId: 'r', position: -1, digest: 'd', epoch: 0 }));
+  await schema(storage.checkpoint({ runId: 'r', position: 0, digest: '', epoch: 0 }));
+  await schema(storage.checkpoint({ runId: 'r', position: 0, digest: 'd', epoch: -1 }));
+
+  await schema(storage.fence(null));
+  await schema(storage.fence({ owner: '', epoch: 0 }));
+  await schema(storage.fence({ owner: 'w', epoch: -1 }));
+
+  await schema(storage.mirror(null));
+  await schema(storage.mirror({ sourceCluster: '', upTo: 0, ref: 'r' }));
+  await schema(storage.mirror({ sourceCluster: 'c', upTo: -1, ref: 'r' }));
+  await schema(storage.mirror({ sourceCluster: 'c', upTo: 0, ref: '' }));
+
+  await schema(storage.view(null));
+  await schema(storage.view({ name: '' }));
+
+  await schema(storage.promote(null));
+  await schema(storage.promote({ ref: '', expectedDigest: 'd', epoch: 0 }));
+  await schema(storage.promote({ ref: 'r', expectedDigest: '', epoch: 0 }));
+  await schema(storage.promote({ ref: 'r', expectedDigest: 'd', epoch: -1 }));
+});

@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+// bin/operon-node -- single-host assembly root driven by one JSON job on stdin.
+//
+// Jobs (one object per invocation, one JSON result on stdout):
+//   { "op": "capabilities", "input"?: profile | bits }
+//   { "op": "assemble", "capabilities"?: profile | bits, "file"?: path,
+//     "clock"?: "logical" | "injected", "sandboxTier"?: "S0".."S4" }
+//   { "op": "append", "file"?: path, "body": ..., "epoch"?: 0,
+//     "expectedPosition"?: null | position, "idempotency"?: { key, scope } }
+//   { "op": "position", "file"?: path }
+// A malformed job exits 2; a refusal exits 1 with its stable code; success 0.
+
+import { readFileSync } from 'node:fs';
+import { NODE_ERRORS } from '../src/errors.mjs';
+import { resolveCapabilities, capabilityEcho } from '../src/capabilities.mjs';
+import { createNodeStorage } from '../src/storage.mjs';
+import { createAssembly } from '../src/assembly.mjs';
+
+const output = (value, code) => {
+  process.stdout.write(`${JSON.stringify(value)}\n`);
+  process.exitCode = code;
+};
+const invalid = (message) => output({ ok: false, code: NODE_ERRORS.JOB_INVALID, message }, 2);
+
+let job;
+try {
+  job = JSON.parse(readFileSync(0, 'utf8'));
+} catch (err) {
+  invalid(`job is not valid JSON: ${err.message}`);
+}
+if (job !== undefined) {
+  if (job === null || typeof job !== 'object' || Array.isArray(job)) invalid('job must be an object');
+  else await run(job);
+}
+
+async function run(input) {
+  try {
+    const op = input.op ?? 'assemble';
+    if (op === 'capabilities') {
+      const deployment = resolveCapabilities(input.input);
+      output({
+        ok: true,
+        bits: deployment.bits,
+        processes: deployment.processes,
+        count: deployment.count,
+        echo: capabilityEcho(deployment.bits),
+      }, 0);
+      return;
+    }
+    if (op === 'assemble') {
+      const storage = createNodeStorage({ file: input.file ?? null });
+      const assembly = createAssembly({
+        capabilities: input.capabilities,
+        storage,
+        clock: input.clock,
+        sandboxTier: input.sandboxTier,
+      });
+      const echo = await assembly.ready();
+      const position = await storage.position();
+      const closed = await assembly.close();
+      output({
+        ok: true,
+        capabilities: echo,
+        bits: assembly.deployment.bits,
+        processes: assembly.deployment.processes,
+        count: assembly.deployment.count,
+        clock: assembly.clock,
+        sandboxTier: assembly.sandboxTier,
+        storage: position,
+        closed,
+      }, 0);
+      return;
+    }
+    if (op === 'append') {
+      const storage = createNodeStorage({ file: input.file ?? null });
+      const request = {
+        epoch: input.epoch ?? 0,
+        expectedPosition: input.expectedPosition === undefined ? null : input.expectedPosition,
+        body: input.body,
+      };
+      if (input.idempotency !== undefined) request.idempotency = input.idempotency;
+      const receipt = await storage.append(request);
+      output({ ok: true, receipt }, 0);
+      return;
+    }
+    if (op === 'position') {
+      const storage = createNodeStorage({ file: input.file ?? null });
+      output({ ok: true, storage: await storage.position() }, 0);
+      return;
+    }
+    invalid(`unknown op ${JSON.stringify(op)}`);
+  } catch (err) {
+    output({ ok: false, code: err.code ?? 'E_NODE_FAILURE', message: err.message }, 1);
+  }
+}

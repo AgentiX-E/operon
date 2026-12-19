@@ -18,7 +18,7 @@ Each suite is an acceptance test whose assertions are named and stored in `evide
 
 The lab has no third-party dependency in its core suites: most suites import only the Node standard library. Optional external tools (solvers, a TLA+ checker, host builds) are loaded at run time from the environment.
 
-The package sources for `@agentix-e/operon-specs`, `@agentix-e/operon-workflow`, `@agentix-e/operon-sandbox`, `@agentix-e/operon-gateway`, `@agentix-e/operon-agent` and `@agentix-e/operon-skills` live in `packages/` of this repository with their tests and CI gates:
+The package sources for `@agentix-e/operon-specs`, `@agentix-e/operon-workflow`, `@agentix-e/operon-sandbox`, `@agentix-e/operon-gateway`, `@agentix-e/operon-agent`, `@agentix-e/operon-skills` and `@agentix-e/operon-node` live in `packages/` of this repository with their tests and CI gates:
 
 ```bash
 npm ci
@@ -27,13 +27,15 @@ node --test packages/*/test/*.test.mjs
 node scripts/coverage.mjs
 ```
 
-They are consumed by local path until published; `packages/sandbox` is private and carries the `sandbox-gateway` executable, `packages/gateway` is private and carries `operon-gateway`, `packages/workflow` carries `operon-worker`, `packages/agent` carries `agent-worker` and `agent-dispatcher`, and `packages/skills` carries `skill-worker`.
+They are consumed by local path until published; `packages/sandbox` is private and carries the `sandbox-gateway` executable, `packages/gateway` is private and carries `operon-gateway`, `packages/workflow` carries `operon-worker`, `packages/agent` carries `agent-worker` and `agent-dispatcher`, `packages/skills` carries `skill-worker`, and `packages/node` carries `operon-node` (capability resolution, the single-host assembly lifecycle, and the reference `StoragePort` over a digest-chained fsync journal).
 
 CLI entry points read one JSON job from stdin and print one JSON result:
 
 - `agent-worker` takes exactly one of `draft` (planner output: `{goal, steps}`) or `definition`, validates, repairs within bounds, optionally resolves `registry`, compiles, and with `mode: "run"` interprets the compiled steps through the gates until the terminal state. A malformed job exits 2; a stage refusal (`plan`, `validate`, `resolve`, `compile`, `gates`, `interpret`) exits 1 with `stage` in the result.
 - `agent-dispatcher` takes `{entries, maxAttempts?, deliverModule?}` and delivers through the module's `deliver(entry)` export (or `OPERON_AGENT_DISPATCH_MODULE`). It folds duplicate idempotency keys, stops at the first failure, reports `pending` and `exhausted`, and never rewrites an entry's key.
-- `skill-worker` takes `{op}` with one of `gates`, `search`, `induce`, `ingest` and returns the pure result; a gate refusal exits 1 with its stable code. Every package other than `specs` depends only on `packages/specs`; `packages/agent` and `packages/skills` never import each other, `workflow` and `sandbox` never import each other or `agent`/`skills`, and `gateway` imports no domain package.
+- `skill-worker` takes `{op}` with one of `gates`, `search`, `induce`, `ingest` and returns the pure result; a gate refusal exits 1 with its stable code.
+- `operon-node` takes `{op}` as `capabilities` (profile or bits to echo and process plan), `assemble` (resolve capabilities, validate and open storage, run the lifecycle and report position), `append` (append through the reference storage with the fixed fold → fence → CAS order), or `position`; a malformed job exits 2 and a refusal exits 1 with its stable code.
+- Every package other than `specs` depends only on `packages/specs`; `packages/agent` and `packages/skills` never import each other, `workflow` and `sandbox` never import each other or `agent`/`skills`, and `gateway` imports no domain package.
 
 ## 2. Core concepts
 
