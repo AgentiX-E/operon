@@ -30,7 +30,8 @@ export {
   validateView, buildPlanTree, buildViewModel, nextFocus, relativeLuminance, contrastRatio, meetsContrast,
 } from './views.mjs';
 export {
-  RENDER_NODE_KINDS, RENDER_TAGS, RENDER_ATTRS, TREE_KEYS, MAX_DATA_DEPTH, buildRenderTree, moveTreeFocus,
+  RENDER_NODE_KINDS, RENDER_TAGS, RENDER_ATTRS, TREE_KEYS, MAX_DATA_DEPTH,
+  buildRenderTree, visibleTreeNodes, moveTreeFocus, typeAheadTreeFocus,
 } from './render.mjs';
 export { SELECTION_ACTION, SELECTION_PATH, createSelectionClient } from './bus.mjs';
 export { BUILD_PHASES, BUILD_ACTIONS, actionsFor, createBuildEntry } from './entries/build.mjs';

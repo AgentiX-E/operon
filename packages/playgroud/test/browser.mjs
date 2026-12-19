@@ -92,7 +92,7 @@ async function connectCdp(wsUrl) {
 
   async function pressKey({ key, code, windowsVirtualKeyCode }) {
     const base = { key, code, windowsVirtualKeyCode, nativeVirtualKeyCode: windowsVirtualKeyCode };
-    await send('Input.dispatchKeyEvent', { type: 'keyDown', ...base });
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, ...(key.length === 1 ? { text: key } : {}) });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
   }
 

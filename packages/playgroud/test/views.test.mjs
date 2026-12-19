@@ -51,23 +51,40 @@ test('view kinds are the six documented ones and payloads validate strictly', ()
   v(() => validateView('v', { ...run, redacted: [''] }));
 });
 
-test('buildPlanTree orders nodes for keyboard traversal and refuses bad plans', () => {
+test('buildPlanTree derives parent links, levels and sibling positions and refuses bad plans', () => {
   const tree = buildPlanTree({
     steps: [
-      { path: 'do.0', kind: 'do' },
-      { path: 'do.0/do.1', kind: 'call' },
-      { path: 'do.2', kind: 'listen' },
+      { path: 'root', kind: 'do' },
+      { path: 'root/a', kind: 'call' },
+      { path: 'root/a/x', kind: 'run' },
+      { path: 'root/b', kind: 'call' },
+      { path: 'other', kind: 'listen' },
+      { path: 'orphan/leaf', kind: 'do' },
     ],
   });
   assert.equal(tree.role, 'tree');
-  assert.deepEqual(tree.nodes.map((n) => n.id), ['do.0', 'do.0/do.1', 'do.2']);
-  assert.deepEqual(tree.nodes.map((n) => n.level), [1, 2, 1]);
-  assert.deepEqual(tree.nodes.map((n) => n.tabIndex), [0, -1, -1]);
-  assert.equal(tree.nodes[0].posInSet, 1);
-  assert.equal(tree.nodes[0].setSize, 3);
+  assert.deepEqual(tree.nodes.map((n) => n.id), ['root', 'root/a', 'root/a/x', 'root/b', 'other', 'orphan/leaf']);
+  assert.deepEqual(tree.nodes.map((n) => n.parentId), [null, 'root', 'root/a', 'root', null, null]);
+  assert.deepEqual(tree.nodes.map((n) => n.level), [1, 2, 3, 2, 1, 1]);
+  assert.deepEqual(tree.nodes.map((n) => n.posInSet), [1, 1, 1, 2, 2, 3]);
+  assert.deepEqual(tree.nodes.map((n) => n.setSize), [3, 2, 1, 2, 3, 3]);
+  assert.deepEqual(tree.nodes.map((n) => n.tabIndex), [0, -1, -1, -1, -1, -1]);
   assert.equal(tree.nodes[0].role, 'treeitem');
   assert.equal(tree.nodes[1].labelKey, 'plan.call.label');
-  assert.deepEqual(tree.nodes[1].params, { path: 'do.0/do.1', kind: 'call' });
+  assert.deepEqual(tree.nodes[1].params, { path: 'root/a', kind: 'call' });
+
+  // Out-of-order input still yields a valid hierarchy; a missing intermediate
+  // segment collapses to the nearest present ancestor instead of inventing one.
+  const outOfOrder = buildPlanTree({
+    steps: [{ path: 'p/c', kind: 'call' }, { path: 'p', kind: 'do' }, { path: 'p/c/x', kind: 'run' }],
+  });
+  assert.deepEqual(outOfOrder.nodes.map((n) => n.id), ['p/c', 'p', 'p/c/x']);
+  assert.deepEqual(outOfOrder.nodes.map((n) => n.parentId), ['p', null, 'p/c']);
+  assert.deepEqual(outOfOrder.nodes.map((n) => n.level), [2, 1, 3]);
+  assert.deepEqual(outOfOrder.nodes.map((n) => n.posInSet), [1, 1, 1]);
+  assert.deepEqual(outOfOrder.nodes.map((n) => n.setSize), [1, 1, 1]);
+  const empty = buildPlanTree({ steps: [] });
+  assert.deepEqual(empty, { role: 'tree', nodes: [] });
 
   v(() => buildPlanTree({}));
   v(() => buildPlanTree({ steps: ['x'] }));

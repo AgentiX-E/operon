@@ -53,27 +53,65 @@ export function validateView(viewId, payload) {
   });
 }
 
-const segments = (path) => path.split('/').filter((part) => part.length > 0).length;
+// The plan tree, ordered for keyboard traversal with roving tabindex, derives
+// its hierarchy from step paths: the parent is the longest present prefix, so
+// missing intermediate segments do not fabricate nodes. aria-posinset and
+// aria-setsize are per sibling group, never per whole tree.
 
 /** The plan tree, ordered for keyboard traversal with roving tabindex. */
 export function buildPlanTree(data) {
   if (!isPlainObject(data) || !Array.isArray(data.steps)) fail(PLAYGROUND_ERRORS.VIEW, 'a plan view carries steps');
   const seen = new Set();
-  const nodes = data.steps.map((step, index) => {
+  const steps = data.steps.map((step) => {
     if (!isPlainObject(step) || !nonEmpty(step.path) || !nonEmpty(step.kind)) {
       fail(PLAYGROUND_ERRORS.VIEW, 'a plan step carries a path and a kind');
     }
     if (seen.has(step.path)) fail(PLAYGROUND_ERRORS.VIEW, 'plan step paths are unique', { path: step.path });
     seen.add(step.path);
+    return step;
+  });
+  const parentOf = new Map();
+  for (const step of steps) {
+    const parts = step.path.split('/').filter((part) => part.length > 0);
+    let parentId = null;
+    for (let cut = parts.length - 1; cut >= 1; cut -= 1) {
+      const candidate = parts.slice(0, cut).join('/');
+      if (seen.has(candidate)) {
+        parentId = candidate;
+        break;
+      }
+    }
+    parentOf.set(step.path, parentId);
+  }
+  const levels = new Map();
+  const levelOf = (id) => {
+    if (levels.has(id)) return levels.get(id);
+    const parentId = parentOf.get(id);
+    const level = parentId === null ? 1 : levelOf(parentId) + 1;
+    levels.set(id, level);
+    return level;
+  };
+  const siblingCounts = new Map();
+  for (const step of steps) {
+    const key = parentOf.get(step.path);
+    siblingCounts.set(key, (siblingCounts.get(key) ?? 0) + 1);
+  }
+  const siblingIndex = new Map();
+  const firstRootId = steps.find((step) => parentOf.get(step.path) === null)?.path ?? null;
+  const nodes = steps.map((step) => {
+    const parentId = parentOf.get(step.path);
+    const posInSet = (siblingIndex.get(parentId) ?? 0) + 1;
+    siblingIndex.set(parentId, posInSet);
     return Object.freeze({
       id: step.path,
       role: 'treeitem',
-      level: segments(step.path),
-      posInSet: index + 1,
-      setSize: data.steps.length,
+      level: levelOf(step.path),
+      posInSet,
+      setSize: siblingCounts.get(parentId),
+      parentId,
       labelKey: `plan.${step.kind}.label`,
       params: Object.freeze({ path: step.path, kind: step.kind }),
-      tabIndex: index === 0 ? 0 : -1,
+      tabIndex: step.path === firstRootId ? 0 : -1,
     });
   });
   return Object.freeze({ role: 'tree', nodes: Object.freeze(nodes) });

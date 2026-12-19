@@ -8,7 +8,9 @@ import {
   TREE_KEYS,
   MAX_DATA_DEPTH,
   buildRenderTree,
+  visibleTreeNodes,
   moveTreeFocus,
+  typeAheadTreeFocus,
   buildViewModel,
 } from '../src/index.mjs';
 
@@ -89,26 +91,48 @@ test('buildRenderTree renders the plan view through the label catalog, not copy'
     [{ kind: 'text', text: 'token, secret' }],
   );
 
+  const treeEl = find(tree, (n) => n.attrs?.role === 'tree');
+  assert.deepEqual(treeEl.attrs, { role: 'tree', 'aria-label': 'Structure' });
   const items = findAll(tree, (n) => n.attrs?.role === 'treeitem');
   assert.equal(items.length, 2);
   assert.deepEqual(items[0].attrs, {
     role: 'treeitem',
     'aria-level': '1',
     'aria-posinset': '1',
-    'aria-setsize': '2',
+    'aria-setsize': '1',
+    'aria-label': 'Do',
+    'aria-expanded': 'true',
     tabindex: '0',
     'data-step-id': 'do.0',
   });
-  assert.deepEqual(items[0].children, [{ kind: 'text', text: 'Do' }]);
+  assert.equal(items[0].children[0].tag, 'span');
+  assert.deepEqual(items[0].children[0].children, [{ kind: 'text', text: 'Do' }]);
+  assert.equal(items[0].children[1].tag, 'ul');
+  assert.deepEqual(items[0].children[1].attrs, { role: 'group' });
+  assert.equal(items[0].children[1].children.length, 1);
   assert.deepEqual(items[1].attrs, {
     role: 'treeitem',
     'aria-level': '2',
-    'aria-posinset': '2',
-    'aria-setsize': '2',
+    'aria-posinset': '1',
+    'aria-setsize': '1',
+    'aria-label': 'Call',
     tabindex: '-1',
     'data-step-id': 'do.0/do.1',
   });
-  assert.equal(find(tree, (n) => n.attrs?.role === 'tree').attrs.role, 'tree');
+  assert.equal(items[1].children.length, 1);
+  assert.deepEqual(items[1].children[0].children, [{ kind: 'text', text: 'Call' }]);
+  // A leaf has no aria-expanded and no group.
+  assert.equal('aria-expanded' in items[1].attrs, false);
+  // The DOM groups child items under their parent; a reversed input still renders parent first.
+  const reversed = buildViewModel('v-rev', {
+    kind: 'agent.plan',
+    lsn: 1,
+    data: { steps: [{ path: 'p/c', kind: 'call' }, { path: 'p', kind: 'do' }] },
+  });
+  assert.deepEqual(
+    findAll(buildRenderTree(reversed, labels), (n) => n.attrs?.role === 'treeitem').map((n) => n.attrs['data-step-id']),
+    ['p', 'p/c'],
+  );
 
   const buttons = findAll(tree, (n) => n.tag === 'button');
   assert.deepEqual(buttons.map((b) => b.attrs), [
@@ -270,8 +294,65 @@ test('malformed models, regions, trees, actions and catalogs are refused with E_
   assert.deepEqual(find(plain, (n) => n.tag === 'button').attrs, { type: 'button', 'data-action-id': 'a' });
 });
 
-test('moveTreeFocus follows the WAI-ARIA tree movement keys without mutating the model', () => {
-  assert.deepEqual([...TREE_KEYS], ['ArrowDown', 'ArrowUp', 'Home', 'End']);
+test('collapsed branches omit their group and keep the focused ancestor reachable', () => {
+  const model = planModel();
+  const collapsed = buildRenderTree(model, labels, { collapsed: ['do.0'] });
+  const items = findAll(collapsed, (n) => n.attrs?.role === 'treeitem');
+  assert.deepEqual(items.map((n) => n.attrs['data-step-id']), ['do.0']);
+  assert.equal(items[0].attrs['aria-expanded'], 'false');
+  assert.equal(find(collapsed, (n) => n.attrs?.role === 'group'), null);
+  assert.equal(items[0].children.length, 1);
+
+  // A focus target inside a closed branch falls back to a visible node.
+  const hiddenFocus = buildRenderTree(model, labels, { collapsed: ['do.0'], focusId: 'do.0/do.1' });
+  assert.deepEqual(
+    findAll(hiddenFocus, (n) => n.attrs?.role === 'treeitem').map((n) => n.attrs.tabindex),
+    ['0'],
+  );
+  // Unknown collapsed ids and a leaf id are harmless; omitted/null means fully open.
+  const inert = buildRenderTree(model, labels, { collapsed: ['nope', 'do.0/do.1'] });
+  assert.equal(findAll(inert, (n) => n.attrs?.role === 'treeitem').length, 2);
+  assert.equal(findAll(buildRenderTree(model, labels, null), (n) => n.attrs?.role === 'treeitem').length, 2);
+  assert.equal(findAll(buildRenderTree(model, labels, { collapsed: null }), (n) => n.attrs?.role === 'treeitem').length, 2);
+
+  v(() => buildRenderTree(model, labels, { collapsed: 'do.0' }));
+  v(() => buildRenderTree(model, labels, { collapsed: [''] }));
+  v(() => buildRenderTree(model, labels, { collapsed: [1] }));
+});
+
+test('tree parent links are validated: dangling, self and cyclic parents are refused', () => {
+  const model = planModel();
+  const node = (id, parentId) => ({ id, labelKey: 'k', level: 1, posInSet: 1, setSize: 1, parentId });
+  v(() => buildRenderTree({ ...model, tree: { nodes: [node('a', 'nope')] } }));
+  v(() => buildRenderTree({ ...model, tree: { nodes: [node('a', 'a')] } }));
+  v(() => buildRenderTree({ ...model, tree: { nodes: [node('a', 'b'), node('b', 'a')] } }));
+  v(() => buildRenderTree({ ...model, tree: { nodes: [node('a', '')] } }));
+  v(() => buildRenderTree({ ...model, tree: { nodes: [node('a', 7)] } }));
+  // Explicit null and an omitted parentId are both roots.
+  const roots = buildRenderTree({ ...model, tree: { nodes: [node('a', null), node('b', undefined)] } });
+  assert.deepEqual(
+    findAll(roots, (n) => n.attrs?.role === 'treeitem').map((n) => n.attrs['data-step-id']),
+    ['a', 'b'],
+  );
+});
+
+test('visibleTreeNodes flattens only visible nodes in depth-first order', () => {
+  const model = planModel();
+  assert.deepEqual(visibleTreeNodes(model).map((n) => n.id), ['do.0', 'do.0/do.1']);
+  assert.deepEqual(visibleTreeNodes(model, { collapsed: [] }).map((n) => n.id), ['do.0', 'do.0/do.1']);
+  assert.deepEqual(visibleTreeNodes(model, { collapsed: ['do.0'] }).map((n) => n.id), ['do.0']);
+  // Collapsing a leaf does not hide anything else.
+  assert.deepEqual(visibleTreeNodes(model, { collapsed: ['do.0/do.1'] }).map((n) => n.id), ['do.0', 'do.0/do.1']);
+  assert.equal(Object.isFrozen(visibleTreeNodes(model)), true);
+  assert.deepEqual(visibleTreeNodes(null), []);
+  assert.deepEqual(visibleTreeNodes({ tree: null }), []);
+  assert.deepEqual(visibleTreeNodes({ tree: { nodes: [] } }), []);
+  assert.deepEqual(visibleTreeNodes('x'), []);
+  v(() => visibleTreeNodes(model, { collapsed: 'x' }));
+});
+
+test('moveTreeFocus follows the WAI-ARIA tree keys, collapse state and visible order', () => {
+  assert.deepEqual([...TREE_KEYS], ['ArrowDown', 'ArrowUp', 'Home', 'End', 'ArrowLeft', 'ArrowRight']);
   const model = planModel();
   assert.equal(moveTreeFocus(model, 'ArrowDown', 'do.0'), 'do.0/do.1');
   assert.equal(moveTreeFocus(model, 'ArrowDown', 'do.0/do.1'), 'do.0/do.1');
@@ -279,8 +360,23 @@ test('moveTreeFocus follows the WAI-ARIA tree movement keys without mutating the
   assert.equal(moveTreeFocus(model, 'ArrowUp', 'do.0'), 'do.0');
   assert.equal(moveTreeFocus(model, 'Home', 'do.0/do.1'), 'do.0');
   assert.equal(moveTreeFocus(model, 'End', 'do.0'), 'do.0/do.1');
+  assert.equal(moveTreeFocus(model, 'ArrowRight', 'do.0'), 'do.0/do.1');
+  assert.equal(moveTreeFocus(model, 'ArrowRight', 'do.0/do.1'), null);
+  assert.equal(moveTreeFocus(model, 'ArrowLeft', 'do.0/do.1'), 'do.0');
+  // An open parent must be collapsed by the caller, so the key moves nothing.
+  assert.equal(moveTreeFocus(model, 'ArrowLeft', 'do.0'), null);
+  // A closed parent expands by the caller; a leaf does nothing on Right.
+  assert.equal(moveTreeFocus(model, 'ArrowRight', 'do.0', { collapsed: ['do.0'] }), null);
+  assert.equal(moveTreeFocus(model, 'ArrowLeft', 'do.0', { collapsed: ['do.0'] }), null);
+  // Hidden children are skipped by movement keys.
+  assert.equal(moveTreeFocus(model, 'Home', 'x', { collapsed: ['do.0'] }), 'do.0');
+  assert.equal(moveTreeFocus(model, 'End', 'do.0/do.1', { collapsed: ['do.0'] }), 'do.0');
+  assert.equal(moveTreeFocus(model, 'ArrowDown', 'do.0', { collapsed: ['do.0'] }), 'do.0');
+  // Unknown/null current starts at the first visible node.
   assert.equal(moveTreeFocus(model, 'ArrowDown', null), 'do.0/do.1');
   assert.equal(moveTreeFocus(model, 'ArrowUp', 'unknown'), 'do.0');
+  assert.equal(moveTreeFocus(model, 'Home', null), 'do.0');
+  assert.equal(moveTreeFocus(model, 'ArrowUp', null), 'do.0');
   assert.equal(moveTreeFocus(model, 'Enter', 'do.0'), null);
   assert.equal(moveTreeFocus(model, 'ArrowDown'), 'do.0/do.1');
   assert.equal(moveTreeFocus(buildViewModel('v-run', { kind: 'agent.run', lsn: 0, data: {} }), 'ArrowDown', 'x'), null);
@@ -288,5 +384,48 @@ test('moveTreeFocus follows the WAI-ARIA tree movement keys without mutating the
   assert.equal(moveTreeFocus({ tree: { nodes: [] } }, 'Home'), null);
   assert.equal(moveTreeFocus(null, 'Home'), null);
   assert.equal(moveTreeFocus('x', 'Home'), null);
+  v(() => moveTreeFocus(model, 'Home', null, { collapsed: 'x' }));
   assert.deepEqual(model.tree.nodes.map((n) => n.tabIndex), [0, -1]);
+});
+
+test('typeAheadTreeFocus matches visible labels case-insensitively, wrapping after the current node', () => {
+  const model = planModel({ data: {
+    steps: [
+      { path: 'do.0', kind: 'do' },
+      { path: 'do.0/do.1', kind: 'call' },
+      { path: 'do.2', kind: 'listen' },
+      { path: 'do.3', kind: 'do' },
+    ],
+  } });
+  const catalog = { ...labels, 'plan.listen.label': 'Listen' };
+  assert.equal(typeAheadTreeFocus(model, 'c', 'do.0', { labels: catalog }), 'do.0/do.1');
+  assert.equal(typeAheadTreeFocus(model, 'L', 'do.0', { labels: catalog }), 'do.2');
+  assert.equal(typeAheadTreeFocus(model, 'li', 'do.0', { labels: catalog }), 'do.2');
+  assert.equal(typeAheadTreeFocus(model, 'd', 'do.0', { labels: catalog }), 'do.3');
+  assert.equal(typeAheadTreeFocus(model, 'D', 'do.3', { labels: catalog }), 'do.0');
+  assert.equal(typeAheadTreeFocus(model, 'zz', 'do.0', { labels: catalog }), null);
+  // A missing catalog entry matches the derived key, like labelOf does.
+  assert.equal(typeAheadTreeFocus(model, 'plan.', 'do.0', { labels: {} }), 'do.0/do.1');
+  // A collapsed branch is not searched.
+  assert.equal(typeAheadTreeFocus(model, 'c', 'do.0', { labels: catalog, collapsed: ['do.0'] }), null);
+  assert.equal(typeAheadTreeFocus(model, 'l', 'do.0', { labels: catalog, collapsed: ['do.0'] }), 'do.2');
+  // Unknown current starts at the beginning; a single match returns itself.
+  assert.equal(typeAheadTreeFocus(model, 'c', 'unknown', { labels: catalog }), 'do.0/do.1');
+  assert.equal(typeAheadTreeFocus(model, 'c', null, { labels: catalog }), 'do.0/do.1');
+  assert.equal(typeAheadTreeFocus(model, 'do', 'do.0', { labels: catalog }), 'do.3');
+  assert.equal(typeAheadTreeFocus(model, 'c', 'do.0/do.1', { labels: catalog }), 'do.0/do.1');
+  assert.equal(typeAheadTreeFocus(planModel(), 'l', 'do.0', { labels: catalog }), null);
+  // Default/empty labels fall back to derived keys; an empty tree has no target.
+  assert.equal(typeAheadTreeFocus(model, 'plan.', 'do.0'), 'do.0/do.1');
+  assert.equal(typeAheadTreeFocus(model, 'plan.c', 'do.0', null), 'do.0/do.1');
+  assert.equal(typeAheadTreeFocus(model, 'plan.l', 'do.0', { labels: null }), 'do.2');
+  assert.equal(typeAheadTreeFocus({ ...model, tree: { nodes: [] } }, 'c', 'do.0', { labels: catalog }), null);
+  // Empty/invalid query or missing tree yields no move.
+  assert.equal(typeAheadTreeFocus(model, '', 'do.0', { labels: catalog }), null);
+  assert.equal(typeAheadTreeFocus(model, null, 'do.0', { labels: catalog }), null);
+  assert.equal(typeAheadTreeFocus(null, 'c', 'do.0', { labels: catalog }), null);
+  assert.equal(typeAheadTreeFocus({ tree: null }, 'c', 'do.0', { labels: catalog }), null);
+  v(() => typeAheadTreeFocus(model, 'c', 'do.0', { labels: 'x' }));
+  v(() => typeAheadTreeFocus(model, 'zz', 'do.0', { labels: { ...catalog, 'plan.do.label': '' } }));
+  v(() => typeAheadTreeFocus(model, 'c', 'do.0', { labels: catalog, collapsed: 'x' }));
 });

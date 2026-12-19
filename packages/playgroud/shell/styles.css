@@ -56,7 +56,8 @@ button:hover {
   background: #1e40af;
 }
 
-[role="tree"] {
+[role="tree"],
+[role="group"] {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -66,6 +67,16 @@ button:hover {
   padding: 0.25rem 0.5rem;
   border-radius: 0.25rem;
   cursor: pointer;
+}
+
+[role="treeitem"][aria-expanded] > span:first-child::before {
+  display: inline-block;
+  width: 1em;
+  content: "\25BE";
+}
+
+[role="treeitem"][aria-expanded="false"] > span:first-child::before {
+  content: "\25B8";
 }
 
 [role="treeitem"][aria-level="2"] { margin-left: 1.25rem; }

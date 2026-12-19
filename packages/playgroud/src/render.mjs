@@ -10,8 +10,12 @@
 //     (a missing entry falls back to the key, so a partial catalog still
 //     renders; a present entry must be a non-empty string);
 //   - the plan tree keeps the model's roving tabindex and the ARIA set/level
-//     attributes of the WAI-ARIA tree view pattern, and moveTreeFocus applies
-//     the movement keys without touching the data.
+//     attributes of the WAI-ARIA tree view pattern: parent items contain a
+//     role="group" list, carry aria-expanded (leaves never do), and closed
+//     branches drop their group so assistive technology cannot reach them;
+//   - visibleTreeNodes flattens the open branches in depth-first order,
+//     moveTreeFocus applies the tree movement keys (including Left/Right) over
+//     that visible set, and typeAheadTreeFocus matches visible label prefixes.
 //
 // A host binds this tree to a DOM (the example shell does so with
 // createElement + textContent + setAttribute). Nothing here touches a DOM.
@@ -20,14 +24,16 @@ import { PLAYGROUND_ERRORS, fail } from './errors.mjs';
 
 export const RENDER_NODE_KINDS = Object.freeze(['element', 'text']);
 export const RENDER_TAGS = Object.freeze([
-  'section', 'header', 'h1', 'div', 'p', 'ul', 'li', 'ol', 'dl', 'dt', 'dd', 'button',
+  'section', 'header', 'h1', 'div', 'p', 'ul', 'li', 'ol', 'dl', 'dt', 'dd', 'button', 'span',
 ]);
 export const RENDER_ATTRS = Object.freeze([
-  'aria-label', 'aria-level', 'aria-posinset', 'aria-setsize',
+  'aria-expanded', 'aria-label', 'aria-level', 'aria-posinset', 'aria-setsize',
   'data-action-id', 'data-lsn', 'data-region-id', 'data-requires', 'data-step-id',
   'data-view-id', 'data-view-kind', 'dir', 'lang', 'role', 'tabindex', 'type',
 ]);
-export const TREE_KEYS = Object.freeze(['ArrowDown', 'ArrowUp', 'Home', 'End']);
+export const TREE_KEYS = Object.freeze([
+  'ArrowDown', 'ArrowUp', 'Home', 'End', 'ArrowLeft', 'ArrowRight',
+]);
 export const MAX_DATA_DEPTH = 32;
 
 const REGION_ROLES = Object.freeze(['region', 'toolbar', 'note']);
@@ -99,6 +105,77 @@ function assertTreeNode(node) {
       fail(PLAYGROUND_ERRORS.VIEW, `a tree node carries an integer ${field} >= 1`);
     }
   }
+  if (node.parentId !== undefined && node.parentId !== null && !nonEmpty(node.parentId)) {
+    fail(PLAYGROUND_ERRORS.VIEW, 'a tree node parent is a non-empty id or null', { id: node.id });
+  }
+}
+
+function indexTree(nodes) {
+  const byId = new Map();
+  for (const node of nodes) {
+    assertTreeNode(node);
+    if (byId.has(node.id)) fail(PLAYGROUND_ERRORS.VIEW, 'tree node ids are unique', { id: node.id });
+    byId.set(node.id, node);
+  }
+  const children = new Map();
+  const roots = [];
+  for (const node of nodes) {
+    const parentId = node.parentId ?? null;
+    if (parentId === null) {
+      roots.push(node);
+      continue;
+    }
+    if (!byId.has(parentId)) {
+      fail(PLAYGROUND_ERRORS.VIEW, 'a tree node parent exists in the same tree', { id: node.id, parentId });
+    }
+    if (!children.has(parentId)) children.set(parentId, []);
+    children.get(parentId).push(node);
+  }
+  for (const node of nodes) {
+    const seen = new Set();
+    let current = node;
+    while (current) {
+      if (seen.has(current.id)) fail(PLAYGROUND_ERRORS.VIEW, 'tree node parent links are acyclic', { id: node.id });
+      seen.add(current.id);
+      const parentId = current.parentId ?? null;
+      current = parentId === null ? null : byId.get(parentId);
+    }
+  }
+  return { nodes, byId, children, roots };
+}
+
+function readTree(model) {
+  if (!isPlainObject(model) || !isPlainObject(model.tree) || !Array.isArray(model.tree.nodes)) return null;
+  return indexTree(model.tree.nodes);
+}
+
+function readCollapsed(collapsed) {
+  if (collapsed === undefined || collapsed === null) return new Set();
+  if (!Array.isArray(collapsed) || collapsed.some((id) => !nonEmpty(id))) {
+    fail(PLAYGROUND_ERRORS.VIEW, 'collapsed is an array of tree node ids');
+  }
+  return new Set(collapsed);
+}
+
+function visibleNodes(index, collapsedSet) {
+  const out = [];
+  const stack = [...index.roots].reverse();
+  while (stack.length > 0) {
+    const node = stack.pop();
+    out.push(node);
+    if (collapsedSet.has(node.id)) continue;
+    const kids = index.children.get(node.id) ?? [];
+    for (let i = kids.length - 1; i >= 0; i -= 1) stack.push(kids[i]);
+  }
+  return out;
+}
+
+function resolveTreeFocus(index, collapsedSet, focusId) {
+  const visible = visibleNodes(index, collapsedSet);
+  if (visible.length === 0) return null;
+  if (nonEmpty(focusId) && visible.some((node) => node.id === focusId)) return focusId;
+  const preferred = visible.find((node) => node.tabIndex === 0);
+  return preferred ? preferred.id : visible[0].id;
 }
 
 function buildDataNode(value, seen, depth) {
@@ -140,43 +217,41 @@ function buildDataNode(value, seen, depth) {
   return node;
 }
 
-function resolveTreeFocus(nodes, focusId) {
-  if (nonEmpty(focusId) && nodes.some((node) => node.id === focusId)) return focusId;
-  const preferred = nodes.find((node) => node.tabIndex === 0);
-  if (preferred) return preferred.id;
-  return nodes.length > 0 ? nodes[0].id : null;
-}
-
-function buildTreeElement(model, labels, focusId) {
-  if (!isPlainObject(model.tree) || !Array.isArray(model.tree.nodes)) {
-    fail(PLAYGROUND_ERRORS.VIEW, 'a plan tree carries nodes');
-  }
-  const nodes = model.tree.nodes;
-  const seen = new Set();
-  for (const node of nodes) {
-    assertTreeNode(node);
-    if (seen.has(node.id)) fail(PLAYGROUND_ERRORS.VIEW, 'tree node ids are unique', { id: node.id });
-    seen.add(node.id);
-  }
-  const active = resolveTreeFocus(nodes, focusId);
-  const items = nodes.map((node) => element(
-    'li',
-    {
+function buildTreeElement(tree, labels, focusId, collapsedSet, treeLabel) {
+  const index = indexTree(tree.nodes);
+  const active = resolveTreeFocus(index, collapsedSet, focusId);
+  const renderNode = (node) => {
+    const kidNodes = index.children.get(node.id) ?? [];
+    const isParent = kidNodes.length > 0;
+    const closed = isParent && collapsedSet.has(node.id);
+    const label = labelOf(labels, node.labelKey);
+    const attrs = {
       role: 'treeitem',
       'aria-level': String(node.level),
       'aria-posinset': String(node.posInSet),
       'aria-setsize': String(node.setSize),
+      'aria-label': label,
       tabindex: String(node.id === active ? 0 : -1),
       'data-step-id': node.id,
-    },
-    [text(labelOf(labels, node.labelKey))],
-  ));
-  return element('ul', { role: 'tree' }, items);
+    };
+    if (isParent) attrs['aria-expanded'] = closed ? 'false' : 'true';
+    const children = [element('span', {}, [text(label)])];
+    if (isParent && !closed) {
+      children.push(element('ul', { role: 'group' }, kidNodes.map(renderNode)));
+    }
+    return element('li', attrs, children);
+  };
+  return element('ul', { role: 'tree', 'aria-label': treeLabel }, index.roots.map(renderNode));
 }
 
-function buildRegionChildren(region, model, labels, focusId) {
+function buildRegionChildren(region, model, labels, focusId, collapsedSet, regionLabel) {
   if (region.id === 'body') {
-    if (model.tree !== null && model.tree !== undefined) return [buildTreeElement(model, labels, focusId)];
+    if (model.tree !== null && model.tree !== undefined) {
+      if (!isPlainObject(model.tree) || !Array.isArray(model.tree.nodes)) {
+        fail(PLAYGROUND_ERRORS.VIEW, 'a plan tree carries nodes');
+      }
+      return [buildTreeElement(model.tree, labels, focusId, collapsedSet, regionLabel)];
+    }
     return [buildDataNode(model.data, new Set(), 0)];
   }
   if (region.role === 'toolbar') {
@@ -204,26 +279,29 @@ function buildRegionChildren(region, model, labels, focusId) {
  * Build a data-only render tree for one view model.
  *
  * `labels` is a host-supplied catalog keyed by the model's label keys.
- * `options.focusId` moves the roving tabindex to another tree node without
- * mutating the model.
+ * `options.focusId` moves the roving tabindex to another visible tree node
+ * without mutating the model; `options.collapsed` lists closed parent ids
+ * (omitted or null means all branches are open).
  */
 export function buildRenderTree(model, labels = {}, options = {}) {
   assertModel(model);
   if (!isPlainObject(labels)) fail(PLAYGROUND_ERRORS.VIEW, 'a label catalog is an object');
-  const { focusId = null } = options ?? {};
+  const { focusId = null, collapsed } = options ?? {};
   if (focusId !== null && !nonEmpty(focusId)) fail(PLAYGROUND_ERRORS.VIEW, 'a focus id is a non-empty string or null');
+  const collapsedSet = readCollapsed(collapsed);
 
   const title = labelOf(labels, model.titleKey);
   const regions = model.regions.map((region) => {
     assertRegion(region);
+    const label = labelOf(labels, region.labelKey);
     return element(
       'div',
       {
         role: region.role,
-        'aria-label': labelOf(labels, region.labelKey),
+        'aria-label': label,
         'data-region-id': region.id,
       },
-      buildRegionChildren(region, model, labels, focusId),
+      buildRegionChildren(region, model, labels, focusId, collapsedSet, label),
     );
   });
 
@@ -246,21 +324,71 @@ export function buildRenderTree(model, labels = {}, options = {}) {
 }
 
 /**
- * The WAI-ARIA tree view movement keys over the model's flattened plan tree.
+ * The nodes currently visible in a tree model, in depth-first order.
  *
- * Returns the next focused node id, or null when there is no tree or the key
- * is not a movement key. Movement clamps at both ends and an unknown current
- * id starts from the first node.
+ * A collapsed parent stays visible while its descendants are omitted. A model
+ * without a tree yields an empty frozen array.
  */
-export function moveTreeFocus(model, key, currentId = null) {
-  if (!isPlainObject(model) || !isPlainObject(model.tree) || !Array.isArray(model.tree.nodes)) return null;
+export function visibleTreeNodes(model, options = {}) {
+  const index = readTree(model);
+  if (index === null) return Object.freeze([]);
+  const collapsedSet = readCollapsed(options?.collapsed);
+  return Object.freeze(visibleNodes(index, collapsedSet));
+}
+
+/**
+ * The WAI-ARIA tree view movement keys over the visible tree nodes.
+ *
+ * ArrowDown/ArrowUp/Home/End move over visible nodes; Right on an open parent
+ * moves to its first child; Left on a leaf or closed parent moves to its
+ * parent. Opening a closed parent and closing an open parent change collapse
+ * state, so those two cases return null and the host updates `collapsed`.
+ */
+export function moveTreeFocus(model, key, currentId = null, options = {}) {
   if (!TREE_KEYS.includes(key)) return null;
-  const nodes = model.tree.nodes;
-  if (nodes.length === 0) return null;
-  const current = nodes.findIndex((node) => node.id === currentId);
-  const at = current === -1 ? 0 : current;
-  if (key === 'Home') return nodes[0].id;
-  if (key === 'End') return nodes[nodes.length - 1].id;
-  if (key === 'ArrowDown') return nodes[Math.min(at + 1, nodes.length - 1)].id;
-  return nodes[Math.max(at - 1, 0)].id;
+  const index = readTree(model);
+  if (index === null) return null;
+  const collapsedSet = readCollapsed(options?.collapsed);
+  const visible = visibleNodes(index, collapsedSet);
+  if (visible.length === 0) return null;
+  const at = visible.findIndex((node) => node.id === currentId);
+  const position = at === -1 ? 0 : at;
+  if (key === 'Home') return visible[0].id;
+  if (key === 'End') return visible[visible.length - 1].id;
+  if (key === 'ArrowDown') return visible[Math.min(position + 1, visible.length - 1)].id;
+  if (key === 'ArrowUp') return visible[Math.max(position - 1, 0)].id;
+  const current = visible[position];
+  const kidNodes = index.children.get(current.id) ?? [];
+  if (key === 'ArrowRight') {
+    if (kidNodes.length === 0 || collapsedSet.has(current.id)) return null;
+    return kidNodes[0].id;
+  }
+  if (kidNodes.length > 0 && !collapsedSet.has(current.id)) return null;
+  return current.parentId ?? null;
+}
+
+/**
+ * The next visible node whose catalog label starts with `query`
+ * (case-insensitive), searching after the current node and wrapping.
+ *
+ * A missing catalog entry falls back to the derived key, matching labelOf.
+ * Returns null when the query is empty, the tree is absent or nothing matches.
+ */
+export function typeAheadTreeFocus(model, query, currentId = null, options = {}) {
+  if (!nonEmpty(query)) return null;
+  const index = readTree(model);
+  if (index === null) return null;
+  const labels = options?.labels ?? {};
+  if (!isPlainObject(labels)) fail(PLAYGROUND_ERRORS.VIEW, 'a label catalog is an object');
+  const collapsedSet = readCollapsed(options?.collapsed);
+  const visible = visibleNodes(index, collapsedSet);
+  if (visible.length === 0) return null;
+  const needle = query.toLowerCase();
+  const at = visible.findIndex((node) => node.id === currentId);
+  const start = at === -1 ? 0 : at + 1;
+  for (let offset = 0; offset < visible.length; offset += 1) {
+    const node = visible[(start + offset) % visible.length];
+    if (labelOf(labels, node.labelKey).toLowerCase().startsWith(needle)) return node.id;
+  }
+  return null;
 }

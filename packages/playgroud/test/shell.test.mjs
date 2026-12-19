@@ -169,13 +169,17 @@ test('the example shell renders a plan view in a real browser and posts selectio
         dir: section.getAttribute('dir'),
         alert: document.querySelector('[role="alert"]')?.getAttribute('data-error') ?? null,
         heading: document.querySelector('h1').textContent,
+        treeLabel: document.querySelector('[role="tree"]').getAttribute('aria-label'),
+        groups: document.querySelectorAll('[role="group"]').length,
         items: items.map((el) => ({
           id: el.getAttribute('data-step-id'),
           level: el.getAttribute('aria-level'),
           pos: el.getAttribute('aria-posinset'),
           size: el.getAttribute('aria-setsize'),
           tabindex: el.getAttribute('tabindex'),
-          text: el.textContent,
+          expanded: el.getAttribute('aria-expanded'),
+          label: el.getAttribute('aria-label'),
+          text: el.querySelector('span')?.textContent ?? '',
         })),
         buttons: buttons.map((el) => ({ id: el.getAttribute('data-action-id'), text: el.textContent })),
         note: document.querySelector('[role="note"] p')?.textContent ?? null,
@@ -187,21 +191,45 @@ test('the example shell renders a plan view in a real browser and posts selectio
     assert.equal(dom.dir, 'ltr');
     assert.equal(dom.heading, 'Plan');
     assert.equal(dom.bodyLabel, 'Plan structure');
+    assert.equal(dom.treeLabel, 'Plan structure');
+    assert.equal(dom.groups, 1);
     assert.deepEqual(dom.items, [
-      { id: 'do.0', level: '1', pos: '1', size: '2', tabindex: '0', text: 'Do' },
-      { id: 'do.0/do.1', level: '2', pos: '2', size: '2', tabindex: '-1', text: 'Call' },
+      { id: 'do.0', level: '1', pos: '1', size: '1', tabindex: '0', expanded: 'true', label: 'Do', text: 'Do' },
+      { id: 'do.0/do.1', level: '2', pos: '1', size: '1', tabindex: '-1', expanded: null, label: 'Call', text: 'Call' },
     ]);
     assert.deepEqual(dom.buttons, [{ id: 'run', text: 'Run' }]);
     assert.equal(dom.note, 'token');
 
-    // Real keyboard events move roving focus with the tree movement keys.
+    // Left/Right open and close branches per WAI-ARIA APG tree view:
+    // Left closes an open parent without moving focus, Right opens a closed
+    // parent without moving focus, Right on an open parent moves to its first
+    // child, and Left on a leaf moves to its parent.
     await browser.evaluate("document.querySelector('[data-step-id=\"do.0\"]').focus()");
-    await browser.pressKey({ key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
+    await browser.pressKey({ key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+    await browser.waitFor(
+      "document.querySelectorAll('[role=\"treeitem\"]').length === 1"
+      + " && document.activeElement?.getAttribute('data-step-id') === 'do.0'"
+      + " && document.querySelector('[data-step-id=\"do.0\"]').getAttribute('aria-expanded') === 'false'",
+    );
+    assert.equal(await browser.evaluate("document.querySelectorAll('[role=\"group\"]').length"), 0);
+    await browser.pressKey({ key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+    await browser.waitFor(
+      "document.querySelectorAll('[role=\"treeitem\"]').length === 2"
+      + " && document.activeElement?.getAttribute('data-step-id') === 'do.0'"
+      + " && document.querySelector('[data-step-id=\"do.0\"]').getAttribute('aria-expanded') === 'true'",
+    );
+    // Real keyboard events move roving focus to the first child on Right.
+    await browser.pressKey({ key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
     await browser.waitFor("document.activeElement?.getAttribute('data-step-id') === 'do.0/do.1'");
     const tabindexAfterMove = await browser.evaluate(
       "[...document.querySelectorAll('[role=\"treeitem\"]')].map((el) => el.getAttribute('tabindex'))",
     );
     assert.deepEqual(tabindexAfterMove, ['-1', '0']);
+    // Left on the leaf returns to its parent; Down moves back to the child.
+    await browser.pressKey({ key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+    await browser.waitFor("document.activeElement?.getAttribute('data-step-id') === 'do.0'");
+    await browser.pressKey({ key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
+    await browser.waitFor("document.activeElement?.getAttribute('data-step-id') === 'do.0/do.1'");
 
     // Enter selects through the linkage bus and the real gateway action path.
     await browser.pressKey({ key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
@@ -241,12 +269,34 @@ test('the example shell renders a plan view in a real browser and posts selectio
     assert.equal(second.seq, 2);
     await browser.waitFor("document.querySelectorAll('[role=\"treeitem\"]').length === 3");
     const labelsAfterDelta = await browser.evaluate(
-      "[...document.querySelectorAll('[role=\"treeitem\"]')].map((el) => el.textContent)",
+      "[...document.querySelectorAll('[role=\"treeitem\"]')].map((el) => el.querySelector('span').textContent)",
     );
     assert.deepEqual(labelsAfterDelta, ['Do', 'Call', 'Listen']);
+    const shapeAfterDelta = await browser.evaluate(
+      "[...document.querySelectorAll('[role=\"treeitem\"]')].map((el) => ({"
+      + " id: el.getAttribute('data-step-id'), level: el.getAttribute('aria-level'),"
+      + " pos: el.getAttribute('aria-posinset'), size: el.getAttribute('aria-setsize') }))",
+    );
+    assert.deepEqual(shapeAfterDelta, [
+      { id: 'do.0', level: '1', pos: '1', size: '2' },
+      { id: 'do.0/do.1', level: '2', pos: '1', size: '1' },
+      { id: 'do.2', level: '1', pos: '2', size: '2' },
+    ]);
     await until(() => server.requests.some(
       (r) => r.path === '/gateway/stream' && r.headers['last-event-id'] === '2',
     ));
+
+    // Type-ahead moves focus to the next visible label with the typed prefix;
+    // a non-matching continuation falls back to the latest character.
+    await browser.evaluate("document.querySelector('[data-step-id=\"do.0\"]').focus()");
+    await browser.pressKey({ key: 'l', code: 'KeyL', windowsVirtualKeyCode: 76 });
+    await browser.waitFor("document.activeElement?.getAttribute('data-step-id') === 'do.2'");
+    await browser.pressKey({ key: 'c', code: 'KeyC', windowsVirtualKeyCode: 67 });
+    await browser.waitFor("document.activeElement?.getAttribute('data-step-id') === 'do.0/do.1'");
+    await browser.evaluate("document.querySelector('[data-step-id=\"do.2\"]').focus()");
+    await browser.pressKey({ key: 'd', code: 'KeyD', windowsVirtualKeyCode: 68 });
+    await browser.pressKey({ key: 'o', code: 'KeyO', windowsVirtualKeyCode: 79 });
+    await browser.waitFor("document.activeElement?.getAttribute('data-step-id') === 'do.0'");
 
     // Boot without a session handle renders the named refusal instead of a blank page.
     await browser.navigate(`${server.url}/${shellIndex}?anonymous=1`);

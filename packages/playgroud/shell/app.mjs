@@ -3,9 +3,10 @@
 // It owns no domain decision. It reads the session handle from a server-
 // rendered <meta name="operon-session"> tag, streams views from /gateway/stream
 // with Last-Event-ID cursor resumption, renders each view through the package's
-// data-only render tree, moves tree focus with the WAI-ARIA movement keys, and
-// publishes a selection through the linkage bus client. Every failure renders
-// the named Playground error code; none is swallowed.
+// data-only render tree, moves tree focus and toggles branches with the
+// WAI-ARIA tree keys (including Left/Right and type-ahead), and publishes a
+// selection through the linkage bus client. Every failure renders the named
+// Playground error code; none is swallowed.
 
 import {
   createTransport,
@@ -14,11 +15,13 @@ import {
   buildViewModel,
   buildRenderTree,
   moveTreeFocus,
+  typeAheadTreeFocus,
 } from '../src/index.mjs';
 import { mountTree } from './mount.mjs';
 import { LABELS } from './labels.mjs';
 
 const RECONNECT_MS = 400;
+const TYPE_AHEAD_MS = 500;
 const root = document.getElementById('app');
 
 function renderAlert(code, message) {
@@ -60,13 +63,50 @@ function start() {
   const views = new Map();
   const containers = new Map();
   const focusByView = new Map();
+  const collapsedByView = new Map();
+  const typeAheadByView = new Map();
+
+  function collapsedFor(viewId) {
+    return collapsedByView.get(viewId) ?? new Set();
+  }
+
+  function resetTypeAhead(viewId) {
+    const state = typeAheadByView.get(viewId);
+    if (state?.timer) window.clearTimeout(state.timer);
+    typeAheadByView.delete(viewId);
+  }
+
+  function runTypeAhead(viewId, entry, stepId, char, collapsed) {
+    const now = Date.now();
+    let state = typeAheadByView.get(viewId);
+    if (!state || now - state.at > TYPE_AHEAD_MS) state = { query: '', timer: null };
+    state.query += char;
+    state.at = now;
+    if (state.timer) window.clearTimeout(state.timer);
+    state.timer = window.setTimeout(() => {
+      if (typeAheadByView.get(viewId) === state) typeAheadByView.delete(viewId);
+    }, TYPE_AHEAD_MS);
+    typeAheadByView.set(viewId, state);
+    const options = { labels: LABELS, collapsed: [...collapsed] };
+    let next = typeAheadTreeFocus(entry.model, state.query, stepId, options);
+    if (next === null && state.query.length > 1) {
+      state.query = char;
+      next = typeAheadTreeFocus(entry.model, char, stepId, options);
+    }
+    if (next === null || next === stepId) return;
+    focusByView.set(viewId, next);
+    renderView(viewId, next);
+  }
 
   function renderView(viewId, focusId = null) {
     const entry = views.get(viewId);
     const container = containers.get(viewId);
     if (!entry || !container) return;
     const targetFocus = focusId ?? focusByView.get(viewId) ?? null;
-    const tree = buildRenderTree(entry.model, LABELS, { focusId: targetFocus });
+    const tree = buildRenderTree(entry.model, LABELS, {
+      focusId: targetFocus,
+      collapsed: [...collapsedFor(viewId)],
+    });
     mountTree(document, container, tree);
     if (targetFocus !== null) {
       const target = [...container.querySelectorAll('[data-step-id]')]
@@ -80,6 +120,8 @@ function start() {
       if (!views.has(viewId)) {
         container.remove();
         containers.delete(viewId);
+        collapsedByView.delete(viewId);
+        resetTypeAhead(viewId);
       }
     }
     for (const viewId of views.keys()) {
@@ -144,13 +186,41 @@ function start() {
     const stepId = item.getAttribute('data-step-id');
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
+      resetTypeAhead(viewId);
       focusByView.set(viewId, stepId);
       selectStep(viewId, stepId);
       return;
     }
-    const next = moveTreeFocus(entry.model, event.key, stepId);
+    const treeNodes = entry.model.tree?.nodes ?? [];
+    const hasChildren = treeNodes.some((node) => node.parentId === stepId);
+    const collapsed = collapsedFor(viewId);
+    if (event.key === 'ArrowLeft' && hasChildren && !collapsed.has(stepId)) {
+      event.preventDefault();
+      resetTypeAhead(viewId);
+      collapsed.add(stepId);
+      collapsedByView.set(viewId, collapsed);
+      focusByView.set(viewId, stepId);
+      renderView(viewId, stepId);
+      return;
+    }
+    if (event.key === 'ArrowRight' && hasChildren && collapsed.has(stepId)) {
+      event.preventDefault();
+      resetTypeAhead(viewId);
+      collapsed.delete(stepId);
+      collapsedByView.set(viewId, collapsed);
+      focusByView.set(viewId, stepId);
+      renderView(viewId, stepId);
+      return;
+    }
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) {
+      event.preventDefault();
+      runTypeAhead(viewId, entry, stepId, event.key, collapsed);
+      return;
+    }
+    const next = moveTreeFocus(entry.model, event.key, stepId, { collapsed: [...collapsed] });
     if (next === null) return;
     event.preventDefault();
+    resetTypeAhead(viewId);
     focusByView.set(viewId, next);
     renderView(viewId, next);
   });
