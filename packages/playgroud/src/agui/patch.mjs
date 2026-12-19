@@ -92,7 +92,7 @@ function removeAt(doc, tokens, path) {
   if (Array.isArray(parent)) return parent.splice(arrayIndex(leaf, parent.length, { allowEnd: false }), 1)[0];
   if (!hasOwn(parent, leaf)) fail(PLAYGROUND_ERRORS.PATCH, 'a patch path does not exist', { path });
   const removed = parent[leaf];
-  delete parent[leaf];
+  Reflect.deleteProperty(parent, leaf);
   return removed;
 }
 
