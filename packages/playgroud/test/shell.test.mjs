@@ -132,7 +132,7 @@ test('the example shell renders panels in a real browser, passes the accessibili
     assert.equal(dom.heading, 'Plan');
     assert.equal(dom.bodyLabel, 'Plan structure');
     assert.equal(dom.treeLabel, 'Plan structure');
-    assert.equal(dom.groups, 1);
+    assert.equal(dom.groups, 0);
     assert.deepEqual(dom.items, [
       { id: 'do.0', level: '1', pos: '1', size: '1', tabindex: '0', expanded: 'true', label: 'Do', text: 'Do' },
       { id: 'do.0/do.1', level: '2', pos: '1', size: '1', tabindex: '-1', expanded: null, label: 'Call', text: 'Call' },

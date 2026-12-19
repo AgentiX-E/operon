@@ -125,7 +125,7 @@ test('the review surface shows three accessible panes, keeps a draft across relo
     const dom = await browser.evaluate(`(() => {
       const panel = document.querySelector('[data-review-panel]');
       const nav = panel.querySelector('nav');
-      const main = panel.querySelector('main');
+      const main = panel.querySelector('section[aria-label="Review document"]');
       const aside = panel.querySelector('aside');
       const fileButtons = [...panel.querySelectorAll('[data-review-file]')];
       const rows = [...panel.querySelectorAll('tbody tr')];
@@ -175,7 +175,7 @@ test('the review surface shows three accessible panes, keeps a draft across relo
     assert.equal(dom.panelId, 'rev-1');
     assert.deepEqual(dom.landmarks, [
       { tag: 'NAV', label: 'Files' },
-      { tag: 'MAIN', label: 'Review document' },
+      { tag: 'SECTION', label: 'Review document' },
       { tag: 'ASIDE', label: 'Threads' },
     ]);
     assert.equal(dom.heading, 'docs/a.md');
@@ -210,7 +210,7 @@ test('the review surface shows three accessible panes, keeps a draft across relo
     // read-only table and a disabled send button.
     const ax = normalizeAx(await browser.axTree());
     assert.equal(ax.filter((n) => n.role === 'navigation').map((n) => n.name).includes('Files'), true);
-    assert.equal(ax.filter((n) => n.role === 'main').map((n) => n.name).includes('Review document'), true);
+    assert.equal(ax.filter((n) => n.role === 'region').map((n) => n.name).includes('Review document'), true);
     assert.equal(ax.filter((n) => n.role === 'complementary').map((n) => n.name).includes('Threads'), true);
     assert.equal(ax.filter((n) => n.role === 'table').length, 1);
     assert.equal(ax.some((n) => n.role === 'columnheader' && n.name === 'Old line'), true);
@@ -247,11 +247,11 @@ test('the review surface shows three accessible panes, keeps a draft across relo
     // Switch files with the keyboard: focus follows the active file button.
     await browser.evaluate("document.querySelector('[data-review-file=\"src/b.mjs\"]').focus()");
     await pressEnter(browser);
-    await browser.waitFor("document.querySelector('main h2').textContent === 'src/b.mjs'");
+    await browser.waitFor("document.querySelector('section[aria-label=\"Review document\"] h2').textContent === 'src/b.mjs'");
     const switched = await browser.evaluate(`(() => {
       const panel = document.querySelector('[data-review-panel]');
       return {
-        heading: panel.querySelector('main h2').textContent,
+        heading: panel.querySelector('section[aria-label="Review document"] h2').textContent,
         rows: [...panel.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent)),
         current: [...panel.querySelectorAll('[data-review-file]')].map((b) => b.getAttribute('aria-current')),
         focused: document.activeElement?.getAttribute('data-review-file'),
@@ -807,7 +807,7 @@ test('the review surface batches pending comments, restores them after reload an
     // file and line regardless of insertion order.
     await browser.evaluate("document.querySelector('[data-review-file=\\\"src/b.mjs\\\"]').focus()");
     await pressEnter(browser);
-    await browser.waitFor("document.querySelector('main h2').textContent === 'src/b.mjs'");
+    await browser.waitFor("document.querySelector('section[aria-label=\"Review document\"] h2').textContent === 'src/b.mjs'");
     await browser.evaluate("document.querySelector('[data-review-comment=\\\"2\\\"]').focus()");
     await pressEnter(browser);
     await browser.waitFor("document.querySelector('[data-review-composer]')?.getAttribute('data-review-composer') === 'src/b.mjs:2'");

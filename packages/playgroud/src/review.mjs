@@ -594,7 +594,9 @@ export function buildReviewTree(layout, labels = {}) {
 
   return element('div', { 'data-review-panel': layout.reviewId }, [
     element('nav', { 'aria-label': label('review.nav') }, navChildren),
-    element('main', { 'aria-label': label('review.document') }, mainChildren),
+    // The review panel lives inside the shell's main landmark, so its document
+    // pane is a named section (a region landmark), never a nested main.
+    element('section', { 'aria-label': label('review.document') }, mainChildren),
     element('aside', { 'aria-label': label('review.threads') }, asideChildren),
   ]);
 }

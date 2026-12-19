@@ -10,9 +10,13 @@
 //     (a missing entry falls back to the key, so a partial catalog still
 //     renders; a present entry must be a non-empty string);
 //   - the plan tree keeps the model's roving tabindex and the ARIA set/level
-//     attributes of the WAI-ARIA tree view pattern: parent items contain a
-//     role="group" list, carry aria-expanded (leaves never do), and closed
-//     branches drop their group so assistive technology cannot reach them;
+//     attributes of the WAI-ARIA tree view pattern as a flat tree: every
+//     visible treeitem is a direct child of the role="tree" list, its depth
+//     comes from aria-level, parents carry aria-expanded (leaves never do),
+//     and closed branches drop their descendants so assistive technology
+//     cannot reach them. Nesting a group inside a treeitem would fold the
+//     children's text into the parent's visible label and trip the WCAG 2.5.3
+//     label-in-name rule even though the parent's aria-label is exact;
 //   - visibleTreeNodes flattens the open branches in depth-first order,
 //     moveTreeFocus applies the tree movement keys (including Left/Right) over
 //     that visible set, and typeAheadTreeFocus matches visible label prefixes.
@@ -231,6 +235,7 @@ function buildDataNode(value, seen, depth) {
 function buildTreeElement(tree, labels, focusId, collapsedSet, treeLabel) {
   const index = indexTree(tree.nodes);
   const active = resolveTreeFocus(index, collapsedSet, focusId);
+  const items = [];
   const renderNode = (node) => {
     const kidNodes = index.children.get(node.id) ?? [];
     const isParent = kidNodes.length > 0;
@@ -246,13 +251,13 @@ function buildTreeElement(tree, labels, focusId, collapsedSet, treeLabel) {
       'data-step-id': node.id,
     };
     if (isParent) attrs['aria-expanded'] = closed ? 'false' : 'true';
-    const children = [element('span', {}, [text(label)])];
+    items.push(element('li', attrs, [element('span', {}, [text(label)])]));
     if (isParent && !closed) {
-      children.push(element('ul', { role: 'group' }, kidNodes.map(renderNode)));
+      for (const kid of kidNodes) renderNode(kid);
     }
-    return element('li', attrs, children);
   };
-  return element('ul', { role: 'tree', 'aria-label': treeLabel }, index.roots.map(renderNode));
+  for (const rootNode of index.roots) renderNode(rootNode);
+  return element('ul', { role: 'tree', 'aria-label': treeLabel }, items);
 }
 
 // When a view carries a review projection, the document is rendered by the

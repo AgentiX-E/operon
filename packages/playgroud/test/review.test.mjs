@@ -375,9 +375,10 @@ test('buildReviewTree renders landmarks, a read-only diff table, threads and a d
   const tree = buildReviewTree(layout, LABELS);
   assert.equal(tree.tag, 'div');
   assert.equal(tree.attrs['data-review-panel'], 'rev-1');
-  assert.equal(find(tree, (n) => n.tag === 'nav').attrs['aria-label'], 'Files');
-  assert.equal(find(tree, (n) => n.tag === 'main').attrs['aria-label'], 'Review document');
-  assert.equal(find(tree, (n) => n.tag === 'aside').attrs['aria-label'], 'Threads');
+  assert.deepEqual(
+    tree.children.map((n) => [n.tag, n.attrs['aria-label']]),
+    [['nav', 'Files'], ['section', 'Review document'], ['aside', 'Threads']],
+  );
 
   const fileButtons = findAll(tree, (n) => n.tag === 'button' && 'data-review-file' in n.attrs);
   assert.deepEqual(fileButtons.map((b) => b.attrs['data-review-file']), ['docs/a.md', 'src/b.mjs']);
@@ -474,8 +475,9 @@ test('buildReviewTree covers empty states, active file, draft state and an ended
   const labels = LABELS;
   const emptyFiles = buildReviewLayout(normalizeReview({ reviewId: 'r0', revision: 1, digest: 'd0' }));
   const emptyTree = buildReviewTree(emptyFiles, labels);
-  assert.equal(find(emptyTree, (n) => n.tag === 'main').children[0].children[0].text, 'No file selected');
-  assert.deepEqual(texts(find(emptyTree, (n) => n.tag === 'main'), []).slice(1), ['No textual changes']);
+  const emptyDoc = find(emptyTree, (n) => n.tag === 'section' && n.attrs['aria-label'] === 'Review document');
+  assert.equal(emptyDoc.children[0].children[0].text, 'No file selected');
+  assert.deepEqual(texts(emptyDoc, []).slice(1), ['No textual changes']);
   assert.equal(texts(find(emptyTree, (n) => n.tag === 'nav'), []).includes('No changed files'), true);
   assert.equal(texts(find(emptyTree, (n) => n.tag === 'aside'), []).includes('No threads'), true);
   assert.equal(findAll(emptyTree, (n) => n.tag === 'table').length, 0);
@@ -484,7 +486,11 @@ test('buildReviewTree covers empty states, active file, draft state and an ended
     reviewId: 'r1', revision: 1, digest: 'd1', files: [{ path: 'empty.txt' }], threads: [],
   }));
   const noHunksTree = buildReviewTree(noHunks, labels);
-  assert.equal(texts(find(noHunksTree, (n) => n.tag === 'main'), []).includes('No textual changes'), true);
+  assert.equal(
+    texts(find(noHunksTree, (n) => n.tag === 'section' && n.attrs['aria-label'] === 'Review document'), [])
+      .includes('No textual changes'),
+    true,
+  );
   assert.equal(findAll(noHunksTree, (n) => n.tag === 'table').length, 0);
 
   const active = buildReviewLayout(doc(), { activeFile: 'src/b.mjs', draft: '   ' });
@@ -536,7 +542,10 @@ test('buildReviewTree falls back to label keys and refuses malformed layouts and
   const layout = buildReviewLayout(doc());
   const bare = buildReviewTree(layout, {});
   assert.equal(find(bare, (n) => n.tag === 'nav').attrs['aria-label'], 'review.nav');
-  assert.equal(find(bare, (n) => n.tag === 'main').attrs['aria-label'], 'review.document');
+  assert.equal(
+    find(bare, (n) => n.tag === 'section' && n.attrs['aria-label'] === 'review.document').tag,
+    'section',
+  );
   assert.equal(find(bare, (n) => n.tag === 'aside').attrs['aria-label'], 'review.threads');
   const withoutOptional = { ...LABELS };
   delete withoutOptional['review.noThreads'];

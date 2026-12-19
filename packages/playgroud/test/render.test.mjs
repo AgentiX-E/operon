@@ -107,9 +107,11 @@ test('buildRenderTree renders the plan view through the label catalog, not copy'
   });
   assert.equal(items[0].children[0].tag, 'span');
   assert.deepEqual(items[0].children[0].children, [{ kind: 'text', text: 'Do' }]);
-  assert.equal(items[0].children[1].tag, 'ul');
-  assert.deepEqual(items[0].children[1].attrs, { role: 'group' });
-  assert.equal(items[0].children[1].children.length, 1);
+  // The tree is flat: both visible items are direct children of the tree list
+  // and hierarchy is carried by aria-level, so a parent's visible text is its
+  // own label and never its descendants'.
+  assert.deepEqual(items[0].children.length, 1);
+  assert.deepEqual(treeEl.children, items);
   assert.deepEqual(items[1].attrs, {
     role: 'treeitem',
     'aria-level': '2',
@@ -121,9 +123,10 @@ test('buildRenderTree renders the plan view through the label catalog, not copy'
   });
   assert.equal(items[1].children.length, 1);
   assert.deepEqual(items[1].children[0].children, [{ kind: 'text', text: 'Call' }]);
-  // A leaf has no aria-expanded and no group.
+  // A leaf has no aria-expanded; no node nests a group list.
   assert.equal('aria-expanded' in items[1].attrs, false);
-  // The DOM groups child items under their parent; a reversed input still renders parent first.
+  assert.equal(find(tree, (n) => n.attrs?.role === 'group'), null);
+  // A reversed input still renders parent before child in the flat list.
   const reversed = buildViewModel('v-rev', {
     kind: 'agent.plan',
     lsn: 1,
