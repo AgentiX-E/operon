@@ -19,6 +19,8 @@ test('host names normalize once: lowercase, trailing dots stripped, IPv6 bracket
   assert.throws(() => normalizeHost(''), isCode(SANDBOX_ERRORS.EGRESS_BAD_REQUEST));
   assert.throws(() => normalizeHost(5), isCode(SANDBOX_ERRORS.EGRESS_BAD_REQUEST));
   assert.throws(() => normalizeHost('[::1'), isCode(SANDBOX_ERRORS.EGRESS_BAD_REQUEST));
+  // Long runs of trailing dots are stripped in linear time, not by a regex.
+  assert.equal(normalizeHost(`example.com${'.'.repeat(200_000)}`), 'example.com');
 });
 
 test('private address detection covers IPv4, IPv6, mapped and literals', () => {

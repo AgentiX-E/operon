@@ -22,7 +22,11 @@ export function normalizeHost(input) {
     if (!trimmed.endsWith(']')) throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, `invalid IPv6 host ${input}`);
     return trimmed;
   }
-  const bare = trimmed.replace(/\.+$/g, '');
+  // A linear scan, not a trailing-dot regex: the latter is polynomial on
+  // hostile inputs with long runs of dots.
+  let end = trimmed.length;
+  while (end > 0 && trimmed.charCodeAt(end - 1) === 46) end -= 1;
+  const bare = trimmed.slice(0, end);
   return bare.includes(':') ? `[${bare}]` : bare;
 }
 
