@@ -147,7 +147,7 @@ const required = {
     'buildViewModel', 'nextFocus', 'relativeLuminance', 'contrastRatio', 'meetsContrast',
     'SELECTION_ACTION', 'SELECTION_PATH', 'createSelectionClient', 'RENDER_NODE_KINDS', 'RENDER_TAGS',
     'RENDER_ATTRS', 'TREE_KEYS', 'MAX_DATA_DEPTH', 'buildRenderTree', 'visibleTreeNodes', 'moveTreeFocus',
-    'typeAheadTreeFocus', 'PANEL_LIMIT', 'PANEL_KEYS', 'PANEL_ORDER', 'buildPanels', 'movePanelFocus', 'buildPanelBar', 'REVIEW_STATUSES', 'REVIEW_THREAD_STATUSES', 'REVIEW_FILE_STATUSES', 'REVIEW_DRAFT_MAX', 'DRAFT_VERSION', 'REVIEW_DECISIONS', 'normalizeReview', 'buildReviewLayout', 'buildReviewTree', 'draftKey', 'replyDraftKey', 'createReviewDrafts', 'BUILD_PHASES', 'BUILD_ACTIONS',
+    'typeAheadTreeFocus', 'PANEL_LIMIT', 'PANEL_KEYS', 'PANEL_ORDER', 'buildPanels', 'movePanelFocus', 'buildPanelBar', 'REVIEW_STATUSES', 'REVIEW_THREAD_STATUSES', 'REVIEW_FILE_STATUSES', 'REVIEW_DRAFT_MAX', 'DRAFT_VERSION', 'REVIEW_DECISIONS', 'normalizeReview', 'buildReviewLayout', 'buildReviewTree', 'draftKey', 'replyDraftKey', 'threadDraftKey', 'createReviewDrafts', 'BUILD_PHASES', 'BUILD_ACTIONS',
     'actionsFor', 'createBuildEntry', 'LEARN_REFUSALS', 'supportLabel', 'judgeCandidate',
     'createLearnEntry', 'INGEST_KINDS', 'EXTRACTOR_STATUSES', 'GATE_REFUSALS', 'IMPORT_BENEFIT_BOUNDARY',
     'summarizeExtractors', 'createImportEntry', 'EDIT_OPS', 'EDIT_STEP_BOUND', 'DEFAULT_TRIALS',

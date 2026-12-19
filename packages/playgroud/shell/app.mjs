@@ -133,6 +133,8 @@ function start() {
       activeFile: null,
       draft: saved ?? '',
       replies,
+      composer: null,
+      threadDraft: '',
     };
     reviewByView.set(viewId, state);
     return state;
@@ -174,7 +176,14 @@ function start() {
     let reviewOptions;
     if (entry.model.review) {
       const state = reviewState(viewId, entry.model.review);
-      reviewOptions = { activeFile: state.activeFile, draft: state.draft, replies: state.replies };
+      reviewOptions = {
+        activeFile: state.activeFile,
+        draft: state.draft,
+        replies: state.replies,
+        composer: state.composer === null
+          ? null
+          : { file: state.composer.file, line: state.composer.line, draft: state.threadDraft },
+      };
     }
     const tree = buildRenderTree(entry.model, LABELS, {
       focusId: targetFocus,
@@ -195,6 +204,76 @@ function start() {
     const button = [...container.querySelectorAll('[data-review-file]')]
       .find((node) => node.getAttribute('data-review-file') === path);
     if (button) button.focus();
+  }
+
+  function focusReviewComment(viewId, file, line) {
+    const container = containers.get(viewId);
+    if (!container) return;
+    const button = [...container.querySelectorAll('[data-review-comment]')]
+      .find((node) => node.getAttribute('data-review-comment-file') === file
+        && node.getAttribute('data-review-comment') === String(line));
+    if (button) button.focus();
+  }
+
+  // Opening an inline composer loads that line's saved thread draft; a new
+  // line starts blank and never inherits another line's text.
+  function openThreadComposer(viewId, file, line) {
+    const entry = views.get(viewId);
+    const review = entry?.model.review;
+    if (!review || !review.agentAlive) return;
+    const state = reviewState(viewId, review);
+    const ref = { reviewId: state.reviewId, revision: state.revision, digest: state.digest };
+    state.composer = { file, line };
+    state.threadDraft = drafts.loadThread(ref, file, line) ?? '';
+    renderView(viewId);
+    const container = containers.get(viewId);
+    const area = container?.querySelector('[data-review-thread-draft]');
+    if (area) area.focus();
+  }
+
+  async function submitThread(viewId) {
+    const entry = views.get(viewId);
+    const review = entry?.model.review;
+    if (!review) return;
+    const state = reviewState(viewId, review);
+    if (state.composer === null || !review.agentAlive || state.threadDraft.trim().length === 0) return;
+    const { file, line } = state.composer;
+    const ref = { reviewId: state.reviewId, revision: state.revision, digest: state.digest };
+    try {
+      await stream.postAction({
+        actionId: 'review.thread',
+        resource: { type: 'review', id: review.reviewId },
+        args: { viewId, ...ref, file, line, body: state.threadDraft },
+      });
+      drafts.discardThread(ref, file, line);
+      state.composer = null;
+      state.threadDraft = '';
+      clearAlert();
+      renderView(viewId);
+      focusReviewComment(viewId, file, line);
+    } catch (error) {
+      renderAlert(error?.code ?? 'E_PLAYGROUND_BUS', error?.message ?? 'thread could not be added');
+    }
+  }
+
+  function cancelThread(viewId) {
+    const entry = views.get(viewId);
+    const review = entry?.model.review;
+    if (!review) return;
+    const state = reviewState(viewId, review);
+    if (state.composer === null) return;
+    const { file, line } = state.composer;
+    const ref = { reviewId: state.reviewId, revision: state.revision, digest: state.digest };
+    try {
+      drafts.discardThread(ref, file, line);
+    } catch (error) {
+      renderAlert(error?.code ?? 'E_PLAYGROUND_VIEW', error?.message ?? 'thread draft could not be discarded');
+      return;
+    }
+    state.composer = null;
+    state.threadDraft = '';
+    renderView(viewId);
+    focusReviewComment(viewId, file, line);
   }
 
   // The views become an accessible tablist: one tab per panel, roles and
@@ -430,6 +509,32 @@ function start() {
     if (!target) return;
     const area = target.closest('[data-review-draft]');
     if (!area) {
+      const threadArea = target.closest('[data-review-thread-draft]');
+      if (threadArea) {
+        const mount = threadArea.closest('[data-view-mount]');
+        const viewId = mount ? mount.getAttribute('data-view-mount') : null;
+        const entry = viewId ? views.get(viewId) : null;
+        const review = entry?.model.review;
+        if (!review) return;
+        const state = reviewState(viewId, review);
+        if (state.composer === null) return;
+        state.threadDraft = threadArea.value;
+        const ref = { reviewId: state.reviewId, revision: state.revision, digest: state.digest };
+        try {
+          if (state.threadDraft.length === 0) {
+            drafts.discardThread(ref, state.composer.file, state.composer.line);
+          } else {
+            drafts.saveThread({
+              ...ref, file: state.composer.file, line: state.composer.line, draft: state.threadDraft,
+            });
+          }
+        } catch (error) {
+          renderAlert(error?.code ?? 'E_PLAYGROUND_VIEW', error?.message ?? 'thread draft could not be saved');
+        }
+        const send = mount.querySelector('[data-review-thread-send]');
+        if (send) send.disabled = !review.agentAlive || threadArea.value.trim().length === 0;
+        return;
+      }
       const reply = target.closest('[data-review-reply]');
       if (!reply) return;
       const mount = reply.closest('[data-view-mount]');
@@ -553,6 +658,25 @@ function start() {
       state.activeFile = reviewFile.getAttribute('data-review-file');
       renderView(viewId);
       focusReviewFile(viewId, state.activeFile);
+      return;
+    }
+    const comment = target.closest('[data-review-comment]');
+    if (comment) {
+      openThreadComposer(
+        viewId,
+        comment.getAttribute('data-review-comment-file'),
+        Number(comment.getAttribute('data-review-comment')),
+      );
+      return;
+    }
+    const threadSend = target.closest('[data-review-thread-send]');
+    if (threadSend) {
+      submitThread(viewId);
+      return;
+    }
+    const threadCancel = target.closest('[data-review-thread-cancel]');
+    if (threadCancel) {
+      cancelThread(viewId);
       return;
     }
     const send = target.closest('[data-review-send]');

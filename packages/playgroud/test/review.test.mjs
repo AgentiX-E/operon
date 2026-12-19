@@ -15,6 +15,7 @@ import {
   buildReviewTree,
   draftKey,
   replyDraftKey,
+  threadDraftKey,
   createReviewDrafts,
   buildViewModel,
   buildRenderTree,
@@ -58,6 +59,11 @@ const LABELS = Object.freeze({
   'review.reply.send': 'Send reply',
   'review.resolve': 'Resolve',
   'review.resolvedBy': 'Resolved by',
+  'review.column.comment': 'Comment',
+  'review.comment': 'Comment on',
+  'review.thread.comment': 'New thread on',
+  'review.thread.send': 'Add comment',
+  'review.thread.cancel': 'Cancel',
 });
 
 /** A valid review document in intentionally unsorted order. */
@@ -249,6 +255,7 @@ test('buildReviewLayout derives line numbers, markers, anchors and counts per fi
   assert.equal(layout.openCount, 1);
   assert.equal(layout.activeFile, 'docs/a.md');
   assert.equal(layout.draft, '');
+  assert.equal(layout.composer, null);
   assert.equal(Object.isFrozen(layout), true);
   assert.deepEqual(
     layout.files.map((f) => ({
@@ -271,6 +278,7 @@ test('buildReviewLayout derives line numbers, markers, anchors and counts per fi
     ],
   );
   assert.deepEqual(layout.rows.map((r) => r.threadIds), [[], [], ['th-1', 'th-2']]);
+  assert.deepEqual(layout.rows.map((r) => r.commentable), [false, true, true]);
   assert.equal(new Set(layout.rows.map((r) => r.id)).size, 3);
   assert.deepEqual(layout.threads.map((t) => t.id), ['th-1', 'th-2', 'th-3']);
   assert.deepEqual(layout.threads.map((t) => t.file), ['docs/a.md', 'docs/a.md', 'gone.txt']);
@@ -288,6 +296,7 @@ test('buildReviewLayout derives line numbers, markers, anchors and counts per fi
     ],
   );
   assert.deepEqual(second.rows.map((r) => r.threadIds), [[], []]);
+  assert.deepEqual(second.rows.map((r) => r.commentable), [true, true]);
   assert.equal(second.draft, 'please fix');
 
   assert.equal(buildReviewLayout(doc(), { activeFile: 'nope' }).activeFile, 'docs/a.md');
@@ -302,6 +311,20 @@ test('buildReviewLayout derives line numbers, markers, anchors and counts per fi
   v(() => buildReviewLayout(doc(), { replies: null }));
   v(() => buildReviewLayout(doc(), { replies: [] }));
   v(() => buildReviewLayout(doc(), { replies: { 'th-1': 5 } }));
+  const composing = buildReviewLayout(doc(), {
+    activeFile: 'docs/a.md', composer: { file: 'docs/a.md', line: 11, draft: 'why?' },
+  });
+  assert.deepEqual(composing.composer, { file: 'docs/a.md', line: 11, draft: 'why?' });
+  assert.equal(Object.isFrozen(composing.composer), true);
+  assert.deepEqual(buildReviewLayout(doc(), { composer: null }).composer, null);
+  v(() => buildReviewLayout(doc(), { composer: 'x' }));
+  v(() => buildReviewLayout(doc(), { composer: [] }));
+  v(() => buildReviewLayout(doc(), { composer: { file: '', line: 1, draft: '' } }));
+  v(() => buildReviewLayout(doc(), { composer: { file: 5, line: 1, draft: '' } }));
+  v(() => buildReviewLayout(doc(), { composer: { file: 'a', line: 0, draft: '' } }));
+  v(() => buildReviewLayout(doc(), { composer: { file: 'a', line: 1.5, draft: '' } }));
+  v(() => buildReviewLayout(doc(), { composer: { file: 'a', line: '1', draft: '' } }));
+  v(() => buildReviewLayout(doc(), { composer: { file: 'a', line: 1, draft: 5 } }));
 });
 
 test('buildReviewLayout handles no files, multiple hunks and anonymous replies', () => {
@@ -362,14 +385,20 @@ test('buildReviewTree renders landmarks, a read-only diff table, threads and a d
   assert.ok(table);
   const headers = findAll(table, (n) => n.tag === 'th');
   assert.deepEqual(headers.map((h) => [texts(h, []).join(''), h.attrs.scope]), [
-    ['Old line', 'col'], ['New line', 'col'], ['Line', 'col'],
+    ['Old line', 'col'], ['New line', 'col'], ['Line', 'col'], ['Comment', 'col'],
   ]);
   const rowCells = findAll(table, (n) => n.tag === 'tr').slice(1).map((tr) => findAll(tr, (n) => n.tag === 'td').map((td) => texts(td, []).join('')));
   assert.deepEqual(rowCells, [
-    ['10', '', '-old line'],
-    ['11', '10', ' same'],
-    ['', '11', '+new line'],
+    ['10', '', '-old line', ''],
+    ['11', '10', ' same', 'Comment'],
+    ['', '11', '+new line', 'Comment'],
   ]);
+  const commentButtons = findAll(table, (n) => n.tag === 'button' && 'data-review-comment' in n.attrs);
+  assert.deepEqual(commentButtons.map((b) => [b.attrs['data-review-comment'], b.attrs['data-review-comment-file'], b.attrs['aria-label']]), [
+    ['10', 'docs/a.md', 'Comment on docs/a.md:10'],
+    ['11', 'docs/a.md', 'Comment on docs/a.md:11'],
+  ]);
+  assert.equal(commentButtons.every((b) => !('disabled' in b.attrs)), true);
 
   const openCount = find(tree, (n) => n.attrs['data-review-open-count'] === '1');
   assert.ok(openCount);
@@ -517,6 +546,10 @@ test('buildReviewTree falls back to label keys and refuses malformed layouts and
   v(() => buildReviewTree({ ...layout, status: 'done' }, LABELS));
   v(() => buildReviewTree({ ...layout, threads: [null] }, LABELS));
   v(() => buildReviewTree({ ...layout, threads: [{ ...layout.threads[0], replyDraft: 5 }] }, LABELS));
+  v(() => buildReviewTree({ ...layout, composer: 'x' }, LABELS));
+  v(() => buildReviewTree({ ...layout, composer: { file: '', line: 1, draft: '' } }, LABELS));
+  v(() => buildReviewTree({ ...layout, composer: { file: 'a', line: 0, draft: '' } }, LABELS));
+  v(() => buildReviewTree({ ...layout, composer: { file: 'a', line: 1, draft: 5 } }, LABELS));
   v(() => buildReviewTree(layout, []));
   v(() => buildReviewTree(layout, { 'review.nav': '' }));
 });
@@ -694,4 +727,139 @@ test('a view carrying a review projects it into the model and render tree withou
   const scalar = buildViewModel('v-run', { kind: 'agent.run', lsn: 9, data: 'plain text' });
   assert.equal(scalar.review, null);
   assert.equal(findAll(buildRenderTree(scalar, labels), (n) => n.tag === 'dt').length, 0);
+});
+
+test('the review tree anchors inline thread composers to diff lines and stores thread drafts by file and line', () => {
+  const ref = { reviewId: 'rev-1', revision: 'r2', digest: 'd-abc' };
+  assert.equal(threadDraftKey(ref, 'src/b.mjs', 2), 'operon.review.thread.v1:rev-1:r2:d-abc:src%2Fb.mjs:2');
+  v(() => threadDraftKey(null, 'src/b.mjs', 2));
+  v(() => threadDraftKey(ref, '', 2));
+  v(() => threadDraftKey(ref, 'src/b.mjs', 0));
+  v(() => threadDraftKey(ref, 'src/b.mjs', 1.5));
+  v(() => threadDraftKey(ref, 'src/b.mjs', '2'));
+
+  // A composer row renders only on the row of the active file that matches
+  // its new-line anchor; blank drafts disable its send button and an ended
+  // session disables every comment control while cancel stays usable.
+  const composer = { file: 'docs/a.md', line: 11, draft: 'please explain' };
+  const tree = buildReviewTree(buildReviewLayout(doc(), { activeFile: 'docs/a.md', draft: 'overall', composer }), LABELS);
+  const composerRow = find(tree, (n) => n.tag === 'tr' && 'data-review-composer' in n.attrs);
+  assert.ok(composerRow);
+  assert.equal(composerRow.attrs['data-review-composer'], 'docs/a.md:11');
+  const cell = composerRow.children[0];
+  assert.equal(cell.tag, 'td');
+  assert.equal(cell.attrs.colspan, '4');
+  const area = find(cell, (n) => n.tag === 'textarea');
+  assert.equal(area.attrs['data-review-thread-draft'], '');
+  assert.equal(area.attrs['aria-label'], 'New thread on docs/a.md:11');
+  assert.deepEqual(texts(area, []), ['please explain']);
+  const add = find(cell, (n) => n.attrs['data-review-thread-send'] !== undefined);
+  assert.equal(add.tag, 'button');
+  assert.equal('disabled' in add.attrs, false);
+  assert.deepEqual(texts(add, []), ['Add comment']);
+  const cancel = find(cell, (n) => n.attrs['data-review-thread-cancel'] !== undefined);
+  assert.equal(cancel.tag, 'button');
+  assert.equal('disabled' in cancel.attrs, false);
+  assert.deepEqual(texts(cancel, []), ['Cancel']);
+  assert.ok(find(tree, (n) => n.attrs['data-review-draft'] !== undefined), 'the summary draft stays separate');
+  const dataRows = findAll(tree, (n) => n.tag === 'tr').filter((tr) => !('data-review-composer' in tr.attrs));
+  assert.equal(dataRows.length, 4, 'three diff rows plus the header row');
+  for (const node of findAll(tree, () => true)) {
+    assert.ok(RENDER_TAGS.includes(node.tag), `tag ${node.tag}`);
+    for (const key of Object.keys(node.attrs)) assert.ok(RENDER_ATTRS.includes(key), `attr ${key}`);
+  }
+
+  const blank = buildReviewTree(buildReviewLayout(doc(), {
+    activeFile: 'docs/a.md', composer: { file: 'docs/a.md', line: 11, draft: '   ' },
+  }), LABELS);
+  assert.equal(find(blank, (n) => n.attrs['data-review-thread-send'] !== undefined).attrs.disabled, '');
+
+  const gone = buildReviewTree(buildReviewLayout({ ...doc(), agentAlive: false }, {
+    activeFile: 'docs/a.md', composer: { file: 'docs/a.md', line: 11, draft: 'kept' },
+  }), LABELS);
+  const goneButtons = findAll(gone, (n) => n.tag === 'button' && 'data-review-comment' in n.attrs);
+  assert.equal(goneButtons.length, 2);
+  assert.equal(goneButtons.every((b) => b.attrs.disabled === ''), true);
+  assert.equal(find(gone, (n) => n.attrs['data-review-thread-send'] !== undefined).attrs.disabled, '');
+  assert.equal(find(gone, (n) => n.attrs['data-review-thread-cancel'] !== undefined).attrs.disabled, undefined);
+  assert.deepEqual(texts(find(gone, (n) => n.tag === 'textarea' && n.attrs['data-review-thread-draft'] !== undefined), []), ['kept']);
+
+  // A composer anchors on a new line number: line 10 in docs/a.md is the
+  // context line's new line (the deleted line only has old line 10), so the
+  // composer row sits right below that context row.
+  const contextLine = buildReviewTree(buildReviewLayout(doc(), {
+    activeFile: 'docs/a.md', composer: { file: 'docs/a.md', line: 10, draft: 'on context' },
+  }), LABELS);
+  const contextRows = findAll(contextLine, (n) => n.tag === 'tr');
+  const composerIndex = contextRows.findIndex((tr) => 'data-review-composer' in tr.attrs);
+  assert.equal(composerIndex, 3, 'header row, delete row, context row, then its composer row');
+  assert.equal(contextRows[composerIndex - 1].children[1].children[0].text, '10');
+
+  // A composer that names another file or a line the active file lacks
+  // renders no row rather than failing the whole review.
+  for (const misplaced of [
+    { file: 'src/b.mjs', line: 2, draft: 'x' },
+    { file: 'docs/a.md', line: 12, draft: 'x' },
+    { file: 'docs/a.md', line: 9, draft: 'x' },
+  ]) {
+    const other = buildReviewTree(buildReviewLayout(doc(), { activeFile: 'docs/a.md', composer: misplaced }), LABELS);
+    assert.equal(find(other, (n) => n.tag === 'tr' && 'data-review-composer' in n.attrs), null, JSON.stringify(misplaced));
+  }
+
+  const storage = memoryStorage();
+  const drafts = createReviewDrafts({ storage });
+  assert.equal(drafts.loadThread(ref, 'src/b.mjs', 2), null);
+  drafts.saveThread({ ...ref, file: 'src/b.mjs', line: 2, draft: 'inline note' });
+  assert.equal(drafts.loadThread(ref, 'src/b.mjs', 2), 'inline note');
+  assert.equal(drafts.loadThread(ref, 'src/b.mjs', 1), null);
+  assert.equal(drafts.loadThread({ ...ref, revision: 'r3' }, 'src/b.mjs', 2), null);
+  assert.deepEqual(JSON.parse(storage.map.get(threadDraftKey(ref, 'src/b.mjs', 2))), {
+    version: DRAFT_VERSION, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc',
+    file: 'src/b.mjs', line: 2, draft: 'inline note',
+  });
+  drafts.save({ ...ref, draft: 'overall summary' });
+  assert.equal(drafts.loadThread(ref, 'src/b.mjs', 2), 'inline note');
+  assert.equal(drafts.load(ref), 'overall summary');
+
+  const threadKey = threadDraftKey(ref, 'src/b.mjs', 2);
+  storage.setItem(threadKey, 'not json');
+  assert.equal(drafts.loadThread(ref, 'src/b.mjs', 2), null);
+  storage.setItem(threadKey, JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', file: 'src/b.mjs', line: 1, draft: 'x' }));
+  assert.equal(drafts.loadThread(ref, 'src/b.mjs', 2), null);
+  storage.setItem(threadKey, JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', file: 'other', line: 2, draft: 'x' }));
+  assert.equal(drafts.loadThread(ref, 'src/b.mjs', 2), null);
+  storage.setItem(threadKey, JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', file: 'src/b.mjs', line: 2, draft: 5 }));
+  assert.equal(drafts.loadThread(ref, 'src/b.mjs', 2), null);
+  storage.setItem(threadKey, JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', file: 'src/b.mjs', line: 2, draft: 'ok' }));
+  assert.equal(drafts.loadThread(ref, 'src/b.mjs', 2), 'ok');
+  drafts.discardThread(ref, 'src/b.mjs', 2);
+  assert.equal(drafts.loadThread(ref, 'src/b.mjs', 2), null);
+
+  v(() => drafts.saveThread(null));
+  v(() => drafts.saveThread({ ...ref, file: '', line: 2, draft: 'x' }));
+  v(() => drafts.saveThread({ ...ref, file: 'a', line: 0, draft: 'x' }));
+  v(() => drafts.saveThread({ ...ref, file: 'a', line: 2, draft: 5 }));
+  v(() => drafts.saveThread({ ...ref, file: 'a', line: 2, draft: 'x'.repeat(REVIEW_DRAFT_MAX + 1) }));
+  v(() => drafts.loadThread(null, 'a', 1));
+  v(() => drafts.loadThread(ref, '', 1));
+  v(() => drafts.loadThread(ref, 'a', -1));
+  v(() => drafts.discardThread(ref, 'a', 0));
+  const denied = {
+    getItem() { throw new Error('denied'); },
+    setItem() { throw new Error('quota'); },
+    removeItem() { throw new Error('denied'); },
+  };
+  const hostile = createReviewDrafts({ storage: denied });
+  assert.equal(hostile.loadThread(ref, 'a', 1), null);
+  v(() => hostile.saveThread({ ...ref, file: 'a', line: 1, draft: 'x' }));
+  v(() => hostile.discardThread(ref, 'a', 1));
+
+  // The render tree threads the composer option through the view model.
+  const model = buildViewModel('v-run', { kind: 'agent.run', lsn: 4, data: { review: doc() } });
+  const treeWithComposer = buildRenderTree(model, LABELS, {
+    review: { activeFile: 'docs/a.md', composer: { file: 'docs/a.md', line: 11, draft: 'through the view' } },
+  });
+  assert.equal(find(treeWithComposer, (n) => n.tag === 'tr' && n.attrs['data-review-composer'] === 'docs/a.md:11') !== null, true);
+  assert.deepEqual(texts(find(treeWithComposer, (n) => n.attrs['data-review-thread-draft'] !== undefined), []), ['through the view']);
+  assert.equal(find(buildRenderTree(model, LABELS), (n) => n.tag === 'tr' && 'data-review-composer' in n.attrs), null);
 });

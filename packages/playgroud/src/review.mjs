@@ -29,6 +29,7 @@ export const DRAFT_VERSION = 1;
 
 const DRAFT_PREFIX = 'operon.review.draft.v1';
 const REPLY_DRAFT_PREFIX = 'operon.review.reply.v1';
+const THREAD_DRAFT_PREFIX = 'operon.review.thread.v1';
 const LINE_KINDS = Object.freeze(['context', 'add', 'delete']);
 const MARKERS = Object.freeze({ context: ' ', add: '+', delete: '-' });
 
@@ -185,10 +186,22 @@ export function normalizeReview(input) {
   });
 }
 
+/** An inline new-thread composer names a file, a new-line anchor and its draft. */
+function validateComposer(composer) {
+  if (!isPlainObject(composer)) {
+    fail(PLAYGROUND_ERRORS.VIEW, 'a review composer is an object with file, line and draft');
+  }
+  if (!nonEmpty(composer.file)) fail(PLAYGROUND_ERRORS.VIEW, 'a review composer carries a file');
+  if (!Number.isInteger(composer.line) || composer.line < 1) {
+    fail(PLAYGROUND_ERRORS.VIEW, 'a review composer carries an integer line >= 1');
+  }
+  if (typeof composer.draft !== 'string') fail(PLAYGROUND_ERRORS.VIEW, 'a review composer draft is a string');
+}
+
 /** Derive the three-pane layout: file navigation, diff rows, sorted threads. */
 export function buildReviewLayout(review, options = {}) {
   if (!isPlainObject(options)) fail(PLAYGROUND_ERRORS.VIEW, 'review layout options are an object');
-  const { activeFile = null, draft = '', replies = {} } = options;
+  const { activeFile = null, draft = '', replies = {}, composer: composerInput = null } = options;
   if (activeFile !== null && !nonEmpty(activeFile)) {
     fail(PLAYGROUND_ERRORS.VIEW, 'activeFile is a non-empty string or null');
   }
@@ -199,6 +212,10 @@ export function buildReviewLayout(review, options = {}) {
       fail(PLAYGROUND_ERRORS.VIEW, 'a review reply draft is a string', { threadId });
     }
   }
+  if (composerInput !== null) validateComposer(composerInput);
+  const composer = composerInput === null
+    ? null
+    : Object.freeze({ file: composerInput.file, line: composerInput.line, draft: composerInput.draft });
   const normalized = normalizeReview(review);
 
   const counts = { open: 0, closed: 0, orphaned: 0 };
@@ -262,6 +279,7 @@ export function buildReviewLayout(review, options = {}) {
           newLine: newAt,
           marker: MARKERS[line.kind],
           content: line.content,
+          commentable: newAt !== null,
           threadIds: Object.freeze([...threadIds]),
         }));
       });
@@ -299,6 +317,7 @@ export function buildReviewLayout(review, options = {}) {
       orphaned: counts.orphaned,
     }),
     draft,
+    composer,
   });
 }
 
@@ -324,6 +343,7 @@ function assertLayout(layout) {
       fail(PLAYGROUND_ERRORS.VIEW, 'a review layout thread carries a replyDraft string');
     }
   }
+  if (layout.composer !== undefined && layout.composer !== null) validateComposer(layout.composer);
 }
 
 /** Render the three-pane review surface as a data-only render tree. */
@@ -348,13 +368,45 @@ export function buildReviewTree(layout, labels = {}) {
   const active = layout.files.find((file) => file.active) ?? null;
   const mainChildren = [element('h2', {}, [text(active === null ? label('review.noFile') : active.path)])];
   if (layout.rows.length > 0) {
-    const headerCells = ['review.column.old', 'review.column.new', 'review.column.line']
+    const headerCells = ['review.column.old', 'review.column.new', 'review.column.line', 'review.column.comment']
       .map((key) => element('th', { scope: 'col' }, [text(label(key))]));
-    const bodyRows = layout.rows.map((row) => element('tr', {}, [
-      element('td', {}, [text(row.oldLine === null ? '' : String(row.oldLine))]),
-      element('td', {}, [text(row.newLine === null ? '' : String(row.newLine))]),
-      element('td', {}, [text(`${row.marker}${row.content}`)]),
-    ]));
+    const bodyRows = [];
+    for (const row of layout.rows) {
+      const commentChildren = [];
+      if (row.commentable) {
+        const commentAttrs = {
+          type: 'button',
+          'data-review-comment': String(row.newLine),
+          'data-review-comment-file': layout.activeFile,
+          'aria-label': `${label('review.comment')} ${layout.activeFile}:${row.newLine}`,
+        };
+        if (!layout.agentAlive) commentAttrs.disabled = '';
+        commentChildren.push(element('button', commentAttrs, [text(label('review.column.comment'))]));
+      }
+      bodyRows.push(element('tr', {}, [
+        element('td', {}, [text(row.oldLine === null ? '' : String(row.oldLine))]),
+        element('td', {}, [text(row.newLine === null ? '' : String(row.newLine))]),
+        element('td', {}, [text(`${row.marker}${row.content}`)]),
+        element('td', {}, commentChildren),
+      ]));
+      const composer = layout.composer ?? null;
+      if (composer !== null && composer.file === layout.activeFile && composer.line === row.newLine) {
+        const threadSendAttrs = { type: 'button', 'data-review-thread-send': '' };
+        if (!layout.agentAlive || composer.draft.trim().length === 0) threadSendAttrs.disabled = '';
+        bodyRows.push(element('tr', { 'data-review-composer': `${composer.file}:${composer.line}` }, [
+          element('td', { colspan: '4' }, [
+            element('textarea', {
+              'data-review-thread-draft': '',
+              'aria-label': `${label('review.thread.comment')} ${composer.file}:${composer.line}`,
+            }, [text(composer.draft)]),
+            element('button', threadSendAttrs, [text(label('review.thread.send'))]),
+            element('button', { type: 'button', 'data-review-thread-cancel': '' }, [
+              text(label('review.thread.cancel')),
+            ]),
+          ]),
+        ]));
+      }
+    }
     mainChildren.push(element('table', {}, [
       element('thead', {}, [element('tr', {}, headerCells)]),
       element('tbody', {}, bodyRows),
@@ -455,6 +507,15 @@ export function replyDraftKey(ref, threadId) {
   return `${REPLY_DRAFT_PREFIX}:${encodeURIComponent(ref.reviewId)}:${encodeURIComponent(String(ref.revision))}:${encodeURIComponent(ref.digest)}:${encodeURIComponent(threadId)}`;
 }
 
+export function threadDraftKey(ref, file, line) {
+  checkRef(ref, 'thread draft');
+  if (!nonEmpty(file)) fail(PLAYGROUND_ERRORS.VIEW, 'a thread draft needs a file');
+  if (!Number.isInteger(line) || line < 1) {
+    fail(PLAYGROUND_ERRORS.VIEW, 'a thread draft line is an integer >= 1');
+  }
+  return `${THREAD_DRAFT_PREFIX}:${encodeURIComponent(ref.reviewId)}:${encodeURIComponent(String(ref.revision))}:${encodeURIComponent(ref.digest)}:${encodeURIComponent(file)}:${encodeURIComponent(String(line))}`;
+}
+
 /** A draft store over an injected synchronous storage (getItem/setItem/removeItem). */
 export function createReviewDrafts(options = {}) {
   if (!isPlainObject(options)) fail(PLAYGROUND_ERRORS.VIEW, 'draft store options are an object');
@@ -545,7 +606,27 @@ export function createReviewDrafts(options = {}) {
     remove(replyDraftKey(ref, threadId));
   }
 
+  function loadThread(ref, file, line) {
+    const key = threadDraftKey(ref, file, line);
+    const fields = refFields(ref);
+    return read(key, (parsed) => parsed.reviewId === fields.reviewId
+      && parsed.revision === fields.revision
+      && parsed.digest === fields.digest
+      && parsed.file === file
+      && parsed.line === line);
+  }
+
+  function saveThread(input) {
+    if (!isPlainObject(input)) fail(PLAYGROUND_ERRORS.VIEW, 'a thread draft write is an object');
+    const key = threadDraftKey(input, input.file, input.line);
+    write(key, { ...refFields(input), file: input.file, line: input.line }, input.draft);
+  }
+
+  function discardThread(ref, file, line) {
+    remove(threadDraftKey(ref, file, line));
+  }
+
   return Object.freeze({
-    save, load, discard, saveReply, loadReply, discardReply,
+    save, load, discard, saveReply, loadReply, discardReply, saveThread, loadThread, discardThread,
   });
 }

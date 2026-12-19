@@ -187,11 +187,12 @@ test('the review surface shows three accessible panes, keeps a draft across relo
       { text: 'Old line', scope: 'col' },
       { text: 'New line', scope: 'col' },
       { text: 'Line', scope: 'col' },
+      { text: 'Comment', scope: 'col' },
     ]);
     assert.deepEqual(dom.cells, [
-      ['10', '', '-old line'],
-      ['11', '10', ' same'],
-      ['', '11', '+new line'],
+      ['10', '', '-old line', ''],
+      ['11', '10', ' same', 'Comment'],
+      ['', '11', '+new line', 'Comment'],
     ]);
     assert.equal(dom.openCountLabel, 'Open threads: 1');
     assert.equal(dom.openCount, '1');
@@ -259,8 +260,8 @@ test('the review surface shows three accessible panes, keeps a draft across relo
     })()`);
     assert.equal(switched.heading, 'src/b.mjs');
     assert.deepEqual(switched.rows, [
-      ['1', '1', ' const a = 1;'],
-      ['', '2', '+const b = 2;'],
+      ['1', '1', ' const a = 1;', 'Comment'],
+      ['', '2', '+const b = 2;', 'Comment'],
     ]);
     assert.deepEqual(switched.current, [null, 'true']);
     assert.equal(switched.focused, 'src/b.mjs');
@@ -494,6 +495,207 @@ test('the review surface replies to and resolves threads and submits decisions t
       decisions: [...document.querySelectorAll('[data-review-decide]')].every((b) => b.disabled),
     }))()`);
     assert.deepEqual(gone, { reply: true, resolve: true, decisions: true });
+  } finally {
+    if (browser) await browser.close();
+    await server.close();
+  }
+});
+
+test('the review surface opens an inline thread composer on a diff line, persists and restores its draft, and submits review.thread', { timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-review-thread-'));
+  const forwarded = [];
+  const frames = [];
+  const host = createHost({
+    dir,
+    policies: [
+      {
+        id: 'select.operator',
+        effect: 'permit',
+        subject: { roles: ['operator'] },
+        action: { names: ['view.select'] },
+        resource: { types: ['view'] },
+      },
+      {
+        id: 'review.thread.operator',
+        effect: 'permit',
+        subject: { roles: ['operator'] },
+        action: { names: ['review.thread'] },
+        resource: { types: ['review'] },
+      },
+    ],
+    views: new ViewRegistry(),
+    bus: new LinkageBus({ capacity: 8 }),
+    frames,
+    dispatch: (payload) => {
+      forwarded.push(payload);
+      return { performed: true };
+    },
+  });
+  const boot = host.openSession({ sub: 'user-1', roles: ['operator'], tenant: 't1' });
+  const { gateway } = host;
+  const handle = boot.handle;
+  gateway.push({ sessionId: handle, viewId: 'run.review', payload: reviewPayload(1) });
+  const server = await startShellServer({ gateway, bootSession: handle });
+  let browser = null;
+  try {
+    browser = await launchBrowser();
+    await browser.navigate(`${server.url}/${shellIndex}`);
+    await browser.waitFor("document.querySelector('[data-review-panel]') !== null");
+
+    const initial = await browser.evaluate(`(() => ({
+      comments: [...document.querySelectorAll('[data-review-comment]')].map((b) => [
+        b.getAttribute('data-review-comment'),
+        b.getAttribute('data-review-comment-file'),
+        b.getAttribute('aria-label'),
+        b.textContent,
+        b.disabled,
+      ]),
+      composer: document.querySelector('[data-review-composer]') !== null,
+    }))()`);
+    assert.deepEqual(initial.comments, [
+      ['10', 'docs/a.md', 'Comment on docs/a.md:10', 'Comment', false],
+      ['11', 'docs/a.md', 'Comment on docs/a.md:11', 'Comment', false],
+    ]);
+    assert.equal(initial.composer, false);
+
+    // Opening the composer moves focus to its textarea; its send button is
+    // disabled while the draft is blank and the cancel button stays usable.
+    await browser.evaluate("document.querySelector('[data-review-comment=\\\"11\\\"]').focus()");
+    await pressEnter(browser);
+    await browser.waitFor("document.querySelector('[data-review-composer]') !== null");
+    const opened = await browser.evaluate(`(() => {
+      const row = document.querySelector('[data-review-composer]');
+      const area = row.querySelector('[data-review-thread-draft]');
+      return {
+        row: row.getAttribute('data-review-composer'),
+        label: area.getAttribute('aria-label'),
+        value: area.value,
+        focused: document.activeElement === area,
+        send: row.querySelector('[data-review-thread-send]').disabled,
+        cancel: row.querySelector('[data-review-thread-cancel]').disabled,
+        inContext: row.parentElement.contains(document.querySelector('[data-review-comment=\\\"11\\\"]')),
+      };
+    })()`);
+    assert.deepEqual(opened, {
+      row: 'docs/a.md:11',
+      label: 'New thread on docs/a.md:11',
+      value: '',
+      focused: true,
+      send: true,
+      cancel: false,
+      inContext: true,
+    });
+
+    // Typing persists the thread draft under the file/line key without
+    // touching the summary or reply drafts.
+    const body = 'missing semicolon';
+    await browser.send('Input.insertText', { text: body });
+    await browser.waitFor(`document.querySelector('[data-review-thread-draft]').value === ${JSON.stringify(body)}`);
+    const typed = await browser.evaluate(`(() => ({
+      keys: Object.keys(localStorage),
+      stored: JSON.parse(localStorage.getItem('operon.review.thread.v1:rev-1:r2:d-abc:docs%2Fa.md:11')),
+      send: document.querySelector('[data-review-thread-send]').disabled,
+    }))()`);
+    assert.deepEqual(typed.keys, ['operon.review.thread.v1:rev-1:r2:d-abc:docs%2Fa.md:11']);
+    assert.deepEqual(typed.stored, {
+      version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', file: 'docs/a.md', line: 11, draft: body,
+    });
+    assert.equal(typed.send, false);
+
+    // A reload closes the composer, and reopening the same line restores
+    // its draft from storage.
+    await browser.navigate(`${server.url}/${shellIndex}`);
+    await browser.waitFor("document.querySelector('[data-review-panel]') !== null");
+    assert.equal(await browser.evaluate("document.querySelector('[data-review-composer]') !== null"), false);
+    await browser.evaluate("document.querySelector('[data-review-comment=\\\"11\\\"]').focus()");
+    await pressEnter(browser);
+    await browser.waitFor(`document.querySelector('[data-review-thread-draft]')?.value === ${JSON.stringify(body)}`);
+    const restored = await browser.evaluate(`(() => ({
+      value: document.querySelector('[data-review-thread-draft]').value,
+      send: document.querySelector('[data-review-thread-send]').disabled,
+    }))()`);
+    assert.deepEqual(restored, { value: body, send: false });
+
+    // Enter on the send button posts review.thread through the real action
+    // path; only after acceptance is the draft discarded and the composer
+    // closed with focus back on the line's comment button.
+    await browser.evaluate("document.querySelector('[data-review-thread-send]').focus()");
+    await pressEnter(browser);
+    await until(() => forwarded.length === 1);
+    assert.equal(forwarded[0].actionId, 'review.thread');
+    assert.deepEqual(forwarded[0].args, {
+      viewId: 'run.review', reviewId: 'rev-1', revision: 'r2', digest: 'd-abc',
+      file: 'docs/a.md', line: 11, body,
+    });
+    assert.equal(typeof forwarded[0].evaluationId, 'string');
+    assert.equal(frames.some((f) => f.hop === 'pep→gateway' && f.payload.effect === 'permit'), true);
+    await browser.waitFor("document.querySelector('[data-review-composer]') === null");
+    const afterSend = await browser.evaluate(`(() => ({
+      keys: Object.keys(localStorage),
+      focused: document.activeElement?.getAttribute('data-review-comment'),
+      alert: document.querySelector('[role="alert"]')?.getAttribute('data-error') ?? null,
+    }))()`);
+    assert.deepEqual(afterSend, { keys: [], focused: '11', alert: null });
+
+    // Cancel discards the draft, closes the composer and returns focus to
+    // the comment button of that line.
+    await browser.evaluate("document.querySelector('[data-review-comment=\\\"10\\\"]').focus()");
+    await pressEnter(browser);
+    await browser.waitFor("document.querySelector('[data-review-composer]')?.getAttribute('data-review-composer') === 'docs/a.md:10'");
+    await browser.send('Input.insertText', { text: 'temporary note' });
+    await browser.waitFor("document.querySelector('[data-review-thread-send]').disabled === false");
+    await browser.evaluate("document.querySelector('[data-review-thread-cancel]').focus()");
+    await pressEnter(browser);
+    await browser.waitFor("document.querySelector('[data-review-composer]') === null");
+    const afterCancel = await browser.evaluate(`(() => ({
+      keys: Object.keys(localStorage),
+      focused: document.activeElement?.getAttribute('data-review-comment'),
+    }))()`);
+    assert.deepEqual(afterCancel, { keys: [], focused: '10' });
+
+    // A live push that ends the agent session keeps an open composer and its
+    // draft editable, disables sending, leaves cancel usable and disables
+    // every line comment button; the accessibility tree exposes the states.
+    await browser.evaluate("document.querySelector('[data-review-comment=\\\"11\\\"]').focus()");
+    await pressEnter(browser);
+    await browser.waitFor("document.querySelector('[data-review-composer]') !== null");
+    const kept = 'still under review';
+    await browser.send('Input.insertText', { text: kept });
+    await browser.waitFor(`document.querySelector('[data-review-thread-draft]').value === ${JSON.stringify(kept)}`);
+    gateway.push({
+      sessionId: handle,
+      viewId: 'run.review',
+      payload: reviewPayload(2, { agentAlive: false }),
+    });
+    await browser.waitFor("document.querySelector('[data-review-panel]') !== null && document.querySelector('[role=\\\"note\\\"]') !== null");
+    const gone = await browser.evaluate(`(() => {
+      const row = document.querySelector('[data-review-composer]');
+      return {
+        row: row?.getAttribute('data-review-composer'),
+        value: row?.querySelector('[data-review-thread-draft]').value,
+        send: row?.querySelector('[data-review-thread-send]').disabled,
+        cancel: row?.querySelector('[data-review-thread-cancel]').disabled,
+        comments: [...document.querySelectorAll('[data-review-comment]')].map((b) => b.disabled),
+      };
+    })()`);
+    assert.deepEqual(gone, {
+      row: 'docs/a.md:11',
+      value: kept,
+      send: true,
+      cancel: false,
+      comments: [true, true],
+    });
+    const ax = normalizeAx(await browser.axTree());
+    const commentHeader = ax.find((n) => n.role === 'columnheader' && n.name === 'Comment');
+    assert.ok(commentHeader, 'the comment column header stays in the accessibility tree');
+    const commentButtons = ax.filter((n) => n.role === 'button' && n.name.startsWith('Comment on '));
+    assert.equal(commentButtons.length, 2);
+    assert.equal(commentButtons.every((n) => n.props.disabled === true), true);
+    const addButton = ax.find((n) => n.role === 'button' && n.name === 'Add comment');
+    assert.equal(addButton.props.disabled, true);
+    const textbox = ax.find((n) => n.role === 'textbox' && n.name === 'New thread on docs/a.md:11');
+    assert.ok(textbox, 'the inline composer textbox keeps its accessible name');
+    assert.equal(textbox.props.disabled, undefined, 'the draft stays editable after the session ended');
   } finally {
     if (browser) await browser.close();
     await server.close();

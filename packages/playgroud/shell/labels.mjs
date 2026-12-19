@@ -62,4 +62,9 @@ export const LABELS = Object.freeze({
   'review.reply.send': 'Send reply',
   'review.resolve': 'Resolve',
   'review.resolvedBy': 'Resolved by',
+  'review.column.comment': 'Comment',
+  'review.comment': 'Comment on',
+  'review.thread.comment': 'New thread on',
+  'review.thread.send': 'Add comment',
+  'review.thread.cancel': 'Cancel',
 });
