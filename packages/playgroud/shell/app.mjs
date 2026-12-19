@@ -119,7 +119,12 @@ function start() {
     const key = `${review.reviewId}|${review.revision}|${review.digest}`;
     const existing = reviewByView.get(viewId);
     if (existing && existing.key === key) return existing;
-    const saved = drafts.load({ reviewId: review.reviewId, revision: review.revision, digest: review.digest });
+    const ref = { reviewId: review.reviewId, revision: review.revision, digest: review.digest };
+    const saved = drafts.load(ref);
+    const replies = {};
+    for (const thread of review.threads) {
+      replies[thread.id] = drafts.loadReply(ref, thread.id) ?? '';
+    }
     const state = {
       key,
       reviewId: review.reviewId,
@@ -127,6 +132,7 @@ function start() {
       digest: review.digest,
       activeFile: null,
       draft: saved ?? '',
+      replies,
     };
     reviewByView.set(viewId, state);
     return state;
@@ -168,7 +174,7 @@ function start() {
     let reviewOptions;
     if (entry.model.review) {
       const state = reviewState(viewId, entry.model.review);
-      reviewOptions = { activeFile: state.activeFile, draft: state.draft };
+      reviewOptions = { activeFile: state.activeFile, draft: state.draft, replies: state.replies };
     }
     const tree = buildRenderTree(entry.model, LABELS, {
       focusId: targetFocus,
@@ -332,10 +338,120 @@ function start() {
     }
   }
 
+  function focusReviewReply(viewId, threadId) {
+    const container = containers.get(viewId);
+    if (!container) return;
+    const area = [...container.querySelectorAll('[data-review-reply]')]
+      .find((node) => node.getAttribute('data-review-reply') === threadId);
+    if (area) area.focus();
+  }
+
+  async function submitReply(viewId, threadId) {
+    const entry = views.get(viewId);
+    const review = entry?.model.review;
+    if (!review) return;
+    const state = reviewState(viewId, review);
+    const body = state.replies[threadId] ?? '';
+    if (!review.agentAlive || body.trim().length === 0) return;
+    const ref = { reviewId: state.reviewId, revision: state.revision, digest: state.digest };
+    try {
+      await stream.postAction({
+        actionId: 'review.reply',
+        resource: { type: 'review', id: review.reviewId },
+        args: { viewId, ...ref, threadId, body },
+      });
+      drafts.discardReply(ref, threadId);
+      state.replies[threadId] = '';
+      clearAlert();
+      renderView(viewId);
+      focusReviewReply(viewId, threadId);
+    } catch (error) {
+      renderAlert(error?.code ?? 'E_PLAYGROUND_BUS', error?.message ?? 'reply could not be sent');
+    }
+  }
+
+  async function resolveThread(viewId, threadId) {
+    const entry = views.get(viewId);
+    const review = entry?.model.review;
+    if (!review) return;
+    const thread = review.threads.find((item) => item.id === threadId);
+    if (!thread || thread.status !== 'open' || !review.agentAlive) return;
+    const state = reviewState(viewId, review);
+    const ref = { reviewId: state.reviewId, revision: state.revision, digest: state.digest };
+    try {
+      await stream.postAction({
+        actionId: 'review.resolve',
+        resource: { type: 'review', id: review.reviewId },
+        args: { viewId, ...ref, threadId },
+      });
+      clearAlert();
+      renderView(viewId);
+      const container = containers.get(viewId);
+      const item = container
+        ? [...container.querySelectorAll('[data-thread-id]')]
+          .find((node) => node.getAttribute('data-thread-id') === threadId)
+        : null;
+      if (item) {
+        item.setAttribute('tabindex', '-1');
+        item.focus();
+      }
+    } catch (error) {
+      renderAlert(error?.code ?? 'E_PLAYGROUND_BUS', error?.message ?? 'thread could not be resolved');
+    }
+  }
+
+  async function decideReview(viewId, decision) {
+    const entry = views.get(viewId);
+    const review = entry?.model.review;
+    if (!review || !review.agentAlive || review.status !== 'open') return;
+    const state = reviewState(viewId, review);
+    const ref = { reviewId: state.reviewId, revision: state.revision, digest: state.digest };
+    try {
+      await stream.postAction({
+        actionId: 'review.decide',
+        resource: { type: 'review', id: review.reviewId },
+        args: { viewId, ...ref, decision },
+      });
+      clearAlert();
+      renderView(viewId);
+      const container = containers.get(viewId);
+      const button = container
+        ? [...container.querySelectorAll('[data-review-decide]')]
+          .find((node) => node.getAttribute('data-review-decide') === decision && !node.disabled)
+        : null;
+      if (button) button.focus();
+    } catch (error) {
+      renderAlert(error?.code ?? 'E_PLAYGROUND_BUS', error?.message ?? 'review decision failed');
+    }
+  }
+
   root.addEventListener('input', (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const area = target ? target.closest('[data-review-draft]') : null;
-    if (!area) return;
+    if (!target) return;
+    const area = target.closest('[data-review-draft]');
+    if (!area) {
+      const reply = target.closest('[data-review-reply]');
+      if (!reply) return;
+      const mount = reply.closest('[data-view-mount]');
+      const viewId = mount ? mount.getAttribute('data-view-mount') : null;
+      const entry = viewId ? views.get(viewId) : null;
+      const review = entry?.model.review;
+      if (!review) return;
+      const threadId = reply.getAttribute('data-review-reply');
+      const state = reviewState(viewId, review);
+      state.replies[threadId] = reply.value;
+      const ref = { reviewId: state.reviewId, revision: state.revision, digest: state.digest };
+      try {
+        if (reply.value.length === 0) drafts.discardReply(ref, threadId);
+        else drafts.saveReply({ ...ref, threadId, draft: reply.value });
+      } catch (error) {
+        renderAlert(error?.code ?? 'E_PLAYGROUND_VIEW', error?.message ?? 'reply draft could not be saved');
+      }
+      const send = [...mount.querySelectorAll('[data-review-reply-send]')]
+        .find((node) => node.getAttribute('data-review-reply-send') === threadId);
+      if (send) send.disabled = !review.agentAlive || reply.value.trim().length === 0;
+      return;
+    }
     const mount = area.closest('[data-view-mount]');
     const viewId = mount ? mount.getAttribute('data-view-mount') : null;
     const entry = viewId ? views.get(viewId) : null;
@@ -442,6 +558,21 @@ function start() {
     const send = target.closest('[data-review-send]');
     if (send) {
       submitReview(viewId);
+      return;
+    }
+    const replySend = target.closest('[data-review-reply-send]');
+    if (replySend) {
+      submitReply(viewId, replySend.getAttribute('data-review-reply-send'));
+      return;
+    }
+    const resolve = target.closest('[data-review-resolve]');
+    if (resolve) {
+      resolveThread(viewId, resolve.getAttribute('data-review-resolve'));
+      return;
+    }
+    const decide = target.closest('[data-review-decide]');
+    if (decide) {
+      decideReview(viewId, decide.getAttribute('data-review-decide'));
       return;
     }
     const item = target.closest('[data-step-id]');

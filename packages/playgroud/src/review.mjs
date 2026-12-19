@@ -16,7 +16,10 @@
 // counts as no draft (rendering must not break); a refused write is a named
 // failure the host can display.
 
+import { REVIEW_DECISIONS } from '@agentix-e/operon-specs';
 import { PLAYGROUND_ERRORS, fail } from './errors.mjs';
+
+export { REVIEW_DECISIONS };
 
 export const REVIEW_STATUSES = Object.freeze(['open', 'changes-requested', 'approved', 'rejected']);
 export const REVIEW_THREAD_STATUSES = Object.freeze(['open', 'closed', 'orphaned']);
@@ -25,6 +28,7 @@ export const REVIEW_DRAFT_MAX = 65536;
 export const DRAFT_VERSION = 1;
 
 const DRAFT_PREFIX = 'operon.review.draft.v1';
+const REPLY_DRAFT_PREFIX = 'operon.review.reply.v1';
 const LINE_KINDS = Object.freeze(['context', 'add', 'delete']);
 const MARKERS = Object.freeze({ context: ' ', add: '+', delete: '-' });
 
@@ -184,11 +188,17 @@ export function normalizeReview(input) {
 /** Derive the three-pane layout: file navigation, diff rows, sorted threads. */
 export function buildReviewLayout(review, options = {}) {
   if (!isPlainObject(options)) fail(PLAYGROUND_ERRORS.VIEW, 'review layout options are an object');
-  const { activeFile = null, draft = '' } = options;
+  const { activeFile = null, draft = '', replies = {} } = options;
   if (activeFile !== null && !nonEmpty(activeFile)) {
     fail(PLAYGROUND_ERRORS.VIEW, 'activeFile is a non-empty string or null');
   }
   if (typeof draft !== 'string') fail(PLAYGROUND_ERRORS.VIEW, 'a review draft is a string');
+  if (!isPlainObject(replies)) fail(PLAYGROUND_ERRORS.VIEW, 'review reply drafts are an object');
+  for (const [threadId, value] of Object.entries(replies)) {
+    if (typeof value !== 'string') {
+      fail(PLAYGROUND_ERRORS.VIEW, 'a review reply draft is a string', { threadId });
+    }
+  }
   const normalized = normalizeReview(review);
 
   const counts = { open: 0, closed: 0, orphaned: 0 };
@@ -267,6 +277,7 @@ export function buildReviewLayout(review, options = {}) {
     replies: thread.replies,
     replyCount: thread.replies.length,
     resolvedBy: thread.resolvedBy,
+    replyDraft: Object.prototype.hasOwnProperty.call(replies, thread.id) ? replies[thread.id] : '',
   }));
 
   return Object.freeze({
@@ -304,6 +315,14 @@ function assertLayout(layout) {
   }
   if (layout.activeFile !== null && !nonEmpty(layout.activeFile)) {
     fail(PLAYGROUND_ERRORS.VIEW, 'a review layout activeFile is a non-empty string or null');
+  }
+  if (!REVIEW_STATUSES.includes(layout.status)) {
+    fail(PLAYGROUND_ERRORS.VIEW, 'a review layout carries a known status');
+  }
+  for (const thread of layout.threads) {
+    if (!isPlainObject(thread) || typeof thread.replyDraft !== 'string') {
+      fail(PLAYGROUND_ERRORS.VIEW, 'a review layout thread carries a replyDraft string');
+    }
   }
 }
 
@@ -351,6 +370,16 @@ export function buildReviewTree(layout, labels = {}) {
       text(': '),
       element('span', { 'data-review-open-count': String(layout.openCount) }, [text(String(layout.openCount))]),
     ]),
+    element('p', {}, [
+      element('span', {}, [text(label('review.status'))]),
+      text(': '),
+      element('span', { 'data-review-status': layout.status }, [text(label(`review.status.${layout.status}`))]),
+    ]),
+    element('div', { role: 'group', 'aria-label': label('review.decisions') }, REVIEW_DECISIONS.map((decision) => {
+      const attrs = { type: 'button', 'data-review-decide': decision };
+      if (!layout.agentAlive || layout.status !== 'open') attrs.disabled = '';
+      return element('button', attrs, [text(label(`review.decide.${decision}`))]);
+    })),
   ];
   if (!layout.agentAlive) {
     asideChildren.push(element('p', { role: 'note' }, [text(label('review.agentGone'))]));
@@ -371,11 +400,28 @@ export function buildReviewTree(layout, labels = {}) {
         element('p', {}, [text(thread.quote)]),
         element('p', {}, [text(label(`review.thread.status.${thread.status}`))]),
       ];
+      if (thread.resolvedBy !== null) {
+        children.push(element('p', {}, [text(`${label('review.resolvedBy')}: ${thread.resolvedBy}`)]));
+      }
       if (thread.replies.length > 0) {
         children.push(element('ul', {}, thread.replies.map((reply) => element('li', {}, [
           element('p', {}, [text(reply.author === null ? label('review.reply.unknownAuthor') : reply.author)]),
           element('p', {}, [text(reply.body)]),
         ]))));
+      }
+      if (thread.status === 'open') {
+        const replyAttrs = { type: 'button', 'data-review-reply-send': thread.id };
+        if (!layout.agentAlive || thread.replyDraft.trim().length === 0) replyAttrs.disabled = '';
+        const resolveAttrs = { type: 'button', 'data-review-resolve': thread.id };
+        if (!layout.agentAlive) resolveAttrs.disabled = '';
+        children.push(element('div', {}, [
+          element('textarea', {
+            'data-review-reply': thread.id,
+            'aria-label': `${label('review.reply')} ${thread.id}`,
+          }, [text(thread.replyDraft)]),
+          element('button', replyAttrs, [text(label('review.reply.send'))]),
+          element('button', resolveAttrs, [text(label('review.resolve'))]),
+        ]));
       }
       return element('li', { 'data-thread-id': thread.id, 'data-thread-status': thread.status }, children);
     })));
@@ -389,14 +435,24 @@ export function buildReviewTree(layout, labels = {}) {
 }
 
 /** The storage key of a draft: review id, revision and digest, escaped. */
-export function draftKey(ref) {
-  if (!isPlainObject(ref)) fail(PLAYGROUND_ERRORS.VIEW, 'a draft reference is an object');
-  if (!nonEmpty(ref.reviewId)) fail(PLAYGROUND_ERRORS.VIEW, 'a draft reference needs a reviewId');
+function checkRef(ref, what) {
+  if (!isPlainObject(ref)) fail(PLAYGROUND_ERRORS.VIEW, `a ${what} reference is an object`);
+  if (!nonEmpty(ref.reviewId)) fail(PLAYGROUND_ERRORS.VIEW, `a ${what} reference needs a reviewId`);
   if (!validRevision(ref.revision)) {
-    fail(PLAYGROUND_ERRORS.VIEW, 'a draft revision is a non-empty string or a non-negative integer');
+    fail(PLAYGROUND_ERRORS.VIEW, `a ${what} revision is a non-empty string or a non-negative integer`);
   }
-  if (!nonEmpty(ref.digest)) fail(PLAYGROUND_ERRORS.VIEW, 'a draft reference needs a digest');
+  if (!nonEmpty(ref.digest)) fail(PLAYGROUND_ERRORS.VIEW, `a ${what} reference needs a digest`);
+}
+
+export function draftKey(ref) {
+  checkRef(ref, 'draft');
   return `${DRAFT_PREFIX}:${encodeURIComponent(ref.reviewId)}:${encodeURIComponent(String(ref.revision))}:${encodeURIComponent(ref.digest)}`;
+}
+
+export function replyDraftKey(ref, threadId) {
+  checkRef(ref, 'reply draft');
+  if (!nonEmpty(threadId)) fail(PLAYGROUND_ERRORS.VIEW, 'a reply draft needs a threadId');
+  return `${REPLY_DRAFT_PREFIX}:${encodeURIComponent(ref.reviewId)}:${encodeURIComponent(String(ref.revision))}:${encodeURIComponent(ref.digest)}:${encodeURIComponent(threadId)}`;
 }
 
 /** A draft store over an injected synchronous storage (getItem/setItem/removeItem). */
@@ -409,8 +465,7 @@ export function createReviewDrafts(options = {}) {
     fail(PLAYGROUND_ERRORS.VIEW, 'a draft storage exposes getItem, setItem and removeItem', { missing });
   }
 
-  function load(ref) {
-    const key = draftKey(ref);
+  function read(key, matches) {
     let raw;
     try {
       raw = storage.getItem(key);
@@ -424,26 +479,16 @@ export function createReviewDrafts(options = {}) {
     } catch {
       return null;
     }
-    if (!isPlainObject(parsed) || parsed.version !== DRAFT_VERSION) return null;
-    if (parsed.reviewId !== ref.reviewId || parsed.revision !== ref.revision || parsed.digest !== ref.digest) return null;
-    if (typeof parsed.draft !== 'string') return null;
-    return parsed.draft;
+    if (!isPlainObject(parsed) || parsed.version !== DRAFT_VERSION || typeof parsed.draft !== 'string') return null;
+    return matches(parsed) ? parsed.draft : null;
   }
 
-  function save(input) {
-    if (!isPlainObject(input)) fail(PLAYGROUND_ERRORS.VIEW, 'a draft write is an object');
-    const key = draftKey(input);
-    if (typeof input.draft !== 'string') fail(PLAYGROUND_ERRORS.VIEW, 'a draft is a string');
-    if (input.draft.length > REVIEW_DRAFT_MAX) {
+  function write(key, fields, draft) {
+    if (typeof draft !== 'string') fail(PLAYGROUND_ERRORS.VIEW, 'a draft is a string');
+    if (draft.length > REVIEW_DRAFT_MAX) {
       fail(PLAYGROUND_ERRORS.VIEW, `a draft is at most ${REVIEW_DRAFT_MAX} characters`);
     }
-    const value = JSON.stringify({
-      version: DRAFT_VERSION,
-      reviewId: input.reviewId,
-      revision: input.revision,
-      digest: input.digest,
-      draft: input.draft,
-    });
+    const value = JSON.stringify({ version: DRAFT_VERSION, ...fields, draft });
     try {
       storage.setItem(key, value);
     } catch {
@@ -451,8 +496,7 @@ export function createReviewDrafts(options = {}) {
     }
   }
 
-  function discard(ref) {
-    const key = draftKey(ref);
+  function remove(key) {
     try {
       storage.removeItem(key);
     } catch {
@@ -460,5 +504,48 @@ export function createReviewDrafts(options = {}) {
     }
   }
 
-  return Object.freeze({ save, load, discard });
+  function refFields(ref) {
+    return { reviewId: ref.reviewId, revision: ref.revision, digest: ref.digest };
+  }
+
+  function load(ref) {
+    const key = draftKey(ref);
+    const fields = refFields(ref);
+    return read(key, (parsed) => parsed.reviewId === fields.reviewId
+      && parsed.revision === fields.revision
+      && parsed.digest === fields.digest);
+  }
+
+  function save(input) {
+    if (!isPlainObject(input)) fail(PLAYGROUND_ERRORS.VIEW, 'a draft write is an object');
+    const key = draftKey(input);
+    write(key, refFields(input), input.draft);
+  }
+
+  function discard(ref) {
+    remove(draftKey(ref));
+  }
+
+  function loadReply(ref, threadId) {
+    const key = replyDraftKey(ref, threadId);
+    const fields = refFields(ref);
+    return read(key, (parsed) => parsed.reviewId === fields.reviewId
+      && parsed.revision === fields.revision
+      && parsed.digest === fields.digest
+      && parsed.threadId === threadId);
+  }
+
+  function saveReply(input) {
+    if (!isPlainObject(input)) fail(PLAYGROUND_ERRORS.VIEW, 'a reply draft write is an object');
+    const key = replyDraftKey(input, input.threadId);
+    write(key, { ...refFields(input), threadId: input.threadId }, input.draft);
+  }
+
+  function discardReply(ref, threadId) {
+    remove(replyDraftKey(ref, threadId));
+  }
+
+  return Object.freeze({
+    save, load, discard, saveReply, loadReply, discardReply,
+  });
 }

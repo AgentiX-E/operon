@@ -223,6 +223,7 @@ export const REVIEW_THREAD_STATUSES: readonly ['open', 'closed', 'orphaned'];
 export const REVIEW_FILE_STATUSES: readonly ['added', 'modified', 'deleted', 'renamed'];
 export const REVIEW_DRAFT_MAX: 65536;
 export const DRAFT_VERSION: 1;
+export const REVIEW_DECISIONS: readonly ['approve', 'request-changes', 'comment'];
 export interface ReviewLine { readonly kind: 'context' | 'add' | 'delete'; readonly content: string; }
 export interface ReviewHunk { readonly oldStart: number; readonly newStart: number; readonly lines: readonly ReviewLine[]; }
 export interface ReviewFile { readonly path: string; readonly status: string; readonly hunks: readonly ReviewHunk[]; }
@@ -244,7 +245,7 @@ export interface ReviewDocument {
   readonly files: readonly ReviewFile[];
   readonly threads: readonly ReviewThread[];
 }
-export interface ReviewLayoutOptions { activeFile?: string | null; draft?: string; }
+export interface ReviewLayoutOptions { activeFile?: string | null; draft?: string; replies?: Record<string, string>; }
 export interface ReviewLayout {
   readonly reviewId: string;
   readonly revision: string | number;
@@ -264,6 +265,7 @@ export function buildReviewLayout(review: unknown, options?: ReviewLayoutOptions
 export function buildReviewTree(layout: ReviewLayout, labels?: Record<string, string>): RenderElement;
 export interface ReviewDraftRef { reviewId: string; revision: string | number; digest: string; }
 export function draftKey(ref: ReviewDraftRef): string;
+export function replyDraftKey(ref: ReviewDraftRef, threadId: string): string;
 export interface DraftStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -273,6 +275,9 @@ export interface ReviewDrafts {
   save(input: ReviewDraftRef & { draft: string }): void;
   load(ref: ReviewDraftRef): string | null;
   discard(ref: ReviewDraftRef): void;
+  saveReply(input: ReviewDraftRef & { threadId: string; draft: string }): void;
+  loadReply(ref: ReviewDraftRef, threadId: string): string | null;
+  discardReply(ref: ReviewDraftRef, threadId: string): void;
 }
 export function createReviewDrafts(opts: { storage: DraftStorage }): ReviewDrafts;
 export function relativeLuminance(hex: string): number;

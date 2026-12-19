@@ -338,3 +338,164 @@ test('the review surface shows three accessible panes, keeps a draft across relo
     await server.close();
   }
 });
+
+test('the review surface replies to and resolves threads and submits decisions through the action path', { timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-review-actions-'));
+  const forwarded = [];
+  const frames = [];
+  const host = createHost({
+    dir,
+    policies: [
+      {
+        id: 'select.operator',
+        effect: 'permit',
+        subject: { roles: ['operator'] },
+        action: { names: ['view.select'] },
+        resource: { types: ['view'] },
+      },
+      {
+        id: 'review.actions',
+        effect: 'permit',
+        subject: { roles: ['operator'] },
+        action: { names: ['review.reply', 'review.resolve', 'review.decide'] },
+        resource: { types: ['review'] },
+      },
+    ],
+    views: new ViewRegistry(),
+    bus: new LinkageBus({ capacity: 8 }),
+    frames,
+    dispatch: (payload) => {
+      forwarded.push(payload);
+      return { performed: true };
+    },
+  });
+  const boot = host.openSession({ sub: 'user-1', roles: ['operator'], tenant: 't1' });
+  const { gateway } = host;
+  const handle = boot.handle;
+  gateway.push({ sessionId: handle, viewId: 'run.review', payload: reviewPayload(1) });
+  const server = await startShellServer({ gateway, bootSession: handle });
+  let browser = null;
+  try {
+    browser = await launchBrowser();
+    await browser.navigate(`${server.url}/${shellIndex}`);
+    await browser.waitFor("document.querySelector('[data-review-panel]') !== null");
+
+    const initial = await browser.evaluate(`(() => {
+      const panel = document.querySelector('[data-review-panel]');
+      const th1 = panel.querySelector('[data-thread-id="th-1"]');
+      const th2 = panel.querySelector('[data-thread-id="th-2"]');
+      return {
+        status: panel.querySelector('[data-review-status]').textContent,
+        group: panel.querySelector('[role="group"]').getAttribute('aria-label'),
+        decisions: [...panel.querySelectorAll('[data-review-decide]')]
+          .map((b) => [b.getAttribute('data-review-decide'), b.textContent, b.disabled]),
+        replyLabel: th1.querySelector('[data-review-reply]').getAttribute('aria-label'),
+        replyDisabled: th1.querySelector('[data-review-reply-send]').disabled,
+        resolveDisabled: th1.querySelector('[data-review-resolve]').disabled,
+        closedControls: th2.querySelectorAll('[data-review-reply], [data-review-resolve]').length,
+        resolvedBy: th2.textContent,
+      };
+    })()`);
+    assert.equal(initial.status, 'Open review');
+    assert.equal(initial.group, 'Review decision');
+    assert.deepEqual(initial.decisions, [
+      ['approve', 'Approve', false],
+      ['request-changes', 'Request changes', false],
+      ['comment', 'Comment', false],
+    ]);
+    assert.equal(initial.replyLabel, 'Reply to th-1');
+    assert.equal(initial.replyDisabled, true);
+    assert.equal(initial.resolveDisabled, false);
+    assert.equal(initial.closedControls, 0);
+    assert.ok(initial.resolvedBy.includes('Resolved by: bob'));
+
+    // A reply draft persists under the thread key, independently of the
+    // main draft, and a reload restores it.
+    await browser.evaluate("document.querySelector('[data-review-reply=\"th-1\"]').focus()");
+    const replyText = 'agreed, fixing the quote';
+    await browser.send('Input.insertText', { text: replyText });
+    await browser.waitFor(`document.querySelector('[data-review-reply="th-1"]').value === ${JSON.stringify(replyText)}`);
+    const typed = await browser.evaluate(`(() => ({
+      disabled: document.querySelector('[data-review-reply-send="th-1"]').disabled,
+      keys: Object.keys(localStorage),
+      stored: JSON.parse(localStorage.getItem('operon.review.reply.v1:rev-1:r2:d-abc:th-1')),
+    }))()`);
+    assert.equal(typed.disabled, false);
+    assert.deepEqual(typed.keys, ['operon.review.reply.v1:rev-1:r2:d-abc:th-1']);
+    assert.deepEqual(typed.stored, {
+      version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', threadId: 'th-1', draft: replyText,
+    });
+    await browser.navigate(`${server.url}/${shellIndex}`);
+    await browser.waitFor(`document.querySelector('[data-review-reply="th-1"]')?.value === ${JSON.stringify(replyText)}`);
+    const restored = await browser.evaluate(`document.querySelector('[data-review-reply-send="th-1"]').disabled`);
+    assert.equal(restored, false);
+
+    // Enter on the reply button sends review.reply through the action path;
+    // the reply draft is discarded only after the action succeeds.
+    await browser.evaluate("document.querySelector('[data-review-reply-send=\"th-1\"]').focus()");
+    await pressEnter(browser);
+    await until(() => forwarded.length === 1);
+    assert.equal(forwarded[0].actionId, 'review.reply');
+    assert.deepEqual(forwarded[0].args, {
+      viewId: 'run.review', reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', threadId: 'th-1', body: replyText,
+    });
+    assert.equal(typeof forwarded[0].evaluationId, 'string');
+    assert.equal(frames.some((f) => f.hop === 'pep→gateway' && f.payload.effect === 'permit'), true);
+    await browser.waitFor("document.querySelector('[data-review-reply=\"th-1\"]').value === ''");
+    const afterReply = await browser.evaluate(`(() => ({
+      keys: Object.keys(localStorage),
+      disabled: document.querySelector('[data-review-reply-send="th-1"]').disabled,
+      focused: document.activeElement?.getAttribute('data-review-reply'),
+      alert: document.querySelector('[role="alert"]')?.getAttribute('data-error') ?? null,
+    }))()`);
+    assert.deepEqual(afterReply, { keys: [], disabled: true, focused: 'th-1', alert: null });
+
+    // The resolve control sends review.resolve and moves focus to the thread.
+    await browser.evaluate("document.querySelector('[data-review-resolve=\"th-1\"]').focus()");
+    await pressEnter(browser);
+    await until(() => forwarded.length === 2);
+    assert.equal(forwarded[1].actionId, 'review.resolve');
+    assert.deepEqual(forwarded[1].args, {
+      viewId: 'run.review', reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', threadId: 'th-1',
+    });
+    await browser.waitFor("document.activeElement?.getAttribute('data-thread-id') === 'th-1'");
+
+    // A decision button sends review.decide.
+    await browser.evaluate("document.querySelector('[data-review-decide=\"approve\"]').focus()");
+    await pressEnter(browser);
+    await until(() => forwarded.length === 3);
+    assert.equal(forwarded[2].actionId, 'review.decide');
+    assert.deepEqual(forwarded[2].args, {
+      viewId: 'run.review', reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', decision: 'approve',
+    });
+    assert.equal(typeof forwarded[2].evaluationId, 'string');
+    assert.equal(frames.filter((f) => f.hop === 'pep→gateway' && f.payload.effect === 'permit').length >= 3, true);
+
+    // A decided review disables every decision button; the accessibility
+    // tree exposes the state.
+    gateway.push({ sessionId: handle, viewId: 'run.review', payload: reviewPayload(2, { status: 'approved' }) });
+    await browser.waitFor("document.querySelector('[data-lsn=\"2\"]') !== null");
+    const decided = await browser.evaluate(`(() => ({
+      status: document.querySelector('[data-review-status]').textContent,
+      disabled: [...document.querySelectorAll('[data-review-decide]')].map((b) => b.disabled),
+    }))()`);
+    assert.deepEqual(decided, { status: 'Approved', disabled: [true, true, true] });
+    const ax = normalizeAx(await browser.axTree());
+    assert.equal(ax.find((n) => n.role === 'button' && n.name === 'Approve').props.disabled, true);
+
+    // An ended session disables every interactive review control.
+    gateway.push({
+      sessionId: handle, viewId: 'run.review', payload: reviewPayload(3, { status: 'open', agentAlive: false }),
+    });
+    await browser.waitFor("document.querySelector('[data-lsn=\"3\"]') !== null");
+    const gone = await browser.evaluate(`(() => ({
+      reply: document.querySelector('[data-review-reply-send="th-1"]').disabled,
+      resolve: document.querySelector('[data-review-resolve="th-1"]').disabled,
+      decisions: [...document.querySelectorAll('[data-review-decide]')].every((b) => b.disabled),
+    }))()`);
+    assert.deepEqual(gone, { reply: true, resolve: true, decisions: true });
+  } finally {
+    if (browser) await browser.close();
+    await server.close();
+  }
+});
