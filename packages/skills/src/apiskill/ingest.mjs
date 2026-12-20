@@ -21,6 +21,7 @@ import { hash } from '../hash.mjs';
 import {
   API_SKILL_CATALOG_SCHEMA, inputError, isObject, upperSnake, deepFreeze,
 } from './internal.mjs';
+import { deriveSemantics } from './semantics.mjs';
 
 const METHODS = ['GET', 'PUT', 'POST', 'DELETE', 'OPTIONS', 'HEAD', 'PATCH', 'TRACE'];
 const PARAM_ORDER = ['path', 'query', 'header', 'cookie'];
@@ -1017,7 +1018,7 @@ function finalizeOperation(operation) {
     || left.name.localeCompare(right.name));
   const responses = {};
   for (const code of Object.keys(operation.responses).sort()) responses[code] = operation.responses[code];
-  return {
+  const finalized = {
     operationId: operation.operationId,
     method: operation.method,
     pathTemplate: operation.pathTemplate,
@@ -1034,6 +1035,7 @@ function finalizeOperation(operation) {
       .slice()
       .sort((left, right) => left.source.localeCompare(right.source) || left.locator.localeCompare(right.locator)),
   };
+  return { ...finalized, semantics: deriveSemantics(finalized) };
 }
 
 function descriptorList(value, name) {

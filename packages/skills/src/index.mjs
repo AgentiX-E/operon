@@ -17,4 +17,8 @@ export {
   ingestApiSkill, classifyEnvironment, normalizePathTemplate,
   composeSkill, API_SKILL_ENVIRONMENT_PARAMETER, validateSkill,
   toArazzo, ARAZZO_VERSION,
+  API_SKILL_SEMANTICS_SCHEMA, singularEntity, semanticTypeOfField, deriveSemantics, responseIdPath,
+  PROJECTION_DEFAULT_MAX_BYTES, projectResponse,
+  API_SKILL_MCP_SCHEMA, toMcpTools,
+  API_SKILL_PLANNER_SCHEMA, plannerCatalogView, planSkill,
 } from './apiskill/index.mjs';

@@ -4,6 +4,10 @@ import {
   API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, API_SKILL_ENVIRONMENT_PARAMETER,
   ARAZZO_VERSION, ApiSkillError, ingestApiSkill, classifyEnvironment, normalizePathTemplate,
   composeSkill, validateSkill, toArazzo,
+  API_SKILL_SEMANTICS_SCHEMA, singularEntity, semanticTypeOfField, deriveSemantics, responseIdPath,
+  PROJECTION_DEFAULT_MAX_BYTES, projectResponse,
+  API_SKILL_MCP_SCHEMA, toMcpTools,
+  API_SKILL_PLANNER_SCHEMA, plannerCatalogView, planSkill,
 } from '../src/index.mjs';
 
 const errorOf = (code) => (err) => err instanceof ApiSkillError && err.code === code;
@@ -355,7 +359,7 @@ test('INGEST curl tokenizes shell forms, maps auth to refs and quarantines subst
   assert.equal(catalog.sources.curl, CURL_EXTRA.length + 2);
   assert.ok(catalog.ignoredCode.some((entry) => entry.source === 'curl' && entry.kind === 'shell-substitution' && entry.bytes > 0));
   const serialized = JSON.stringify(catalog);
-  for (const secret of ['CURL_SECRET_TOKEN', 'curl_secret_pw_1', 'CURL_COOKIE_SECRET', 'date']) {
+  for (const secret of ['CURL_SECRET_TOKEN', 'curl_secret_pw_1', 'CURL_COOKIE_SECRET', '$(date)']) {
     assert.equal(serialized.includes(secret), false, `leaked ${secret}`);
   }
   const create = catalog.operations.find((op) => op.operationId === 'postOrders' && op.method === 'POST');
@@ -1414,4 +1418,516 @@ test('INGEST covers remaining adapter forms: api-key headers, --form and raw bod
   const keyed = headerAuth.operations.find((op) => op.pathTemplate === '/keyed');
   assert.deepEqual(keyed.auth, { type: 'apiKey', headerName: 'X-API-Key', secretRef: '$secrets.API_KEY' });
   assert.equal(JSON.stringify(headerAuth).includes('POSTMAN_HEADER_SECRET'), false);
+});
+
+// ── Semantics, projection, MCP export and planner abstraction ─────────────
+
+const SEMANTIC_SPEC = {
+  openapi: '3.0.3',
+  paths: {
+    '/people': {
+      post: {
+        operationId: 'createPerson',
+        summary: 'Create a person',
+        requestBody: {
+          content: { 'application/json': { schema: { type: 'object', required: ['name'], properties: { name: { type: 'string' } } } } },
+        },
+        responses: { '201': { description: 'created', content: { 'application/json': { example: { data: { id: 'p-1' } } } } } },
+      },
+    },
+    '/films': {
+      post: {
+        operationId: 'createFilm',
+        summary: 'Create a film',
+        requestBody: {
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['title', 'star_id'],
+                properties: { title: { type: 'string' }, star_id: { type: 'string', 'x-semantic-type': 'PersonId' }, rating: { type: 'number' } },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'created',
+            content: {
+              'application/json': {
+                schema: { type: 'object', properties: { data: { type: 'object', properties: { id: { type: 'string', 'x-semantic-type': 'MovieId' } } } } },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/movies': {
+      get: {
+        operationId: 'listMovies',
+        summary: 'List movies',
+        parameters: [{ name: 'page', in: 'query', required: true, schema: { type: 'integer' } }],
+        responses: {
+          '200': {
+            description: 'ok',
+            content: { 'application/json': { schema: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' } } } } } },
+          },
+        },
+      },
+    },
+    '/movies/{movieId}': {
+      get: {
+        operationId: 'getMovie',
+        summary: 'Get the movie',
+        parameters: [{ name: 'movieId', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'ok', content: { 'application/json': { example: { id: 'm-1' } } } } },
+      },
+      patch: {
+        operationId: 'rateMovie',
+        summary: 'Rate a movie',
+        parameters: [{ name: 'movieId', in: 'path', required: true, schema: { type: 'string', 'x-taxi-type': { name: 'TmdbMovieId' } } }],
+        responses: { '200': { description: 'ok' } },
+      },
+      delete: {
+        operationId: 'removeMovie',
+        summary: 'Remove a movie',
+        parameters: [{ name: 'movieId', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { '204': { description: 'gone' } },
+      },
+    },
+    '/weird': { get: { operationId: 'doWeird', summary: 'Weird thing' } },
+  },
+};
+
+const semanticCatalog = () => ingestApiSkill({ openapi: [SEMANTIC_SPEC] });
+
+test('SEMANTICS derives entity, action and typed edges and attaches them to catalog operations', () => {
+  assert.equal(API_SKILL_SEMANTICS_SCHEMA, 'operon.apiskill.semantics/v1');
+  assert.equal(singularEntity('categories'), 'category');
+  assert.equal(singularEntity('address'), 'address');
+  assert.equal(singularEntity('people'), 'person');
+  assert.equal(singularEntity('statuses'), 'status');
+  assert.equal(singularEntity('--'), '');
+  assert.equal(singularEntity('Movies'), 'movie');
+  assert.equal(semanticTypeOfField('orderId', ''), 'OrderId');
+  assert.equal(semanticTypeOfField('order_id', ''), 'OrderId');
+  assert.equal(semanticTypeOfField('CUSTOMER_ID', ''), 'CustomerId');
+  assert.equal(semanticTypeOfField('id', 'order'), 'OrderId');
+  assert.equal(semanticTypeOfField('ID', 'order'), 'OrderId');
+  assert.equal(semanticTypeOfField('id', ''), null);
+  assert.equal(semanticTypeOfField('title', 'order'), null);
+  assert.equal(semanticTypeOfField('paid', ''), null);
+  assert.equal(semanticTypeOfField('_id', ''), null);
+  assert.equal(semanticTypeOfField('__id', ''), null);
+
+  const catalog = semanticCatalog();
+  const byId = new Map(catalog.operations.map((op) => [op.operationId, op]));
+  assert.equal(Object.isFrozen(byId.get('createFilm').semantics), true);
+  assert.deepEqual(byId.get('createPerson').semantics, {
+    schema: API_SKILL_SEMANTICS_SCHEMA, entity: 'person', action: 'create', consumes: [], produces: ['PersonId'],
+  });
+  assert.deepEqual(byId.get('createFilm').semantics, {
+    schema: API_SKILL_SEMANTICS_SCHEMA, entity: 'film', action: 'create', consumes: ['PersonId'], produces: ['MovieId'],
+  });
+  assert.deepEqual(byId.get('listMovies').semantics, {
+    schema: API_SKILL_SEMANTICS_SCHEMA, entity: 'movie', action: 'list', consumes: [], produces: ['MovieId'],
+  });
+  assert.deepEqual(byId.get('getMovie').semantics, {
+    schema: API_SKILL_SEMANTICS_SCHEMA, entity: 'movie', action: 'read', consumes: ['MovieId'], produces: ['MovieId'],
+  });
+  assert.deepEqual(byId.get('rateMovie').semantics, {
+    schema: API_SKILL_SEMANTICS_SCHEMA, entity: 'movie', action: 'update', consumes: ['TmdbMovieId'], produces: [],
+  });
+  assert.deepEqual(byId.get('removeMovie').semantics, {
+    schema: API_SKILL_SEMANTICS_SCHEMA, entity: 'movie', action: 'delete', consumes: ['MovieId'], produces: [],
+  });
+  assert.deepEqual(byId.get('doWeird').semantics, {
+    schema: API_SKILL_SEMANTICS_SCHEMA, entity: 'weird', action: 'read', consumes: [], produces: [],
+  });
+
+  // Degenerate inputs stay deterministic and total.
+  assert.deepEqual(deriveSemantics(null), {
+    schema: API_SKILL_SEMANTICS_SCHEMA, entity: '', action: 'read', consumes: [], produces: [],
+  });
+  assert.deepEqual(deriveSemantics({ method: 'WEIRD', operationId: '', pathTemplate: '' }).action, 'read');
+  assert.equal(deriveSemantics({ method: 'TRACE', operationId: '', pathTemplate: '/' }).action, 'read');
+  assert.equal(deriveSemantics({ method: 'GET', operationId: 'toggle', pathTemplate: '/orders' }).entity, 'order');
+  assert.equal(deriveSemantics({ method: 'GET', operationId: 'broken', pathTemplate: '/{broken/items' }).entity, 'broken');
+  assert.equal(deriveSemantics({ method: 'GET', operationId: 'empty', pathTemplate: '/{}/items' }).entity, '');
+  assert.equal(deriveSemantics({ method: 'GET', operationId: 'leading', pathTemplate: '/{orderId}/items' }).entity, 'item');
+
+  // A root schema id (no example, no wrapper) and a non-collection path with
+  // no extractable id keep `produces` conservative.
+  const schemaRoot = {
+    method: 'GET', operationId: 'getGame', pathTemplate: '/games/{gameId}',
+    parameters: [{ name: 'gameId', in: 'path', required: true, schema: { type: 'string' } }],
+    responses: { '200': { schema: { type: 'object', properties: { id: { type: 'string' } } } } },
+  };
+  assert.equal(responseIdPath(schemaRoot), 'body.id');
+  assert.deepEqual(deriveSemantics(schemaRoot).produces, ['GameId']);
+  assert.deepEqual(deriveSemantics(schemaRoot).consumes, ['GameId']);
+  assert.deepEqual(deriveSemantics({
+    method: 'GET', operationId: 'root', pathTemplate: '/', responses: { '200': { example: { id: 'x' } } },
+  }).produces, []);
+  const looseBody = deriveSemantics({
+    method: 'POST', operationId: 'createWidget', pathTemplate: '/widgets',
+    requestBody: { schema: { type: 'object', properties: { widgetId: { type: 'string' } } } },
+  });
+  assert.deepEqual(looseBody.consumes, []);
+  assert.deepEqual(looseBody.produces, ['WidgetId']);
+
+  // Response id locations: root example, wrapped example, wrapped schema and
+  // array item schema; missing responses fall back to `body.id`.
+  assert.equal(responseIdPath({ responses: { '200': { example: { id: 'x' } } } }), 'body.id');
+  assert.equal(responseIdPath({ responses: { '200': { example: { data: { id: 'x' } } } } }), 'body.data.id');
+  assert.equal(responseIdPath({ responses: { '200': { schema: { type: 'object', properties: { data: { type: 'object', properties: { id: { type: 'string' } } } } } } } }), 'body.data.id');
+  assert.equal(responseIdPath({ responses: { '500': { description: 'boom' } } }), 'body.id');
+  assert.equal(responseIdPath({ responses: { '200': { example: { data: { other: 1 } } } } }), 'body.id');
+  assert.equal(responseIdPath({ responses: { '200': { example: [1, 2] } } }), 'body.id');
+  assert.equal(responseIdPath({ responses: {} }), 'body.id');
+  assert.equal(responseIdPath(null), 'body.id');
+});
+
+test('COMPOSE uses semantic types for producer binding and synthesizes required body fields from schema', () => {
+  const catalog = semanticCatalog();
+  const skill = composeSkill({ catalog, task: 'create a film then get the movie' });
+  assert.equal(skill.steps.length, 2);
+  const [film, movie] = skill.steps;
+  assert.equal(film.operationId, 'createFilm');
+  assert.equal(film.safety, 'write');
+  assert.deepEqual(film.inputs.body, { title: '{{input.title}}', star_id: '{{input.star_id}}' });
+  assert.deepEqual(Object.keys(skill.inputs).sort(), ['star_id', 'title']);
+  assert.deepEqual(film.extract, { outputs: { id: 'body.data.id' } });
+  assert.equal(movie.operationId, 'getMovie');
+  assert.equal(movie.safety, 'read');
+  assert.equal(movie.inputs.path.movieId, `{{steps.${film.stepId}.outputs.id}}`);
+  assert.equal(validateSkill(skill, catalog).ok, true);
+  assert.equal(toArazzo(skill, catalog).workflows[0].steps[0].outputs.id, '$response.body#/data/id');
+
+  // A required query parameter is bound as an input; optional schema properties
+  // and missing request bodies add no bindings.
+  const list = composeSkill({ catalog, task: 'list movies' });
+  assert.deepEqual(list.steps[0].inputs.query, { page: '{{input.page}}' });
+  const removed = composeSkill({ catalog, task: 'remove a movie' });
+  assert.deepEqual(removed.steps[0].inputs.path, { movieId: '{{input.movieId}}' });
+  assert.deepEqual(removed.steps[0].inputs.body, {});
+
+  // A POST to a one-segment collection produces the entity id even without a
+  // response schema, so a later step can bind to it.
+  const collectionCatalog = ingestApiSkill({
+    openapi: [{
+      openapi: '3.0.3',
+      paths: {
+        '/notes': { post: { operationId: 'createNote', summary: 'Create a note', responses: { '201': { description: 'created' } } } },
+        '/notes/{noteId}': {
+          get: {
+            operationId: 'readNote',
+            summary: 'Read a note',
+            parameters: [{ name: 'noteId', in: 'path', required: true, schema: { type: 'string' } }],
+            responses: { '200': { description: 'ok' } },
+          },
+        },
+      },
+    }],
+  });
+  const notes = composeSkill({ catalog: collectionCatalog, task: 'create a note then read the note' });
+  assert.equal(notes.steps[0].extract.outputs.id, 'body.id');
+  assert.equal(notes.steps[1].inputs.path.noteId, `{{steps.${notes.steps[0].stepId}.outputs.id}}`);
+  assert.deepEqual(collectionCatalog.operations.find((op) => op.operationId === 'createNote').semantics.produces, ['NoteId']);
+
+  // A raw text body (non-object example, schema-less) and an object schema
+  // without a `required` list add no synthesized body bindings.
+  const rawText = ingestApiSkill({ curl: ['curl -X POST https://api.example.com/notes -d hello'] });
+  assert.deepEqual(composeSkill({ catalog: rawText, task: 'post notes' }).steps[0].inputs.body, {});
+  const looseCatalog = ingestApiSkill({
+    openapi: [{
+      openapi: '3.0.3',
+      paths: {
+        '/drafts': {
+          post: {
+            operationId: 'draftNote',
+            summary: 'Draft note',
+            requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { title: { type: 'string' } } } } } },
+            responses: { '201': { description: 'ok' } },
+          },
+        },
+      },
+    }],
+  });
+  assert.deepEqual(composeSkill({ catalog: looseCatalog, task: 'draft a note' }).steps[0].inputs.body, {});
+});
+
+test('PROJECTION resolves declared outputs, reports missing paths and enforces a byte budget', () => {
+  assert.equal(PROJECTION_DEFAULT_MAX_BYTES, 65536);
+  const catalog = semanticCatalog();
+  const base = composeSkill({ catalog, task: 'get the movie' });
+  const skill = JSON.parse(JSON.stringify(base));
+  skill.steps[0].extract.outputs = {
+    id: 'body.data.id', list: 'body.items', qty: 'body.items.0.qty', bad: 'body.items.x',
+    direct: 'meta.id', nil: 'body.nothing.deep', gap: 'body.items..qty', none: 'body.missing',
+  };
+  const body = { data: { id: 'm-1' }, items: [{ qty: 3 }, { qty: 4 }], meta: { id: 9 }, nothing: null };
+  const full = projectResponse(skill, skill.steps[0].stepId, body);
+  assert.deepEqual(full.outputs, { direct: 9, id: 'm-1', list: [{ qty: 3 }, { qty: 4 }], qty: 3 });
+  assert.deepEqual(full.missing, ['bad', 'gap', 'nil', 'none']);
+  assert.deepEqual(full.omitted, []);
+  assert.equal(full.truncated, false);
+  assert.equal(full.maxBytes, PROJECTION_DEFAULT_MAX_BYTES);
+  assert.equal(full.bytes, Buffer.byteLength(JSON.stringify(full.outputs), 'utf8'));
+  assert.equal(Object.isFrozen(full), true);
+
+  const small = projectResponse(skill, skill.steps[0].stepId, body, { maxBytes: 6 });
+  assert.deepEqual(small.outputs, { direct: 9, id: 'm-1' });
+  assert.deepEqual(small.omitted, ['list', 'qty']);
+  assert.equal(small.truncated, true);
+  assert.equal(small.bytes, Buffer.byteLength(JSON.stringify({ direct: 9, id: 'm-1' }), 'utf8'));
+
+  const bare = JSON.parse(JSON.stringify(base));
+  delete bare.steps[0].extract;
+  const empty = projectResponse(bare, bare.steps[0].stepId, body);
+  assert.deepEqual(empty.outputs, {});
+  assert.deepEqual(empty.missing, []);
+  assert.equal(empty.bytes, 2);
+
+  assert.throws(() => projectResponse(null, 'x', {}), errorOf(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => projectResponse(skill, '', {}), errorOf(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => projectResponse(skill, 'missing-step', {}), errorOf(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => projectResponse(skill, skill.steps[0].stepId, {}, null), errorOf(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => projectResponse(skill, skill.steps[0].stepId, {}, { maxBytes: 0 }), errorOf(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => projectResponse(skill, skill.steps[0].stepId, {}, { maxBytes: '5' }), errorOf(API_SKILL_ERRORS.INPUT));
+});
+
+test('EXPORT toMcpTools emits hardened schemas, annotations and secret references only', () => {
+  assert.equal(API_SKILL_MCP_SCHEMA, 'operon.apiskill.mcp/v1');
+  const catalog = ingestApiSkill({
+    openapi: [{
+      openapi: '3.0.3',
+      servers: [{ url: 'https://api.example.com' }],
+      components: { securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer' } } },
+      security: [{ bearerAuth: [] }],
+      paths: {
+        '/orders': {
+          post: {
+            operationId: 'createOrder',
+            summary: 'Create an order',
+            description: 'Creates one.',
+            requestBody: {
+              content: { 'application/json': { schema: { type: 'object', required: ['item'], properties: { item: { type: 'string' }, note: { type: 'string' } } } } },
+            },
+            responses: { '201': { description: 'created' } },
+          },
+        },
+        '/orders/{orderId}': {
+          get: {
+            operationId: 'getOrder',
+            summary: 'Get an order',
+            parameters: [
+              { name: 'orderId', in: 'path', required: true, schema: { type: 'string' } },
+              { name: 'verbose', in: 'query', required: false, schema: { type: 'boolean' } },
+            ],
+            responses: { '200': { description: 'ok' } },
+          },
+          put: { operationId: 'putOrder', parameters: [{ name: 'orderId', in: 'path', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'ok' } } },
+          patch: { operationId: 'patchOrder', parameters: [{ name: 'orderId', in: 'path', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'ok' } } },
+          delete: { operationId: 'deleteOrder', parameters: [{ name: 'orderId', in: 'path', required: true, schema: { type: 'string' } }], responses: { '204': { description: 'gone' } } },
+        },
+      },
+    }],
+  });
+  const exported = toMcpTools(catalog);
+  assert.equal(exported.schema, API_SKILL_MCP_SCHEMA);
+  assert.equal(exported.environment, 'non-prod');
+  assert.equal(exported.baseUrl, null);
+  assert.deepEqual(exported.tools.map((tool) => tool.name).sort(), ['createOrder', 'deleteOrder', 'getOrder', 'patchOrder', 'putOrder']);
+
+  const tools = new Map(exported.tools.map((tool) => [tool.name, tool]));
+  const create = tools.get('createOrder');
+  assert.equal(create.description, 'Create an order — Creates one.');
+  assert.deepEqual(create.inputSchema, {
+    type: 'object',
+    properties: { item: { type: 'string' }, note: { type: 'string' } },
+    required: ['item'],
+  });
+  assert.deepEqual(create.annotations, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
+  assert.equal(create.xOperon.auth.secretRef, '$secrets.BEARER_AUTH');
+  assert.equal(create.xOperon.safety, 'write');
+  assert.deepEqual(create.xOperon.servers, ['https://api.example.com']);
+  assert.equal(create.xOperon.semantics.action, 'create');
+
+  const get = tools.get('getOrder');
+  assert.equal(get.description, 'Get an order');
+  assert.deepEqual(get.inputSchema, {
+    type: 'object',
+    properties: { orderId: { type: 'string' }, verbose: { type: 'boolean' } },
+    required: ['orderId'],
+  });
+  assert.deepEqual(get.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true });
+  assert.deepEqual(tools.get('putOrder').annotations, { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true });
+  assert.deepEqual(tools.get('patchOrder').annotations, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
+  assert.deepEqual(tools.get('deleteOrder').annotations, { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true });
+
+  const prod = toMcpTools(catalog, { environment: 'prod' });
+  assert.equal(prod.environment, 'prod');
+  assert.equal(prod.baseUrl, 'https://api.example.com');
+
+  // Minimal hand-built operations tolerate absent optional fields, sanitize
+  // tool names and fall back to positional names when nothing remains.
+  const minimal = toMcpTools({
+    operations: [
+      {
+        operationId: 'get_Orders', method: 'HEAD', pathTemplate: '/a',
+        parameters: [null, { name: 'q', in: 'query', required: true }, { name: 'flag', in: 'query', required: false }],
+      },
+      { operationId: '', method: 'GET', pathTemplate: '/b' },
+      {
+        operationId: 'get.orders', method: 'POST', pathTemplate: '/c',
+        parameters: [{ name: 'title', in: 'query', required: true }],
+        requestBody: { schema: { type: 'object', properties: { title: { type: 'string' } } } },
+      },
+      null,
+    ],
+  });
+  assert.equal(minimal.tools[0].name, 'get_Orders');
+  assert.equal(minimal.tools[0].description, '');
+  assert.deepEqual(minimal.tools[0].inputSchema, {
+    type: 'object',
+    properties: { q: { type: 'string' }, flag: { type: 'string' } },
+    required: ['q'],
+  });
+  assert.equal(minimal.tools[0].xOperon.auth, null);
+  assert.equal(minimal.tools[1].name, 'tool_2');
+  assert.equal(minimal.tools[2].name, 'get_orders');
+  assert.deepEqual(minimal.tools[2].inputSchema.required, ['title']);
+  assert.equal(minimal.tools[3].name, 'tool_4');
+  assert.equal(minimal.tools[3].xOperon.operationId, '');
+
+  assert.throws(() => toMcpTools(null), errorOf(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => toMcpTools({ operations: 'nope' }), errorOf(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => toMcpTools(catalog, null), errorOf(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => toMcpTools(catalog, { environment: 'qa' }), errorOf(API_SKILL_ERRORS.INPUT));
+});
+
+test('PLANNER wraps a provider-agnostic proposal with validation and deterministic fallback', async () => {
+  assert.equal(API_SKILL_PLANNER_SCHEMA, 'operon.apiskill.planner/v1');
+  const catalog = semanticCatalog();
+  const view = plannerCatalogView(catalog);
+  assert.equal(view.schema, API_SKILL_PLANNER_SCHEMA);
+  assert.equal(Object.isFrozen(view), true);
+  assert.equal(Object.isFrozen(view.operations), true);
+  assert.deepEqual(view.operations.find((op) => op.operationId === 'createFilm'), {
+    operationId: 'createFilm',
+    method: 'POST',
+    pathTemplate: '/films',
+    summary: 'Create a film',
+    semantics: { entity: 'film', action: 'create', consumes: ['PersonId'], produces: ['MovieId'] },
+    parameters: [],
+    bodyFields: ['star_id', 'title'],
+  });
+  assert.deepEqual(view.operations.find((op) => op.operationId === 'getMovie').parameters, [
+    { name: 'movieId', in: 'path', required: true },
+  ]);
+  const bareView = plannerCatalogView({
+    operations: [
+      { operationId: 'bareOp', method: 'GET', pathTemplate: '/bare' },
+      {
+        operationId: 'schemaNoRequired', method: 'POST', pathTemplate: '/x',
+        requestBody: { schema: { type: 'object', properties: { title: { type: 'string' } } } },
+      },
+      null,
+    ],
+  });
+  assert.deepEqual(bareView.operations[0].bodyFields, []);
+  assert.deepEqual(bareView.operations[1].bodyFields, []);
+  assert.equal(bareView.operations[2].operationId, '');
+  assert.throws(() => plannerCatalogView(null), errorOf(API_SKILL_ERRORS.INPUT));
+
+  const task = 'create a film then get the movie';
+  const expected = composeSkill({ catalog, task });
+  const accepted = await planSkill({
+    catalog,
+    task,
+    planner: {
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      propose: async (request) => {
+        assert.equal(Object.isFrozen(request), true);
+        assert.equal(request.schema, API_SKILL_PLANNER_SCHEMA);
+        assert.equal(request.skillSchema, API_SKILL_SCHEMA);
+        assert.equal(request.task, task);
+        assert.equal(request.catalog.operations.length, catalog.operations.length);
+        return JSON.parse(JSON.stringify(expected));
+      },
+    },
+  });
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.source, 'planner');
+  assert.equal(accepted.provider, 'deepseek');
+  assert.equal(accepted.model, 'deepseek-chat');
+  assert.deepEqual(accepted.errors, []);
+  assert.equal(validateSkill(accepted.skill, catalog).ok, true);
+  assert.deepEqual(accepted.skill, expected);
+
+  const invalid = await planSkill({
+    catalog,
+    task,
+    planner: {
+      provider: 'local',
+      propose: () => ({
+        schema: API_SKILL_SCHEMA, name: 'broken', version: '0.1.0', task, inputs: {},
+        steps: [{ stepId: 's', operationId: 'missing', method: 'GET', path: '/none', inputs: { path: {}, query: {}, body: {} }, extract: { outputs: {} } }],
+      }),
+    },
+  });
+  assert.equal(invalid.source, 'deterministic');
+  assert.equal(invalid.model, null);
+  assert.equal(invalid.errors.length, 1);
+  assert.equal(invalid.errors[0].stage, 'validate');
+  assert.equal(invalid.errors[0].code, API_SKILL_ERRORS.UNKNOWN_OPERATION);
+  assert.equal(validateSkill(invalid.skill, catalog).ok, true);
+  assert.deepEqual(invalid.skill, expected);
+
+  const thrown = await planSkill({
+    catalog,
+    task,
+    planner: { provider: 'local', propose: async () => { throw new Error('transport down'); } },
+  });
+  assert.equal(thrown.source, 'deterministic');
+  assert.equal(thrown.errors[0].stage, 'propose');
+  assert.equal(thrown.errors[0].message, 'transport down');
+  assert.deepEqual(thrown.skill, expected);
+
+  const stringThrow = await planSkill({
+    catalog,
+    task,
+    name: 'planned-flow',
+    version: '1.2.3',
+    inputs: { title: { type: 'string' }, star_id: { type: 'string' } },
+    planner: { provider: 'local', propose: () => { throw 'boom'; } },
+  });
+  assert.equal(stringThrow.errors[0].message, 'boom');
+  assert.equal(stringThrow.skill.name, 'planned-flow');
+  assert.equal(stringThrow.skill.version, '1.2.3');
+  assert.equal(stringThrow.skill.inputs.title.type, 'string');
+
+  const garbage = await planSkill({ catalog, task, planner: { provider: 'local', propose: () => 'nope' } });
+  assert.equal(garbage.source, 'deterministic');
+  assert.equal(garbage.errors[0].stage, 'validate');
+  assert.equal(garbage.errors[0].code, API_SKILL_ERRORS.INPUT);
+
+  const circular = {};
+  circular.self = circular;
+  const cyclic = await planSkill({ catalog, task, planner: { provider: 'local', propose: () => circular } });
+  assert.equal(cyclic.source, 'deterministic');
+  assert.equal(cyclic.errors[0].stage, 'validate');
+  assert.equal(cyclic.errors[0].code, API_SKILL_ERRORS.INPUT);
+
+  await assert.rejects(planSkill(null), errorOf(API_SKILL_ERRORS.INPUT));
+  await assert.rejects(planSkill({ catalog: null, task, planner: { provider: 'p', propose: () => null } }), errorOf(API_SKILL_ERRORS.INPUT));
+  await assert.rejects(planSkill({ catalog, task: '   ', planner: { provider: 'p', propose: () => null } }), errorOf(API_SKILL_ERRORS.INPUT));
+  await assert.rejects(planSkill({ catalog, task, planner: null }), errorOf(API_SKILL_ERRORS.INPUT));
+  await assert.rejects(planSkill({ catalog, task, planner: { provider: '', propose: () => null } }), errorOf(API_SKILL_ERRORS.INPUT));
+  await assert.rejects(planSkill({ catalog, task, planner: { provider: 'p', propose: 'nope' } }), errorOf(API_SKILL_ERRORS.INPUT));
+  await assert.rejects(planSkill({ catalog, task, name: '', planner: { provider: 'p', propose: () => null } }), errorOf(API_SKILL_ERRORS.INPUT));
+  await assert.rejects(planSkill({ catalog, task, version: 2, planner: { provider: 'p', propose: () => null } }), errorOf(API_SKILL_ERRORS.INPUT));
+  await assert.rejects(planSkill({ catalog, task, inputs: [], planner: { provider: 'p', propose: () => null } }), errorOf(API_SKILL_ERRORS.INPUT));
 });

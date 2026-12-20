@@ -10,6 +10,7 @@ import {
   inputError, isObject, deepFreeze,
 } from './internal.mjs';
 import { validateSkill } from './validate.mjs';
+import { deriveSemantics, responseIdPath, semanticTypeOfField } from './semantics.mjs';
 
 export { API_SKILL_SCHEMA };
 export const API_SKILL_ENVIRONMENT_PARAMETER = 'ENVIRONMENT';
@@ -76,6 +77,8 @@ function scoreOperation(clauseWords, operation, methodHint) {
     if (group && [...group].some((token) => opWords.has(token))) score += 0.75;
   }
   if (methodHint !== null && operation.method === methodHint) score += 2;
+  const semantics = operation.semantics ?? deriveSemantics(operation);
+  if (semantics.entity !== '' && clauseWords.includes(stemWord(semantics.entity))) score += 1;
   const segments = operation.pathTemplate
     .split('/')
     .filter((segment) => segment !== '' && !/^\{.*\}$/.test(segment))
@@ -122,15 +125,31 @@ function resourceOfField(fieldName) {
   return match[1].replace(/[^A-Za-z0-9]/g, '').toLowerCase();
 }
 
-function findProducer(stepRecords, index, resource) {
-  if (resource === null) return null;
+function findProducer(stepRecords, index, resource, semanticType) {
   for (let at = index - 1; at >= 0; at -= 1) {
-    const root = stepRecords[at].op.pathTemplate.split('/').filter(Boolean)[0];
-    if (root && !root.startsWith('{') && stemWord(root.toLowerCase()) === resource) {
-      return { stepId: stepRecords[at].stepId, output: 'id' };
+    const op = stepRecords[at].op;
+    if (semanticType !== null) {
+      const semantics = op.semantics ?? deriveSemantics(op);
+      if (semantics.produces.includes(semanticType)) return { stepId: stepRecords[at].stepId, output: 'id' };
+    }
+    if (resource !== null) {
+      const root = op.pathTemplate.split('/').filter(Boolean)[0];
+      if (root && !root.startsWith('{') && stemWord(root.toLowerCase()) === resource) {
+        return { stepId: stepRecords[at].stepId, output: 'id' };
+      }
     }
   }
   return null;
+}
+
+function bodyFieldNames(op) {
+  const body = op.requestBody;
+  if (!isObject(body)) return [];
+  if (isObject(body.example)) return Object.keys(body.example);
+  const schema = isObject(body.schema) ? body.schema : null;
+  if (schema === null || !isObject(schema.properties)) return [];
+  const required = Array.isArray(schema.required) ? schema.required : [];
+  return required.filter((field) => typeof field === 'string' && isObject(schema.properties[field]));
 }
 
 function kebabId(operationId) {
@@ -207,10 +226,11 @@ export function composeSkill(options = {}) {
 
   const steps = stepRecords.map((record, index) => {
     const { op } = record;
+    const entity = (op.semantics ?? deriveSemantics(op)).entity;
     const pathBindings = {};
     for (const name of pathParamNames(op.pathTemplate)) {
       const resource = resourceOfField(name);
-      let producer = findProducer(stepRecords, index, resource);
+      let producer = findProducer(stepRecords, index, resource, semanticTypeOfField(name, entity));
       if (producer === null && name.toLowerCase() === 'id' && index > 0) {
         producer = { stepId: stepRecords[index - 1].stepId, output: 'id' };
       }
@@ -231,17 +251,15 @@ export function composeSkill(options = {}) {
       }
     }
     const bodyBindings = {};
-    if (op.requestBody && isObject(op.requestBody.example)) {
-      for (const field of Object.keys(op.requestBody.example)) {
-        const producer = findProducer(stepRecords, index, resourceOfField(field));
-        if (producer !== null) {
-          bodyBindings[field] = `{{steps.${producer.stepId}.outputs.${producer.output}}}`;
-          continue;
-        }
-        const key = safeInputKey(field);
-        declareInput(key);
-        bodyBindings[field] = `{{input.${key}}}`;
+    for (const field of bodyFieldNames(op)) {
+      const producer = findProducer(stepRecords, index, resourceOfField(field), semanticTypeOfField(field, ''));
+      if (producer !== null) {
+        bodyBindings[field] = `{{steps.${producer.stepId}.outputs.${producer.output}}}`;
+        continue;
       }
+      const key = safeInputKey(field);
+      declareInput(key);
+      bodyBindings[field] = `{{input.${key}}}`;
     }
     const safety = op.method === 'GET' || op.method === 'HEAD' ? 'read' : 'write';
     return {
@@ -251,7 +269,7 @@ export function composeSkill(options = {}) {
       path: op.pathTemplate,
       safety,
       inputs: { path: pathBindings, query: queryBindings, body: bodyBindings },
-      extract: { outputs: { id: 'body.id' } },
+      extract: { outputs: { id: responseIdPath(op) } },
       successCriteria: [{ condition: 'status-in', status: successStatuses(op.method) }],
       onSuccess: index === stepRecords.length - 1
         ? [{ name: 'complete', type: 'end' }]

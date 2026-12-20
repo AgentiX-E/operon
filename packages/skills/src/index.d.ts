@@ -142,7 +142,18 @@ export const API_SKILL_SCHEMA: 'operon.apiskill.skill/v1';
 export const API_SKILL_ERRORS: Readonly<Record<string, string>>;
 export const API_SKILL_ENVIRONMENT_PARAMETER: 'ENVIRONMENT';
 export const ARAZZO_VERSION: '1.0.1';
+export const API_SKILL_SEMANTICS_SCHEMA: 'operon.apiskill.semantics/v1';
+export const PROJECTION_DEFAULT_MAX_BYTES: 65536;
+export const API_SKILL_MCP_SCHEMA: 'operon.apiskill.mcp/v1';
+export const API_SKILL_PLANNER_SCHEMA: 'operon.apiskill.planner/v1';
 export class ApiSkillError extends Error { code: string; details: Record<string, unknown> }
+export interface ApiOperationSemantics {
+  schema: 'operon.apiskill.semantics/v1';
+  entity: string;
+  action: 'read' | 'list' | 'search' | 'create' | 'update' | 'delete' | 'pay';
+  consumes: string[];
+  produces: string[];
+}
 export interface ApiCatalogOperation {
   operationId: string;
   method: string;
@@ -156,6 +167,7 @@ export interface ApiCatalogOperation {
   auth: Record<string, unknown> | null;
   servers: Array<{ url: string; environment: 'non-prod' | 'prod' }>;
   provenance: Array<{ source: string; locator: string }>;
+  semantics?: ApiOperationSemantics;
 }
 export interface ApiCatalog {
   schema: 'operon.apiskill.catalog/v1';
@@ -176,3 +188,53 @@ export function composeSkill(options: {
 }): Record<string, unknown>;
 export function validateSkill(skill: Record<string, unknown>, catalog: ApiCatalog): { ok: true; steps: number };
 export function toArazzo(skill: Record<string, unknown>, catalog: ApiCatalog): Record<string, unknown>;
+export function singularEntity(segment: string): string;
+export function semanticTypeOfField(fieldName: string, entity?: string): string | null;
+export function deriveSemantics(operation: Record<string, unknown> | null | undefined): ApiOperationSemantics;
+export function responseIdPath(operation: Record<string, unknown> | null | undefined): string;
+export interface ProjectedResponse {
+  stepId: string;
+  outputs: Record<string, unknown>;
+  missing: string[];
+  omitted: string[];
+  truncated: boolean;
+  bytes: number;
+  maxBytes: number;
+}
+export function projectResponse(
+  skill: Record<string, unknown>, stepId: string, body: unknown, options?: { maxBytes?: number },
+): ProjectedResponse;
+export interface McpTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  annotations: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean };
+  xOperon: Record<string, unknown>;
+}
+export function toMcpTools(
+  catalog: ApiCatalog | { operations: unknown[] }, options?: { environment?: 'non-prod' | 'prod' },
+): { schema: 'operon.apiskill.mcp/v1'; environment: 'non-prod' | 'prod'; baseUrl: string | null; tools: McpTool[] };
+export interface PlannerRequest {
+  schema: 'operon.apiskill.planner/v1';
+  task: string;
+  skillSchema: 'operon.apiskill.skill/v1';
+  catalog: { schema: 'operon.apiskill.planner/v1'; operations: Array<Record<string, unknown>> };
+}
+export interface SkillPlanner {
+  provider: string;
+  model?: string;
+  propose(request: PlannerRequest): unknown | Promise<unknown>;
+}
+export function plannerCatalogView(
+  catalog: ApiCatalog | { operations: unknown[] },
+): { schema: 'operon.apiskill.planner/v1'; operations: Array<Record<string, unknown>> };
+export function planSkill(options: {
+  catalog: ApiCatalog; task: string; planner: SkillPlanner; name?: string; version?: string; inputs?: Record<string, unknown>;
+}): Promise<{
+  ok: true;
+  source: 'planner' | 'deterministic';
+  provider: string;
+  model: string | null;
+  skill: Record<string, unknown>;
+  errors: Array<{ stage: string; code: string; message: string }>;
+}>;
