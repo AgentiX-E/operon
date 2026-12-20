@@ -146,6 +146,12 @@ export const API_SKILL_SEMANTICS_SCHEMA: 'operon.apiskill.semantics/v1';
 export const PROJECTION_DEFAULT_MAX_BYTES: 65536;
 export const API_SKILL_MCP_SCHEMA: 'operon.apiskill.mcp/v1';
 export const API_SKILL_PLANNER_SCHEMA: 'operon.apiskill.planner/v1';
+export const API_SKILL_ENVIRONMENTS: readonly ['non-prod', 'prod'];
+export const API_SKILL_EVALUATION_SCHEMA: 'operon.apiskill.evaluation/v1';
+export const API_SKILL_RELEASE_SCHEMA: 'operon.apiskill.release/v1';
+export const API_SKILL_EVALUATION_TRANSPORT: 'staff-proxy';
+export const API_SKILL_FACT_SCHEMA: 'operon.apiskill.facts/v1';
+export const API_SKILL_FACT_KINDS: { EVALUATED: 'ApiSkillEvaluated'; REQUESTED: 'ApiSkillReleaseRequested'; APPROVED: 'ApiSkillReleaseApproved' };
 export const API_SKILL_RUNTIME_SCHEMA: 'operon.apiskill.runtime/v1';
 export const ARAZZO_RUNTIME_DEFAULT_MAX_TRANSITIONS: 100;
 export const API_SKILL_A2A_SCHEMA: 'operon.apiskill.a2a/v1';
@@ -307,4 +313,129 @@ export function evaluateRestBench(options: {
   tasks: Array<{
     id: string; goldSteps: number; predictedSteps: number; correctPath: boolean; exact: boolean; delta: number;
   }>;
+};
+
+export interface ApiSkillTarget {
+  operationId: string;
+  method: string;
+  environment: 'non-prod' | 'prod';
+  baseUrl: string;
+  path: string;
+  pathTemplate: string;
+  url: string;
+  host: string;
+  port: number;
+  hostKey: string;
+}
+export function resolveTarget(
+  catalog: ApiCatalog,
+  operationOrId: string | ApiCatalogOperation,
+  environment?: 'non-prod' | 'prod',
+  options?: { path?: Record<string, string | number>; query?: Record<string, string | number | boolean | null | undefined> },
+): ApiSkillTarget;
+export class ReleaseError extends ApiSkillError {}
+export interface ApiSkillEvaluationTraceEntry {
+  stepId: string;
+  operationId: string;
+  method: string;
+  status: number | null;
+  via: 'staff-proxy' | null;
+  allowed: boolean;
+  ok: boolean;
+  host: string;
+  port: number;
+  hostKey: string;
+  pathTemplate: string;
+}
+export interface ApiSkillEvaluation {
+  schema: 'operon.apiskill.evaluation/v1';
+  pass: boolean;
+  environment: 'non-prod';
+  transport: 'staff-proxy';
+  skillDigest: string;
+  catalogDigest: string;
+  trace: ApiSkillEvaluationTraceEntry[];
+  outputs: Record<string, Record<string, unknown>>;
+  digest: string;
+}
+export interface StaffProxyClient {
+  transport: 'staff-proxy';
+  invoke(request: Record<string, unknown>): unknown | Promise<unknown>;
+}
+export function evaluateSkill(options: {
+  skill: Record<string, unknown>;
+  catalog: ApiCatalog;
+  inputs?: Record<string, unknown>;
+  proxy: StaffProxyClient;
+  environment?: 'non-prod' | 'prod';
+}): Promise<ApiSkillEvaluation>;
+export function evaluationIsCurrent(
+  evaluation: ApiSkillEvaluation,
+  skill: Record<string, unknown>,
+  catalog: ApiCatalog,
+): boolean;
+export interface NetworkWhitelistItem {
+  environment: 'non-prod' | 'prod';
+  permanent: boolean;
+  host: string;
+  port: number;
+  hostKey: string;
+  method: string;
+  path: string;
+}
+export interface ApiSkillReleaseChangeSet {
+  schema: 'operon.apiskill.release/v1';
+  kind: 'api-skill-release';
+  id: string;
+  manifestDigest: string;
+  skill: { name: string; version: string; digest: string; stepCount: number; operations: Array<{ stepId: string; operationId: string; method: string; path: string }> };
+  catalogDigest: string;
+  evaluation: Record<string, unknown>;
+  networkWhitelist: NetworkWhitelistItem[];
+  evaluationNetwork: NetworkWhitelistItem[];
+  requestedBy: string;
+  at: string;
+  note: string;
+}
+export function releaseManifest(changeSet: ApiSkillReleaseChangeSet): Record<string, unknown>;
+export function buildReleaseChangeSet(options: {
+  skill: Record<string, unknown>;
+  catalog: ApiCatalog;
+  evaluation: ApiSkillEvaluation;
+  requestedBy: string;
+  at: string;
+  note?: string;
+}): ApiSkillReleaseChangeSet;
+export interface ApiSkillFactEntry {
+  kind: 'ApiSkillEvaluated' | 'ApiSkillReleaseRequested' | 'ApiSkillReleaseApproved';
+  runId: string;
+  taskPath: string;
+  idemKey: string;
+  payload: Record<string, unknown>;
+}
+export function evaluatedFact(options: {
+  changeSetId: string;
+  evaluation: ApiSkillEvaluation;
+  proxyAllowed?: boolean;
+  runId?: string;
+  taskPath?: string;
+}): ApiSkillFactEntry;
+export function releaseRequestedFact(options: {
+  changeSet: ApiSkillReleaseChangeSet;
+  runId?: string;
+  taskPath?: string;
+}): ApiSkillFactEntry;
+export function releaseApprovedFact(options: {
+  changeSet: ApiSkillReleaseChangeSet;
+  approvedBy: string;
+  appliedAt: string;
+  runId?: string;
+  taskPath?: string;
+}): ApiSkillFactEntry;
+export function validateApiSkillFact(entry: ApiSkillFactEntry): ApiSkillFactEntry;
+export function reduceApiSkillFacts(entries: ApiSkillFactEntry[]): {
+  schema: 'operon.apiskill.facts/v1';
+  evaluations: Record<string, Record<string, unknown>>;
+  releases: Record<string, Record<string, unknown>>;
+  approvals: Record<string, Record<string, unknown>>;
 };

@@ -1,0 +1,320 @@
+// Non-Prod evaluation and release change sets for API skills.
+//
+// Evaluation is deterministic and runs only through an injected Staff Proxy
+// transport: the evaluator has no socket of its own, every step records the
+// resolved target and the `staff-proxy` verdict, and the resulting evidence is
+// content-addressed over skill, catalog, environment, pass, trace and outputs.
+// A release change set can only be built from a current, passing, Non-Prod
+// Staff Proxy evaluation; it enumerates the Prod operations the skill needs as
+// pending permanent whitelist items next to the Non-Prod network it actually
+// used during evaluation.
+
+import { hash } from '../hash.mjs';
+import {
+  API_SKILL_ERRORS, ApiSkillError, inputError, isObject, deepFreeze,
+} from './internal.mjs';
+import { validateSkill } from './validate.mjs';
+import { resolveTarget } from './environment.mjs';
+import { projectResponse } from './projection.mjs';
+import { resolveStepRequest, stepSucceeded } from './arazzo-runtime.mjs';
+
+export const API_SKILL_EVALUATION_SCHEMA = 'operon.apiskill.evaluation/v1';
+export const API_SKILL_RELEASE_SCHEMA = 'operon.apiskill.release/v1';
+export const API_SKILL_EVALUATION_TRANSPORT = 'staff-proxy';
+
+/** Typed release guard failure (`E_APISKILL_*` codes). */
+export class ReleaseError extends ApiSkillError {
+  constructor(code, message, details = {}) {
+    super(code, message, details);
+    this.name = 'ReleaseError';
+  }
+}
+
+function catalogDigestOf(catalog) {
+  if (isObject(catalog) && typeof catalog.digest === 'string' && catalog.digest !== '') return catalog.digest;
+  return hash(catalog);
+}
+
+function evaluationDigestOf(evaluation) {
+  return hash({
+    skillDigest: evaluation.skillDigest,
+    catalogDigest: evaluation.catalogDigest,
+    environment: evaluation.environment,
+    pass: evaluation.pass,
+    trace: evaluation.trace,
+    outputs: evaluation.outputs,
+  });
+}
+
+function stepStatusOk(step, status) {
+  if (typeof status !== 'number') return false;
+  const criteria = Array.isArray(step.successCriteria) ? step.successCriteria : [];
+  if (criteria.length === 0) return status >= 200 && status < 300;
+  return stepSucceeded(step, { status });
+}
+
+function prodBaseOf(catalog) {
+  if (!isObject(catalog.environments)) return null;
+  const prod = catalog.environments.prod;
+  if (!isObject(prod)) return null;
+  if (typeof prod.baseUrl !== 'string') return null;
+  return prod.baseUrl === '' ? null : prod.baseUrl;
+}
+
+function templatePlaceholders(template) {
+  const values = {};
+  for (const match of template.matchAll(/\{([^}]+)\}/g)) values[match[1]] = match[1];
+  return values;
+}
+
+function networkKey(item) {
+  return `${item.hostKey}|${item.method}|${item.path}`;
+}
+
+function uniqueNetwork(items, environment, permanent) {
+  const byKey = new Map();
+  for (const item of items) {
+    const key = networkKey(item);
+    if (!byKey.has(key)) {
+      byKey.set(key, {
+        environment,
+        permanent,
+        host: item.host,
+        port: item.port,
+        hostKey: item.hostKey,
+        method: item.method,
+        path: item.path,
+      });
+    }
+  }
+  return [...byKey.values()].sort((left, right) => networkKey(left).localeCompare(networkKey(right)));
+}
+
+/**
+ * Evaluate a validated skill against `non-prod` through an injected Staff
+ * Proxy client (`{ transport: 'staff-proxy', invoke(request) }`). The proxy is
+ * the only egress: a response that does not report `via: 'staff-proxy'` or
+ * that is denied makes the evaluation fail closed. Returns a frozen
+ * `operon.apiskill.evaluation/v1` evidence object.
+ */
+export async function evaluateSkill(options = {}) {
+  if (!isObject(options)) throw inputError('evaluateSkill needs an options object');
+  const { skill, catalog, proxy } = options;
+  const environment = options.environment === undefined ? 'non-prod' : options.environment;
+  if (environment !== 'non-prod') {
+    throw new ReleaseError(API_SKILL_ERRORS.ENVIRONMENT_NOT_EVALUABLE, 'evaluation runs against non-prod only', {
+      environment,
+    });
+  }
+  validateSkill(skill, catalog);
+  if (!isObject(proxy) || proxy.transport !== API_SKILL_EVALUATION_TRANSPORT || typeof proxy.invoke !== 'function') {
+    throw new ReleaseError(API_SKILL_ERRORS.EVALUATION_UNAVAILABLE,
+      'evaluation requires an injected staff-proxy transport');
+  }
+  const inputs = options.inputs === undefined ? {} : options.inputs;
+  if (!isObject(inputs)) throw inputError('evaluateSkill inputs must be an object');
+
+  const skillDigest = hash(skill);
+  const catalogDigest = catalogDigestOf(catalog);
+  const outputs = {};
+  const trace = [];
+  for (const step of skill.steps) {
+    const request = resolveStepRequest(step, inputs, outputs);
+    const operation = catalog.operations.find((candidate) => isObject(candidate)
+      && candidate.operationId === step.operationId);
+    const target = resolveTarget(catalog, operation, 'non-prod', {
+      path: request.parameters.path,
+      query: request.parameters.query,
+    });
+    const response = await proxy.invoke({
+      stepId: step.stepId,
+      operationId: step.operationId,
+      method: step.method,
+      environment: 'non-prod',
+      url: target.url,
+      host: target.host,
+      port: target.port,
+      hostKey: target.hostKey,
+      path: target.path,
+      pathTemplate: target.pathTemplate,
+      query: request.parameters.query,
+      body: request.body,
+    });
+    const result = isObject(response) ? response : {};
+    const via = result.via === API_SKILL_EVALUATION_TRANSPORT ? API_SKILL_EVALUATION_TRANSPORT : null;
+    const allowed = result.allowed !== false;
+    const status = typeof result.status === 'number' ? result.status : null;
+    let ok = via !== null && allowed && stepStatusOk(step, status);
+    if (ok) {
+      const projected = projectResponse(skill, step.stepId, result.body);
+      if (projected.missing.length > 0) {
+        ok = false;
+      } else {
+        outputs[step.stepId] = { ...projected.outputs };
+      }
+    }
+    trace.push({
+      stepId: step.stepId,
+      operationId: step.operationId,
+      method: step.method,
+      status,
+      via,
+      allowed,
+      ok,
+      host: target.host,
+      port: target.port,
+      hostKey: target.hostKey,
+      pathTemplate: target.pathTemplate,
+    });
+    if (!ok) break;
+  }
+  const pass = trace.length === skill.steps.length
+    && trace.every((entry) => entry.ok && entry.allowed && entry.via === API_SKILL_EVALUATION_TRANSPORT);
+  const evaluation = {
+    schema: API_SKILL_EVALUATION_SCHEMA,
+    pass,
+    environment: 'non-prod',
+    transport: API_SKILL_EVALUATION_TRANSPORT,
+    skillDigest,
+    catalogDigest,
+    trace,
+    outputs,
+    digest: '',
+  };
+  evaluation.digest = evaluationDigestOf(evaluation);
+  return deepFreeze(evaluation);
+}
+
+/** True only when the evaluation is a Staff Proxy evaluation matching this skill and catalog. */
+export function evaluationIsCurrent(evaluation, skill, catalog) {
+  if (!isObject(evaluation)) return false;
+  if (evaluation.transport !== API_SKILL_EVALUATION_TRANSPORT) return false;
+  if (typeof evaluation.digest !== 'string') return false;
+  if (!Array.isArray(evaluation.trace) || !isObject(evaluation.outputs)) return false;
+  if (evaluation.skillDigest !== hash(skill)) return false;
+  if (evaluation.catalogDigest !== catalogDigestOf(catalog)) return false;
+  return evaluation.digest === evaluationDigestOf(evaluation);
+}
+
+/** The manifest bytes approved by a reviewer (the change set without envelope fields). */
+export function releaseManifest(changeSet) {
+  if (!isObject(changeSet) || changeSet.kind !== 'api-skill-release') {
+    throw inputError('releaseManifest needs an api-skill-release change set');
+  }
+  return deepFreeze({
+    kind: changeSet.kind,
+    skill: changeSet.skill,
+    catalogDigest: changeSet.catalogDigest,
+    evaluation: changeSet.evaluation,
+    networkWhitelist: changeSet.networkWhitelist,
+    evaluationNetwork: changeSet.evaluationNetwork,
+    requestedBy: changeSet.requestedBy,
+    at: changeSet.at,
+    note: changeSet.note,
+  });
+}
+
+/**
+ * Build an `api-skill-release` change set from a current, passing Non-Prod
+ * Staff Proxy evaluation. Throws `ReleaseError` with a typed code when the
+ * evaluation is missing, not passing, stale, not Non-Prod, or when the
+ * catalog has no Prod base URL.
+ */
+export function buildReleaseChangeSet(options = {}) {
+  if (!isObject(options)) throw inputError('buildReleaseChangeSet needs an options object');
+  const { skill, catalog, evaluation, requestedBy, at } = options;
+  const note = options.note === undefined ? '' : options.note;
+  if (typeof requestedBy !== 'string' || requestedBy === '') {
+    throw inputError('requestedBy must be a non-empty string');
+  }
+  if (typeof at !== 'string' || at === '') throw inputError('at must be a non-empty string');
+  if (typeof note !== 'string') throw inputError('note must be a string');
+  validateSkill(skill, catalog);
+  if (!isObject(evaluation) || evaluation.transport !== API_SKILL_EVALUATION_TRANSPORT) {
+    throw new ReleaseError(API_SKILL_ERRORS.EVALUATION_UNAVAILABLE,
+      'release requires an evaluation performed through the staff proxy');
+  }
+  if (evaluation.environment !== 'non-prod') {
+    throw new ReleaseError(API_SKILL_ERRORS.ENVIRONMENT_NOT_EVALUABLE,
+      'release requires a non-prod evaluation');
+  }
+  if (evaluation.pass !== true) {
+    throw new ReleaseError(API_SKILL_ERRORS.EVALUATION_NOT_PASSING,
+      'release requires a passing evaluation');
+  }
+  if (!evaluationIsCurrent(evaluation, skill, catalog)) {
+    throw new ReleaseError(API_SKILL_ERRORS.EVALUATION_STALE,
+      'evaluation does not match the current skill and catalog');
+  }
+  const prodBase = prodBaseOf(catalog);
+  if (prodBase === null) {
+    throw new ReleaseError(API_SKILL_ERRORS.NOT_PROD, 'catalog has no prod base URL to whitelist');
+  }
+
+  const skillDigest = hash(skill);
+  const operations = skill.steps.map((step) => ({
+    stepId: step.stepId, operationId: step.operationId, method: step.method, path: step.path,
+  }));
+  const prodTargets = [];
+  for (const step of skill.steps) {
+    const operation = catalog.operations.find((candidate) => isObject(candidate)
+      && candidate.operationId === step.operationId);
+    const placeholders = templatePlaceholders(operation.pathTemplate);
+    const target = resolveTarget(catalog, operation, 'prod', { path: placeholders });
+    prodTargets.push({
+      host: target.host,
+      port: target.port,
+      hostKey: target.hostKey,
+      method: target.method,
+      path: target.pathTemplate,
+    });
+  }
+  const networkWhitelist = uniqueNetwork(prodTargets, 'prod', true);
+  const evaluationNetwork = uniqueNetwork(evaluation.trace.map((entry) => ({
+    host: entry.host,
+    port: entry.port,
+    hostKey: entry.hostKey,
+    method: entry.method,
+    path: entry.pathTemplate,
+  })), 'non-prod', false);
+  const evaluationSummary = {
+    digest: evaluation.digest,
+    pass: evaluation.pass,
+    environment: evaluation.environment,
+    transport: evaluation.transport,
+    skillDigest: evaluation.skillDigest,
+    catalogDigest: evaluation.catalogDigest,
+    steps: evaluation.trace.map((entry) => ({
+      stepId: entry.stepId,
+      operationId: entry.operationId,
+      method: entry.method,
+      status: entry.status,
+      via: entry.via,
+    })),
+  };
+  const manifest = {
+    kind: 'api-skill-release',
+    skill: {
+      name: typeof skill.name === 'string' ? skill.name : '',
+      version: typeof skill.version === 'string' ? skill.version : '',
+      digest: skillDigest,
+      stepCount: skill.steps.length,
+      operations,
+    },
+    catalogDigest: evaluation.catalogDigest,
+    evaluation: evaluationSummary,
+    networkWhitelist,
+    evaluationNetwork,
+    requestedBy,
+    at,
+    note,
+  };
+  const manifestDigest = hash(manifest);
+  return deepFreeze({
+    schema: API_SKILL_RELEASE_SCHEMA,
+    kind: 'api-skill-release',
+    id: `cs_api_${manifestDigest.slice(0, 12)}`,
+    manifestDigest,
+    ...manifest,
+  });
+}

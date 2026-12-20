@@ -22,3 +22,12 @@ export { API_SKILL_A2A_SCHEMA, A2A_PROTOCOL_VERSION, toA2ASkills } from './a2a.m
 export {
   normalizeRestBenchPath, normalizeRestBenchSolution, isSubsequence, evaluateRestBench,
 } from './restbench.mjs';
+export { API_SKILL_ENVIRONMENTS, resolveTarget } from './environment.mjs';
+export {
+  API_SKILL_EVALUATION_SCHEMA, API_SKILL_RELEASE_SCHEMA, API_SKILL_EVALUATION_TRANSPORT, ReleaseError,
+  evaluateSkill, evaluationIsCurrent, releaseManifest, buildReleaseChangeSet,
+} from './release.mjs';
+export {
+  API_SKILL_FACT_SCHEMA, API_SKILL_FACT_KINDS, evaluatedFact, releaseRequestedFact, releaseApprovedFact,
+  validateApiSkillFact, reduceApiSkillFacts,
+} from './facts.mjs';

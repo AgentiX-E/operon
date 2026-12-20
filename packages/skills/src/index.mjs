@@ -24,4 +24,9 @@ export {
   API_SKILL_RUNTIME_SCHEMA, ARAZZO_RUNTIME_DEFAULT_MAX_TRANSITIONS, fromArazzo, executeSkill, runArazzo,
   API_SKILL_A2A_SCHEMA, A2A_PROTOCOL_VERSION, toA2ASkills,
   normalizeRestBenchPath, normalizeRestBenchSolution, isSubsequence, evaluateRestBench,
+  API_SKILL_ENVIRONMENTS, resolveTarget,
+  API_SKILL_EVALUATION_SCHEMA, API_SKILL_RELEASE_SCHEMA, API_SKILL_EVALUATION_TRANSPORT, ReleaseError,
+  evaluateSkill, evaluationIsCurrent, releaseManifest, buildReleaseChangeSet,
+  API_SKILL_FACT_SCHEMA, API_SKILL_FACT_KINDS, evaluatedFact, releaseRequestedFact, releaseApprovedFact,
+  validateApiSkillFact, reduceApiSkillFacts,
 } from './apiskill/index.mjs';

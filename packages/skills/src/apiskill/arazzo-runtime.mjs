@@ -212,7 +212,7 @@ function resolveValue(value, inputs, outputs) {
   return interpolate(value, inputs, outputs);
 }
 
-function buildRequest(step, inputs, outputs) {
+export function resolveStepRequest(step, inputs, outputs) {
   const source = isObject(step.inputs) ? step.inputs : {};
   const pathSource = isObject(source.path) ? source.path : {};
   const querySource = isObject(source.query) ? source.query : {};
@@ -238,6 +238,12 @@ function criterionMatches(criterion, response) {
     throw inputError('only status-in success criteria are supported');
   }
   return criterion.status.includes(response.status);
+}
+
+/** True when every declared success criterion matches the response. */
+export function stepSucceeded(step, response) {
+  const criteria = Array.isArray(step.successCriteria) ? step.successCriteria : [];
+  return criteria.every((criterion) => criterionMatches(criterion, response));
 }
 
 function stepIndex(indexOf, stepId) {
@@ -282,13 +288,12 @@ export async function executeSkill(skill, catalog, options = {}) {
     if (transitions >= maxTransitions) throw inputError(`step transition budget ${maxTransitions} exceeded`);
     transitions += 1;
     const step = skill.steps[index];
-    const response = await transport.invoke(buildRequest(step, inputs, outputs));
+    const response = await transport.invoke(resolveStepRequest(step, inputs, outputs));
     calls += 1;
     const result = isObject(response) ? response : {};
     const attempt = (attempts.get(step.stepId) ?? 0) + 1;
     attempts.set(step.stepId, attempt);
-    const criteria = Array.isArray(step.successCriteria) ? step.successCriteria : [];
-    const ok = criteria.every((criterion) => criterionMatches(criterion, result));
+    const ok = stepSucceeded(step, result);
     history.push({
       stepId: step.stepId, operationId: step.operationId, status: result.status, attempts: attempt, ok,
     });
