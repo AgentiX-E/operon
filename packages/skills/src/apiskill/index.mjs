@@ -54,6 +54,12 @@ export {
   HITL_HTTP_DEFAULTS, createHitlHttpClient,
 } from './hitl-http.mjs';
 export {
+  HITL_TASK_KINDS, HITL_TASK_STATUSES, HITL_HUB_DEFAULTS, HITL_DECISION_RULES, createHitlHub,
+} from './hitl-hub.mjs';
+export {
+  HITL_SERVER_DEFAULTS, encodeHitlEvent, createHitlHttpServer,
+} from './hitl-server.mjs';
+export {
   CONNECT_TRANSPORT_DEFAULTS, CONNECT_TRANSPORT_METRICS_SCHEMA, createConnectTransport,
 } from './connect-transport.mjs';
 export {

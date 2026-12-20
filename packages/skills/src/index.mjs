@@ -40,6 +40,8 @@ export {
   API_SKILL_PROXY_DEFAULTS, STAFF_PROXY_RETRY_DEFAULTS,
   fingerprintCredential, createCredentialGate, createStaffProxy, createStaffProxyClient,
   HITL_HTTP_DEFAULTS, createHitlHttpClient,
+  HITL_TASK_KINDS, HITL_TASK_STATUSES, HITL_HUB_DEFAULTS, HITL_DECISION_RULES, createHitlHub,
+  HITL_SERVER_DEFAULTS, encodeHitlEvent, createHitlHttpServer,
   API_SKILL_CHAT_SCHEMA, API_SKILL_PLANNER_PROMPT, API_SKILL_PLANNER_REMINDER, CHAT_DEFAULTS,
   createChatClient, createChatPlanner, extractJsonObject,
   RESTBENCH_BENCHMARK_SCHEMA, scoreRestBenchTask, restBenchRecordsToTasks, summarizeRestBench,

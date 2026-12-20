@@ -722,6 +722,92 @@ export function createHitlHttpClient(options: {
   timeoutMs?: number;
   maxEventBytes?: number;
 }): HitlHttpClient;
+export const HITL_TASK_KINDS: readonly ['release', 'ask'];
+export const HITL_TASK_STATUSES: readonly ['open', 'answered', 'cancelled', 'expired'];
+export const HITL_HUB_DEFAULTS: Readonly<{ maxTasks: number }>;
+export const HITL_DECISION_RULES: Readonly<Record<'release' | 'ask', Readonly<{
+  allowed: readonly string[];
+  reasonRequiredFor: readonly string[];
+}>>>;
+export interface HitlDecisionSchema {
+  allowed: string[];
+  reasonRequiredFor: string[];
+}
+export interface HitlRecordedAnswer {
+  answerId: string;
+  revision: number;
+  verdict: string;
+  by: string;
+  reason: string | null;
+  at: number;
+}
+export interface HitlCancelReason {
+  by: string | null;
+  reason: string | null;
+  at: number;
+}
+export interface HitlTask {
+  id: string;
+  kind: 'release' | 'ask';
+  title: string;
+  status: 'open' | 'answered' | 'cancelled' | 'expired';
+  revision: number;
+  subjectDigest: string;
+  decisionSchema: HitlDecisionSchema;
+  prompt: Record<string, unknown>;
+  binding: Record<string, unknown>;
+  requestedBy: string | null;
+  createdAt: number;
+  expiresAt: number | null;
+  answer: HitlRecordedAnswer | null;
+  cancelReason: HitlCancelReason | null;
+}
+export interface HitlEvent {
+  id: number;
+  type: 'RUN_STARTED' | 'STATE_SNAPSHOT' | 'STATE_DELTA' | 'CUSTOM' | 'RUN_FINISHED';
+  taskId: string;
+  at: number;
+  data: Record<string, unknown>;
+}
+export type HitlOutcome =
+  | { ok: true; duplicate: boolean; task: HitlTask }
+  | { ok: true; task: HitlTask }
+  | { ok: false; code: string; message: string };
+export type HitlEventsOutcome =
+  | { ok: true; task: HitlTask; events: HitlEvent[] }
+  | { ok: false; code: string; message: string };
+export interface HitlHub {
+  open(task: {
+    kind: 'release' | 'ask';
+    subjectDigest: string;
+    title?: string;
+    revision?: number;
+    prompt?: Record<string, unknown>;
+    binding?: Record<string, unknown>;
+    requestedBy?: string | null;
+    expiresAt?: number | null;
+  }): HitlTask;
+  get(taskId: string): HitlTask | null;
+  list(query?: { status?: string; kind?: string }): HitlTask[];
+  answer(taskId: string, answer: Record<string, unknown>): HitlOutcome;
+  cancel(taskId: string, body?: Record<string, unknown>): HitlOutcome;
+  events(taskId: string, options?: { after?: number }): HitlEventsOutcome;
+  subscribe(taskId: string, listener: (event: HitlEvent) => void): () => void;
+}
+export function createHitlHub(options?: { now?: () => number; maxTasks?: number }): HitlHub;
+export const HITL_SERVER_DEFAULTS: Readonly<{ host: string; port: number; maxBodyBytes: number }>;
+export function encodeHitlEvent(event: HitlEvent): string;
+export function createHitlHttpServer(options: {
+  hub: HitlHub;
+  host?: string;
+  port?: number;
+  maxBodyBytes?: number;
+}): {
+  server: unknown;
+  listen(): Promise<{ host: string; port: number; url: string }>;
+  close(): Promise<void>;
+  closeNow(): Promise<void>;
+};
 export const CONNECT_TRANSPORT_DEFAULTS: Readonly<{
   connectTimeoutMs: number; requestTimeoutMs: number; maxHeaderBytes: number; maxResponseBytes: number;
   maxProxies: number;
