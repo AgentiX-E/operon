@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import * as sandbox from '../src/index.mjs';
 import {
   createMemoryWhitelistStore, createFileWhitelistStore, digestState, emptyWhitelistState,
   validateWhitelistState, WHITELIST_SCHEMA_VERSION,
@@ -406,4 +407,144 @@ test('egress guard refuses empty or malformed resolver answers', async () => {
       JSON.stringify(answer),
     );
   }
+});
+
+test('method-scoped whitelist entries normalize, upsert and digest differently from host-wide grants', () => {
+  const { normalizeWhitelistMethods, normalizeWhitelistEntry, upsertWhitelistEntry, digestOf } = sandbox;
+
+  assert.equal(normalizeWhitelistMethods(undefined), null);
+  assert.equal(normalizeWhitelistMethods(null), null);
+  assert.deepEqual(normalizeWhitelistMethods(['post', ' GET ', 'get', 'Post']), ['GET', 'POST']);
+  assert.equal(Object.isFrozen(normalizeWhitelistMethods(['GET'])), true);
+  for (const bad of [[], 'GET', [5], [''], ['  ']]) {
+    assert.throws(() => normalizeWhitelistMethods(bad), isCode(SANDBOX_ERRORS.REQUEST_INVALID));
+  }
+
+  const hostWide = normalizeWhitelistEntry({ host: 'a.example', port: 443, note: null });
+  assert.deepEqual(hostWide, { host: 'a.example', port: 443, note: null });
+  assert.equal(Object.isFrozen(hostWide), true);
+  assert.deepEqual(normalizeWhitelistEntry({ host: 'a.example', methods: ['post', 'get'] }),
+    { host: 'a.example', methods: ['GET', 'POST'] });
+  assert.throws(() => normalizeWhitelistEntry(null), isCode(SANDBOX_ERRORS.REQUEST_INVALID));
+  assert.throws(() => normalizeWhitelistEntry([]), isCode(SANDBOX_ERRORS.REQUEST_INVALID));
+
+  assert.throws(() => digestOf('no'), isCode(SANDBOX_ERRORS.REQUEST_INVALID));
+  const wide = [{ host: 'a.example', port: 443, expiresAt: null, grantedBy: 'human', note: null }];
+  const scoped = [{ host: 'a.example', port: 443, methods: ['POST'], expiresAt: null, grantedBy: 'human', note: null }];
+  assert.notEqual(digestOf(wide), digestOf(scoped));
+  assert.equal(digestOf(wide), digestOf([{ ...wide[0], methods: null }]));
+  assert.equal(digestOf(scoped), digestOf(scoped));
+
+  assert.throws(() => upsertWhitelistEntry('no', scoped[0]), isCode(SANDBOX_ERRORS.REQUEST_INVALID));
+  const wideBase = [{ host: 'wide.example', port: 443, expiresAt: null, grantedBy: 'human', note: 'wide' }];
+  const scopedEntry = { host: 'a.example', port: 443, methods: ['post'], expiresAt: null, grantedBy: 'human', note: 'POST /a' };
+  // A new origin is appended.
+  const added = upsertWhitelistEntry(wideBase, scopedEntry);
+  assert.equal(added.length, 2);
+  assert.deepEqual(added[1].methods, ['POST']);
+  // A host-wide grant already covers a narrower request: nothing changes.
+  const hostWideSame = [{ host: 'a.example', port: 443, expiresAt: null, grantedBy: 'human', note: 'wide' }];
+  assert.deepEqual(upsertWhitelistEntry(hostWideSame, scopedEntry), hostWideSame);
+  assert.deepEqual(upsertWhitelistEntry(added, wideBase[0]), added);
+  // A narrower request that is already a subset is a no-op.
+  assert.deepEqual(upsertWhitelistEntry(added, { host: 'a.example', port: 443, methods: ['post'], grantedBy: 'later', note: 'dup' }), added);
+
+  // Widening a method scope unions methods, replaces grantedBy and merges notes.
+  const widened = upsertWhitelistEntry(added, {
+    host: 'a.example', port: 443, methods: ['GET', 'POST'], grantedBy: 'release:cs_api_2', note: 'GET /a',
+  });
+  assert.equal(widened.length, 2);
+  assert.deepEqual(widened[1], {
+    host: 'a.example', port: 443, expiresAt: null, grantedBy: 'release:cs_api_2', note: 'POST /a; GET /a',
+    methods: ['GET', 'POST'],
+  });
+  // Incoming host-wide scope widens a method scope to every method.
+  const hostWidened = upsertWhitelistEntry(added, { host: 'a.example', port: 443, grantedBy: 'ops', note: '' });
+  assert.deepEqual(hostWidened[1], {
+    host: 'a.example', port: 443, expiresAt: null, grantedBy: 'ops', note: 'POST /a',
+  });
+  // Notes merge to null when both sides are empty.
+  const unannotated = [{ host: 'n.example', port: 443, methods: ['GET'], expiresAt: null, grantedBy: 'human', note: null }];
+  assert.deepEqual(upsertWhitelistEntry(unannotated, {
+    host: 'n.example', port: 443, methods: ['POST'], grantedBy: 'next', note: 5,
+  })[0], {
+    host: 'n.example', port: 443, methods: ['GET', 'POST'], expiresAt: null, grantedBy: 'next', note: null,
+  });
+  // Duplicate and empty notes collapse; entries before the match may be malformed.
+  const withJunk = [null, added[0], added[1]];
+  const merged = upsertWhitelistEntry(withJunk, {
+    host: 'a.example', port: 443, methods: ['POST', 'DELETE'], grantedBy: 'again', note: 'POST /a',
+  });
+  assert.equal(merged.length, 3);
+  assert.deepEqual(merged[2].methods, ['DELETE', 'POST']);
+  assert.equal(merged[2].note, 'POST /a');
+
+  // Port-less entries match port-less requests; non-object entries are skipped.
+  const portless = [{ host: 'p.example', port: null, methods: ['GET'], expiresAt: null, grantedBy: 'human', note: null }];
+  const portlessWidened = upsertWhitelistEntry(portless, {
+    host: 'p.example', port: null, methods: ['POST'], grantedBy: 'op', note: null,
+  });
+  assert.deepEqual(portlessWidened[0].methods, ['GET', 'POST']);
+  assert.equal(upsertWhitelistEntry([null, 5], scopedEntry).length, 3);
+
+  // Both store implementations expose upsert and persist the method scope.
+  const memory = createMemoryWhitelistStore();
+  const before = memory.digest();
+  memory.upsert({
+    host: 'a.example', port: null, methods: ['post'], expiresAt: null, grantedBy: 'release:cs_api_1', note: 'POST /a',
+  });
+  assert.notEqual(memory.digest(), before);
+  assert.deepEqual(memory.read().entries[0].methods, ['POST']);
+
+  const dir = mkdtempSync(join(tmpdir(), 'operon-sb-'));
+  try {
+    const store = createFileWhitelistStore(join(dir, 'egress.json'));
+    store.upsert({
+      host: 'b.example', port: 443, methods: ['get'], expiresAt: null, grantedBy: 'release:cs_api_2', note: 'GET /b',
+    });
+    assert.equal(store.read().entries.length, 1);
+    assert.deepEqual(store.read().entries[0].methods, ['GET']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('egress policy enforces method scopes and keeps host-wide rules unchanged', () => {
+  const nowMs = Date.parse('2026-06-01T12:00:00Z');
+  const store = createMemoryWhitelistStore();
+  store.update((state) => ({
+    ...state,
+    entries: [
+      null,
+      5,
+      createEgressRule({ host: 'scoped.example.com', port: 443, methods: ['post'] }, nowMs),
+      { host: 'legacy.example.com', port: 443, expiresAt: null, grantedBy: 'human', note: null, methods: [] },
+    ],
+  }));
+  const policy = createEgressPolicy({
+    store,
+    now: () => nowMs,
+    ask: () => ({ decision: 'deny' }),
+  });
+  assert.equal(policy.authorize({ runId: 'r1', url: 'https://scoped.example.com/x', method: 'post' }).via, 'whitelist');
+  assert.throws(
+    () => policy.authorize({ runId: 'r1', url: 'https://scoped.example.com/x', method: 'GET' }),
+    isCode(SANDBOX_ERRORS.EGRESS_NOT_WHITELISTED),
+  );
+  // An empty methods array keeps the historical host-wide meaning.
+  assert.equal(policy.authorize({ runId: 'r2', url: 'https://legacy.example.com/x', method: 'DELETE' }).via, 'whitelist');
+  // A malformed rule entry in the state file is skipped, not trusted.
+  const malformed = createMemoryWhitelistStore();
+  malformed.update((state) => ({ ...state, entries: [null, 5] }));
+  const malformedPolicy = createEgressPolicy({ store: malformed, now: () => nowMs });
+  assert.throws(
+    () => malformedPolicy.authorize({ runId: 'r3', url: 'https://scoped.example.com/x' }),
+    isCode(SANDBOX_ERRORS.EGRESS_ASK_UNAVAILABLE),
+  );
+
+  assert.throws(
+    () => createEgressRule({ host: 'x.example', methods: [] }, nowMs),
+    isCode(SANDBOX_ERRORS.REQUEST_INVALID),
+  );
+  assert.deepEqual(createEgressRule({ host: 'm.example', methods: ['post', 'get'] }, nowMs).methods, ['GET', 'POST']);
 });

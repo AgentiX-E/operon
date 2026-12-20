@@ -404,20 +404,28 @@ test('RELEASE change sets require a current non-prod staff-proxy evaluation and 
     {
       environment: 'prod', permanent: true, host: 'api.example.com', port: 443,
       hostKey: 'api.example.com:443', method: 'GET', path: '/orders/{orderId}',
+      urlTemplate: 'https://api.example.com/orders/{orderId}',
+      operationId: 'getOrder', stepId: 'read', reason: 'release:order-flow@1.0.0 calls GET /orders/{orderId}',
     },
     {
       environment: 'prod', permanent: true, host: 'api.example.com', port: 443,
       hostKey: 'api.example.com:443', method: 'POST', path: '/orders',
+      urlTemplate: 'https://api.example.com/orders',
+      operationId: 'createOrder', stepId: 'create', reason: 'release:order-flow@1.0.0 calls POST /orders',
     },
   ]);
   assert.deepEqual(changeSet.evaluationNetwork, [
     {
       environment: 'non-prod', permanent: false, host: 'sandbox.api.example.com', port: 443,
       hostKey: 'sandbox.api.example.com:443', method: 'GET', path: '/orders/{orderId}',
+      urlTemplate: 'https://sandbox.api.example.com/orders/{orderId}',
+      operationId: 'getOrder', stepId: 'read', reason: 'evaluation:order-flow@1.0.0 calls GET /orders/{orderId}',
     },
     {
       environment: 'non-prod', permanent: false, host: 'sandbox.api.example.com', port: 443,
       hostKey: 'sandbox.api.example.com:443', method: 'POST', path: '/orders',
+      urlTemplate: 'https://sandbox.api.example.com/orders',
+      operationId: 'createOrder', stepId: 'create', reason: 'evaluation:order-flow@1.0.0 calls POST /orders',
     },
   ]);
   assert.equal(changeSet.requestedBy, 'alice');

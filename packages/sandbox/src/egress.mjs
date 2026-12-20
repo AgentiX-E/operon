@@ -11,6 +11,7 @@
 
 import { isIP } from 'node:net';
 import { SandboxError, SANDBOX_ERRORS } from './errors.mjs';
+import { normalizeWhitelistMethods } from './whitelist.mjs';
 
 export const EGRESS_DECISIONS = Object.freeze(['allow-once', 'deny', 'allow-forever', 'allow-until']);
 
@@ -103,13 +104,15 @@ export function createEgressRule(rule, nowMs) {
     if (Number.isNaN(at)) throw bad(SANDBOX_ERRORS.EGRESS_BAD_DEADLINE, 'expiresAt must be an ISO time');
     if (at <= nowMs) throw bad(SANDBOX_ERRORS.EGRESS_BAD_DEADLINE, 'expiresAt must be in the future');
   }
-  return Object.freeze({
+  const methods = normalizeWhitelistMethods(rule.methods);
+  const entry = {
     host,
     port,
     expiresAt,
     grantedBy: rule.grantedBy ?? 'human',
     note: rule.note ?? null,
-  });
+  };
+  return Object.freeze(methods === null ? entry : { ...entry, methods });
 }
 
 export function createEgressPolicy({ store, ask = null, now = () => Date.now() } = {}) {
@@ -117,9 +120,13 @@ export function createEgressPolicy({ store, ask = null, now = () => Date.now() }
   const allowOnce = new Map();
   const denied = new Map();
 
-  const matchWhitelist = (state, target, nowMs) => state.entries.some((rule) => {
+  const matchWhitelist = (state, target, verb, nowMs) => state.entries.some((rule) => {
+    if (rule === null || typeof rule !== 'object') return false;
     if (rule.host !== target.host) return false;
     if (rule.port === null ? target.explicitPort : rule.port !== target.effectivePort) return false;
+    // A method-scoped grant covers exactly the methods it names; an entry
+    // without `methods` keeps the host-wide meaning.
+    if (Array.isArray(rule.methods) && rule.methods.length > 0 && !rule.methods.includes(verb)) return false;
     return rule.expiresAt === null || Date.parse(rule.expiresAt) > nowMs;
   });
 
@@ -132,7 +139,7 @@ export function createEgressPolicy({ store, ask = null, now = () => Date.now() }
       throw bad(SANDBOX_ERRORS.EGRESS_PRIVATE_ADDRESS, `${target.host} is a private address`, { host: target.host });
     }
     const nowMs = now();
-    if (matchWhitelist(store.read(), target, nowMs)) {
+    if (matchWhitelist(store.read(), target, verb, nowMs)) {
       return { allowed: true, via: 'whitelist', host: target.host, port: target.effectivePort, method: verb };
     }
     const onceKey = `${runId}|${target.host}|${target.effectivePort}|${verb}`;

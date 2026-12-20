@@ -382,6 +382,10 @@ export interface NetworkWhitelistItem {
   hostKey: string;
   method: string;
   path: string;
+  urlTemplate: string;
+  operationId: string;
+  stepId: string;
+  reason: string;
 }
 export interface ApiSkillReleaseChangeSet {
   schema: 'operon.apiskill.release/v1';
@@ -398,6 +402,46 @@ export interface ApiSkillReleaseChangeSet {
   note: string;
 }
 export function releaseManifest(changeSet: ApiSkillReleaseChangeSet): Record<string, unknown>;
+export function networkFootprint(
+  skill: Record<string, unknown>,
+  catalog: ApiCatalog,
+  environment?: 'non-prod' | 'prod',
+): NetworkWhitelistItem[];
+export function verifyChangeSetDigest(changeSet: ApiSkillReleaseChangeSet): boolean;
+export const API_SKILL_RELEASE_TASK_KIND: 'api-skill-release';
+export interface ApiSkillReleaseTask {
+  taskId: string;
+  kind: 'api-skill-release';
+  subjectDigest: string;
+  binding: {
+    changeSetId: string;
+    skillDigest: string;
+    catalogDigest: string;
+    evaluationDigest: string;
+    networkWhitelist: NetworkWhitelistItem[];
+    evaluationNetwork: NetworkWhitelistItem[];
+  };
+  prompt: Record<string, unknown>;
+  revision: number;
+  decisionSchema: { allowed: string[]; reasonRequiredFor: string[]; approvalVerdicts: string[] };
+  status: 'open' | 'resolved';
+  result: Record<string, unknown> | null;
+}
+export interface ReleaseTaskHub {
+  open(task: Record<string, unknown>): string;
+  answer(taskId: string, answer: Record<string, unknown>): {
+    ok: boolean; duplicate?: boolean; verdict?: string; code?: string;
+  };
+  get(taskId: string): ApiSkillReleaseTask | null;
+}
+export function createReleaseHub(): ReleaseTaskHub;
+export function requestRelease(options: { hub: ReleaseTaskHub; changeSet: ApiSkillReleaseChangeSet }): ApiSkillReleaseTask;
+export function decideRelease(options: {
+  hub: ReleaseTaskHub;
+  taskId: string;
+  answer: Record<string, unknown>;
+  whitelistStore: { upsert(entry: Record<string, unknown>): unknown };
+}): { applied: number; ok: boolean; duplicate?: boolean; verdict?: string; code?: string };
 export function buildReleaseChangeSet(options: {
   skill: Record<string, unknown>;
   catalog: ApiCatalog;

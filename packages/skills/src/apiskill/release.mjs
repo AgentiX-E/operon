@@ -14,7 +14,7 @@ import {
   API_SKILL_ERRORS, ApiSkillError, inputError, isObject, deepFreeze, mapTemplateParams,
 } from './internal.mjs';
 import { validateSkill } from './validate.mjs';
-import { resolveTarget } from './environment.mjs';
+import { API_SKILL_ENVIRONMENTS, resolveTarget } from './environment.mjs';
 import { projectResponse } from './projection.mjs';
 import { resolveStepRequest, stepSucceeded } from './arazzo-runtime.mjs';
 
@@ -70,27 +70,65 @@ function templatePlaceholders(template) {
   return values;
 }
 
-function networkKey(item) {
-  return `${item.hostKey}|${item.method}|${item.path}`;
+function skillLabel(skill) {
+  const name = typeof skill.name === 'string' && skill.name !== '' ? skill.name : 'api-skill';
+  const version = typeof skill.version === 'string' && skill.version !== '' ? skill.version : '0.0.0';
+  return `${name}@${version}`;
 }
 
-function uniqueNetwork(items, environment, permanent) {
+function footprintKey(item) {
+  return [item.environment, item.hostKey, item.method, item.path, item.operationId].join('|');
+}
+
+function uniqueFootprint(items) {
   const byKey = new Map();
   for (const item of items) {
-    const key = networkKey(item);
-    if (!byKey.has(key)) {
-      byKey.set(key, {
-        environment,
-        permanent,
-        host: item.host,
-        port: item.port,
-        hostKey: item.hostKey,
-        method: item.method,
-        path: item.path,
-      });
-    }
+    const key = footprintKey(item);
+    if (!byKey.has(key)) byKey.set(key, item);
   }
-  return [...byKey.values()].sort((left, right) => networkKey(left).localeCompare(networkKey(right)));
+  return [...byKey.values()].sort((left, right) => footprintKey(left).localeCompare(footprintKey(right)));
+}
+
+/**
+ * Static set of `(method, url)` pairs a skill's steps will call in one
+ * environment, one item per `(host, port, method, path, operationId)`. This is
+ * a property of the skill and catalog, not of an evaluation trace: a step
+ * that was retried or never executed is still in the footprint. Prod items are
+ * permanent release candidates; Non-Prod items are evaluation-only.
+ */
+export function networkFootprint(skill, catalog, environment = 'non-prod') {
+  if (!API_SKILL_ENVIRONMENTS.includes(environment)) {
+    throw inputError('environment must be non-prod or prod');
+  }
+  validateSkill(skill, catalog);
+  const permanent = environment === 'prod';
+  const prefix = permanent ? 'release' : 'evaluation';
+  const label = skillLabel(skill);
+  const items = [];
+  for (const step of skill.steps) {
+    const operation = catalog.operations.find((candidate) => isObject(candidate)
+      && candidate.operationId === step.operationId);
+    const target = resolveTarget(catalog, operation, environment, {
+      path: templatePlaceholders(operation.pathTemplate),
+    });
+    let base = target.baseUrl;
+    while (base.endsWith('/')) base = base.slice(0, -1);
+    const path = operation.pathTemplate.startsWith('/') ? operation.pathTemplate : `/${operation.pathTemplate}`;
+    items.push({
+      environment,
+      permanent,
+      host: target.host,
+      port: target.port,
+      hostKey: target.hostKey,
+      method: target.method,
+      path: operation.pathTemplate,
+      urlTemplate: `${base}${path}`,
+      operationId: step.operationId,
+      stepId: step.stepId,
+      reason: `${prefix}:${label} calls ${target.method} ${operation.pathTemplate}`,
+    });
+  }
+  return deepFreeze(uniqueFootprint(items));
 }
 
 /**
@@ -218,6 +256,17 @@ export function releaseManifest(changeSet) {
 }
 
 /**
+ * True only when the change set's `id` and `manifestDigest` are reproducible
+ * from its own fields: any edit after build flips the digest.
+ */
+export function verifyChangeSetDigest(changeSet) {
+  if (!isObject(changeSet) || changeSet.kind !== 'api-skill-release') return false;
+  if (typeof changeSet.manifestDigest !== 'string' || changeSet.manifestDigest === '') return false;
+  if (changeSet.id !== `cs_api_${changeSet.manifestDigest.slice(0, 12)}`) return false;
+  return hash(releaseManifest(changeSet)) === changeSet.manifestDigest;
+}
+
+/**
  * Build an `api-skill-release` change set from a current, passing Non-Prod
  * Staff Proxy evaluation. Throws `ReleaseError` with a typed code when the
  * evaluation is missing, not passing, stale, not Non-Prod, or when the
@@ -258,28 +307,8 @@ export function buildReleaseChangeSet(options = {}) {
   const operations = skill.steps.map((step) => ({
     stepId: step.stepId, operationId: step.operationId, method: step.method, path: step.path,
   }));
-  const prodTargets = [];
-  for (const step of skill.steps) {
-    const operation = catalog.operations.find((candidate) => isObject(candidate)
-      && candidate.operationId === step.operationId);
-    const placeholders = templatePlaceholders(operation.pathTemplate);
-    const target = resolveTarget(catalog, operation, 'prod', { path: placeholders });
-    prodTargets.push({
-      host: target.host,
-      port: target.port,
-      hostKey: target.hostKey,
-      method: target.method,
-      path: target.pathTemplate,
-    });
-  }
-  const networkWhitelist = uniqueNetwork(prodTargets, 'prod', true);
-  const evaluationNetwork = uniqueNetwork(evaluation.trace.map((entry) => ({
-    host: entry.host,
-    port: entry.port,
-    hostKey: entry.hostKey,
-    method: entry.method,
-    path: entry.pathTemplate,
-  })), 'non-prod', false);
+  const networkWhitelist = networkFootprint(skill, catalog, 'prod');
+  const evaluationNetwork = networkFootprint(skill, catalog, 'non-prod');
   const evaluationSummary = {
     digest: evaluation.digest,
     pass: evaluation.pass,

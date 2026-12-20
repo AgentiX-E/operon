@@ -37,12 +37,18 @@ export interface EgressRule {
   expiresAt: string | null;
   grantedBy: string;
   note: string | null;
+  methods?: readonly string[];
 }
 export interface WhitelistStore {
   read(): { schemaVersion: number; entries: EgressRule[] };
   update(mutator: (state: { schemaVersion: number; entries: EgressRule[] }) => { schemaVersion: number; entries: EgressRule[] }): { schemaVersion: number; entries: EgressRule[] };
+  upsert(entry: Record<string, unknown>): { schemaVersion: number; entries: EgressRule[] };
   digest(): string;
 }
+export function normalizeWhitelistMethods(methods: unknown): readonly string[] | null;
+export function normalizeWhitelistEntry(entry: Record<string, unknown>): Readonly<Record<string, unknown>>;
+export function upsertWhitelistEntry(entries: unknown[], entry: Record<string, unknown>): unknown[];
+export function digestOf(entries: unknown[]): string;
 export function createMemoryWhitelistStore(initial?: unknown): WhitelistStore;
 export function createFileWhitelistStore(file: string, options?: Record<string, unknown>): WhitelistStore;
 export function digestState(state: unknown): string;

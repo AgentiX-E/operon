@@ -27,6 +27,8 @@ export {
   API_SKILL_ENVIRONMENTS, resolveTarget,
   API_SKILL_EVALUATION_SCHEMA, API_SKILL_RELEASE_SCHEMA, API_SKILL_EVALUATION_TRANSPORT, ReleaseError,
   evaluateSkill, evaluationIsCurrent, releaseManifest, buildReleaseChangeSet,
+  networkFootprint, verifyChangeSetDigest,
+  API_SKILL_RELEASE_TASK_KIND, createReleaseHub, requestRelease, decideRelease,
   API_SKILL_FACT_SCHEMA, API_SKILL_FACT_KINDS, evaluatedFact, releaseRequestedFact, releaseApprovedFact,
   validateApiSkillFact, reduceApiSkillFacts,
 } from './apiskill/index.mjs';

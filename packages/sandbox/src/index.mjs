@@ -6,7 +6,8 @@ export { TIERS, assertTier, resolveAdmission } from './tiers.mjs';
 export { createProviderRegistry } from './registry.mjs';
 export { validateRunRequest, RUN_REQUEST_FIELDS } from './request.mjs';
 export {
-  createMemoryWhitelistStore, createFileWhitelistStore, digestState,
+  createMemoryWhitelistStore, createFileWhitelistStore, digestState, digestOf,
+  normalizeWhitelistMethods, normalizeWhitelistEntry, upsertWhitelistEntry,
   emptyWhitelistState, validateWhitelistState, WHITELIST_SCHEMA_VERSION,
 } from './whitelist.mjs';
 export {
