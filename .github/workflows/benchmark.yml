@@ -143,9 +143,9 @@ jobs:
             ? JSON.parse(fs.readFileSync('restbench-report.json', 'utf8'))
             : null;
           if (det) {
-            lines.push('## Deterministic composer baseline', '', '| dataset | tasks | exactShape | sequenceF1 | recall@20 | delta vs single-op [95% CI] |', '|---|---|---|---|---|---|');
+            lines.push('## Deterministic composer baseline', '', '| dataset | tasks | exactShape | sequenceF1 | recall@20 lexical / BM25 | delta vs single-op [95% CI] |', '|---|---|---|---|---|---|');
             for (const [name, d] of Object.entries(det.deterministic)) {
-              lines.push(`| ${name} | ${d.tasks} | ${d.exactShape}/${d.tasks} | ${d.meanSequenceF1.toFixed(4)} | ${d.recall[20].meanRecallAtK.toFixed(4)} | ${d.sequenceF1Delta.mean.toFixed(4)} [${d.sequenceF1Delta.ci95.join(', ')}] |`);
+              lines.push(`| ${name} | ${d.tasks} | ${d.exactShape}/${d.tasks} | ${d.meanSequenceF1.toFixed(4)} | ${d.recall[20].meanRecallAtK.toFixed(4)} / ${d.retrieval.bm25[20].meanRecallAtK.toFixed(4)} | ${d.sequenceF1Delta.mean.toFixed(4)} [${d.sequenceF1Delta.ci95.join(', ')}] |`);
             }
             lines.push('');
           }

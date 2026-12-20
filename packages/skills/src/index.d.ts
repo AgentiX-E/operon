@@ -349,15 +349,17 @@ export function isSubsequence(gold: RestBenchPath[], predicted: RestBenchPath[])
 export function rankCatalogOperations(
   catalog: ApiCatalog | { operations: unknown[] },
   instruction: string,
-  options?: { limit?: number },
+  options?: { limit?: number; scoring?: 'lexical' | 'bm25' },
 ): Array<{ operationId: string; score: number }>;
 export function evaluateRestBenchRecall(options: {
   catalog: ApiCatalog | { operations: unknown[] };
   tasks: Array<{ id: string | number; instruction: string; solution: string | unknown[] }>;
   topK?: number;
+  scoring?: 'lexical' | 'bm25';
 }): {
   total: number;
   topK: number;
+  scoring: 'lexical' | 'bm25';
   meanRecallAtK: number;
   allGoldAtKRate: number;
   mrr: number;

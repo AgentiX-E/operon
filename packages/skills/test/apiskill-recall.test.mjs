@@ -103,6 +103,45 @@ test('RECALL_ranking_prefers_semantic_synonym_matches_and_is_deterministic', () 
   }
 });
 
+test('RECALL_bm25_length_normalizes_and_expands_synonyms', () => {
+  const synthetic = {
+    operations: [
+      { operationId: 'zeta', method: 'GET', pathTemplate: '/z', summary: 'movie' },
+      { operationId: 'alpha', method: 'GET', pathTemplate: '/a', summary: 'movie extra extra extra' },
+    ],
+  };
+  assert.equal(rankCatalogOperations(synthetic, 'movie')[0].operationId, 'alpha');
+  const bm25 = rankCatalogOperations(synthetic, 'movie', { scoring: 'bm25' });
+  assert.equal(bm25[0].operationId, 'zeta');
+  assert.ok(bm25[0].score > 0);
+  assert.deepEqual(rankCatalogOperations(synthetic, 'movie', { scoring: 'bm25' }), bm25);
+  assert.equal(Object.isFrozen(bm25), true);
+  assert.equal(rankCatalogOperations(synthetic, 'movie', { scoring: 'bm25', limit: 1 }).length, 1);
+
+  const ranked = rankCatalogOperations(CATALOG, 'find films directed by a person', { scoring: 'bm25', limit: 3 });
+  assert.equal(ranked[0].operationId, 'listMoviesByPerson');
+  assert.equal(ranked.length <= 3, true);
+
+  // A query of only stop words and an empty catalog both produce no matches.
+  assert.deepEqual(rankCatalogOperations(CATALOG, 'the of and', { scoring: 'bm25' }), []);
+  assert.deepEqual(rankCatalogOperations({ operations: [] }, 'movie', { scoring: 'bm25' }), []);
+  // Null operations contribute no tokens; a zero average document length is safe.
+  assert.deepEqual(rankCatalogOperations({ operations: [null] }, 'movie', { scoring: 'bm25' }), []);
+
+  for (const scoring of ['tfidf', '', null, 5]) {
+    assert.throws(() => rankCatalogOperations(CATALOG, 'task', { scoring }), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  const bm25Report = evaluateRestBenchRecall({
+    catalog: CATALOG, topK: 5, scoring: 'bm25',
+    tasks: [{ id: 'b', instruction: 'find films directed by a person', solution: 'GET /people/{}/movies' }],
+  });
+  assert.equal(bm25Report.scoring, 'bm25');
+  assert.equal(bm25Report.meanRecallAtK, 1);
+  assert.throws(() => evaluateRestBenchRecall({
+    catalog: CATALOG, scoring: 'tfidf', tasks: [{ id: 'x', instruction: 'movie', solution: 'GET /movies' }],
+  }), isCode(API_SKILL_ERRORS.INPUT));
+});
+
 test('RECALL_evaluates_restbench_recall_at_k_and_mrr', () => {
   const tasks = [
     { id: 'tmdb-1', instruction: 'find movies directed by a person', solution: 'GET /people/{}/movies' },

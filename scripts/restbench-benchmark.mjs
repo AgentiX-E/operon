@@ -92,13 +92,21 @@ function singleOperation(catalog, tasks) {
   return predictions;
 }
 
-function summarize(catalog, tasks, predictions) {
-  const summary = pkg.summarizeRestBench({ tasks, predictions });
+function retrievalRecall(catalog, tasks, scoring) {
   const recall = {};
   for (const k of [5, 10, 20]) {
-    const r = pkg.evaluateRestBenchRecall({ catalog, tasks, topK: k });
+    const r = pkg.evaluateRestBenchRecall({ catalog, tasks, topK: k, scoring });
     recall[k] = { meanRecallAtK: round6(r.meanRecallAtK), allGoldAtKRate: round6(r.allGoldAtKRate), mrr: round6(r.mrr) };
   }
+  return recall;
+}
+
+function summarize(catalog, tasks, predictions) {
+  const summary = pkg.summarizeRestBench({ tasks, predictions });
+  const retrieval = {
+    lexical: retrievalRecall(catalog, tasks, 'lexical'),
+    bm25: retrievalRecall(catalog, tasks, 'bm25'),
+  };
   return {
     total: summary.total,
     exactTemplate: summary.exactTemplate,
@@ -107,7 +115,8 @@ function summarize(catalog, tasks, predictions) {
     meanSequenceF1: round6(summary.meanSequenceF1),
     avgPredictedSteps: round6(summary.avgPredictedSteps),
     byGoldLength: summary.byGoldLength,
-    recall,
+    recall: retrieval.lexical,
+    retrieval,
     predictions,
   };
 }
@@ -377,6 +386,7 @@ for (const [name, data] of Object.entries(datasets)) {
     avgPredictedSteps: full.avgPredictedSteps,
     byGoldLength: full.byGoldLength,
     recall: full.recall,
+    retrieval: full.retrieval,
     singleOperation: {
       exactShape: single.exactShape,
       meanSequenceF1: single.meanSequenceF1,
@@ -399,6 +409,10 @@ const compact = Object.fromEntries(Object.entries(report.deterministic).map(([na
   exactShape: d.exactShape,
   meanSequenceF1: d.meanSequenceF1,
   recallAt20: d.recall[20].meanRecallAtK,
+  retrievalAt20: {
+    lexical: d.retrieval.lexical[20].meanRecallAtK,
+    bm25: d.retrieval.bm25[20].meanRecallAtK,
+  },
   sequenceF1Delta: d.sequenceF1Delta,
 }]));
 console.log(JSON.stringify({ deterministic: compact, llm: report.llm ? {

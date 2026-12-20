@@ -196,9 +196,9 @@ function recallWords(text) {
   return out;
 }
 
-function operationRecallTokens(op) {
+function operationRecallText(op) {
   const semantics = isObject(op.semantics) ? op.semantics : deriveSemantics(op);
-  const text = [
+  return [
     typeof op.operationId === 'string' ? op.operationId : '',
     typeof op.pathTemplate === 'string' ? op.pathTemplate : '',
     typeof op.summary === 'string' ? op.summary : '',
@@ -208,7 +208,96 @@ function operationRecallTokens(op) {
     ...(Array.isArray(semantics.consumes) ? semantics.consumes : []),
     ...(Array.isArray(semantics.produces) ? semantics.produces : []),
   ].join(' ');
-  return new Set(recallWords(text));
+}
+
+function operationRecallTokens(op) {
+  return new Set(recallWords(operationRecallText(op)));
+}
+
+function recallScoring(value) {
+  if (value === undefined) return 'lexical';
+  if (value !== 'lexical' && value !== 'bm25') {
+    throw inputError('rankCatalogOperations scoring must be lexical or bm25');
+  }
+  return value;
+}
+
+// BM25 document with field weights calibrated on RESTBench (TMDB + Spotify,
+// 157 tasks): paths carry structural weight 2; operation ids, natural-language
+// metadata and typed semantics carry 1. Repetition encodes the weight without
+// changing tokenization.
+function recallDocument(op) {
+  const semantics = isObject(op.semantics) ? op.semantics : deriveSemantics(op);
+  const semanticTerms = [
+    semantics.entity, semantics.action,
+    ...(Array.isArray(semantics.consumes) ? semantics.consumes : []),
+    ...(Array.isArray(semantics.produces) ? semantics.produces : []),
+  ].join(' ');
+  const fields = [
+    [typeof op.operationId === 'string' ? op.operationId : '', 1],
+    [typeof op.pathTemplate === 'string' ? op.pathTemplate : '', 2],
+    [typeof op.summary === 'string' ? op.summary : '', 1],
+    [typeof op.description === 'string' ? op.description : '', 1],
+    [Array.isArray(op.tags) ? op.tags.join(' ') : '', 1],
+    [semanticTerms, 1],
+  ];
+  const tokens = [];
+  for (const [text, weight] of fields) {
+    const words = recallWords(text);
+    for (let copy = 0; copy < weight; copy += 1) tokens.push(...words);
+  }
+  const terms = new Map();
+  for (const token of tokens) terms.set(token, (terms.get(token) ?? 0) + 1);
+  return {
+    operationId: typeof op.operationId === 'string' ? op.operationId : '',
+    method: op.method,
+    entity: semantics.entity,
+    terms,
+    length: tokens.length,
+  };
+}
+
+// Okapi BM25 (k1 = 1.2, b = 0.75) with synonym query expansion. Query terms
+// from the instruction keep weight 1 and each synonym variant adds 0.75. The
+// catalog itself is the corpus, so idf is computed without any external data.
+function bm25Scored(docs, instructionWords, methodHint) {
+  const total = docs.length;
+  const avgLength = total === 0
+    ? 0
+    : docs.reduce((sum, doc) => sum + doc.length, 0) / total;
+  const queryTerms = new Map();
+  for (const word of instructionWords) {
+    queryTerms.set(word, (queryTerms.get(word) ?? 0) + 1);
+    const group = RECALL_SYNONYMS.get(word);
+    if (group !== undefined) {
+      for (const variant of group) {
+        const stem = recallStem(variant);
+        if (stem !== word) queryTerms.set(stem, (queryTerms.get(stem) ?? 0) + 0.75);
+      }
+    }
+  }
+  const documentFrequency = new Map();
+  for (const term of queryTerms.keys()) {
+    let count = 0;
+    for (const doc of docs) if (doc.terms.has(term)) count += 1;
+    documentFrequency.set(term, count);
+  }
+  return docs.map((doc) => {
+    const normalization = avgLength === 0 ? 0 : doc.length / avgLength;
+    let score = 0;
+    for (const [term, queryWeight] of queryTerms) {
+      const tf = doc.terms.get(term) ?? 0;
+      if (tf === 0) continue;
+      const df = documentFrequency.get(term);
+      const idf = Math.log(1 + (total - df + 0.5) / (df + 0.5));
+      score += queryWeight * idf * (tf * 2.2) / (tf + 1.2 * (1 - 0.75 + 0.75 * normalization));
+    }
+    if (doc.entity !== '' && instructionWords.includes(recallStem(String(doc.entity).toLowerCase()))) {
+      score += 1;
+    }
+    if (methodHint !== null && doc.method === methodHint) score += 0.5;
+    return { operationId: doc.operationId, score };
+  });
 }
 
 function methodHintOfRecall(tokens) {
@@ -235,30 +324,33 @@ export function rankCatalogOperations(catalog, instruction, options = {}) {
   if (limit !== null && (!Number.isInteger(limit) || limit < 1)) {
     throw inputError('rankCatalogOperations limit must be a positive integer');
   }
+  const scoring = recallScoring(options.scoring);
   const instructionWords = recallWords(instruction);
   const methodHint = methodHintOfRecall(instructionWords);
-  const scored = catalog.operations.map((operation) => {
-    const op = isObject(operation) ? operation : {};
-    const tokens = operationRecallTokens(op);
-    let score = 0;
-    for (const word of instructionWords) {
-      if (tokens.has(word)) {
-        score += 1;
-        continue;
+  const operations = catalog.operations.map((operation) => (isObject(operation) ? operation : {}));
+  const scored = scoring === 'lexical'
+    ? operations.map((op) => {
+      const tokens = operationRecallTokens(op);
+      let score = 0;
+      for (const word of instructionWords) {
+        if (tokens.has(word)) {
+          score += 1;
+          continue;
+        }
+        const group = RECALL_SYNONYMS.get(word);
+        if (group !== undefined && [...group].some((token) => tokens.has(recallStem(token)))) score += 0.75;
       }
-      const group = RECALL_SYNONYMS.get(word);
-      if (group !== undefined && [...group].some((token) => tokens.has(recallStem(token)))) score += 0.75;
-    }
-    const semantics = isObject(op.semantics) ? op.semantics : deriveSemantics(op);
-    if (semantics.entity !== '' && instructionWords.includes(recallStem(String(semantics.entity).toLowerCase()))) {
-      score += 1;
-    }
-    if (methodHint !== null && op.method === methodHint) score += 0.5;
-    return {
-      operationId: typeof op.operationId === 'string' ? op.operationId : '',
-      score,
-    };
-  });
+      const semantics = isObject(op.semantics) ? op.semantics : deriveSemantics(op);
+      if (semantics.entity !== '' && instructionWords.includes(recallStem(String(semantics.entity).toLowerCase()))) {
+        score += 1;
+      }
+      if (methodHint !== null && op.method === methodHint) score += 0.5;
+      return {
+        operationId: typeof op.operationId === 'string' ? op.operationId : '',
+        score,
+      };
+    })
+    : bm25Scored(operations.map(recallDocument), instructionWords, methodHint);
   scored.sort((left, right) => right.score - left.score
     || left.operationId.localeCompare(right.operationId));
   const ranked = scored.filter((entry) => entry.score > 0)
@@ -287,6 +379,7 @@ export function evaluateRestBenchRecall(options = {}) {
   }
   const topK = options.topK === undefined ? 5 : options.topK;
   if (!Number.isInteger(topK) || topK < 1) throw inputError('topK must be a positive integer');
+  const scoring = recallScoring(options.scoring);
 
   const shapesByOperation = new Map();
   const availableShapes = new Set();
@@ -320,7 +413,7 @@ export function evaluateRestBenchRecall(options = {}) {
     const gold = normalizeRestBenchSolution(task.solution)
       .map((entry) => `${entry.method} ${entry.path}`);
     const matchedGold = [...new Set(gold)].filter((pair) => availableShapes.has(pair));
-    const ranked = rankCatalogOperations(catalog, task.instruction);
+    const ranked = rankCatalogOperations(catalog, task.instruction, { scoring });
     const top = ranked.slice(0, topK);
     const hitAtK = matchedGold.filter((pair) => top.some((entry) => shapesByOperation.get(entry.operationId) === pair)).length;
     const recallAtK = matchedGold.length === 0 ? 0 : hitAtK / matchedGold.length;
@@ -349,6 +442,7 @@ export function evaluateRestBenchRecall(options = {}) {
   return deepFreeze({
     total,
     topK,
+    scoring,
     meanRecallAtK: recallSum / total,
     allGoldAtKRate: allAtK / total,
     mrr: mrrSum / total,
