@@ -35,7 +35,9 @@ function validateBaseUrl(value) {
   if (parsed.search !== '' || parsed.hash !== '') {
     throw inputError('HITL baseUrl must not carry a query or fragment');
   }
-  return value.trim().replace(/\/+$/, '');
+  let trimmed = value.trim();
+  while (trimmed.endsWith('/')) trimmed = trimmed.slice(0, -1);
+  return trimmed;
 }
 
 function responseError(status, text) {
