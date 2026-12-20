@@ -171,6 +171,36 @@ async function llmArm(datasets) {
     provider: client.provider,
     maxTokens: perCallTokens,
   });
+  // Keep the structural part of the last rejected proposal (method, path and
+  // operationId per step) so a validation failure can be classified later
+  // without guessing; nothing outside those fields is recorded.
+  const proposalSummary = (value) => {
+    try {
+      if (value && typeof value === 'object' && Array.isArray(value.steps)) {
+        return {
+          steps: value.steps.slice(0, 12).map((step) => (step && typeof step === 'object'
+            ? {
+              stepId: step.stepId ?? null, operationId: step.operationId ?? null,
+              method: step.method ?? null, path: step.path ?? null,
+            }
+            : { value: String(step).slice(0, 80) })),
+        };
+      }
+      return { raw: String(JSON.stringify(value)).slice(0, 300) };
+    } catch {
+      return { raw: String(value).slice(0, 300) };
+    }
+  };
+  let lastProposal = null;
+  const capturedPlanner = {
+    provider: planner.provider,
+    model: planner.model ?? null,
+    propose: async (request) => {
+      const candidate = await planner.propose(request);
+      lastProposal = candidate;
+      return candidate;
+    },
+  };
   const arms = {};
   for (const [name, data] of Object.entries(datasets)) {
     const slice = data.tasks.slice(0, limit);
@@ -188,16 +218,19 @@ async function llmArm(datasets) {
     const errorCodes = [];
     const errorMessages = [];
     const taskErrors = new Map();
+    const rejectedProposals = new Map();
     const rejectProposal = (task, code, message) => {
       plannerFallback += 1;
       errorCodes.push(code);
       errorMessages.push(String(message ?? '').slice(0, 300));
       taskErrors.set(String(task.id), { code, message: String(message ?? '').slice(0, 300) });
+      rejectedProposals.set(String(task.id), proposalSummary(lastProposal));
       llmPredictions[task.id] = [];
       hybridPredictions[task.id] = base.predictions[task.id] ?? [];
     };
     for (const task of slice) {
-      const result = await pkg.planSkill({ catalog: data.catalog, task: task.instruction, planner });
+      lastProposal = null;
+      const result = await pkg.planSkill({ catalog: data.catalog, task: task.instruction, planner: capturedPlanner });
       if (result.source === 'planner') {
         try {
           const paths = pkg.skillSolutionPaths(result.skill, data.catalog);
@@ -274,6 +307,7 @@ async function llmArm(datasets) {
         prediction: pathsOf(llmPredictions[id]),
         deterministic: pathsOf(base.predictions[id]),
         error: taskErrors.get(id) ?? null,
+        proposal: rejectedProposals.get(id) ?? null,
         judge: verdict === null ? null : {
           judged: verdict.judged === true,
           verdict: verdict.verdict,
