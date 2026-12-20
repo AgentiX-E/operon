@@ -65,7 +65,10 @@ export function createEgressPolicy(options: {
   ask?: ((request: Record<string, unknown>) => Record<string, unknown>) | null;
   now?: () => number;
 }): {
-  authorize(args: { runId: string; url: string; method?: string }): { allowed: boolean; via: string; host: string; port: number; method: string };
+  authorize(args: { runId: string; url: string; method?: string }): {
+    allowed: boolean; via: string; host: string; port: number; method: string;
+    rule?: { expiresAt: string | null; grantedBy: string };
+  };
   isAllowOnceActive(key: string): boolean;
   deniedHosts(runId: string): string[];
 };

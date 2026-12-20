@@ -129,7 +129,7 @@ function okProxy(requests = []) {
     return {
       status: request.stepId === 'create' ? 201 : 200,
       body: { id: 'ord-1' },
-      via: 'staff-proxy',
+      via: 'staff-proxy', exchangeId: 'ex_test',
     };
   });
 }
@@ -267,7 +267,7 @@ test('EVALUATION runs only through the staff proxy, binds outputs and hashes its
   const ping = await evaluateSkill({
     skill: PING_SKILL,
     catalog: PING_CATALOG,
-    proxy: proxyOf(async () => ({ status: 200, body: {}, via: 'staff-proxy' })),
+    proxy: proxyOf(async () => ({ status: 200, body: {}, via: 'staff-proxy', exchangeId: 'ex_test' })),
   });
   assert.equal(ping.pass, true);
   assert.equal(ping.catalogDigest, hash(PING_CATALOG));
@@ -320,7 +320,7 @@ test('EVALUATION runs only through the staff proxy, binds outputs and hashes its
     skill: SKILL,
     catalog: CATALOG,
     inputs: { item: 'w' },
-    proxy: proxyOf(async () => ({ status: 201, body: { id: 'x' }, via: 'staff-proxy', allowed: false })),
+    proxy: proxyOf(async () => ({ status: 201, body: { id: 'x' }, via: 'staff-proxy', exchangeId: 'ex_test', allowed: false })),
   });
   assert.equal(denied.pass, false);
   assert.equal(denied.trace[0].allowed, false);
@@ -330,7 +330,7 @@ test('EVALUATION runs only through the staff proxy, binds outputs and hashes its
     skill: SKILL,
     catalog: CATALOG,
     inputs: { item: 'w' },
-    proxy: proxyOf(async () => ({ status: 500, body: {}, via: 'staff-proxy' })),
+    proxy: proxyOf(async () => ({ status: 500, body: {}, via: 'staff-proxy', exchangeId: 'ex_test' })),
   });
   assert.equal(wrongStatus.pass, false);
   assert.equal(wrongStatus.trace[0].ok, false);
@@ -339,7 +339,7 @@ test('EVALUATION runs only through the staff proxy, binds outputs and hashes its
     skill: SKILL,
     catalog: CATALOG,
     inputs: { item: 'w' },
-    proxy: proxyOf(async () => ({ status: '201', body: { id: 'x' }, via: 'staff-proxy' })),
+    proxy: proxyOf(async () => ({ status: '201', body: { id: 'x' }, via: 'staff-proxy', exchangeId: 'ex_test' })),
   });
   assert.equal(nonNumeric.trace[0].status, null);
   assert.equal(nonNumeric.pass, false);
@@ -348,7 +348,7 @@ test('EVALUATION runs only through the staff proxy, binds outputs and hashes its
     skill: SKILL,
     catalog: CATALOG,
     inputs: { item: 'w' },
-    proxy: proxyOf(async () => ({ status: 201, body: {}, via: 'staff-proxy' })),
+    proxy: proxyOf(async () => ({ status: 201, body: {}, via: 'staff-proxy', exchangeId: 'ex_test' })),
   });
   assert.equal(missingOutput.pass, false);
   assert.equal(missingOutput.trace.length, 1);
@@ -359,8 +359,8 @@ test('EVALUATION runs only through the staff proxy, binds outputs and hashes its
     catalog: CATALOG,
     inputs: { item: 'w' },
     proxy: proxyOf(async (request) => (request.stepId === 'create'
-      ? { status: 201, body: { id: 'ord-1' }, via: 'staff-proxy' }
-      : { status: 500, body: {}, via: 'staff-proxy' })),
+      ? { status: 201, body: { id: 'ord-1' }, via: 'staff-proxy', exchangeId: 'ex_test' }
+      : { status: 500, body: {}, via: 'staff-proxy', exchangeId: 'ex_test' })),
   });
   assert.equal(readFailure.pass, false);
   assert.equal(readFailure.trace.length, 2);
@@ -474,7 +474,7 @@ test('RELEASE change sets require a current non-prod staff-proxy evaluation and 
     skill: SKILL,
     catalog: CATALOG,
     inputs: { item: 'w' },
-    proxy: proxyOf(async () => ({ status: 500, body: {}, via: 'staff-proxy' })),
+    proxy: proxyOf(async () => ({ status: 500, body: {}, via: 'staff-proxy', exchangeId: 'ex_test' })),
   });
   assert.equal(failing.pass, false);
   assert.throws(() => buildReleaseChangeSet({ ...baseOptions, evaluation: failing }),
@@ -521,7 +521,7 @@ test('FACTS entries validate invariants and reduce idempotently with conflict ch
     skill: SKILL,
     catalog: CATALOG,
     inputs: { item: 'w' },
-    proxy: proxyOf(async () => ({ status: 201, body: { id: 'x' }, via: 'staff-proxy', allowed: false })),
+    proxy: proxyOf(async () => ({ status: 201, body: { id: 'x' }, via: 'staff-proxy', exchangeId: 'ex_test', allowed: false })),
   });
   const deniedFact = evaluatedFact({
     changeSetId: changeSet.id, evaluation: deniedEval, proxyAllowed: false, runId: 'run-2', taskPath: 'apiskill/eval',

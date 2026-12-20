@@ -27,6 +27,14 @@ export const API_SKILL_ERRORS = Object.freeze({
   FACT_CONFLICT: 'E_API_SKILL_FACT_CONFLICT',
   FACT_UNKNOWN_RELEASE: 'E_API_SKILL_FACT_UNKNOWN_RELEASE',
   FACT_MISMATCH: 'E_API_SKILL_FACT_MISMATCH',
+  PROXY_NO_SESSION: 'E_PROXY_NO_SESSION',
+  PROXY_CREDENTIAL: 'E_PROXY_CREDENTIAL',
+  PROXY_CREDENTIAL_HITL: 'E_PROXY_CREDENTIAL_HITL',
+  CREDENTIAL_EXHAUSTED: 'E_CREDENTIAL_EXHAUSTED',
+  EGRESS_NOT_WHITELISTED: 'E_EGRESS_NOT_WHITELISTED',
+  EGRESS_TIMEOUT: 'E_EGRESS_TIMEOUT',
+  EGRESS_TRANSPORT: 'E_EGRESS_TRANSPORT',
+  SECRET_MISSING: 'E_APISKILL_SECRET_MISSING',
 });
 
 export class ApiSkillError extends Error {
@@ -35,6 +43,14 @@ export class ApiSkillError extends Error {
     this.name = 'ApiSkillError';
     this.code = code;
     this.details = details;
+  }
+}
+
+/** Typed Staff Proxy failure (`E_PROXY_*`, `E_CREDENTIAL_*`, `E_EGRESS_*`). */
+export class ProxyError extends ApiSkillError {
+  constructor(code, message, details = {}) {
+    super(code, message, details);
+    this.name = 'ProxyError';
   }
 }
 

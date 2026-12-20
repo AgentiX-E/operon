@@ -120,7 +120,7 @@ export function createEgressPolicy({ store, ask = null, now = () => Date.now() }
   const allowOnce = new Map();
   const denied = new Map();
 
-  const matchWhitelist = (state, target, verb, nowMs) => state.entries.some((rule) => {
+  const matchWhitelist = (state, target, verb, nowMs) => state.entries.find((rule) => {
     if (rule === null || typeof rule !== 'object') return false;
     if (rule.host !== target.host) return false;
     if (rule.port === null ? target.explicitPort : rule.port !== target.effectivePort) return false;
@@ -139,8 +139,16 @@ export function createEgressPolicy({ store, ask = null, now = () => Date.now() }
       throw bad(SANDBOX_ERRORS.EGRESS_PRIVATE_ADDRESS, `${target.host} is a private address`, { host: target.host });
     }
     const nowMs = now();
-    if (matchWhitelist(store.read(), target, verb, nowMs)) {
-      return { allowed: true, via: 'whitelist', host: target.host, port: target.effectivePort, method: verb };
+    const matched = matchWhitelist(store.read(), target, verb, nowMs);
+    if (matched !== undefined) {
+      return {
+        allowed: true,
+        via: 'whitelist',
+        host: target.host,
+        port: target.effectivePort,
+        method: verb,
+        rule: { expiresAt: matched.expiresAt ?? null, grantedBy: matched.grantedBy ?? 'human' },
+      };
     }
     const onceKey = `${runId}|${target.host}|${target.effectivePort}|${verb}`;
     if (allowOnce.has(onceKey)) {

@@ -49,6 +49,8 @@ function checkExpression(expression, stepIndex, skill, order) {
     }
     return;
   }
+  const secretMatch = /^secrets\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(expression);
+  if (secretMatch) return;
   const stepMatch = /^steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(expression);
   if (stepMatch) {
     const [, stepId, output] = stepMatch;

@@ -166,20 +166,26 @@ export function fromArazzo(document, catalog) {
   return deepFreeze(skill);
 }
 
-function lookupReference(expression, inputs, outputs) {
-  const ref = /^(?:input\.([A-Za-z_][A-Za-z0-9_]*)|steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z_][A-Za-z0-9_]*))$/.exec(expression);
+function lookupReference(expression, inputs, outputs, secrets) {
+  const ref = /^(?:input\.([A-Za-z_][A-Za-z0-9_]*)|secrets\.([A-Za-z_][A-Za-z0-9_]*)|steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z_][A-Za-z0-9_]*))$/.exec(expression);
   if (ref[1] !== undefined) {
     if (!hasOwn(inputs, ref[1])) throw inputError(`runtime input ${ref[1]} is not provided`);
     return inputs[ref[1]];
   }
-  const holder = outputs[ref[2]];
-  if (!isObject(holder) || !hasOwn(holder, ref[3])) {
-    throw inputError(`runtime output ${ref[2]}.${ref[3]} is not available`);
+  if (ref[2] !== undefined) {
+    if (!hasOwn(secrets, ref[2])) {
+      throw new ApiSkillError(API_SKILL_ERRORS.SECRET_MISSING, 'secret reference is not available', { ref: ref[2] });
+    }
+    return secrets[ref[2]];
   }
-  return holder[ref[3]];
+  const holder = outputs[ref[3]];
+  if (!isObject(holder) || !hasOwn(holder, ref[4])) {
+    throw inputError(`runtime output ${ref[3]}.${ref[4]} is not available`);
+  }
+  return holder[ref[4]];
 }
 
-function interpolate(text, inputs, outputs) {
+function interpolate(text, inputs, outputs, secrets) {
   let out = '';
   let at = 0;
   while (at < text.length) {
@@ -193,36 +199,36 @@ function interpolate(text, inputs, outputs) {
       out += text.slice(at);
       break;
     }
-    out += text.slice(at, open) + String(lookupReference(text.slice(open + 2, close).trim(), inputs, outputs));
+    out += text.slice(at, open) + String(lookupReference(text.slice(open + 2, close).trim(), inputs, outputs, secrets));
     at = close + 2;
   }
   return out;
 }
 
-function resolveValue(value, inputs, outputs) {
+function resolveValue(value, inputs, outputs, secrets) {
   if (isObject(value)) {
     const out = {};
-    for (const key of Object.keys(value)) out[key] = resolveValue(value[key], inputs, outputs);
+    for (const key of Object.keys(value)) out[key] = resolveValue(value[key], inputs, outputs, secrets);
     return out;
   }
-  if (Array.isArray(value)) return value.map((item) => resolveValue(item, inputs, outputs));
+  if (Array.isArray(value)) return value.map((item) => resolveValue(item, inputs, outputs, secrets));
   if (typeof value !== 'string') return value;
   const whole = /^\{\{([^}]+)\}\}$/.exec(value);
-  if (whole !== null) return lookupReference(whole[1].trim(), inputs, outputs);
-  return interpolate(value, inputs, outputs);
+  if (whole !== null) return lookupReference(whole[1].trim(), inputs, outputs, secrets);
+  return interpolate(value, inputs, outputs, secrets);
 }
 
-export function resolveStepRequest(step, inputs, outputs) {
+export function resolveStepRequest(step, inputs, outputs, secrets = {}) {
   const source = isObject(step.inputs) ? step.inputs : {};
   const pathSource = isObject(source.path) ? source.path : {};
   const querySource = isObject(source.query) ? source.query : {};
   const bodySource = isObject(source.body) ? source.body : {};
   const path = {};
-  for (const name of Object.keys(pathSource)) path[name] = resolveValue(pathSource[name], inputs, outputs);
+  for (const name of Object.keys(pathSource)) path[name] = resolveValue(pathSource[name], inputs, outputs, secrets);
   const query = {};
-  for (const name of Object.keys(querySource)) query[name] = resolveValue(querySource[name], inputs, outputs);
+  for (const name of Object.keys(querySource)) query[name] = resolveValue(querySource[name], inputs, outputs, secrets);
   const body = {};
-  for (const name of Object.keys(bodySource)) body[name] = resolveValue(bodySource[name], inputs, outputs);
+  for (const name of Object.keys(bodySource)) body[name] = resolveValue(bodySource[name], inputs, outputs, secrets);
   return {
     stepId: step.stepId,
     operationId: step.operationId,
@@ -272,6 +278,8 @@ export async function executeSkill(skill, catalog, options = {}) {
   if (!isObject(transport) || typeof transport.invoke !== 'function') {
     throw inputError('executeSkill needs a transport with an invoke function');
   }
+  const secrets = options.secrets === undefined ? {} : options.secrets;
+  if (!isObject(secrets)) throw inputError('executeSkill secrets must be an object');
   const maxTransitions = options.maxTransitions === undefined
     ? ARAZZO_RUNTIME_DEFAULT_MAX_TRANSITIONS : options.maxTransitions;
   if (!Number.isInteger(maxTransitions) || maxTransitions <= 0) {
@@ -288,7 +296,7 @@ export async function executeSkill(skill, catalog, options = {}) {
     if (transitions >= maxTransitions) throw inputError(`step transition budget ${maxTransitions} exceeded`);
     transitions += 1;
     const step = skill.steps[index];
-    const response = await transport.invoke(resolveStepRequest(step, inputs, outputs));
+    const response = await transport.invoke(resolveStepRequest(step, inputs, outputs, secrets));
     calls += 1;
     const result = isObject(response) ? response : {};
     const attempt = (attempts.get(step.stepId) ?? 0) + 1;

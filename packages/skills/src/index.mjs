@@ -13,7 +13,7 @@ export {
 } from './review.mjs';
 export { hash, canonical } from './hash.mjs';
 export {
-  API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError,
+  API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError, ProxyError,
   ingestApiSkill, classifyEnvironment, normalizePathTemplate,
   composeSkill, API_SKILL_ENVIRONMENT_PARAMETER, validateSkill,
   toArazzo, ARAZZO_VERSION,
@@ -31,4 +31,6 @@ export {
   API_SKILL_RELEASE_TASK_KIND, createReleaseHub, requestRelease, decideRelease,
   API_SKILL_FACT_SCHEMA, API_SKILL_FACT_KINDS, evaluatedFact, releaseRequestedFact, releaseApprovedFact,
   validateApiSkillFact, reduceApiSkillFacts,
+  API_SKILL_STAFF_PROXY_SCHEMA, CREDENTIAL_REAUTH_TASK_KIND, API_SKILL_PROXY_DEFAULTS,
+  fingerprintCredential, createCredentialGate, createStaffProxy, createStaffProxyClient,
 } from './apiskill/index.mjs';

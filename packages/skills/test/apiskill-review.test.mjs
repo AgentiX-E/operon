@@ -73,6 +73,7 @@ const PROXY = {
     status: request.stepId === 'create' ? 201 : 200,
     body: { id: 'ord-1' },
     via: 'staff-proxy',
+    exchangeId: 'ex_review',
   }),
 };
 

@@ -346,6 +346,8 @@ export interface ApiSkillEvaluationTraceEntry {
   port: number;
   hostKey: string;
   pathTemplate: string;
+  exchangeId: string | null;
+  error: string | null;
 }
 export interface ApiSkillEvaluation {
   schema: 'operon.apiskill.evaluation/v1';
@@ -354,6 +356,7 @@ export interface ApiSkillEvaluation {
   transport: 'staff-proxy';
   skillDigest: string;
   catalogDigest: string;
+  error: string | null;
   trace: ApiSkillEvaluationTraceEntry[];
   outputs: Record<string, Record<string, unknown>>;
   digest: string;
@@ -366,9 +369,56 @@ export function evaluateSkill(options: {
   skill: Record<string, unknown>;
   catalog: ApiCatalog;
   inputs?: Record<string, unknown>;
+  secrets?: Record<string, string>;
   proxy: StaffProxyClient;
   environment?: 'non-prod' | 'prod';
 }): Promise<ApiSkillEvaluation>;
+export const API_SKILL_STAFF_PROXY_SCHEMA: 'operon.apiskill.staff-proxy/v1';
+export const CREDENTIAL_REAUTH_TASK_KIND: 'credential-reauth';
+export const API_SKILL_PROXY_DEFAULTS: Readonly<{
+  maxAttempts: number;
+  maxResponseBytes: number;
+  maxRedirects: number;
+  timeoutMs: number;
+  allowedMethods: readonly string[];
+  redactHeaders: readonly string[];
+}>;
+export class ProxyError extends ApiSkillError {}
+export function fingerprintCredential(principal: string, token: string): string;
+export interface CredentialGate {
+  attempt(input: { sessionId: string; principal: string; token: string }): Readonly<Record<string, unknown>>;
+  submitCredential(input: { sessionId: string; interruptId: string; credential: string; by: string }): Readonly<Record<string, unknown>>;
+  audit(): ReadonlyArray<Record<string, unknown>>;
+}
+export function createCredentialGate(options?: {
+  credentials?: Record<string, string>;
+  config?: Partial<typeof API_SKILL_PROXY_DEFAULTS>;
+  now?: () => number;
+}): CredentialGate;
+export interface StaffProxy {
+  open(input: { sessionId: string; principal: string; token: string; runId?: string }): Readonly<Record<string, unknown>>;
+  submitCredential(input: { sessionId: string; interruptId: string; credential: string; by: string }): Readonly<Record<string, unknown>>;
+  call(input: {
+    sessionId: string;
+    method: string;
+    url: string;
+    headers?: Record<string, string>;
+    body?: unknown;
+    tool?: string;
+  }): Promise<Readonly<Record<string, unknown>>>;
+  audit(): ReadonlyArray<Record<string, unknown>>;
+  auditJsonl(): string;
+  credentialAudit(): ReadonlyArray<Record<string, unknown>>;
+}
+export function createStaffProxy(options: {
+  policy: { authorize(args: { runId: string; url: string; method?: string; tool?: string }): Record<string, unknown> };
+  transport: { request(request: Record<string, unknown>): unknown | Promise<unknown> };
+  credentials?: Record<string, string>;
+  gate?: CredentialGate;
+  config?: Partial<typeof API_SKILL_PROXY_DEFAULTS>;
+  now?: () => number;
+}): StaffProxy;
+export function createStaffProxyClient(proxy: StaffProxy, options: { sessionId: string; tool?: string }): StaffProxyClient;
 export function evaluationIsCurrent(
   evaluation: ApiSkillEvaluation,
   skill: Record<string, unknown>,

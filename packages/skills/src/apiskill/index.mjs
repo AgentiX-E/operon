@@ -3,7 +3,7 @@
 // Arazzo 1.0.1 export.
 
 export {
-  API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError,
+  API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError, ProxyError,
 } from './internal.mjs';
 export { ingestApiSkill, classifyEnvironment, normalizePathTemplate } from './ingest.mjs';
 export { composeSkill, API_SKILL_ENVIRONMENT_PARAMETER } from './compose.mjs';
@@ -35,3 +35,7 @@ export {
   API_SKILL_FACT_SCHEMA, API_SKILL_FACT_KINDS, evaluatedFact, releaseRequestedFact, releaseApprovedFact,
   validateApiSkillFact, reduceApiSkillFacts,
 } from './facts.mjs';
+export {
+  API_SKILL_STAFF_PROXY_SCHEMA, CREDENTIAL_REAUTH_TASK_KIND, API_SKILL_PROXY_DEFAULTS,
+  fingerprintCredential, createCredentialGate, createStaffProxy, createStaffProxyClient,
+} from './staff-proxy.mjs';

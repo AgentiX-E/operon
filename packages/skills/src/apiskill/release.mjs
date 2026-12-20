@@ -41,6 +41,7 @@ function evaluationDigestOf(evaluation) {
     catalogDigest: evaluation.catalogDigest,
     environment: evaluation.environment,
     pass: evaluation.pass,
+    error: evaluation.error ?? null,
     trace: evaluation.trace,
     outputs: evaluation.outputs,
   });
@@ -154,38 +155,65 @@ export async function evaluateSkill(options = {}) {
   }
   const inputs = options.inputs === undefined ? {} : options.inputs;
   if (!isObject(inputs)) throw inputError('evaluateSkill inputs must be an object');
+  const secrets = options.secrets === undefined ? {} : options.secrets;
+  if (!isObject(secrets)) throw inputError('evaluateSkill secrets must be an object');
 
   const skillDigest = hash(skill);
   const catalogDigest = catalogDigestOf(catalog);
   const outputs = {};
   const trace = [];
+  let errorCode = null;
   for (const step of skill.steps) {
-    const request = resolveStepRequest(step, inputs, outputs);
+    const request = resolveStepRequest(step, inputs, outputs, secrets);
     const operation = catalog.operations.find((candidate) => isObject(candidate)
       && candidate.operationId === step.operationId);
     const target = resolveTarget(catalog, operation, 'non-prod', {
       path: request.parameters.path,
       query: request.parameters.query,
     });
-    const response = await proxy.invoke({
-      stepId: step.stepId,
-      operationId: step.operationId,
-      method: step.method,
-      environment: 'non-prod',
-      url: target.url,
-      host: target.host,
-      port: target.port,
-      hostKey: target.hostKey,
-      path: target.path,
-      pathTemplate: target.pathTemplate,
-      query: request.parameters.query,
-      body: request.body,
-    });
+    let response;
+    try {
+      response = await proxy.invoke({
+        stepId: step.stepId,
+        operationId: step.operationId,
+        method: step.method,
+        environment: 'non-prod',
+        url: target.url,
+        host: target.host,
+        port: target.port,
+        hostKey: target.hostKey,
+        path: target.path,
+        pathTemplate: target.pathTemplate,
+        query: request.parameters.query,
+        body: request.body,
+      });
+    } catch (err) {
+      errorCode = isObject(err) && typeof err.code === 'string' && err.code !== ''
+        ? err.code : API_SKILL_ERRORS.EVALUATION_UNAVAILABLE;
+      trace.push({
+        stepId: step.stepId,
+        operationId: step.operationId,
+        method: step.method,
+        status: null,
+        via: null,
+        allowed: false,
+        ok: false,
+        host: target.host,
+        port: target.port,
+        hostKey: target.hostKey,
+        pathTemplate: target.pathTemplate,
+        exchangeId: null,
+        error: errorCode,
+      });
+      break;
+    }
     const result = isObject(response) ? response : {};
     const via = result.via === API_SKILL_EVALUATION_TRANSPORT ? API_SKILL_EVALUATION_TRANSPORT : null;
     const allowed = result.allowed !== false;
     const status = typeof result.status === 'number' ? result.status : null;
-    let ok = via !== null && allowed && stepStatusOk(step, status);
+    const exchangeId = typeof result.exchangeId === 'string' && result.exchangeId !== ''
+      ? result.exchangeId : null;
+    let ok = via !== null && allowed && exchangeId !== null && stepStatusOk(step, status);
     if (ok) {
       const projected = projectResponse(skill, step.stepId, result.body);
       if (projected.missing.length > 0) {
@@ -206,11 +234,14 @@ export async function evaluateSkill(options = {}) {
       port: target.port,
       hostKey: target.hostKey,
       pathTemplate: target.pathTemplate,
+      exchangeId,
+      error: null,
     });
     if (!ok) break;
   }
   const pass = trace.length === skill.steps.length
-    && trace.every((entry) => entry.ok && entry.allowed && entry.via === API_SKILL_EVALUATION_TRANSPORT);
+    && trace.every((entry) => entry.ok && entry.allowed && entry.via === API_SKILL_EVALUATION_TRANSPORT
+      && typeof entry.exchangeId === 'string');
   const evaluation = {
     schema: API_SKILL_EVALUATION_SCHEMA,
     pass,
@@ -218,6 +249,7 @@ export async function evaluateSkill(options = {}) {
     transport: API_SKILL_EVALUATION_TRANSPORT,
     skillDigest,
     catalogDigest,
+    error: pass ? null : errorCode,
     trace,
     outputs,
     digest: '',
@@ -232,6 +264,7 @@ export function evaluationIsCurrent(evaluation, skill, catalog) {
   if (evaluation.transport !== API_SKILL_EVALUATION_TRANSPORT) return false;
   if (typeof evaluation.digest !== 'string') return false;
   if (!Array.isArray(evaluation.trace) || !isObject(evaluation.outputs)) return false;
+  if (evaluation.error !== null && evaluation.error !== undefined && typeof evaluation.error !== 'string') return false;
   if (evaluation.skillDigest !== hash(skill)) return false;
   if (evaluation.catalogDigest !== catalogDigestOf(catalog)) return false;
   return evaluation.digest === evaluationDigestOf(evaluation);

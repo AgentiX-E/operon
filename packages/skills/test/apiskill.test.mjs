@@ -1201,8 +1201,13 @@ test('VALIDATE enforces structure, operations, bindings and cycles with typed co
   assert.throws(() => validateSkill(unknownInput, catalog), errorOf(API_SKILL_ERRORS.UNRESOLVED_BINDING));
 
   const malformed = JSON.parse(JSON.stringify(two));
-  malformed.steps[1].inputs.body.link = '{{secrets.TOKEN}}';
+  malformed.steps[1].inputs.body.link = '{{env.TOKEN}}';
   assert.throws(() => validateSkill(malformed, catalog), errorOf(API_SKILL_ERRORS.UNRESOLVED_BINDING));
+
+  // A `secrets.NAME` binding is accepted at validation and resolved only at run time.
+  const secretBound = JSON.parse(JSON.stringify(two));
+  secretBound.steps[1].inputs.body.link = '{{secrets.TOKEN}}';
+  assert.equal(validateSkill(secretBound, catalog).ok, true);
 
   // A path parameter without a string binding is unresolved; an operation with
   // path parameters and an absent step.inputs object is unresolved as well.
