@@ -277,7 +277,7 @@ export function planSkill(options: {
   model: string | null;
   skill: Record<string, unknown>;
   errors: Array<{ stage: string; code: string; message: string }>;
-  repairs: Array<{ stepId: string | null; from: string; to: string }>;
+  repairs: Array<{ stepId: string | null; field: 'operationId' | 'method' | 'path'; from: string | null; to: string }>;
 }>;
 export interface SkillRunOutcome {
   schema: 'operon.apiskill.runtime/v1';

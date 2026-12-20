@@ -52,23 +52,62 @@ function failure(stage, error) {
   return { stage, code, message };
 }
 
-// Models often paraphrase a catalog id (camelCase, kebab-case, a dropped
-// `METHOD_` prefix) while copying the method and path template exactly. When
-// the proposal's operationId is not in the catalog and exactly one catalog
-// operation matches its method and path, the catalog id is canonical; record
-// the repair so it stays auditable instead of silently rewriting.
-function repairOperationIds(candidate, catalog) {
+// A proposal names operations by `operationId` while repeating `method` and
+// `path` as denormalized copies of the catalog. Models sometimes drop or
+// paraphrase those copies or an id (`getMovieAlias`, lowercase `get`, a
+// trailing slash). Every rewrite needs an exact attribution: fields are filled
+// from the operation the id resolves to, and an unknown id is rewritten only
+// when exactly one catalog operation matches its normalized method and path.
+// Each rewrite is recorded in `repairs` instead of being silently applied.
+function canonicalStepFields(step, operation, repairs) {
+  const stepId = typeof step.stepId === 'string' ? step.stepId : null;
+  if (step.method !== operation.method) {
+    repairs.push({
+      stepId, field: 'method', from: typeof step.method === 'string' ? step.method : null, to: operation.method,
+    });
+    step.method = operation.method;
+  }
+  if (step.path !== operation.pathTemplate) {
+    repairs.push({
+      stepId, field: 'path', from: typeof step.path === 'string' ? step.path : null, to: operation.pathTemplate,
+    });
+    step.path = operation.pathTemplate;
+  }
+}
+
+function normalizeMethodPath(step) {
+  if (typeof step.method !== 'string' || typeof step.path !== 'string') return null;
+  const method = step.method.trim().toUpperCase();
+  const rawPath = step.path.trim();
+  const path = rawPath.length > 1 ? rawPath.replace(/\/+$/, '') : rawPath;
+  return { method, path };
+}
+
+function canonicalizeProposal(candidate, catalog) {
   const repairs = [];
   if (!isObject(candidate) || !Array.isArray(candidate.steps)) return repairs;
-  const known = new Set(catalog.operations.map((operation) => operation.operationId));
+  const byId = new Map(catalog.operations.map((operation) => [operation.operationId, operation]));
   for (const step of candidate.steps) {
-    if (!isObject(step) || typeof step.operationId !== 'string' || known.has(step.operationId)) continue;
+    if (!isObject(step)) continue;
+    const known = typeof step.operationId === 'string' ? byId.get(step.operationId) : undefined;
+    if (known !== undefined) {
+      canonicalStepFields(step, known, repairs);
+      continue;
+    }
+    if (typeof step.operationId !== 'string') continue;
+    const normalized = normalizeMethodPath(step);
+    if (normalized === null) continue;
     const matches = catalog.operations.filter(
-      (operation) => operation.method === step.method && operation.pathTemplate === step.path,
+      (operation) => operation.method === normalized.method && operation.pathTemplate === normalized.path,
     );
     if (matches.length !== 1) continue;
-    repairs.push({ stepId: step.stepId ?? null, from: step.operationId, to: matches[0].operationId });
-    step.operationId = matches[0].operationId;
+    const operation = matches[0];
+    repairs.push({
+      stepId: typeof step.stepId === 'string' ? step.stepId : null,
+      field: 'operationId', from: step.operationId, to: operation.operationId,
+    });
+    step.operationId = operation.operationId;
+    canonicalStepFields(step, operation, repairs);
   }
   return repairs;
 }
@@ -120,7 +159,7 @@ export async function planSkill(options = {}) {
       errors.push(failure('validate', error));
     }
     if (errors.length === 0) {
-      repairs = repairOperationIds(candidate, catalog);
+      repairs = canonicalizeProposal(candidate, catalog);
       try {
         validateSkill(candidate, catalog);
       } catch (error) {

@@ -1967,8 +1967,73 @@ test('PLANNER wraps a provider-agnostic proposal with validation and determinist
     catalog, task, planner: { provider: 'local', propose: async () => reparsed },
   });
   assert.equal(repaired.source, 'planner');
-  assert.deepEqual(repaired.repairs, [{ stepId: repairedStep.stepId, from: 'getMovieAlias', to: 'getMovie' }]);
+  assert.deepEqual(repaired.repairs, [{ stepId: repairedStep.stepId, field: 'operationId', from: 'getMovieAlias', to: 'getMovie' }]);
   assert.deepEqual(repaired.skill, expected);
+
+  // A known operationId is the authoritative pointer: missing or non-canonical
+  // method/path fields are canonicalized from the catalog and reported, and a
+  // conflicting method/path never makes a valid operation unplannable.
+  const fieldRepaired = JSON.parse(JSON.stringify(expected));
+  const fieldStep = fieldRepaired.steps[0];
+  const fieldOperation = catalog.operations.find((operation) => operation.operationId === fieldStep.operationId);
+  const originalMethod = fieldStep.method;
+  fieldStep.method = originalMethod.toLowerCase();
+  delete fieldStep.path;
+  const fieldResult = await planSkill({
+    catalog, task, planner: { provider: 'local', propose: async () => fieldRepaired },
+  });
+  assert.equal(fieldResult.source, 'planner');
+  assert.deepEqual(fieldResult.repairs, [
+    { stepId: fieldStep.stepId, field: 'method', from: originalMethod.toLowerCase(), to: fieldOperation.method },
+    { stepId: fieldStep.stepId, field: 'path', from: null, to: fieldOperation.pathTemplate },
+  ]);
+  assert.deepEqual(fieldResult.skill, expected);
+
+  const methodless = JSON.parse(JSON.stringify(expected));
+  const methodlessStep = methodless.steps[0];
+  const methodlessOperation = catalog.operations.find((operation) => operation.operationId === methodlessStep.operationId);
+  delete methodlessStep.method;
+  const methodlessResult = await planSkill({
+    catalog, task, planner: { provider: 'local', propose: async () => methodless },
+  });
+  assert.equal(methodlessResult.source, 'planner');
+  assert.deepEqual(methodlessResult.repairs, [
+    { stepId: methodlessStep.stepId, field: 'method', from: null, to: methodlessOperation.method },
+  ]);
+  assert.deepEqual(methodlessResult.skill, expected);
+
+  const conflicting = JSON.parse(JSON.stringify(expected));
+  const conflictingStep = conflicting.steps[0];
+  const conflictingOperation = catalog.operations.find((operation) => operation.operationId === conflictingStep.operationId);
+  const otherMethod = conflictingOperation.method === 'POST' ? 'PUT' : 'POST';
+  conflictingStep.method = otherMethod;
+  conflictingStep.path = '/not-the-operation';
+  const conflictingResult = await planSkill({
+    catalog, task, planner: { provider: 'local', propose: async () => conflicting },
+  });
+  assert.equal(conflictingResult.source, 'planner');
+  assert.deepEqual(conflictingResult.repairs, [
+    { stepId: conflictingStep.stepId, field: 'method', from: otherMethod, to: conflictingOperation.method },
+    { stepId: conflictingStep.stepId, field: 'path', from: '/not-the-operation', to: conflictingOperation.pathTemplate },
+  ]);
+  assert.deepEqual(conflictingResult.skill, expected);
+
+  const trailingAlias = JSON.parse(JSON.stringify(expected));
+  const trailingStep = trailingAlias.steps[0];
+  const trailingOperation = catalog.operations.find((operation) => operation.operationId === trailingStep.operationId);
+  trailingStep.operationId = 'aliasForRepair';
+  trailingStep.method = trailingOperation.method.toLowerCase();
+  trailingStep.path = `${trailingOperation.pathTemplate}/`;
+  const trailingResult = await planSkill({
+    catalog, task, planner: { provider: 'local', propose: async () => trailingAlias },
+  });
+  assert.equal(trailingResult.source, 'planner');
+  assert.deepEqual(trailingResult.repairs, [
+    { stepId: trailingStep.stepId, field: 'operationId', from: 'aliasForRepair', to: trailingOperation.operationId },
+    { stepId: trailingStep.stepId, field: 'method', from: trailingOperation.method.toLowerCase(), to: trailingOperation.method },
+    { stepId: trailingStep.stepId, field: 'path', from: `${trailingOperation.pathTemplate}/`, to: trailingOperation.pathTemplate },
+  ]);
+  assert.deepEqual(trailingResult.skill, expected);
 
   const missingStepId = JSON.parse(JSON.stringify(expected));
   const idlessStep = missingStepId.steps.find((step) => step.operationId === 'getMovie');
@@ -1978,7 +2043,7 @@ test('PLANNER wraps a provider-agnostic proposal with validation and determinist
     catalog, task, planner: { provider: 'local', propose: async () => missingStepId },
   });
   assert.equal(repairedButInvalid.source, 'deterministic');
-  assert.deepEqual(repairedButInvalid.repairs, [{ stepId: null, from: 'getMovieAlias', to: 'getMovie' }]);
+  assert.deepEqual(repairedButInvalid.repairs, [{ stepId: null, field: 'operationId', from: 'getMovieAlias', to: 'getMovie' }]);
   assert.equal(repairedButInvalid.errors[0].code, API_SKILL_ERRORS.INPUT);
 
   const duplicatedCatalog = JSON.parse(JSON.stringify(catalog));
@@ -1992,6 +2057,25 @@ test('PLANNER wraps a provider-agnostic proposal with validation and determinist
   assert.equal(unresolved.source, 'deterministic');
   assert.deepEqual(unresolved.repairs, []);
   assert.equal(unresolved.errors[0].code, API_SKILL_ERRORS.UNKNOWN_OPERATION);
+
+  // An unknown id whose method or path is not a usable string cannot be
+  // attributed to a catalog operation and stays rejected without a guess.
+  const unattributable = [
+    { stepId: 's', operationId: 'alias-method', method: 5, path: '/x' },
+    { stepId: 's', operationId: 'alias-path', method: 'GET' },
+    { stepId: 's', operationId: 'alias-root', method: 'GET', path: '/' },
+  ];
+  for (const unattributableStep of unattributable) {
+    const unattributableSkill = {
+      schema: API_SKILL_SCHEMA, name: 'x', version: '0.1.0', task, inputs: {}, steps: [unattributableStep],
+    };
+    const unattributableResult = await planSkill({
+      catalog, task, planner: { provider: 'local', propose: async () => unattributableSkill },
+    });
+    assert.equal(unattributableResult.source, 'deterministic');
+    assert.deepEqual(unattributableResult.repairs, []);
+    assert.equal(unattributableResult.errors[0].code, API_SKILL_ERRORS.UNKNOWN_OPERATION);
+  }
 
   const malformedShapes = [
     { schema: API_SKILL_SCHEMA, inputs: {}, steps: 'nope' },
