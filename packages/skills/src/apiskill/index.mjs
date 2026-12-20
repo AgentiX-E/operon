@@ -4,6 +4,7 @@
 
 export {
   API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError, ProxyError, PlannerError,
+  HitlHttpError,
 } from './internal.mjs';
 export { ingestApiSkill, classifyEnvironment, normalizePathTemplate } from './ingest.mjs';
 export { composeSkill, API_SKILL_ENVIRONMENT_PARAMETER } from './compose.mjs';
@@ -21,10 +22,16 @@ export {
 export {
   API_SKILL_RUNTIME_SCHEMA, ARAZZO_RUNTIME_DEFAULT_MAX_TRANSITIONS, fromArazzo, executeSkill, runArazzo,
 } from './arazzo-runtime.mjs';
-export { API_SKILL_A2A_SCHEMA, A2A_PROTOCOL_VERSION, toA2ASkills } from './a2a.mjs';
+export {
+  API_SKILL_A2A_SCHEMA, A2A_PROTOCOL_VERSION, A2A_SIGNATURE_ALGORITHMS, toA2ASkills,
+  signA2AAgentCard, verifyA2AAgentCard,
+} from './a2a.mjs';
+export { jcsStringify, jcsBytes } from './jcs.mjs';
 export {
   normalizeRestBenchPath, normalizeRestBenchSolution, isSubsequence, evaluateRestBench,
+  rankCatalogOperations, evaluateRestBenchRecall,
 } from './restbench.mjs';
+export { SKILL_TRANSFER_SCHEMA, evaluateSkillTransfer } from './transfer.mjs';
 export { API_SKILL_ENVIRONMENTS, resolveTarget } from './environment.mjs';
 export {
   API_SKILL_EVALUATION_SCHEMA, API_SKILL_RELEASE_SCHEMA, API_SKILL_EVALUATION_TRANSPORT, ReleaseError,
@@ -36,9 +43,18 @@ export {
 } from './release-review.mjs';
 export {
   API_SKILL_FACT_SCHEMA, API_SKILL_FACT_KINDS, evaluatedFact, releaseRequestedFact, releaseApprovedFact,
-  validateApiSkillFact, reduceApiSkillFacts,
+  validateApiSkillFact, reduceApiSkillFacts, materializeApiSkillWhitelist,
 } from './facts.mjs';
 export {
   API_SKILL_STAFF_PROXY_SCHEMA, CREDENTIAL_REAUTH_TASK_KIND, API_SKILL_PROXY_DEFAULTS,
   fingerprintCredential, createCredentialGate, createStaffProxy, createStaffProxyClient,
 } from './staff-proxy.mjs';
+export {
+  HITL_HTTP_DEFAULTS, createHitlHttpClient,
+} from './hitl-http.mjs';
+export {
+  CONNECT_TRANSPORT_DEFAULTS, createConnectTransport,
+} from './connect-transport.mjs';
+export {
+  catalogGrantImpact, createApiSkillLifecycle,
+} from './lifecycle.mjs';

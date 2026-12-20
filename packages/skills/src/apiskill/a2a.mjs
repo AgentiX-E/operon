@@ -3,11 +3,116 @@
 // metadata (method, path template, auth reference, semantics). Pure and
 // deterministic; no network, no scheduler.
 
+import { createHmac, sign as cryptoSign, timingSafeEqual, verify as cryptoVerify } from 'node:crypto';
 import { inputError, isObject, deepFreeze } from './internal.mjs';
+import { jcsStringify } from './jcs.mjs';
 import { deriveSemantics } from './semantics.mjs';
 
 export const API_SKILL_A2A_SCHEMA = 'operon.apiskill.a2a/v1';
 export const A2A_PROTOCOL_VERSION = '1.0';
+export const A2A_SIGNATURE_ALGORITHMS = Object.freeze(['HS256', 'RS256']);
+
+const b64url = (buffer) => Buffer.from(buffer).toString('base64url');
+
+function parseSegment(segment) {
+  if (typeof segment !== 'string' || segment === '') throw new Error('empty JWS segment');
+  if (!/^[A-Za-z0-9_-]+$/.test(segment)) throw new Error('invalid base64url segment');
+  return JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'));
+}
+
+function signatureOver(alg, key, signingInput) {
+  if (alg === 'HS256') {
+    if ((typeof key !== 'string' && !Buffer.isBuffer(key)) || key.length === 0) {
+      throw inputError('HS256 signing needs a non-empty secret');
+    }
+    return createHmac('sha256', key).update(signingInput).digest();
+  }
+  if (alg === 'RS256') {
+    if (key === undefined || key === null || key === '') {
+      throw inputError('RS256 signing needs a private key');
+    }
+    return cryptoSign('sha256', Buffer.from(signingInput, 'utf8'), key);
+  }
+  throw inputError(`unsupported A2A signature algorithm ${String(alg)}`);
+}
+
+function verifySignature(alg, key, signingInput, signature) {
+  if (alg === 'HS256') {
+    if ((typeof key !== 'string' && !Buffer.isBuffer(key)) || key.length === 0) return false;
+    const expected = createHmac('sha256', key).update(signingInput).digest();
+    return expected.length === signature.length && timingSafeEqual(expected, signature);
+  }
+  if (alg === 'RS256') {
+    if (key === undefined || key === null || key === '') return false;
+    try {
+      return cryptoVerify('sha256', Buffer.from(signingInput, 'utf8'), key, signature);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function unsignedCard(card) {
+  const copy = {};
+  for (const key of Object.keys(card)) {
+    if (key !== 'signatures') copy[key] = card[key];
+  }
+  return copy;
+}
+
+/**
+ * Sign an A2A agent card with a compact JWS over the RFC 8785 canonical JSON
+ * of the card without its `signatures` property. `HS256` takes a string or
+ * Buffer secret; `RS256` takes a private key accepted by `node:crypto`. The
+ * signature is appended so several parties can sign the same card.
+ */
+export function signA2AAgentCard(card, options = {}) {
+  if (!isObject(card)) throw inputError('signA2AAgentCard needs an agent card object');
+  if (!isObject(options)) throw inputError('signA2AAgentCard options must be an object');
+  const alg = options.alg === undefined ? 'HS256' : options.alg;
+  const kid = options.kid === undefined ? null : options.kid;
+  if (kid !== null && (typeof kid !== 'string' || kid.trim() === '')) {
+    throw inputError('kid must be a non-empty string');
+  }
+  const header = { alg, typ: 'JOSE' };
+  if (kid !== null) header.kid = kid;
+  const payload = jcsStringify(unsignedCard(card));
+  const signingInput = `${b64url(Buffer.from(jcsStringify(header), 'utf8'))}.${b64url(Buffer.from(payload, 'utf8'))}`;
+  const signature = signatureOver(alg, options.key, signingInput);
+  const jws = `${signingInput}.${b64url(signature)}`;
+  const existing = Array.isArray(card.signatures) ? card.signatures : [];
+  return deepFreeze({ ...unsignedCard(card), signatures: [...existing, { jws }] });
+}
+
+/**
+ * Verify an A2A agent card. Returns true only when at least one signature
+ * entry is a well-formed JWS with a supported algorithm whose key verifies
+ * and whose payload equals the canonical JSON of the card without signatures.
+ */
+export function verifyA2AAgentCard(card, options = {}) {
+  if (!isObject(options)) throw inputError('verifyA2AAgentCard options must be an object');
+  if (!isObject(card) || !Array.isArray(card.signatures) || card.signatures.length === 0) return false;
+  const expectedPayload = jcsStringify(unsignedCard(card));
+  for (const entry of card.signatures) {
+    if (!isObject(entry) || typeof entry.jws !== 'string') continue;
+    const parts = entry.jws.split('.');
+    if (parts.length !== 3) continue;
+    try {
+      const header = parseSegment(parts[0]);
+      const payload = parseSegment(parts[1]);
+      if (!isObject(header)) continue;
+      if (jcsStringify(payload) !== expectedPayload) continue;
+      const signingInput = `${parts[0]}.${parts[1]}`;
+      const signature = Buffer.from(parts[2], 'base64url');
+      if (signature.length === 0) continue;
+      if (verifySignature(header.alg, options.key, signingInput, signature)) return true;
+    } catch {
+      // A malformed entry is one that does not verify, not an exception.
+    }
+  }
+  return false;
+}
 
 function optionText(value, name) {
   if (value === undefined) return null;
@@ -107,6 +212,8 @@ export function toA2ASkills(catalog, options = {}) {
     ?? `Operon API skills for ${catalog.operations.length} operations`;
   const version = optionText(options.version, 'version') ?? '0.1.0';
   const endpoint = optionText(options.endpoint, 'endpoint');
+  const signer = options.signer === undefined ? null : options.signer;
+  if (signer !== null && !isObject(signer)) throw inputError('toA2ASkills signer must be an object');
   const used = new Set();
   const skills = catalog.operations.map((operation, index) => skillOf(operation, index, used));
   const agentCard = {
@@ -123,5 +230,10 @@ export function toA2ASkills(catalog, options = {}) {
       url: endpoint, protocolBinding: 'JSONRPC', protocolVersion: A2A_PROTOCOL_VERSION,
     }];
   }
-  return deepFreeze({ schema: API_SKILL_A2A_SCHEMA, protocolVersion: A2A_PROTOCOL_VERSION, agentCard });
+  const frozen = deepFreeze({ schema: API_SKILL_A2A_SCHEMA, protocolVersion: A2A_PROTOCOL_VERSION, agentCard });
+  if (signer === null) return frozen;
+  return deepFreeze({
+    ...frozen,
+    agentCard: signA2AAgentCard(agentCard, signer),
+  });
 }

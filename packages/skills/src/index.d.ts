@@ -321,15 +321,73 @@ export interface A2AAgentCard {
   skills: A2ASkill[];
   supportedInterfaces?: Array<{ url: string; protocolBinding: string; protocolVersion: string }>;
 }
+export const A2A_SIGNATURE_ALGORITHMS: readonly ['HS256', 'RS256'];
+export interface A2ASignatureEntry { jws: string }
+export function signA2AAgentCard(
+  card: Record<string, unknown>,
+  options?: { alg?: 'HS256' | 'RS256'; key?: string | Buffer; kid?: string },
+): Record<string, unknown>;
+export function verifyA2AAgentCard(
+  card: unknown,
+  options?: { key?: string | Buffer },
+): boolean;
 export function toA2ASkills(
   catalog: ApiCatalog | { operations: unknown[] },
-  options?: { name?: string; description?: string; version?: string; endpoint?: string },
-): { schema: 'operon.apiskill.a2a/v1'; protocolVersion: '1.0'; agentCard: A2AAgentCard };
+  options?: {
+    name?: string; description?: string; version?: string; endpoint?: string;
+    signer?: { alg?: 'HS256' | 'RS256'; key?: string | Buffer; kid?: string };
+  },
+): { schema: 'operon.apiskill.a2a/v1'; protocolVersion: '1.0'; agentCard: A2AAgentCard & { signatures?: A2ASignatureEntry[] } };
+export function jcsStringify(value: unknown): string;
+export function jcsBytes(value: unknown): Buffer;
 export interface RestBenchPath { method: string; path: string;
 }
 export function normalizeRestBenchPath(entry: string | { method?: unknown; path?: unknown }): RestBenchPath;
 export function normalizeRestBenchSolution(solution: string | unknown[]): RestBenchPath[];
 export function isSubsequence(gold: RestBenchPath[], predicted: RestBenchPath[]): boolean;
+export function rankCatalogOperations(
+  catalog: ApiCatalog | { operations: unknown[] },
+  instruction: string,
+  options?: { limit?: number },
+): Array<{ operationId: string; score: number }>;
+export function evaluateRestBenchRecall(options: {
+  catalog: ApiCatalog | { operations: unknown[] };
+  tasks: Array<{ id: string | number; instruction: string; solution: string | unknown[] }>;
+  topK?: number;
+}): {
+  total: number;
+  topK: number;
+  meanRecallAtK: number;
+  allGoldAtKRate: number;
+  mrr: number;
+  tasks: Array<{
+    id: string; matchedGold: number; hitAtK: number; recallAtK: number;
+    firstGoldRank: number | null; allGoldAtK: boolean; ranked: string[];
+  }>;
+};
+export const SKILL_TRANSFER_SCHEMA: 'operon.apiskill.transfer/v1';
+export type SkillTransferOutcome = 'improved' | 'regressed' | 'unchanged-pass' | 'unchanged-fail';
+export function evaluateSkillTransfer(options: {
+  tasks: Array<{ id: string | number; withSkill: boolean; withoutSkill: boolean }>;
+}): {
+  schema: 'operon.apiskill.transfer/v1';
+  total: number;
+  withSkillPass: number;
+  withoutSkillPass: number;
+  improved: number;
+  regressed: number;
+  unchangedPass: number;
+  unchangedFail: number;
+  negativeTransferCount: number;
+  negativeTransferRate: number;
+  positiveTransferRate: number;
+  withSkillRate: number;
+  withoutSkillRate: number;
+  delta: number;
+  tasks: Array<{
+    id: string; withSkill: boolean; withoutSkill: boolean; outcome: SkillTransferOutcome; delta: number;
+  }>;
+};
 export function evaluateRestBench(options: {
   tasks: Array<{ id: string | number; instruction?: string; solution: string | unknown[] }>;
   predictions: Record<string, string | unknown[] | undefined>;
@@ -568,9 +626,109 @@ export function releaseApprovedFact(options: {
   taskPath?: string;
 }): ApiSkillFactEntry;
 export function validateApiSkillFact(entry: ApiSkillFactEntry): ApiSkillFactEntry;
-export function reduceApiSkillFacts(entries: ApiSkillFactEntry[]): {
+export function reduceApiSkillFacts(
+  entries: ApiSkillFactEntry[],
+  options?: { parkUnknownApprovals?: boolean },
+): {
   schema: 'operon.apiskill.facts/v1';
   evaluations: Record<string, Record<string, unknown>>;
   releases: Record<string, Record<string, unknown>>;
   approvals: Record<string, Record<string, unknown>>;
+  pendingApprovals: Record<string, Record<string, unknown>>;
 };
+export function materializeApiSkillWhitelist(options: {
+  entries: ApiSkillFactEntry[];
+  whitelistStore: { upsert(entry: Record<string, unknown>): unknown };
+}): {
+  schema: 'operon.apiskill.facts/v1';
+  applied: number;
+  releases: number;
+  manifestDigests: string[];
+};
+export const HITL_HTTP_DEFAULTS: Readonly<{ timeoutMs: number; maxEventBytes: number }>;
+export class HitlHttpError extends ApiSkillError {
+  details: Record<string, unknown>;
+}
+export interface HitlHttpEvent { id: string | null; event: string; data: unknown }
+export interface HitlHttpClient {
+  baseUrl: string;
+  list(query?: { status?: string; kind?: string }): Promise<Array<Record<string, unknown>>>;
+  get(taskId: string): Promise<Record<string, unknown>>;
+  answer(taskId: string, answer: Record<string, unknown>): Promise<Record<string, unknown>>;
+  cancel(taskId: string, body?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  events(taskId: string, handlers: {
+    onEvent: (event: HitlHttpEvent) => void;
+    afterId?: number;
+    signal?: AbortSignal;
+  }): Promise<{ frames: number }>;
+}
+export function createHitlHttpClient(options: {
+  baseUrl: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  maxEventBytes?: number;
+}): HitlHttpClient;
+export const CONNECT_TRANSPORT_DEFAULTS: Readonly<{
+  connectTimeoutMs: number; requestTimeoutMs: number; maxHeaderBytes: number; maxResponseBytes: number;
+}>;
+export interface ConnectTransportRequest {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string | Buffer | Record<string, unknown> | unknown[] | null;
+  timeoutMs?: number;
+  maxBytes?: number;
+}
+export interface ConnectTransportResponse {
+  status: number;
+  headers: Record<string, string>;
+  body: unknown;
+  bytes: number;
+  truncated: boolean;
+}
+export interface ConnectTransport {
+  request(request?: ConnectTransportRequest): Promise<ConnectTransportResponse>;
+}
+export function createConnectTransport(options: {
+  proxy: string | { host: string; port: number; username?: string; password?: string };
+  connectTimeoutMs?: number;
+  requestTimeoutMs?: number;
+  maxHeaderBytes?: number;
+  maxResponseBytes?: number;
+  ca?: string | Buffer;
+  rejectUnauthorized?: boolean;
+}): ConnectTransport;
+export interface CatalogGrantImpact {
+  catalogChanged: boolean;
+  skillChanged: boolean;
+  added: NetworkWhitelistItem[];
+  removed: NetworkWhitelistItem[];
+  retained: NetworkWhitelistItem[];
+  requiresReview: boolean;
+}
+export function catalogGrantImpact(options: {
+  changeSet: ApiSkillReleaseChangeSet;
+  skill: Record<string, unknown>;
+  catalog: ApiCatalog;
+}): CatalogGrantImpact;
+export interface ApiSkillLifecycleRecord {
+  changeSet: ApiSkillReleaseChangeSet;
+  taskId: string;
+  status: 'open' | 'approved' | 'rejected' | 're-review-required';
+  applied: number;
+}
+export interface ApiSkillLifecycle {
+  request(options: Parameters<typeof buildReleaseChangeSet>[0]): { changeSet: ApiSkillReleaseChangeSet; task: ApiSkillReleaseTask };
+  answer(options: { taskId: string; answer: Record<string, unknown> }): Record<string, unknown>;
+  get(manifestDigest: string): ApiSkillLifecycleRecord | null;
+  reconcile(options: { skill: Record<string, unknown>; catalog: ApiCatalog }): {
+    reviewed: number;
+    revoked: number;
+    requiresReview: boolean;
+    items: Array<Record<string, unknown>>;
+  };
+}
+export function createApiSkillLifecycle(options: {
+  hub: ReleaseTaskHub;
+  whitelistStore: { upsert(entry: Record<string, unknown>): unknown; revoke(selector: Record<string, unknown>): unknown };
+}): ApiSkillLifecycle;

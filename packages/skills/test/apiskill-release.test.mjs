@@ -570,14 +570,22 @@ test('FACTS entries validate invariants and reduce idempotently with conflict ch
   assert.deepEqual(Object.keys(state.approvals), [changeSet.manifestDigest]);
   assert.equal(state.approvals[changeSet.manifestDigest].approvedBy, 'bob');
   assert.deepEqual(reduceApiSkillFacts([]), {
-    schema: API_SKILL_FACT_SCHEMA, evaluations: {}, releases: {}, approvals: {},
+    schema: API_SKILL_FACT_SCHEMA, evaluations: {}, releases: {}, approvals: {}, pendingApprovals: {},
   });
   assert.deepEqual(reduceApiSkillFacts([reqFact, reqFact]), {
     schema: API_SKILL_FACT_SCHEMA,
     evaluations: {},
     releases: { [changeSet.manifestDigest]: reqFact.payload },
     approvals: {},
+    pendingApprovals: {},
   });
+  // Entries fold independent of order: an approval before its request resolves.
+  const reordered = reduceApiSkillFacts([appFact, reqFact, evalFact]);
+  assert.equal(reordered.approvals[changeSet.manifestDigest].approvedBy, 'bob');
+  const parked = reduceApiSkillFacts([appFact], { parkUnknownApprovals: true });
+  assert.deepEqual(Object.keys(parked.pendingApprovals), [changeSet.manifestDigest]);
+  assert.deepEqual(parked.approvals, {});
+  assert.throws(() => reduceApiSkillFacts([], null), errorOf(API_SKILL_ERRORS.FACT_INVALID));
   assert.throws(() => reduceApiSkillFacts(null), errorOf(API_SKILL_ERRORS.FACT_INVALID));
 
   const conflictingEval = evaluatedFact({ changeSetId: 'cs_other', evaluation });

@@ -297,18 +297,26 @@ export function validateApiSkillFact(entry) {
 }
 
 /**
- * Fold validated journal entries into `{ evaluations, releases, approvals }`.
- * Duplicate idemKeys with identical content are skipped; identical idemKeys
- * with different content are refused (`E_API_SKILL_FACT_CONFLICT`). An
- * approval must reference a requested release and pin the exact whitelist
- * digest and item count of that request.
+ * Fold validated journal entries into `{ evaluations, releases, approvals,
+ * pendingApprovals }`. Duplicate idemKeys with identical content are skipped;
+ * identical idemKeys with different content are refused
+ * (`E_API_SKILL_FACT_CONFLICT`). Releases are collected before approvals so an
+ * approval that arrives before its request in a replicated log still resolves
+ * once both entries are present. An approval with no matching request throws
+ * `E_API_SKILL_FACT_UNKNOWN_RELEASE`, or is returned in `pendingApprovals` when
+ * `options.parkUnknownApprovals` is true. An approval must pin the exact
+ * whitelist digest and item count of the request it references.
  */
-export function reduceApiSkillFacts(entries) {
+export function reduceApiSkillFacts(entries, options = {}) {
   if (!Array.isArray(entries)) throw invalid('reduceApiSkillFacts needs an entries array');
+  if (!isObject(options)) throw invalid('reduceApiSkillFacts options must be an object');
+  const parkUnknownApprovals = options.parkUnknownApprovals === true;
   const evaluations = {};
   const releases = {};
   const approvals = {};
+  const pendingApprovals = {};
   const seen = new Map();
+  const unique = [];
   for (const entry of entries) {
     validateApiSkillFact(entry);
     const contentDigest = hash(entry.payload);
@@ -320,29 +328,99 @@ export function reduceApiSkillFacts(entries) {
       continue;
     }
     seen.set(entry.idemKey, contentDigest);
+    unique.push(entry);
+  }
+  for (const entry of unique) {
     if (entry.kind === API_SKILL_FACT_KINDS.EVALUATED) {
       evaluations[entry.payload.evaluationDigest] = entry.payload;
     } else if (entry.kind === API_SKILL_FACT_KINDS.REQUESTED) {
       releases[entry.payload.manifestDigest] = entry.payload;
-    } else {
-      const release = releases[entry.payload.manifestDigest];
-      if (release === undefined) {
-        throw new ApiSkillError(API_SKILL_ERRORS.FACT_UNKNOWN_RELEASE,
-          `approval references unknown release ${entry.payload.manifestDigest}`,
-          { manifestDigest: entry.payload.manifestDigest });
-      }
-      if (hash(release.networkWhitelist) !== entry.payload.networkWhitelistDigest) {
-        throw new ApiSkillError(API_SKILL_ERRORS.FACT_MISMATCH,
-          'approval pins a different network whitelist than the requested release',
-          { manifestDigest: entry.payload.manifestDigest });
-      }
-      if (release.networkWhitelist.length !== entry.payload.permanentItems) {
-        throw new ApiSkillError(API_SKILL_ERRORS.FACT_MISMATCH,
-          'approval permanentItems does not match the requested whitelist',
-          { manifestDigest: entry.payload.manifestDigest });
-      }
-      approvals[entry.payload.manifestDigest] = entry.payload;
     }
   }
-  return deepFreeze({ schema: API_SKILL_FACT_SCHEMA, evaluations, releases, approvals });
+  for (const entry of unique) {
+    if (entry.kind !== API_SKILL_FACT_KINDS.APPROVED) continue;
+    const payload = entry.payload;
+    const release = releases[payload.manifestDigest];
+    if (release === undefined) {
+      if (parkUnknownApprovals) {
+        pendingApprovals[payload.manifestDigest] = payload;
+        continue;
+      }
+      throw new ApiSkillError(API_SKILL_ERRORS.FACT_UNKNOWN_RELEASE,
+        `approval references unknown release ${payload.manifestDigest}`,
+        { manifestDigest: payload.manifestDigest });
+    }
+    if (hash(release.networkWhitelist) !== payload.networkWhitelistDigest) {
+      throw new ApiSkillError(API_SKILL_ERRORS.FACT_MISMATCH,
+        'approval pins a different network whitelist than the requested release',
+        { manifestDigest: payload.manifestDigest });
+    }
+    if (release.networkWhitelist.length !== payload.permanentItems) {
+      throw new ApiSkillError(API_SKILL_ERRORS.FACT_MISMATCH,
+        'approval permanentItems does not match the requested whitelist',
+        { manifestDigest: payload.manifestDigest });
+    }
+    approvals[payload.manifestDigest] = payload;
+  }
+  return deepFreeze({
+    schema: API_SKILL_FACT_SCHEMA,
+    evaluations,
+    releases,
+    approvals,
+    pendingApprovals,
+  });
+}
+
+/**
+ * Materialize the permanent whitelist of a committed API-skill log into a
+ * local store. Only approvals whose release is present in the same log are
+ * applied; an approval that still has no change set fails closed with
+ * `E_APISKILL_UNKNOWN_CHANGE_SET`. Each call derives the store entries from
+ * the log, so replaying a committed log rebuilds the same permissions.
+ */
+export function materializeApiSkillWhitelist(options = {}) {
+  if (!isObject(options)) throw invalid('materializeApiSkillWhitelist needs an options object');
+  const { entries, whitelistStore } = options;
+  if (!Array.isArray(entries)) throw invalid('materializeApiSkillWhitelist needs an entries array');
+  if (!isObject(whitelistStore) || typeof whitelistStore.upsert !== 'function') {
+    throw invalid('materializeApiSkillWhitelist needs a whitelist store with upsert');
+  }
+  const state = reduceApiSkillFacts(entries, { parkUnknownApprovals: true });
+  const pending = Object.keys(state.pendingApprovals).sort();
+  if (pending.length > 0) {
+    throw new ApiSkillError(API_SKILL_ERRORS.UNKNOWN_CHANGE_SET,
+      'release approval references an unknown change set', { manifestDigests: pending });
+  }
+  const digests = Object.keys(state.approvals).sort();
+  let applied = 0;
+  for (const digest of digests) {
+    const release = state.releases[digest];
+    const groups = new Map();
+    for (const item of release.networkWhitelist) {
+      const key = `${item.host}|${item.port}`;
+      const group = groups.get(key) ?? { host: item.host, port: item.port, methods: [], notes: [] };
+      if (!group.methods.includes(item.method)) group.methods.push(item.method);
+      group.notes.push(`${item.method} ${item.path} (${item.operationId})`);
+      groups.set(key, group);
+    }
+    for (const group of groups.values()) {
+      const entry = {
+        host: group.host,
+        port: group.port,
+        methods: group.methods,
+        expiresAt: null,
+        grantedBy: `release:${release.changeSetId}`,
+        note: group.notes.join(', '),
+      };
+      if (typeof release.tenant === 'string' && release.tenant !== '') entry.tenant = release.tenant;
+      whitelistStore.upsert(entry);
+    }
+    applied += release.networkWhitelist.length;
+  }
+  return deepFreeze({
+    schema: API_SKILL_FACT_SCHEMA,
+    applied,
+    releases: digests.length,
+    manifestDigests: digests,
+  });
 }

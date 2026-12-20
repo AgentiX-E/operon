@@ -3,7 +3,8 @@
 // of the prediction (Correct Path Rate), test exact sequence equality, and
 // aggregate the per-task delta against the gold solution length.
 
-import { inputError, isObject } from './internal.mjs';
+import { inputError, isObject, deepFreeze } from './internal.mjs';
+import { deriveSemantics } from './semantics.mjs';
 
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 
@@ -140,4 +141,217 @@ export function evaluateRestBench(options = {}) {
     averageDelta: deltaSum / total,
     tasks: records,
   };
+}
+
+
+// ── Semantic-aware operation recall ─────────────────────────────────────────
+//
+// RESTBench gold solutions name operations, while task instructions paraphrase
+// them. This ranker scores catalog operations by lexical overlap, a small
+// resource synonym table (movie/film, person/actor) and the typed semantic
+// metadata (`entity`, `action`, `consumes`, `produces`) so recall@k can be
+// measured without any model call.
+
+const RECALL_SYNONYM_GROUPS = [
+  ['list', 'search', 'find', 'browse', 'query', 'lookup', 'show', 'discover'],
+  ['get', 'fetch', 'retrieve', 'read', 'detail', 'view', 'show'],
+  ['create', 'add', 'make', 'place', 'new', 'submit', 'post', 'register'],
+  ['update', 'change', 'edit', 'modify', 'patch', 'put'],
+  ['delete', 'remove', 'cancel', 'drop'],
+  ['movie', 'movies', 'film', 'films', 'video', 'videos'],
+  ['person', 'people', 'actor', 'actors', 'star', 'stars', 'cast', 'celebrity', 'celebrities'],
+  ['track', 'tracks', 'song', 'songs', 'music'],
+  ['album', 'albums', 'record', 'records'],
+  ['playlist', 'playlists', 'collection', 'collections'],
+  ['credit', 'credits', 'appearance', 'appearances', 'role', 'roles'],
+];
+
+const RECALL_SYNONYMS = new Map();
+for (const group of RECALL_SYNONYM_GROUPS) {
+  for (const word of group) RECALL_SYNONYMS.set(word, new Set(group));
+}
+
+const RECALL_STOP = new Set([
+  'the', 'a', 'an', 'for', 'to', 'of', 'and', 'then', 'with', 'in', 'on', 'by', 'from',
+  'me', 'my', 'this', 'that', 'it', 'is', 'are', 'be', 'all', 'into', 'at', 'as', 'or', 'after', 'what',
+]);
+
+const RECALL_METHOD_VERBS = [
+  ['GET', new Set(['list', 'search', 'find', 'browse', 'get', 'fetch', 'retrieve', 'read', 'show', 'view'])],
+  ['POST', new Set(['create', 'add', 'make', 'place', 'submit', 'post', 'register'])],
+  ['PUT', new Set(['update', 'change', 'edit', 'modify', 'put'])],
+  ['DELETE', new Set(['delete', 'remove', 'cancel', 'drop'])],
+];
+
+function recallStem(word) {
+  return word.length > 3 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word;
+}
+
+function recallWords(text) {
+  const out = [];
+  for (const raw of String(text).replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/)) {
+    if (raw === '' || raw.length < 2 || RECALL_STOP.has(raw)) continue;
+    out.push(recallStem(raw));
+  }
+  return out;
+}
+
+function operationRecallTokens(op) {
+  const semantics = isObject(op.semantics) ? op.semantics : deriveSemantics(op);
+  const text = [
+    typeof op.operationId === 'string' ? op.operationId : '',
+    typeof op.pathTemplate === 'string' ? op.pathTemplate : '',
+    typeof op.summary === 'string' ? op.summary : '',
+    typeof op.description === 'string' ? op.description : '',
+    Array.isArray(op.tags) ? op.tags.join(' ') : '',
+    semantics.entity, semantics.action,
+    ...(Array.isArray(semantics.consumes) ? semantics.consumes : []),
+    ...(Array.isArray(semantics.produces) ? semantics.produces : []),
+  ].join(' ');
+  return new Set(recallWords(text));
+}
+
+function methodHintOfRecall(tokens) {
+  for (const [method, verbs] of RECALL_METHOD_VERBS) {
+    if (tokens.some((word) => verbs.has(word))) return method;
+  }
+  return null;
+}
+
+/**
+ * Rank catalog operations for a free-text instruction. Returns
+ * `[{ operationId, score }]` sorted by score descending and then by
+ * operationId, so the ranking is deterministic.
+ */
+export function rankCatalogOperations(catalog, instruction, options = {}) {
+  if (!isObject(catalog) || !Array.isArray(catalog.operations)) {
+    throw inputError('rankCatalogOperations needs an API catalog');
+  }
+  if (typeof instruction !== 'string' || instruction.trim() === '') {
+    throw inputError('rankCatalogOperations needs a non-empty instruction');
+  }
+  if (!isObject(options)) throw inputError('rankCatalogOperations options must be an object');
+  const limit = options.limit === undefined ? null : options.limit;
+  if (limit !== null && (!Number.isInteger(limit) || limit < 1)) {
+    throw inputError('rankCatalogOperations limit must be a positive integer');
+  }
+  const instructionWords = recallWords(instruction);
+  const methodHint = methodHintOfRecall(instructionWords);
+  const scored = catalog.operations.map((operation) => {
+    const op = isObject(operation) ? operation : {};
+    const tokens = operationRecallTokens(op);
+    let score = 0;
+    for (const word of instructionWords) {
+      if (tokens.has(word)) {
+        score += 1;
+        continue;
+      }
+      const group = RECALL_SYNONYMS.get(word);
+      if (group !== undefined && [...group].some((token) => tokens.has(recallStem(token)))) score += 0.75;
+    }
+    const semantics = isObject(op.semantics) ? op.semantics : deriveSemantics(op);
+    if (semantics.entity !== '' && instructionWords.includes(recallStem(String(semantics.entity).toLowerCase()))) {
+      score += 1;
+    }
+    if (methodHint !== null && op.method === methodHint) score += 0.5;
+    return {
+      operationId: typeof op.operationId === 'string' ? op.operationId : '',
+      score,
+    };
+  });
+  scored.sort((left, right) => right.score - left.score
+    || left.operationId.localeCompare(right.operationId));
+  const ranked = scored.filter((entry) => entry.score > 0)
+    .map((entry) => ({ operationId: entry.operationId, score: entry.score }));
+  return deepFreeze(limit === null ? ranked : ranked.slice(0, limit));
+}
+
+function operationShape(method, pathTemplate) {
+  return `${String(method).toUpperCase()} ${collapseBraces(pathTemplate)}`;
+}
+
+/**
+ * Measure semantic recall@k for RESTBench-style tasks (`{ id, instruction,
+ * solution }`). Gold operations are the normalized solution pairs; a task's
+ * recall is the fraction of its catalog-resolvable gold operations that appear
+ * in the top-k ranked operations, and `mrr` uses the first gold rank.
+ */
+export function evaluateRestBenchRecall(options = {}) {
+  if (!isObject(options)) throw inputError('evaluateRestBenchRecall expects an options object');
+  const { catalog, tasks } = options;
+  if (!isObject(catalog) || !Array.isArray(catalog.operations)) {
+    throw inputError('evaluateRestBenchRecall needs an API catalog');
+  }
+  if (!Array.isArray(tasks) || tasks.length === 0) {
+    throw inputError('evaluateRestBenchRecall needs at least one task');
+  }
+  const topK = options.topK === undefined ? 5 : options.topK;
+  if (!Number.isInteger(topK) || topK < 1) throw inputError('topK must be a positive integer');
+
+  const shapesByOperation = new Map();
+  const availableShapes = new Set();
+  for (const operation of catalog.operations) {
+    if (!isObject(operation)) continue;
+    const id = operation.operationId;
+    if (typeof id !== 'string' || id === '') continue;
+    const method = typeof operation.method === 'string' ? operation.method.toUpperCase() : '';
+    const pathTemplate = typeof operation.pathTemplate === 'string' ? operation.pathTemplate : '';
+    if (method === '' || !pathTemplate.startsWith('/')) continue;
+    const shape = operationShape(method, pathTemplate);
+    shapesByOperation.set(id, shape);
+    availableShapes.add(shape);
+  }
+
+  const seen = new Set();
+  const records = [];
+  let recallSum = 0;
+  let mrrSum = 0;
+  let allAtK = 0;
+  for (const task of tasks) {
+    if (!isObject(task) || (typeof task.id !== 'string' && typeof task.id !== 'number')) {
+      throw inputError('RESTBench task needs an id');
+    }
+    const id = String(task.id);
+    if (id === '' || seen.has(id)) throw inputError(`duplicate or empty RESTBench task id ${id}`);
+    seen.add(id);
+    if (typeof task.instruction !== 'string' || task.instruction.trim() === '') {
+      throw inputError(`RESTBench task ${id} needs a non-empty instruction`);
+    }
+    const gold = normalizeRestBenchSolution(task.solution)
+      .map((entry) => `${entry.method} ${entry.path}`);
+    const matchedGold = [...new Set(gold)].filter((pair) => availableShapes.has(pair));
+    const ranked = rankCatalogOperations(catalog, task.instruction);
+    const top = ranked.slice(0, topK);
+    const hitAtK = matchedGold.filter((pair) => top.some((entry) => shapesByOperation.get(entry.operationId) === pair)).length;
+    const recallAtK = matchedGold.length === 0 ? 0 : hitAtK / matchedGold.length;
+    let firstGoldRank = null;
+    for (let at = 0; at < ranked.length; at += 1) {
+      if (matchedGold.includes(shapesByOperation.get(ranked[at].operationId))) {
+        firstGoldRank = at + 1;
+        break;
+      }
+    }
+    const complete = matchedGold.length > 0 && hitAtK === matchedGold.length;
+    recallSum += recallAtK;
+    if (firstGoldRank !== null) mrrSum += 1 / firstGoldRank;
+    if (complete) allAtK += 1;
+    records.push({
+      id,
+      matchedGold: matchedGold.length,
+      hitAtK,
+      recallAtK,
+      firstGoldRank,
+      allGoldAtK: complete,
+      ranked: ranked.slice(0, topK).map((entry) => entry.operationId),
+    });
+  }
+  const total = records.length;
+  return deepFreeze({
+    total,
+    topK,
+    meanRecallAtK: recallSum / total,
+    allGoldAtKRate: allAtK / total,
+    mrr: mrrSum / total,
+    tasks: records,
+  });
 }

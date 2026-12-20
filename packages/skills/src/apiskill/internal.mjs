@@ -27,6 +27,7 @@ export const API_SKILL_ERRORS = Object.freeze({
   FACT_CONFLICT: 'E_API_SKILL_FACT_CONFLICT',
   FACT_UNKNOWN_RELEASE: 'E_API_SKILL_FACT_UNKNOWN_RELEASE',
   FACT_MISMATCH: 'E_API_SKILL_FACT_MISMATCH',
+  UNKNOWN_CHANGE_SET: 'E_APISKILL_UNKNOWN_CHANGE_SET',
   PROXY_NO_SESSION: 'E_PROXY_NO_SESSION',
   PROXY_CREDENTIAL: 'E_PROXY_CREDENTIAL',
   PROXY_CREDENTIAL_HITL: 'E_PROXY_CREDENTIAL_HITL',
@@ -37,6 +38,11 @@ export const API_SKILL_ERRORS = Object.freeze({
   SECRET_MISSING: 'E_APISKILL_SECRET_MISSING',
   PLANNER_HTTP: 'E_APISKILL_PLANNER_HTTP',
   PLANNER_RESPONSE: 'E_APISKILL_PLANNER_RESPONSE',
+  HITL_HTTP: 'E_APISKILL_HITL_HTTP',
+  HITL_RESPONSE: 'E_APISKILL_HITL_RESPONSE',
+  PROXY_CONNECT: 'E_APISKILL_PROXY_CONNECT',
+  PROXY_AUTH: 'E_APISKILL_PROXY_AUTH',
+  PROXY_RESPONSE: 'E_APISKILL_PROXY_RESPONSE',
 });
 
 export class ApiSkillError extends Error {
@@ -65,6 +71,14 @@ export class PlannerError extends ApiSkillError {
 }
 
 export const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** Typed HITL-over-HTTP failure (`E_APISKILL_HITL_*`). */
+export class HitlHttpError extends ApiSkillError {
+  constructor(code, message, details = {}) {
+    super(code, message, details);
+    this.name = 'HitlHttpError';
+  }
+}
 
 export function inputError(message, details = {}) {
   return new ApiSkillError(API_SKILL_ERRORS.INPUT, message, details);
