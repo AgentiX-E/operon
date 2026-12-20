@@ -24,6 +24,11 @@ on:
         required: false
         default: '4'
         type: string
+      llm_datasets:
+        description: 'Datasets for the LLM arm: all, tmdb, spotify or a comma-separated list (diagnostics)'
+        required: false
+        default: 'all'
+        type: string
       max_requests:
         description: 'Hard chat request budget for the LLM arm'
         required: false
@@ -112,10 +117,12 @@ jobs:
           OPERON_LLM_TEMPERATURE: ${{ inputs.llm_temperature }}
           OPERON_LLM_MAX_TOKENS_PER_CALL: ${{ inputs.llm_max_tokens_per_call }}
           OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
+          OPERON_BENCH_DATASETS: ${{ inputs.llm_datasets }}
           OPERON_BENCH_LLM: '1'
         run: |
           node scripts/restbench-benchmark.mjs --dataset "$RESTBENCH_ROOT" --llm \
             --llm-limit "${{ inputs.llm_limit }}" \
+            --datasets "${{ inputs.llm_datasets }}" \
             --max-requests "${{ inputs.max_requests }}" \
             --max-total-tokens "${{ inputs.max_total_tokens }}" \
             --out restbench-report-llm.json

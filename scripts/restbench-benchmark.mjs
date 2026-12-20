@@ -38,6 +38,23 @@ const DATASETS = {
 };
 const round6 = (value) => Number(Number(value).toFixed(6));
 
+// `--datasets spotify` exists so a diagnostic run can pay for one dataset
+// instead of both; the default stays the full benchmark.
+function selectDatasets(raw) {
+  const names = raw === 'all'
+    ? Object.keys(DATASETS)
+    : raw.split(',').map((name) => name.trim()).filter((name) => name !== '');
+  if (names.length === 0) throw new Error('--datasets needs at least one dataset name');
+  for (const name of names) {
+    if (!DATASETS[name]) {
+      throw new Error(`unknown dataset ${name}; expected ${Object.keys(DATASETS).join(', ')} or all`);
+    }
+  }
+  return [...new Set(names)];
+}
+
+const selected = selectDatasets(option('--datasets', process.env.OPERON_BENCH_DATASETS ?? 'all'));
+
 function load(name) {
   const files = DATASETS[name];
   const oas = JSON.parse(fs.readFileSync(path.join(datasetRoot, files.oas), 'utf8'));
@@ -170,10 +187,12 @@ async function llmArm(datasets) {
     let plannerRepaired = 0;
     const errorCodes = [];
     const errorMessages = [];
+    const taskErrors = new Map();
     const rejectProposal = (task, code, message) => {
       plannerFallback += 1;
       errorCodes.push(code);
       errorMessages.push(String(message ?? '').slice(0, 300));
+      taskErrors.set(String(task.id), { code, message: String(message ?? '').slice(0, 300) });
       llmPredictions[task.id] = [];
       hybridPredictions[task.id] = base.predictions[task.id] ?? [];
     };
@@ -208,8 +227,9 @@ async function llmArm(datasets) {
     const hybridDelta = deltaOf(hybridSummary);
     let judge = null;
     let judgeLlmOnly = null;
+    let verdicts = null;
     try {
-      const verdicts = await pkg.evaluateRestBenchWithJudge({
+      verdicts = await pkg.evaluateRestBenchWithJudge({
         chat: client, tasks: slice, predictions: hybridPredictions,
       });
       judge = {
@@ -233,6 +253,35 @@ async function llmArm(datasets) {
       judge = failure;
       judgeLlmOnly = failure;
     }
+    // Per-task evidence: the aggregate numbers say an arm lost, these rows say
+    // on which task and why (gold and predicted paths, validation error, judge
+    // verdict and reason). No prompts, credentials or chain-of-thought.
+    const pathsOf = (value) => {
+      if (!Array.isArray(value) || value.length === 0) return [];
+      try {
+        return pkg.normalizeRestBenchSolution(value);
+      } catch {
+        return value.map(String);
+      }
+    };
+    const taskDetails = slice.map((task, index) => {
+      const id = String(task.id);
+      const verdict = verdicts?.tasks?.[index] ?? null;
+      return {
+        id,
+        gold: pathsOf(task.solution),
+        accepted: acceptedIds.has(id),
+        prediction: pathsOf(llmPredictions[id]),
+        deterministic: pathsOf(base.predictions[id]),
+        error: taskErrors.get(id) ?? null,
+        judge: verdict === null ? null : {
+          judged: verdict.judged === true,
+          verdict: verdict.verdict,
+          correct: verdict.correct === true,
+          reason: String(verdict.reason ?? '').slice(0, 200),
+        },
+      };
+    });
     arms[name] = {
       n: slice.length,
       plannerAccepted,
@@ -251,6 +300,7 @@ async function llmArm(datasets) {
       llmOnlyDelta: { mean: llmOnlyDelta.mean, ci95: llmOnlyDelta.ci95, p: llmOnlyDelta.p },
       judge,
       judgeLlmOnly,
+      taskDetails,
     };
   }
   return {
@@ -265,7 +315,7 @@ if (!fs.existsSync(datasetRoot)) {
   process.exit(2);
 }
 
-const datasets = Object.fromEntries(Object.keys(DATASETS).map((name) => [name, load(name)]));
+const datasets = Object.fromEntries(selected.map((name) => [name, load(name)]));
 const report = {
   schema: 'operon.restbench.benchmark/v1',
   datasetRoot,
@@ -320,5 +370,8 @@ const compact = Object.fromEntries(Object.entries(report.deterministic).map(([na
 console.log(JSON.stringify({ deterministic: compact, llm: report.llm ? {
   status: report.llm.status,
   stats: report.llm.stats ?? null,
-  arms: report.llm.arms ?? null,
+  arms: report.llm.arms ? Object.fromEntries(Object.entries(report.llm.arms).map(([name, arm]) => {
+    const { taskDetails, ...summary } = arm;
+    return [name, summary];
+  })) : null,
 } : null }, null, 2));
