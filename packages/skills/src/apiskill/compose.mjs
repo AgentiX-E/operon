@@ -1,0 +1,250 @@
+// Deterministic composite-skill composition: a catalog and a task become an
+// ordered, data-bound `operon.apiskill.skill/v1` document. The composer is
+// lexical and explainable (no model call, no randomness): clauses pick one
+// operation each, path parameters bind to a previous step's `outputs.id` when
+// a producer exists or fall back to a declared skill input, and body fields
+// shaped `<resource>_id` bind to the producing step.
+
+import {
+  API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError,
+  inputError, isObject, deepFreeze,
+} from './internal.mjs';
+import { validateSkill } from './validate.mjs';
+
+export { API_SKILL_SCHEMA };
+export const API_SKILL_ENVIRONMENT_PARAMETER = 'ENVIRONMENT';
+
+const STOP_WORDS = new Set([
+  'the', 'a', 'an', 'for', 'to', 'of', 'and', 'then', 'with', 'in', 'on', 'by', 'from',
+  'me', 'my', 'this', 'that', 'it', 'is', 'are', 'be', 'all', 'into', 'at', 'as', 'or', 'after',
+]);
+
+const SYNONYM_GROUPS = [
+  ['list', 'search', 'find', 'browse', 'query', 'lookup', 'show'],
+  ['get', 'fetch', 'retrieve', 'read', 'detail', 'view'],
+  ['create', 'add', 'make', 'place', 'new', 'submit', 'post'],
+  ['update', 'change', 'edit', 'modify', 'patch', 'put'],
+  ['delete', 'remove', 'cancel', 'drop'],
+  ['pay', 'payment', 'charge', 'purchase', 'checkout'],
+];
+const SYNONYMS = new Map();
+for (const group of SYNONYM_GROUPS) for (const word of group) SYNONYMS.set(word, new Set(group));
+
+const METHOD_VERBS = [
+  ['GET', new Set(['list', 'search', 'find', 'browse', 'get', 'fetch', 'retrieve', 'read', 'show', 'view', 'detail'])],
+  ['POST', new Set(['create', 'add', 'make', 'place', 'submit', 'post', 'pay', 'payment', 'charge', 'purchase'])],
+  ['PUT', new Set(['update', 'change', 'edit', 'modify', 'put'])],
+  ['DELETE', new Set(['delete', 'remove', 'cancel', 'drop'])],
+];
+
+const CLAUSE_SPLIT = /\b(?:and\s+then|then|after\s+that)\b|,\s*(?:then|and)\b|\band\s+(?=(?:create|add|make|place|pay|update|delete|remove|get|list|search|find|fetch|show)\b)/i;
+
+function stemWord(word) {
+  if (word.length > 3 && word.endsWith('s') && !word.endsWith('ss')) return word.slice(0, -1);
+  return word;
+}
+
+function words(text) {
+  return String(text)
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word !== '' && word.length > 1 && !STOP_WORDS.has(word))
+    .map(stemWord);
+}
+
+function splitClauses(task) {
+  return task.split(CLAUSE_SPLIT).map((clause) => clause.trim()).filter(Boolean);
+}
+
+function methodHintOf(clauseWords) {
+  for (const [method, verbs] of METHOD_VERBS) {
+    if (clauseWords.some((word) => verbs.has(word))) return method;
+  }
+  return null;
+}
+
+function scoreOperation(clauseWords, operation, methodHint) {
+  const opWords = new Set(words(`${operation.operationId} ${operation.pathTemplate} ${operation.summary ?? ''} ${operation.description ?? ''} ${(operation.tags ?? []).join(' ')}`));
+  let score = 0;
+  for (const word of clauseWords) {
+    if (opWords.has(word)) {
+      score += 1;
+      continue;
+    }
+    const group = SYNONYMS.get(word);
+    if (group && [...group].some((token) => opWords.has(token))) score += 0.75;
+  }
+  if (methodHint !== null && operation.method === methodHint) score += 2;
+  const segments = operation.pathTemplate
+    .split('/')
+    .filter((segment) => segment !== '' && !/^\{.*\}$/.test(segment))
+    .map((segment) => stemWord(segment.toLowerCase()));
+  if (clauseWords.some((word) => segments.includes(word))) score += 1.5;
+  return score;
+}
+
+function safeInputKey(name) {
+  const key = String(name).replace(/[^A-Za-z0-9_]/g, '_');
+  return /^[0-9]/.test(key) ? `_${key}` : key;
+}
+
+function resourceOfField(fieldName) {
+  const cleaned = String(fieldName).replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
+  const match = /^(.+?)(?:_?[Ii][Dd])$/.exec(cleaned);
+  if (!match) return null;
+  return match[1].replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+}
+
+function findProducer(stepRecords, index, resource) {
+  if (resource === null) return null;
+  for (let at = index - 1; at >= 0; at -= 1) {
+    const root = stepRecords[at].op.pathTemplate.split('/').filter(Boolean)[0];
+    if (root && !root.startsWith('{') && stemWord(root.toLowerCase()) === resource) {
+      return { stepId: stepRecords[at].stepId, output: 'id' };
+    }
+  }
+  return null;
+}
+
+function kebabId(operationId) {
+  const kebab = String(operationId)
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase();
+  return kebab === '' ? 'step' : kebab;
+}
+
+function successStatuses(method) {
+  if (method === 'GET' || method === 'HEAD') return [200];
+  if (method === 'POST') return [200, 201, 202];
+  return [200, 204];
+}
+
+/**
+ * Compose an ordered, data-bound skill from a catalog and a task.
+ * Options: catalog, task, name?, version?, inputs?.
+ */
+export function composeSkill(options = {}) {
+  if (!isObject(options)) throw inputError('composeSkill expects an options object');
+  const { catalog, task, name, version, inputs: providedInputs } = options;
+  if (!isObject(catalog) || catalog.schema !== API_SKILL_CATALOG_SCHEMA || !Array.isArray(catalog.operations)) {
+    throw inputError('composeSkill needs an API skill catalog');
+  }
+  if (typeof task !== 'string' || task.trim() === '') throw inputError('composeSkill needs a non-empty task');
+  if (name !== undefined && (typeof name !== 'string' || name.trim() === '')) throw inputError('skill name must be a non-empty string');
+  if (version !== undefined && (typeof version !== 'string' || version.trim() === '')) throw inputError('skill version must be a non-empty string');
+  if (providedInputs !== undefined && !isObject(providedInputs)) throw inputError('skill inputs must be an object');
+  if (catalog.operations.length === 0) {
+    throw new ApiSkillError(API_SKILL_ERRORS.NO_OPERATION, 'catalog has no operations');
+  }
+
+  const clauses = splitClauses(task);
+  const used = new Set();
+  const stepRecords = [];
+  for (const clause of clauses) {
+    const clauseWords = words(clause);
+    if (clauseWords.length === 0) {
+      throw new ApiSkillError(API_SKILL_ERRORS.NO_OPERATION, `task clause has no matchable words: ${clause}`, { clause });
+    }
+    const hint = methodHintOf(clauseWords);
+    const ranked = catalog.operations
+      .filter((operation) => !used.has(operation.operationId))
+      .map((operation) => ({ operation, score: scoreOperation(clauseWords, operation, hint) }))
+      .filter((entry) => entry.score > 0)
+      .sort((left, right) => (right.score - left.score) || left.operation.operationId.localeCompare(right.operation.operationId));
+    if (ranked.length === 0) {
+      throw new ApiSkillError(API_SKILL_ERRORS.NO_OPERATION, `no operation matches clause: ${clause}`, { clause });
+    }
+    used.add(ranked[0].operation.operationId);
+    stepRecords.push({ op: ranked[0].operation, score: ranked[0].score });
+  }
+
+  const usedIds = new Set();
+  for (const record of stepRecords) {
+    const base = kebabId(record.op.operationId);
+    let stepId = base;
+    let ordinal = 2;
+    while (usedIds.has(stepId)) {
+      stepId = `${base}-${ordinal}`;
+      ordinal += 1;
+    }
+    usedIds.add(stepId);
+    record.stepId = stepId;
+  }
+
+  const declaredInputs = {};
+  const declareInput = (name) => {
+    if (!(name in declaredInputs)) declaredInputs[name] = { type: 'string' };
+  };
+
+  const steps = stepRecords.map((record, index) => {
+    const { op } = record;
+    const pathBindings = {};
+    for (const name of [...op.pathTemplate.matchAll(/\{([^}]+)\}/g)].map((match) => match[1])) {
+      const resource = resourceOfField(name);
+      let producer = findProducer(stepRecords, index, resource);
+      if (producer === null && name.toLowerCase() === 'id' && index > 0) {
+        producer = { stepId: stepRecords[index - 1].stepId, output: 'id' };
+      }
+      if (producer !== null) {
+        pathBindings[name] = `{{steps.${producer.stepId}.outputs.${producer.output}}}`;
+      } else {
+        const key = safeInputKey(name);
+        declareInput(key);
+        pathBindings[name] = `{{input.${key}}}`;
+      }
+    }
+    const queryBindings = {};
+    for (const parameter of op.parameters ?? []) {
+      if (parameter.in === 'query' && parameter.required === true) {
+        const key = safeInputKey(parameter.name);
+        declareInput(key);
+        queryBindings[parameter.name] = `{{input.${key}}}`;
+      }
+    }
+    const bodyBindings = {};
+    if (op.requestBody && isObject(op.requestBody.example)) {
+      for (const field of Object.keys(op.requestBody.example)) {
+        const producer = findProducer(stepRecords, index, resourceOfField(field));
+        if (producer !== null) {
+          bodyBindings[field] = `{{steps.${producer.stepId}.outputs.${producer.output}}}`;
+          continue;
+        }
+        const key = safeInputKey(field);
+        declareInput(key);
+        bodyBindings[field] = `{{input.${key}}}`;
+      }
+    }
+    const safety = op.method === 'GET' || op.method === 'HEAD' ? 'read' : 'write';
+    return {
+      stepId: record.stepId,
+      operationId: op.operationId,
+      method: op.method,
+      path: op.pathTemplate,
+      safety,
+      inputs: { path: pathBindings, query: queryBindings, body: bodyBindings },
+      extract: { outputs: { id: 'body.id' } },
+      successCriteria: [{ condition: 'status-in', status: successStatuses(op.method) }],
+      onSuccess: index === stepRecords.length - 1
+        ? [{ name: 'complete', type: 'end' }]
+        : [{ name: 'next', type: 'goto', stepId: stepRecords[index + 1].stepId }],
+      onFailure: safety === 'read'
+        ? [{ name: 'retry', type: 'retry', maxAttempts: 2 }, { name: 'stop', type: 'end', reason: 'step-failed' }]
+        : [{ name: 'stop', type: 'end', reason: 'step-failed' }],
+    };
+  });
+
+  const skill = {
+    schema: API_SKILL_SCHEMA,
+    name: name ?? stepRecords.map((record) => record.stepId).join('-'),
+    version: version ?? '0.1.0',
+    task,
+    environmentParameter: API_SKILL_ENVIRONMENT_PARAMETER,
+    inputs: { ...declaredInputs, ...(providedInputs ?? {}) },
+    steps,
+  };
+  validateSkill(skill, catalog);
+  return deepFreeze(skill);
+}

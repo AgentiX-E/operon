@@ -136,3 +136,43 @@ export function createSkillReview(options?: { store?: SkillReviewStore; reviewId
 };
 export function hash(value: unknown): string;
 export function canonical(value: unknown): string;
+
+export const API_SKILL_CATALOG_SCHEMA: 'operon.apiskill.catalog/v1';
+export const API_SKILL_SCHEMA: 'operon.apiskill.skill/v1';
+export const API_SKILL_ERRORS: Readonly<Record<string, string>>;
+export const API_SKILL_ENVIRONMENT_PARAMETER: 'ENVIRONMENT';
+export const ARAZZO_VERSION: '1.0.1';
+export class ApiSkillError extends Error { code: string; details: Record<string, unknown> }
+export interface ApiCatalogOperation {
+  operationId: string;
+  method: string;
+  pathTemplate: string;
+  summary: string;
+  description: string;
+  tags: string[];
+  parameters: Array<{ name: string; in: string; required: boolean; schema: unknown; example?: unknown; description?: string }>;
+  requestBody: { contentType: string; schema: unknown; example: unknown } | null;
+  responses: Record<string, { description: string; schema: unknown; example: unknown }>;
+  auth: Record<string, unknown> | null;
+  servers: Array<{ url: string; environment: 'non-prod' | 'prod' }>;
+  provenance: Array<{ source: string; locator: string }>;
+}
+export interface ApiCatalog {
+  schema: 'operon.apiskill.catalog/v1';
+  operations: ApiCatalogOperation[];
+  environments: Record<'non-prod' | 'prod', { baseUrl: string | null; sources: string[] }>;
+  sources: { curl: number; postman: number; insomnia: number; openapi: number; samples: number };
+  ignoredCode: Array<{ source: string; locator: string; kind: string; bytes: number }>;
+  digest: string;
+}
+export function ingestApiSkill(input?: {
+  curl?: string[]; postman?: unknown[]; insomnia?: unknown[]; openapi?: unknown[]; samples?: Array<string | Record<string, unknown>>;
+  overrides?: Partial<Record<'non-prod' | 'prod', string>>;
+}): ApiCatalog;
+export function classifyEnvironment(url: string, explicit?: 'non-prod' | 'prod' | null): 'non-prod' | 'prod';
+export function normalizePathTemplate(path: string): string;
+export function composeSkill(options: {
+  catalog: ApiCatalog; task: string; name?: string; version?: string; inputs?: Record<string, unknown>;
+}): Record<string, unknown>;
+export function validateSkill(skill: Record<string, unknown>, catalog: ApiCatalog): { ok: true; steps: number };
+export function toArazzo(skill: Record<string, unknown>, catalog: ApiCatalog): Record<string, unknown>;
