@@ -29,6 +29,26 @@ on:
         required: false
         default: '18'
         type: string
+      max_total_tokens:
+        description: 'Hard chat token budget for the LLM arm'
+        required: false
+        default: '160000'
+        type: string
+      llm_model:
+        description: 'Model id: deepseek-chat (weak/non-reasoning) or deepseek-reasoner (strong/reasoning)'
+        required: false
+        default: 'deepseek-chat'
+        type: string
+      llm_response_format:
+        description: 'Send response_format json_object (disable for endpoints that reject it)'
+        required: false
+        default: true
+        type: boolean
+      llm_temperature:
+        description: 'Planner and judge temperature'
+        required: false
+        default: '0'
+        type: string
   push:
     branches: [master]
     paths:
@@ -82,12 +102,16 @@ jobs:
           RESTBENCH_ROOT: ${{ runner.temp }}/restbench
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           OPERON_LLM_BASE_URL: https://api.deepseek.com/v1
-          OPERON_LLM_MODEL: deepseek-chat
+          OPERON_LLM_MODEL: ${{ inputs.llm_model }}
+          OPERON_LLM_RESPONSE_FORMAT: ${{ inputs.llm_response_format }}
+          OPERON_LLM_TEMPERATURE: ${{ inputs.llm_temperature }}
+          OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
           OPERON_BENCH_LLM: '1'
         run: |
           node scripts/restbench-benchmark.mjs --dataset "$RESTBENCH_ROOT" --llm \
             --llm-limit "${{ inputs.llm_limit }}" \
             --max-requests "${{ inputs.max_requests }}" \
+            --max-total-tokens "${{ inputs.max_total_tokens }}" \
             --out restbench-report-llm.json
 
       - name: Publish benchmark summary
@@ -109,11 +133,12 @@ jobs:
           if (fs.existsSync('restbench-report-llm.json')) {
             const llm = JSON.parse(fs.readFileSync('restbench-report-llm.json', 'utf8')).llm;
             lines.push('## Budgeted chat-planner + judge arm', '');
-            lines.push(`status: ${llm?.status ?? 'absent'}${llm?.stats ? `; requests ${llm.stats.requests}/${llm.stats.maxRequests}; tokens ${llm.stats.totalTokens}/${llm.stats.maxTotalTokens}` : ''}`, '');
+            const s = llm?.stats ?? null;
+            lines.push(`status: ${llm?.status ?? 'absent'}${s ? `; model ${s.model}; requests ${s.requests}/${s.maxRequests}; tokens ${s.totalTokens}/${s.maxTotalTokens}` : ''}`, '');
             if (llm?.arms) {
-              lines.push('| dataset | n | planner accepted/fallback | deterministic F1 | LLM F1 | judge correct |', '|---|---|---|---|---|---|');
+              lines.push('| dataset | n | accepted/fallback | deterministic F1 | LLM-only F1 | hybrid F1 | hybrid judge | LLM-only judge |', '|---|---|---|---|---|---|---|---|');
               for (const [name, a] of Object.entries(llm.arms)) {
-                lines.push(`| ${name} | ${a.n} | ${a.plannerAccepted}/${a.plannerFallback} | ${a.deterministic.meanSequenceF1.toFixed(4)} | ${a.llm.meanSequenceF1.toFixed(4)} | ${a.judge?.correct ?? 'error'}/${a.n} |`);
+                lines.push(`| ${name} | ${a.n} | ${a.plannerAccepted}/${a.plannerFallback} | ${a.deterministic.meanSequenceF1.toFixed(4)} | ${a.llmOnly.meanSequenceF1.toFixed(4)} | ${a.hybrid.meanSequenceF1.toFixed(4)} | ${a.judge?.correct ?? 'error'}/${a.n} | ${a.judgeLlmOnly?.correct ?? 'error'}/${a.n} |`);
               }
             }
           }

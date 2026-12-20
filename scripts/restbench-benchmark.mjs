@@ -95,19 +95,58 @@ function summarize(catalog, tasks, predictions) {
   };
 }
 
+function envBool(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const normalized = raw.toLowerCase();
+  if (['1', 'true', 'yes'].includes(normalized)) return true;
+  if (['0', 'false', 'no'].includes(normalized)) return false;
+  throw new Error(`${name} must be a boolean`);
+}
+
+function armSummary(catalog, tasks, predictions) {
+  const summary = pkg.summarizeRestBench({ tasks, predictions });
+  return {
+    total: summary.total,
+    exactTemplate: summary.exactTemplate,
+    exactShape: summary.exactShape,
+    exactShapeRate: round6(summary.exactShapeRate),
+    meanSequenceF1: round6(summary.meanSequenceF1),
+    avgPredictedSteps: round6(summary.avgPredictedSteps),
+    byGoldLength: summary.byGoldLength,
+    scores: summary.tasks,
+  };
+}
+
+function publicArm(summary) {
+  return {
+    exactTemplate: summary.exactTemplate,
+    exactShape: summary.exactShape,
+    exactShapeRate: summary.exactShapeRate,
+    meanSequenceF1: summary.meanSequenceF1,
+    avgPredictedSteps: summary.avgPredictedSteps,
+    byGoldLength: summary.byGoldLength,
+  };
+}
+
 async function llmArm(datasets) {
   const apiKey = process.env.DEEPSEEK_API_KEY;
   if (!apiKey) return { status: 'not-run', reason: 'DEEPSEEK_API_KEY is not set' };
   const maxRequests = Number(option('--max-requests', process.env.OPERON_LLM_MAX_REQUESTS ?? String(limit * 4 + 2)));
   const maxTotalTokens = Number(option('--max-total-tokens', process.env.OPERON_LLM_MAX_TOTAL_TOKENS ?? '160000'));
   const perCallTokens = Number(process.env.OPERON_LLM_MAX_TOKENS_PER_CALL ?? '900');
+  const temperature = Number(process.env.OPERON_LLM_TEMPERATURE ?? '0');
+  const responseFormat = envBool('OPERON_LLM_RESPONSE_FORMAT', true);
+  const timeoutMs = Number(process.env.OPERON_LLM_TIMEOUT_MS ?? '45000');
   const client = pkg.createChatClient({
     provider: process.env.OPERON_LLM_PROVIDER ?? 'deepseek',
     model: process.env.OPERON_LLM_MODEL ?? 'deepseek-chat',
     baseUrl: process.env.OPERON_LLM_BASE_URL ?? 'https://api.deepseek.com/v1',
     apiKey,
-    timeoutMs: Number(process.env.OPERON_LLM_TIMEOUT_MS ?? '45000'),
+    timeoutMs,
     maxTokens: perCallTokens,
+    temperature,
+    responseFormat,
     maxRequests,
     maxTotalTokens,
   });
@@ -119,47 +158,78 @@ async function llmArm(datasets) {
   for (const [name, data] of Object.entries(datasets)) {
     const slice = data.tasks.slice(0, limit);
     const base = deterministic(data.catalog, slice);
-    const predictions = {};
+    // Three arms from one planner pass (no extra model calls):
+    //   deterministic: the lexical composer for every task;
+    //   llmOnly: planner documents only, an invalid proposal predicts nothing;
+    //   hybrid: an invalid proposal falls back to the deterministic composer.
+    const llmPredictions = {};
+    const hybridPredictions = {};
+    const acceptedIds = new Set();
     let plannerAccepted = 0;
     let plannerFallback = 0;
     const errorCodes = [];
     const errorMessages = [];
+    const rejectProposal = (task, code, message) => {
+      plannerFallback += 1;
+      errorCodes.push(code);
+      errorMessages.push(String(message ?? '').slice(0, 300));
+      llmPredictions[task.id] = [];
+      hybridPredictions[task.id] = base.predictions[task.id] ?? [];
+    };
     for (const task of slice) {
       const result = await pkg.planSkill({ catalog: data.catalog, task: task.instruction, planner });
       if (result.source === 'planner') {
         try {
-          predictions[task.id] = pkg.skillSolutionPaths(result.skill, data.catalog);
+          const paths = pkg.skillSolutionPaths(result.skill, data.catalog);
           plannerAccepted += 1;
+          acceptedIds.add(String(task.id));
+          llmPredictions[task.id] = paths;
+          hybridPredictions[task.id] = paths;
         } catch (error) {
-          plannerFallback += 1;
-          errorCodes.push(error?.code ?? 'E_APISKILL_INPUT');
-          errorMessages.push(String(error?.message ?? error).slice(0, 300));
-          predictions[task.id] = base.predictions[task.id] ?? [];
+          rejectProposal(task, error?.code ?? 'E_APISKILL_INPUT', error?.message ?? error);
         }
       } else {
-        plannerFallback += 1;
-        errorCodes.push(result.errors?.[0]?.code ?? 'E_UNKNOWN');
-        errorMessages.push(String(result.errors?.[0]?.message ?? '').slice(0, 300));
-        predictions[task.id] = base.predictions[task.id] ?? [];
+        rejectProposal(task, result.errors?.[0]?.code ?? 'E_UNKNOWN', result.errors?.[0]?.message);
       }
     }
-    const llmSummary = summarize(data.catalog, slice, predictions);
-    const baseSummary = summarize(data.catalog, slice, base.predictions);
-    const llmScores = pkg.summarizeRestBench({ tasks: slice, predictions }).tasks;
-    const baseScores = pkg.summarizeRestBench({ tasks: slice, predictions: base.predictions }).tasks;
-    const delta = pkg.bootstrapPairedDelta(
-      llmScores.map((taskScore, index) => taskScore.sequenceF1 - baseScores[index].sequenceF1),
-      { resamples: 1000, seed: `apibench-llm:${name}` },
-    );
+    const llmOnlySummary = armSummary(data.catalog, slice, llmPredictions);
+    const hybridSummary = armSummary(data.catalog, slice, hybridPredictions);
+    const baseSummary = armSummary(data.catalog, slice, base.predictions);
+    const deltaOf = (summary) => {
+      const result = pkg.bootstrapPairedDelta(
+        summary.scores.map((taskScore, index) => taskScore.sequenceF1 - baseSummary.scores[index].sequenceF1),
+        { resamples: 1000, seed: `apibench-llm:${name}` },
+      );
+      return { mean: round6(result.mean), ci95: result.ci.map(round6), p: round6(result.p), raw: result };
+    };
+    const llmOnlyDelta = deltaOf(llmOnlySummary);
+    const hybridDelta = deltaOf(hybridSummary);
     let judge = null;
+    let judgeLlmOnly = null;
     try {
-      const verdicts = await pkg.evaluateRestBenchWithJudge({ chat: client, tasks: slice, predictions });
+      const verdicts = await pkg.evaluateRestBenchWithJudge({
+        chat: client, tasks: slice, predictions: hybridPredictions,
+      });
       judge = {
         total: verdicts.total, judged: verdicts.judged, correct: verdicts.correct,
         rate: round6(verdicts.rate), judgedRate: round6(verdicts.judgedRate),
       };
+      // A rejected proposal has no prediction in the LLM-only arm, so it is
+      // incorrect without another judge call; accepted tasks reuse the verdict.
+      const acceptedVerdicts = verdicts.tasks.filter((record) => acceptedIds.has(String(record.id)));
+      const judgedAccepted = acceptedVerdicts.filter((record) => record.judged).length;
+      const correctAccepted = acceptedVerdicts.filter((record) => record.correct).length;
+      judgeLlmOnly = {
+        total: verdicts.total,
+        judged: judgedAccepted,
+        correct: correctAccepted,
+        rate: round6(verdicts.total === 0 ? 0 : correctAccepted / verdicts.total),
+        judgedRate: round6(verdicts.total === 0 ? 0 : judgedAccepted / verdicts.total),
+      };
     } catch (error) {
-      judge = { error: error?.code ?? String(error).slice(0, 120) };
+      const failure = { error: error?.code ?? String(error).slice(0, 120) };
+      judge = failure;
+      judgeLlmOnly = failure;
     }
     arms[name] = {
       n: slice.length,
@@ -167,23 +237,24 @@ async function llmArm(datasets) {
       plannerFallback,
       errorCodes: [...new Set(errorCodes)].sort(),
       errorMessages: [...new Set(errorMessages)].slice(0, 3),
-      llm: {
-        exactShape: llmSummary.exactShape,
-        meanSequenceF1: llmSummary.meanSequenceF1,
-        avgPredictedSteps: llmSummary.avgPredictedSteps,
-      },
-      deterministic: {
-        exactShape: baseSummary.exactShape,
-        meanSequenceF1: baseSummary.meanSequenceF1,
-        avgPredictedSteps: baseSummary.avgPredictedSteps,
-      },
-      deltaMean: round6(delta.mean),
-      deltaCi: delta.ci.map(round6),
-      p: round6(delta.p),
+      deterministic: publicArm(baseSummary),
+      llmOnly: publicArm(llmOnlySummary),
+      hybrid: publicArm(hybridSummary),
+      llm: publicArm(hybridSummary),
+      deltaMean: hybridDelta.mean,
+      deltaCi: hybridDelta.ci95,
+      p: hybridDelta.p,
+      hybridDelta: { mean: hybridDelta.mean, ci95: hybridDelta.ci95, p: hybridDelta.p },
+      llmOnlyDelta: { mean: llmOnlyDelta.mean, ci95: llmOnlyDelta.ci95, p: llmOnlyDelta.p },
       judge,
+      judgeLlmOnly,
     };
   }
-  return { status: 'measured', limit, maxRequests, maxTotalTokens, stats: client.stats(), arms };
+  return {
+    status: 'measured', limit, maxRequests, maxTotalTokens,
+    budget: { maxTokensPerCall: perCallTokens, timeoutMs, temperature, responseFormat },
+    stats: client.stats(), arms,
+  };
 }
 
 if (!fs.existsSync(datasetRoot)) {
