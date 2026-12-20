@@ -141,7 +141,15 @@ export function createOpenAICompatiblePlanner(options = {}) {
     }
     const choice = isObject(data) && Array.isArray(data.choices) ? data.choices[0] : null;
     const message = isObject(choice) && isObject(choice.message) ? choice.message : null;
-    return parseContent(message === null ? null : message.content);
+    const finishReason = isObject(choice) && typeof choice.finish_reason === 'string' ? choice.finish_reason : null;
+    try {
+      return parseContent(message === null ? null : message.content);
+    } catch (error) {
+      if (finishReason === 'length') {
+        throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE, `${error.message} (finish_reason=length)`);
+      }
+      throw error;
+    }
   }
 
   return Object.freeze({ schema: API_SKILL_HTTP_PLANNER_SCHEMA, provider: providerName, model: modelName, propose });

@@ -330,6 +330,26 @@ test('chat planner validates its client and options and proposes through the cli
 
     const clientWithoutProvider = createChatClient({ model: 'm', baseUrl: server.baseUrl });
     assert.equal(createChatPlanner(clientWithoutProvider).provider, 'openai-compatible');
+
+    const malformedClient = {
+      provider: 'p', model: 'm',
+      chat: async () => ({ content: 'no braces', finishReason: 'stop' }),
+    };
+    await assert.rejects(() => createChatPlanner(malformedClient).propose(request), (err) => {
+      assert.equal(err.code, API_SKILL_ERRORS.PLANNER_RESPONSE);
+      assert.match(err.message, /not a JSON object/);
+      assert.equal(err.message.includes('finish_reason'), false);
+      return true;
+    });
+    const truncatedClient = {
+      provider: 'p', model: 'm',
+      chat: async () => ({ content: '{"schema":', finishReason: 'length' }),
+    };
+    await assert.rejects(() => createChatPlanner(truncatedClient).propose(request), (err) => {
+      assert.equal(err.code, API_SKILL_ERRORS.PLANNER_RESPONSE);
+      assert.match(err.message, /not a JSON object \(finish_reason=length\)/);
+      return true;
+    });
   } finally {
     await server.close();
   }

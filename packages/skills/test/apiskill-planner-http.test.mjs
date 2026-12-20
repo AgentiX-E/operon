@@ -233,6 +233,13 @@ test('HTTP planner reports every malformed response shape as PLANNER_RESPONSE', 
       body: JSON.stringify({ choices: [{ message: { content: '{broken}' } }] }),
       pattern: /not valid JSON/,
     },
+    {
+      status: 200,
+      body: JSON.stringify({
+        choices: [{ finish_reason: 'length', message: { content: '{"schema":' } }],
+      }),
+      pattern: /not a JSON object \(finish_reason=length\)/,
+    },
   ];
   for (const testCase of cases) {
     const server = await serve((req, res) => {

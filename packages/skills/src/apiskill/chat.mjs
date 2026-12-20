@@ -284,7 +284,17 @@ export function createChatPlanner(client, options = {}) {
       { role: 'system', content: systemPrompt },
       { role: 'user', content: JSON.stringify({ task: request.task, skillSchema: request.skillSchema, catalog: request.catalog }) },
     ], callOptions);
-    return extractJsonObject(response.content);
+    try {
+      return extractJsonObject(response.content);
+    } catch (error) {
+      // A reasoning model that spends the whole per-call budget on analysis
+      // returns truncated or empty content; name that cause explicitly so a
+      // parse failure is not mistaken for a model that cannot follow JSON.
+      if (response.finishReason === 'length') {
+        throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE, `${error.message} (finish_reason=length)`);
+      }
+      throw error;
+    }
   }
   return Object.freeze({ provider: provider.trim(), model: client.model, propose });
 }
