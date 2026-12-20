@@ -63,6 +63,9 @@ export {
   CONNECT_TRANSPORT_DEFAULTS, CONNECT_TRANSPORT_METRICS_SCHEMA, createConnectTransport,
 } from './connect-transport.mjs';
 export {
+  HTTP_TRANSPORT_DEFAULTS, HTTP_TRANSPORT_METRICS_SCHEMA, createHttpTransport,
+} from './http-transport.mjs';
+export {
   catalogGrantImpact, createApiSkillLifecycle,
 } from './lifecycle.mjs';
 export {

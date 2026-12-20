@@ -120,6 +120,7 @@ const required = {
     'HITL_TASK_KINDS', 'HITL_TASK_STATUSES', 'HITL_HUB_DEFAULTS', 'HITL_DECISION_RULES', 'createHitlHub',
     'HITL_SERVER_DEFAULTS', 'encodeHitlEvent', 'createHitlHttpServer',
     'CONNECT_TRANSPORT_DEFAULTS', 'createConnectTransport',
+    'HTTP_TRANSPORT_DEFAULTS', 'HTTP_TRANSPORT_METRICS_SCHEMA', 'createHttpTransport',
     'catalogGrantImpact', 'createApiSkillLifecycle',
     'API_SKILL_CHAT_SCHEMA', 'CHAT_DEFAULTS', 'createChatClient', 'createChatPlanner', 'extractJsonObject',
     'RESTBENCH_BENCHMARK_SCHEMA', 'scoreRestBenchTask', 'restBenchRecordsToTasks', 'summarizeRestBench',

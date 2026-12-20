@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const {
-  fingerprintCredential, createStaffProxy,
+  fingerprintCredential, createStaffProxy, createHttpTransport,
 } = await import(pathToFileURL(path.join(ROOT, 'packages', 'skills', 'src', 'index.mjs')).href);
 
 const args = process.argv.slice(2);
@@ -35,49 +35,6 @@ function seededRandom(seed) {
     let t = Math.imul(state ^ (state >>> 15), 1 | state);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function nodeTransport() {
-  return {
-    request(req) {
-      return new Promise((resolve, reject) => {
-        const url = new URL(req.url);
-        const body = req.body === null || req.body === undefined
-          ? null
-          : (typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
-        const headers = { ...req.headers, connection: 'close' };
-        if (body !== null) {
-          headers['content-type'] = headers['content-type'] ?? 'application/json';
-          headers['content-length'] = Buffer.byteLength(body);
-        }
-        const client = http.request({
-          hostname: url.hostname,
-          port: url.port,
-          path: `${url.pathname}${url.search}`,
-          method: req.method,
-          headers,
-          timeout: req.timeoutMs,
-        }, (res) => {
-          const chunks = [];
-          res.on('data', (chunk) => chunks.push(chunk));
-          res.on('end', () => {
-            const text = Buffer.concat(chunks).toString('utf8');
-            let parsed = text;
-            try { parsed = JSON.parse(text); } catch { /* keep text */ }
-            resolve({ status: res.statusCode, headers: res.headers, body: parsed });
-          });
-        });
-        client.on('timeout', () => {
-          const err = new Error('timed out');
-          err.code = 'ETIMEDOUT';
-          client.destroy(err);
-        });
-        client.on('error', reject);
-        if (body !== null) client.write(body);
-        client.end();
-      });
-    },
   };
 }
 
@@ -124,7 +81,7 @@ async function runScenario(spec) {
   const delays = [];
   const proxy = createStaffProxy({
     policy: localPolicy,
-    transport: nodeTransport(),
+    transport: createHttpTransport(),
     credentials: { alice: fingerprintCredential('alice', 'good') },
     config: { timeoutMs: spec.timeoutMs ?? 50 },
     retry: {

@@ -471,11 +471,11 @@ export function createStaffProxy(options = {}) {
         });
       } catch (err) {
         const timedOut = isTimeoutError(err);
+        if (timedOut) counters.timeouts += 1;
         if (timedOut && eligible && retry.retryOnTimeout && retries < retry.maxRetries
           && retryBudgetAllows(retry.budget.transientCost)) {
           retries += 1;
           counters.retries += 1;
-          counters.timeouts += 1;
           await backoff(retries, null, false);
           continue;
         }

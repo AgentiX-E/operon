@@ -852,6 +852,47 @@ export function createConnectTransport(options: {
   ca?: string | Buffer;
   rejectUnauthorized?: boolean;
 }): ConnectTransport;
+export const HTTP_TRANSPORT_DEFAULTS: Readonly<{
+  timeoutMs: number; maxResponseBytes: number; rejectUnauthorized: boolean;
+}>;
+export const HTTP_TRANSPORT_METRICS_SCHEMA: 'operon.apiskill.http-transport.metrics/v1';
+export interface HttpTransportMetrics {
+  schema: 'operon.apiskill.http-transport.metrics/v1';
+  calls: number;
+  attempts: number;
+  responses: number;
+  timeouts: number;
+  transportErrors: number;
+  bytesRead: number;
+  truncated: number;
+}
+export interface HttpTransportRequest {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string | Buffer | Record<string, unknown> | unknown[] | null;
+  timeoutMs?: number;
+  maxBytes?: number;
+}
+export interface HttpTransportResponse {
+  status: number;
+  headers: Record<string, string>;
+  body: unknown;
+  bytes: number;
+  truncated: boolean;
+}
+export interface HttpTransport {
+  request(request?: HttpTransportRequest): Promise<HttpTransportResponse>;
+  metrics(): HttpTransportMetrics;
+}
+export function createHttpTransport(options: {
+  timeoutMs?: number;
+  maxResponseBytes?: number;
+  rejectUnauthorized?: boolean;
+  ca?: string | Buffer;
+  cert?: string | Buffer;
+  key?: string | Buffer;
+}): HttpTransport;
 export interface CatalogGrantImpact {
   catalogChanged: boolean;
   skillChanged: boolean;

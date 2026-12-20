@@ -377,7 +377,7 @@ test('TIMEOUT reads retry and recover, exhausted reads throw, and writes are nev
     const exhaustedMetrics = exhausted.metrics();
     assert.equal(exhaustedMetrics.attempts, 2);
     assert.equal(exhaustedMetrics.retries, 1);
-    assert.equal(exhaustedMetrics.timeouts, 1);
+    assert.equal(exhaustedMetrics.timeouts, 2);
     assert.equal(exhaustedMetrics.exhausted, 1);
     assert.equal(exhaustedMetrics.retryTokens, 500 - 14);
     assert.equal(exhausted.audit().length, 1);
@@ -395,7 +395,7 @@ test('TIMEOUT reads retry and recover, exhausted reads throw, and writes are nev
     await assert.rejects(noTimeoutRetry.call({ sessionId: 't3', method: 'GET', url: `${server.url}/hang` }),
       isCode('E_EGRESS_TIMEOUT'));
     assert.equal(noTimeoutRetry.metrics().attempts, 1);
-    assert.equal(noTimeoutRetry.metrics().timeouts, 0);
+    assert.equal(noTimeoutRetry.metrics().timeouts, 1);
     assert.equal(noTimeoutRetry.metrics().exhausted, 1);
 
     // Non-read methods fail on 503, on 429 and on timeout without a second request.
@@ -424,7 +424,7 @@ test('TIMEOUT reads retry and recover, exhausted reads throw, and writes are nev
     assert.equal(writeMetrics.writesNotRetried, 3);
     assert.equal(writeMetrics.exhausted, 0);
     assert.equal(writeMetrics.retries, 0);
-    assert.equal(writeMetrics.timeouts, 0);
+    assert.equal(writeMetrics.timeouts, 1);
     assert.equal(writeMetrics.retryTokens, 500);
     assert.equal(writes.audit().length, 3);
     assert.equal(writes.audit()[0].attempts, 1);
