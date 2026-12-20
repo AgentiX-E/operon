@@ -8,4 +8,7 @@ export { applyEdit, refineSkill, REFINE_DEFAULTS, RefineError } from './refine.m
 export {
   resolveLifecycleConfig, admitTraces, dueDistill, refineSignal, LIFECYCLE_DEFAULTS,
 } from './lifecycle.mjs';
+export {
+  SKILL_REVIEW_FILE, SKILL_REVIEW_STATES, SkillReviewError, skillReviewFiles, createSkillReview,
+} from './review.mjs';
 export { hash, canonical } from './hash.mjs';

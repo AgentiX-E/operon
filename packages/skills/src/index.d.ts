@@ -104,5 +104,35 @@ export function admitTraces(traces: Array<Record<string, unknown>>, admission?: 
 };
 export function dueDistill(input?: Record<string, unknown>): Record<string, unknown>;
 export function refineSignal(input?: Record<string, unknown>): Record<string, unknown>;
+export const SKILL_REVIEW_FILE: string;
+export const SKILL_REVIEW_STATES: readonly string[];
+export class SkillReviewError extends Error { code: string; details: Record<string, unknown> }
+export interface SkillReviewStore {
+  open(input: { revision: string | number; files: Array<{ path: string; content: string }>; author: string | null }):
+    { revision: string | number; digest: string; carried: number; orphaned: number };
+  addThread(input: { file: string; line: number; quote: string; body: string; author: string | null }):
+    { id: string };
+  decide(input: { actor: string | null; decision: string; expectedRevision: string | number; expectedDigest: string }):
+    unknown;
+}
+export function skillReviewFiles(skill: Skill): Array<{ path: string; content: string }>;
+export function createSkillReview(options?: { store?: SkillReviewStore; reviewId?: string }): {
+  submit(skill: Skill, options?: { revision?: string | number; author?: string | null }): {
+    reviewId: string; revision: string | number; digest: string; steps: number; carried: number; orphaned: number;
+  };
+  annotate(input?: { pointer?: string; body?: string; author?: string | null }): {
+    threadId: string; pointer: string; line: number; revision: string | number; digest: string;
+  };
+  proposeEdit(input?: { ops?: unknown; revision?: string | number }):
+    { ok: true; proposalId: string; revision: string | number; digest: string; before: unknown; after: unknown }
+    | { ok: false; code: string; reason: string };
+  decide(input?: {
+    decision?: string; note?: string; actor?: string | null;
+    expectedRevision?: string | number; expectedDigest?: string;
+  }): { ok: true; reviewId: string; decision: Record<string, unknown> };
+  register(input?: { wiki?: SkillWiki; skill?: Skill }):
+    { ok: true; reviewId: string; node: Skill & { digest: string } } | { ok: false; code: string };
+  status(): Record<string, unknown>;
+};
 export function hash(value: unknown): string;
 export function canonical(value: unknown): string;

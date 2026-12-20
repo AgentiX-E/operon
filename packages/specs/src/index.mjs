@@ -86,6 +86,7 @@ export const SKILL_ERRORS = Object.freeze({
   E_SKILL_ALIAS_STALE: 'E_SKILL_ALIAS_STALE',
   E_SKILL_DUPLICATE: 'E_SKILL_DUPLICATE',
   E_SKILL_NOT_FOUND: 'E_SKILL_NOT_FOUND',
+  E_SKILL_REVIEW_REQUIRED: 'E_SKILL_REVIEW_REQUIRED',
 });
 
 // ── Agent verdicts and decisions ─────────────────────────────────────────
