@@ -21,4 +21,7 @@ export {
   PROJECTION_DEFAULT_MAX_BYTES, projectResponse,
   API_SKILL_MCP_SCHEMA, toMcpTools,
   API_SKILL_PLANNER_SCHEMA, plannerCatalogView, planSkill,
+  API_SKILL_RUNTIME_SCHEMA, ARAZZO_RUNTIME_DEFAULT_MAX_TRANSITIONS, fromArazzo, executeSkill, runArazzo,
+  API_SKILL_A2A_SCHEMA, A2A_PROTOCOL_VERSION, toA2ASkills,
+  normalizeRestBenchPath, normalizeRestBenchSolution, isSubsequence, evaluateRestBench,
 } from './apiskill/index.mjs';

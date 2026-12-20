@@ -15,3 +15,10 @@ export {
 export { PROJECTION_DEFAULT_MAX_BYTES, projectResponse } from './projection.mjs';
 export { API_SKILL_MCP_SCHEMA, toMcpTools } from './export.mjs';
 export { API_SKILL_PLANNER_SCHEMA, plannerCatalogView, planSkill } from './planner.mjs';
+export {
+  API_SKILL_RUNTIME_SCHEMA, ARAZZO_RUNTIME_DEFAULT_MAX_TRANSITIONS, fromArazzo, executeSkill, runArazzo,
+} from './arazzo-runtime.mjs';
+export { API_SKILL_A2A_SCHEMA, A2A_PROTOCOL_VERSION, toA2ASkills } from './a2a.mjs';
+export {
+  normalizeRestBenchPath, normalizeRestBenchSolution, isSubsequence, evaluateRestBench,
+} from './restbench.mjs';

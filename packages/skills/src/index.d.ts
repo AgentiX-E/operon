@@ -146,6 +146,10 @@ export const API_SKILL_SEMANTICS_SCHEMA: 'operon.apiskill.semantics/v1';
 export const PROJECTION_DEFAULT_MAX_BYTES: 65536;
 export const API_SKILL_MCP_SCHEMA: 'operon.apiskill.mcp/v1';
 export const API_SKILL_PLANNER_SCHEMA: 'operon.apiskill.planner/v1';
+export const API_SKILL_RUNTIME_SCHEMA: 'operon.apiskill.runtime/v1';
+export const ARAZZO_RUNTIME_DEFAULT_MAX_TRANSITIONS: 100;
+export const API_SKILL_A2A_SCHEMA: 'operon.apiskill.a2a/v1';
+export const A2A_PROTOCOL_VERSION: '1.0';
 export class ApiSkillError extends Error { code: string; details: Record<string, unknown> }
 export interface ApiOperationSemantics {
   schema: 'operon.apiskill.semantics/v1';
@@ -238,3 +242,69 @@ export function planSkill(options: {
   skill: Record<string, unknown>;
   errors: Array<{ stage: string; code: string; message: string }>;
 }>;
+export interface SkillRunOutcome {
+  schema: 'operon.apiskill.runtime/v1';
+  ok: boolean;
+  reason: string | null;
+  outputs: Record<string, Record<string, unknown>>;
+  steps: Array<{ stepId: string; operationId: string; status: unknown; attempts: number; ok: boolean }>;
+  calls: number;
+}
+export function fromArazzo(document: Record<string, unknown>, catalog: ApiCatalog): Record<string, unknown>;
+export function executeSkill(
+  skill: Record<string, unknown>, catalog: ApiCatalog | { operations: unknown[] }, options?: {
+    inputs?: Record<string, unknown>;
+    transport: { invoke(request: Record<string, unknown>): unknown | Promise<unknown> };
+    maxTransitions?: number;
+  },
+): Promise<SkillRunOutcome>;
+export function runArazzo(
+  document: Record<string, unknown>, catalog: ApiCatalog, options?: {
+    inputs?: Record<string, unknown>;
+    transport: { invoke(request: Record<string, unknown>): unknown | Promise<unknown> };
+    maxTransitions?: number;
+  },
+): Promise<SkillRunOutcome>;
+export interface A2ASkill {
+  id: string;
+  name: string;
+  description: string;
+  tags: string[];
+  inputModes: string[];
+  outputModes: string[];
+  examples?: string[];
+  xOperon: Record<string, unknown>;
+}
+export interface A2AAgentCard {
+  name: string;
+  description: string;
+  version: string;
+  defaultInputModes: string[];
+  defaultOutputModes: string[];
+  capabilities: { streaming: boolean; pushNotifications: boolean };
+  skills: A2ASkill[];
+  supportedInterfaces?: Array<{ url: string; protocolBinding: string; protocolVersion: string }>;
+}
+export function toA2ASkills(
+  catalog: ApiCatalog | { operations: unknown[] },
+  options?: { name?: string; description?: string; version?: string; endpoint?: string },
+): { schema: 'operon.apiskill.a2a/v1'; protocolVersion: '1.0'; agentCard: A2AAgentCard };
+export interface RestBenchPath { method: string; path: string;
+}
+export function normalizeRestBenchPath(entry: string | { method?: unknown; path?: unknown }): RestBenchPath;
+export function normalizeRestBenchSolution(solution: string | unknown[]): RestBenchPath[];
+export function isSubsequence(gold: RestBenchPath[], predicted: RestBenchPath[]): boolean;
+export function evaluateRestBench(options: {
+  tasks: Array<{ id: string | number; instruction?: string; solution: string | unknown[] }>;
+  predictions: Record<string, string | unknown[] | undefined>;
+}): {
+  total: number;
+  correctPath: number;
+  correctPathRate: number;
+  exactPath: number;
+  exactPathRate: number;
+  averageDelta: number;
+  tasks: Array<{
+    id: string; goldSteps: number; predictedSteps: number; correctPath: boolean; exact: boolean; delta: number;
+  }>;
+};
