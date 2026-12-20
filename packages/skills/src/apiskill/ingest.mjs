@@ -454,7 +454,7 @@ function postmanOperation(item, variables, collectionAuth, locator, origins) {
   for (const name of pathParamNames(parts.pathTemplate)) state.params.push(makeParam(name, 'path', { required: true }));
   const method = typeof request.method === 'string' ? request.method.toUpperCase() : 'GET';
   if (!METHODS.includes(method)) throw inputError(`unsupported HTTP method ${method}`, { locator });
-  const auth = postmanAuth(request.auth ?? collectionAuth);
+  const auth = state.auth ?? postmanAuth(request.auth ?? collectionAuth);
   const requestBody = postmanBody(request.body, state);
   const description = typeof request.description === 'string'
     ? request.description

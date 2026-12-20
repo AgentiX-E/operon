@@ -1368,4 +1368,23 @@ test('INGEST covers remaining adapter forms: api-key headers, --form and raw bod
   const typedRaw = catalog.operations.find((op) => op.pathTemplate === '/typed-raw');
   assert.equal(typedRaw.requestBody.contentType, 'text/csv');
   assert.equal(typedRaw.requestBody.example, 'a,b');
+
+  // A credential-shaped header on a Postman request folds into an auth
+  // reference instead of being consumed and dropped.
+  const headerAuth = ingestApiSkill({
+    postman: [{
+      info: { name: 'HeaderAuth' },
+      item: [{
+        name: 'Keyed',
+        request: {
+          method: 'GET',
+          header: [{ key: 'X-API-Key', value: 'POSTMAN_HEADER_SECRET' }],
+          url: { raw: 'https://api.example.com/keyed' },
+        },
+      }],
+    }],
+  });
+  const keyed = headerAuth.operations.find((op) => op.pathTemplate === '/keyed');
+  assert.deepEqual(keyed.auth, { type: 'apiKey', headerName: 'X-API-Key', secretRef: '$secrets.API_KEY' });
+  assert.equal(JSON.stringify(headerAuth).includes('POSTMAN_HEADER_SECRET'), false);
 });
