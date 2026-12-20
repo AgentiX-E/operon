@@ -69,3 +69,10 @@ export {
 export {
   API_SKILL_JUDGE_SCHEMA, JUDGE_VERDICTS, buildJudgeMessages, parseJudgeVerdict, evaluateRestBenchWithJudge,
 } from './judge.mjs';
+export {
+  API_SKILL_EMBEDDING_SCHEMA, EMBEDDING_DEFAULTS, createEmbeddingClient,
+  createHashedEmbedding, cosineSimilarity,
+} from './embedding.mjs';
+export {
+  RRF_K, reciprocalRankFusion, rankCatalogOperationsHybrid, evaluateRestBenchHybridRecall,
+} from './hybrid.mjs';

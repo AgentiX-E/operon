@@ -877,3 +877,52 @@ export function evaluateRestBenchWithJudge(options: {
   tasks: Array<Record<string, unknown>>;
   predictions?: Record<string, unknown>;
 }): Promise<RestBenchJudgeReport>;
+export const API_SKILL_EMBEDDING_SCHEMA: 'operon.apiskill.embedding/v1';
+export const EMBEDDING_DEFAULTS: Readonly<{
+  path: string; maxBatch: number; maxRetries: number; baseDelayMs: number;
+  maxDelayMs: number; timeoutMs: number; maxResponseBytes: number;
+}>;
+export interface EmbeddingClient {
+  schema: string;
+  model: string;
+  embed(texts: string[]): Promise<ReadonlyArray<ReadonlyArray<number>>>;
+  stats(): Readonly<{
+    schema: string; model: string; requests: number; retries: number;
+    rateLimited: number; embeddedTexts: number;
+  }>;
+}
+export function createEmbeddingClient(options: {
+  baseUrl: string; model: string; path?: string; apiKey?: string;
+  headers?: Record<string, string>; maxBatch?: number; maxRetries?: number;
+  baseDelayMs?: number; maxDelayMs?: number; timeoutMs?: number;
+  maxResponseBytes?: number; fetchImpl?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>; random?: () => number;
+}): EmbeddingClient;
+export function createHashedEmbedding(options?: { dimensions?: number }): {
+  schema: string; model: string; dimensions: number;
+  embed(texts: string[]): Promise<ReadonlyArray<ReadonlyArray<number>>>;
+};
+export function cosineSimilarity(left: number[], right: number[]): number;
+export const RRF_K: number;
+export function reciprocalRankFusion(
+  rankings: Array<Array<string | { operationId: string }>>,
+  options?: { k?: number; limit?: number },
+): ReadonlyArray<{ operationId: string; score: number }>;
+export function rankCatalogOperationsHybrid(
+  catalog: ApiCatalog,
+  instruction: string,
+  options: { embed: (texts: string[]) => Promise<ReadonlyArray<ReadonlyArray<number>>>; scoring?: 'lexical' | 'bm25'; k?: number; limit?: number },
+): Promise<ReadonlyArray<{ operationId: string; score: number }>>;
+export function evaluateRestBenchHybridRecall(options: {
+  catalog: ApiCatalog;
+  tasks: Array<Record<string, unknown>>;
+  embed: (texts: string[]) => Promise<ReadonlyArray<ReadonlyArray<number>>>;
+  topK?: number; k?: number; scoring?: 'lexical' | 'bm25';
+}): Promise<{
+  total: number; topK: number; scoring: 'hybrid'; baseScoring: 'lexical' | 'bm25';
+  fusion: 'rrf'; k: number; meanRecallAtK: number; allGoldAtKRate: number; mrr: number;
+  tasks: Array<{
+    id: string; matchedGold: number; hitAtK: number; recallAtK: number;
+    firstGoldRank: number | null; allGoldAtK: boolean; ranked: string[];
+  }>;
+}>;
