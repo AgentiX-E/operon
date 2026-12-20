@@ -17,6 +17,7 @@ import {
 } from './internal.mjs';
 
 export const API_SKILL_STAFF_PROXY_SCHEMA = 'operon.apiskill.staff-proxy/v1';
+export const API_SKILL_STAFF_PROXY_METRICS_SCHEMA = 'operon.apiskill.staff-proxy.metrics/v1';
 export const CREDENTIAL_REAUTH_TASK_KIND = 'credential-reauth';
 export const API_SKILL_PROXY_DEFAULTS = Object.freeze({
   maxAttempts: 3,
@@ -26,6 +27,32 @@ export const API_SKILL_PROXY_DEFAULTS = Object.freeze({
   allowedMethods: Object.freeze(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']),
   redactHeaders: Object.freeze(['set-cookie', 'authorization', 'x-api-key', 'cookie', 'proxy-authorization']),
 });
+
+// Retry policy for failed reads. Only safe methods are retried: a POST/PUT/PATCH/DELETE
+// is never repeated automatically, because a timeout or a 5xx does not prove the server
+// did not commit it (RFC 9110 section 9.2.2). Retryable responses is the 2026-11-10 AWS
+// SDK transient/throttling default set (429 throttling costs 5 tokens, 5xx and timeouts
+// cost 14 tokens out of a 500-token bucket that a non-retryable response replenishes by 1).
+// A valid Retry-After header is honoured as the server-directed delay (clamped to
+// maxDelayMs, without jitter); otherwise the delay is exponential with equal jitter
+// from baseDelayMs for transient faults and throttleBaseDelayMs for HTTP 429.
+export const STAFF_PROXY_RETRY_DEFAULTS = Object.freeze({
+  maxRetries: 2,
+  baseDelayMs: 200,
+  throttleBaseDelayMs: 1000,
+  maxDelayMs: 2000,
+  jitterRatio: 0.5,
+  readMethods: Object.freeze(['GET', 'HEAD', 'OPTIONS']),
+  retryStatuses: Object.freeze([429, 500, 502, 503, 504]),
+  retryOnTimeout: true,
+  budgetCapacity: 500,
+  throttleRetryCost: 5,
+  transientRetryCost: 14,
+  budgetReplenishPerCall: 1,
+});
+
+const wallClock = () => Date.now();
+const wallSleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 /** Salted fingerprint of `(principal, token)`; the raw token never leaves this call. */
 export function fingerprintCredential(principal, token) {
@@ -38,6 +65,82 @@ function sameFingerprint(left, right) {
   const a = Buffer.from(left, 'utf8');
   const b = Buffer.from(right, 'utf8');
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function resolveRetry(raw) {
+  if (raw !== undefined && raw !== false && raw !== true && !isObject(raw)) {
+    throw inputError('retry must be a boolean or an object');
+  }
+  const retry = { ...STAFF_PROXY_RETRY_DEFAULTS, ...(isObject(raw) ? raw : {}) };
+  if (!Number.isInteger(retry.maxRetries) || retry.maxRetries < 0 || retry.maxRetries > 10) {
+    throw inputError('maxRetries must be an integer in [0, 10]');
+  }
+  if (!Number.isInteger(retry.baseDelayMs) || retry.baseDelayMs < 0) {
+    throw inputError('baseDelayMs must be a non-negative integer');
+  }
+  if (!Number.isInteger(retry.throttleBaseDelayMs) || retry.throttleBaseDelayMs < 0) {
+    throw inputError('throttleBaseDelayMs must be a non-negative integer');
+  }
+  if (!Number.isInteger(retry.maxDelayMs) || retry.maxDelayMs < 0) {
+    throw inputError('maxDelayMs must be a non-negative integer');
+  }
+  if (typeof retry.jitterRatio !== 'number' || !Number.isFinite(retry.jitterRatio)
+    || retry.jitterRatio < 0 || retry.jitterRatio > 1) {
+    throw inputError('jitterRatio must be a number in [0, 1]');
+  }
+  if (!Array.isArray(retry.readMethods) || retry.readMethods.length === 0
+    || retry.readMethods.some((method) => typeof method !== 'string' || method.trim() === '')) {
+    throw inputError('readMethods must be a non-empty array of method names');
+  }
+  if (!Array.isArray(retry.retryStatuses) || retry.retryStatuses.length === 0
+    || retry.retryStatuses.some((status) => !Number.isInteger(status) || status < 400 || status > 599)) {
+    throw inputError('retryStatuses must be a non-empty array of HTTP status codes in [400, 599]');
+  }
+  if (typeof retry.retryOnTimeout !== 'boolean') throw inputError('retryOnTimeout must be a boolean');
+  for (const key of ['budgetCapacity', 'throttleRetryCost', 'transientRetryCost', 'budgetReplenishPerCall']) {
+    if (!Number.isInteger(retry[key]) || retry[key] < 0) throw inputError(`${key} must be a non-negative integer`);
+  }
+  return {
+    enabled: raw !== false,
+    maxRetries: retry.maxRetries,
+    baseDelayMs: retry.baseDelayMs,
+    throttleBaseDelayMs: retry.throttleBaseDelayMs,
+    maxDelayMs: retry.maxDelayMs,
+    jitterRatio: retry.jitterRatio,
+    readMethods: new Set(retry.readMethods.map((method) => method.trim().toUpperCase())),
+    retryStatuses: new Set(retry.retryStatuses),
+    retryOnTimeout: retry.retryOnTimeout,
+    budget: {
+      capacity: retry.budgetCapacity,
+      tokens: retry.budgetCapacity,
+      throttleCost: retry.throttleRetryCost,
+      transientCost: retry.transientRetryCost,
+      replenish: retry.budgetReplenishPerCall,
+    },
+  };
+}
+
+function isTimeoutError(err) {
+  return isObject(err) && (err.code === 'ETIMEDOUT' || err.code === 'E_EGRESS_TIMEOUT'
+    || err.name === 'TimeoutError');
+}
+
+function retryAfterMs(raw, nowMs) {
+  const headers = isObject(raw) && isObject(raw.headers) ? raw.headers : null;
+  if (headers === null) return null;
+  let value = null;
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === 'retry-after') {
+      value = headers[key];
+      break;
+    }
+  }
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  if (/^\d+$/.test(text)) return Number(text) * 1000;
+  const at = Date.parse(text);
+  if (!Number.isFinite(at)) return null;
+  return Math.max(0, at - nowMs);
 }
 
 function resolveConfig(raw) {
@@ -214,10 +317,19 @@ export function createStaffProxy(options = {}) {
   if (!isObject(transport) || typeof transport.request !== 'function') {
     throw inputError('staff proxy needs a transport');
   }
+  if (options.sleep !== undefined && typeof options.sleep !== 'function') {
+    throw inputError('sleep must be a function');
+  }
+  if (options.random !== undefined && typeof options.random !== 'function') {
+    throw inputError('random must be a function');
+  }
   const config = resolveConfig(options.config);
+  const retry = resolveRetry(options.retry);
   const methods = new Set(config.allowedMethods.map((method) => String(method).toUpperCase()));
   const redact = new Set(config.redactHeaders.map((name) => String(name).toLowerCase()));
-  const now = typeof options.now === 'function' ? options.now : () => Date.now();
+  const now = typeof options.now === 'function' ? options.now : wallClock;
+  const sleep = typeof options.sleep === 'function' ? options.sleep : wallSleep;
+  const random = typeof options.random === 'function' ? options.random : Math.random;
   const gate = options.gate === undefined
     ? createCredentialGate({ credentials: options.credentials, config, now })
     : options.gate;
@@ -227,6 +339,21 @@ export function createStaffProxy(options = {}) {
   }
   const sessions = new Map();
   const auditLog = [];
+  const counters = {
+    calls: 0,
+    denied: 0,
+    attempts: 0,
+    retries: 0,
+    rateLimited: 0,
+    serverErrors: 0,
+    timeouts: 0,
+    budgetBlocked: 0,
+    recovered: 0,
+    exhausted: 0,
+    writesNotRetried: 0,
+    transportErrors: 0,
+    backoffMs: 0,
+  };
   let seq = 0;
 
   function appendAudit(entry) {
@@ -254,6 +381,31 @@ export function createStaffProxy(options = {}) {
     return outcome;
   }
 
+  /**
+   * Decide the wait before the next attempt. A server-directed Retry-After is
+   * clamped to maxDelayMs and used as-is; otherwise the attempt's exponential
+   * window is min(maxDelayMs, baseDelayMs * 2^(retry-1)) and equal jitter keeps
+   * the delay in [(1 - jitterRatio) * window, window].
+   */
+  async function backoff(attempt, raw, throttled) {
+    const directed = retryAfterMs(raw, now());
+    const base = throttled ? retry.throttleBaseDelayMs : retry.baseDelayMs;
+    const window = Math.min(retry.maxDelayMs, base * 2 ** (attempt - 1));
+    const jittered = Math.round(window * (1 - retry.jitterRatio + retry.jitterRatio * random()));
+    const delay = directed !== null ? Math.min(retry.maxDelayMs, directed) : Math.max(0, jittered);
+    counters.backoffMs += delay;
+    await sleep(delay);
+  }
+
+  function retryBudgetAllows(cost) {
+    if (retry.budget.tokens < cost) {
+      counters.budgetBlocked += 1;
+      return false;
+    }
+    retry.budget.tokens -= cost;
+    return true;
+  }
+
   async function call(input = {}) {
     if (!isObject(input)) throw inputError('call needs an object');
     const session = typeof input.sessionId === 'string' ? sessions.get(input.sessionId) : undefined;
@@ -278,12 +430,14 @@ export function createStaffProxy(options = {}) {
     try {
       decision = policy.authorize({ runId: session.runId, url: input.url, method: verb, tool });
     } catch (err) {
+      counters.denied += 1;
       appendAudit({
         ...base, decision: 'deny', via: null, rule: null, code: isObject(err) && typeof err.code === 'string' ? err.code : null,
       });
       throw err;
     }
     if (!isObject(decision) || decision.allowed !== true) {
+      counters.denied += 1;
       appendAudit({ ...base, decision: 'deny', via: null, rule: null, code: API_SKILL_ERRORS.EGRESS_NOT_WHITELISTED });
       throw new ProxyError(API_SKILL_ERRORS.EGRESS_NOT_WHITELISTED, 'egress policy refused the call',
         { exchangeId, host: target.host, method: verb });
@@ -292,26 +446,87 @@ export function createStaffProxy(options = {}) {
       ? { expiresAt: decision.rule.expiresAt ?? null, grantedBy: decision.rule.grantedBy ?? null }
       : null;
     const via = typeof decision.via === 'string' ? decision.via : 'whitelist';
-    appendAudit({ ...base, host: typeof decision.host === 'string' ? decision.host : base.host, decision: 'allow', via, rule, code: null });
+    const host = typeof decision.host === 'string' ? decision.host : base.host;
+    counters.calls += 1;
+    const readMethod = retry.readMethods.has(verb);
+    const eligible = retry.enabled && readMethod;
+    let attempts = 0;
+    let retries = 0;
     let raw;
-    try {
-      raw = await transport.request({
-        url: input.url,
-        method: verb,
-        headers: isObject(input.headers) ? { ...input.headers } : {},
-        body: input.body === undefined ? null : input.body,
-        timeoutMs: config.timeoutMs,
-        maxRedirects: config.maxRedirects,
-        maxBytes: config.maxResponseBytes,
-        exchangeId,
-      });
-    } catch (err) {
-      const timedOut = isObject(err) && (err.code === 'ETIMEDOUT' || err.code === 'E_EGRESS_TIMEOUT'
-        || err.name === 'TimeoutError');
-      throw new ProxyError(timedOut ? API_SKILL_ERRORS.EGRESS_TIMEOUT : API_SKILL_ERRORS.EGRESS_TRANSPORT,
-        timedOut ? 'staff proxy transport timed out' : 'staff proxy transport failed',
-        { exchangeId, cause: timedOut ? 'timeout' : 'transport' });
+    let finalStatus = null;
+    for (;;) {
+      attempts += 1;
+      counters.attempts += 1;
+      let response;
+      try {
+        response = await transport.request({
+          url: input.url,
+          method: verb,
+          headers: isObject(input.headers) ? { ...input.headers } : {},
+          body: input.body === undefined ? null : input.body,
+          timeoutMs: config.timeoutMs,
+          maxRedirects: config.maxRedirects,
+          maxBytes: config.maxResponseBytes,
+          exchangeId,
+        });
+      } catch (err) {
+        const timedOut = isTimeoutError(err);
+        if (timedOut && eligible && retry.retryOnTimeout && retries < retry.maxRetries
+          && retryBudgetAllows(retry.budget.transientCost)) {
+          retries += 1;
+          counters.retries += 1;
+          counters.timeouts += 1;
+          await backoff(retries, null, false);
+          continue;
+        }
+        if (timedOut) {
+          if (readMethod) counters.exhausted += 1;
+          else counters.writesNotRetried += 1;
+          appendAudit({
+            ...base, host, decision: 'allow', via, rule, code: API_SKILL_ERRORS.EGRESS_TIMEOUT,
+            attempts, retries,
+          });
+          throw new ProxyError(API_SKILL_ERRORS.EGRESS_TIMEOUT, 'staff proxy transport timed out',
+            { exchangeId, cause: 'timeout', attempts, retries });
+        }
+        counters.transportErrors += 1;
+        appendAudit({
+          ...base, host, decision: 'allow', via, rule, code: API_SKILL_ERRORS.EGRESS_TRANSPORT,
+          attempts, retries,
+        });
+        throw new ProxyError(API_SKILL_ERRORS.EGRESS_TRANSPORT, 'staff proxy transport failed',
+          { exchangeId, cause: 'transport', attempts, retries });
+      }
+      const status = isObject(response) && typeof response.status === 'number' ? response.status : 0;
+      const retryableStatus = retry.retryStatuses.has(status);
+      if (retryableStatus && eligible && retries < retry.maxRetries) {
+        const cost = status === 429 ? retry.budget.throttleCost : retry.budget.transientCost;
+        if (retryBudgetAllows(cost)) {
+          retries += 1;
+          counters.retries += 1;
+          if (status === 429) counters.rateLimited += 1;
+          else counters.serverErrors += 1;
+          await backoff(retries, response, status === 429);
+          continue;
+        }
+      }
+      raw = response;
+      finalStatus = status;
+      break;
     }
+    if (retry.retryStatuses.has(finalStatus)) {
+      if (readMethod) counters.exhausted += 1;
+      else counters.writesNotRetried += 1;
+    } else {
+      if (retries > 0) counters.recovered += 1;
+      if (retry.enabled) {
+        retry.budget.tokens = Math.min(retry.budget.capacity,
+          retry.budget.tokens + retry.budget.replenish);
+      }
+    }
+    appendAudit({
+      ...base, host, decision: 'allow', via, rule, code: null, attempts, retries,
+    });
     const result = isObject(raw) ? raw : {};
     const sized = boundedBody(result.body, config.maxResponseBytes);
     const status = typeof result.status === 'number' ? result.status : 0;
@@ -327,6 +542,17 @@ export function createStaffProxy(options = {}) {
       bytes,
       truncated: result.truncated === true || sized.truncated,
       exchangeId,
+      attempts,
+      retries,
+    });
+  }
+
+  function metrics() {
+    return deepFreeze({
+      schema: API_SKILL_STAFF_PROXY_METRICS_SCHEMA,
+      ...counters,
+      retryTokens: retry.budget.tokens,
+      retryBudgetCapacity: retry.budget.capacity,
     });
   }
 
@@ -337,6 +563,7 @@ export function createStaffProxy(options = {}) {
     audit: () => deepFreeze(structuredClone(auditLog)),
     auditJsonl: () => auditLog.map((entry) => JSON.stringify(entry)).join('\n'),
     credentialAudit: () => gate.audit(),
+    metrics,
   });
 }
 

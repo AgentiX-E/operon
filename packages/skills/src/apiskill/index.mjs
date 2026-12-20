@@ -46,7 +46,8 @@ export {
   validateApiSkillFact, reduceApiSkillFacts, materializeApiSkillWhitelist,
 } from './facts.mjs';
 export {
-  API_SKILL_STAFF_PROXY_SCHEMA, CREDENTIAL_REAUTH_TASK_KIND, API_SKILL_PROXY_DEFAULTS,
+  API_SKILL_STAFF_PROXY_SCHEMA, API_SKILL_STAFF_PROXY_METRICS_SCHEMA, CREDENTIAL_REAUTH_TASK_KIND,
+  API_SKILL_PROXY_DEFAULTS, STAFF_PROXY_RETRY_DEFAULTS,
   fingerprintCredential, createCredentialGate, createStaffProxy, createStaffProxyClient,
 } from './staff-proxy.mjs';
 export {

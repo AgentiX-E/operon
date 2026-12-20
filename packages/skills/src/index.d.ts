@@ -465,6 +465,7 @@ export function evaluateSkill(options: {
   environment?: 'non-prod' | 'prod';
 }): Promise<ApiSkillEvaluation>;
 export const API_SKILL_STAFF_PROXY_SCHEMA: 'operon.apiskill.staff-proxy/v1';
+export const API_SKILL_STAFF_PROXY_METRICS_SCHEMA: 'operon.apiskill.staff-proxy.metrics/v1';
 export const CREDENTIAL_REAUTH_TASK_KIND: 'credential-reauth';
 export const API_SKILL_PROXY_DEFAULTS: Readonly<{
   maxAttempts: number;
@@ -474,6 +475,52 @@ export const API_SKILL_PROXY_DEFAULTS: Readonly<{
   allowedMethods: readonly string[];
   redactHeaders: readonly string[];
 }>;
+export const STAFF_PROXY_RETRY_DEFAULTS: Readonly<{
+  maxRetries: number;
+  baseDelayMs: number;
+  throttleBaseDelayMs: number;
+  maxDelayMs: number;
+  jitterRatio: number;
+  readMethods: readonly string[];
+  retryStatuses: readonly number[];
+  retryOnTimeout: boolean;
+  budgetCapacity: number;
+  throttleRetryCost: number;
+  transientRetryCost: number;
+  budgetReplenishPerCall: number;
+}>;
+export interface StaffProxyRetryOptions {
+  maxRetries?: number;
+  baseDelayMs?: number;
+  throttleBaseDelayMs?: number;
+  maxDelayMs?: number;
+  jitterRatio?: number;
+  readMethods?: readonly string[];
+  retryStatuses?: readonly number[];
+  retryOnTimeout?: boolean;
+  budgetCapacity?: number;
+  throttleRetryCost?: number;
+  transientRetryCost?: number;
+  budgetReplenishPerCall?: number;
+}
+export interface StaffProxyMetrics {
+  schema: 'operon.apiskill.staff-proxy.metrics/v1';
+  calls: number;
+  denied: number;
+  attempts: number;
+  retries: number;
+  rateLimited: number;
+  serverErrors: number;
+  timeouts: number;
+  budgetBlocked: number;
+  recovered: number;
+  exhausted: number;
+  writesNotRetried: number;
+  transportErrors: number;
+  backoffMs: number;
+  retryTokens: number;
+  retryBudgetCapacity: number;
+}
 export class ProxyError extends ApiSkillError {}
 export function fingerprintCredential(principal: string, token: string): string;
 export interface CredentialGate {
@@ -500,6 +547,7 @@ export interface StaffProxy {
   audit(): ReadonlyArray<Record<string, unknown>>;
   auditJsonl(): string;
   credentialAudit(): ReadonlyArray<Record<string, unknown>>;
+  metrics(): StaffProxyMetrics;
 }
 export function createStaffProxy(options: {
   policy: { authorize(args: { runId: string; url: string; method?: string; tool?: string }): Record<string, unknown> };
@@ -507,7 +555,10 @@ export function createStaffProxy(options: {
   credentials?: Record<string, string>;
   gate?: CredentialGate;
   config?: Partial<typeof API_SKILL_PROXY_DEFAULTS>;
+  retry?: boolean | StaffProxyRetryOptions;
   now?: () => number;
+  sleep?: (ms: number) => void | Promise<void>;
+  random?: () => number;
 }): StaffProxy;
 export function createStaffProxyClient(proxy: StaffProxy, options: { sessionId: string; tool?: string }): StaffProxyClient;
 export function evaluationIsCurrent(
