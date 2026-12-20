@@ -52,6 +52,27 @@ function failure(stage, error) {
   return { stage, code, message };
 }
 
+// Models often paraphrase a catalog id (camelCase, kebab-case, a dropped
+// `METHOD_` prefix) while copying the method and path template exactly. When
+// the proposal's operationId is not in the catalog and exactly one catalog
+// operation matches its method and path, the catalog id is canonical; record
+// the repair so it stays auditable instead of silently rewriting.
+function repairOperationIds(candidate, catalog) {
+  const repairs = [];
+  if (!isObject(candidate) || !Array.isArray(candidate.steps)) return repairs;
+  const known = new Set(catalog.operations.map((operation) => operation.operationId));
+  for (const step of candidate.steps) {
+    if (!isObject(step) || typeof step.operationId !== 'string' || known.has(step.operationId)) continue;
+    const matches = catalog.operations.filter(
+      (operation) => operation.method === step.method && operation.pathTemplate === step.path,
+    );
+    if (matches.length !== 1) continue;
+    repairs.push({ stepId: step.stepId ?? null, from: step.operationId, to: matches[0].operationId });
+    step.operationId = matches[0].operationId;
+  }
+  return repairs;
+}
+
 /**
  * Plan a skill through a provider-agnostic `planner` object
  * (`{ provider, model?, propose(request) }`), falling back to `composeSkill`.
@@ -84,6 +105,7 @@ export async function planSkill(options = {}) {
     catalog: plannerCatalogView(catalog),
   });
   const errors = [];
+  let repairs = [];
   let proposed;
   try {
     proposed = await planner.propose(request);
@@ -98,6 +120,7 @@ export async function planSkill(options = {}) {
       errors.push(failure('validate', error));
     }
     if (errors.length === 0) {
+      repairs = repairOperationIds(candidate, catalog);
       try {
         validateSkill(candidate, catalog);
       } catch (error) {
@@ -105,7 +128,9 @@ export async function planSkill(options = {}) {
       }
     }
     if (errors.length === 0) {
-      return deepFreeze({ ok: true, source: 'planner', provider, model, skill: deepFreeze(candidate), errors: [] });
+      return deepFreeze({
+        ok: true, source: 'planner', provider, model, skill: deepFreeze(candidate), errors: [], repairs,
+      });
     }
   }
   const fallbackOptions = { catalog, task };
@@ -113,5 +138,5 @@ export async function planSkill(options = {}) {
   if (version !== undefined) fallbackOptions.version = version;
   if (inputs !== undefined) fallbackOptions.inputs = inputs;
   const skill = composeSkill(fallbackOptions);
-  return deepFreeze({ ok: true, source: 'deterministic', provider, model, skill, errors });
+  return deepFreeze({ ok: true, source: 'deterministic', provider, model, skill, errors, repairs });
 }

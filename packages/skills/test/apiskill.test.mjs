@@ -1960,6 +1960,52 @@ test('PLANNER wraps a provider-agnostic proposal with validation and determinist
   assert.equal(validateSkill(invalid.skill, catalog).ok, true);
   assert.deepEqual(invalid.skill, expected);
 
+  const reparsed = JSON.parse(JSON.stringify(expected));
+  const repairedStep = reparsed.steps.find((step) => step.operationId === 'getMovie');
+  repairedStep.operationId = 'getMovieAlias';
+  const repaired = await planSkill({
+    catalog, task, planner: { provider: 'local', propose: async () => reparsed },
+  });
+  assert.equal(repaired.source, 'planner');
+  assert.deepEqual(repaired.repairs, [{ stepId: repairedStep.stepId, from: 'getMovieAlias', to: 'getMovie' }]);
+  assert.deepEqual(repaired.skill, expected);
+
+  const missingStepId = JSON.parse(JSON.stringify(expected));
+  const idlessStep = missingStepId.steps.find((step) => step.operationId === 'getMovie');
+  idlessStep.operationId = 'getMovieAlias';
+  delete idlessStep.stepId;
+  const repairedButInvalid = await planSkill({
+    catalog, task, planner: { provider: 'local', propose: async () => missingStepId },
+  });
+  assert.equal(repairedButInvalid.source, 'deterministic');
+  assert.deepEqual(repairedButInvalid.repairs, [{ stepId: null, from: 'getMovieAlias', to: 'getMovie' }]);
+  assert.equal(repairedButInvalid.errors[0].code, API_SKILL_ERRORS.INPUT);
+
+  const duplicatedCatalog = JSON.parse(JSON.stringify(catalog));
+  const originalMovie = duplicatedCatalog.operations.find((operation) => operation.operationId === 'getMovie');
+  duplicatedCatalog.operations.push({ ...originalMovie, operationId: 'getMovieCopy' });
+  const ambiguous = JSON.parse(JSON.stringify(expected));
+  ambiguous.steps.find((step) => step.operationId === 'getMovie').operationId = 'getMovieAlias';
+  const unresolved = await planSkill({
+    catalog: duplicatedCatalog, task, planner: { provider: 'local', propose: async () => ambiguous },
+  });
+  assert.equal(unresolved.source, 'deterministic');
+  assert.deepEqual(unresolved.repairs, []);
+  assert.equal(unresolved.errors[0].code, API_SKILL_ERRORS.UNKNOWN_OPERATION);
+
+  const malformedShapes = [
+    { schema: API_SKILL_SCHEMA, inputs: {}, steps: 'nope' },
+    { schema: API_SKILL_SCHEMA, inputs: {}, steps: [null, { stepId: 's', operationId: 5, method: 'GET', path: '/x' }] },
+  ];
+  for (const proposedShape of malformedShapes) {
+    const rejectedShape = await planSkill({
+      catalog, task, planner: { provider: 'local', propose: () => proposedShape },
+    });
+    assert.equal(rejectedShape.source, 'deterministic');
+    assert.deepEqual(rejectedShape.repairs, []);
+    assert.equal(rejectedShape.errors[0].code, API_SKILL_ERRORS.INPUT);
+  }
+
   const thrown = await planSkill({
     catalog,
     task,

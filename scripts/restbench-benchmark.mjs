@@ -167,6 +167,7 @@ async function llmArm(datasets) {
     const acceptedIds = new Set();
     let plannerAccepted = 0;
     let plannerFallback = 0;
+    let plannerRepaired = 0;
     const errorCodes = [];
     const errorMessages = [];
     const rejectProposal = (task, code, message) => {
@@ -182,6 +183,7 @@ async function llmArm(datasets) {
         try {
           const paths = pkg.skillSolutionPaths(result.skill, data.catalog);
           plannerAccepted += 1;
+          plannerRepaired += result.repairs.length;
           acceptedIds.add(String(task.id));
           llmPredictions[task.id] = paths;
           hybridPredictions[task.id] = paths;
@@ -235,6 +237,7 @@ async function llmArm(datasets) {
       n: slice.length,
       plannerAccepted,
       plannerFallback,
+      plannerRepaired,
       errorCodes: [...new Set(errorCodes)].sort(),
       errorMessages: [...new Set(errorMessages)].slice(0, 3),
       deterministic: publicArm(baseSummary),
