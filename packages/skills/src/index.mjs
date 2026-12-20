@@ -47,6 +47,8 @@ export {
   API_SKILL_EMBEDDING_SCHEMA, EMBEDDING_DEFAULTS, createEmbeddingClient,
   createHashedEmbedding, cosineSimilarity,
   RRF_K, reciprocalRankFusion, rankCatalogOperationsHybrid, evaluateRestBenchHybridRecall,
+  API_SKILL_ANSWER_SCHEMA, ANSWER_DEFAULTS, CATALOG_HTTP_EXECUTOR_DEFAULTS,
+  RESTBENCH_ANSWER_PROMPT, createCatalogHttpExecutor, runRestBenchAnswerEpisode,
   CONNECT_TRANSPORT_DEFAULTS, createConnectTransport,
   catalogGrantImpact, createApiSkillLifecycle,
 } from './apiskill/index.mjs';

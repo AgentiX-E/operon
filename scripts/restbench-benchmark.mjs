@@ -27,9 +27,15 @@ const datasetRoot = option('--dataset', process.env.RESTBENCH_ROOT ?? '/tmp/rest
 const outFile = option('--out', null);
 const runLlm = flag('--llm') || process.env.OPERON_BENCH_LLM === '1';
 const runEmbed = flag('--embed') || process.env.OPERON_BENCH_EMBED === '1';
+const runAnswer = flag('--answer') || process.env.OPERON_BENCH_ANSWER === '1';
 const limit = Number(option('--llm-limit', process.env.OPERON_BENCH_LLM_LIMIT ?? '4'));
 if (!Number.isInteger(limit) || limit < 1) {
   console.error('--llm-limit must be a positive integer');
+  process.exit(2);
+}
+const answerLimit = Number(option('--answer-limit', process.env.OPERON_ANSWER_LIMIT ?? '5'));
+if (!Number.isInteger(answerLimit) || answerLimit < 1) {
+  console.error('--answer-limit must be a positive integer');
   process.exit(2);
 }
 
@@ -419,6 +425,163 @@ async function embedArm(datasets) {
   };
 }
 
+async function answerArm(datasets) {
+  const apiKey = process.env.DEEPSEEK_API_KEY;
+  if (!apiKey) return { status: 'not-run', reason: 'DEEPSEEK_API_KEY is not set' };
+  const baseFor = (name) => {
+    const specific = process.env[`OPERON_ANSWER_BASE_URL_${name.toUpperCase()}`];
+    if (specific !== undefined && specific !== '') return specific;
+    const shared = process.env.OPERON_ANSWER_BASE_URL;
+    return shared === undefined || shared === '' ? null : shared;
+  };
+  if (Object.keys(datasets).every((name) => baseFor(name) === null)) {
+    return { status: 'not-run', reason: 'OPERON_ANSWER_BASE_URL is not set' };
+  }
+  const positive = (value, label) => {
+    if (!Number.isInteger(value) || value < 1) throw new Error(`${label} must be a positive integer`);
+    return value;
+  };
+  const maxSteps = positive(Number(process.env.OPERON_ANSWER_MAX_STEPS ?? '6'), 'OPERON_ANSWER_MAX_STEPS');
+  const perCallTokens = positive(Number(process.env.OPERON_ANSWER_MAX_TOKENS_PER_CALL ?? '700'), 'OPERON_ANSWER_MAX_TOKENS_PER_CALL');
+  const temperature = Number(process.env.OPERON_LLM_TEMPERATURE ?? '0');
+  const responseFormat = envBool('OPERON_LLM_RESPONSE_FORMAT', true);
+  const timeoutMs = positive(Number(process.env.OPERON_LLM_TIMEOUT_MS ?? '45000'), 'OPERON_LLM_TIMEOUT_MS');
+  const maxRequests = positive(Number(option('--answer-max-requests',
+    process.env.OPERON_ANSWER_MAX_REQUESTS ?? String(answerLimit * (maxSteps + 1)))), 'OPERON_ANSWER_MAX_REQUESTS');
+  const maxTotalTokens = positive(Number(process.env.OPERON_ANSWER_MAX_TOTAL_TOKENS ?? '120000'), 'OPERON_ANSWER_MAX_TOTAL_TOKENS');
+  const maxObservationChars = positive(Number(process.env.OPERON_ANSWER_MAX_OBSERVATION_CHARS ?? '4000'), 'OPERON_ANSWER_MAX_OBSERVATION_CHARS');
+  const executorTimeoutMs = positive(Number(process.env.OPERON_ANSWER_TIMEOUT_MS ?? '15000'), 'OPERON_ANSWER_TIMEOUT_MS');
+  const maxResponseBytes = positive(Number(process.env.OPERON_ANSWER_MAX_RESPONSE_BYTES ?? '65536'), 'OPERON_ANSWER_MAX_RESPONSE_BYTES');
+  const client = pkg.createChatClient({
+    provider: process.env.OPERON_LLM_PROVIDER ?? 'deepseek',
+    model: process.env.OPERON_LLM_MODEL ?? 'deepseek-chat',
+    baseUrl: process.env.OPERON_LLM_BASE_URL ?? 'https://api.deepseek.com/v1',
+    apiKey,
+    timeoutMs,
+    maxTokens: perCallTokens,
+    temperature,
+    responseFormat,
+    maxRequests,
+    maxTotalTokens,
+  });
+  const answerKey = process.env.OPERON_ANSWER_API_KEY;
+  const authHeaders = {};
+  let defaultQuery = null;
+  if (answerKey !== undefined && answerKey !== '') {
+    const queryParam = process.env.OPERON_ANSWER_QUERY_PARAM;
+    if (queryParam !== undefined && queryParam !== '') {
+      defaultQuery = { [queryParam]: answerKey };
+    } else {
+      const headerName = process.env.OPERON_ANSWER_AUTH_HEADER ?? 'Authorization';
+      const scheme = process.env.OPERON_ANSWER_AUTH_SCHEME ?? 'Bearer';
+      authHeaders[headerName] = scheme === '' ? answerKey : `${scheme} ${answerKey}`;
+    }
+  }
+  const arms = {};
+  for (const [name, data] of Object.entries(datasets)) {
+    const baseUrl = baseFor(name);
+    if (baseUrl === null) {
+      arms[name] = { status: 'not-run', reason: `OPERON_ANSWER_BASE_URL is not set for ${name}` };
+      continue;
+    }
+    const slice = data.tasks.slice(0, answerLimit);
+    const executor = pkg.createCatalogHttpExecutor({
+      catalog: data.catalog,
+      baseUrl,
+      ...(Object.keys(authHeaders).length > 0 ? { headers: authHeaders } : {}),
+      ...(defaultQuery === null ? {} : { defaultQuery }),
+      timeoutMs: executorTimeoutMs,
+      maxResponseBytes,
+    });
+    const predictions = {};
+    const taskDetails = [];
+    let abort = null;
+    for (const task of slice) {
+      try {
+        const episode = await pkg.runRestBenchAnswerEpisode({
+          client,
+          catalog: data.catalog,
+          task,
+          execute: executor.execute,
+          maxSteps,
+          maxObservationChars,
+        });
+        if (episode.answered) predictions[task.id] = episode.answer;
+        taskDetails.push({
+          id: String(task.id),
+          answered: episode.answered,
+          stopReason: episode.stopReason,
+          modelCalls: episode.modelCalls,
+          toolCalls: episode.toolCalls,
+          toolErrors: episode.toolErrors,
+          invalidActions: episode.invalidActions,
+          steps: episode.steps,
+          answerPreview: episode.answered ? JSON.stringify(episode.answer).slice(0, 240) : null,
+        });
+      } catch (error) {
+        abort = { code: error?.code ?? 'E_UNKNOWN', message: String(error?.message ?? error).slice(0, 300) };
+        taskDetails.push({ id: String(task.id), answered: false, stopReason: 'error', error: abort });
+        break;
+      }
+    }
+    let judge = null;
+    if (taskDetails.some((detail) => detail.answered)) {
+      try {
+        const verdicts = await pkg.evaluateRestBenchWithJudge({
+          chat: client, tasks: slice, predictions, mode: 'answer',
+        });
+        for (let index = 0; index < slice.length; index += 1) {
+          const detail = taskDetails[index];
+          if (detail !== undefined) {
+            const verdict = verdicts.tasks[index];
+            detail.judge = verdict === undefined ? null : {
+              judged: verdict.judged === true,
+              verdict: verdict.verdict,
+              correct: verdict.correct === true,
+              reason: String(verdict.reason ?? '').slice(0, 200),
+            };
+          }
+        }
+        judge = {
+          total: verdicts.total,
+          judged: verdicts.judged,
+          correct: verdicts.correct,
+          rate: round6(verdicts.rate),
+          judgedRate: round6(verdicts.judgedRate),
+        };
+      } catch (error) {
+        judge = { error: error?.code ?? String(error).slice(0, 120) };
+      }
+    } else if (abort === null) {
+      judge = { total: slice.length, judged: 0, correct: 0, rate: 0, judgedRate: 0 };
+    }
+    const answered = taskDetails.filter((detail) => detail.answered === true).length;
+    const correct = taskDetails.filter((detail) => detail.judge?.correct === true).length;
+    arms[name] = {
+      tasks: slice.length,
+      attempted: taskDetails.length,
+      answered,
+      answeredRate: round6(answered / slice.length),
+      correct,
+      successRate: round6(correct / slice.length),
+      abort,
+      judge,
+      taskDetails,
+    };
+  }
+  return {
+    status: 'measured',
+    limit: answerLimit,
+    maxSteps,
+    budget: {
+      maxRequests, maxTotalTokens, maxTokensPerCall: perCallTokens, temperature,
+      responseFormat, timeoutMs, maxObservationChars, executorTimeoutMs, maxResponseBytes,
+    },
+    stats: client.stats(),
+    arms,
+  };
+}
+
 if (!fs.existsSync(datasetRoot)) {
   console.error(`dataset directory not found: ${datasetRoot}`);
   process.exit(2);
@@ -474,6 +637,17 @@ if (runEmbed) {
     };
   }
 }
+if (runAnswer) {
+  try {
+    report.answer = await answerArm(datasets);
+  } catch (error) {
+    report.answer = {
+      status: 'error',
+      error: error?.code ?? 'E_UNKNOWN',
+      message: String(error?.message ?? error).slice(0, 300),
+    };
+  }
+}
 
 const text = `${JSON.stringify(report, null, 2)}\n`;
 if (outFile !== null) {
@@ -510,8 +684,24 @@ console.log(JSON.stringify({ deterministic: compact, llm: report.llm ? {
     const { taskDetails, ...summary } = arm;
     return [name, summary];
   })) : null,
+} : null, answer: report.answer ? {
+  status: report.answer.status,
+  reason: report.answer.reason ?? null,
+  error: report.answer.error ?? null,
+  message: report.answer.message ?? null,
+  stats: report.answer.stats ?? null,
+  budget: report.answer.budget ?? null,
+  arms: report.answer.arms ? Object.fromEntries(Object.entries(report.answer.arms).map(([name, arm]) => {
+    if (arm.status === 'not-run') return [name, arm];
+    const { taskDetails, ...summary } = arm;
+    return [name, summary];
+  })) : null,
 } : null }, null, 2));
 if (report.embed?.status === 'error') {
   console.error(`embedding arm failed: ${report.embed.error}: ${report.embed.message}`);
+  process.exitCode = 1;
+}
+if (report.answer?.status === 'error') {
+  console.error(`answer arm failed: ${report.answer.error}: ${report.answer.message}`);
   process.exitCode = 1;
 }

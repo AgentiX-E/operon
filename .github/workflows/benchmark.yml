@@ -84,6 +84,46 @@ on:
         required: false
         default: '200000'
         type: string
+      run_answer:
+        description: 'Run the budgeted final-answer actor arm (needs an API base URL)'
+        required: false
+        default: true
+        type: boolean
+      answer_datasets:
+        description: 'Datasets for the answer arm: all, tmdb, spotify or a comma-separated list'
+        required: false
+        default: 'all'
+        type: string
+      answer_limit:
+        description: 'Tasks per dataset for the answer arm'
+        required: false
+        default: '5'
+        type: string
+      answer_max_steps:
+        description: 'Model calls (API call or answer) allowed per task'
+        required: false
+        default: '6'
+        type: string
+      answer_max_requests:
+        description: 'Hard chat request budget for the answer arm'
+        required: false
+        default: '35'
+        type: string
+      answer_max_total_tokens:
+        description: 'Hard chat token budget for the answer arm'
+        required: false
+        default: '120000'
+        type: string
+      answer_base_url:
+        description: 'API backend base URL for the answer arm (empty reports not-run; not a secret)'
+        required: false
+        default: ''
+        type: string
+      answer_query_param:
+        description: 'Query parameter that carries OPERON_ANSWER_API_KEY, e.g. api_key (empty sends a bearer header)'
+        required: false
+        default: ''
+        type: string
   push:
     branches: [master]
     paths:
@@ -168,6 +208,32 @@ jobs:
             --datasets "${{ inputs.embed_datasets }}" \
             --out restbench-report-embed.json
 
+      - name: Run budgeted final-answer actor arm
+        if: github.event_name == 'workflow_dispatch' && inputs.run_answer
+        env:
+          RESTBENCH_ROOT: ${{ runner.temp }}/restbench
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          OPERON_LLM_BASE_URL: https://api.deepseek.com/v1
+          OPERON_LLM_MODEL: ${{ inputs.llm_model }}
+          OPERON_LLM_RESPONSE_FORMAT: ${{ inputs.llm_response_format }}
+          OPERON_LLM_TEMPERATURE: ${{ inputs.llm_temperature }}
+          OPERON_LLM_TIMEOUT_MS: ${{ inputs.llm_timeout_ms }}
+          OPERON_ANSWER_BASE_URL: ${{ inputs.answer_base_url }}
+          OPERON_ANSWER_API_KEY: ${{ secrets.OPERON_ANSWER_API_KEY }}
+          OPERON_ANSWER_QUERY_PARAM: ${{ inputs.answer_query_param }}
+          OPERON_ANSWER_LIMIT: ${{ inputs.answer_limit }}
+          OPERON_ANSWER_MAX_STEPS: ${{ inputs.answer_max_steps }}
+          OPERON_ANSWER_MAX_REQUESTS: ${{ inputs.answer_max_requests }}
+          OPERON_ANSWER_MAX_TOTAL_TOKENS: ${{ inputs.answer_max_total_tokens }}
+          OPERON_BENCH_DATASETS: ${{ inputs.answer_datasets }}
+          OPERON_BENCH_ANSWER: '1'
+        run: |
+          node scripts/restbench-benchmark.mjs --dataset "$RESTBENCH_ROOT" --answer \
+            --answer-limit "${{ inputs.answer_limit }}" \
+            --answer-max-requests "${{ inputs.answer_max_requests }}" \
+            --datasets "${{ inputs.answer_datasets }}" \
+            --out restbench-report-answer.json
+
       - name: Publish benchmark summary
         if: always()
         run: |
@@ -213,6 +279,28 @@ jobs:
               }
             }
           }
+          if (fs.existsSync('restbench-report-answer.json')) {
+            const answer = JSON.parse(fs.readFileSync('restbench-report-answer.json', 'utf8')).answer;
+            lines.push('', '## Budgeted final-answer actor arm', '');
+            const as = answer?.stats ?? null;
+            const state = answer?.reason ? ` (${answer.reason})` : '';
+            const failure = answer?.error ? ` (${answer.error}: ${answer.message})` : '';
+            const statsLine = as ? `; model ${as.model}; requests ${as.requests}/${as.maxRequests}; tokens ${as.totalTokens}/${as.maxTotalTokens}` : '';
+            lines.push(`status: ${answer?.status ?? 'absent'}${state}${failure}${statsLine}`, '');
+            if (answer?.arms) {
+              lines.push('| dataset | n | attempted | answered | correct | success rate | model calls | tool calls | tool errors | invalid actions |', '|---|---|---|---|---|---|---|---|---|---|');
+              for (const [name, a] of Object.entries(answer.arms)) {
+                if (a.status === 'not-run') { lines.push(`| ${name} | not-run | | | | | | | | |`); continue; }
+                const totals = a.taskDetails.reduce((sum, d) => ({
+                  modelCalls: sum.modelCalls + (d.modelCalls ?? 0),
+                  toolCalls: sum.toolCalls + (d.toolCalls ?? 0),
+                  toolErrors: sum.toolErrors + (d.toolErrors ?? 0),
+                  invalidActions: sum.invalidActions + (d.invalidActions ?? 0),
+                }), { modelCalls: 0, toolCalls: 0, toolErrors: 0, invalidActions: 0 });
+                lines.push(`| ${name} | ${a.tasks} | ${a.attempted} | ${a.answered} | ${a.correct} | ${a.successRate.toFixed(4)} | ${totals.modelCalls} | ${totals.toolCalls} | ${totals.toolErrors} | ${totals.invalidActions} |`);
+              }
+            }
+          }
           fs.writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
           console.log(lines.join('\n'));
           NODE
@@ -226,4 +314,5 @@ jobs:
             restbench-report.json
             restbench-report-llm.json
             restbench-report-embed.json
+            restbench-report-answer.json
           if-no-files-found: ignore

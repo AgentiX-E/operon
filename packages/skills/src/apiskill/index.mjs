@@ -76,3 +76,7 @@ export {
 export {
   RRF_K, reciprocalRankFusion, rankCatalogOperationsHybrid, evaluateRestBenchHybridRecall,
 } from './hybrid.mjs';
+export {
+  API_SKILL_ANSWER_SCHEMA, ANSWER_DEFAULTS, CATALOG_HTTP_EXECUTOR_DEFAULTS,
+  RESTBENCH_ANSWER_PROMPT, createCatalogHttpExecutor, runRestBenchAnswerEpisode,
+} from './answer.mjs';

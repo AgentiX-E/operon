@@ -931,3 +931,57 @@ export function evaluateRestBenchHybridRecall(options: {
     firstGoldRank: number | null; allGoldAtK: boolean; ranked: string[];
   }>;
 }>;
+
+export const API_SKILL_ANSWER_SCHEMA: 'operon.apiskill.answer/v1';
+export const ANSWER_DEFAULTS: Readonly<{ maxSteps: number; maxObservationChars: number }>;
+export const CATALOG_HTTP_EXECUTOR_DEFAULTS: Readonly<{ timeoutMs: number; maxResponseBytes: number }>;
+export const RESTBENCH_ANSWER_PROMPT: string;
+export interface CatalogObservation {
+  ok: boolean;
+  status: number;
+  body: unknown;
+  truncated?: true;
+}
+export interface CatalogHttpExecutor {
+  execute(operationId: string, args?: {
+    path?: Record<string, string | number | boolean>;
+    query?: Record<string, string | number | boolean>;
+    body?: unknown;
+  }): Promise<CatalogObservation>;
+}
+export function createCatalogHttpExecutor(options: {
+  catalog: ApiCatalog;
+  baseUrl: string;
+  headers?: Record<string, string>;
+  defaultQuery?: Record<string, string | number | boolean>;
+  timeoutMs?: number;
+  maxResponseBytes?: number;
+  fetchImpl?: typeof fetch;
+}): CatalogHttpExecutor;
+export interface AnswerEpisodeStep {
+  step: number;
+  action: 'call' | 'answer' | 'invalid';
+  operationId?: string;
+  errorCode?: string | null;
+}
+export interface AnswerEpisodeRecord {
+  schema: 'operon.apiskill.answer/v1';
+  taskId: string | null;
+  answered: boolean;
+  answer: unknown;
+  stopReason: 'answer' | 'max-steps';
+  steps: AnswerEpisodeStep[];
+  modelCalls: number;
+  toolCalls: number;
+  toolErrors: number;
+  invalidActions: number;
+}
+export function runRestBenchAnswerEpisode(options: {
+  client: ChatClient;
+  catalog: ApiCatalog;
+  task: { id?: string | number | null; instruction: string };
+  execute: (operationId: string, args: Record<string, unknown>) => Promise<unknown> | unknown;
+  maxSteps?: number;
+  maxObservationChars?: number;
+  maxTokens?: number;
+}): Promise<AnswerEpisodeRecord>;
