@@ -18,6 +18,7 @@ jobs:
           node-version: 22
       - run: npm ci --no-audit --no-fund
       - run: node scripts/check-imports.mjs
+      - run: node scripts/pack-smoke.mjs
       - run: node --test packages/*/test/*.test.mjs
       - run: node scripts/coverage.mjs
       - name: Check type declarations parse

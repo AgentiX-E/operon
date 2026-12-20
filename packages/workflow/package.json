@@ -1,6 +1,16 @@
 {
   "name": "@agentix-e/operon-workflow",
   "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AgentiX-E/operon.git",
+    "directory": "packages/workflow"
+  },
+  "homepage": "https://github.com/AgentiX-E/operon#readme",
+  "bugs": {
+    "url": "https://github.com/AgentiX-E/operon/issues"
+  },
   "type": "module",
   "description": "Operon workflow: definition validation and compilation, pure step interpretation, digest-chained journal, CAS runtime, workers and leases, triggers and read-only projection.",
   "main": "./src/index.mjs",

@@ -1,6 +1,16 @@
 {
   "name": "@agentix-e/operon-node",
   "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AgentiX-E/operon.git",
+    "directory": "packages/node"
+  },
+  "homepage": "https://github.com/AgentiX-E/operon#readme",
+  "bugs": {
+    "url": "https://github.com/AgentiX-E/operon/issues"
+  },
   "type": "module",
   "description": "Operon node assembly: capability bits and profiles, the single-host assembly root, and a digest-chained fsync reference implementation of StoragePort.",
   "main": "./src/index.mjs",

@@ -1,6 +1,16 @@
 {
   "name": "@agentix-e/operon-agent",
   "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AgentiX-E/operon.git",
+    "directory": "packages/agent"
+  },
+  "homepage": "https://github.com/AgentiX-E/operon#readme",
+  "bugs": {
+    "url": "https://github.com/AgentiX-E/operon/issues"
+  },
   "type": "module",
   "description": "Operon agent: planning, compilation, bounded repair, pure step interpretation, verdicts, AskUser, AG-UI folding, behaviour history, and review protocol.",
   "main": "./src/index.mjs",

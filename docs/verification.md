@@ -37,6 +37,7 @@ The package sources in `AgentiX-E/operon` are verified by `.github/workflows/ci.
 ```bash
 npm ci
 node scripts/check-imports.mjs           # dependency boundaries, export surface, .d.ts shape
+node scripts/pack-smoke.mjs              # pack, extract and import every package tarball offline
 node --test packages/*/test/*.test.mjs   # all package tests
 node scripts/coverage.mjs                # per-file v8 coverage: bytes, lines, branches, functions
 ```

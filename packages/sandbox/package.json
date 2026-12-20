@@ -1,6 +1,16 @@
 {
   "name": "@agentix-e/operon-sandbox",
   "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AgentiX-E/operon.git",
+    "directory": "packages/sandbox"
+  },
+  "homepage": "https://github.com/AgentiX-E/operon#readme",
+  "bugs": {
+    "url": "https://github.com/AgentiX-E/operon/issues"
+  },
   "private": true,
   "type": "module",
   "description": "Operon sandbox: provider registry, tier admission, egress policy and whitelist persistence, one-time approvals, HITL channels, and the normalized sandbox gateway.",

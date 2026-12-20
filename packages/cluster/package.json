@@ -1,6 +1,16 @@
 {
   "name": "@agentix-e/operon-cluster",
   "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AgentiX-E/operon.git",
+    "directory": "packages/cluster"
+  },
+  "homepage": "https://github.com/AgentiX-E/operon#readme",
+  "bugs": {
+    "url": "https://github.com/AgentiX-E/operon/issues"
+  },
   "type": "module",
   "description": "Operon cluster control plane: route table, RFC 9457 problems, five-key envelopes, PEP authorization, Idempotency-Key window, SSE resumption and injected port dispatch.",
   "main": "./src/index.mjs",

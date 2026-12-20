@@ -1,6 +1,16 @@
 {
   "name": "@agentix-e/operon-gateway",
   "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AgentiX-E/operon.git",
+    "directory": "packages/gateway"
+  },
+  "homepage": "https://github.com/AgentiX-E/operon#readme",
+  "bugs": {
+    "url": "https://github.com/AgentiX-E/operon/issues"
+  },
   "private": true,
   "type": "module",
   "description": "Operon gateway: view descriptor dispatch, pure projection and redaction, renderer arbitration, bounded linkage bus, cursor-addressed stream, and action reference forwarding.",
