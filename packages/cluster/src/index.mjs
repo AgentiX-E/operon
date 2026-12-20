@@ -10,6 +10,8 @@
 // Routes:   CLUSTER_ROUTES, resolveRoute, splitTarget
 // Stream:   parseCursor, resumeEvents, encodeSseFrame, encodeSseEvents
 // Assembly: createCluster, createClusterServer
+// Serve:    SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig,
+//           resolveServeOptions, startServe
 
 export {
   ClusterError, CLUSTER_ERRORS, PROBLEM_STATUS, PROBLEM_CONTENT_TYPE, RETRYABLE_CODES, problemOf,
@@ -23,3 +25,6 @@ export { CLUSTER_ROUTES, resolveRoute, splitTarget } from './routes.mjs';
 export { parseCursor, resumeEvents, encodeSseFrame, encodeSseEvents } from './sse.mjs';
 export { createCluster } from './cluster.mjs';
 export { createClusterServer } from './http.mjs';
+export {
+  SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions, startServe,
+} from './serve.mjs';

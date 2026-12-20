@@ -7,6 +7,8 @@
 // Stream:   Gateway, foldEvents, STREAM_ERRORS, GATEWAY_ROUTES, DRAFT_ERRORS,
 //           DRAFT_KEY_MAX, DRAFT_VALUE_MAX
 // HTTP:     createGatewayServer, encodeFrame, encodeStream
+// Serve:    SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig,
+//           resolveServeOptions, startServe
 // Content:  canonical, digestOf
 
 export { canonical, digestOf } from './hash.mjs';
@@ -19,3 +21,6 @@ export {
   Gateway, foldEvents, STREAM_ERRORS, GATEWAY_ROUTES, DRAFT_ERRORS, DRAFT_KEY_MAX, DRAFT_VALUE_MAX,
 } from './stream.mjs';
 export { createGatewayServer, encodeFrame, encodeStream } from './http.mjs';
+export {
+  SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions, startServe,
+} from './serve.mjs';

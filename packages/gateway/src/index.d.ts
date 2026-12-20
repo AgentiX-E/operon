@@ -211,6 +211,35 @@ export interface GatewayServer {
   server: import('node:http').Server;
   listen(): Promise<{ host: string; port: number; url: string }>;
   close(): Promise<void>;
+  closeNow(): Promise<void>;
 }
 
 export function createGatewayServer(input: { gateway: Gateway; host?: string; port?: number }): GatewayServer;
+
+export const SERVE_DEFAULTS: Readonly<{ host: string; port: number; shutdownTimeoutMs: number }>;
+export const SERVE_SIGNALS: readonly string[];
+export function parseServeArgs(argv?: string[]): {
+  config: string | null;
+  overrides: Readonly<Record<string, string>>;
+};
+export function loadServeConfig(path: string): Record<string, unknown>;
+export function resolveServeOptions(input?: {
+  overrides?: Record<string, string | number>;
+  env?: Record<string, string | undefined>;
+  file?: Record<string, unknown> | null;
+}): Readonly<{ host: string; port: number; shutdownTimeoutMs: number }>;
+export function startServe(input: {
+  service: string;
+  server: {
+    listen(): Promise<{ host: string; port: number; url: string }>;
+    close(): Promise<void> | void;
+    closeNow(): Promise<void> | void;
+  };
+  options: { host: string; port: number; shutdownTimeoutMs: number };
+  signals?: { on(event: string, listener: () => void): unknown; off(event: string, listener: () => void): unknown };
+  stdout?: { write(chunk: string): unknown };
+}): Promise<{
+  service: string;
+  address: { host: string; port: number; url: string };
+  stopped: Promise<{ signal: string; forced: boolean }>;
+}>;

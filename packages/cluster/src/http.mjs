@@ -62,5 +62,9 @@ export function createClusterServer({ cluster, host = '127.0.0.1', port = 0 } = 
     close: () => new Promise((resolve) => {
       server.close(() => resolve());
     }),
+    closeNow: () => new Promise((resolve) => {
+      server.closeAllConnections();
+      server.close(() => resolve());
+    }),
   };
 }

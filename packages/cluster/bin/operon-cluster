@@ -1,16 +1,30 @@
 #!/usr/bin/env node
-// bin/operon-cluster -- drive the cluster routing layer with one JSON job.
+// bin/operon-cluster -- drive the cluster routing layer.
 //
-// Jobs (one object on stdin, one JSON result on stdout):
-//   { "op": "routes" }
-//   { "op": "route", "method": "GET", "path": "/workflows/runs/r-1" }
-//   { "op": "problem", "code": "E_CLUSTER_CAS_FORMAT" }
-//   { "op": "envelope", "input": {...five keys...} }
-// Malformed jobs exit 2; named refusals exit 1; success exits 0.
+// Two modes:
+//
+// 1. Job mode (no arguments; one JSON object on stdin, one JSON result on stdout):
+//      { "op": "routes" }
+//      { "op": "route", "method": "GET", "path": "/workflows/runs/r-1" }
+//      { "op": "problem", "code": "E_CLUSTER_CAS_FORMAT" }
+//      { "op": "envelope", "input": {...five keys...} }
+//
+// 2. Standing server (first argument `--serve`):
+//      operon-cluster --serve [--host H] [--port N] [--config FILE]
+//                      [--shutdown-timeout-ms MS] [--assembly MODULE]
+//    The assembly module default-exports a factory receiving the parsed config
+//    object and returning an object with `handle()`. Readiness and shutdown are
+//    reported as one JSON line each; SIGTERM/SIGINT drain with a bounded window.
+//
+// Malformed jobs or serve configuration exit 2; named refusals exit 1; success 0.
 
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
-  CLUSTER_ERRORS, CLUSTER_ROUTES, createEnvelope, problemOf, resolveRoute, splitTarget,
+  CLUSTER_ERRORS, CLUSTER_ROUTES, ClusterError, createClusterServer, createEnvelope,
+  loadServeConfig, parseServeArgs, problemOf, resolveRoute, resolveServeOptions,
+  splitTarget, startServe,
 } from '../src/index.mjs';
 
 const output = (value, code) => {
@@ -18,16 +32,27 @@ const output = (value, code) => {
   process.exitCode = code;
 };
 const invalid = (message) => output({ ok: false, code: CLUSTER_ERRORS.JOB_INVALID, message }, 2);
+const argv = process.argv.slice(2);
 
-let job;
-try {
-  job = JSON.parse(readFileSync(0, 'utf8'));
-} catch (err) {
-  invalid(`job is not valid JSON: ${err.message}`);
+if (argv[0] === '--serve') {
+  await serve(argv.slice(1));
+} else if (argv.length > 0) {
+  invalid(`unknown arguments ${argv.join(' ')}`);
+} else {
+  await runJobMode();
 }
-if (job !== undefined) {
-  if (job === null || typeof job !== 'object' || Array.isArray(job)) invalid('job must be an object');
-  else run(job);
+
+async function runJobMode() {
+  let job;
+  try {
+    job = JSON.parse(readFileSync(0, 'utf8'));
+  } catch (err) {
+    invalid(`job is not valid JSON: ${err.message}`);
+  }
+  if (job !== undefined) {
+    if (job === null || typeof job !== 'object' || Array.isArray(job)) invalid('job must be an object');
+    else run(job);
+  }
 }
 
 function run(input) {
@@ -56,5 +81,61 @@ function run(input) {
   } catch (err) {
     output({ ok: false, code: err.code ?? CLUSTER_ERRORS.INTERNAL, message: err.message,
       ...(err.code === CLUSTER_ERRORS.METHOD_NOT_ALLOWED ? { allow: err.details.allow } : {}) }, 1);
+  }
+}
+
+async function serve(args) {
+  let phase = 'config';
+  try {
+    let assembly = null;
+    const rest = [];
+    for (let index = 0; index < args.length; index += 1) {
+      const arg = args[index];
+      if (arg === '--assembly') {
+        const next = args[index + 1];
+        if (typeof next !== 'string' || next === '' || next.startsWith('--')) {
+          throw new ClusterError(CLUSTER_ERRORS.CONFIG, '--assembly needs a module path');
+        }
+        assembly = next;
+        index += 1;
+      } else if (arg.startsWith('--assembly=')) {
+        assembly = arg.slice('--assembly='.length);
+        if (assembly === '') throw new ClusterError(CLUSTER_ERRORS.CONFIG, '--assembly needs a module path');
+      } else {
+        rest.push(arg);
+      }
+    }
+    const parsed = parseServeArgs(rest);
+    const file = parsed.config === null ? null : loadServeConfig(parsed.config);
+    const options = resolveServeOptions({ overrides: parsed.overrides, env: process.env, file });
+    const modulePath = assembly ?? file?.assembly ?? null;
+    if (typeof modulePath !== 'string' || modulePath === '') {
+      throw new ClusterError(
+        CLUSTER_ERRORS.CONFIG, 'serve needs an assembly module (--assembly <path> or config.assembly)',
+      );
+    }
+    let loaded;
+    try {
+      loaded = await import(pathToFileURL(resolve(modulePath)).href);
+    } catch (err) {
+      throw new ClusterError(CLUSTER_ERRORS.CONFIG, `cannot load assembly ${modulePath}: ${err.message}`);
+    }
+    if (typeof loaded.default !== 'function') {
+      throw new ClusterError(
+        CLUSTER_ERRORS.CONFIG, `assembly ${modulePath} must default-export a factory function`,
+      );
+    }
+    const cluster = await loaded.default(file ?? {});
+    if (cluster === null || typeof cluster !== 'object' || typeof cluster.handle !== 'function') {
+      throw new ClusterError(CLUSTER_ERRORS.CONFIG, 'assembly factory must return an object with handle()');
+    }
+    phase = 'serve';
+    const server = createClusterServer({ cluster, host: options.host, port: options.port });
+    const running = await startServe({ service: 'cluster', server, options });
+    const outcome = await running.stopped;
+    process.exitCode = outcome.forced ? 1 : 0;
+  } catch (err) {
+    output({ ok: false, code: err.code ?? CLUSTER_ERRORS.INTERNAL, message: err.message },
+      phase === 'config' ? 2 : 1);
   }
 }
