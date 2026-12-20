@@ -240,9 +240,12 @@ export class Gateway {
       return { status: 400, body: { code: DRAFT_ERRORS.INPUT, detail: `a ${op} request carries only ${allowed.join(', ')}`, extra } };
     }
     if (op === 'list') {
-      const entries = this.#drafts.list(sessionId);
-      if (entries === null) return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
-      return { status: 200, body: { entries } };
+      const state = this.#drafts.list(sessionId);
+      if (state === null) return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
+      return {
+        status: 200,
+        body: { revision: state.revision, entries: state.entries, tombstones: state.tombstones },
+      };
     }
     if (!validDraftKey(body.key)) {
       return { status: 400, body: { code: DRAFT_ERRORS.INPUT, detail: `a draft key is 1..${DRAFT_KEY_MAX} characters of [A-Za-z0-9._:%~!*'()-]` } };

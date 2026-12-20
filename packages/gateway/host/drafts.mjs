@@ -7,6 +7,12 @@
 // copy of the file therefore does not map drafts to accounts, and a revoked
 // session cannot read or overwrite them.
 //
+// Each user bucket is a small state machine: a monotonic `seq` revision, live
+// entries carrying their last revision, and tombstones for keys that were
+// deleted. A tombstone lets another device that still holds a stale local copy
+// converge on the deletion instead of resurrecting the draft on its next pull.
+// Tombstones share the per-user cap and the oldest are pruned first.
+//
 // The file is read once at construction and validated in full: a damaged or
 // over-capacity file is refused, never treated as empty, so the next write can
 // not erase every user's drafts.
@@ -17,7 +23,7 @@ import { HOST_ERRORS, fail } from './errors.mjs';
 import { writeAtomicJson } from './atomic.mjs';
 import { DRAFT_KEY_MAX, DRAFT_VALUE_MAX } from '../src/index.mjs';
 
-export const DRAFT_FILE_VERSION = 1;
+export const DRAFT_FILE_VERSION = 2;
 export const DRAFT_MAX_ENTRIES = 256;
 
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -27,6 +33,11 @@ const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArr
 const nonEmpty = (v) => typeof v === 'string' && v.length > 0;
 const validKey = (key) => typeof key === 'string'
   && key.length >= 1 && key.length <= DRAFT_KEY_MAX && KEY_CHARS.test(key);
+const closed = (object, keys) => Object.keys(object).length === keys.length
+  && keys.every((key) => Object.hasOwn(object, key));
+const define = (object, key, value) => Object.defineProperty(object, key, {
+  value, enumerable: true, writable: true, configurable: true,
+});
 
 const digestOf = (subject) => createHash('sha256')
   .update(`${subject.sub}\u0000${subject.tenant ?? ''}`)
@@ -42,32 +53,72 @@ function normalizeSubject(subject) {
   return subject;
 }
 
+const emptyData = () => ({ version: DRAFT_FILE_VERSION, users: Object.create(null) });
+
+function normaliseBucket(digest, raw, maxEntries, file) {
+  const malformed = (detail) => fail(HOST_ERRORS.DRAFT_STORE, detail, { file, digest });
+  if (!isPlainObject(raw) || !closed(raw, ['entries', 'seq', 'tombstones'])) {
+    malformed('the draft store file carries a malformed bucket');
+  }
+  const { seq, entries, tombstones } = raw;
+  if (!Number.isInteger(seq) || seq < 0 || !isPlainObject(entries) || !isPlainObject(tombstones)) {
+    malformed('the draft store file carries a malformed bucket');
+  }
+  const entryList = Object.entries(entries);
+  const tombstoneList = Object.entries(tombstones);
+  if (entryList.length > maxEntries || tombstoneList.length > maxEntries) {
+    malformed('the draft store file exceeds the per-user entry cap');
+  }
+  const seen = new Set();
+  const live = Object.create(null);
+  for (const [key, record] of entryList) {
+    if (!validKey(key) || !isPlainObject(record) || !closed(record, ['rev', 'value'])) {
+      malformed('the draft store file carries a malformed entry');
+    }
+    const { rev, value } = record;
+    if (!Number.isInteger(rev) || rev < 1 || rev > seq || seen.has(rev)) {
+      malformed('the draft store file carries a malformed entry');
+    }
+    if (typeof value !== 'string' || value.length > DRAFT_VALUE_MAX) {
+      malformed('the draft store file carries a malformed entry');
+    }
+    seen.add(rev);
+    define(live, key, { value, rev });
+  }
+  const removed = Object.create(null);
+  for (const [key, rev] of tombstoneList) {
+    if (!validKey(key) || !Number.isInteger(rev) || rev < 1 || rev > seq) {
+      malformed('the draft store file carries a malformed tombstone');
+    }
+    if (seen.has(rev) || Object.hasOwn(live, key)) {
+      malformed('the draft store file carries a malformed tombstone');
+    }
+    seen.add(rev);
+    define(removed, key, rev);
+  }
+  return { seq, entries: live, tombstones: removed };
+}
+
 function loadFile(file, maxEntries) {
-  if (!existsSync(file)) return { version: DRAFT_FILE_VERSION, users: {} };
+  if (!existsSync(file)) return emptyData();
   let parsed;
   try {
     parsed = JSON.parse(readFileSync(file, 'utf8'));
   } catch {
     fail(HOST_ERRORS.DRAFT_STORE, 'the draft store file is not valid JSON', { file });
   }
-  if (!isPlainObject(parsed) || parsed.version !== DRAFT_FILE_VERSION || !isPlainObject(parsed.users)) {
+  if (!isPlainObject(parsed) || !closed(parsed, ['version', 'users'])
+    || parsed.version !== DRAFT_FILE_VERSION || !isPlainObject(parsed.users)) {
     fail(HOST_ERRORS.DRAFT_STORE, 'the draft store file has an unknown shape', { file });
   }
+  const users = Object.create(null);
   for (const [digest, bucket] of Object.entries(parsed.users)) {
-    if (!DIGEST.test(digest) || !isPlainObject(bucket)) {
+    if (!DIGEST.test(digest)) {
       fail(HOST_ERRORS.DRAFT_STORE, 'the draft store file carries a malformed bucket', { file, digest });
     }
-    const entries = Object.entries(bucket);
-    if (entries.length > maxEntries) {
-      fail(HOST_ERRORS.DRAFT_STORE, 'the draft store file exceeds the per-user entry cap', { file, digest });
-    }
-    for (const [key, value] of entries) {
-      if (!validKey(key) || typeof value !== 'string' || value.length > DRAFT_VALUE_MAX) {
-        fail(HOST_ERRORS.DRAFT_STORE, 'the draft store file carries a malformed entry', { file, digest, key });
-      }
-    }
+    define(users, digest, normaliseBucket(digest, bucket, maxEntries, file));
   }
-  return parsed;
+  return { version: DRAFT_FILE_VERSION, users };
 }
 
 /**
@@ -82,11 +133,22 @@ export function createFileDraftStore({ file, maxEntries = DRAFT_MAX_ENTRIES } = 
   }
   const data = loadFile(file, maxEntries);
 
-  /** The user's drafts, or an empty frozen map. */
+  /** The user's revision, live entries and tombstones, all frozen copies. */
   function list(subject) {
     const digest = digestOf(normalizeSubject(subject));
     const bucket = data.users[digest];
-    return Object.freeze(bucket ? Object.fromEntries(Object.entries(bucket)) : {});
+    if (!bucket) {
+      return Object.freeze({
+        revision: 0, entries: Object.freeze({}), tombstones: Object.freeze({}),
+      });
+    }
+    return Object.freeze({
+      revision: bucket.seq,
+      entries: Object.freeze(Object.fromEntries(
+        Object.entries(bucket.entries).map(([key, record]) => [key, record.value]),
+      )),
+      tombstones: Object.freeze(Object.fromEntries(Object.entries(bucket.tombstones))),
+    });
   }
 
   /** Store a bounded draft string. False when the user is at the entry cap. */
@@ -95,23 +157,33 @@ export function createFileDraftStore({ file, maxEntries = DRAFT_MAX_ENTRIES } = 
     if (!validKey(key)) fail(HOST_ERRORS.INPUT, "a draft key is 1.." + DRAFT_KEY_MAX + " characters of [A-Za-z0-9._:%~!*'()-]");
     if (typeof value !== 'string') fail(HOST_ERRORS.INPUT, 'a draft value is a string');
     if (value.length > DRAFT_VALUE_MAX) fail(HOST_ERRORS.INPUT, 'a draft value holds at most ' + DRAFT_VALUE_MAX + ' characters');
-    const existing = data.users[digest];
-    const bucket = existing ?? Object.create(null);
-    if (!Object.hasOwn(bucket, key) && Object.keys(bucket).length >= maxEntries) return false;
-    Object.defineProperty(bucket, key, { value, enumerable: true, writable: true, configurable: true });
-    data.users[digest] = bucket;
+    const bucket = data.users[digest]
+      ?? { seq: 0, entries: Object.create(null), tombstones: Object.create(null) };
+    if (!Object.hasOwn(bucket.entries, key) && Object.keys(bucket.entries).length >= maxEntries) return false;
+    delete bucket.tombstones[key];
+    const rev = bucket.seq + 1;
+    bucket.seq = rev;
+    define(bucket.entries, key, { value, rev });
+    define(data.users, digest, bucket);
     writeAtomicJson(file, data);
     return true;
   }
 
-  /** Delete one draft; true only when it existed. */
+  /** Delete one live draft, leaving a tombstone; true only when it existed. */
   function del(subject, key) {
     const digest = digestOf(normalizeSubject(subject));
     if (!validKey(key)) fail(HOST_ERRORS.INPUT, "a draft key is 1.." + DRAFT_KEY_MAX + " characters of [A-Za-z0-9._:%~!*'()-]");
     const bucket = data.users[digest];
-    if (!bucket || !Object.hasOwn(bucket, key)) return false;
-    delete bucket[key];
-    if (Object.keys(bucket).length === 0) delete data.users[digest];
+    if (!bucket || !Object.hasOwn(bucket.entries, key)) return false;
+    delete bucket.entries[key];
+    const rev = bucket.seq + 1;
+    bucket.seq = rev;
+    define(bucket.tombstones, key, rev);
+    const names = Object.keys(bucket.tombstones);
+    if (names.length > maxEntries) {
+      names.sort((a, b) => bucket.tombstones[a] - bucket.tombstones[b]);
+      for (const old of names.slice(0, names.length - maxEntries)) delete bucket.tombstones[old];
+    }
     writeAtomicJson(file, data);
     return true;
   }

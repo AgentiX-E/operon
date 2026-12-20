@@ -17,7 +17,7 @@ const isCode = (code) => (err) => {
   return true;
 };
 
-function memoryStorage({ failGet = false, failSet = false, hideGet = false } = {}) {
+function memoryStorage({ failGet = false, failSet = false, failRemove = false, hideGet = false } = {}) {
   const map = new Map();
   return {
     map,
@@ -30,7 +30,10 @@ function memoryStorage({ failGet = false, failSet = false, hideGet = false } = {
       if (failSet) throw new Error('storage denied write');
       map.set(key, value);
     },
-    removeItem(key) { map.delete(key); },
+    removeItem(key) {
+      if (failRemove) throw new Error('storage denied removal');
+      map.delete(key);
+    },
   };
 }
 
@@ -172,7 +175,9 @@ test('synced drafts skip mirroring when the local read fails and delete when it 
 test('synced drafts pull the server entries over local storage and validate the response', async () => {
   const storage = memoryStorage();
   const serverValue = JSON.stringify({ version: 1, ...ref, draft: 'from another session' });
-  const transport = okTransport(() => ({ entries: { [draftKey(ref)]: serverValue } }));
+  const transport = okTransport(() => ({
+    revision: 1, entries: { [draftKey(ref)]: serverValue }, tombstones: {},
+  }));
   const sync = createSyncedReviewDrafts({ storage, transport });
   sync.save({ ...ref, draft: 'stale local' });
   await sync.idle();
@@ -185,26 +190,102 @@ test('synced drafts pull the server entries over local storage and validate the 
   assert.equal(storage.getItem(draftKey(ref)), serverValue);
 
   // An empty snapshot is a successful pull that changes nothing.
-  const empty = okTransport(() => ({ entries: {} }));
+  const empty = okTransport(() => ({ revision: 0, entries: {}, tombstones: {} }));
   assert.equal(await createSyncedReviewDrafts({ storage: memoryStorage(), transport: empty }).pull(), 0);
+
+  // A tombstone removes a stale local copy written by this profile, and a
+  // local-only key that the server never saw stays untouched.
+  const localOnly = draftKey({ ...ref, revision: 'r3' });
+  const stale = memoryStorage();
+  stale.setItem(draftKey(ref), serverValue);
+  stale.setItem(localOnly, 'keep me');
+  const removed = createSyncedReviewDrafts({
+    storage: stale,
+    transport: okTransport(() => ({
+      revision: 2, entries: {}, tombstones: { [draftKey(ref)]: 2 },
+    })),
+  });
+  assert.equal(await removed.pull(), 1);
+  assert.equal(stale.getItem(draftKey(ref)), null);
+  assert.equal(stale.getItem(localOnly), 'keep me');
+
+  // Both live entries and tombstones count toward the applied total.
+  const mixedStorage = memoryStorage();
+  mixedStorage.setItem(draftKey(ref), serverValue);
+  const mixed = createSyncedReviewDrafts({
+    storage: mixedStorage,
+    transport: okTransport(() => ({
+      revision: 3,
+      entries: { [replyDraftKey(ref, 'th-1')]: 'reply text' },
+      tombstones: { [draftKey(ref)]: 2 },
+    })),
+  });
+  assert.equal(await mixed.pull(), 2);
+  assert.equal(mixedStorage.getItem(draftKey(ref)), null);
+  assert.equal(mixedStorage.getItem(replyDraftKey(ref, 'th-1')), 'reply text');
 
   for (const bad of [
     () => okTransport(() => null),
     () => okTransport(() => ({ entries: [] })),
-    () => okTransport(() => ({ entries: { 'not-a-draft-key': 'x' } })),
-    () => okTransport(() => ({ entries: { [`operon.review.draft.${'k'.repeat(DRAFT_SYNC_KEY_MAX)}`]: 'x' } })),
-    () => okTransport(() => ({ entries: { [draftKey(ref)]: 5 } })),
-    () => okTransport(() => ({ entries: { [draftKey(ref)]: 'x'.repeat(DRAFT_SYNC_VALUE_MAX + 1) } })),
+    () => okTransport(() => ({ revision: 0, entries: {}, tombstones: [] })),
+    () => okTransport(() => ({ entries: {}, tombstones: {} })),
+    () => okTransport(() => ({ revision: -1, entries: {}, tombstones: {} })),
+    () => okTransport(() => ({ revision: 1.5, entries: {}, tombstones: {} })),
+    () => okTransport(() => ({ revision: 0, entries: { 'not-a-draft-key': 'x' }, tombstones: {} })),
+    () => okTransport(() => ({
+      revision: 0,
+      entries: { [`operon.review.draft.${'k'.repeat(DRAFT_SYNC_KEY_MAX)}`]: 'x' },
+      tombstones: {},
+    })),
+    () => okTransport(() => ({ revision: 1, entries: { [draftKey(ref)]: 5 }, tombstones: {} })),
+    () => okTransport(() => ({
+      revision: 1,
+      entries: { [draftKey(ref)]: 'x'.repeat(DRAFT_SYNC_VALUE_MAX + 1) },
+      tombstones: {},
+    })),
+    () => okTransport(() => ({ revision: 1, entries: {}, tombstones: { 'not-a-draft-key': 1 } })),
+    () => okTransport(() => ({ revision: 1, entries: {}, tombstones: { [draftKey(ref)]: 0 } })),
+    () => okTransport(() => ({ revision: 1, entries: {}, tombstones: { [draftKey(ref)]: 1.5 } })),
+    () => okTransport(() => ({ revision: 1, entries: {}, tombstones: { [draftKey(ref)]: 2 } })),
+    () => okTransport(() => ({
+      revision: 1,
+      entries: { [draftKey(ref)]: 'v' },
+      tombstones: { [draftKey(ref)]: 1 },
+    })),
   ]) {
     const broken = createSyncedReviewDrafts({ storage: memoryStorage(), transport: bad() });
     await assert.rejects(broken.pull(), isCode(PLAYGROUND_ERRORS.RESPONSE));
   }
 
+  // A malformed snapshot is rejected before any local entry changes.
+  const untouched = memoryStorage();
+  untouched.setItem(draftKey(ref), 'original');
+  const partial = createSyncedReviewDrafts({
+    storage: untouched,
+    transport: okTransport(() => ({
+      revision: 2,
+      entries: { [draftKey(ref)]: 'would overwrite', 'bad key': 'x' },
+      tombstones: {},
+    })),
+  });
+  await assert.rejects(partial.pull(), isCode(PLAYGROUND_ERRORS.RESPONSE));
+  assert.equal(untouched.getItem(draftKey(ref)), 'original');
+
   const denied = createSyncedReviewDrafts({
     storage: memoryStorage({ failSet: true }),
-    transport: okTransport(() => ({ entries: { [draftKey(ref)]: serverValue } })),
+    transport: okTransport(() => ({
+      revision: 1, entries: { [draftKey(ref)]: serverValue }, tombstones: {},
+    })),
   });
   await assert.rejects(denied.pull(), isCode(PLAYGROUND_ERRORS.VIEW));
+
+  const deniedRemove = createSyncedReviewDrafts({
+    storage: memoryStorage({ failRemove: true }),
+    transport: okTransport(() => ({
+      revision: 1, entries: {}, tombstones: { [draftKey(ref)]: 1 },
+    })),
+  });
+  await assert.rejects(deniedRemove.pull(), isCode(PLAYGROUND_ERRORS.VIEW));
 
   const refused = createSyncedReviewDrafts({
     storage: memoryStorage(),

@@ -621,28 +621,43 @@ test('the file-backed draft store isolates users, persists drafts and enforces i
     const store = createFileDraftStore({ file });
     assert.equal(Object.isFrozen(store), true);
     const empty = store.list(alice);
-    assert.deepEqual(empty, {});
+    assert.deepEqual(empty, { revision: 0, entries: {}, tombstones: {} });
     assert.equal(Object.isFrozen(empty), true);
+    assert.equal(Object.isFrozen(empty.entries), true);
+    assert.equal(Object.isFrozen(empty.tombstones), true);
 
     assert.equal(store.set(alice, DRAFT_KEY, 'first'), true);
     assert.equal(store.set(alice, 'operon.review.pending.v1:rev-1:r2:d-abc', '[]'), true);
     assert.equal(store.set(bob, DRAFT_KEY, 'bob text'), true);
     assert.equal(store.set({ sub: 'alice', tenant: 't2' }, DRAFT_KEY, 'other tenant'), true);
     assert.deepEqual(store.list(alice), {
-      [DRAFT_KEY]: 'first',
-      'operon.review.pending.v1:rev-1:r2:d-abc': '[]',
+      revision: 2,
+      entries: {
+        [DRAFT_KEY]: 'first',
+        'operon.review.pending.v1:rev-1:r2:d-abc': '[]',
+      },
+      tombstones: {},
     });
-    assert.deepEqual(store.list(bob), { [DRAFT_KEY]: 'bob text' });
-    assert.deepEqual(store.list({ sub: 'alice', tenant: 't2' }), { [DRAFT_KEY]: 'other tenant' });
-    assert.deepEqual(store.list({ sub: 'carol', tenant: 't1' }), {});
+    assert.deepEqual(store.list(bob), { revision: 1, entries: { [DRAFT_KEY]: 'bob text' }, tombstones: {} });
+    assert.deepEqual(store.list({ sub: 'alice', tenant: 't2' }), {
+      revision: 1, entries: { [DRAFT_KEY]: 'other tenant' }, tombstones: {},
+    });
+    assert.deepEqual(store.list({ sub: 'carol', tenant: 't1' }), { revision: 0, entries: {}, tombstones: {} });
 
     // The file keys users by a digest: no handle, sub or tenant is stored in
     // plaintext, while the draft text itself is the value the user wrote.
     const raw = snapshot(dir, 'drafts.json');
     const parsed = JSON.parse(raw);
     assert.equal(parsed.version, DRAFT_FILE_VERSION);
+    assert.equal(parsed.version, 2);
     assert.equal(Object.keys(parsed.users).length, 3);
     for (const key of Object.keys(parsed.users)) assert.match(key, /^[0-9a-f]{64}$/);
+    for (const bucket of Object.values(parsed.users)) {
+      assert.deepEqual(Object.keys(bucket).sort(), ['entries', 'seq', 'tombstones']);
+    }
+    const aliceBucket = Object.values(parsed.users).find((bucket) => bucket.entries[DRAFT_KEY]?.value === 'first');
+    assert.deepEqual(Object.keys(aliceBucket.entries[DRAFT_KEY]).sort(), ['rev', 'value']);
+    assert.equal(aliceBucket.entries[DRAFT_KEY].rev, 1);
     assert.equal(raw.includes('alice'), false);
     assert.equal(raw.includes('"bob"'), false);
     assert.equal(raw.includes('t1'), false);
@@ -651,26 +666,67 @@ test('the file-backed draft store isolates users, persists drafts and enforces i
     // A second instance on the same file reloads the drafts.
     const reloaded = createFileDraftStore({ file });
     assert.deepEqual(reloaded.list(alice), store.list(alice));
-    assert.deepEqual(reloaded.list(bob), { [DRAFT_KEY]: 'bob text' });
+    assert.deepEqual(reloaded.list(bob), { revision: 1, entries: { [DRAFT_KEY]: 'bob text' }, tombstones: {} });
 
-    // Deleting removes a key, reports whether it existed, and drops an empty bucket.
+    // Deleting removes a live key, leaves an ordered tombstone so another
+    // device converges on the deletion, and re-creating the key clears it.
     assert.equal(reloaded.delete(alice, DRAFT_KEY), true);
     assert.equal(reloaded.delete(alice, DRAFT_KEY), false);
-    assert.deepEqual(reloaded.list(alice), { 'operon.review.pending.v1:rev-1:r2:d-abc': '[]' });
+    assert.deepEqual(reloaded.list(alice), {
+      revision: 3,
+      entries: { 'operon.review.pending.v1:rev-1:r2:d-abc': '[]' },
+      tombstones: { [DRAFT_KEY]: 3 },
+    });
+    assert.equal(reloaded.set(alice, DRAFT_KEY, 'again'), true);
+    assert.deepEqual(reloaded.list(alice), {
+      revision: 4,
+      entries: { 'operon.review.pending.v1:rev-1:r2:d-abc': '[]', [DRAFT_KEY]: 'again' },
+      tombstones: {},
+    });
     assert.equal(reloaded.delete(alice, 'operon.review.pending.v1:rev-1:r2:d-abc'), true);
-    assert.deepEqual(reloaded.list(alice), {});
+    assert.equal(reloaded.delete(alice, DRAFT_KEY), true);
+    assert.deepEqual(reloaded.list(alice), {
+      revision: 6,
+      entries: {},
+      tombstones: { 'operon.review.pending.v1:rev-1:r2:d-abc': 5, [DRAFT_KEY]: 6 },
+    });
     const remaining = JSON.parse(snapshot(dir, 'drafts.json'));
-    assert.equal(JSON.stringify(remaining.users).includes('first'), false);
-    assert.equal(remaining.users[Object.keys(parsed.users)[0]], undefined);
-    assert.equal(Object.keys(remaining.users).length, 2);
+    assert.equal(JSON.stringify(remaining.users).includes('again'), false);
+    const afterDeletes = Object.values(remaining.users).find((bucket) => bucket.tombstones[DRAFT_KEY] === 6);
+    assert.deepEqual(afterDeletes.entries, {});
+    assert.deepEqual(afterDeletes.tombstones, {
+      'operon.review.pending.v1:rev-1:r2:d-abc': 5,
+      [DRAFT_KEY]: 6,
+    });
 
     // A per-store entry cap refuses a new key but lets an existing key update.
     const tiny = createFileDraftStore({ file: join(dir, 'tiny.json'), maxEntries: 1 });
     assert.equal(tiny.set(alice, 'k1', 'one'), true);
     assert.equal(tiny.set(alice, 'k2', 'two'), false);
     assert.equal(tiny.set(alice, 'k1', 'updated'), true);
-    assert.deepEqual(tiny.list(alice), { k1: 'updated' });
+    assert.deepEqual(tiny.list(alice), { revision: 2, entries: { k1: 'updated' }, tombstones: {} });
     assert.equal(tiny.set(bob, 'k1', 'separate cap'), true);
+
+    // Tombstones share the per-user cap: the oldest are pruned first, and a
+    // key whose tombstone survives still counts toward the live-entry cap.
+    const pruned = createFileDraftStore({ file: join(dir, 'pruned.json'), maxEntries: 2 });
+    assert.equal(pruned.set(alice, 'k1', '1'), true);
+    assert.equal(pruned.set(alice, 'k2', '2'), true);
+    assert.equal(pruned.delete(alice, 'k1'), true);
+    assert.equal(pruned.set(alice, 'k3', '3'), true);
+    assert.equal(pruned.set(alice, 'k1', 'blocked'), false);
+    assert.deepEqual(pruned.list(alice), {
+      revision: 4,
+      entries: { k2: '2', k3: '3' },
+      tombstones: { k1: 3 },
+    });
+    assert.equal(pruned.delete(alice, 'k2'), true);
+    assert.equal(pruned.delete(alice, 'k3'), true);
+    assert.deepEqual(pruned.list(alice), {
+      revision: 6,
+      entries: {},
+      tombstones: { k2: 5, k3: 6 },
+    });
 
     // Input validation is a closed check on both paths.
     for (const bad of [
@@ -694,22 +750,58 @@ test('the file-backed draft store isolates users, persists drafts and enforces i
 
     // A damaged or over-capacity file is refused, never read as empty (which
     // would let the next write erase every draft).
+    const digest = 'a'.repeat(64);
+    const bucket = (fields) => ({ version: 2, users: { [digest]: fields } });
+    const entry = (value, rev = 1) => ({ entries: { k: { rev, value } }, seq: 1, tombstones: {} });
     const corrupts = [
-      'not json',
-      JSON.stringify({ version: 2, users: {} }),
-      JSON.stringify({ version: 1, users: [] }),
-      JSON.stringify({ version: 1, users: { nothex: {} } }),
-      JSON.stringify({ version: 1, users: { ['a'.repeat(64)]: [] } }),
-      JSON.stringify({ version: 1, users: { ['a'.repeat(64)]: { 'bad key': 'v' } } }),
-      JSON.stringify({ version: 1, users: { ['a'.repeat(64)]: { k: 5 } } }),
-      JSON.stringify({ version: 1, users: { ['a'.repeat(64)]: { k: 'v'.repeat(DRAFT_VALUE_MAX + 1) } } }),
-      JSON.stringify({ version: 1, users: { ['a'.repeat(64)]: { k1: 'a', k2: 'b' } } }),
+      ['not json'],
+      [JSON.stringify({ version: 1, users: {} })],
+      [JSON.stringify({ version: 2, users: [] })],
+      [JSON.stringify({ version: 2, users: {}, extra: true })],
+      [JSON.stringify({ version: 1, users: {} }), 1],
+      [JSON.stringify(bucket({ seq: 0, entries: {}, tombstones: {} })), 'ok'],
+      [JSON.stringify({ version: 2, users: { nothex: { seq: 1, entries: {}, tombstones: {} } } })],
+      [JSON.stringify({ version: 2, users: { [digest]: [] } })],
+      [JSON.stringify(bucket({ seq: 0, entries: {}, tombstones: {}, extra: 1 }))],
+      [JSON.stringify(bucket({ entries: {}, tombstones: {} }))],
+      [JSON.stringify(bucket({ seq: -1, entries: {}, tombstones: {} }))],
+      [JSON.stringify(bucket({ seq: 1.5, entries: {}, tombstones: {} }))],
+      [JSON.stringify(bucket({ seq: 0, entries: [], tombstones: {} }))],
+      [JSON.stringify(bucket({ seq: 0, entries: {}, tombstones: [] }))],
+      [JSON.stringify(bucket({ seq: 1, entries: { 'bad key': { rev: 1, value: 'v' } }, tombstones: {} }))],
+      [JSON.stringify(bucket({ seq: 1, entries: { k: [] }, tombstones: {} }))],
+      [JSON.stringify(bucket({ seq: 1, entries: { k: { rev: 1 } }, tombstones: {} }))],
+      [JSON.stringify(bucket({ seq: 1, entries: { k: { rev: 1, value: 'v', extra: 1 } }, tombstones: {} }))],
+      [JSON.stringify(bucket({ seq: 1, entries: { k: { rev: 0, value: 'v' } }, tombstones: {} }))],
+      [JSON.stringify(bucket({ seq: 1, entries: { k: { rev: 2, value: 'v' } }, tombstones: {} }))],
+      [JSON.stringify(bucket({ seq: 1, entries: { k: { rev: 1.5, value: 'v' } }, tombstones: {} }))],
+      [JSON.stringify(bucket({ seq: 1, entries: { k: { rev: 1, value: 5 } }, tombstones: {} }))],
+      [JSON.stringify(bucket({ seq: 1, entries: { k: { rev: 1, value: 'v'.repeat(DRAFT_VALUE_MAX + 1) } }, tombstones: {} }))],
+      [JSON.stringify(bucket({ seq: 1, entries: { k1: { rev: 1, value: 'a' }, k2: { rev: 1, value: 'b' } }, tombstones: {} }))],
+      [JSON.stringify(bucket({ seq: 1, entries: {}, tombstones: { 'bad key': 1 } }))],
+      [JSON.stringify(bucket({ seq: 1, entries: {}, tombstones: { k: 0 } }))],
+      [JSON.stringify(bucket({ seq: 1, entries: {}, tombstones: { k: 1.5 } }))],
+      [JSON.stringify(bucket({ seq: 1, entries: {}, tombstones: { k: 2 } }))],
+      [JSON.stringify(bucket({ seq: 2, entries: { k: { rev: 1, value: 'v' } }, tombstones: { k: 2 } }))],
+      [JSON.stringify(bucket({ seq: 2, entries: { k1: { rev: 1, value: 'a' } }, tombstones: { k2: 1 } }))],
+      [JSON.stringify(bucket({ seq: 2, entries: { k1: { rev: 1, value: 'a' }, k2: { rev: 2, value: 'b' } }, tombstones: {} })), 1],
+      [JSON.stringify(bucket({ seq: 2, entries: {}, tombstones: { k1: 1, k2: 2 } })), 1],
     ];
-    corrupts.forEach((text, index) => {
+    corrupts.forEach(([text, cap], index) => {
       const badFile = join(dir, `corrupt-${index}.json`);
       writeFileSync(badFile, text);
+      if (cap === 'ok') {
+        assert.deepEqual(
+          createFileDraftStore({ file: badFile }).list({ sub: 'x', tenant: 'y' }),
+          { revision: 0, entries: {}, tombstones: {} },
+        );
+        return;
+      }
       assert.throws(
-        () => createFileDraftStore({ file: badFile, maxEntries: index === corrupts.length - 1 ? 1 : DRAFT_MAX_ENTRIES }),
+        () => createFileDraftStore({
+          file: badFile,
+          maxEntries: typeof cap === 'number' ? cap : DRAFT_MAX_ENTRIES,
+        }),
         isCode(HOST_ERRORS.DRAFT_STORE),
         `case ${index}`,
       );
@@ -743,8 +835,12 @@ test('the assembled host wires the draft route to per-user storage across sessio
       body,
     });
     assert.equal(post(first.handle, { op: 'set', key: DRAFT_KEY, value: 'across sessions' }).status, 200);
-    assert.deepEqual(post(second.handle, { op: 'list' }).body, { entries: { [DRAFT_KEY]: 'across sessions' } });
-    assert.deepEqual(post(other.handle, { op: 'list' }).body, { entries: {} });
+    assert.deepEqual(post(second.handle, { op: 'list' }).body, {
+      revision: 1,
+      entries: { [DRAFT_KEY]: 'across sessions' },
+      tombstones: {},
+    });
+    assert.deepEqual(post(other.handle, { op: 'list' }).body, { revision: 0, entries: {}, tombstones: {} });
 
     const raw = snapshot(dir, 'drafts.json');
     assert.equal(raw.includes(first.handle), false);
@@ -767,8 +863,22 @@ test('the assembled host wires the draft route to per-user storage across sessio
       path: '/gateway/drafts',
       headers: { 'x-operon-session': second.handle },
       body: { op: 'list' },
-    }).body, { entries: { [DRAFT_KEY]: 'across sessions' } });
+    }).body, { revision: 1, entries: { [DRAFT_KEY]: 'across sessions' }, tombstones: {} });
     assert.equal(post(second.handle, { op: 'delete', key: DRAFT_KEY }).body.deleted, true);
-    assert.deepEqual(post(first.handle, { op: 'list' }).body, { entries: {} });
+    assert.deepEqual(post(first.handle, { op: 'list' }).body, {
+      revision: 2,
+      entries: {},
+      tombstones: { [DRAFT_KEY]: 2 },
+    });
+
+    // The tombstone survives another restart so a stale device converges.
+    const afterDelete = makeHost();
+    afterDelete.gateway.openSession(second.handle);
+    assert.deepEqual(afterDelete.gateway.handle({
+      method: 'POST',
+      path: '/gateway/drafts',
+      headers: { 'x-operon-session': second.handle },
+      body: { op: 'list' },
+    }).body, { revision: 2, entries: {}, tombstones: { [DRAFT_KEY]: 2 } });
   });
 });

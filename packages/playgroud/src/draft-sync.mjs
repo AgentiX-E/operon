@@ -19,6 +19,7 @@ export const DRAFT_SYNC_VALUE_MAX = 262144;
 const DRAFT_SYNC_KEY = /^operon\.review\.[A-Za-z0-9._:%~!*'()-]+$/;
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const validEntryKey = (key) => key.length <= DRAFT_SYNC_KEY_MAX && DRAFT_SYNC_KEY.test(key);
 
 export function createSyncedReviewDrafts(options = {}) {
   if (!isPlainObject(options)) fail(PLAYGROUND_ERRORS.VIEW, 'synced draft options are an object');
@@ -66,12 +67,15 @@ export function createSyncedReviewDrafts(options = {}) {
     const response = await transport.request({
       method: 'POST', path: DRAFT_SYNC_PATH, body: { op: 'list' },
     });
-    if (!isPlainObject(response) || !isPlainObject(response.entries)) {
-      fail(PLAYGROUND_ERRORS.RESPONSE, 'a drafts response carries an entries object');
+    if (!isPlainObject(response) || !isPlainObject(response.entries)
+      || !isPlainObject(response.tombstones) || !Number.isInteger(response.revision)
+      || response.revision < 0) {
+      fail(PLAYGROUND_ERRORS.RESPONSE, 'a drafts response carries revision, entries and tombstones');
     }
     const entries = Object.entries(response.entries);
+    const tombstones = Object.entries(response.tombstones);
     for (const [key, value] of entries) {
-      if (key.length > DRAFT_SYNC_KEY_MAX || !DRAFT_SYNC_KEY.test(key)) {
+      if (!validEntryKey(key)) {
         fail(PLAYGROUND_ERRORS.RESPONSE, 'a draft entry key is a bounded review draft key', { key });
       }
       if (typeof value !== 'string') {
@@ -80,13 +84,33 @@ export function createSyncedReviewDrafts(options = {}) {
       if (value.length > DRAFT_SYNC_VALUE_MAX) {
         fail(PLAYGROUND_ERRORS.RESPONSE, 'a draft entry value is bounded', { key });
       }
+    }
+    for (const [key, rev] of tombstones) {
+      if (!validEntryKey(key)) {
+        fail(PLAYGROUND_ERRORS.RESPONSE, 'a draft tombstone key is a bounded review draft key', { key });
+      }
+      if (!Number.isInteger(rev) || rev < 1 || rev > response.revision) {
+        fail(PLAYGROUND_ERRORS.RESPONSE, 'a draft tombstone revision is a positive integer within the snapshot', { key });
+      }
+      if (Object.hasOwn(response.entries, key)) {
+        fail(PLAYGROUND_ERRORS.RESPONSE, 'a draft key is either live or removed, not both', { key });
+      }
+    }
+    for (const [key, value] of entries) {
       try {
         storage.setItem(key, value);
       } catch {
         fail(PLAYGROUND_ERRORS.VIEW, 'draft storage refused the write');
       }
     }
-    return entries.length;
+    for (const [key] of tombstones) {
+      try {
+        storage.removeItem(key);
+      } catch {
+        fail(PLAYGROUND_ERRORS.VIEW, 'draft storage refused the removal');
+      }
+    }
+    return entries.length + tombstones.length;
   }
 
   return Object.freeze({

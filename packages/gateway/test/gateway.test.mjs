@@ -653,29 +653,43 @@ test('gateway router forwards a wired action path without requiring an open stre
 
 
 function sampleDrafts({ capacity = Infinity } = {}) {
-  const users = new Map([['s1', new Map([['operon.review.draft.v1:r:1:d', 'kept']])]]);
+  const users = new Map([['s1', {
+    revision: 1,
+    entries: new Map([['operon.review.draft.v1:r:1:d', 'kept']]),
+    tombstones: new Map(),
+  }]]);
   const calls = [];
   return {
     calls,
     users,
     list(sessionId) {
       calls.push(['list', sessionId]);
-      const entries = users.get(sessionId);
-      return entries === undefined ? null : Object.fromEntries(entries);
+      const bucket = users.get(sessionId);
+      return bucket === undefined ? null : {
+        revision: bucket.revision,
+        entries: Object.fromEntries(bucket.entries),
+        tombstones: Object.fromEntries(bucket.tombstones),
+      };
     },
     set(sessionId, key, value) {
       calls.push(['set', sessionId, key, value]);
-      const entries = users.get(sessionId);
-      if (entries === undefined) return null;
-      if (!entries.has(key) && entries.size >= capacity) return false;
-      entries.set(key, value);
+      const bucket = users.get(sessionId);
+      if (bucket === undefined) return null;
+      if (!bucket.entries.has(key) && bucket.entries.size >= capacity) return false;
+      bucket.tombstones.delete(key);
+      bucket.revision += 1;
+      bucket.entries.set(key, value);
       return true;
     },
     delete(sessionId, key) {
       calls.push(['delete', sessionId, key]);
-      const entries = users.get(sessionId);
-      if (entries === undefined) return null;
-      return entries.delete(key);
+      const bucket = users.get(sessionId);
+      if (bucket === undefined) return null;
+      if (!bucket.entries.has(key)) return false;
+      bucket.entries.delete(key);
+      bucket.revision += 1;
+      bucket.tombstones.set(key, bucket.revision);
+      return true;
     },
   };
 }
@@ -736,7 +750,11 @@ test('the drafts route requires an open session, validates its body and maps por
   // list returns the port's entries for the named session.
   const listed = post({ op: 'list' });
   assert.equal(listed.status, 200);
-  assert.deepEqual(listed.body, { entries: { 'operon.review.draft.v1:r:1:d': 'kept' } });
+  assert.deepEqual(listed.body, {
+    revision: 1,
+    entries: { 'operon.review.draft.v1:r:1:d': 'kept' },
+    tombstones: {},
+  });
   assert.deepEqual(drafts.calls.at(-1), ['list', 's1']);
 
   // set stores a bounded string; a full store is a 409, never a silent drop.
@@ -744,6 +762,7 @@ test('the drafts route requires an open session, validates its body and maps por
   assert.equal(stored.status, 200);
   assert.deepEqual(stored.body, { stored: true, key: 'operon.review.pending.v1:r:1:d' });
   assert.deepEqual(drafts.calls.at(-1), ['set', 's1', 'operon.review.pending.v1:r:1:d', '[]']);
+  assert.equal(post({ op: 'list' }).body.revision, 2);
   assert.equal(post({ op: 'list' }).body.entries['operon.review.pending.v1:r:1:d'], '[]');
   const full = sampleGateway({ drafts: sampleDrafts({ capacity: 1 }) }).gateway;
   full.openSession('s1');
@@ -766,7 +785,9 @@ test('the drafts route requires an open session, validates its body and maps por
   assert.deepEqual(post({ op: 'delete', key: 'operon.review.draft.v1:r:1:d' }).body, {
     deleted: true, key: 'operon.review.draft.v1:r:1:d',
   });
+  assert.equal(post({ op: 'list' }).body.revision, 3);
   assert.equal(post({ op: 'list' }).body.entries['operon.review.draft.v1:r:1:d'], undefined);
+  assert.deepEqual(post({ op: 'list' }).body.tombstones, { 'operon.review.draft.v1:r:1:d': 3 });
 
   // A session open in the gateway whose user the host no longer resolves is 404,
   // not a 500 and not an empty list.

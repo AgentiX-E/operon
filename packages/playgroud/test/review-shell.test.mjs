@@ -985,9 +985,10 @@ test('review drafts synchronise through the gateway route across devices and are
   const draftStoreKey = 'operon.review.draft.v1:rev-1:r2:d-abc';
   const subject = { sub: 'user-1', tenant: 't1' };
   const storedDraft = () => {
-    const entries = host.drafts.list(subject);
+    const entries = host.drafts.list(subject).entries;
     return entries[draftStoreKey] === undefined ? null : JSON.parse(entries[draftStoreKey]).draft;
   };
+  const removedRev = () => host.drafts.list(subject).tombstones[draftStoreKey] ?? null;
   let first = null;
   let second = null;
   let third = null;
@@ -1029,13 +1030,38 @@ test('review drafts synchronise through the gateway route across devices and are
     await first.waitFor("document.querySelector('[data-review-panel]') !== null");
     await first.waitFor("document.querySelector('[data-review-draft]').value === 'second device edit'");
 
+    // Device two clears its draft; the server records a tombstone, and device
+    // one's reload removes the stale local copy instead of resurrecting it.
+    await second.evaluate(`(() => {
+      const area = document.querySelector('[data-review-draft]');
+      area.value = '';
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await until(() => storedDraft() === null && removedRev() !== null);
+    await first.navigate(`${server.url}/${shellIndex}`);
+    await first.waitFor("document.querySelector('[data-review-panel]') !== null");
+    await first.waitFor("document.querySelector('[data-review-draft]').value === ''");
+    const converged = await first.evaluate(`(() => ({
+      value: document.querySelector('[data-review-draft]').value,
+      stored: localStorage.getItem(${JSON.stringify(draftStoreKey)}),
+      disabled: document.querySelector('[data-review-send]').disabled,
+      alert: document.querySelector('[role="alert"]')?.getAttribute('data-error') ?? null,
+    }))()`);
+    assert.deepEqual(converged, { value: '', stored: null, disabled: true, alert: null });
+
+    // A fresh draft after the deletion clears the tombstone and becomes the
+    // review sent from device one.
+    await first.evaluate("document.querySelector('[data-review-draft]').focus()");
+    await first.send('Input.insertText', { text: 'final device note' });
+    await until(() => storedDraft() === 'final device note' && removedRev() === null);
+
     // Sending the review discards the local draft and deletes the server copy:
     // a fresh third profile sees an empty composer and no stored entry.
     await first.evaluate("document.querySelector('[data-review-send]').focus()");
     await pressEnter(first);
     await until(() => forwarded.length === 1);
-    assert.equal(forwarded[0].args.comments, 'second device edit');
-    await until(() => storedDraft() === null);
+    assert.equal(forwarded[0].args.comments, 'final device note');
+    await until(() => storedDraft() === null && removedRev() !== null);
     const cleared = await first.evaluate(`(() => ({
       value: document.querySelector('[data-review-draft]').value,
       keys: Object.keys(localStorage),
