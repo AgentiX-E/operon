@@ -7,6 +7,13 @@
 // startup `pull()` merges the server's entries over local storage: a draft
 // written in another session or device reappears, while a local-only draft is
 // never erased.
+//
+// A mirror write can be lost between the local save and the server ack (an
+// offline network, or a reload that cancels the in-flight request). The key
+// stays in a dirty journal until its mirror is acknowledged; `pull()` drains
+// the mirror queue first, keeps dirty keys local instead of letting a stale
+// server snapshot or tombstone overwrite them, and mirrors them again so the
+// server converges on the local value.
 
 import { PLAYGROUND_ERRORS, fail } from './errors.mjs';
 import {
@@ -17,29 +24,91 @@ export const DRAFT_SYNC_PATH = '/gateway/drafts';
 export const DRAFT_SYNC_KEY_MAX = 240;
 export const DRAFT_SYNC_VALUE_MAX = 262144;
 const DRAFT_SYNC_KEY = /^operon\.review\.[A-Za-z0-9._:%~!*'()-]+$/;
+const DRAFT_SYNC_JOURNAL_KEY = 'operon.review.sync.journal.v1';
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const validEntryKey = (key) => key.length <= DRAFT_SYNC_KEY_MAX && DRAFT_SYNC_KEY.test(key);
 
 export function createSyncedReviewDrafts(options = {}) {
   if (!isPlainObject(options)) fail(PLAYGROUND_ERRORS.VIEW, 'synced draft options are an object');
-  const { storage, transport, onError = null } = options;
+  const { storage, transport, onError = null, journal = null } = options;
   if (!isPlainObject(transport) || typeof transport.request !== 'function') {
     fail(PLAYGROUND_ERRORS.CONFIG, 'synced drafts need a transport with request');
   }
   if (onError !== null && typeof onError !== 'function') {
     fail(PLAYGROUND_ERRORS.VIEW, 'a sync error reporter is a function');
   }
+  if (journal !== null && (typeof journal !== 'object' || Array.isArray(journal)
+    || typeof journal.getItem !== 'function' || typeof journal.setItem !== 'function'
+    || typeof journal.removeItem !== 'function')) {
+    fail(PLAYGROUND_ERRORS.CONFIG, 'a draft sync journal provides getItem, setItem and removeItem');
+  }
   const local = createReviewDrafts({ storage });
 
   let chain = Promise.resolve();
+  const dirty = new Set();
+  const inFlight = new Map();
 
-  function enqueue(body) {
+  // The journal is auxiliary: a profile that denies or corrupts it still gets
+  // in-memory dirty tracking for this page, never a failed draft store.
+  function readDirty() {
+    if (journal === null) return;
+    let raw;
+    try {
+      raw = journal.getItem(DRAFT_SYNC_JOURNAL_KEY);
+    } catch {
+      return;
+    }
+    if (typeof raw !== 'string') return;
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!Array.isArray(parsed)) return;
+    for (const key of parsed) {
+      if (typeof key === 'string' && validEntryKey(key)) dirty.add(key);
+    }
+  }
+
+  function writeDirty() {
+    if (journal === null) return;
+    try {
+      if (dirty.size === 0) journal.removeItem(DRAFT_SYNC_JOURNAL_KEY);
+      else journal.setItem(DRAFT_SYNC_JOURNAL_KEY, JSON.stringify([...dirty].sort()));
+    } catch {
+      // A denied journal keeps the dirty set in memory for this page.
+    }
+  }
+
+  readDirty();
+
+  function markDirty(key) {
+    inFlight.set(key, (inFlight.get(key) ?? 0) + 1);
+    if (!dirty.has(key)) {
+      dirty.add(key);
+      writeDirty();
+    }
+  }
+
+  function settle(key, acknowledged) {
+    const left = inFlight.get(key) - 1;
+    if (left <= 0) inFlight.delete(key);
+    else inFlight.set(key, left);
+    if (acknowledged && left <= 0 && dirty.has(key)) {
+      dirty.delete(key);
+      writeDirty();
+    }
+  }
+
+  function enqueue(body, key) {
     chain = chain.then(
       () => transport.request({ method: 'POST', path: DRAFT_SYNC_PATH, body }),
     ).then(
-      () => undefined,
+      () => settle(key, true),
       (error) => {
+        settle(key, false);
         if (onError === null) return;
         try {
           onError(error);
@@ -59,11 +128,15 @@ export function createSyncedReviewDrafts(options = {}) {
       // acknowledged state instead of guessing a delete.
       return;
     }
-    if (typeof raw === 'string') enqueue({ op: 'set', key, value: raw });
-    else enqueue({ op: 'delete', key });
+    const body = typeof raw === 'string' ? { op: 'set', key, value: raw } : { op: 'delete', key };
+    markDirty(key);
+    enqueue(body, key);
   }
 
   async function pull() {
+    // A list that raced ahead of an in-flight mirror would return the older
+    // server value and lose the local write.
+    await chain;
     const response = await transport.request({
       method: 'POST', path: DRAFT_SYNC_PATH, body: { op: 'list' },
     });
@@ -96,21 +169,27 @@ export function createSyncedReviewDrafts(options = {}) {
         fail(PLAYGROUND_ERRORS.RESPONSE, 'a draft key is either live or removed, not both', { key });
       }
     }
+    let applied = 0;
     for (const [key, value] of entries) {
+      if (dirty.has(key)) continue;
       try {
         storage.setItem(key, value);
       } catch {
         fail(PLAYGROUND_ERRORS.VIEW, 'draft storage refused the write');
       }
+      applied += 1;
     }
     for (const [key] of tombstones) {
+      if (dirty.has(key)) continue;
       try {
         storage.removeItem(key);
       } catch {
         fail(PLAYGROUND_ERRORS.VIEW, 'draft storage refused the removal');
       }
+      applied += 1;
     }
-    return entries.length + tombstones.length;
+    for (const key of [...dirty].sort()) mirror(key);
+    return applied;
   }
 
   return Object.freeze({

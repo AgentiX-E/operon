@@ -27,20 +27,38 @@ export function createHost({
   retain,
   frames = [],
   drafts: providedDrafts = null,
+  sessions: providedSessions = null,
+  decisions: providedDecisions = null,
 } = {}) {
-  if (!nonEmpty(dir)) fail(HOST_ERRORS.INPUT, 'a host needs a state directory');
+  // A port may be injected by a host that keeps its state in a cluster rather
+  // than on local disk; the remaining ports still need a directory. Requiring
+  // every store together makes a half-wired host a construction error instead
+  // of a mix of backed and in-memory state discovered at the first request.
+  const injected = providedSessions !== null && providedDecisions !== null && providedDrafts !== null;
+  if (!injected && !nonEmpty(dir)) {
+    fail(HOST_ERRORS.INPUT, 'a host needs a state directory unless every store is injected');
+  }
   if (!views || !bus) fail(HOST_ERRORS.INPUT, 'a host needs a view registry and a linkage bus');
   if (dispatch !== undefined && typeof dispatch !== 'function') {
     fail(HOST_ERRORS.INPUT, 'a host dispatcher is a function when present');
+  }
+  if (providedSessions !== null && (typeof providedSessions !== 'object'
+    || typeof providedSessions.get !== 'function' || typeof providedSessions.issue !== 'function'
+    || typeof providedSessions.revoke !== 'function')) {
+    fail(HOST_ERRORS.INPUT, 'a host session store provides get, issue and revoke');
+  }
+  if (providedDecisions !== null && (typeof providedDecisions !== 'object'
+    || typeof providedDecisions.put !== 'function' || typeof providedDecisions.get !== 'function')) {
+    fail(HOST_ERRORS.INPUT, 'a host decision store provides put and get');
   }
   if (providedDrafts !== null && (typeof providedDrafts !== 'object'
     || typeof providedDrafts.list !== 'function' || typeof providedDrafts.set !== 'function'
     || typeof providedDrafts.delete !== 'function')) {
     fail(HOST_ERRORS.INPUT, 'a host draft store provides list, set and delete');
   }
-  const sessions = createFileSessionStore({ file: join(dir, 'sessions.json'), ttlMs: sessionTtlMs, clock });
+  const sessions = providedSessions ?? createFileSessionStore({ file: join(dir, 'sessions.json'), ttlMs: sessionTtlMs, clock });
   const pdp = createGrantPdp({ policies });
-  const decisions = createFileDecisionStore({ file: join(dir, 'decisions.json') });
+  const decisions = providedDecisions ?? createFileDecisionStore({ file: join(dir, 'decisions.json') });
   const draftStore = providedDrafts ?? createFileDraftStore({ file: join(dir, 'drafts.json') });
   const drafts = Object.freeze({
     list: (sessionId) => resolveSubject(sessions, sessionId, (subject) => draftStore.list(subject)),

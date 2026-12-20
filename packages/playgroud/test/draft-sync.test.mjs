@@ -60,6 +60,11 @@ test('synced drafts validate wiring and delegate reads to the local store', asyn
     () => createSyncedReviewDrafts({ storage: memoryStorage(), transport: null }),
     () => createSyncedReviewDrafts({ storage: memoryStorage(), transport: { request: null } }),
     () => createSyncedReviewDrafts({ storage: memoryStorage(), transport, onError: 'nope' }),
+    () => createSyncedReviewDrafts({ storage: memoryStorage(), transport, journal: 'nope' }),
+    () => createSyncedReviewDrafts({ storage: memoryStorage(), transport, journal: { getItem: null } }),
+    () => createSyncedReviewDrafts({
+      storage: memoryStorage(), transport, journal: { getItem() {}, setItem() {} },
+    }),
   ]) assert.throws(bad, (err) => err?.code === PLAYGROUND_ERRORS.VIEW || err?.code === PLAYGROUND_ERRORS.CONFIG);
 
   const storage = memoryStorage();
@@ -292,4 +297,236 @@ test('synced drafts pull the server entries over local storage and validate the 
     transport: okTransport(() => { throw Object.assign(new Error('no'), { code: PLAYGROUND_ERRORS.PROBLEM }); }),
   });
   await assert.rejects(refused.pull(), isCode(PLAYGROUND_ERRORS.PROBLEM));
+});
+
+test('synced drafts keep an unacknowledged save local across a reload and repair the server', async () => {
+  const storage = memoryStorage();
+  const journal = memoryStorage();
+  const stale = JSON.stringify({ version: 1, ...ref, draft: 'older server copy' });
+  const calls = [];
+  let offline = true;
+  const transport = {
+    calls,
+    async request(options) {
+      calls.push(options);
+      if (options.body.op === 'list') {
+        return { revision: 1, entries: { [draftKey(ref)]: stale }, tombstones: {} };
+      }
+      if (offline) throw Object.assign(new Error('offline'), { code: PLAYGROUND_ERRORS.NETWORK });
+      return { stored: true, key: options.body.key };
+    },
+  };
+  const reported = [];
+  const first = createSyncedReviewDrafts({
+    storage,
+    transport,
+    journal,
+    onError: (error) => reported.push(error.code),
+  });
+  first.save({ ...ref, draft: 'newer local copy' });
+  await first.idle();
+  assert.deepEqual(reported, [PLAYGROUND_ERRORS.NETWORK]);
+  assert.equal(JSON.parse(storage.getItem(draftKey(ref))).draft, 'newer local copy');
+
+  // A reload constructs a fresh sync over the same profile storage and
+  // journal. The server still holds the older copy; the local write wins and
+  // is mirrored again instead of being overwritten by the stale snapshot.
+  offline = false;
+  calls.length = 0;
+  const second = createSyncedReviewDrafts({ storage, transport, journal });
+  assert.equal(await second.pull(), 0);
+  assert.equal(second.load(ref), 'newer local copy');
+  await second.idle();
+  assert.deepEqual(calls.map((call) => call.body.op), ['list', 'set']);
+  assert.equal(JSON.parse(calls[1].body.value).draft, 'newer local copy');
+  assert.equal(journal.map.size, 0);
+
+  // Once the repair is acknowledged the key is clean, so a newer server copy
+  // wins on the next pull.
+  const newer = JSON.stringify({ version: 1, ...ref, draft: 'server moved on' });
+  const third = createSyncedReviewDrafts({
+    storage,
+    transport: okTransport(() => ({ revision: 2, entries: { [draftKey(ref)]: newer }, tombstones: {} })),
+    journal,
+  });
+  assert.equal(await third.pull(), 1);
+  assert.equal(third.load(ref), 'server moved on');
+});
+
+test('synced drafts keep a failed delete local and repair it instead of resurrecting a server copy', async () => {
+  const storage = memoryStorage();
+  const journal = memoryStorage();
+  storage.setItem(draftKey(ref), JSON.stringify({ version: 1, ...ref, draft: 'old local' }));
+  const calls = [];
+  let offline = true;
+  const transport = {
+    calls,
+    async request(options) {
+      calls.push(options);
+      if (options.body.op === 'list') {
+        return {
+          revision: 4,
+          entries: { [draftKey(ref)]: JSON.stringify({ version: 1, ...ref, draft: 'old server' }) },
+          tombstones: {},
+        };
+      }
+      if (offline) throw Object.assign(new Error('offline'), { code: PLAYGROUND_ERRORS.NETWORK });
+      return { deleted: true, key: options.body.key };
+    },
+  };
+  const first = createSyncedReviewDrafts({ storage, transport, journal, onError: () => {} });
+  first.discard(ref);
+  await first.idle();
+  assert.equal(storage.getItem(draftKey(ref)), null);
+
+  offline = false;
+  calls.length = 0;
+  const second = createSyncedReviewDrafts({ storage, transport, journal });
+  assert.equal(await second.pull(), 0);
+  assert.equal(second.load(ref), null);
+  assert.equal(storage.getItem(draftKey(ref)), null);
+  await second.idle();
+  assert.deepEqual(calls.map((call) => call.body.op), ['list', 'delete']);
+});
+
+test('synced drafts skip a server tombstone for an unacknowledged local save', async () => {
+  const storage = memoryStorage();
+  const journal = memoryStorage();
+  let offline = true;
+  const transport = {
+    calls: [],
+    async request(options) {
+      transport.calls.push(options);
+      if (options.body.op === 'list') {
+        return { revision: 5, entries: {}, tombstones: { [draftKey(ref)]: 5 } };
+      }
+      if (offline) throw Object.assign(new Error('offline'), { code: PLAYGROUND_ERRORS.NETWORK });
+      return { stored: true };
+    },
+  };
+  const first = createSyncedReviewDrafts({ storage, transport, journal });
+  first.save({ ...ref, draft: 'keep local' });
+  await first.idle();
+  assert.ok(storage.getItem(draftKey(ref)) !== null);
+
+  offline = false;
+  transport.calls.length = 0;
+  const second = createSyncedReviewDrafts({ storage, transport, journal });
+  assert.equal(await second.pull(), 0);
+  assert.equal(second.load(ref), 'keep local');
+  await second.idle();
+  assert.deepEqual(transport.calls.map((call) => call.body.op), ['list', 'set']);
+  assert.equal(JSON.parse(transport.calls[1].body.value).draft, 'keep local');
+});
+
+test('synced drafts drain pending mirrors before pulling the server snapshot', async () => {
+  const storage = memoryStorage();
+  const journal = memoryStorage();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const calls = [];
+  const transport = {
+    calls,
+    async request(options) {
+      calls.push(options);
+      if (options.body.op === 'set') await gate;
+      if (options.body.op === 'list') {
+        return {
+          revision: 2,
+          entries: { [draftKey(ref)]: JSON.stringify({ version: 1, ...ref, draft: 'from server' }) },
+          tombstones: {},
+        };
+      }
+      return { stored: true };
+    },
+  };
+  const sync = createSyncedReviewDrafts({ storage, transport, journal });
+  sync.save({ ...ref, draft: 'local edit' });
+  const pulled = sync.pull();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(calls.map((call) => call.body.op), ['set']);
+  release();
+  assert.equal(await pulled, 1);
+  assert.equal(sync.load(ref), 'from server');
+});
+
+test('synced drafts tolerate a denied or corrupt journal while protecting dirty keys in memory', async () => {
+  const denied = {
+    getItem() { throw new Error('denied'); },
+    setItem() { throw new Error('denied'); },
+    removeItem() { throw new Error('denied'); },
+  };
+  const storage = memoryStorage();
+  const stale = JSON.stringify({ version: 1, ...ref, draft: 'old server' });
+  let offline = true;
+  const calls = [];
+  const transport = {
+    calls,
+    async request(options) {
+      calls.push(options);
+      if (options.body.op === 'list') {
+        return { revision: 1, entries: { [draftKey(ref)]: stale }, tombstones: {} };
+      }
+      if (offline) throw Object.assign(new Error('offline'), { code: PLAYGROUND_ERRORS.NETWORK });
+      return { stored: true };
+    },
+  };
+  const sync = createSyncedReviewDrafts({ storage, transport, journal: denied });
+  sync.save({ ...ref, draft: 'local survives' });
+  await sync.idle();
+  offline = false;
+  calls.length = 0;
+  assert.equal(await sync.pull(), 0);
+  assert.equal(sync.load(ref), 'local survives');
+  await sync.idle();
+  assert.deepEqual(calls.map((call) => call.body.op), ['list', 'set']);
+
+  const malformed = {
+    value: '{not json',
+    getItem() { return this.value; },
+    setItem(_key, value) { this.value = value; },
+    removeItem() { this.value = null; },
+  };
+  const serverValue = JSON.stringify({ version: 1, ...ref, draft: 'server copy' });
+  const freshStorage = memoryStorage();
+  const fresh = createSyncedReviewDrafts({
+    storage: freshStorage,
+    transport: okTransport(() => ({
+      revision: 1, entries: { [draftKey(ref)]: serverValue }, tombstones: {},
+    })),
+    journal: malformed,
+  });
+  assert.equal(await fresh.pull(), 1);
+  assert.equal(freshStorage.getItem(draftKey(ref)), serverValue);
+
+  const notAList = {
+    value: '{"dirty":true}',
+    getItem() { return this.value; },
+    setItem(_key, value) { this.value = value; },
+    removeItem() { this.value = null; },
+  };
+  const ignored = createSyncedReviewDrafts({
+    storage: memoryStorage(),
+    transport: okTransport(() => ({ revision: 0, entries: {}, tombstones: {} })),
+    journal: notAList,
+  });
+  assert.equal(await ignored.pull(), 0);
+
+  const invalidEntries = {
+    value: JSON.stringify(['not-a-draft-key', 7]),
+    getItem() { return this.value; },
+    setItem(_key, value) { this.value = value; },
+    removeItem() { this.value = null; },
+  };
+  const clean = createSyncedReviewDrafts({
+    storage: memoryStorage(),
+    transport: okTransport(() => ({ revision: 1, entries: {}, tombstones: {} })),
+    journal: invalidEntries,
+  });
+  assert.equal(await clean.pull(), 0);
+  clean.save({ ...ref, draft: 'written' });
+  assert.equal(JSON.parse(invalidEntries.value)[0], draftKey(ref));
+  await clean.idle();
+  assert.equal(invalidEntries.value, null);
 });

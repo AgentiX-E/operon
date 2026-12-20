@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ViewRegistry, LinkageBus } from '../src/index.mjs';
@@ -880,5 +880,74 @@ test('the assembled host wires the draft route to per-user storage across sessio
       headers: { 'x-operon-session': second.handle },
       body: { op: 'list' },
     }).body, { revision: 2, entries: {}, tombstones: { [DRAFT_KEY]: 2 } });
+  });
+});
+
+
+test('the host accepts injected session, decision and draft stores without a directory', () => {
+  withDir((dir) => {
+    const files = {
+      sessions: join(dir, 'injected-sessions.json'),
+      decisions: join(dir, 'injected-decisions.json'),
+      drafts: join(dir, 'injected-drafts.json'),
+    };
+    let at = 50_000;
+    const sessions = createFileSessionStore({ file: files.sessions, ttlMs: 60_000, clock: () => at });
+    const decisions = createFileDecisionStore({ file: files.decisions });
+    const drafts = createFileDraftStore({ file: files.drafts });
+    const performed = [];
+    const host = createHost({
+      policies: [{
+        id: 'select', effect: 'permit', subject: { roles: ['operator'] },
+        action: { names: ['view.select'] }, resource: { types: ['view'] },
+      }],
+      views: new ViewRegistry(),
+      bus: new LinkageBus(),
+      dispatch: (payload) => { performed.push(payload); return { performed: true }; },
+      sessions,
+      decisions,
+      drafts,
+    });
+    assert.equal(host.sessions, sessions);
+    assert.equal(host.decisions, decisions);
+    assert.equal(host.drafts, drafts);
+
+    const issued = host.openSession({ sub: 'u1', roles: ['operator'], tenant: 't1' });
+    assert.equal(sessions.get(issued.handle).sub, 'u1');
+    const post = (body) => host.gateway.handle({
+      method: 'POST',
+      path: '/gateway/drafts',
+      headers: { 'x-operon-session': issued.handle },
+      body,
+    });
+    assert.equal(post({ op: 'set', key: 'k', value: 'injected' }).status, 200);
+    assert.deepEqual(post({ op: 'list' }).body, { revision: 1, entries: { k: 'injected' }, tombstones: {} });
+    const allowed = host.gateway.handle({
+      method: 'POST',
+      path: '/gateway/actions',
+      headers: { 'x-operon-session': issued.handle },
+      body: { actionId: 'view.select', resource: { type: 'view', id: 'run.plan' } },
+    });
+    assert.equal(allowed.status, 202);
+    assert.equal(performed.length, 1);
+    assert.equal(decisions.get(allowed.body.evaluationId).action, 'view.select');
+
+    // Only the injected files exist: the server keeps no hidden default state directory.
+    assert.deepEqual(readdirSync(dir).sort(), ['injected-decisions.json', 'injected-drafts.json', 'injected-sessions.json']);
+    assert.equal(host.sessions.revoke(issued.handle), true);
+    assert.equal(sessions.get(issued.handle), null);
+    at += 1;
+
+    // A host with no directory must inject every store; malformed ports are refused.
+    const base = { policies: [], views: new ViewRegistry(), bus: new LinkageBus() };
+    assert.throws(() => createHost({ ...base, sessions }), isCode(HOST_ERRORS.INPUT));
+    assert.throws(() => createHost({ ...base, sessions, decisions }), isCode(HOST_ERRORS.INPUT));
+    assert.throws(() => createHost({ ...base, decisions, drafts }), isCode(HOST_ERRORS.INPUT));
+    assert.throws(() => createHost({ ...base, sessions: {}, decisions, drafts }), isCode(HOST_ERRORS.INPUT));
+    assert.throws(() => createHost({ ...base, sessions: { get() {}, issue() {} }, decisions, drafts }), isCode(HOST_ERRORS.INPUT));
+    assert.throws(() => createHost({ ...base, sessions: { get() {}, revoke() {} }, decisions, drafts }), isCode(HOST_ERRORS.INPUT));
+    assert.throws(() => createHost({ ...base, sessions, decisions: { put() {} }, drafts }), isCode(HOST_ERRORS.INPUT));
+    assert.throws(() => createHost({ ...base, sessions, decisions: { get() {} }, drafts }), isCode(HOST_ERRORS.INPUT));
+    assert.throws(() => createHost({ ...base, sessions, decisions, drafts: { list() {} } }), isCode(HOST_ERRORS.INPUT));
   });
 });

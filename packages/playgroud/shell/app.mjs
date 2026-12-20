@@ -80,6 +80,7 @@ async function start() {
     stream = createSessionStream({ transport, session });
     selection = createSelectionClient({ transport, session });
     let storage;
+    let journal = null;
     try {
       storage = window.localStorage;
     } catch {
@@ -87,8 +88,16 @@ async function start() {
       // draft simply does not survive the page.
       storage = memoryStorage();
     }
+    try {
+      // The per-tab journal survives a reload, so an unacknowledged mirror
+      // write is repaired instead of being overwritten by a stale snapshot.
+      journal = window.sessionStorage;
+    } catch {
+      journal = null;
+    }
     drafts = createSyncedReviewDrafts({
       storage,
+      journal,
       transport,
       onError: (error) => {
         renderAlert(error?.code ?? 'E_PLAYGROUND_NETWORK', error?.message ?? 'draft sync failed', { transient: true });

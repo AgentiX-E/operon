@@ -310,6 +310,7 @@ export function createSyncedReviewDrafts(opts: {
   storage: DraftStorage;
   transport: Pick<Transport, 'request'>;
   onError?: ((error: unknown) => void) | null;
+  journal?: DraftStorage | null;
 }): SyncedReviewDrafts;
 export function relativeLuminance(hex: string): number;
 export function contrastRatio(foreground: string, background: string): number;
