@@ -31,6 +31,12 @@ const SOURCE_PRIORITY = Object.freeze({ override: 0, openapi: 1, insomnia: 2, po
 const cap = (word) => word.charAt(0).toUpperCase() + word.slice(1);
 const isTemplate = (segment) => /^\{[^}]+\}$/.test(segment);
 
+function stripTrailingSlashes(value) {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+}
+
 /** Classify a base URL as `non-prod` or `prod`; an explicit extension wins. */
 export function classifyEnvironment(url, explicit = null) {
   if (explicit === 'prod' || explicit === 'non-prod') return explicit;
@@ -428,7 +434,7 @@ function postmanUrlParts(rawUrl, variables, locator) {
   const lead = /^\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}(.*)$/.exec(url);
   if (lead) {
     const base = variables.get(lead[1]);
-    if (typeof base === 'string' && /^https?:\/\//i.test(base)) url = `${base.replace(/\/+$/, '')}${lead[2]}`;
+    if (typeof base === 'string' && /^https?:\/\//i.test(base)) url = `${stripTrailingSlashes(base)}${lead[2]}`;
   }
   return splitUrl(url, locator);
 }
@@ -545,7 +551,7 @@ function parseInsomniaDoc(raw, index, origins, ignored) {
       if (typeof value === 'string' && !envData.has(key)) envData.set(key, value);
     }
     if (typeof base === 'string' && base.trim() !== '') {
-      const url = base.replace(/\/+$/, '');
+      const url = stripTrailingSlashes(base);
       const env = classifyEnvironment(`${name} ${url}`, explicitEnvironmentFromName(name));
       origins.push({ url, source: 'insomnia', env });
     }
@@ -570,7 +576,7 @@ function parseInsomniaDoc(raw, index, origins, ignored) {
     // normalizePathTemplate.
     const filled = resource.url.replace(/\{\{\s*(?:_\.\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (match, name) => {
       const value = envData.get(name);
-      return typeof value === 'string' && /^https?:\/\//i.test(value) ? value.replace(/\/+$/, '') : match;
+      return typeof value === 'string' && /^https?:\/\//i.test(value) ? stripTrailingSlashes(value) : match;
     });
     const parts = splitUrl(filled, locator);
     const state = { params: parseQueryParams(parts.query), auth: null, contentType: null };
@@ -653,7 +659,7 @@ function serverUrl(server) {
       if (isObject(variable) && typeof variable.default === 'string') url = url.replaceAll(`{${name}}`, variable.default);
     }
   }
-  return url.replace(/\/+$/, '');
+  return stripTrailingSlashes(url);
 }
 
 function serverEntries(doc, locator) {
@@ -1073,7 +1079,7 @@ export function ingestApiSkill(input = {}) {
       if (typeof overrides[name] !== 'string' || overrides[name] === '') {
         throw inputError(`override ${name} must be a non-empty URL string`);
       }
-      origins.push({ url: overrides[name].replace(/\/+$/, ''), source: 'override', env: name });
+      origins.push({ url: stripTrailingSlashes(overrides[name]), source: 'override', env: name });
     }
   }
 
