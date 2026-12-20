@@ -249,7 +249,7 @@ export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply wit
   + '"operationId":"<catalog operationId>","method":"<catalog method>","path":"<catalog pathTemplate>",'
   + '"safety":"read","inputs":{"path":{"<param>":"{{input.<name>}}"},"query":{},"body":{}},'
   + '"extract":{"outputs":{"id":"body.id"}}}]}. '
-  + 'Rules: every step names an operation from catalog.operations with its exact operationId, method and pathTemplate '
+  + 'Rules: every step names an operation from catalog.operations with its exact operationId copied verbatim including any METHOD_ prefix (for example GET_search-collection), method and pathTemplate '
   + '(never invent an id or path); every {param} in pathTemplate is a key of that step inputs.path with value '
   + '"{{input.<name>}}" or "{{steps.<earlierStepId>.outputs.<outputName>}}"; required query parameters and bodyFields '
   + 'are bound the same way; every "{{input.<name>}}" appears in skill.inputs; a "{{steps....}}" reference only names '
