@@ -7,7 +7,7 @@ import {
   API_SKILL_SEMANTICS_SCHEMA, singularEntity, semanticTypeOfField, deriveSemantics, responseIdPath,
   PROJECTION_DEFAULT_MAX_BYTES, projectResponse,
   API_SKILL_MCP_SCHEMA, toMcpTools,
-  API_SKILL_PLANNER_SCHEMA, plannerCatalogView, planSkill,
+  API_SKILL_PLANNER_SCHEMA, plannerCatalogView, planSkill, resolveTarget,
 } from '../src/index.mjs';
 
 const errorOf = (code) => (err) => err instanceof ApiSkillError && err.code === code;
@@ -351,7 +351,10 @@ test('INGEST openapi rejects malformed documents, remote or cyclic refs and miss
       paths: { '/things': { get: { responses: {} } } },
     }],
   });
-  assert.equal(prefixed.operations[0].pathTemplate, '/v1/things');
+  assert.equal(prefixed.operations[0].pathTemplate, '/things');
+  assert.equal(prefixed.environments.prod.baseUrl, 'https://api.example.com/v1');
+  const resolved = resolveTarget(prefixed, prefixed.operations[0].operationId, 'prod', {});
+  assert.equal(resolved.url, 'https://api.example.com/v1/things');
 });
 
 test('INGEST curl tokenizes shell forms, maps auth to refs and quarantines substitutions', () => {
@@ -827,18 +830,84 @@ test('INGEST merges descriptors on method and path shape and records provenance'
   assert.equal(catalog.sources.curl, 2);
   assert.equal(catalog.digest.length, 64);
 
-  // Template paths from two OpenAPI documents merge even when the first one is
-  // concrete and the second is templated; the explicit operationId wins.
-  const mergedOpenApi = ingestApiSkill({
+  // A declared literal route is not the same operation as a declared template
+  // sibling: `/things/abc` and `/things/{thingId}` both come from OpenAPI, so
+  // both survive. Only an observed sample folds into the template.
+  const declaredSiblings = ingestApiSkill({
     openapi: [
       { openapi: '3.0.0', paths: { '/things/abc': { get: { description: 'concrete', responses: {} } } } },
       { openapi: '3.0.0', paths: { '/things/{thingId}': { get: { operationId: 'getThing', responses: {} } } } },
     ],
   });
-  assert.equal(mergedOpenApi.operations.length, 1);
-  assert.equal(mergedOpenApi.operations[0].operationId, 'getThing');
-  assert.equal(mergedOpenApi.operations[0].pathTemplate, '/things/{thingId}');
-  assert.equal(mergedOpenApi.operations[0].description, 'concrete');
+  assert.equal(declaredSiblings.operations.length, 2);
+  const templated = declaredSiblings.operations.find((op) => op.pathTemplate === '/things/{thingId}');
+  assert.equal(templated.operationId, 'getThing');
+  assert.equal(declaredSiblings.operations.find((op) => op.pathTemplate === '/things/abc').description, 'concrete');
+
+  // Template names differing only in parameter name still describe one route;
+  // the explicit operationId from either document wins.
+  const mergedTemplates = ingestApiSkill({
+    openapi: [
+      { openapi: '3.0.0', paths: { '/things/{id}': { get: { description: 'first', responses: {} } } } },
+      { openapi: '3.0.0', paths: { '/things/{thingId}': { get: { operationId: 'getThing', responses: {} } } } },
+    ],
+  });
+  assert.equal(mergedTemplates.operations.length, 1);
+  assert.equal(mergedTemplates.operations[0].operationId, 'getThing');
+  assert.equal(mergedTemplates.operations[0].description, 'first');
+
+  // The same declared pair of static route and template route, as in a real
+  // REST API (`/movie/popular` beside `/movie/{movie_id}`), stays separate: a
+  // shape merge here dropped 6 of TMDB's 54 operations before this check.
+  const siblings = ingestApiSkill({
+    openapi: [{
+      openapi: '3.0.0',
+      servers: [{ url: 'https://api.example.com/3' }],
+      paths: {
+        '/movie/{movie_id}': { get: { response: {}, responses: {} } },
+        '/movie/popular': { get: { responses: {} } },
+        '/movie/top_rated': { get: { responses: {} } },
+      },
+    }],
+  });
+  assert.equal(siblings.operations.length, 3);
+  assert.deepEqual(siblings.operations.map((op) => op.pathTemplate).sort(),
+    ['/movie/popular', '/movie/top_rated', '/movie/{movie_id}']);
+
+  // Curl sample URLs still fold into the templated route, preferring it over a
+  // same-shaped static sibling.
+  const folded = ingestApiSkill({
+    openapi: [{
+      openapi: '3.0.0',
+      paths: { '/movie/popular': { get: { responses: {} } }, '/movie/{movie_id}': { get: { responses: {} } } },
+    }],
+    curl: ['curl https://api.example.com/movie/550'],
+  });
+  assert.equal(folded.operations.length, 2);
+  assert.ok(folded.operations.find((op) => op.pathTemplate === '/movie/{movie_id}').provenance
+    .some((entry) => entry.source === 'curl'));
+
+  // Two observed samples of the same URL still fold into one operation.
+  const twoSamples = ingestApiSkill({
+    curl: ['curl https://api.example.com/ping', 'curl -X GET https://api.example.com/ping'],
+  });
+  assert.equal(twoSamples.operations.length, 1);
+  assert.equal(twoSamples.operations[0].pathTemplate, '/ping');
+
+  // A vendor extension carrying an external $ref (Spotify's x-spotify-policy)
+  // is opaque metadata and does not block ingestion.
+  const vendorExt = ingestApiSkill({
+    openapi: [{
+      openapi: '3.0.0',
+      paths: { '/ping': { get: { responses: {} } } },
+      components: {
+        'x-spotify-policy': { list: [{ $ref: '../policies.yaml' }, 'flag', 3] },
+        schemas: {},
+      },
+    }],
+  });
+  assert.equal(vendorExt.operations.length, 1);
+  assert.equal(vendorExt.operations[0].pathTemplate, '/ping');
 
   // Different methods or non-template segments are distinct operations.
   const distinct = ingestApiSkill({

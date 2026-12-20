@@ -732,3 +732,143 @@ export function createApiSkillLifecycle(options: {
   hub: ReleaseTaskHub;
   whitelistStore: { upsert(entry: Record<string, unknown>): unknown; revoke(selector: Record<string, unknown>): unknown };
 }): ApiSkillLifecycle;
+
+export const API_SKILL_CHAT_SCHEMA: 'operon.apiskill.chat/v1';
+export const CHAT_DEFAULTS: Readonly<{
+  provider: string; path: string; timeoutMs: number; maxResponseBytes: number;
+  maxTokens: number; temperature: number; responseFormat: boolean;
+}>;
+export interface ChatMessage { role: string; content: string; }
+export interface ChatUsage { promptTokens: number; completionTokens: number; totalTokens: number; }
+export interface ChatResult {
+  schema: string;
+  provider: string;
+  model: string;
+  content: string | Record<string, unknown>;
+  finishReason: string | null;
+  usage: ChatUsage;
+}
+export interface ChatStats {
+  schema: string;
+  provider: string;
+  model: string;
+  requests: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  maxRequests: number | null;
+  maxTotalTokens: number | null;
+  remainingRequests: number | null;
+  remainingTokens: number | null;
+}
+export interface ChatClient {
+  schema: string;
+  provider: string;
+  model: string;
+  chat(messages: ChatMessage[], options?: {
+    maxTokens?: number; temperature?: number; responseFormat?: boolean;
+  }): Promise<ChatResult>;
+  stats(): ChatStats;
+}
+export function createChatClient(options: {
+  model: string;
+  baseUrl: string;
+  provider?: string;
+  path?: string;
+  apiKey?: string;
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+  maxResponseBytes?: number;
+  maxTokens?: number;
+  temperature?: number;
+  responseFormat?: boolean;
+  fetchImpl?: typeof fetch;
+  maxRequests?: number;
+  maxTotalTokens?: number;
+}): ChatClient;
+export function createChatPlanner(client: ChatClient, options?: {
+  provider?: string;
+  systemPrompt?: string;
+  maxTokens?: number;
+}): { provider: string; model: string; propose(request: Record<string, unknown>): Promise<Record<string, unknown>> };
+export function extractJsonObject(content: unknown): Record<string, unknown>;
+export const RESTBENCH_BENCHMARK_SCHEMA: 'operon.apiskill.benchmark/v1';
+export interface RestBenchTaskScore {
+  goldSteps: number;
+  predictedSteps: number;
+  exactTemplate: boolean;
+  exactShape: boolean;
+  sequenceF1: number;
+  goldShapes: string[];
+  predictedShapes: string[];
+}
+export function scoreRestBenchTask(options: {
+  solution?: unknown;
+  prediction?: unknown;
+}): RestBenchTaskScore;
+export interface RestBenchTask {
+  id: string;
+  instruction: string;
+  solution: unknown;
+}
+export function restBenchRecordsToTasks(records: unknown[]): Array<Readonly<RestBenchTask>>;
+export interface RestBenchLengthStratum {
+  n: number;
+  exactTemplate: number;
+  exactShape: number;
+  exactShapeRate: number;
+  meanSequenceF1: number;
+}
+export interface RestBenchSummary {
+  schema: string;
+  total: number;
+  exactTemplate: number;
+  exactTemplateRate: number;
+  exactShape: number;
+  exactShapeRate: number;
+  meanSequenceF1: number;
+  avgPredictedSteps: number;
+  avgGoldSteps: number;
+  byGoldLength: Record<string, RestBenchLengthStratum>;
+  tasks: Array<{
+    id: string; goldSteps: number; predictedSteps: number;
+    exactTemplate: boolean; exactShape: boolean; sequenceF1: number;
+  }>;
+}
+export function summarizeRestBench(options: {
+  tasks: Array<Record<string, unknown>>;
+  predictions?: Record<string, unknown>;
+}): RestBenchSummary;
+export function skillSolutionPaths(skill: Record<string, unknown>, catalog: ApiCatalog): string[];
+export interface PairedDeltaSummary {
+  schema: string;
+  n: number;
+  mean: number;
+  resamples: number;
+  seed: string;
+  alpha: number;
+  ci: [number, number];
+  p: number;
+}
+export function bootstrapPairedDelta(values: number[], options?: {
+  resamples?: number; seed?: string; alpha?: number;
+}): PairedDeltaSummary;
+export const API_SKILL_JUDGE_SCHEMA: 'operon.apiskill.judge/v1';
+export const JUDGE_VERDICTS: ReadonlyArray<'correct' | 'incorrect'>;
+export interface JudgeVerdict { verdict: 'correct' | 'incorrect'; correct: boolean; reason: string; }
+export function buildJudgeMessages(task: Record<string, unknown>, prediction: unknown): ChatMessage[];
+export function parseJudgeVerdict(content: unknown): JudgeVerdict;
+export interface RestBenchJudgeReport {
+  schema: string;
+  total: number;
+  judged: number;
+  correct: number;
+  rate: number;
+  judgedRate: number;
+  tasks: Array<{ id: string; verdict: 'correct' | 'incorrect'; correct: boolean; reason: string; judged: boolean }>;
+}
+export function evaluateRestBenchWithJudge(options: {
+  chat: ChatClient;
+  tasks: Array<Record<string, unknown>>;
+  predictions?: Record<string, unknown>;
+}): Promise<RestBenchJudgeReport>;

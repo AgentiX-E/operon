@@ -366,6 +366,7 @@ function parseCurlCommand(command, index, origins, ignored) {
     servers: parts.origin === null ? [] : [{ url: parts.origin, environment }],
     provenance: [{ source: 'curl', locator }],
     explicitId: false,
+    pathOrigin: 'sample',
   }];
 }
 
@@ -482,6 +483,7 @@ function postmanOperation(item, variables, collectionAuth, locator, origins) {
     servers: parts.origin === null ? [] : [{ url: parts.origin, environment }],
     provenance: [{ source: 'postman', locator }],
     explicitId: false,
+    pathOrigin: 'declared',
   };
 }
 
@@ -618,6 +620,7 @@ function parseInsomniaDoc(raw, index, origins, ignored) {
       servers: parts.origin === null ? [] : [{ url: parts.origin, environment }],
       provenance: [{ source: 'insomnia', locator }],
       explicitId: false,
+      pathOrigin: 'declared',
     });
   }
   return operations;
@@ -627,6 +630,16 @@ function parseInsomniaDoc(raw, index, origins, ignored) {
 
 function derefAll(root) {
   const active = new Set();
+  // Vendor extensions are opaque metadata: an external `$ref` inside one (for
+  // example Spotify's `x-spotify-policy`) is not part of the API contract and
+  // must not block ingestion of a valid document.
+  const copyOpaque = (node) => {
+    if (Array.isArray(node)) return node.map(copyOpaque);
+    if (!isObject(node)) return node;
+    const out = {};
+    for (const key of Object.keys(node)) out[key] = copyOpaque(node[key]);
+    return out;
+  };
   const walk = (node) => {
     if (Array.isArray(node)) return node.map(walk);
     if (!isObject(node)) return node;
@@ -644,7 +657,9 @@ function derefAll(root) {
       return resolved;
     }
     const out = {};
-    for (const key of Object.keys(node)) out[key] = walk(node[key]);
+    for (const key of Object.keys(node)) {
+      out[key] = key.startsWith('x-') ? copyOpaque(node[key]) : walk(node[key]);
+    }
     return out;
   };
   // A document-level $ref cycle must be rejected while the root stays in place.
@@ -768,8 +783,6 @@ function parseOpenApiDoc(raw, index, origins, ignored) {
   const doc = derefAll(raw);
   const locator = `openapi:${typeof raw.info?.title === 'string' ? raw.info.title : index}`;
   const servers = serverEntries(doc, locator);
-  const prefixServer = servers[0];
-  const prefix = prefixServer ? normalizePathTemplate(prefixServer.url).replace(/^\/+/, '') : '';
   for (const server of servers) origins.push({ url: server.url, source: 'openapi', env: server.environment });
   const operations = [];
   for (const rawPath of Object.keys(doc.paths)) {
@@ -779,7 +792,10 @@ function parseOpenApiDoc(raw, index, origins, ignored) {
       const operation = pathItem[methodLower];
       if (!isObject(operation)) continue;
       const method = methodLower.toUpperCase();
-      const templatePath = normalizePathTemplate(prefix === '' ? rawPath : `/${prefix}/${rawPath}`);
+      // The server URL (including any base path such as `/3`) stays on the
+      // environment; operation templates stay relative to it, so resolving
+      // base + template never repeats the base path.
+      const templatePath = normalizePathTemplate(rawPath);
       const operationId = typeof operation.operationId === 'string' && operation.operationId !== ''
         ? operation.operationId
         : deriveOperationId(method, templatePath);
@@ -800,6 +816,7 @@ function parseOpenApiDoc(raw, index, origins, ignored) {
         servers,
         provenance: [{ source: 'openapi', locator: `${locator}#paths.${rawPath}.${methodLower}` }],
         explicitId: typeof operation.operationId === 'string' && operation.operationId !== '',
+        pathOrigin: 'declared',
       });
     }
   }
@@ -907,6 +924,7 @@ function parseSampleEntry(entry, index, origins) {
     servers: parts.origin === null ? [] : [{ url: parts.origin, environment }],
     provenance: [{ source: 'sample', locator }],
     explicitId: false,
+    pathOrigin: 'sample',
   }];
 }
 
@@ -919,6 +937,18 @@ function samePathShape(basePath, incomingPath) {
   for (let i = 0; i < left.length; i += 1) {
     if (left[i] === right[i]) continue;
     if (isTemplate(left[i]) || isTemplate(right[i])) continue;
+    return false;
+  }
+  return true;
+}
+
+function sameTemplateShape(basePath, incomingPath) {
+  const left = basePath.split('/');
+  const right = incomingPath.split('/');
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] === right[i]) continue;
+    if (isTemplate(left[i]) && isTemplate(right[i])) continue;
     return false;
   }
   return true;
@@ -992,12 +1022,36 @@ function mergeOperations(base, incoming) {
     servers: mergeServers(base.servers, incoming.servers),
     provenance: mergeProvenance(base.provenance, incoming.provenance),
     explicitId: base.explicitId || incoming.explicitId,
+    pathOrigin: base.pathOrigin === 'declared' || incoming.pathOrigin === 'declared' ? 'declared' : 'sample',
   };
 }
 
 function mergeInto(operations, incoming) {
-  const at = operations.findIndex((operation) => operation.method === incoming.method
-    && samePathShape(operation.pathTemplate, incoming.pathTemplate));
+  let at = operations.findIndex((operation) => operation.method === incoming.method
+    && operation.pathTemplate === incoming.pathTemplate);
+  // A declared route (OpenAPI/Postman/Insomnia) names an exact path: two
+  // declared siblings such as `/movie/popular` and `/movie/{movie_id}` are
+  // different operations even though their shapes match. Only an observed
+  // sample URL (curl/raw example) may fold into a templated route, and it
+  // prefers the most templated candidate.
+  if (at < 0) {
+    let best = -1;
+    let bestWeight = -1;
+    for (let i = 0; i < operations.length; i += 1) {
+      const operation = operations[i];
+      if (operation.method !== incoming.method) continue;
+      const compatible = incoming.pathOrigin === 'sample'
+        ? samePathShape(operation.pathTemplate, incoming.pathTemplate)
+        : sameTemplateShape(operation.pathTemplate, incoming.pathTemplate);
+      if (!compatible) continue;
+      const weight = templateWeight(operation.pathTemplate);
+      if (weight > bestWeight) {
+        best = i;
+        bestWeight = weight;
+      }
+    }
+    at = best;
+  }
   if (at < 0) {
     operations.push(incoming);
     return;

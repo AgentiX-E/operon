@@ -58,3 +58,13 @@ export {
 export {
   catalogGrantImpact, createApiSkillLifecycle,
 } from './lifecycle.mjs';
+export {
+  API_SKILL_CHAT_SCHEMA, CHAT_DEFAULTS, createChatClient, createChatPlanner, extractJsonObject,
+} from './chat.mjs';
+export {
+  RESTBENCH_BENCHMARK_SCHEMA, scoreRestBenchTask, restBenchRecordsToTasks, summarizeRestBench,
+  skillSolutionPaths, bootstrapPairedDelta,
+} from './benchmark.mjs';
+export {
+  API_SKILL_JUDGE_SCHEMA, JUDGE_VERDICTS, buildJudgeMessages, parseJudgeVerdict, evaluateRestBenchWithJudge,
+} from './judge.mjs';

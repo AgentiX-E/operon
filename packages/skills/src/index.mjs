@@ -39,6 +39,10 @@ export {
   API_SKILL_STAFF_PROXY_SCHEMA, CREDENTIAL_REAUTH_TASK_KIND, API_SKILL_PROXY_DEFAULTS,
   fingerprintCredential, createCredentialGate, createStaffProxy, createStaffProxyClient,
   HITL_HTTP_DEFAULTS, createHitlHttpClient,
+  API_SKILL_CHAT_SCHEMA, CHAT_DEFAULTS, createChatClient, createChatPlanner, extractJsonObject,
+  RESTBENCH_BENCHMARK_SCHEMA, scoreRestBenchTask, restBenchRecordsToTasks, summarizeRestBench,
+  skillSolutionPaths, bootstrapPairedDelta,
+  API_SKILL_JUDGE_SCHEMA, JUDGE_VERDICTS, buildJudgeMessages, parseJudgeVerdict, evaluateRestBenchWithJudge,
   CONNECT_TRANSPORT_DEFAULTS, createConnectTransport,
   catalogGrantImpact, createApiSkillLifecycle,
 } from './apiskill/index.mjs';

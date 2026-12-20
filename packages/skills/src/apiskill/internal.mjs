@@ -43,6 +43,7 @@ export const API_SKILL_ERRORS = Object.freeze({
   PROXY_CONNECT: 'E_APISKILL_PROXY_CONNECT',
   PROXY_AUTH: 'E_APISKILL_PROXY_AUTH',
   PROXY_RESPONSE: 'E_APISKILL_PROXY_RESPONSE',
+  BUDGET: 'E_APISKILL_BUDGET',
 });
 
 export class ApiSkillError extends Error {

@@ -10,6 +10,7 @@
 import {
   API_SKILL_ERRORS, PlannerError, inputError, isObject,
 } from './internal.mjs';
+import { buildEndpointUrl, normalizeHttpHeaders, positiveIntOption } from './chat.mjs';
 
 export const API_SKILL_HTTP_PLANNER_SCHEMA = 'operon.apiskill.planner-http/v1';
 export const HTTP_PLANNER_DEFAULTS = Object.freeze({
@@ -25,45 +26,6 @@ export const HTTP_PLANNER_DEFAULTS = Object.freeze({
 const SYSTEM_PROMPT = 'You are an API skill planner. Return one JSON object matching the requested skill schema. '
   + 'Use only operationIds from the catalog, bind inputs and earlier step outputs with template expressions, '
   + 'and never write inline code, credentials or literal secrets.';
-
-function positiveInt(value, label) {
-  if (!Number.isInteger(value) || value < 1) throw inputError(`${label} must be a positive integer`);
-}
-
-function buildUrl(baseUrl, path) {
-  let parsed;
-  try {
-    parsed = new URL(baseUrl);
-  } catch {
-    throw inputError('baseUrl must be a valid URL');
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw inputError('baseUrl must use http or https');
-  }
-  if (parsed.username !== '' || parsed.password !== '') {
-    throw inputError('baseUrl must not embed credentials');
-  }
-  if (parsed.search !== '' || parsed.hash !== '') {
-    throw inputError('baseUrl must not include a query or fragment');
-  }
-  let trimmed = baseUrl;
-  while (trimmed.endsWith('/')) trimmed = trimmed.slice(0, -1);
-  return `${trimmed}${path}`;
-}
-
-function normalizeHeaders(raw) {
-  const normalized = {};
-  if (raw === undefined) return normalized;
-  if (!isObject(raw)) throw inputError('headers must be an object');
-  for (const [name, value] of Object.entries(raw)) {
-    if (name.trim() === '' || typeof value !== 'string' || value.trim() === ''
-      || /[\r\n]/.test(name) || /[\r\n]/.test(value)) {
-      throw inputError('headers must map non-empty names to single-line non-empty strings');
-    }
-    normalized[name.toLowerCase()] = value;
-  }
-  return normalized;
-}
 
 function parseContent(content) {
   if (isObject(content)) return content;
@@ -106,18 +68,18 @@ export function createOpenAICompatiblePlanner(options = {}) {
   if (typeof path !== 'string' || !path.startsWith('/') || path.includes('?') || path.includes('#')) {
     throw inputError('path must start with / and contain no query or fragment');
   }
-  const url = buildUrl(baseUrl.trim(), path);
+  const url = buildEndpointUrl(baseUrl.trim(), path);
   const apiKey = options.apiKey;
   if (apiKey !== undefined && (typeof apiKey !== 'string' || apiKey.trim() === '')) {
     throw inputError('apiKey must be a non-empty string when provided');
   }
   const timeoutMs = options.timeoutMs === undefined ? HTTP_PLANNER_DEFAULTS.timeoutMs : options.timeoutMs;
-  positiveInt(timeoutMs, 'timeoutMs');
+  positiveIntOption(timeoutMs, 'timeoutMs');
   const maxResponseBytes = options.maxResponseBytes === undefined
     ? HTTP_PLANNER_DEFAULTS.maxResponseBytes : options.maxResponseBytes;
-  positiveInt(maxResponseBytes, 'maxResponseBytes');
+  positiveIntOption(maxResponseBytes, 'maxResponseBytes');
   const maxTokens = options.maxTokens === undefined ? HTTP_PLANNER_DEFAULTS.maxTokens : options.maxTokens;
-  positiveInt(maxTokens, 'maxTokens');
+  positiveIntOption(maxTokens, 'maxTokens');
   const temperature = options.temperature === undefined ? HTTP_PLANNER_DEFAULTS.temperature : options.temperature;
   if (typeof temperature !== 'number' || !Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
     throw inputError('temperature must be a number in [0, 2]');
@@ -128,7 +90,7 @@ export function createOpenAICompatiblePlanner(options = {}) {
   const fetchImpl = options.fetchImpl === undefined ? globalThis.fetch : options.fetchImpl;
   if (typeof fetchImpl !== 'function') throw inputError('fetchImpl must be a function');
 
-  const requestHeaders = { ...normalizeHeaders(options.headers), 'content-type': 'application/json' };
+  const requestHeaders = { ...normalizeHttpHeaders(options.headers), 'content-type': 'application/json' };
   if (apiKey !== undefined) requestHeaders.authorization = `Bearer ${apiKey.trim()}`;
 
   async function propose(request) {
