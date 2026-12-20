@@ -86,10 +86,10 @@ function pathParamNames(pathTemplate) {
 function splitUrl(rawUrl, locator) {
   let origin = null;
   let rest = rawUrl;
-  const absolute = /^(https?):\/\/([^/]+)(.*)$/i.exec(rawUrl);
+  const absolute = /^(https?):\/\/([^/]+)/i.exec(rawUrl);
   if (absolute) {
     origin = `${absolute[1].toLowerCase()}://${absolute[2]}`;
-    rest = absolute[3] || '/';
+    rest = rawUrl.slice(absolute[0].length) || '/';
   } else if (!rawUrl.startsWith('/')) {
     throw inputError(`URL must be absolute or root-relative: ${rawUrl}`, { locator });
   }

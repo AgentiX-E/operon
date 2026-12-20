@@ -89,8 +89,34 @@ function safeInputKey(name) {
   return /^[0-9]/.test(key) ? `_${key}` : key;
 }
 
+const isAsciiAlphanumeric = (code) => (code >= 48 && code <= 57)
+  || (code >= 65 && code <= 90)
+  || (code >= 97 && code <= 122);
+
+function trimNonAlphanumeric(value) {
+  let start = 0;
+  let end = value.length;
+  while (start < end && !isAsciiAlphanumeric(value.charCodeAt(start))) start += 1;
+  while (end > start && !isAsciiAlphanumeric(value.charCodeAt(end - 1))) end -= 1;
+  return value.slice(start, end);
+}
+
+function pathParamNames(template) {
+  const names = [];
+  let at = 0;
+  while (at < template.length) {
+    const open = template.indexOf('{', at);
+    if (open === -1) break;
+    const close = template.indexOf('}', open + 1);
+    if (close === -1) break;
+    if (close > open + 1) names.push(template.slice(open + 1, close));
+    at = close + 1;
+  }
+  return names;
+}
+
 function resourceOfField(fieldName) {
-  const cleaned = String(fieldName).replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
+  const cleaned = trimNonAlphanumeric(String(fieldName));
   const match = /^(.+?)(?:_?[Ii][Dd])$/.exec(cleaned);
   if (!match) return null;
   return match[1].replace(/[^A-Za-z0-9]/g, '').toLowerCase();
@@ -182,7 +208,7 @@ export function composeSkill(options = {}) {
   const steps = stepRecords.map((record, index) => {
     const { op } = record;
     const pathBindings = {};
-    for (const name of [...op.pathTemplate.matchAll(/\{([^}]+)\}/g)].map((match) => match[1])) {
+    for (const name of pathParamNames(op.pathTemplate)) {
       const resource = resourceOfField(name);
       let producer = findProducer(stepRecords, index, resource);
       if (producer === null && name.toLowerCase() === 'id' && index > 0) {

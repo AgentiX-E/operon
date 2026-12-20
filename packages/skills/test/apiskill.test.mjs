@@ -1091,6 +1091,19 @@ test('COMPOSE handles stepId collisions, empty kebab identifiers and unmatched r
   assert.equal(composeSkill({ catalog: stemmed, task: 'list boxes class issues zzz' }).steps[0].operationId, 'fixBoxes');
   assert.throws(() => composeSkill({ catalog: widgets, task: 'payment' }), errorOf(API_SKILL_ERRORS.NO_OPERATION));
   assert.equal(composeSkill({ catalog: CATALOG, task: 'orders' }).steps.length, 1);
+
+  // Punctuation-wrapped and unclosed template fragments normalize safely while
+  // keeping every matched path parameter bound.
+  const oddCatalog = {
+    schema: API_SKILL_CATALOG_SCHEMA,
+    operations: [
+      { operationId: 'oddPath', method: 'GET', pathTemplate: '/odd/{--movieId--}/{---}/{unclosed', summary: 'odd path', description: '', tags: [], parameters: [], requestBody: null, responses: {}, auth: null, servers: [], provenance: [] },
+    ],
+  };
+  const odd = composeSkill({ catalog: oddCatalog, task: 'odd path' });
+  assert.equal(odd.steps[0].inputs.path['--movieId--'], '{{input.__movieId__}}');
+  assert.equal(odd.steps[0].inputs.path['---'], '{{input.___}}');
+  assert.equal(validateSkill(odd, oddCatalog).ok, true);
 });
 
 test('COMPOSE rejects malformed options, empty catalogs and unmatched or empty clauses', () => {
@@ -1311,6 +1324,20 @@ test('ARAZZO exports a validated skill with runtime expressions, outputs and tra
   assert.equal(craftedStep.outputs.id, '$response.body#/items/0/id');
   assert.equal(craftedStep.outputs.raw, '$response.body#/value');
   assert.equal(craftedStep.onSuccess, undefined);
+
+  // Strings without expressions and malformed brace fragments pass through
+  // unchanged, while multiple valid expressions in one string all rewrite.
+  const tricky = JSON.parse(JSON.stringify(querySkill));
+  tricky.inputs.extra = { type: 'number' };
+  tricky.steps[0].inputs.query = {
+    plain: 'no-expr', open: 'x{{a', brace: 'x{{a}y', empty: 'x{{}}', empty0: '{{}}', two: '{{input.extra}}{{input.extra}}',
+  };
+  tricky.steps[0].extract.outputs = { id: 'body.id' };
+  const trickyStep = toArazzo(tricky, queryCatalog).workflows[0].steps[0];
+  assert.deepEqual(
+    trickyStep.parameters.map((p) => p.value),
+    ['no-expr', 'x{{a', 'x{{a}y', 'x{{}}', '{{}}', '{$input.extra}{$input.extra}'],
+  );
 });
 
 test('INGEST covers remaining adapter forms: api-key headers, --form and raw body languages', () => {

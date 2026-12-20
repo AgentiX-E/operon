@@ -9,9 +9,31 @@ export const ARAZZO_VERSION = '1.0.1';
 
 function rewrite(value) {
   if (typeof value !== 'string') return value;
-  const whole = /^\{\{\s*([^}]+?)\s*\}\}$/.exec(value);
-  if (whole) return `$${whole[1].trim()}`;
-  return value.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_, expression) => `{$${expression.trim()}}`);
+  const first = value.indexOf('{{');
+  if (first === -1) return value;
+  if (first === 0 && value.endsWith('}}')) {
+    const wholeClose = value.indexOf('}', 2);
+    if (wholeClose === value.length - 2 && wholeClose > 2) return `$${value.slice(2, wholeClose).trim()}`;
+  }
+  let out = '';
+  let at = 0;
+  while (at < value.length) {
+    const start = value.indexOf('{{', at);
+    if (start === -1) {
+      out += value.slice(at);
+      break;
+    }
+    const close = value.indexOf('}', start + 2);
+    if (close === -1 || value.charAt(close + 1) !== '}' || close === start + 2) {
+      out += value.slice(at, start + 1);
+      at = start + 1;
+      continue;
+    }
+    out += value.slice(at, start);
+    out += `{$${value.slice(start + 2, close).trim()}}`;
+    at = close + 2;
+  }
+  return out;
 }
 
 function rewriteDeep(value) {
