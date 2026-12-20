@@ -23,7 +23,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   CLUSTER_ERRORS, CLUSTER_ROUTES, ClusterError, createClusterServer, createEnvelope,
-  loadServeConfig, parseServeArgs, problemOf, resolveRoute, resolveServeOptions,
+  loadServeConfig, loadTlsMaterial, parseServeArgs, problemOf, resolveRoute, resolveServeOptions,
   splitTarget, startServe,
 } from '../src/index.mjs';
 
@@ -129,8 +129,9 @@ async function serve(args) {
     if (cluster === null || typeof cluster !== 'object' || typeof cluster.handle !== 'function') {
       throw new ClusterError(CLUSTER_ERRORS.CONFIG, 'assembly factory must return an object with handle()');
     }
+    const tls = loadTlsMaterial(options.tls);
     phase = 'serve';
-    const server = createClusterServer({ cluster, host: options.host, port: options.port });
+    const server = createClusterServer({ cluster, host: options.host, port: options.port, tls });
     const running = await startServe({ service: 'cluster', server, options });
     const outcome = await running.stopped;
     process.exitCode = outcome.forced ? 1 : 0;

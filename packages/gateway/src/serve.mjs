@@ -25,12 +25,18 @@ const ENV_NAMES = Object.freeze({
   host: 'OPERON_SERVE_HOST',
   port: 'OPERON_SERVE_PORT',
   shutdownTimeoutMs: 'OPERON_SERVE_SHUTDOWN_TIMEOUT_MS',
+  tlsKey: 'OPERON_SERVE_TLS_KEY',
+  tlsCert: 'OPERON_SERVE_TLS_CERT',
+  tlsCa: 'OPERON_SERVE_TLS_CA',
 });
 const FLAGS = new Map([
   ['--host', 'host'],
   ['--port', 'port'],
   ['--shutdown-timeout-ms', 'shutdownTimeoutMs'],
   ['--config', 'config'],
+  ['--tls-key', 'tlsKey'],
+  ['--tls-cert', 'tlsCert'],
+  ['--tls-ca', 'tlsCa'],
 ]);
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -83,6 +89,53 @@ export function loadServeConfig(path) {
   return parsed;
 }
 
+const nonEmpty = (value) => typeof value === 'string' && value.length > 0;
+
+function tlsSource(raw, source) {
+  if (raw.key === undefined && raw.cert === undefined && raw.ca === undefined) return undefined;
+  if (!nonEmpty(raw.key) || !nonEmpty(raw.cert)) {
+    throw failConfig(`tls from ${source} needs non-empty key and cert`);
+  }
+  if (raw.ca !== undefined && !nonEmpty(raw.ca)) {
+    throw failConfig(`tls ca from ${source} must be a non-empty string`);
+  }
+  return Object.freeze({ key: raw.key, cert: raw.cert, ca: raw.ca ?? null });
+}
+
+function fileTls(file) {
+  if (file === null || file.tls === undefined) return undefined;
+  if (!isObject(file.tls)) throw failConfig('tls in config file must be an object');
+  return tlsSource(file.tls, 'config file');
+}
+
+/**
+ * Read PEM files named by resolved TLS options. A non-null `ca` in the returned
+ * material makes the listener require and verify client certificates.
+ */
+export function loadTlsMaterial(tls = null) {
+  if (tls === null) return null;
+  if (!isObject(tls)) throw failConfig('tls options must be an object or null');
+  if (!nonEmpty(tls.key) || !nonEmpty(tls.cert)) {
+    throw failConfig('tls options need non-empty key and cert paths');
+  }
+  if (tls.ca !== undefined && tls.ca !== null && !nonEmpty(tls.ca)) {
+    throw failConfig('tls ca path must be a non-empty string or null');
+  }
+  const read = (filePath, role) => {
+    try {
+      return readFileSync(filePath, 'utf8');
+    } catch (error) {
+      throw failConfig(`cannot read tls ${role} ${filePath}: ${error.message}`);
+    }
+  };
+  const ca = tls.ca ?? null;
+  return Object.freeze({
+    key: read(tls.key, 'key'),
+    cert: read(tls.cert, 'cert'),
+    ca: ca === null ? null : read(ca, 'ca'),
+  });
+}
+
 function hostOption(value, source) {
   if (value === undefined) return undefined;
   if (typeof value !== 'string' || value.length === 0 || /\s/.test(value)) {
@@ -133,8 +186,11 @@ export function resolveServeOptions(input = {}) {
       name: 'shutdownTimeoutMs', source: 'config file', min: 1, max: TIMER_MAX,
     })
     ?? SERVE_DEFAULTS.shutdownTimeoutMs;
+  const tls = tlsSource({ key: overrides.tlsKey, cert: overrides.tlsCert, ca: overrides.tlsCa }, 'flags')
+    ?? tlsSource({ key: env[ENV_NAMES.tlsKey], cert: env[ENV_NAMES.tlsCert], ca: env[ENV_NAMES.tlsCa] }, 'environment')
+    ?? fileTls(file);
 
-  return Object.freeze({ host, port, shutdownTimeoutMs });
+  return Object.freeze({ host, port, shutdownTimeoutMs, tls: tls ?? null });
 }
 
 /**

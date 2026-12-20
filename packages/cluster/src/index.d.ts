@@ -132,7 +132,12 @@ export function createCluster(options?: {
   idempotency?: IdempotencyStore;
 }): Cluster;
 
-export function createClusterServer(options: { cluster: Cluster; host?: string; port?: number }): {
+export interface TlsMaterial { key: string; cert: string; ca?: string | null }
+export interface TlsPaths { key: string; cert: string; ca: string | null }
+
+export function createClusterServer(options: {
+  cluster: Cluster; host?: string; port?: number; tls?: TlsMaterial | null;
+}): {
   server: unknown;
   listen(): Promise<{ host: string; port: number; url: string }>;
   close(): Promise<void>;
@@ -150,7 +155,8 @@ export function resolveServeOptions(input?: {
   overrides?: Record<string, string | number>;
   env?: Record<string, string | undefined>;
   file?: Record<string, unknown> | null;
-}): Readonly<{ host: string; port: number; shutdownTimeoutMs: number }>;
+}): Readonly<{ host: string; port: number; shutdownTimeoutMs: number; tls: TlsPaths | null }>;
+export function loadTlsMaterial(tls?: TlsPaths | null): Readonly<{ key: string; cert: string; ca: string | null }> | null;
 export function startServe(input: {
   service: string;
   server: {

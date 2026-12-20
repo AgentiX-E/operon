@@ -11,7 +11,7 @@
 // Stream:   parseCursor, resumeEvents, encodeSseFrame, encodeSseEvents
 // Assembly: createCluster, createClusterServer
 // Serve:    SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig,
-//           resolveServeOptions, startServe
+//           resolveServeOptions, loadTlsMaterial, startServe
 
 export {
   ClusterError, CLUSTER_ERRORS, PROBLEM_STATUS, PROBLEM_CONTENT_TYPE, RETRYABLE_CODES, problemOf,
@@ -26,5 +26,6 @@ export { parseCursor, resumeEvents, encodeSseFrame, encodeSseEvents } from './ss
 export { createCluster } from './cluster.mjs';
 export { createClusterServer } from './http.mjs';
 export {
-  SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions, startServe,
+  SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions,
+  loadTlsMaterial, startServe,
 } from './serve.mjs';

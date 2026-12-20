@@ -4,11 +4,31 @@
 // socket, so the routing table, the refusals and the digests are testable
 // without a listener. This adapter exists for the process entry: it parses the
 // path, reads a JSON body, encodes the stream as SSE frames whose `id` is the
-// event sequence, and writes the response.
+// event sequence, and writes the response. When `tls` material is supplied it
+// listens over node:https; a `ca` in that material turns the listener into
+// mutual TLS (client certificates required and verified against the CA).
 
-import { createServer } from 'node:http';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { ACTION_ERRORS } from './actions.mjs';
 import { STREAM_ERRORS } from './stream.mjs';
+
+const failConfig = (message) => Object.assign(new Error(message), { code: STREAM_ERRORS.CONFIG });
+const isPem = (value) => typeof value === 'string' && value.trim().length > 0;
+
+function tlsMaterial(tls) {
+  if (tls === null) return null;
+  if (typeof tls !== 'object' || Array.isArray(tls)) {
+    throw failConfig('tls must be an object with key and cert');
+  }
+  if (!isPem(tls.key) || !isPem(tls.cert)) {
+    throw failConfig('tls key and cert must be non-empty PEM strings');
+  }
+  if (tls.ca !== undefined && tls.ca !== null && !isPem(tls.ca)) {
+    throw failConfig('tls ca must be a non-empty PEM string or null');
+  }
+  return Object.freeze({ key: tls.key, cert: tls.cert, ca: tls.ca ?? null });
+}
 
 /** Encode one SSE frame. `id` is present only when the frame belongs to the log. */
 export function encodeFrame({ id, event, data, retry }) {
@@ -51,12 +71,12 @@ const readBody = (req) => new Promise((resolve, reject) => {
   req.on('error', reject);
 });
 
-export function createGatewayServer({ gateway, host = '127.0.0.1', port = 0 } = {}) {
+export function createGatewayServer({ gateway, host = '127.0.0.1', port = 0, tls = null } = {}) {
   if (!gateway || typeof gateway.handle !== 'function') {
     throw new TypeError('gateway server requires a gateway with handle()');
   }
-
-  const server = createServer(async (req, res) => {
+  const secure = tlsMaterial(tls);
+  const listener = async (req, res) => {
     try {
       const path = new URL(req.url, 'http://localhost').pathname;
       let body = null;
@@ -86,7 +106,16 @@ export function createGatewayServer({ gateway, host = '127.0.0.1', port = 0 } = 
       res.writeHead(500, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ code: STREAM_ERRORS.INTERNAL }));
     }
-  });
+  };
+
+  const server = secure === null
+    ? createHttpServer(listener)
+    : createHttpsServer({
+      key: secure.key,
+      cert: secure.cert,
+      ...(secure.ca === null ? {} : { ca: secure.ca, requestCert: true, rejectUnauthorized: true }),
+    }, listener);
+  const protocol = secure === null ? 'http' : 'https';
 
   return {
     server,
@@ -94,7 +123,7 @@ export function createGatewayServer({ gateway, host = '127.0.0.1', port = 0 } = 
       server.once('error', reject);
       server.listen(port, host, () => {
         const address = server.address();
-        resolve({ host, port: address.port, url: `http://${host}:${address.port}` });
+        resolve({ host, port: address.port, url: `${protocol}://${host}:${address.port}` });
       });
     }),
     close: () => new Promise((resolve) => {

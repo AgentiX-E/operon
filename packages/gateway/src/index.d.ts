@@ -214,7 +214,12 @@ export interface GatewayServer {
   closeNow(): Promise<void>;
 }
 
-export function createGatewayServer(input: { gateway: Gateway; host?: string; port?: number }): GatewayServer;
+export interface TlsMaterial { key: string; cert: string; ca?: string | null }
+export interface TlsPaths { key: string; cert: string; ca: string | null }
+
+export function createGatewayServer(input: {
+  gateway: Gateway; host?: string; port?: number; tls?: TlsMaterial | null;
+}): GatewayServer;
 
 export const SERVE_DEFAULTS: Readonly<{ host: string; port: number; shutdownTimeoutMs: number }>;
 export const SERVE_SIGNALS: readonly string[];
@@ -227,7 +232,8 @@ export function resolveServeOptions(input?: {
   overrides?: Record<string, string | number>;
   env?: Record<string, string | undefined>;
   file?: Record<string, unknown> | null;
-}): Readonly<{ host: string; port: number; shutdownTimeoutMs: number }>;
+}): Readonly<{ host: string; port: number; shutdownTimeoutMs: number; tls: TlsPaths | null }>;
+export function loadTlsMaterial(tls?: TlsPaths | null): Readonly<{ key: string; cert: string; ca: string | null }> | null;
 export function startServe(input: {
   service: string;
   server: {

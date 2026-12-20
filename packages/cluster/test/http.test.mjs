@@ -1,7 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import https from 'node:https';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CLUSTER_ERRORS, PROBLEM_CONTENT_TYPE, createCluster, createClusterServer } from '../src/index.mjs';
 
+const TLS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'tls');
+const pem = (name) => readFileSync(join(TLS_DIR, name), 'utf8');
+const SERVER_TLS = Object.freeze({ key: pem('server.key'), cert: pem('server.pem'), ca: pem('ca.pem') });
+const TLS_ONLY = Object.freeze({ key: pem('server.key'), cert: pem('server.pem') });
+const CLIENT = Object.freeze({ key: pem('client.key'), cert: pem('client.pem'), ca: pem('ca.pem') });
+const ROGUE = Object.freeze({ key: pem('rogue-client.key'), cert: pem('rogue-client.pem'), ca: pem('ca.pem') });
+
+const request = (url, { method = 'GET', headers = {}, body, ...tls } = {}) => new Promise((resolve, reject) => {
+  const req = https.request(url, { method, headers, ...tls }, (res) => {
+    const chunks = [];
+    res.on('data', (chunk) => chunks.push(chunk));
+    res.on('end', () => resolve({
+      status: res.statusCode,
+      headers: res.headers,
+      body: Buffer.concat(chunks).toString('utf8'),
+    }));
+  });
+  req.on('error', reject);
+  if (body !== undefined) req.write(body);
+  req.end();
+});
+
+const isCodeFor = (code) => (err) => {
+  assert.equal(err?.code, code, `expected ${code}, got ${err?.code}: ${err?.message}`);
+  return true;
+};
 const token = { authorization: 'Bearer ok' };
 const verify = async () => ({ sub: 'u1', tenant: 'acme', scopes: ['read', 'admin'] });
 
@@ -102,6 +132,74 @@ test('an unexpected exception in handle becomes an internal problem document', a
     assert.equal(response.status, 500);
     assert.equal(response.headers.get('content-type'), PROBLEM_CONTENT_TYPE);
     assert.equal((await response.json()).code, CLUSTER_ERRORS.INTERNAL);
+  } finally {
+    await server.close();
+  }
+});
+
+test('createClusterServer refuses malformed TLS material with E_CLUSTER_CONFIG', () => {
+  const cluster = { handle: async () => ({ status: 200, headers: {}, body: {} }) };
+  const bad = [
+    'not-tls',
+    [],
+    {},
+    { key: '', cert: SERVER_TLS.cert },
+    { key: SERVER_TLS.key, cert: '' },
+    { key: 5, cert: SERVER_TLS.cert },
+    { key: SERVER_TLS.key, cert: SERVER_TLS.cert, ca: '' },
+    { key: SERVER_TLS.key, cert: SERVER_TLS.cert, ca: 5 },
+  ];
+  for (const tls of bad) {
+    assert.throws(() => createClusterServer({ cluster, tls }), isCodeFor(CLUSTER_ERRORS.CONFIG));
+  }
+});
+
+test('a TLS cluster listener requires a client certificate signed by the configured CA', async () => {
+  const cluster = createCluster({
+    verify,
+    position: () => 5,
+    ports: { workflows: { getRun: () => ({ state: 'running' }) } },
+  });
+  const server = createClusterServer({ cluster, tls: SERVER_TLS });
+  const address = await server.listen();
+  try {
+    assert.match(address.url, /^https:\/\/127\.0\.0\.1:\d+$/);
+    const ok = await request(`${address.url}/workflows/runs/r-1`, {
+      headers: { authorization: 'Bearer ok' }, ...CLIENT,
+    });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(JSON.parse(ok.body).results, [{ state: 'running' }]);
+
+    await assert.rejects(request(`${address.url}/workflows/runs/r-1`, {
+      headers: { authorization: 'Bearer ok' }, ca: CLIENT.ca,
+    }));
+
+    await assert.rejects(request(`${address.url}/workflows/runs/r-1`, {
+      headers: { authorization: 'Bearer ok' }, ...ROGUE,
+    }));
+    await assert.rejects(request(`${address.url}/workflows/runs/r-1`, {
+      headers: { authorization: 'Bearer ok' }, ca: pem('rogue-ca.pem'),
+    }));
+  } finally {
+    await server.close();
+  }
+});
+
+test('a server-only TLS cluster listener encrypts without demanding a client certificate', async () => {
+  const cluster = createCluster({
+    verify,
+    position: () => 6,
+    ports: { workflows: { getRun: () => ({ state: 'idle' }) } },
+  });
+  const server = createClusterServer({ cluster, tls: TLS_ONLY });
+  const address = await server.listen();
+  try {
+    assert.match(address.url, /^https:\/\/127\.0\.0\.1:\d+$/);
+    const response = await request(`${address.url}/workflows/runs/r-1`, {
+      headers: { authorization: 'Bearer ok' }, ca: CLIENT.ca,
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(response.body).results, [{ state: 'idle' }]);
   } finally {
     await server.close();
   }

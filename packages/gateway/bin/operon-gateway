@@ -18,7 +18,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   GATEWAY_ROUTES, LinkageBus, STREAM_ERRORS, ViewRegistry, createGatewayServer,
-  loadServeConfig, parseServeArgs, resolveServeOptions, startServe,
+  loadServeConfig, loadTlsMaterial, parseServeArgs, resolveServeOptions, startServe,
 } from '../src/index.mjs';
 import { createHost } from '../host/index.mjs';
 
@@ -94,8 +94,9 @@ async function serve(args) {
       });
       gateway = host.gateway;
     }
+    const tls = loadTlsMaterial(options.tls);
     phase = 'serve';
-    const server = createGatewayServer({ gateway, host: options.host, port: options.port });
+    const server = createGatewayServer({ gateway, host: options.host, port: options.port, tls });
     const running = await startServe({ service: 'gateway', server, options });
     const outcome = await running.stopped;
     process.exitCode = outcome.forced ? 1 : 0;

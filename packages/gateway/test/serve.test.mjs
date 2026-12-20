@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import https from 'node:https';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   Gateway, LinkageBus, ViewRegistry,
   SERVE_DEFAULTS, SERVE_SIGNALS, STREAM_ERRORS,
-  createGatewayServer, loadServeConfig, parseServeArgs, resolveServeOptions, startServe,
+  createGatewayServer, loadServeConfig, loadTlsMaterial, parseServeArgs, resolveServeOptions, startServe,
 } from '../src/index.mjs';
 
 const isCode = (code) => (err) => {
@@ -94,22 +95,22 @@ test('loadServeConfig reads a JSON object and refuses missing, malformed and non
 });
 
 test('resolveServeOptions layers flags over env over file over defaults', () => {
-  assert.deepEqual(resolveServeOptions(), { host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000 });
+  assert.deepEqual(resolveServeOptions(), { host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000, tls: null });
   assert.deepEqual(SERVE_DEFAULTS, { host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000 });
   const layered = resolveServeOptions({
     file: { host: '10.0.0.1', port: 80, shutdownTimeoutMs: 900, dir: 'ignored', assembly: 'x.mjs' },
     env: { OPERON_SERVE_HOST: '127.0.0.2', OPERON_SERVE_PORT: '8080', OTHER: 'ignored' },
     overrides: { port: '9090' },
   });
-  assert.deepEqual(layered, { host: '127.0.0.2', port: 9090, shutdownTimeoutMs: 900 });
+  assert.deepEqual(layered, { host: '127.0.0.2', port: 9090, shutdownTimeoutMs: 900, tls: null });
   assert.equal(Object.isFrozen(layered), true);
   assert.deepEqual(
     resolveServeOptions({ file: { host: '::1', port: 4321, shutdownTimeoutMs: 20 } }),
-    { host: '::1', port: 4321, shutdownTimeoutMs: 20 },
+    { host: '::1', port: 4321, shutdownTimeoutMs: 20, tls: null },
   );
   assert.deepEqual(
     resolveServeOptions({ overrides: { host: 'localhost', port: 7, shutdownTimeoutMs: 1 } }),
-    { host: 'localhost', port: 7, shutdownTimeoutMs: 1 },
+    { host: 'localhost', port: 7, shutdownTimeoutMs: 1, tls: null },
   );
 });
 
@@ -378,4 +379,147 @@ test('the gateway binary still reports its route manifest without arguments', ()
   assert.equal(manifest.status, 0);
   assert.equal(manifest.json.capability, 'gateway');
   assert.equal(manifest.json.routes.length, 4);
+});
+
+const TLS_DIR = fileURLToPath(new URL('./fixtures/tls/', import.meta.url));
+const pem = (name) => readFileSync(join(TLS_DIR, name), 'utf8');
+
+test('resolveServeOptions resolves TLS paths as one layer and refuses partial layers', () => {
+  const flags = resolveServeOptions({ overrides: { tlsKey: 'k.pem', tlsCert: 'c.pem', tlsCa: 'ca.pem' } });
+  assert.deepEqual(flags.tls, { key: 'k.pem', cert: 'c.pem', ca: 'ca.pem' });
+  assert.equal(Object.isFrozen(flags) && Object.isFrozen(flags.tls), true);
+
+  const env = resolveServeOptions({
+    env: { OPERON_SERVE_TLS_KEY: 'ek.pem', OPERON_SERVE_TLS_CERT: 'ec.pem' },
+    file: { tls: { key: 'fk.pem', cert: 'fc.pem', ca: 'fca.pem' } },
+  });
+  assert.deepEqual(env.tls, { key: 'ek.pem', cert: 'ec.pem', ca: null });
+
+  const file = resolveServeOptions({ file: { tls: { key: 'fk.pem', cert: 'fc.pem', ca: 'fca.pem' } } });
+  assert.deepEqual(file.tls, { key: 'fk.pem', cert: 'fc.pem', ca: 'fca.pem' });
+
+  const flagsWin = resolveServeOptions({
+    overrides: { tlsKey: 'ok.pem', tlsCert: 'oc.pem' },
+    env: { OPERON_SERVE_TLS_KEY: 'ek.pem', OPERON_SERVE_TLS_CERT: 'ec.pem', OPERON_SERVE_TLS_CA: 'eca.pem' },
+    file: { tls: { key: 'fk.pem', cert: 'fc.pem' } },
+  });
+  assert.deepEqual(flagsWin.tls, { key: 'ok.pem', cert: 'oc.pem', ca: null });
+
+  const bad = [
+    { overrides: { tlsKey: 'k.pem' } },
+    { overrides: { tlsCert: 'c.pem' } },
+    { overrides: { tlsCa: 'ca.pem' } },
+    { env: { OPERON_SERVE_TLS_KEY: 'k.pem', OPERON_SERVE_TLS_CERT: '' } },
+    { env: { OPERON_SERVE_TLS_CA: 'ca.pem' } },
+    { file: { tls: 'not-an-object' } },
+    { file: { tls: null } },
+    { file: { tls: { key: 'k.pem' } } },
+    { file: { tls: { key: 5, cert: 'c.pem' } } },
+    { file: { tls: { key: 'k.pem', cert: 'c.pem', ca: '' } } },
+    { file: { tls: { key: 'k.pem', cert: 'c.pem', ca: 5 } } },
+  ];
+  for (const input of bad) assert.throws(() => resolveServeOptions(input), isCode(STREAM_ERRORS.CONFIG));
+});
+
+test('loadTlsMaterial reads PEM files and refuses missing files and malformed options', async () => {
+  assert.equal(loadTlsMaterial(null), null);
+  assert.equal(loadTlsMaterial(undefined), null);
+  await withTempDir((dir) => {
+    const key = join(dir, 'server.key');
+    const cert = join(dir, 'server.pem');
+    const ca = join(dir, 'ca.pem');
+    writeFileSync(key, 'KEY-PEM');
+    writeFileSync(cert, 'CERT-PEM');
+    writeFileSync(ca, 'CA-PEM');
+    const material = loadTlsMaterial({ key, cert, ca });
+    assert.deepEqual(material, { key: 'KEY-PEM', cert: 'CERT-PEM', ca: 'CA-PEM' });
+    assert.equal(Object.isFrozen(material), true);
+    assert.deepEqual(loadTlsMaterial({ key, cert, ca: null }), { key: 'KEY-PEM', cert: 'CERT-PEM', ca: null });
+    assert.deepEqual(loadTlsMaterial({ key, cert }), { key: 'KEY-PEM', cert: 'CERT-PEM', ca: null });
+
+    const bad = [
+      'not-an-object',
+      5,
+      [],
+      { key: '', cert },
+      { key, cert: 7 },
+      { key, cert, ca: '' },
+      { key: join(dir, 'missing.key'), cert },
+      { key, cert: join(dir, 'missing.pem') },
+      { key, cert, ca: join(dir, 'missing-ca.pem') },
+    ];
+    for (const tls of bad) assert.throws(() => loadTlsMaterial(tls), isCode(STREAM_ERRORS.CONFIG));
+  });
+});
+
+const httpsRequest = (url, { headers = {}, ...tls } = {}) => new Promise((resolve, reject) => {
+  const req = https.request(url, { method: 'GET', headers, ...tls }, (res) => {
+    const chunks = [];
+    res.on('data', (chunk) => chunks.push(chunk));
+    res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+  });
+  req.on('error', reject);
+  req.end();
+});
+const CLIENT_TLS = Object.freeze({ key: pem('client.key'), cert: pem('client.pem'), ca: pem('ca.pem') });
+
+test('the gateway binary serves a real mutual-TLS listener from PEM flags and drains on SIGTERM', async () => {
+  await withTempDir(async (dir) => {
+    const keyFile = join(dir, 'server.key');
+    const certFile = join(dir, 'server.pem');
+    const caFile = join(dir, 'ca.pem');
+    writeFileSync(keyFile, pem('server.key'));
+    writeFileSync(certFile, pem('server.pem'));
+    writeFileSync(caFile, pem('ca.pem'));
+    const configFile = join(dir, 'serve.json');
+    writeFileSync(configFile, JSON.stringify({ assembly: FIXTURE, seed: true }));
+    const running = startChild([
+      '--serve', '--host', '127.0.0.1', '--port', '0', '--config', configFile,
+      '--tls-key', keyFile, '--tls-cert', certFile, '--tls-ca', caFile,
+    ]);
+    try {
+      const listening = await running.waitForLine((line) => line.event === 'listening');
+      assert.match(listening.url, /^https:\/\/127\.0\.0\.1:\d+$/);
+      const ok = await httpsRequest(`${listening.url}/gateway/snapshot/run.account`, {
+        headers: { 'x-operon-session': 'sess-fixed' }, ...CLIENT_TLS,
+      });
+      assert.equal(ok.status, 200);
+      assert.deepEqual(JSON.parse(ok.body).snapshot.payload, { n: 1 });
+
+      await assert.rejects(httpsRequest(`${listening.url}/gateway/snapshot/run.account`, {
+        headers: { 'x-operon-session': 'sess-fixed' }, ca: CLIENT_TLS.ca,
+      }));
+      await assert.rejects(httpsRequest(`${listening.url}/gateway/snapshot/run.account`, {
+        headers: { 'x-operon-session': 'sess-fixed' },
+        key: pem('rogue-client.key'), cert: pem('rogue-client.pem'), ca: CLIENT_TLS.ca,
+      }));
+
+      running.child.kill('SIGTERM');
+      assert.equal((await running.exited).code, 0);
+      const closed = JSON.parse(running.output().stdout.trim().split('\n').at(-1));
+      assert.equal(closed.event, 'closed');
+      assert.equal(closed.forced, false);
+    } finally {
+      if (running.child.exitCode === null) running.child.kill('SIGKILL');
+    }
+  });
+});
+
+test('the gateway binary refuses incomplete or unreadable TLS configuration with exit 2', async () => {
+  await withTempDir((dir) => {
+    const missingKey = runSync(['--serve', '--assembly', FIXTURE, '--tls-key', join(dir, 'no.key'), '--tls-cert', FIXTURE]);
+    assert.equal(missingKey.status, 2);
+    assert.equal(missingKey.json.code, STREAM_ERRORS.CONFIG);
+
+    const incomplete = runSync(['--serve', '--assembly', FIXTURE, '--tls-key', FIXTURE]);
+    assert.equal(incomplete.status, 2);
+    assert.equal(incomplete.json.code, STREAM_ERRORS.CONFIG);
+
+    const missingCa = runSync([
+      '--serve', '--assembly', FIXTURE, '--tls-key', FIXTURE, '--tls-cert', FIXTURE,
+      '--tls-ca', join(dir, 'no-ca.pem'),
+    ]);
+    assert.equal(missingCa.status, 2);
+    assert.equal(missingCa.json.code, STREAM_ERRORS.CONFIG);
+  });
 });

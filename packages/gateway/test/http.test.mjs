@@ -1,9 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import https from 'node:https';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   ViewRegistry, LinkageBus, Gateway, createGatewayServer, encodeFrame, encodeStream,
   createActionPath, ACTION_ERRORS, STREAM_ERRORS, VIEW_ERRORS,
 } from '../src/index.mjs';
+
+const TLS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'tls');
+const pem = (name) => readFileSync(join(TLS_DIR, name), 'utf8');
+const SERVER_TLS = Object.freeze({ key: pem('server.key'), cert: pem('server.pem'), ca: pem('ca.pem') });
+const TLS_ONLY = Object.freeze({ key: pem('server.key'), cert: pem('server.pem') });
+const CLIENT = Object.freeze({ key: pem('client.key'), cert: pem('client.pem'), ca: pem('ca.pem') });
+const ROGUE = Object.freeze({ key: pem('rogue-client.key'), cert: pem('rogue-client.pem'), ca: pem('ca.pem') });
+
+const httpsRequest = (url, { headers = {}, ...tls } = {}) => new Promise((resolve, reject) => {
+  const req = https.request(url, { method: 'GET', headers, ...tls }, (res) => {
+    const chunks = [];
+    res.on('data', (chunk) => chunks.push(chunk));
+    res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+  });
+  req.on('error', reject);
+  req.end();
+});
+const isCodeFor = (code) => (err) => {
+  assert.equal(err?.code, code, `expected ${code}, got ${err?.code}: ${err?.message}`);
+  return true;
+};
 
 const frozen = (value) => {
   if (value && typeof value === 'object') {
@@ -187,5 +212,63 @@ test('the HTTP adapter forwards a wired action and normalises failures to JSON',
     assert.equal((await response.json()).code, STREAM_ERRORS.INTERNAL);
   } finally {
     await broken.close();
+  }
+});
+
+test('createGatewayServer refuses malformed TLS material with E_GATEWAY_CONFIG_INVALID', () => {
+  const { gateway } = liveGateway();
+  const bad = [
+    'not-tls',
+    [],
+    {},
+    { key: '', cert: SERVER_TLS.cert },
+    { key: SERVER_TLS.key, cert: '' },
+    { key: 5, cert: SERVER_TLS.cert },
+    { key: SERVER_TLS.key, cert: SERVER_TLS.cert, ca: '' },
+    { key: SERVER_TLS.key, cert: SERVER_TLS.cert, ca: 5 },
+  ];
+  for (const tls of bad) {
+    assert.throws(() => createGatewayServer({ gateway, tls }), isCodeFor(STREAM_ERRORS.CONFIG));
+  }
+});
+
+test('a mutual-TLS gateway requires a client certificate signed by the configured CA', async () => {
+  const { gateway } = liveGateway();
+  gateway.push({ sessionId: 's1', viewId: 'run.account', payload: { n: 1 } });
+  const server = createGatewayServer({ gateway, tls: SERVER_TLS });
+  const address = await server.listen();
+  try {
+    assert.match(address.url, /^https:\/\/127\.0\.0\.1:\d+$/);
+    const ok = await httpsRequest(`${address.url}/gateway/snapshot/run.account`, {
+      headers: { 'x-operon-session': 's1' }, ...CLIENT,
+    });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(JSON.parse(ok.body).snapshot.payload, { n: 1 });
+
+    await assert.rejects(httpsRequest(`${address.url}/gateway/snapshot/run.account`, {
+      headers: { 'x-operon-session': 's1' }, ca: CLIENT.ca,
+    }));
+    await assert.rejects(httpsRequest(`${address.url}/gateway/snapshot/run.account`, {
+      headers: { 'x-operon-session': 's1' }, ...ROGUE,
+    }));
+  } finally {
+    await server.close();
+  }
+});
+
+test('a server-only TLS gateway encrypts without demanding a client certificate', async () => {
+  const { gateway } = liveGateway();
+  gateway.push({ sessionId: 's1', viewId: 'run.account', payload: { n: 1 } });
+  const server = createGatewayServer({ gateway, tls: TLS_ONLY });
+  const address = await server.listen();
+  try {
+    assert.match(address.url, /^https:\/\/127\.0\.0\.1:\d+$/);
+    const response = await httpsRequest(`${address.url}/gateway/snapshot/run.account`, {
+      headers: { 'x-operon-session': 's1' }, ca: CLIENT.ca,
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(response.body).snapshot.payload, { n: 1 });
+  } finally {
+    await server.close();
   }
 });

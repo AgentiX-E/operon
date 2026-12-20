@@ -8,7 +8,7 @@
 //           DRAFT_KEY_MAX, DRAFT_VALUE_MAX
 // HTTP:     createGatewayServer, encodeFrame, encodeStream
 // Serve:    SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig,
-//           resolveServeOptions, startServe
+//           resolveServeOptions, loadTlsMaterial, startServe
 // Content:  canonical, digestOf
 
 export { canonical, digestOf } from './hash.mjs';
@@ -22,5 +22,6 @@ export {
 } from './stream.mjs';
 export { createGatewayServer, encodeFrame, encodeStream } from './http.mjs';
 export {
-  SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions, startServe,
+  SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions,
+  loadTlsMaterial, startServe,
 } from './serve.mjs';
