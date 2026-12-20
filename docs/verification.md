@@ -4,8 +4,8 @@ Every public claim about Operon's behavior is produced by a command in `AgentiX-
 
 ## 1. The evidence model
 
-- The lab is a set of 62 suites. Each suite writes `operon-lab/evidence/<suite>.json` containing its assertions, the values it measured, and an `acceptance` flag.
-- A full run writes `operon-lab/evidence/summary.json`: suite totals, passed counts, failed counts and the overall totals. The current full-run reading is 62 suites, 1,686 assertions, 1,677 passing, 0 failing, 9 not-run (missing optional backends).
+- The lab is a set of 63 suites. Each suite writes `operon-lab/evidence/<suite>.json` containing its assertions, the values it measured, and an `acceptance` flag.
+- A full run writes `operon-lab/evidence/summary.json`: suite totals, passed counts, failed counts and the overall totals. The current full-run reading is 63 suites, 1,698 assertions, 1,688 passing, 0 failing, 10 not-run (missing optional backends).
 - A missing backend is recorded as **not-run with a reason**, never silently as a pass.
 - Documents are checked by the `docs` suite: every suite row, total, duration, error code, section reference and assertion name printed in `OPERON-TECHNICAL-PLAN.md`, `OPERON-WHITEPAPER.md` and `README.md` is compared against the evidence files or the source tree.
 
@@ -71,7 +71,7 @@ These are controlled synthetic readings. **No external LLM failure-attribution b
 2. `all-tools` — adds TLA+/TLC, cvc5 1.1.2 as proof source and Carcara 1.1.0 as proof checker;
 3. `without-solver` — removes the solver: the suite must stay green and print the gap as not-run.
 
-`.github/workflows/formal-nightly.yml` weekly rebuilds the proof grid with two checker builds to keep the multi-build proof survey honest.
+`.github/workflows/formal-nightly.yml` weekly rebuilds the proof grid with two checker builds to keep the multi-build proof survey honest. `.github/workflows/benchmark.yml` runs the deterministic RESTBench baseline on every change to the API-skill layer and, on `workflow_dispatch`, the budgeted provider-agnostic chat planner and judge arm using the organization-level `DEEPSEEK_API_KEY` secret; the report records requests, prompt/completion tokens and remaining budgets, never the key.
 
 ## 6. Reporting
 

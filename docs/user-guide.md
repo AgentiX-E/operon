@@ -10,7 +10,7 @@ The implementation and the reproducible lab live in `AgentiX-E/operon-docs`:
 git clone https://github.com/AgentiX-E/operon-docs.git
 cd operon-docs/operon-lab
 npm ci
-node run.mjs --list     # list the 62 suites
+node run.mjs --list     # list the 63 suites
 node run.mjs            # run all suites; writes evidence/<suite>.json
 ```
 

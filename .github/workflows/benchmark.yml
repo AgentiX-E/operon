@@ -1,0 +1,132 @@
+name: benchmark
+
+# RESTBench external benchmark on a GitHub-hosted runner.
+#
+# The deterministic composer baseline always runs. The provider-agnostic chat
+# planner + judge arm runs only on workflow_dispatch and reads the org-level
+# `DEEPSEEK_API_KEY` secret from the environment; the key is never printed,
+# written to the report, or exposed to a fork. Request and token budgets are
+# explicit command-line limits enforced by `createChatClient`.
+#
+# Dataset files are public raw files pinned by SHA-256 so a benchmark number is
+# reproducible against the exact bytes it was measured on.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_llm:
+        description: 'Run the budgeted DeepSeek planner + judge arm'
+        required: false
+        default: true
+        type: boolean
+      llm_limit:
+        description: 'Tasks per dataset for the LLM arm'
+        required: false
+        default: '4'
+        type: string
+      max_requests:
+        description: 'Hard chat request budget for the LLM arm'
+        required: false
+        default: '18'
+        type: string
+  push:
+    branches: [master]
+    paths:
+      - 'packages/skills/src/apiskill/**'
+      - 'scripts/restbench-benchmark.mjs'
+      - '.github/workflows/benchmark.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  restbench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Download pinned RESTBench files
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/restbench"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/tmdb.json" https://raw.githubusercontent.com/Yifan-Song793/RestGPT/main/datasets/tmdb.json
+          curl -fsSL --retry 3 -o "$dir/spotify.json" https://raw.githubusercontent.com/Yifan-Song793/RestGPT/main/datasets/spotify.json
+          curl -fsSL --retry 3 -o "$dir/tmdb_oas.json" https://raw.githubusercontent.com/Yifan-Song793/RestGPT/main/specs/tmdb_oas.json
+          curl -fsSL --retry 3 -o "$dir/spotify_oas.json" https://raw.githubusercontent.com/Yifan-Song793/RestGPT/main/specs/spotify_oas.json
+          cat > "$dir/SHA256SUMS" <<'SUMS'
+          b6ba57cc6f29adf352c6a1ceeb4434d6fd508eedfe514afb2d79b6a282f8efc0  spotify.json
+          7cfaf223ea373d8aa7429e6d62d9085b4678617556865cf23496ab2c4bf44c54  spotify_oas.json
+          6a9686067683ec6c33221de05bd2e763cfbfedf2cac6f4e6b607d7ab80a858d4  tmdb.json
+          6e5a3c4ebdf2e3deeada3331ad65c7b802b0aeb58c6167704db700be49b00017  tmdb_oas.json
+          SUMS
+          (cd "$dir" && sha256sum -c SHA256SUMS)
+
+      - name: Run deterministic baseline
+        env:
+          RESTBENCH_ROOT: ${{ runner.temp }}/restbench
+        run: node scripts/restbench-benchmark.mjs --dataset "$RESTBENCH_ROOT" --out restbench-report.json
+
+      - name: Run budgeted model arm
+        if: github.event_name == 'workflow_dispatch' && inputs.run_llm
+        env:
+          RESTBENCH_ROOT: ${{ runner.temp }}/restbench
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          OPERON_LLM_BASE_URL: https://api.deepseek.com/v1
+          OPERON_LLM_MODEL: deepseek-chat
+          OPERON_BENCH_LLM: '1'
+        run: |
+          node scripts/restbench-benchmark.mjs --dataset "$RESTBENCH_ROOT" --llm \
+            --llm-limit "${{ inputs.llm_limit }}" \
+            --max-requests "${{ inputs.max_requests }}" \
+            --out restbench-report-llm.json
+
+      - name: Publish benchmark summary
+        if: always()
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const lines = ['# RESTBench benchmark', ''];
+          const det = fs.existsSync('restbench-report.json')
+            ? JSON.parse(fs.readFileSync('restbench-report.json', 'utf8'))
+            : null;
+          if (det) {
+            lines.push('## Deterministic composer baseline', '', '| dataset | tasks | exactShape | sequenceF1 | recall@20 | delta vs single-op [95% CI] |', '|---|---|---|---|---|---|');
+            for (const [name, d] of Object.entries(det.deterministic)) {
+              lines.push(`| ${name} | ${d.tasks} | ${d.exactShape}/${d.tasks} | ${d.meanSequenceF1.toFixed(4)} | ${d.recall[20].meanRecallAtK.toFixed(4)} | ${d.sequenceF1Delta.mean.toFixed(4)} [${d.sequenceF1Delta.ci95.join(', ')}] |`);
+            }
+            lines.push('');
+          }
+          if (fs.existsSync('restbench-report-llm.json')) {
+            const llm = JSON.parse(fs.readFileSync('restbench-report-llm.json', 'utf8')).llm;
+            lines.push('## Budgeted chat-planner + judge arm', '');
+            lines.push(`status: ${llm?.status ?? 'absent'}${llm?.stats ? `; requests ${llm.stats.requests}/${llm.stats.maxRequests}; tokens ${llm.stats.totalTokens}/${llm.stats.maxTotalTokens}` : ''}`, '');
+            if (llm?.arms) {
+              lines.push('| dataset | n | planner accepted/fallback | deterministic F1 | LLM F1 | judge correct |', '|---|---|---|---|---|---|');
+              for (const [name, a] of Object.entries(llm.arms)) {
+                lines.push(`| ${name} | ${a.n} | ${a.plannerAccepted}/${a.plannerFallback} | ${a.deterministic.meanSequenceF1.toFixed(4)} | ${a.llm.meanSequenceF1.toFixed(4)} | ${a.judge?.correct ?? 'error'}/${a.n} |`);
+              }
+            }
+          }
+          fs.writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+          console.log(lines.join('\n'));
+          NODE
+
+      - name: Upload benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: restbench-report
+          path: |
+            restbench-report.json
+            restbench-report-llm.json
+          if-no-files-found: ignore
