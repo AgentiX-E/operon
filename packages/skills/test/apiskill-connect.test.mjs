@@ -5,7 +5,7 @@ import https from 'node:https';
 import net from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import {
-  API_SKILL_ERRORS, CONNECT_TRANSPORT_DEFAULTS, createConnectTransport,
+  API_SKILL_ERRORS, CONNECT_TRANSPORT_DEFAULTS, CONNECT_TRANSPORT_METRICS_SCHEMA, createConnectTransport,
   createStaffProxy, createStaffProxyClient, fingerprintCredential, evaluateSkill,
 } from '../src/index.mjs';
 
@@ -478,6 +478,178 @@ test('CONNECT_TRANSPORT maps proxy refusals, malformed answers and timeouts', as
     await assert.rejects(() => refused.request({ url: `http://127.0.0.1:${target.port}/x` }),
       isCode(API_SKILL_ERRORS.PROXY_CONNECT));
   } finally {
+    await closeServer(target.server);
+  }
+});
+
+
+test('CONNECT_TRANSPORT HA proxy endpoints validate configuration and expose frozen metrics', async () => {
+  assert.equal(CONNECT_TRANSPORT_DEFAULTS.maxProxies, 8);
+  assert.equal(CONNECT_TRANSPORT_METRICS_SCHEMA, 'operon.apiskill.connect-transport.metrics/v1');
+  for (const options of [undefined, {}, { proxy: undefined }, { proxies: undefined },
+    { proxy: { host: '127.0.0.1', port: 80 }, proxies: [{ host: '127.0.0.1', port: 80 }] },
+    { proxies: null }, { proxies: 'http://127.0.0.1:80' }, { proxies: [] },
+    { proxies: Array.from({ length: 9 }, (_, i) => ({ host: '127.0.0.1', port: 8080 + i })) },
+    { proxies: [{ host: '127.0.0.1', port: 80 }, null] },
+    { proxies: [{ host: '127.0.0.1' }] }]) {
+    assert.throws(() => createConnectTransport(options), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  const target = await httpTarget();
+  const proxy = await proxyServer('ok');
+  try {
+    const transport = createConnectTransport({
+      proxies: [{ host: '127.0.0.1', port: proxy.port }],
+      connectTimeoutMs: 200, requestTimeoutMs: 2000,
+    });
+    assert.equal(Object.isFrozen(transport), true);
+    const before = transport.metrics();
+    assert.deepEqual(before, {
+      schema: CONNECT_TRANSPORT_METRICS_SCHEMA,
+      calls: 0, attempts: 0, tunnelFailures: 0, failovers: 0, upstreamFailures: 0, byEndpoint: [0],
+    });
+    assert.equal(Object.isFrozen(before), true);
+    assert.equal(Object.isFrozen(before.byEndpoint), true);
+    const echoed = await transport.request({ url: `http://127.0.0.1:${target.port}/echo` });
+    assert.equal(echoed.status, 200);
+    const after = transport.metrics();
+    assert.notEqual(after, before);
+    assert.deepEqual(after, {
+      schema: CONNECT_TRANSPORT_METRICS_SCHEMA,
+      calls: 1, attempts: 1, tunnelFailures: 0, failovers: 0, upstreamFailures: 0, byEndpoint: [1],
+    });
+    assert.throws(() => { after.byEndpoint.push(1); }, TypeError);
+  } finally {
+    await proxy.close();
+    await closeServer(target.server);
+  }
+});
+
+test('CONNECT_TRANSPORT HA proxies fail over only before request bytes leave the client', async () => {
+  const target = await httpTarget();
+  const p1 = await proxyServer('403');
+  const p2 = await proxyServer('407');
+  const p3 = await proxyServer('ok');
+  const silent = await proxyServer('silent');
+  const reject = await proxyServer('407');
+  const slowA = await proxyServer('ok');
+  const slowB = await proxyServer('ok');
+  try {
+    const transport = createConnectTransport({
+      proxies: [
+        { host: '127.0.0.1', port: p1.port },
+        `http://u:p@127.0.0.1:${p2.port}`,
+        { host: '127.0.0.1', port: p3.port },
+      ],
+      connectTimeoutMs: 200, requestTimeoutMs: 2000,
+    });
+    const posted = await transport.request({
+      url: `http://127.0.0.1:${target.port}/echo`, method: 'POST', body: { item: 'widget' },
+    });
+    assert.equal(posted.status, 200);
+    assert.equal(posted.body.method, 'POST');
+    assert.equal(posted.body.body, '{"item":"widget"}');
+    assert.equal(p1.connects.length, 1);
+    assert.equal(p2.connects.length, 1);
+    assert.equal(p3.connects.length, 1);
+    assert.equal(p2.proxyAuth[0], `Basic ${Buffer.from('u:p').toString('base64')}`);
+    assert.deepEqual(transport.metrics(), {
+      schema: CONNECT_TRANSPORT_METRICS_SCHEMA,
+      calls: 1, attempts: 3, tunnelFailures: 2, failovers: 2, upstreamFailures: 0, byEndpoint: [1, 1, 1],
+    });
+
+    // Every endpoint fails: the last tunnel error is surfaced after bounded attempts.
+    const failing = createConnectTransport({
+      proxies: [
+        { host: '127.0.0.1', port: silent.port },
+        { host: '127.0.0.1', port: reject.port },
+      ],
+      connectTimeoutMs: 30, requestTimeoutMs: 2000,
+    });
+    await assert.rejects(() => failing.request({ url: `http://127.0.0.1:${target.port}/x` }),
+      isCode(API_SKILL_ERRORS.PROXY_AUTH));
+    assert.deepEqual(failing.metrics(), {
+      schema: CONNECT_TRANSPORT_METRICS_SCHEMA,
+      calls: 1, attempts: 2, tunnelFailures: 2, failovers: 1, upstreamFailures: 0, byEndpoint: [1, 1],
+    });
+
+    // Once the tunnel is established, a write timeout is never replayed through another proxy.
+    const writes = createConnectTransport({
+      proxies: [
+        { host: '127.0.0.1', port: slowA.port },
+        { host: '127.0.0.1', port: slowB.port },
+      ],
+      connectTimeoutMs: 200, requestTimeoutMs: 30,
+    });
+    await assert.rejects(() => writes.request({
+      url: `http://127.0.0.1:${target.port}/slow`, method: 'POST', body: { order: 1 },
+    }), (err) => err.code === 'ETIMEDOUT');
+    assert.equal(slowA.connects.length, 1);
+    assert.equal(slowB.connects.length, 0);
+    assert.deepEqual(writes.metrics(), {
+      schema: CONNECT_TRANSPORT_METRICS_SCHEMA,
+      calls: 1, attempts: 1, tunnelFailures: 0, failovers: 0, upstreamFailures: 1, byEndpoint: [1, 0],
+    });
+
+    // The same EgressPolicy decision governs the HA transport: a denial dials zero proxies,
+    // and an allow reaches the upstream through the first healthy endpoint with one audit line.
+    const policyProxyA = await proxyServer('403');
+    const policyProxyB = await proxyServer('ok');
+    try {
+      const ha = createConnectTransport({
+        proxies: [
+          { host: '127.0.0.1', port: policyProxyA.port },
+          { host: '127.0.0.1', port: policyProxyB.port },
+        ],
+        connectTimeoutMs: 200, requestTimeoutMs: 2000,
+      });
+      const credentials = { alice: fingerprintCredential('alice', 'good') };
+      const denied = createStaffProxy({
+        policy: { authorize: () => ({ allowed: false }) },
+        transport: ha, credentials, now: () => 1000,
+      });
+      denied.open({ sessionId: 's1', principal: 'alice', token: 'good' });
+      await assert.rejects(() => denied.call({
+        sessionId: 's1', method: 'GET', url: `http://127.0.0.1:${target.port}/denied`,
+      }), isCode(API_SKILL_ERRORS.EGRESS_NOT_WHITELISTED));
+      assert.equal(policyProxyA.connects.length, 0);
+      assert.equal(policyProxyB.connects.length, 0);
+      assert.equal(ha.metrics().calls, 0);
+      assert.equal(denied.audit().length, 1);
+      assert.equal(denied.audit()[0].decision, 'deny');
+
+      const allowed = createStaffProxy({
+        policy: { authorize: () => ({ allowed: true }) },
+        transport: ha, credentials, now: () => 1000,
+      });
+      allowed.open({ sessionId: 's2', principal: 'alice', token: 'good' });
+      const through = await allowed.call({
+        sessionId: 's2', method: 'POST', url: `http://127.0.0.1:${target.port}/through`, body: { a: 1 },
+      });
+      assert.equal(through.status, 200);
+      assert.equal(through.via, 'staff-proxy');
+      assert.equal(through.attempts, 1);
+      assert.equal(through.retries, 0);
+      assert.equal(policyProxyA.connects.length, 1);
+      assert.equal(policyProxyB.connects.length, 1);
+      assert.equal(allowed.audit().length, 1);
+      assert.equal(allowed.audit()[0].decision, 'allow');
+      assert.equal(JSON.stringify(allowed.audit()).includes('good'), false);
+      assert.deepEqual(ha.metrics(), {
+        schema: CONNECT_TRANSPORT_METRICS_SCHEMA,
+        calls: 1, attempts: 2, tunnelFailures: 1, failovers: 1, upstreamFailures: 0, byEndpoint: [1, 1],
+      });
+    } finally {
+      await policyProxyA.close();
+      await policyProxyB.close();
+    }
+  } finally {
+    await p1.close();
+    await p2.close();
+    await p3.close();
+    await silent.close();
+    await reject.close();
+    await slowA.close();
+    await slowB.close();
     await closeServer(target.server);
   }
 });

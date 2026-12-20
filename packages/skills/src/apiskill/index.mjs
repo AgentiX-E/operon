@@ -54,7 +54,7 @@ export {
   HITL_HTTP_DEFAULTS, createHitlHttpClient,
 } from './hitl-http.mjs';
 export {
-  CONNECT_TRANSPORT_DEFAULTS, createConnectTransport,
+  CONNECT_TRANSPORT_DEFAULTS, CONNECT_TRANSPORT_METRICS_SCHEMA, createConnectTransport,
 } from './connect-transport.mjs';
 export {
   catalogGrantImpact, createApiSkillLifecycle,

@@ -16,7 +16,9 @@ export const CONNECT_TRANSPORT_DEFAULTS = Object.freeze({
   requestTimeoutMs: 15000,
   maxHeaderBytes: 16384,
   maxResponseBytes: 65536,
+  maxProxies: 8,
 });
+export const CONNECT_TRANSPORT_METRICS_SCHEMA = 'operon.apiskill.connect-transport.metrics/v1';
 
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
@@ -67,6 +69,22 @@ function normalizeProxy(raw) {
   if (username !== undefined) proxy.username = username;
   if (password !== undefined) proxy.password = password;
   return proxy;
+}
+
+function normalizeProxies(options) {
+  const hasProxy = options.proxy !== undefined;
+  const hasProxies = options.proxies !== undefined;
+  if (hasProxy === hasProxies) {
+    throw inputError('connect transport needs exactly one of proxy or proxies');
+  }
+  if (!hasProxies) return [normalizeProxy(options.proxy)];
+  if (!Array.isArray(options.proxies) || options.proxies.length === 0) {
+    throw inputError('proxies must be a non-empty array');
+  }
+  if (options.proxies.length > CONNECT_TRANSPORT_DEFAULTS.maxProxies) {
+    throw inputError(`proxies supports at most ${CONNECT_TRANSPORT_DEFAULTS.maxProxies} endpoints`);
+  }
+  return options.proxies.map((entry) => normalizeProxy(entry));
 }
 
 function positiveInt(value, label) {
@@ -264,16 +282,29 @@ function sendRequest({ socket, method, url, headers, body, timeoutMs, maxBytes }
   });
 }
 
+function proxyAuthorizationOf(proxy) {
+  return proxy.username === undefined
+    ? null : Buffer.from(`${proxy.username}:${proxy.password ?? ''}`, 'utf8').toString('base64');
+}
+
 /**
  * Build a forward-proxy transport with the staff-proxy transport contract
  * (`{ request({ url, method, headers, body, timeoutMs?, maxBytes? }) }`).
  * Options: `proxy` (object `{ host, port, username?, password? }` or
- * `http://` URL), `connectTimeoutMs?`, `requestTimeoutMs?`, `maxHeaderBytes?`,
- * `maxResponseBytes?`, `ca?`, `rejectUnauthorized?` (default true).
+ * `http://` URL) or `proxies` (ordered list of 1..8 such endpoints, mutually
+ * exclusive with `proxy`), `connectTimeoutMs?`, `requestTimeoutMs?`,
+ * `maxHeaderBytes?`, `maxResponseBytes?`, `ca?`, `rejectUnauthorized?`
+ * (default true). Failover walks the endpoint list only while opening the
+ * CONNECT tunnel, before any request bytes are written; once a tunnel is
+ * open, upstream failures propagate and are never replayed. `metrics()`
+ * returns a frozen count snapshot.
  */
 export function createConnectTransport(options = {}) {
   if (!isObject(options)) throw inputError('createConnectTransport needs an options object');
-  const proxy = normalizeProxy(options.proxy);
+  const endpoints = normalizeProxies(options).map((proxy) => ({
+    proxy,
+    authorization: proxyAuthorizationOf(proxy),
+  }));
   const connectTimeoutMs = options.connectTimeoutMs === undefined
     ? CONNECT_TRANSPORT_DEFAULTS.connectTimeoutMs : positiveInt(options.connectTimeoutMs, 'connectTimeoutMs');
   const requestTimeoutMs = options.requestTimeoutMs === undefined
@@ -285,8 +316,14 @@ export function createConnectTransport(options = {}) {
   const rejectUnauthorized = options.rejectUnauthorized === undefined ? true : options.rejectUnauthorized;
   if (typeof rejectUnauthorized !== 'boolean') throw inputError('rejectUnauthorized must be a boolean');
   const tlsOptions = { ca: options.ca, rejectUnauthorized };
-  const proxyAuthorization = proxy.username === undefined
-    ? null : Buffer.from(`${proxy.username}:${proxy.password ?? ''}`, 'utf8').toString('base64');
+  const stats = {
+    calls: 0,
+    attempts: 0,
+    tunnelFailures: 0,
+    failovers: 0,
+    upstreamFailures: 0,
+    byEndpoint: endpoints.map(() => 0),
+  };
 
   return Object.freeze({
     request: async (request = {}) => {
@@ -326,13 +363,45 @@ export function createConnectTransport(options = {}) {
       if (normalizedBody.body !== null) headers['content-length'] = String(normalizedBody.body.length);
       const timeoutMs = request.timeoutMs === undefined ? requestTimeoutMs : positiveInt(request.timeoutMs, 'timeoutMs');
       const maxBytes = request.maxBytes === undefined ? maxResponseBytes : positiveInt(request.maxBytes, 'maxBytes');
-      const socket = await openTunnel({
-        proxy, proxyAuthorization, host: targetHost, port: targetPort, https,
-        connectTimeoutMs, maxHeaderBytes, tlsOptions,
-      });
-      return deepFreeze(await sendRequest({
-        socket, method, url, headers, body: normalizedBody.body, timeoutMs, maxBytes,
-      }));
+      stats.calls += 1;
+      let socket = null;
+      let lastError = null;
+      for (let index = 0; index < endpoints.length; index += 1) {
+        const endpoint = endpoints[index];
+        stats.attempts += 1;
+        stats.byEndpoint[index] += 1;
+        try {
+          socket = await openTunnel({
+            proxy: endpoint.proxy,
+            proxyAuthorization: endpoint.authorization,
+            host: targetHost, port: targetPort, https,
+            connectTimeoutMs, maxHeaderBytes, tlsOptions,
+          });
+          break;
+        } catch (err) {
+          stats.tunnelFailures += 1;
+          lastError = err;
+          if (index < endpoints.length - 1) stats.failovers += 1;
+        }
+      }
+      if (socket === null) throw lastError;
+      try {
+        return deepFreeze(await sendRequest({
+          socket, method, url, headers, body: normalizedBody.body, timeoutMs, maxBytes,
+        }));
+      } catch (err) {
+        stats.upstreamFailures += 1;
+        throw err;
+      }
     },
+    metrics: () => deepFreeze({
+      schema: CONNECT_TRANSPORT_METRICS_SCHEMA,
+      calls: stats.calls,
+      attempts: stats.attempts,
+      tunnelFailures: stats.tunnelFailures,
+      failovers: stats.failovers,
+      upstreamFailures: stats.upstreamFailures,
+      byEndpoint: [...stats.byEndpoint],
+    }),
   });
 }

@@ -50,6 +50,6 @@ export {
   RRF_K, reciprocalRankFusion, rankCatalogOperationsHybrid, evaluateRestBenchHybridRecall,
   API_SKILL_ANSWER_SCHEMA, ANSWER_DEFAULTS, CATALOG_HTTP_EXECUTOR_DEFAULTS,
   RESTBENCH_ANSWER_PROMPT, createCatalogHttpExecutor, runRestBenchAnswerEpisode,
-  CONNECT_TRANSPORT_DEFAULTS, createConnectTransport,
+  CONNECT_TRANSPORT_DEFAULTS, CONNECT_TRANSPORT_METRICS_SCHEMA, createConnectTransport,
   catalogGrantImpact, createApiSkillLifecycle,
 } from './apiskill/index.mjs';

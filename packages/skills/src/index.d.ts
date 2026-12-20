@@ -724,7 +724,18 @@ export function createHitlHttpClient(options: {
 }): HitlHttpClient;
 export const CONNECT_TRANSPORT_DEFAULTS: Readonly<{
   connectTimeoutMs: number; requestTimeoutMs: number; maxHeaderBytes: number; maxResponseBytes: number;
+  maxProxies: number;
 }>;
+export const CONNECT_TRANSPORT_METRICS_SCHEMA: 'operon.apiskill.connect-transport.metrics/v1';
+export interface ConnectTransportMetrics {
+  schema: 'operon.apiskill.connect-transport.metrics/v1';
+  calls: number;
+  attempts: number;
+  tunnelFailures: number;
+  failovers: number;
+  upstreamFailures: number;
+  byEndpoint: number[];
+}
 export interface ConnectTransportRequest {
   url: string;
   method?: string;
@@ -742,9 +753,12 @@ export interface ConnectTransportResponse {
 }
 export interface ConnectTransport {
   request(request?: ConnectTransportRequest): Promise<ConnectTransportResponse>;
+  metrics(): ConnectTransportMetrics;
 }
+export type ConnectProxySpec = string | { host: string; port: number; username?: string; password?: string };
 export function createConnectTransport(options: {
-  proxy: string | { host: string; port: number; username?: string; password?: string };
+  proxy?: ConnectProxySpec;
+  proxies?: ConnectProxySpec[];
   connectTimeoutMs?: number;
   requestTimeoutMs?: number;
   maxHeaderBytes?: number;
