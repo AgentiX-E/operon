@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import {
   API_SKILL_ERRORS, ApiSkillError, PlannerError, API_SKILL_CHAT_SCHEMA, CHAT_DEFAULTS,
-  createChatClient, createChatPlanner, extractJsonObject,
+  API_SKILL_PLANNER_PROMPT, createChatClient, createChatPlanner, extractJsonObject,
 } from '../src/index.mjs';
 
 const isCode = (code) => (err) => err instanceof ApiSkillError && err.code === code;
@@ -313,6 +313,10 @@ test('chat planner validates its client and options and proposes through the cli
     const sent = captured[0].body;
     assert.equal(sent.messages.length, 2);
     assert.equal(sent.messages[0].role, 'system');
+    assert.equal(sent.messages[0].content, API_SKILL_PLANNER_PROMPT);
+    for (const token of ['operon.apiskill.skill/v1', '"inputs"', '"steps"', '"extract"', 'pathTemplate']) {
+      assert.equal(sent.messages[0].content.includes(token), true, token);
+    }
     assert.equal(JSON.parse(sent.messages[1].content).task, 'get an order');
     assert.equal(sent.max_tokens, CHAT_DEFAULTS.maxTokens);
 

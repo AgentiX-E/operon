@@ -238,9 +238,24 @@ export function createChatClient(options = {}) {
   return Object.freeze({ schema: API_SKILL_CHAT_SCHEMA, provider: providerName, model: modelName, chat, stats });
 }
 
-const CHAT_PLANNER_SYSTEM = 'You are an API skill planner. Return one JSON object matching the requested skill schema. '
-  + 'Use only operationIds from the catalog, bind inputs and earlier step outputs with template expressions, '
-  + 'and never write inline code, credentials or literal secrets.';
+// The skill document shape is proprietary to this package, so the prompt must
+// state it instead of saying "the requested skill schema": a model that has
+// only the schema identifier guesses a different JSON shape and every proposal
+// fails validation. This is the exact contract `validateSkill` enforces.
+export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply with one JSON object only, '
+  + 'a skill document with exactly this shape: {"schema":"operon.apiskill.skill/v1","name":"<short-slug>",'
+  + '"version":"0.1.0","task":"<the task text>","environmentParameter":"ENVIRONMENT",'
+  + '"inputs":{"<inputName>":{"type":"string"}},"steps":[{"stepId":"<unique-slug>",'
+  + '"operationId":"<catalog operationId>","method":"<catalog method>","path":"<catalog pathTemplate>",'
+  + '"safety":"read","inputs":{"path":{"<param>":"{{input.<name>}}"},"query":{},"body":{}},'
+  + '"extract":{"outputs":{"id":"body.id"}}}]}. '
+  + 'Rules: every step names an operation from catalog.operations with its exact operationId, method and pathTemplate '
+  + '(never invent an id or path); every {param} in pathTemplate is a key of that step inputs.path with value '
+  + '"{{input.<name>}}" or "{{steps.<earlierStepId>.outputs.<outputName>}}"; required query parameters and bodyFields '
+  + 'are bound the same way; every "{{input.<name>}}" appears in skill.inputs; a "{{steps....}}" reference only names '
+  + 'an output declared by an earlier step extract.outputs; steps run in array order; safety is "read" for GET/HEAD '
+  + 'and "write" otherwise; extract.outputs maps output names to response body paths such as "body.id" or '
+  + '"body.results.0.id"; never include inline code, scripts, credentials or literal secrets.';
 
 /**
  * Wrap a chat client as the `{ provider, model, propose(request) }` planner
@@ -256,7 +271,7 @@ export function createChatPlanner(client, options = {}) {
   if (typeof provider !== 'string' || provider.trim() === '') {
     throw inputError('provider must be a non-empty string');
   }
-  const systemPrompt = options.systemPrompt === undefined ? CHAT_PLANNER_SYSTEM : options.systemPrompt;
+  const systemPrompt = options.systemPrompt === undefined ? API_SKILL_PLANNER_PROMPT : options.systemPrompt;
   if (typeof systemPrompt !== 'string' || systemPrompt.trim() === '') {
     throw inputError('systemPrompt must be a non-empty string');
   }

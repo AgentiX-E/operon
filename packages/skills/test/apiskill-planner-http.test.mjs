@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import {
-  API_SKILL_ERRORS, PlannerError, API_SKILL_HTTP_PLANNER_SCHEMA, HTTP_PLANNER_DEFAULTS,
+  API_SKILL_ERRORS, PlannerError, API_SKILL_HTTP_PLANNER_SCHEMA, API_SKILL_PLANNER_PROMPT,
+  HTTP_PLANNER_DEFAULTS,
   createOpenAICompatiblePlanner, ingestApiSkill, composeSkill, planSkill,
 } from '../src/index.mjs';
 
@@ -127,6 +128,7 @@ test('HTTP planner sends one chat-completions request and parses fenced JSON con
     assert.equal(captured[0].body.max_tokens, 321);
     assert.deepEqual(captured[0].body.response_format, { type: 'json_object' });
     assert.deepEqual(captured[0].body.messages.map((message) => message.role), ['system', 'user']);
+    assert.equal(captured[0].body.messages[0].content, API_SKILL_PLANNER_PROMPT);
     assert.deepEqual(JSON.parse(captured[0].body.messages[1].content), request);
     assert.equal(JSON.stringify(planner).includes('sk-secret'), false);
 

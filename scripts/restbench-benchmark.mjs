@@ -113,7 +113,6 @@ async function llmArm(datasets) {
   });
   const planner = pkg.createChatPlanner(client, {
     provider: client.provider,
-    systemPrompt: 'You are an API skill planner. Return one JSON object matching the requested skill schema. Use only operationIds from the catalog, bind inputs and earlier step outputs with template expressions, and never write inline code, credentials or literal secrets.',
     maxTokens: perCallTokens,
   });
   const arms = {};
@@ -124,6 +123,7 @@ async function llmArm(datasets) {
     let plannerAccepted = 0;
     let plannerFallback = 0;
     const errorCodes = [];
+    const errorMessages = [];
     for (const task of slice) {
       const result = await pkg.planSkill({ catalog: data.catalog, task: task.instruction, planner });
       if (result.source === 'planner') {
@@ -133,11 +133,13 @@ async function llmArm(datasets) {
         } catch (error) {
           plannerFallback += 1;
           errorCodes.push(error?.code ?? 'E_APISKILL_INPUT');
+          errorMessages.push(String(error?.message ?? error).slice(0, 300));
           predictions[task.id] = base.predictions[task.id] ?? [];
         }
       } else {
         plannerFallback += 1;
         errorCodes.push(result.errors?.[0]?.code ?? 'E_UNKNOWN');
+        errorMessages.push(String(result.errors?.[0]?.message ?? '').slice(0, 300));
         predictions[task.id] = base.predictions[task.id] ?? [];
       }
     }
@@ -164,6 +166,7 @@ async function llmArm(datasets) {
       plannerAccepted,
       plannerFallback,
       errorCodes: [...new Set(errorCodes)].sort(),
+      errorMessages: [...new Set(errorMessages)].slice(0, 3),
       llm: {
         exactShape: llmSummary.exactShape,
         meanSequenceF1: llmSummary.meanSequenceF1,

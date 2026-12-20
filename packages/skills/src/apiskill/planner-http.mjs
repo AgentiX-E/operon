@@ -10,7 +10,9 @@
 import {
   API_SKILL_ERRORS, PlannerError, inputError, isObject,
 } from './internal.mjs';
-import { buildEndpointUrl, normalizeHttpHeaders, positiveIntOption } from './chat.mjs';
+import {
+  API_SKILL_PLANNER_PROMPT, buildEndpointUrl, normalizeHttpHeaders, positiveIntOption,
+} from './chat.mjs';
 
 export const API_SKILL_HTTP_PLANNER_SCHEMA = 'operon.apiskill.planner-http/v1';
 export const HTTP_PLANNER_DEFAULTS = Object.freeze({
@@ -22,10 +24,6 @@ export const HTTP_PLANNER_DEFAULTS = Object.freeze({
   temperature: 0,
   responseFormat: true,
 });
-
-const SYSTEM_PROMPT = 'You are an API skill planner. Return one JSON object matching the requested skill schema. '
-  + 'Use only operationIds from the catalog, bind inputs and earlier step outputs with template expressions, '
-  + 'and never write inline code, credentials or literal secrets.';
 
 function parseContent(content) {
   if (isObject(content)) return content;
@@ -98,7 +96,7 @@ export function createOpenAICompatiblePlanner(options = {}) {
     const payload = {
       model: modelName,
       messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'system', content: API_SKILL_PLANNER_PROMPT },
         {
           role: 'user',
           content: JSON.stringify({ task: request.task, skillSchema: request.skillSchema, catalog: request.catalog }),

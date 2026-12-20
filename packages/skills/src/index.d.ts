@@ -734,6 +734,7 @@ export function createApiSkillLifecycle(options: {
 }): ApiSkillLifecycle;
 
 export const API_SKILL_CHAT_SCHEMA: 'operon.apiskill.chat/v1';
+export const API_SKILL_PLANNER_PROMPT: string;
 export const CHAT_DEFAULTS: Readonly<{
   provider: string; path: string; timeoutMs: number; maxResponseBytes: number;
   maxTokens: number; temperature: number; responseFormat: boolean;
