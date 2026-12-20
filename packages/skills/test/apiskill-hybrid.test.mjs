@@ -200,6 +200,7 @@ test('evaluateRestBenchHybridRecall computes recall, all-gold rate and MRR', asy
   assert.equal(report.baseScoring, 'bm25');
   assert.equal(report.fusion, 'rrf');
   assert.equal(report.k, 60);
+  assert.equal(report.embeddedTexts, 8);
   assert.ok(Math.abs(report.meanRecallAtK - 2 / 3) < 1e-12);
   assert.ok(Math.abs(report.allGoldAtKRate - 2 / 3) < 1e-12);
   assert.ok(Math.abs(report.mrr - 2 / 3) < 1e-12);
@@ -261,4 +262,59 @@ test('hybrid ranking handles catalogs whose operations carry no recall tokens', 
     embed: async (texts) => texts.map(() => [1]),
   });
   assert.deepEqual(out, []);
+});
+
+test('evaluateRestBenchHybridRecall embeds each distinct text once across tasks', async () => {
+  const catalog = {
+    operations: [
+      {
+        operationId: 'dupA', method: 'GET', pathTemplate: '/dup', summary: 'Same thing',
+        semantics: { entity: 'thing', action: 'list' },
+      },
+      {
+        operationId: 'dupB', method: 'GET', pathTemplate: '/dup', summary: 'Same thing',
+        semantics: { entity: 'thing', action: 'list' },
+      },
+    ],
+  };
+  const seen = [];
+  const report = await evaluateRestBenchHybridRecall({
+    catalog,
+    tasks: [
+      { id: 't1', instruction: 'list things', solution: 'GET /dup' },
+      { id: 't2', instruction: 'list things', solution: 'GET /dup' },
+    ],
+    embed: async (texts) => {
+      seen.push([...texts]);
+      return texts.map(() => [1, 0]);
+    },
+    topK: 2,
+  });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].length, 3);
+  assert.equal(seen[0][0], 'list things');
+  assert.equal(report.embeddedTexts, 3);
+  assert.equal(report.total, 2);
+  assert.equal(report.tasks[0].matchedGold, 1);
+  assert.equal(report.tasks[0].hitAtK, 1);
+  assert.equal(report.tasks[1].hitAtK, 1);
+});
+
+test('evaluateRestBenchHybridRecall rejects truncated or malformed embed output', async () => {
+  const tasks = [{ id: 't', instruction: 'list movies', solution: 'GET /movies' }];
+  const badCases = [
+    [async () => 'nope', /one vector per input/],
+    [async () => [[1], [1]], /one vector per input/],
+    [async (texts) => texts.map((_text, index) => (index === 1 ? [1, 2] : [1])), /non-empty equal-length numeric vectors/],
+  ];
+  for (const [embed, message] of badCases) {
+    await assert.rejects(
+      evaluateRestBenchHybridRecall({ catalog: CATALOG, tasks, embed }),
+      (error) => {
+        assert.equal(error.code, API_SKILL_ERRORS.EMBEDDING_RESPONSE);
+        assert.match(error.message, message);
+        return true;
+      },
+    );
+  }
 });

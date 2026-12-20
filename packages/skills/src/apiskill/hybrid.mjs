@@ -160,7 +160,9 @@ function operationShape(method, pathTemplate) {
  * Measure semantic recall@k for RESTBench-style tasks with hybrid ranking
  * (`{ catalog, tasks, embed, topK, k, scoring }`). Gold operations are the
  * normalized solution pairs; recall is the fraction of catalog-resolvable gold
- * operations in the top-k, and `mrr` uses the first gold rank.
+ * operations in the top-k, and `mrr` uses the first gold rank. Each distinct
+ * text is embedded once per evaluation, so catalog documents shared by many
+ * tasks do not pay repeated embedding requests.
  */
 export async function evaluateRestBenchHybridRecall(options = {}) {
   if (!isObject(options)) throw inputError('evaluateRestBenchHybridRecall expects an options object');
@@ -182,6 +184,50 @@ export async function evaluateRestBenchHybridRecall(options = {}) {
   if (scoring !== 'bm25' && scoring !== 'lexical') {
     throw inputError('evaluateRestBenchHybridRecall scoring must be lexical or bm25');
   }
+
+  const vectorsByText = new Map();
+  let embeddedTexts = 0;
+  const cachedEmbed = async (texts) => {
+    const missing = [...new Set(texts.filter((text) => !vectorsByText.has(text)))];
+    if (missing.length > 0) {
+      const fresh = await embed(missing);
+      if (!Array.isArray(fresh) || fresh.length !== missing.length) {
+        throw new ApiSkillError(
+          API_SKILL_ERRORS.EMBEDDING_RESPONSE,
+          'embed must return one vector per input',
+        );
+      }
+      for (let at = 0; at < missing.length; at += 1) vectorsByText.set(missing[at], fresh[at]);
+      embeddedTexts += missing.length;
+    }
+    return texts.map((text) => vectorsByText.get(text));
+  };
+
+  // Collect every text the hybrid ranking needs and embed each distinct one in
+  // a single batched pass up front. Provider clients batch up to their limit,
+  // so this costs far fewer requests than one embedding call per task.
+  const batchTexts = [];
+  const queued = new Set();
+  const queueText = (text) => {
+    if (queued.has(text)) return;
+    queued.add(text);
+    batchTexts.push(text);
+  };
+  for (const task of tasks) {
+    if (isObject(task) && typeof task.instruction === 'string' && task.instruction.trim() !== '') {
+      queueText(task.instruction);
+    }
+  }
+  {
+    const seenIds = new Set();
+    for (const operation of catalog.operations) {
+      if (!isObject(operation) || typeof operation.operationId !== 'string'
+        || operation.operationId.trim() === '' || seenIds.has(operation.operationId)) continue;
+      seenIds.add(operation.operationId);
+      queueText(embeddingText(operation));
+    }
+  }
+  if (batchTexts.length > 0) await cachedEmbed(batchTexts);
 
   const shapesByOperation = new Map();
   const availableShapes = new Set();
@@ -215,7 +261,7 @@ export async function evaluateRestBenchHybridRecall(options = {}) {
     const gold = normalizeRestBenchSolution(task.solution)
       .map((entry) => `${entry.method} ${entry.path}`);
     const matchedGold = [...new Set(gold)].filter((pair) => availableShapes.has(pair));
-    const ranked = await rankCatalogOperationsHybrid(catalog, task.instruction, { embed, k, scoring });
+    const ranked = await rankCatalogOperationsHybrid(catalog, task.instruction, { embed: cachedEmbed, k, scoring });
     const top = ranked.slice(0, topK);
     const hitAtK = matchedGold.filter((pair) => top.some((entry) => shapesByOperation.get(entry.operationId) === pair)).length;
     const recallAtK = matchedGold.length === 0 ? 0 : hitAtK / matchedGold.length;
@@ -248,6 +294,7 @@ export async function evaluateRestBenchHybridRecall(options = {}) {
     baseScoring: scoring,
     fusion: 'rrf',
     k,
+    embeddedTexts,
     meanRecallAtK: recallSum / total,
     allGoldAtKRate: allAtK / total,
     mrr: mrrSum / total,

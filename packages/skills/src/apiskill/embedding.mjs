@@ -49,7 +49,8 @@ function retryAfterMs(response, maxDelayMs) {
 /**
  * Build an embedding client. Required: `baseUrl`, `model`. Optional: `path`,
  * `apiKey`, `headers`, `maxBatch`, `maxRetries`, `baseDelayMs`, `maxDelayMs`,
- * `timeoutMs`, `maxResponseBytes`, `fetchImpl`, `sleep`, `random`.
+ * `timeoutMs`, `maxResponseBytes`, `maxTotalTokens`, `fetchImpl`, `sleep`,
+ * `random`.
  */
 export function createEmbeddingClient(options = {}) {
   if (!isObject(options)) throw inputError('createEmbeddingClient needs an options object');
@@ -88,6 +89,8 @@ export function createEmbeddingClient(options = {}) {
     options.maxResponseBytes === undefined ? EMBEDDING_DEFAULTS.maxResponseBytes : options.maxResponseBytes,
     'maxResponseBytes',
   );
+  const maxTotalTokens = options.maxTotalTokens === undefined ? null : options.maxTotalTokens;
+  if (maxTotalTokens !== null) positiveIntOption(maxTotalTokens, 'maxTotalTokens');
   const fetchImpl = options.fetchImpl === undefined ? globalThis.fetch : options.fetchImpl;
   if (typeof fetchImpl !== 'function') throw inputError('fetchImpl must be a function');
   const sleep = options.sleep === undefined
@@ -104,6 +107,7 @@ export function createEmbeddingClient(options = {}) {
   let retries = 0;
   let rateLimited = 0;
   let embeddedTexts = 0;
+  let totalTokens = 0;
 
   const stats = () => Object.freeze({
     schema: API_SKILL_EMBEDDING_SCHEMA,
@@ -112,6 +116,9 @@ export function createEmbeddingClient(options = {}) {
     retries,
     rateLimited,
     embeddedTexts,
+    totalTokens,
+    maxTotalTokens,
+    remainingTokens: maxTotalTokens === null ? null : Math.max(0, maxTotalTokens - totalTokens),
   });
 
   const backoff = (attempt) => Math.min(
@@ -165,11 +172,21 @@ export function createEmbeddingClient(options = {}) {
       }
       ordered[row.index] = row.embedding;
     }
+    if (isObject(data.usage)) {
+      const prompt = Number.isFinite(data.usage.prompt_tokens) ? data.usage.prompt_tokens : 0;
+      totalTokens += Number.isFinite(data.usage.total_tokens) ? data.usage.total_tokens : prompt;
+    }
     return ordered;
   }
 
   async function requestBatch(batch) {
     for (let attempt = 0; ; attempt += 1) {
+      if (maxTotalTokens !== null && totalTokens >= maxTotalTokens) {
+        throw new ApiSkillError(
+          API_SKILL_ERRORS.BUDGET,
+          `embedding token budget of ${maxTotalTokens} is exhausted`,
+        );
+      }
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       let response;

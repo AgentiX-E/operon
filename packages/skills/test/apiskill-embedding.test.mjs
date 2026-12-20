@@ -66,6 +66,7 @@ test('createEmbeddingClient batches inputs and restores vector order', async () 
   assert.deepEqual(client.stats(), {
     schema: 'operon.apiskill.embedding/v1', model: 'embedding-3',
     requests: 3, retries: 0, rateLimited: 0, embeddedTexts: 5,
+    totalTokens: 0, maxTotalTokens: null, remainingTokens: null,
   });
   assert.ok(Object.isFrozen(client.stats()));
 });
@@ -141,6 +142,7 @@ test('HTTP 429 honours Retry-After and succeeds on a later attempt without hidin
   assert.deepEqual(client.stats(), {
     schema: 'operon.apiskill.embedding/v1', model: 'm',
     requests: 3, retries: 2, rateLimited: 2, embeddedTexts: 1,
+    totalTokens: 0, maxTotalTokens: null, remainingTokens: null,
   });
 });
 
@@ -327,4 +329,66 @@ test('default sleep timer backs off through a transient 429', async () => {
   const vectors = await client.embed(['a']);
   assert.deepEqual(vectors.map((vector) => [...vector]), [[7]]);
   assert.equal(client.stats().retries, 1);
+});
+
+test('createEmbeddingClient accounts reported token usage and enforces a hard token budget', async () => {
+  assert.throws(
+    () => createEmbeddingClient({ baseUrl: 'https://api.example.com', model: 'm', maxTotalTokens: 0 }),
+    isCode(API_SKILL_ERRORS.INPUT),
+  );
+  let calls = 0;
+  const client = createEmbeddingClient({
+    baseUrl: 'https://api.example.com', model: 'm', maxBatch: 2, maxTotalTokens: 10,
+    fetchImpl: async (_url, init) => {
+      calls += 1;
+      const batchLength = JSON.parse(init.body).input.length;
+      if (calls === 1) {
+        return respond(200, {
+          data: closer(Array.from({ length: batchLength }, () => [1])),
+          usage: { prompt_tokens: 4, total_tokens: 4 },
+        });
+      }
+      return respond(200, {
+        data: closer(Array.from({ length: batchLength }, () => [2])),
+        usage: { prompt_tokens: 6 },
+      });
+    },
+  });
+  const vectors = await client.embed(['a', 'b', 'c']);
+  assert.deepEqual(vectors.map((vector) => vector[0]), [1, 1, 2]);
+  assert.deepEqual(client.stats(), {
+    schema: 'operon.apiskill.embedding/v1', model: 'm',
+    requests: 2, retries: 0, rateLimited: 0, embeddedTexts: 3,
+    totalTokens: 10, maxTotalTokens: 10, remainingTokens: 0,
+  });
+  await assert.rejects(client.embed(['d']), (error) => {
+    assert.equal(error.code, API_SKILL_ERRORS.BUDGET);
+    assert.match(error.message, /embedding token budget of 10 is exhausted/);
+    return true;
+  });
+  assert.equal(calls, 2);
+  assert.equal(client.stats().requests, 2);
+});
+
+test('createEmbeddingClient tolerates missing and malformed usage without losing vectors', async () => {
+  const bodies = [
+    { data: closer([[1]]) },
+    { data: closer([[2]]), usage: { prompt_tokens: 4, total_tokens: 4 } },
+    { data: closer([[3]]), usage: { prompt_tokens: 'x', total_tokens: 2 } },
+    { data: closer([[4]]), usage: [] },
+  ];
+  let at = 0;
+  const client = createEmbeddingClient({
+    baseUrl: 'https://api.example.com', model: 'm',
+    fetchImpl: async () => respond(200, bodies[at++]),
+  });
+  for (const expected of [1, 2, 3, 4]) {
+    const vectors = await client.embed(['a']);
+    assert.equal(vectors[0][0], expected);
+  }
+  assert.deepEqual(client.stats(), {
+    schema: 'operon.apiskill.embedding/v1', model: 'm',
+    requests: 4, retries: 0, rateLimited: 0, embeddedTexts: 4,
+    totalTokens: 6, maxTotalTokens: null, remainingTokens: null,
+  });
 });

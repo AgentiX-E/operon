@@ -888,14 +888,15 @@ export interface EmbeddingClient {
   embed(texts: string[]): Promise<ReadonlyArray<ReadonlyArray<number>>>;
   stats(): Readonly<{
     schema: string; model: string; requests: number; retries: number;
-    rateLimited: number; embeddedTexts: number;
+    rateLimited: number; embeddedTexts: number; totalTokens: number;
+    maxTotalTokens: number | null; remainingTokens: number | null;
   }>;
 }
 export function createEmbeddingClient(options: {
   baseUrl: string; model: string; path?: string; apiKey?: string;
   headers?: Record<string, string>; maxBatch?: number; maxRetries?: number;
   baseDelayMs?: number; maxDelayMs?: number; timeoutMs?: number;
-  maxResponseBytes?: number; fetchImpl?: typeof fetch;
+  maxResponseBytes?: number; maxTotalTokens?: number; fetchImpl?: typeof fetch;
   sleep?: (ms: number) => Promise<void>; random?: () => number;
 }): EmbeddingClient;
 export function createHashedEmbedding(options?: { dimensions?: number }): {
@@ -920,7 +921,8 @@ export function evaluateRestBenchHybridRecall(options: {
   topK?: number; k?: number; scoring?: 'lexical' | 'bm25';
 }): Promise<{
   total: number; topK: number; scoring: 'hybrid'; baseScoring: 'lexical' | 'bm25';
-  fusion: 'rrf'; k: number; meanRecallAtK: number; allGoldAtKRate: number; mrr: number;
+  fusion: 'rrf'; k: number; embeddedTexts: number;
+  meanRecallAtK: number; allGoldAtKRate: number; mrr: number;
   tasks: Array<{
     id: string; matchedGold: number; hitAtK: number; recallAtK: number;
     firstGoldRank: number | null; allGoldAtK: boolean; ranked: string[];

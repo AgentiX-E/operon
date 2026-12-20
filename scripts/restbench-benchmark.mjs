@@ -26,6 +26,7 @@ const option = (name, fallback = null) => {
 const datasetRoot = option('--dataset', process.env.RESTBENCH_ROOT ?? '/tmp/restbench');
 const outFile = option('--out', null);
 const runLlm = flag('--llm') || process.env.OPERON_BENCH_LLM === '1';
+const runEmbed = flag('--embed') || process.env.OPERON_BENCH_EMBED === '1';
 const limit = Number(option('--llm-limit', process.env.OPERON_BENCH_LLM_LIMIT ?? '4'));
 if (!Number.isInteger(limit) || limit < 1) {
   console.error('--llm-limit must be a positive integer');
@@ -353,6 +354,71 @@ async function llmArm(datasets) {
   };
 }
 
+async function embedArm(datasets) {
+  const apiKey = process.env.OPERON_EMBED_API_KEY ?? process.env.ZHIPU_API_KEY;
+  if (!apiKey) return { status: 'not-run', reason: 'ZHIPU_API_KEY is not set' };
+  const baseUrl = process.env.OPERON_EMBED_BASE_URL ?? 'https://open.bigmodel.cn/api/paas/v4';
+  const model = process.env.OPERON_EMBED_MODEL ?? 'embedding-3';
+  const rawBudget = process.env.OPERON_EMBED_MAX_TOTAL_TOKENS;
+  const maxTotalTokens = rawBudget === undefined || rawBudget === '' ? undefined : Number(rawBudget);
+  const timeoutMs = Number(process.env.OPERON_EMBED_TIMEOUT_MS ?? '30000');
+  const client = pkg.createEmbeddingClient({
+    baseUrl, model, apiKey, maxBatch: 64, timeoutMs,
+    ...(maxTotalTokens === undefined ? {} : { maxTotalTokens }),
+  });
+  // The provider client is called only for texts not yet embedded, so the
+  // catalog documents and instructions are paid for once even though three
+  // top-k evaluations replay the same ranking.
+  const vectorsByText = new Map();
+  const embed = async (texts) => {
+    const missing = [...new Set(texts.filter((text) => !vectorsByText.has(text)))];
+    if (missing.length > 0) {
+      const fresh = await client.embed(missing);
+      for (let at = 0; at < missing.length; at += 1) vectorsByText.set(missing[at], fresh[at]);
+    }
+    return texts.map((text) => vectorsByText.get(text));
+  };
+  const arms = {};
+  for (const [name, data] of Object.entries(datasets)) {
+    const { catalog, tasks } = data;
+    const scores = { lexical: {}, bm25: {}, hybrid: {} };
+    let taskDetails = null;
+    for (const topK of [5, 10, 20]) {
+      for (const scoring of ['lexical', 'bm25']) {
+        scores[scoring][topK] = pkg.evaluateRestBenchRecall({ catalog, tasks, topK, scoring });
+      }
+      const report = await pkg.evaluateRestBenchHybridRecall({ catalog, tasks, embed, topK });
+      scores.hybrid[topK] = report;
+      if (topK === 20) {
+        taskDetails = report.tasks.map((task) => ({ ...task, ranked: task.ranked.slice(0, 5) }));
+      }
+    }
+    const retrieval = Object.fromEntries(Object.entries(scores).map(([scoring, byK]) => [scoring,
+      Object.fromEntries(Object.entries(byK).map(([topK, report]) => [topK, {
+        meanRecallAtK: round6(report.meanRecallAtK),
+        allGoldAtKRate: round6(report.allGoldAtKRate),
+        mrr: round6(report.mrr),
+      }]))]));
+    arms[name] = {
+      tasks: tasks.length,
+      model,
+      retrieval,
+      hybridDeltaAt20: {
+        vsBm25: round6(scores.hybrid[20].meanRecallAtK - scores.bm25[20].meanRecallAtK),
+        vsLexical: round6(scores.hybrid[20].meanRecallAtK - scores.lexical[20].meanRecallAtK),
+      },
+      taskDetails,
+    };
+  }
+  return {
+    status: 'measured',
+    model,
+    budget: { maxTotalTokens: maxTotalTokens ?? null, timeoutMs },
+    stats: client.stats(),
+    arms,
+  };
+}
+
 if (!fs.existsSync(datasetRoot)) {
   console.error(`dataset directory not found: ${datasetRoot}`);
   process.exit(2);
@@ -397,6 +463,17 @@ for (const [name, data] of Object.entries(datasets)) {
 if (runLlm) {
   report.llm = await llmArm(datasets);
 }
+if (runEmbed) {
+  try {
+    report.embed = await embedArm(datasets);
+  } catch (error) {
+    report.embed = {
+      status: 'error',
+      error: error?.code ?? 'E_UNKNOWN',
+      message: String(error?.message ?? error).slice(0, 300),
+    };
+  }
+}
 
 const text = `${JSON.stringify(report, null, 2)}\n`;
 if (outFile !== null) {
@@ -422,4 +499,19 @@ console.log(JSON.stringify({ deterministic: compact, llm: report.llm ? {
     const { taskDetails, ...summary } = arm;
     return [name, summary];
   })) : null,
+} : null, embed: report.embed ? {
+  status: report.embed.status,
+  reason: report.embed.reason ?? null,
+  error: report.embed.error ?? null,
+  message: report.embed.message ?? null,
+  stats: report.embed.stats ?? null,
+  budget: report.embed.budget ?? null,
+  arms: report.embed.arms ? Object.fromEntries(Object.entries(report.embed.arms).map(([name, arm]) => {
+    const { taskDetails, ...summary } = arm;
+    return [name, summary];
+  })) : null,
 } : null }, null, 2));
+if (report.embed?.status === 'error') {
+  console.error(`embedding arm failed: ${report.embed.error}: ${report.embed.message}`);
+  process.exitCode = 1;
+}

@@ -64,6 +64,26 @@ on:
         required: false
         default: '45000'
         type: string
+      run_embed:
+        description: 'Run the budgeted Zhipu embedding hybrid recall arm'
+        required: false
+        default: true
+        type: boolean
+      embed_datasets:
+        description: 'Datasets for the embedding arm: all, tmdb, spotify or a comma-separated list'
+        required: false
+        default: 'all'
+        type: string
+      embed_model:
+        description: 'Embedding model id (Zhipu OpenAI-compatible /embeddings)'
+        required: false
+        default: 'embedding-3'
+        type: string
+      embed_max_total_tokens:
+        description: 'Hard embedding token budget for the arm'
+        required: false
+        default: '200000'
+        type: string
   push:
     branches: [master]
     paths:
@@ -133,6 +153,21 @@ jobs:
             --max-total-tokens "${{ inputs.max_total_tokens }}" \
             --out restbench-report-llm.json
 
+      - name: Run budgeted embedding hybrid recall arm
+        if: github.event_name == 'workflow_dispatch' && inputs.run_embed
+        env:
+          RESTBENCH_ROOT: ${{ runner.temp }}/restbench
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          OPERON_EMBED_BASE_URL: https://open.bigmodel.cn/api/paas/v4
+          OPERON_EMBED_MODEL: ${{ inputs.embed_model }}
+          OPERON_EMBED_MAX_TOTAL_TOKENS: ${{ inputs.embed_max_total_tokens }}
+          OPERON_EMBED_TIMEOUT_MS: '30000'
+          OPERON_BENCH_EMBED: '1'
+        run: |
+          node scripts/restbench-benchmark.mjs --dataset "$RESTBENCH_ROOT" --embed \
+            --datasets "${{ inputs.embed_datasets }}" \
+            --out restbench-report-embed.json
+
       - name: Publish benchmark summary
         if: always()
         run: |
@@ -161,6 +196,23 @@ jobs:
               }
             }
           }
+          if (fs.existsSync('restbench-report-embed.json')) {
+            const embed = JSON.parse(fs.readFileSync('restbench-report-embed.json', 'utf8')).embed;
+            lines.push('', '## Budgeted embedding hybrid recall arm', '');
+            const es = embed?.stats ?? null;
+            const state = embed?.reason ? ` (${embed.reason})` : '';
+            const failure = embed?.error ? ` (${embed.error}: ${embed.message})` : '';
+            const statsLine = es ? `; model ${es.model}; requests ${es.requests}; retries ${es.retries}; rateLimited ${es.rateLimited}; unique texts ${es.embeddedTexts}; tokens ${es.totalTokens}/${es.maxTotalTokens ?? 'unbounded'}` : '';
+            lines.push(`status: ${embed?.status ?? 'absent'}${state}${failure}${statsLine}`, '');
+            if (embed?.arms) {
+              lines.push('| dataset | n | recall@20 lexical / BM25 / hybrid | Δ hybrid−BM25 | MRR lexical / BM25 / hybrid | all-gold@20 lexical / BM25 / hybrid |', '|---|---|---|---|---|---|');
+              for (const [name, a] of Object.entries(embed.arms)) {
+                const r = a.retrieval;
+                const delta = a.hybridDeltaAt20.vsBm25;
+                lines.push(`| ${name} | ${a.tasks} | ${r.lexical[20].meanRecallAtK.toFixed(4)} / ${r.bm25[20].meanRecallAtK.toFixed(4)} / ${r.hybrid[20].meanRecallAtK.toFixed(4)} | ${delta >= 0 ? '+' : ''}${delta.toFixed(4)} | ${r.lexical[20].mrr.toFixed(4)} / ${r.bm25[20].mrr.toFixed(4)} / ${r.hybrid[20].mrr.toFixed(4)} | ${r.lexical[20].allGoldAtKRate.toFixed(3)} / ${r.bm25[20].allGoldAtKRate.toFixed(3)} / ${r.hybrid[20].allGoldAtKRate.toFixed(3)} |`);
+              }
+            }
+          }
           fs.writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
           console.log(lines.join('\n'));
           NODE
@@ -173,4 +225,5 @@ jobs:
           path: |
             restbench-report.json
             restbench-report-llm.json
+            restbench-report-embed.json
           if-no-files-found: ignore
