@@ -216,6 +216,17 @@ test('ENVIRONMENT resolves targets per environment without cross-environment fal
   }, 'ping'), errorOf(API_SKILL_ERRORS.ENV_UNAVAILABLE));
   assert.throws(() => resolveTarget(CATALOG, 'createOrder', 'prod', { query: { q: {} } }),
     errorOf(API_SKILL_ERRORS.INPUT));
+
+  const oddTemplates = {
+    operations: [{ operationId: 'odd', method: 'GET', pathTemplate: '/x/{unclosed' }],
+    environments: { 'non-prod': { baseUrl: 'https://api.example.com' } },
+  };
+  assert.equal(resolveTarget(oddTemplates, 'odd').path, '/x/{unclosed');
+  const emptyBrace = {
+    operations: [{ operationId: 'odd', method: 'GET', pathTemplate: '/x/{}/tail' }],
+    environments: { 'non-prod': { baseUrl: 'https://api.example.com' } },
+  };
+  assert.equal(resolveTarget(emptyBrace, 'odd').path, '/x/{}/tail');
 });
 
 test('EVALUATION runs only through the staff proxy, binds outputs and hashes its evidence', async () => {

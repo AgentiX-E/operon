@@ -11,7 +11,7 @@
 
 import { hash } from '../hash.mjs';
 import {
-  API_SKILL_ERRORS, ApiSkillError, inputError, isObject, deepFreeze,
+  API_SKILL_ERRORS, ApiSkillError, inputError, isObject, deepFreeze, mapTemplateParams,
 } from './internal.mjs';
 import { validateSkill } from './validate.mjs';
 import { resolveTarget } from './environment.mjs';
@@ -63,7 +63,10 @@ function prodBaseOf(catalog) {
 
 function templatePlaceholders(template) {
   const values = {};
-  for (const match of template.matchAll(/\{([^}]+)\}/g)) values[match[1]] = match[1];
+  mapTemplateParams(template, (name) => {
+    values[name] = name;
+    return '';
+  });
   return values;
 }
 

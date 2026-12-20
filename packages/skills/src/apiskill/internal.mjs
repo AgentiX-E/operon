@@ -57,3 +57,28 @@ export function upperSnake(name) {
     .replace(/^_+|_+$/g, '')
     .toUpperCase();
 }
+
+/** Replace `{name}` placeholders with a linear scanner (no backtracking regex). */
+export function mapTemplateParams(template, mapper) {
+  let out = '';
+  let at = 0;
+  while (at < template.length) {
+    const open = template.indexOf('{', at);
+    if (open === -1) {
+      out += template.slice(at);
+      break;
+    }
+    const close = template.indexOf('}', open + 1);
+    if (close === -1) {
+      out += template.slice(at);
+      break;
+    }
+    if (close === open + 1) {
+      out += template.slice(at, close + 1);
+    } else {
+      out += template.slice(at, open) + mapper(template.slice(open + 1, close));
+    }
+    at = close + 1;
+  }
+  return out;
+}

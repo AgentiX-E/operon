@@ -7,7 +7,7 @@
 // from one environment to another: a missing base URL is a typed error.
 
 import {
-  API_SKILL_ERRORS, ApiSkillError, inputError, isObject, deepFreeze,
+  API_SKILL_ERRORS, ApiSkillError, inputError, isObject, deepFreeze, mapTemplateParams,
 } from './internal.mjs';
 
 export const API_SKILL_ENVIRONMENTS = Object.freeze(['non-prod', 'prod']);
@@ -32,7 +32,7 @@ function findOperation(catalog, operationOrId) {
 }
 
 function pathWithValues(template, values) {
-  return template.replace(/\{([^}]+)\}/g, (_, name) => {
+  return mapTemplateParams(template, (name) => {
     const value = values[name];
     if (typeof value !== 'string' && typeof value !== 'number') {
       throw fail(API_SKILL_ERRORS.PATH_PARAM, `path parameter ${name} is not bound`, { parameter: name });
