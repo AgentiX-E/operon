@@ -860,11 +860,13 @@ export function bootstrapPairedDelta(values: number[], options?: {
 }): PairedDeltaSummary;
 export const API_SKILL_JUDGE_SCHEMA: 'operon.apiskill.judge/v1';
 export const JUDGE_VERDICTS: ReadonlyArray<'correct' | 'incorrect'>;
+export const JUDGE_MODES: ReadonlyArray<'path' | 'answer'>;
 export interface JudgeVerdict { verdict: 'correct' | 'incorrect'; correct: boolean; reason: string; }
-export function buildJudgeMessages(task: Record<string, unknown>, prediction: unknown): ChatMessage[];
+export function buildJudgeMessages(task: Record<string, unknown>, prediction: unknown, options?: { mode?: 'path' | 'answer' }): ChatMessage[];
 export function parseJudgeVerdict(content: unknown): JudgeVerdict;
 export interface RestBenchJudgeReport {
   schema: string;
+  mode: 'path' | 'answer';
   total: number;
   judged: number;
   correct: number;
@@ -876,6 +878,7 @@ export function evaluateRestBenchWithJudge(options: {
   chat: ChatClient;
   tasks: Array<Record<string, unknown>>;
   predictions?: Record<string, unknown>;
+  mode?: 'path' | 'answer';
 }): Promise<RestBenchJudgeReport>;
 export const API_SKILL_EMBEDDING_SCHEMA: 'operon.apiskill.embedding/v1';
 export const EMBEDDING_DEFAULTS: Readonly<{

@@ -13,31 +13,61 @@ import { extractJsonObject } from './chat.mjs';
 
 export const API_SKILL_JUDGE_SCHEMA = 'operon.apiskill.judge/v1';
 export const JUDGE_VERDICTS = Object.freeze(['correct', 'incorrect']);
+export const JUDGE_MODES = Object.freeze(['path', 'answer']);
 
 const JUDGE_SYSTEM = 'You are a strict benchmark judge for API-planning tasks. '
   + 'Decide whether the predicted API call path would achieve the same goal as the reference path for the user instruction. '
   + 'Reply with one JSON object only: {"verdict":"correct"|"incorrect","reason":"short explanation"}. '
   + 'Do not judge wording; judge whether the outcome and side effects of the predicted path match the reference.';
 
+const ANSWER_JUDGE_SYSTEM = 'You are a strict benchmark judge for API-using tasks. '
+  + 'Decide whether the final answer produced by an agent satisfies the user instruction. '
+  + 'Reply with one JSON object only: {"verdict":"correct"|"incorrect","reason":"short explanation"}. '
+  + 'Judge the outcome the answer states, not its wording; an answer that is evasive, contradicts itself '
+  + 'or ignores a stated constraint is incorrect.';
+
+function assertMode(mode) {
+  if (mode === undefined) return 'path';
+  if (!JUDGE_MODES.includes(mode)) throw inputError(`judge mode ${String(mode)} is not path or answer`);
+  return mode;
+}
+
+function resolveMode(options) {
+  if (options === undefined) return 'path';
+  if (!isObject(options)) throw inputError('judge options must be an object');
+  return assertMode(options.mode);
+}
+
 function pathLines(solution) {
   return normalizeRestBenchSolution(solution).map((entry) => `${entry.method} ${entry.path}`);
 }
 
-/** Build the chat messages sent to the judge for one task. */
-export function buildJudgeMessages(task, prediction) {
+/**
+ * Build the chat messages sent to the judge for one task. `options.mode` is
+ * `path` (default: does the predicted API path reach the reference goal?) or
+ * `answer` (does the final answer satisfy the instruction?).
+ */
+export function buildJudgeMessages(task, prediction, options) {
   if (!isObject(task) || typeof task.instruction !== 'string' || task.instruction.trim() === '') {
     throw inputError('judge task needs a non-empty instruction');
   }
+  const mode = resolveMode(options);
   if (prediction === undefined || prediction === null) {
     throw inputError('judge needs a prediction');
   }
-  const payload = {
-    instruction: task.instruction,
-    referencePath: pathLines(task.solution),
-    predictedPath: pathLines(prediction),
-  };
+  const payload = mode === 'answer'
+    ? {
+      instruction: task.instruction,
+      finalAnswer: prediction,
+      ...(task.answer === undefined ? {} : { referenceAnswer: task.answer }),
+    }
+    : {
+      instruction: task.instruction,
+      referencePath: pathLines(task.solution),
+      predictedPath: pathLines(prediction),
+    };
   return deepFreeze([
-    { role: 'system', content: JUDGE_SYSTEM },
+    { role: 'system', content: mode === 'answer' ? ANSWER_JUDGE_SYSTEM : JUDGE_SYSTEM },
     { role: 'user', content: JSON.stringify(payload) },
   ]);
 }
@@ -65,14 +95,31 @@ function predictionOf(predictions, id) {
   return value;
 }
 
+// A final answer may be any JSON value: a number, a boolean, a list or an
+// object. Blank strings, non-finite numbers and non-JSON values (functions,
+// symbols, bigints) count as no answer rather than consuming a model call.
+function answerOf(predictions, id) {
+  if (!Object.prototype.hasOwnProperty.call(predictions, id)) return null;
+  const value = predictions[id];
+  if (value === undefined || value === null) return null;
+  if (typeof value === 'string') return value.trim() === '' ? null : value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'boolean' || Array.isArray(value)) return value;
+  if (typeof value === 'object') return value;
+  return null;
+}
+
 /**
- * Judge every task's predicted path against its gold path. Options: `chat`
- * (client from `createChatClient`), `tasks`, `predictions`. Tasks without a
- * prediction are scored incorrect without a model call.
+ * Judge every task's prediction. Options: `chat` (client from
+ * `createChatClient`), `tasks`, `predictions`, `mode` (`path`, the default,
+ * compares the predicted API path with the gold path; `answer` judges a final
+ * answer against the instruction, the RESTBench success-rate question). Tasks
+ * without a prediction are scored incorrect without a model call.
  */
 export async function evaluateRestBenchWithJudge(options = {}) {
   if (!isObject(options)) throw inputError('evaluateRestBenchWithJudge needs an options object');
   const { chat, tasks } = options;
+  const mode = assertMode(options.mode);
   const predictions = options.predictions === undefined ? {} : options.predictions;
   if (!isObject(chat) || typeof chat.chat !== 'function') {
     throw inputError('evaluateRestBenchWithJudge needs a chat client');
@@ -100,12 +147,12 @@ export async function evaluateRestBenchWithJudge(options = {}) {
   let judged = 0;
   let correct = 0;
   for (const { id, task } of validated) {
-    const prediction = predictionOf(predictions, id);
+    const prediction = mode === 'answer' ? answerOf(predictions, id) : predictionOf(predictions, id);
     if (prediction === null) {
       records.push({ id, verdict: 'incorrect', correct: false, reason: 'no prediction', judged: false });
       continue;
     }
-    const messages = buildJudgeMessages(task, prediction);
+    const messages = buildJudgeMessages(task, prediction, { mode });
     const response = await chat.chat(messages);
     const verdict = parseJudgeVerdict(response.content);
     judged += 1;
@@ -117,6 +164,7 @@ export async function evaluateRestBenchWithJudge(options = {}) {
   const total = records.length;
   return deepFreeze({
     schema: API_SKILL_JUDGE_SCHEMA,
+    mode,
     total,
     judged,
     correct,

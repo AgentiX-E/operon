@@ -146,3 +146,102 @@ test('evaluateRestBenchWithJudge validates options, tasks and predictions', asyn
     chat, tasks: [{ id: 7, instruction: 'x', solution: ['GET /a'] }], predictions: { 7: ['GET /a'] },
   }), isCode(API_SKILL_ERRORS.PLANNER_HTTP));
 });
+
+test('buildJudgeMessages builds a final-answer judge payload in answer mode', () => {
+  const task = { instruction: 'how many movies did X direct', solution: ['GET /search/person'], answer: '3 movies' };
+  const messages = buildJudgeMessages(task, { count: 3 }, { mode: 'answer' });
+  assert.equal(messages[0].role, 'system');
+  assert.match(messages[0].content, /final answer/);
+  const payload = JSON.parse(messages[1].content);
+  assert.equal(payload.instruction, task.instruction);
+  assert.deepEqual(payload.finalAnswer, { count: 3 });
+  assert.equal(payload.referenceAnswer, '3 movies');
+
+  const withoutGold = buildJudgeMessages(
+    { instruction: task.instruction, solution: task.solution }, '3 movies', { mode: 'answer' },
+  );
+  assert.equal('referenceAnswer' in JSON.parse(withoutGold[1].content), false);
+
+  const path = buildJudgeMessages(TASKS[0], ['GET /trending'], { mode: 'path' });
+  assert.deepEqual(JSON.parse(path[1].content), {
+    instruction: TASKS[0].instruction,
+    referencePath: ['GET /trending', 'GET /credits'],
+    predictedPath: ['GET /trending'],
+  });
+
+  assert.throws(() => buildJudgeMessages(TASKS[0], ['GET /x'], { mode: 'unknown' }),
+    isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => buildJudgeMessages(TASKS[0], ['GET /x'], 'answer'), isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => buildJudgeMessages(TASKS[0], 'answer', null), isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => buildJudgeMessages(TASKS[0], undefined, { mode: 'answer' }), isCode(API_SKILL_ERRORS.INPUT));
+});
+
+test('evaluateRestBenchWithJudge scores final answers when mode is answer', async () => {
+  const calls = [];
+  const server = await serve(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const parsed = JSON.parse(body);
+    calls.push(JSON.parse(parsed.messages[1].content));
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      choices: [{ message: { content: '{"verdict":"correct","reason":"satisfies the instruction"}' } }],
+      usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+    }));
+  });
+  try {
+    const chat = createChatClient({ provider: 'deepseek', model: 'deepseek-chat', baseUrl: server.baseUrl });
+    const tasks = [
+      { id: 'a1', instruction: 'count movies', solution: ['GET /x'], answer: '3' },
+      { id: 'a2', instruction: 'name director', solution: ['GET /y'] },
+      { id: 'a3', instruction: 'flag exists', solution: ['GET /z'] },
+      { id: 'a4', instruction: 'list titles', solution: ['GET /w'] },
+      { id: 'a5', instruction: 'empty answer', solution: ['GET /e'] },
+      { id: 'a6', instruction: 'unanswered task', solution: ['GET /u'] },
+    ];
+    const report = await evaluateRestBenchWithJudge({
+      chat,
+      tasks,
+      mode: 'answer',
+      predictions: { a1: 3, a2: { director: 'Sofia Coppola' }, a3: false, a4: ['A', 'B'], a5: '   ' },
+    });
+    assert.equal(report.schema, API_SKILL_JUDGE_SCHEMA);
+    assert.equal(report.mode, 'answer');
+    assert.equal(report.total, 6);
+    assert.equal(report.judged, 4);
+    assert.equal(report.correct, 4);
+    assert.equal(report.rate, 4 / 6);
+    assert.equal(calls.length, 4);
+    assert.equal(report.tasks[5].judged, false);
+    assert.deepEqual(calls[0], { instruction: 'count movies', finalAnswer: 3, referenceAnswer: '3' });
+    assert.deepEqual(calls[1], { instruction: 'name director', finalAnswer: { director: 'Sofia Coppola' } });
+    assert.deepEqual(calls[2], { instruction: 'flag exists', finalAnswer: false });
+    assert.deepEqual(calls[3], { instruction: 'list titles', finalAnswer: ['A', 'B'] });
+    assert.equal(report.tasks[4].judged, false);
+    assert.equal(report.tasks[4].reason, 'no prediction');
+
+    const skipped = await evaluateRestBenchWithJudge({
+      chat,
+      tasks,
+      mode: 'answer',
+      predictions: { a1: undefined, a2: null, a3: { toString() { return 'not-json-value'; } }, a4: Number.NaN, a5: () => 1 },
+    });
+    assert.equal(skipped.judged, 1);
+    for (const index of [0, 1, 3, 4, 5]) assert.equal(skipped.tasks[index].judged, false);
+
+    const pathReport = await evaluateRestBenchWithJudge({
+      chat, tasks: [tasks[0]], predictions: { a1: ['GET /x'] }, mode: 'path',
+    });
+    assert.equal(pathReport.mode, 'path');
+    assert.deepEqual(calls.at(-1).predictedPath, ['GET /x']);
+  } finally {
+    await server.close();
+  }
+});
+
+test('evaluateRestBenchWithJudge refuses an unknown judge mode', async () => {
+  const chat = createChatClient({ model: 'm', baseUrl: 'http://127.0.0.1:1' });
+  await assert.rejects(() => evaluateRestBenchWithJudge({
+    chat, tasks: TASKS, mode: 'score',
+  }), isCode(API_SKILL_ERRORS.INPUT));
+});

@@ -43,7 +43,7 @@ export {
   createChatClient, createChatPlanner, extractJsonObject,
   RESTBENCH_BENCHMARK_SCHEMA, scoreRestBenchTask, restBenchRecordsToTasks, summarizeRestBench,
   skillSolutionPaths, bootstrapPairedDelta,
-  API_SKILL_JUDGE_SCHEMA, JUDGE_VERDICTS, buildJudgeMessages, parseJudgeVerdict, evaluateRestBenchWithJudge,
+  API_SKILL_JUDGE_SCHEMA, JUDGE_VERDICTS, JUDGE_MODES, buildJudgeMessages, parseJudgeVerdict, evaluateRestBenchWithJudge,
   API_SKILL_EMBEDDING_SCHEMA, EMBEDDING_DEFAULTS, createEmbeddingClient,
   createHashedEmbedding, cosineSimilarity,
   RRF_K, reciprocalRankFusion, rankCatalogOperationsHybrid, evaluateRestBenchHybridRecall,

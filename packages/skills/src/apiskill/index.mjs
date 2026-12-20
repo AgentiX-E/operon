@@ -67,7 +67,7 @@ export {
   skillSolutionPaths, bootstrapPairedDelta,
 } from './benchmark.mjs';
 export {
-  API_SKILL_JUDGE_SCHEMA, JUDGE_VERDICTS, buildJudgeMessages, parseJudgeVerdict, evaluateRestBenchWithJudge,
+  API_SKILL_JUDGE_SCHEMA, JUDGE_VERDICTS, JUDGE_MODES, buildJudgeMessages, parseJudgeVerdict, evaluateRestBenchWithJudge,
 } from './judge.mjs';
 export {
   API_SKILL_EMBEDDING_SCHEMA, EMBEDDING_DEFAULTS, createEmbeddingClient,

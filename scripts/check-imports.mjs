@@ -121,7 +121,7 @@ const required = {
     'API_SKILL_CHAT_SCHEMA', 'CHAT_DEFAULTS', 'createChatClient', 'createChatPlanner', 'extractJsonObject',
     'RESTBENCH_BENCHMARK_SCHEMA', 'scoreRestBenchTask', 'restBenchRecordsToTasks', 'summarizeRestBench',
     'skillSolutionPaths', 'bootstrapPairedDelta',
-    'API_SKILL_JUDGE_SCHEMA', 'JUDGE_VERDICTS', 'buildJudgeMessages', 'parseJudgeVerdict',
+    'API_SKILL_JUDGE_SCHEMA', 'JUDGE_VERDICTS', 'JUDGE_MODES', 'buildJudgeMessages', 'parseJudgeVerdict',
     'evaluateRestBenchWithJudge'],
   workflow: ['WorkflowError', 'WORKFLOW_ERRORS', 'validateDefinition', 'compileDefinition', 'collectCalls',
     'evaluate', 'evaluateArg', 'evaluationOrLiteral', 'initialState', 'stepOnce', 'runProgram',
