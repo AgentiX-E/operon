@@ -35,6 +35,8 @@ export const API_SKILL_ERRORS = Object.freeze({
   EGRESS_TIMEOUT: 'E_EGRESS_TIMEOUT',
   EGRESS_TRANSPORT: 'E_EGRESS_TRANSPORT',
   SECRET_MISSING: 'E_APISKILL_SECRET_MISSING',
+  PLANNER_HTTP: 'E_APISKILL_PLANNER_HTTP',
+  PLANNER_RESPONSE: 'E_APISKILL_PLANNER_RESPONSE',
 });
 
 export class ApiSkillError extends Error {
@@ -51,6 +53,14 @@ export class ProxyError extends ApiSkillError {
   constructor(code, message, details = {}) {
     super(code, message, details);
     this.name = 'ProxyError';
+  }
+}
+
+/** Typed HTTP planner adapter failure (`E_APISKILL_PLANNER_*`). */
+export class PlannerError extends ApiSkillError {
+  constructor(code, message, details = {}) {
+    super(code, message, details);
+    this.name = 'PlannerError';
   }
 }
 

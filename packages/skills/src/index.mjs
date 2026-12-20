@@ -13,7 +13,7 @@ export {
 } from './review.mjs';
 export { hash, canonical } from './hash.mjs';
 export {
-  API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError, ProxyError,
+  API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError, ProxyError, PlannerError,
   ingestApiSkill, classifyEnvironment, normalizePathTemplate,
   composeSkill, API_SKILL_ENVIRONMENT_PARAMETER, validateSkill,
   toArazzo, ARAZZO_VERSION,
@@ -21,6 +21,7 @@ export {
   PROJECTION_DEFAULT_MAX_BYTES, projectResponse,
   API_SKILL_MCP_SCHEMA, toMcpTools,
   API_SKILL_PLANNER_SCHEMA, plannerCatalogView, planSkill,
+  API_SKILL_HTTP_PLANNER_SCHEMA, HTTP_PLANNER_DEFAULTS, createOpenAICompatiblePlanner,
   API_SKILL_RUNTIME_SCHEMA, ARAZZO_RUNTIME_DEFAULT_MAX_TRANSITIONS, fromArazzo, executeSkill, runArazzo,
   API_SKILL_A2A_SCHEMA, A2A_PROTOCOL_VERSION, toA2ASkills,
   normalizeRestBenchPath, normalizeRestBenchSolution, isSubsequence, evaluateRestBench,

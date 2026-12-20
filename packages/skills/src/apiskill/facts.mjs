@@ -129,6 +129,10 @@ function validateReleaseChangeSet(changeSet) {
   if (!isObject(changeSet.evaluation)) throw invalid('changeSet evaluation must be an object');
   requireDigest(changeSet.evaluation.digest, 'evaluation digest');
   requireNonEmptyString(changeSet.requestedBy, 'requestedBy');
+  if (changeSet.tenant !== undefined && changeSet.tenant !== null
+    && (typeof changeSet.tenant !== 'string' || changeSet.tenant.trim() === '')) {
+    throw invalid('changeSet tenant must be a non-empty string or null');
+  }
   requireWhitelistList(changeSet.networkWhitelist, 'prod', true, 'networkWhitelist');
   requireWhitelistList(changeSet.evaluationNetwork, 'non-prod', false, 'evaluationNetwork');
   requireDisjoint(changeSet.networkWhitelist, changeSet.evaluationNetwork);
@@ -142,6 +146,10 @@ function validateRequestedPayload(payload) {
   requireDigest(payload.catalogDigest, 'catalog digest');
   requireDigest(payload.evaluationDigest, 'evaluation digest');
   requireNonEmptyString(payload.requestedBy, 'requestedBy');
+  if (payload.tenant !== undefined && payload.tenant !== null
+    && (typeof payload.tenant !== 'string' || payload.tenant.trim() === '')) {
+    throw invalid('requested tenant must be a non-empty string or null');
+  }
   requireWhitelistList(payload.networkWhitelist, 'prod', true, 'networkWhitelist');
   requireWhitelistList(payload.evaluationNetwork, 'non-prod', false, 'evaluationNetwork');
   requireDisjoint(payload.networkWhitelist, payload.evaluationNetwork);
@@ -213,6 +221,7 @@ export function releaseRequestedFact(options = {}) {
     evaluationDigest: changeSet.evaluation.digest,
     networkWhitelist: changeSet.networkWhitelist,
     evaluationNetwork: changeSet.evaluationNetwork,
+    tenant: changeSet.tenant ?? null,
     requestedBy: changeSet.requestedBy,
   };
   validateRequestedPayload(payload);

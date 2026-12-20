@@ -1,0 +1,321 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import {
+  API_SKILL_ERRORS, PlannerError, API_SKILL_HTTP_PLANNER_SCHEMA, HTTP_PLANNER_DEFAULTS,
+  createOpenAICompatiblePlanner, ingestApiSkill, composeSkill, planSkill,
+} from '../src/index.mjs';
+
+const isCode = (code) => (err) => err.code === code;
+
+async function serve(handler) {
+  const server = createServer(handler);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    port,
+    close: () => new Promise((resolve) => {
+      server.closeAllConnections();
+      server.close(() => resolve());
+    }),
+  };
+}
+
+const VALID_SKILL = {
+  schema: 'operon.apiskill.skill/v1',
+  name: 'demo',
+  version: '0.1.0',
+  task: 'demo',
+  inputs: {},
+  steps: [],
+};
+
+test('HTTP planner validates its configuration and defaults provider, path and sampling', () => {
+  assert.throws(() => createOpenAICompatiblePlanner(null), isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => createOpenAICompatiblePlanner([]), isCode(API_SKILL_ERRORS.INPUT));
+  const base = { model: 'm', baseUrl: 'https://api.example.com/v1/' };
+  for (const model of [undefined, '', '   ', 5]) {
+    assert.throws(() => createOpenAICompatiblePlanner({ ...base, model }), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  assert.throws(() => createOpenAICompatiblePlanner({ ...base, provider: '' }), isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => createOpenAICompatiblePlanner({ ...base, provider: 5 }), isCode(API_SKILL_ERRORS.INPUT));
+  for (const baseUrl of [undefined, '', '   ', 5]) {
+    assert.throws(() => createOpenAICompatiblePlanner({ model: 'm', baseUrl }), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  for (const baseUrl of ['not a url', 'ftp://example.com', 'https://user:pass@example.com',
+    'https://example.com/v1?x=1', 'https://example.com/v1#frag']) {
+    assert.throws(() => createOpenAICompatiblePlanner({ model: 'm', baseUrl }), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  for (const path of [5, 'chat', '/chat?x=1', '/chat#x']) {
+    assert.throws(() => createOpenAICompatiblePlanner({ ...base, path }), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  for (const apiKey of ['', '   ', 5]) {
+    assert.throws(() => createOpenAICompatiblePlanner({ ...base, apiKey }), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  for (const timeoutMs of [0, 1.5, '100', null]) {
+    assert.throws(() => createOpenAICompatiblePlanner({ ...base, timeoutMs }), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  assert.throws(() => createOpenAICompatiblePlanner({ ...base, maxResponseBytes: 0 }),
+    isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => createOpenAICompatiblePlanner({ ...base, maxTokens: 0 }),
+    isCode(API_SKILL_ERRORS.INPUT));
+  for (const temperature of [-0.1, 2.1, NaN, '0']) {
+    assert.throws(() => createOpenAICompatiblePlanner({ ...base, temperature }),
+      isCode(API_SKILL_ERRORS.INPUT));
+  }
+  assert.throws(() => createOpenAICompatiblePlanner({ ...base, responseFormat: 'yes' }),
+    isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => createOpenAICompatiblePlanner({ ...base, fetchImpl: null }),
+    isCode(API_SKILL_ERRORS.INPUT));
+  for (const headers of [null, [], { '': 'x' }, { 'X-A': 5 }, { 'X-A': '   ' },
+    { 'X-A\nB': 'v' }, { 'X-A': 'v\n1' }]) {
+    assert.throws(() => createOpenAICompatiblePlanner({ ...base, headers }),
+      isCode(API_SKILL_ERRORS.INPUT));
+  }
+  const planner = createOpenAICompatiblePlanner({ model: ' m ', baseUrl: 'https://api.example.com' });
+  assert.equal(Object.isFrozen(planner), true);
+  assert.equal(planner.schema, API_SKILL_HTTP_PLANNER_SCHEMA);
+  assert.equal(planner.provider, HTTP_PLANNER_DEFAULTS.provider);
+  assert.equal(planner.model, 'm');
+  assert.equal(typeof planner.propose, 'function');
+});
+
+test('HTTP planner sends one chat-completions request and parses fenced JSON content', async () => {
+  const captured = [];
+  const server = await serve(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    captured.push({ method: req.method, url: req.url, headers: req.headers, body: JSON.parse(body) });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      choices: [{ message: { content: `Here is the plan:\n\`\`\`json\n${JSON.stringify(VALID_SKILL)}\n\`\`\`` } }],
+    }));
+  });
+  try {
+    let wrapperCalls = 0;
+    const planner = createOpenAICompatiblePlanner({
+      provider: ' deepseek ',
+      model: ' deepseek-chat ',
+      baseUrl: `${server.baseUrl}/v1/`,
+      path: '/chat/completions',
+      apiKey: ' sk-secret ',
+      headers: { 'X-Trace': 'trace-1', Authorization: 'Bearer ignored' },
+      timeoutMs: 2000,
+      maxTokens: 321,
+      temperature: 0.2,
+      responseFormat: true,
+      fetchImpl: (url, init) => {
+        wrapperCalls += 1;
+        return fetch(url, init);
+      },
+    });
+    assert.equal(planner.provider, 'deepseek');
+    assert.equal(planner.model, 'deepseek-chat');
+    const request = { task: 'get an order', skillSchema: 'operon.apiskill.skill/v1', catalog: { operations: [] } };
+    const proposed = await planner.propose(request);
+    assert.deepEqual(proposed, VALID_SKILL);
+    assert.equal(wrapperCalls, 1);
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].method, 'POST');
+    assert.equal(captured[0].url, '/v1/chat/completions');
+    assert.equal(captured[0].headers.authorization, 'Bearer sk-secret');
+    assert.equal(captured[0].headers['x-trace'], 'trace-1');
+    assert.equal(captured[0].headers['content-type'], 'application/json');
+    assert.equal(captured[0].body.model, 'deepseek-chat');
+    assert.equal(captured[0].body.temperature, 0.2);
+    assert.equal(captured[0].body.max_tokens, 321);
+    assert.deepEqual(captured[0].body.response_format, { type: 'json_object' });
+    assert.deepEqual(captured[0].body.messages.map((message) => message.role), ['system', 'user']);
+    assert.deepEqual(JSON.parse(captured[0].body.messages[1].content), request);
+    assert.equal(JSON.stringify(planner).includes('sk-secret'), false);
+
+    await assert.rejects(() => planner.propose(null), isCode(API_SKILL_ERRORS.INPUT));
+    await assert.rejects(() => planner.propose([]), isCode(API_SKILL_ERRORS.INPUT));
+  } finally {
+    await server.close();
+  }
+});
+
+test('HTTP planner accepts object content and omits optional key and response format', async () => {
+  const captured = [];
+  const server = await serve(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    captured.push({ headers: req.headers, body: JSON.parse(body) });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { content: VALID_SKILL } }] }));
+  });
+  try {
+    const planner = createOpenAICompatiblePlanner({
+      model: 'local-model', baseUrl: server.baseUrl, responseFormat: false, maxTokens: 16, temperature: 0,
+    });
+    const proposed = await planner.propose({ task: 't', skillSchema: 's', catalog: {} });
+    assert.deepEqual(proposed, VALID_SKILL);
+    assert.equal(captured[0].headers.authorization, undefined);
+    assert.equal('response_format' in captured[0].body, false);
+    assert.equal(captured[0].body.max_tokens, 16);
+    assert.equal(captured[0].body.temperature, 0);
+  } finally {
+    await server.close();
+  }
+});
+
+test('HTTP planner maps transport, status and timeout failures without leaking secrets', async () => {
+  const failing = await serve((req, res) => {
+    res.writeHead(429, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: 'quota exhausted', token: 'sk-secret' }));
+  });
+  try {
+    const planner = createOpenAICompatiblePlanner({
+      model: 'm', baseUrl: failing.baseUrl, apiKey: 'sk-secret', path: '/chat/completions',
+    });
+    await assert.rejects(() => planner.propose({ task: 't' }), (err) => {
+      assert.equal(err instanceof PlannerError, true);
+      assert.equal(err.code, API_SKILL_ERRORS.PLANNER_HTTP);
+      assert.match(err.message, /HTTP 429/);
+      assert.equal(err.message.includes('sk-secret'), false);
+      assert.equal(err.message.includes('quota'), false);
+      return true;
+    });
+  } finally {
+    await failing.close();
+  }
+
+  // A closed port is a real connection failure.
+  const closed = await serve((req, res) => res.end());
+  const closedUrl = closed.baseUrl;
+  await closed.close();
+  const unreachable = createOpenAICompatiblePlanner({ model: 'm', baseUrl: closedUrl, timeoutMs: 2000 });
+  await assert.rejects(() => unreachable.propose({ task: 't' }), (err) => {
+    assert.equal(err.code, API_SKILL_ERRORS.PLANNER_HTTP);
+    assert.match(err.message, /planner request failed:/);
+    return true;
+  });
+
+  // A handler that never answers trips the injected timeout.
+  const slow = await serve(() => {});
+  try {
+    const impatient = createOpenAICompatiblePlanner({ model: 'm', baseUrl: slow.baseUrl, timeoutMs: 20 });
+    await assert.rejects(() => impatient.propose({ task: 't' }), (err) => {
+      assert.equal(err.code, API_SKILL_ERRORS.PLANNER_HTTP);
+      assert.match(err.message, /timed out after 20ms/);
+      return true;
+    });
+  } finally {
+    await slow.close();
+  }
+});
+
+test('HTTP planner reports every malformed response shape as PLANNER_RESPONSE', async () => {
+  const cases = [
+    { status: 200, body: 'not json', pattern: /not JSON/ },
+    { status: 200, body: JSON.stringify(null), pattern: /no message content/ },
+    { status: 200, body: JSON.stringify([]), pattern: /no message content/ },
+    { status: 200, body: JSON.stringify({ choices: [] }), pattern: /no message content/ },
+    { status: 200, body: JSON.stringify({ choices: [{}] }), pattern: /no message content/ },
+    { status: 200, body: JSON.stringify({ choices: [{ message: {} }] }), pattern: /no message content/ },
+    { status: 200, body: JSON.stringify({ choices: [{ message: { content: 5 } }] }), pattern: /no message content/ },
+    {
+      status: 200,
+      body: JSON.stringify({ choices: [{ message: { content: 'no object here' } }] }),
+      pattern: /not a JSON object/,
+    },
+    {
+      status: 200,
+      body: JSON.stringify({ choices: [{ message: { content: '{unclosed' } }] }),
+      pattern: /not a JSON object/,
+    },
+    {
+      status: 200,
+      body: JSON.stringify({ choices: [{ message: { content: '{broken}' } }] }),
+      pattern: /not valid JSON/,
+    },
+  ];
+  for (const testCase of cases) {
+    const server = await serve((req, res) => {
+      res.writeHead(testCase.status, { 'content-type': 'application/json' });
+      res.end(testCase.body);
+    });
+    try {
+      const planner = createOpenAICompatiblePlanner({ model: 'm', baseUrl: server.baseUrl });
+      await assert.rejects(() => planner.propose({ task: 't' }), (err) => {
+        assert.equal(err instanceof PlannerError, true);
+        assert.equal(err.code, API_SKILL_ERRORS.PLANNER_RESPONSE, testCase.body);
+        assert.match(err.message, testCase.pattern);
+        return true;
+      });
+    } finally {
+      await server.close();
+    }
+  }
+
+  const huge = await serve((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(VALID_SKILL) } }] })
+      + ' '.repeat(200));
+  });
+  try {
+    const bounded = createOpenAICompatiblePlanner({ model: 'm', baseUrl: huge.baseUrl, maxResponseBytes: 64 });
+    await assert.rejects(() => bounded.propose({ task: 't' }), (err) => {
+      assert.equal(err.code, API_SKILL_ERRORS.PLANNER_RESPONSE);
+      assert.match(err.message, /exceeds 64 bytes/);
+      return true;
+    });
+  } finally {
+    await huge.close();
+  }
+});
+
+test('HTTP planner composes with planSkill and falls back deterministically on planner failure', async () => {
+  const catalog = ingestApiSkill({
+    openapi: [{
+      openapi: '3.0.3',
+      info: { title: 'Orders' },
+      servers: [{ url: 'https://api.example.com' }],
+      paths: {
+        '/orders/{orderId}': {
+          get: {
+            operationId: 'getOrder',
+            summary: 'Get an order',
+            parameters: [{ name: 'orderId', in: 'path', required: true, schema: { type: 'string' } }],
+            responses: { 200: { description: 'ok' } },
+          },
+        },
+      },
+    }],
+  });
+  const skill = composeSkill({ catalog, task: 'get an order' });
+  const responses = [
+    { status: 200, body: JSON.stringify({ choices: [{ message: { content: JSON.stringify(skill) } }] }) },
+    { status: 503, body: JSON.stringify({ error: 'unavailable' }) },
+  ];
+  const server = await serve((req, res) => {
+    const next = responses.shift();
+    res.writeHead(next.status, { 'content-type': 'application/json' });
+    res.end(next.body);
+  });
+  try {
+    const planner = createOpenAICompatiblePlanner({
+      provider: 'custom-provider', model: 'custom-model', baseUrl: server.baseUrl, apiKey: 'sk-hidden',
+    });
+    const planned = await planSkill({ catalog, task: 'get an order', planner });
+    assert.equal(planned.ok, true);
+    assert.equal(planned.source, 'planner');
+    assert.equal(planned.provider, 'custom-provider');
+    assert.equal(planned.model, 'custom-model');
+    assert.deepEqual(planned.errors, []);
+    assert.deepEqual(planned.skill, skill);
+
+    const fallback = await planSkill({ catalog, task: 'get an order', planner });
+    assert.equal(fallback.ok, true);
+    assert.equal(fallback.source, 'deterministic');
+    assert.equal(fallback.errors.length, 1);
+    assert.equal(fallback.errors[0].stage, 'propose');
+    assert.equal(fallback.errors[0].code, API_SKILL_ERRORS.PLANNER_HTTP);
+    assert.equal(JSON.stringify(fallback).includes('sk-hidden'), false);
+    assert.deepEqual(fallback.skill, skill);
+  } finally {
+    await server.close();
+  }
+});

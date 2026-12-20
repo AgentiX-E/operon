@@ -52,8 +52,8 @@ Read the [user guide](docs/user-guide.md) for the concepts and workflows, and th
 ```bash
 npm ci                                   # links the workspace packages under node_modules/@agentix-e
 node scripts/check-imports.mjs           # dependency boundaries, export surface, private/bin shape
-node --test packages/*/test/*.test.mjs   # 410 tests
+node --test packages/*/test/*.test.mjs   # 422 tests
 node scripts/coverage.mjs                # v8 coverage per file: bytes, lines, branches, functions
 ```
 
-The coverage gate requires at least 95% on every dimension for every source file (currently 100.00% on all four dimensions for all 115 source files); the boundary gate forbids `agent` from importing `skills` (and vice versa), forbids `workflow` and `sandbox` from importing each other or `agent`/`skills`, forbids `gateway`, `cluster` and `federation` from importing any domain package, forbids any package from importing `db-stack`, `operon-lab` or assembly packages, forbids any Node built-in import in `playgroud`, keeps `playgroud` public under the `@agentix-e/operon-playground` name with no bin, keeps `sandbox` and `gateway` private, and requires every declared export and bin. The browser shell test needs a Chromium/Chrome binary (`CHROME_BIN` or a standard binary name) and fails rather than skipping when none is present.
+The coverage gate requires at least 95% on every dimension for every source file (currently 100.00% on all four dimensions for all 116 source files); the boundary gate forbids `agent` from importing `skills` (and vice versa), forbids `workflow` and `sandbox` from importing each other or `agent`/`skills`, forbids `gateway`, `cluster` and `federation` from importing any domain package, forbids any package from importing `db-stack`, `operon-lab` or assembly packages, forbids any Node built-in import in `playgroud`, keeps `playgroud` public under the `@agentix-e/operon-playground` name with no bin, keeps `sandbox` and `gateway` private, and requires every declared export and bin. The browser shell test needs a Chromium/Chrome binary (`CHROME_BIN` or a standard binary name) and fails rather than skipping when none is present.

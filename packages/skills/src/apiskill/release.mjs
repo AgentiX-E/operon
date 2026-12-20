@@ -282,6 +282,7 @@ export function releaseManifest(changeSet) {
     evaluation: changeSet.evaluation,
     networkWhitelist: changeSet.networkWhitelist,
     evaluationNetwork: changeSet.evaluationNetwork,
+    tenant: changeSet.tenant ?? null,
     requestedBy: changeSet.requestedBy,
     at: changeSet.at,
     note: changeSet.note,
@@ -309,6 +310,14 @@ export function buildReleaseChangeSet(options = {}) {
   if (!isObject(options)) throw inputError('buildReleaseChangeSet needs an options object');
   const { skill, catalog, evaluation, requestedBy, at } = options;
   const note = options.note === undefined ? '' : options.note;
+  const rawTenant = options.tenant === undefined ? null : options.tenant;
+  let tenant = null;
+  if (rawTenant !== null) {
+    if (typeof rawTenant !== 'string' || rawTenant.trim() === '') {
+      throw inputError('tenant must be a non-empty string');
+    }
+    tenant = rawTenant.trim();
+  }
   if (typeof requestedBy !== 'string' || requestedBy === '') {
     throw inputError('requestedBy must be a non-empty string');
   }
@@ -370,6 +379,7 @@ export function buildReleaseChangeSet(options = {}) {
     evaluation: evaluationSummary,
     networkWhitelist,
     evaluationNetwork,
+    tenant,
     requestedBy,
     at,
     note,

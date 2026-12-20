@@ -7,7 +7,8 @@ export { createProviderRegistry } from './registry.mjs';
 export { validateRunRequest, RUN_REQUEST_FIELDS } from './request.mjs';
 export {
   createMemoryWhitelistStore, createFileWhitelistStore, digestState, digestOf,
-  normalizeWhitelistMethods, normalizeWhitelistEntry, upsertWhitelistEntry,
+  normalizeWhitelistMethods, normalizeWhitelistTenant, normalizeWhitelistEntry,
+  upsertWhitelistEntry, revokeWhitelistEntry, pruneExpiredWhitelistEntries,
   emptyWhitelistState, validateWhitelistState, WHITELIST_SCHEMA_VERSION,
 } from './whitelist.mjs';
 export {

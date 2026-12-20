@@ -230,6 +230,8 @@ test('REQUEST release opens a manifest-digest-bound task', async () => {
     evaluationDigest: changeSet.evaluation.digest,
     networkWhitelist: changeSet.networkWhitelist,
     evaluationNetwork: changeSet.evaluationNetwork,
+    tenant: null,
+    approvalQuorum: 1,
   });
   assert.deepEqual(task.prompt.pendingPermanentWhitelist, [
     { host: 'api.example.com', port: 443, method: 'GET', path: '/orders/{orderId}', operationId: 'getOrder' },

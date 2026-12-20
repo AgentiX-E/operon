@@ -146,6 +146,36 @@ export const API_SKILL_SEMANTICS_SCHEMA: 'operon.apiskill.semantics/v1';
 export const PROJECTION_DEFAULT_MAX_BYTES: 65536;
 export const API_SKILL_MCP_SCHEMA: 'operon.apiskill.mcp/v1';
 export const API_SKILL_PLANNER_SCHEMA: 'operon.apiskill.planner/v1';
+export const API_SKILL_HTTP_PLANNER_SCHEMA: 'operon.apiskill.planner-http/v1';
+export const HTTP_PLANNER_DEFAULTS: Readonly<{
+  provider: string;
+  path: string;
+  timeoutMs: number;
+  maxResponseBytes: number;
+  maxTokens: number;
+  temperature: number;
+  responseFormat: boolean;
+}>;
+export class PlannerError extends ApiSkillError {}
+export interface HttpPlanner extends SkillPlanner {
+  schema: 'operon.apiskill.planner-http/v1';
+  model: string;
+  propose(request: PlannerRequest): Promise<unknown>;
+}
+export function createOpenAICompatiblePlanner(options: {
+  model: string;
+  baseUrl: string;
+  provider?: string;
+  path?: string;
+  apiKey?: string;
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+  maxResponseBytes?: number;
+  maxTokens?: number;
+  temperature?: number;
+  responseFormat?: boolean;
+  fetchImpl?: typeof fetch;
+}): HttpPlanner;
 export const API_SKILL_ENVIRONMENTS: readonly ['non-prod', 'prod'];
 export const API_SKILL_EVALUATION_SCHEMA: 'operon.apiskill.evaluation/v1';
 export const API_SKILL_RELEASE_SCHEMA: 'operon.apiskill.release/v1';
@@ -447,6 +477,7 @@ export interface ApiSkillReleaseChangeSet {
   evaluation: Record<string, unknown>;
   networkWhitelist: NetworkWhitelistItem[];
   evaluationNetwork: NetworkWhitelistItem[];
+  tenant: string | null;
   requestedBy: string;
   at: string;
   note: string;
@@ -470,28 +501,37 @@ export interface ApiSkillReleaseTask {
     evaluationDigest: string;
     networkWhitelist: NetworkWhitelistItem[];
     evaluationNetwork: NetworkWhitelistItem[];
+    tenant: string | null;
+    approvalQuorum: number;
   };
   prompt: Record<string, unknown>;
   revision: number;
   decisionSchema: { allowed: string[]; reasonRequiredFor: string[]; approvalVerdicts: string[] };
   status: 'open' | 'resolved';
   result: Record<string, unknown> | null;
+  approvalsRequired: number;
+  approvals: Array<Record<string, unknown>>;
 }
 export interface ReleaseTaskHub {
+  quorum: number;
   open(task: Record<string, unknown>): string;
   answer(taskId: string, answer: Record<string, unknown>): {
     ok: boolean; duplicate?: boolean; verdict?: string; code?: string;
+    pending?: boolean; approvals?: number; required?: number;
   };
   get(taskId: string): ApiSkillReleaseTask | null;
 }
-export function createReleaseHub(): ReleaseTaskHub;
+export function createReleaseHub(options?: { quorum?: number }): ReleaseTaskHub;
 export function requestRelease(options: { hub: ReleaseTaskHub; changeSet: ApiSkillReleaseChangeSet }): ApiSkillReleaseTask;
 export function decideRelease(options: {
   hub: ReleaseTaskHub;
   taskId: string;
   answer: Record<string, unknown>;
   whitelistStore: { upsert(entry: Record<string, unknown>): unknown };
-}): { applied: number; ok: boolean; duplicate?: boolean; verdict?: string; code?: string };
+}): {
+  applied: number; ok: boolean; duplicate?: boolean; verdict?: string; code?: string;
+  pending?: boolean; approvals?: number; required?: number;
+};
 export function buildReleaseChangeSet(options: {
   skill: Record<string, unknown>;
   catalog: ApiCatalog;
@@ -499,6 +539,7 @@ export function buildReleaseChangeSet(options: {
   requestedBy: string;
   at: string;
   note?: string;
+  tenant?: string;
 }): ApiSkillReleaseChangeSet;
 export interface ApiSkillFactEntry {
   kind: 'ApiSkillEvaluated' | 'ApiSkillReleaseRequested' | 'ApiSkillReleaseApproved';

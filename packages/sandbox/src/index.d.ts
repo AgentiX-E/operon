@@ -38,16 +38,28 @@ export interface EgressRule {
   grantedBy: string;
   note: string | null;
   methods?: readonly string[];
+  tenant?: string;
+}
+export interface WhitelistRevokeSelector {
+  host: string;
+  port: number | null;
+  methods?: readonly string[];
+  tenant?: string;
 }
 export interface WhitelistStore {
   read(): { schemaVersion: number; entries: EgressRule[] };
   update(mutator: (state: { schemaVersion: number; entries: EgressRule[] }) => { schemaVersion: number; entries: EgressRule[] }): { schemaVersion: number; entries: EgressRule[] };
   upsert(entry: Record<string, unknown>): { schemaVersion: number; entries: EgressRule[] };
+  revoke(selector: WhitelistRevokeSelector): { schemaVersion: number; entries: EgressRule[] };
+  pruneExpired(nowMs?: number): { schemaVersion: number; entries: EgressRule[] };
   digest(): string;
 }
 export function normalizeWhitelistMethods(methods: unknown): readonly string[] | null;
+export function normalizeWhitelistTenant(tenant: unknown): string | null;
 export function normalizeWhitelistEntry(entry: Record<string, unknown>): Readonly<Record<string, unknown>>;
 export function upsertWhitelistEntry(entries: unknown[], entry: Record<string, unknown>): unknown[];
+export function revokeWhitelistEntry(entries: unknown[], selector: WhitelistRevokeSelector): unknown[];
+export function pruneExpiredWhitelistEntries(entries: unknown[], nowMs: number): unknown[];
 export function digestOf(entries: unknown[]): string;
 export function createMemoryWhitelistStore(initial?: unknown): WhitelistStore;
 export function createFileWhitelistStore(file: string, options?: Record<string, unknown>): WhitelistStore;
@@ -65,12 +77,12 @@ export function createEgressPolicy(options: {
   ask?: ((request: Record<string, unknown>) => Record<string, unknown>) | null;
   now?: () => number;
 }): {
-  authorize(args: { runId: string; url: string; method?: string }): {
+  authorize(args: { runId: string; url: string; method?: string; tenant?: string }): {
     allowed: boolean; via: string; host: string; port: number; method: string;
     rule?: { expiresAt: string | null; grantedBy: string };
   };
   isAllowOnceActive(key: string): boolean;
-  deniedHosts(runId: string): string[];
+  deniedHosts(runId: string, tenant?: string): string[];
 };
 
 export function createEgressGuard(options: {

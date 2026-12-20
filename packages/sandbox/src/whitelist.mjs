@@ -14,6 +14,27 @@ import { hash } from './hash.mjs';
 
 export const WHITELIST_SCHEMA_VERSION = 1;
 
+// Host normalization shared by rules, stores and selectors: lowercase, strip
+// trailing dots in linear time (a trailing-dot regex is polynomial on hostile
+// input) and bracket bare IPv6 literals.
+export function normalizeHost(input) {
+  if (typeof input !== 'string' || input.trim() === '') {
+    throw new SandboxError(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'host must be a non-empty string');
+  }
+  const trimmed = input.trim().toLowerCase();
+  if (trimmed.startsWith('[')) {
+    if (!trimmed.endsWith(']')) {
+      throw new SandboxError(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, `invalid IPv6 host ${input}`);
+    }
+    return trimmed;
+  }
+  let end = trimmed.length;
+  while (end > 0 && trimmed.charCodeAt(end - 1) === 46) end -= 1;
+  const bare = trimmed.slice(0, end);
+  return bare.includes(':') ? `[${bare}]` : bare;
+}
+
+
 const emptyState = () => ({ schemaVersion: WHITELIST_SCHEMA_VERSION, entries: [] });
 
 function validateState(state) {
@@ -47,15 +68,27 @@ export function normalizeWhitelistMethods(methods) {
   return Object.freeze([...seen].sort());
 }
 
-/** Normalize one stored entry: `methods` is omitted for host-wide entries. */
+/** Normalize an optional tenant scope. `null` means an unscoped (global) grant. */
+export function normalizeWhitelistTenant(tenant) {
+  if (tenant === undefined || tenant === null) return null;
+  if (typeof tenant !== 'string' || tenant.trim() === '') {
+    throw new SandboxError(SANDBOX_ERRORS.REQUEST_INVALID, 'tenant must be a non-empty string');
+  }
+  return tenant.trim();
+}
+
+/** Normalize one stored entry: `methods` is omitted for host-wide entries and `tenant` for global ones. */
 export function normalizeWhitelistEntry(entry) {
   if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
     throw new SandboxError(SANDBOX_ERRORS.REQUEST_INVALID, 'whitelist entry must be an object');
   }
   const methods = normalizeWhitelistMethods(entry.methods);
+  const tenant = normalizeWhitelistTenant(entry.tenant);
   const copy = { ...entry };
   delete copy.methods;
-  return Object.freeze(methods === null ? copy : { ...copy, methods });
+  delete copy.tenant;
+  const base = tenant === null ? copy : { ...copy, tenant };
+  return Object.freeze(methods === null ? base : { ...base, methods });
 }
 
 function mergeNotes(notes) {
@@ -78,7 +111,8 @@ export function upsertWhitelistEntry(entries, entry) {
   }
   const incoming = normalizeWhitelistEntry(entry);
   const index = entries.findIndex((candidate) => candidate !== null && typeof candidate === 'object'
-    && candidate.host === incoming.host && (candidate.port ?? null) === (incoming.port ?? null));
+    && candidate.host === incoming.host && (candidate.port ?? null) === (incoming.port ?? null)
+    && (normalizeWhitelistTenant(candidate.tenant) ?? null) === (incoming.tenant ?? null));
   if (index === -1) return [...entries, incoming];
   const existing = normalizeWhitelistEntry(entries[index]);
   const currentMethods = existing.methods ?? null;
@@ -100,6 +134,84 @@ export function upsertWhitelistEntry(entries, entry) {
   const copy = [...entries];
   copy[index] = normalizeWhitelistEntry(next);
   return copy;
+}
+
+/**
+ * Revoke a stored grant. A selector names `host`, an explicit `port` (`null`
+ * for port-less entries), an optional `tenant` (scoped only when supplied) and
+ * optional `methods`:
+ *   * no `methods`  -> remove the whole origin entry;
+ *   * a method list -> remove those methods from a method-scoped entry (the
+ *     entry disappears when nothing remains). A host-wide entry cannot be
+ *     narrowed by subtraction, so it must be revoked as a whole instead.
+ */
+export function revokeWhitelistEntry(entries, selector) {
+  if (!Array.isArray(entries)) {
+    throw new SandboxError(SANDBOX_ERRORS.REQUEST_INVALID, 'whitelist entries must be an array');
+  }
+  if (selector === null || typeof selector !== 'object' || Array.isArray(selector)) {
+    throw new SandboxError(SANDBOX_ERRORS.REQUEST_INVALID, 'whitelist revoke selector must be an object');
+  }
+  let host;
+  try {
+    host = normalizeHost(selector.host);
+  } catch {
+    throw new SandboxError(SANDBOX_ERRORS.REQUEST_INVALID, 'revoke selector host must be a non-empty string');
+  }
+  const port = selector.port;
+  if (port === undefined) {
+    throw new SandboxError(SANDBOX_ERRORS.REQUEST_INVALID, 'revoke selector needs an explicit port (null for port-less)');
+  }
+  if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+    throw new SandboxError(SANDBOX_ERRORS.REQUEST_INVALID, 'revoke selector port must be 1..65535 or null');
+  }
+  const tenant = normalizeWhitelistTenant(selector.tenant);
+  const methods = normalizeWhitelistMethods(selector.methods);
+  const next = [];
+  for (const entry of entries) {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      next.push(entry);
+      continue;
+    }
+    const normalized = normalizeWhitelistEntry(entry);
+    const sameOrigin = normalized.host === host
+      && (normalized.port ?? null) === port
+      && (normalized.tenant ?? null) === tenant;
+    if (!sameOrigin) {
+      next.push(entry);
+      continue;
+    }
+    if (methods === null) continue;
+    if (normalized.methods === undefined) {
+      throw new SandboxError(SANDBOX_ERRORS.WHITELIST_SCOPE,
+        'a host-wide grant can only be revoked as a whole');
+    }
+    const remaining = normalized.methods.filter((method) => !methods.includes(method));
+    if (remaining.length === 0) continue;
+    if (remaining.length === normalized.methods.length) {
+      next.push(entry);
+      continue;
+    }
+    const updated = { ...normalized, methods: remaining };
+    next.push(Object.freeze(updated));
+  }
+  return next;
+}
+
+/** Drop grants whose `expiresAt` is at or before `nowMs`; malformed entries are kept for inspection. */
+export function pruneExpiredWhitelistEntries(entries, nowMs) {
+  if (!Array.isArray(entries)) {
+    throw new SandboxError(SANDBOX_ERRORS.REQUEST_INVALID, 'whitelist entries must be an array');
+  }
+  if (!Number.isFinite(nowMs)) {
+    throw new SandboxError(SANDBOX_ERRORS.REQUEST_INVALID, 'pruneExpired needs a finite nowMs');
+  }
+  return entries.filter((entry) => {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return true;
+    if (typeof entry.expiresAt !== 'string') return true;
+    const at = Date.parse(entry.expiresAt);
+    return Number.isNaN(at) || at > nowMs;
+  });
 }
 
 /** Canonical digest of a whitelist entry list, distinguishing host-wide (`null`) from method scopes. */
@@ -127,6 +239,12 @@ export function createMemoryWhitelistStore(initial = emptyState()) {
     update,
     upsert(entry) {
       return update((draft) => ({ ...draft, entries: upsertWhitelistEntry(draft.entries, entry) }));
+    },
+    revoke(selector) {
+      return update((draft) => ({ ...draft, entries: revokeWhitelistEntry(draft.entries, selector) }));
+    },
+    pruneExpired(nowMs = Date.now()) {
+      return update((draft) => ({ ...draft, entries: pruneExpiredWhitelistEntries(draft.entries, nowMs) }));
     },
     digest() {
       return hash(state);
@@ -180,6 +298,12 @@ export function createFileWhitelistStore(file, { lockFile = `${file}.lock`, stal
     update,
     upsert(entry) {
       return update((draft) => ({ ...draft, entries: upsertWhitelistEntry(draft.entries, entry) }));
+    },
+    revoke(selector) {
+      return update((draft) => ({ ...draft, entries: revokeWhitelistEntry(draft.entries, selector) }));
+    },
+    pruneExpired(nowMs = Date.now()) {
+      return update((draft) => ({ ...draft, entries: pruneExpiredWhitelistEntries(draft.entries, nowMs) }));
     },
     digest() {
       return hash(readState());
