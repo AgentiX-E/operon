@@ -242,6 +242,9 @@ export function createChatClient(options = {}) {
 // state it instead of saying "the requested skill schema": a model that has
 // only the schema identifier guesses a different JSON shape and every proposal
 // fails validation. This is the exact contract `validateSkill` enforces.
+export const API_SKILL_PLANNER_REMINDER = 'Copy every step operationId verbatim from catalog.operations[].operationId, '
+  + 'including any METHOD_ prefix; do not invent, shorten or rename ids.';
+
 export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply with one JSON object only, '
   + 'a skill document with exactly this shape: {"schema":"operon.apiskill.skill/v1","name":"<short-slug>",'
   + '"version":"0.1.0","task":"<the task text>","environmentParameter":"ENVIRONMENT",'
@@ -282,7 +285,13 @@ export function createChatPlanner(client, options = {}) {
     if (maxTokens !== undefined) callOptions.maxTokens = maxTokens;
     const response = await client.chat([
       { role: 'system', content: systemPrompt },
-      { role: 'user', content: JSON.stringify({ task: request.task, skillSchema: request.skillSchema, catalog: request.catalog }) },
+      {
+        role: 'user',
+        content: JSON.stringify({
+          task: request.task, skillSchema: request.skillSchema, catalog: request.catalog,
+          reminder: API_SKILL_PLANNER_REMINDER,
+        }),
+      },
     ], callOptions);
     try {
       return extractJsonObject(response.content);

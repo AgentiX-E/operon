@@ -59,8 +59,8 @@ export {
   catalogGrantImpact, createApiSkillLifecycle,
 } from './lifecycle.mjs';
 export {
-  API_SKILL_CHAT_SCHEMA, API_SKILL_PLANNER_PROMPT, CHAT_DEFAULTS, createChatClient, createChatPlanner,
-  extractJsonObject,
+  API_SKILL_CHAT_SCHEMA, API_SKILL_PLANNER_PROMPT, API_SKILL_PLANNER_REMINDER, CHAT_DEFAULTS,
+  createChatClient, createChatPlanner, extractJsonObject,
 } from './chat.mjs';
 export {
   RESTBENCH_BENCHMARK_SCHEMA, scoreRestBenchTask, restBenchRecordsToTasks, summarizeRestBench,

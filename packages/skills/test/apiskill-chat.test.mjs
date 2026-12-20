@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import {
   API_SKILL_ERRORS, ApiSkillError, PlannerError, API_SKILL_CHAT_SCHEMA, CHAT_DEFAULTS,
-  API_SKILL_PLANNER_PROMPT, createChatClient, createChatPlanner, extractJsonObject,
+  API_SKILL_PLANNER_PROMPT, API_SKILL_PLANNER_REMINDER, createChatClient, createChatPlanner,
+  extractJsonObject,
 } from '../src/index.mjs';
 
 const isCode = (code) => (err) => err instanceof ApiSkillError && err.code === code;
@@ -318,6 +319,7 @@ test('chat planner validates its client and options and proposes through the cli
       assert.equal(sent.messages[0].content.includes(token), true, token);
     }
     assert.equal(JSON.parse(sent.messages[1].content).task, 'get an order');
+    assert.equal(JSON.parse(sent.messages[1].content).reminder, API_SKILL_PLANNER_REMINDER);
     assert.equal(sent.max_tokens, CHAT_DEFAULTS.maxTokens);
 
     const custom = createChatPlanner(client, {

@@ -11,7 +11,8 @@ import {
   API_SKILL_ERRORS, PlannerError, inputError, isObject,
 } from './internal.mjs';
 import {
-  API_SKILL_PLANNER_PROMPT, buildEndpointUrl, normalizeHttpHeaders, positiveIntOption,
+  API_SKILL_PLANNER_PROMPT, API_SKILL_PLANNER_REMINDER, buildEndpointUrl, normalizeHttpHeaders,
+  positiveIntOption,
 } from './chat.mjs';
 
 export const API_SKILL_HTTP_PLANNER_SCHEMA = 'operon.apiskill.planner-http/v1';
@@ -99,7 +100,10 @@ export function createOpenAICompatiblePlanner(options = {}) {
         { role: 'system', content: API_SKILL_PLANNER_PROMPT },
         {
           role: 'user',
-          content: JSON.stringify({ task: request.task, skillSchema: request.skillSchema, catalog: request.catalog }),
+          content: JSON.stringify({
+            task: request.task, skillSchema: request.skillSchema, catalog: request.catalog,
+            reminder: API_SKILL_PLANNER_REMINDER,
+          }),
         },
       ],
       temperature,
