@@ -243,7 +243,8 @@ export function createChatClient(options = {}) {
 // only the schema identifier guesses a different JSON shape and every proposal
 // fails validation. This is the exact contract `validateSkill` enforces.
 export const API_SKILL_PLANNER_REMINDER = 'Copy every step operationId verbatim from catalog.operations[].operationId, '
-  + 'including any METHOD_ prefix; do not invent, shorten or rename ids.';
+  + 'including any METHOD_ prefix; do not invent, shorten or rename ids. '
+  + 'Plan only the steps the instruction actually requires.';
 
 export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply with one JSON object only, '
   + 'a skill document with exactly this shape: {"schema":"operon.apiskill.skill/v1","name":"<short-slug>",'
@@ -258,7 +259,9 @@ export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply wit
   + 'are bound the same way; every "{{input.<name>}}" appears in skill.inputs; a "{{steps....}}" reference only names '
   + 'an output declared by an earlier step extract.outputs; steps run in array order; safety is "read" for GET/HEAD '
   + 'and "write" otherwise; extract.outputs maps output names to response body paths such as "body.id" or '
-  + '"body.results.0.id"; never include inline code, scripts, credentials or literal secrets.';
+  + '"body.results.0.id"; never include inline code, scripts, credentials or literal secrets. '
+  + 'Plan the fewest steps that achieve the instruction: do not add searches, lookups, checks, '
+  + 'duplicate calls or side effects the instruction does not ask for; never repeat the same operation twice.';
 
 /**
  * Wrap a chat client as the `{ provider, model, propose(request) }` planner

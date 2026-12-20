@@ -315,7 +315,7 @@ test('chat planner validates its client and options and proposes through the cli
     assert.equal(sent.messages.length, 2);
     assert.equal(sent.messages[0].role, 'system');
     assert.equal(sent.messages[0].content, API_SKILL_PLANNER_PROMPT);
-    for (const token of ['operon.apiskill.skill/v1', '"inputs"', '"steps"', '"extract"', 'pathTemplate']) {
+    for (const token of ['operon.apiskill.skill/v1', '"inputs"', '"steps"', '"extract"', 'pathTemplate', 'fewest steps']) {
       assert.equal(sent.messages[0].content.includes(token), true, token);
     }
     assert.equal(JSON.parse(sent.messages[1].content).task, 'get an order');
