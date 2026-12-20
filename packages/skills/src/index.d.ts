@@ -176,6 +176,107 @@ export function createOpenAICompatiblePlanner(options: {
   responseFormat?: boolean;
   fetchImpl?: typeof fetch;
 }): HttpPlanner;
+export const API_SKILL_TOOL_CALL_SCHEMA: 'operon.apiskill.toolcall/v1';
+export const TOOL_CALL_DEFAULTS: Readonly<{
+  provider: string;
+  path: string;
+  timeoutMs: number;
+  maxResponseBytes: number;
+  maxTokens: number;
+  temperature: number;
+  toolChoice: 'auto' | 'none' | 'required';
+}>;
+export const TOOL_CHOICES: readonly ['auto', 'none', 'required'];
+export interface OpenAIFunctionTool {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+export function normalizeOpenAITools(
+  tools: unknown,
+  options?: { environment?: 'non-prod' | 'prod'; coerceTypes?: boolean },
+): readonly OpenAIFunctionTool[];
+export interface ToolCallMessage {
+  role: string;
+  content: string;
+}
+export interface ParsedToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown> | null;
+  valid: boolean;
+  error: string | null;
+}
+export interface ToolCallResponse {
+  schema: 'operon.apiskill.toolcall/v1';
+  provider: string;
+  model: string;
+  content: string | Record<string, unknown> | null;
+  calls: readonly ParsedToolCall[];
+  finishReason: string | null;
+  usage: { promptTokens: number; completionTokens: number; totalTokens: number };
+}
+export interface ToolCallStats {
+  schema: 'operon.apiskill.toolcall/v1';
+  provider: string;
+  model: string;
+  requests: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  toolCalls: number;
+  maxRequests: number | null;
+  maxTotalTokens: number | null;
+  remainingRequests: number | null;
+  remainingTokens: number | null;
+}
+export interface ToolCallClient {
+  schema: 'operon.apiskill.toolcall/v1';
+  provider: string;
+  model: string;
+  call(request?: {
+    messages?: ToolCallMessage[];
+    tools?: unknown[];
+    toolChoice?: 'auto' | 'none' | 'required';
+    maxTokens?: number;
+    temperature?: number;
+  }): Promise<ToolCallResponse>;
+  stats(): ToolCallStats;
+}
+export function createToolCallClient(options: {
+  model: string;
+  baseUrl: string;
+  provider?: string;
+  path?: string;
+  apiKey?: string;
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+  maxResponseBytes?: number;
+  maxTokens?: number;
+  temperature?: number;
+  toolChoice?: 'auto' | 'none' | 'required';
+  fetchImpl?: typeof fetch;
+  maxRequests?: number;
+  maxTotalTokens?: number;
+}): ToolCallClient;
+export const BFCL_EVALUATOR_SCHEMA: 'operon.apiskill.bfcl/v1';
+export const BFCL_CATEGORIES: readonly ['simple_python', 'multiple', 'parallel', 'parallel_multiple', 'irrelevance'];
+export interface BfclEvaluation {
+  schema: 'operon.apiskill.bfcl/v1';
+  valid: boolean;
+  errorType: string | null;
+  errors: readonly string[];
+}
+export function evaluateBfclResponse(input: {
+  category: 'simple_python' | 'multiple' | 'parallel' | 'parallel_multiple' | 'irrelevance';
+  functions: Array<Record<string, unknown>>;
+  calls: Array<{ name?: unknown; arguments?: unknown; valid?: boolean; error?: string | null }>;
+  answers?: Array<Record<string, unknown>>;
+  options?: { convertDots?: boolean };
+}): BfclEvaluation;
 export const API_SKILL_ENVIRONMENTS: readonly ['non-prod', 'prod'];
 export const API_SKILL_EVALUATION_SCHEMA: 'operon.apiskill.evaluation/v1';
 export const API_SKILL_RELEASE_SCHEMA: 'operon.apiskill.release/v1';

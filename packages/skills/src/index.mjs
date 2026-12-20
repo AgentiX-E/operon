@@ -54,5 +54,7 @@ export {
   RESTBENCH_ANSWER_PROMPT, createCatalogHttpExecutor, runRestBenchAnswerEpisode,
   CONNECT_TRANSPORT_DEFAULTS, CONNECT_TRANSPORT_METRICS_SCHEMA, createConnectTransport,
   HTTP_TRANSPORT_DEFAULTS, HTTP_TRANSPORT_METRICS_SCHEMA, createHttpTransport,
+  API_SKILL_TOOL_CALL_SCHEMA, TOOL_CALL_DEFAULTS, TOOL_CHOICES, normalizeOpenAITools, createToolCallClient,
+  BFCL_EVALUATOR_SCHEMA, BFCL_CATEGORIES, evaluateBfclResponse,
   catalogGrantImpact, createApiSkillLifecycle,
 } from './apiskill/index.mjs';
