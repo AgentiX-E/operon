@@ -18,10 +18,19 @@ function optionText(value, name) {
 }
 
 function a2aSkillId(operationId, position, used) {
-  let base = operationId
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+  let base = '';
+  let pendingDash = false;
+  for (let at = 0; at < operationId.length; at += 1) {
+    const ch = operationId.charAt(at).toLowerCase();
+    if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
+      base += ch;
+      pendingDash = false;
+    } else if (base !== '' && !pendingDash) {
+      base += '-';
+      pendingDash = true;
+    }
+  }
+  if (pendingDash) base = base.slice(0, -1);
   if (base === '') base = `skill-${position + 1}`;
   let id = base;
   let ordinal = 2;

@@ -524,6 +524,11 @@ test('A2A export emits compliant AgentCard skills with unique ids and required t
         tags: ['y'],
         requestBody: {},
       },
+      {
+        operationId: '--Foo__Bar--!',
+        method: 'GET',
+        pathTemplate: '/baz',
+      },
     ],
   };
   const exported = toA2ASkills(catalog);
@@ -534,7 +539,8 @@ test('A2A export emits compliant AgentCard skills with unique ids and required t
   assert.deepEqual(exported.agentCard.defaultInputModes, ['application/json']);
   assert.deepEqual(exported.agentCard.defaultOutputModes, ['application/json']);
   assert.equal(exported.agentCard.supportedInterfaces, undefined);
-  const [first, second, third, fourth] = exported.agentCard.skills;
+  const [first, second, third, fourth, fifth] = exported.agentCard.skills;
+  assert.equal(fifth.id, 'foo-bar');
   assert.equal(first.id, 'createorder');
   assert.equal(second.id, 'createorder-2');
   assert.equal(third.id, 'skill-3');
@@ -587,6 +593,7 @@ test('RESTBENCH scorer normalizes paths, checks subsequence gold paths and repor
     method: 'GET', path: '/movie/{}/credits',
   });
   assert.deepEqual(normalizeRestBenchPath('GET /'), { method: 'GET', path: '/' });
+  assert.deepEqual(normalizeRestBenchPath('GET /a/{unclosed'), { method: 'GET', path: '/a/{unclosed' });
   assert.equal(inputErrorOf(() => normalizeRestBenchPath(null)), API_SKILL_ERRORS.INPUT);
   assert.equal(inputErrorOf(() => normalizeRestBenchPath('GET')), API_SKILL_ERRORS.INPUT);
   assert.equal(inputErrorOf(() => normalizeRestBenchPath('FETCH /x')), API_SKILL_ERRORS.INPUT);

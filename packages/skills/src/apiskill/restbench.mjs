@@ -15,12 +15,32 @@ function requireMethod(value) {
   return method;
 }
 
+function collapseBraces(text) {
+  let out = '';
+  let at = 0;
+  while (at < text.length) {
+    const open = text.indexOf('{', at);
+    if (open === -1) {
+      out += text.slice(at);
+      break;
+    }
+    const close = text.indexOf('}', open + 1);
+    if (close === -1) {
+      out += text.slice(at);
+      break;
+    }
+    out += text.slice(at, open) + '{}';
+    at = close + 1;
+  }
+  return out;
+}
+
 function cleanPath(value) {
   if (typeof value !== 'string') throw inputError('RESTBench path must be a string');
   let text = value.trim();
   const query = text.indexOf('?');
   if (query !== -1) text = text.slice(0, query);
-  text = text.replace(/\{[^}]*\}/g, '{}');
+  text = collapseBraces(text);
   while (text.length > 1 && text.endsWith('/')) text = text.slice(0, -1);
   if (text === '' || !text.startsWith('/')) throw inputError('RESTBench path must start with /');
   return text;
