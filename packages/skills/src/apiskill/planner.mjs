@@ -122,8 +122,9 @@ function canonicalizeProposal(candidate, catalog) {
  * inputs and `maxRepairRounds` (default 0, bounded by
  * `API_SKILL_PLANNER_MAX_REPAIR_ROUNDS`). A planner that exposes `repair`
  * receives a frozen `{ schema, request, previous, errors }` object after a
- * validation failure and may return a corrected proposal; every failed attempt
- * stays in `errors`, while `repairRounds` reports how many repair calls ran.
+ * validation failure and may return a corrected proposal; a successful result
+ * reports empty `errors`, a fallback keeps every failed attempt in `errors`,
+ * and `repairRounds` reports how many repair calls ran.
  */
 export async function planSkill(options = {}) {
   if (!isObject(options)) throw inputError('planSkill expects an options object');

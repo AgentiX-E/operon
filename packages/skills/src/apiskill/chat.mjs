@@ -321,8 +321,8 @@ function plannerParseReply(response) {
 }
 
 /**
- * Wrap a chat client as the `{ provider, model, propose(request) }` planner
- * contract consumed by `planSkill`.
+ * Wrap a chat client as the `{ provider, model, propose(request), repair(input) }`
+ * planner contract consumed by `planSkill`.
  */
 export function createChatPlanner(client, options = {}) {
   if (!isObject(client) || typeof client.chat !== 'function' || typeof client.model !== 'string'
