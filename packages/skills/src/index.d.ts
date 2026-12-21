@@ -1209,7 +1209,7 @@ export function createChatPlanner(client: ChatClient, options?: {
 }): {
   provider: string; model: string;
   propose(request: Record<string, unknown>): Promise<Record<string, unknown>>;
-  repair(input: unknown): Promise<Record<string, unknown>>;
+  repair(input: PlannerRepairInput): Promise<Record<string, unknown>>;
 };
 export function extractJsonObject(content: unknown): Record<string, unknown>;
 export const RESTBENCH_BENCHMARK_SCHEMA: 'operon.apiskill.benchmark/v1';
