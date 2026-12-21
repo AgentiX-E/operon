@@ -62,3 +62,9 @@ test('parseBfclCallString rejects malformed call strings', () => {
   assert.throws(() => parseBfclCallString('foo([1 2])'), /expected '\]'/);
   assert.throws(() => parseBfclCallString('foo("a\\"'), /unterminated string/);
 });
+
+test('parseBfclCallString recognizes a literal ending exactly at the input boundary', () => {
+  assert.throws(() => parseBfclCallString('foo(True'), /expected '\)'/);
+  assert.throws(() => parseBfclCallString('foo(None'), /expected '\)'/);
+  assert.throws(() => parseBfclCallString('foo(False'), /expected '\)'/);
+});

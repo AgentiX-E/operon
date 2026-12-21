@@ -150,9 +150,10 @@ export class GorillaFileSystem extends BfclApiClass {
 
   _navigateToDirectory(path) {
     if (path === null || path === undefined || path === '.') return this._current_dir;
-    if (path === '/') return this.root;
     const fromRoot = path.startsWith('/');
-    const dirs = stripSlashes(path).split('/');
+    const relative = stripSlashes(path);
+    if (fromRoot && relative === '') return this.root;
+    const dirs = relative.split('/');
     let temp = fromRoot ? this.root : this._current_dir;
     for (const dirName of dirs) {
       const next = temp.getItem(dirName);

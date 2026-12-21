@@ -225,3 +225,13 @@ test('mpmath internals are exposed for differential verification', () => {
   const names = ['fromFloat', 'mpfLog', 'mpfDiv', 'ln2Fixed', 'logTaylorCached', 'toStr'];
   for (const name of names) assert.equal(typeof mpmathInternals[name], 'function', name);
 });
+
+test('pyJsonDumps and pyRound cover special floats, boolean keys and large exponents', () => {
+  assert.equal(pyJsonDumps(Infinity), 'Infinity');
+  assert.equal(pyJsonDumps(-Infinity), '-Infinity');
+  assert.equal(pyJsonDumps(new Map([[false, 'no'], [true, 'yes']])), '{"false": "no", "true": "yes"}');
+  const big = pyRound(new PyFloat(2 ** 60), 0);
+  assert.ok(big instanceof PyFloat);
+  assert.equal(big.value, 2 ** 60);
+  assert.equal(pyRound(new PyFloat(1e20), 2).value, 1e20);
+});

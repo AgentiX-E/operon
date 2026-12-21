@@ -50,10 +50,6 @@ export function num(value) {
   return value instanceof PyFloat ? value.value : Number(value);
 }
 
-/** `value` is a Python float (boxed) or a plain non-integral number. */
-const isFloatLike = (value) => value instanceof PyFloat
-  || (typeof value === 'number' && Number.isFinite(value) && !Number.isInteger(value));
-
 /** Python `float.__repr__` for a finite or special IEEE double. */
 export function pyFloatRepr(input) {
   const value = Number(input);
@@ -123,7 +119,7 @@ export function pyRepr(value) {
   if (isObject(value)) {
     if (value.__ellipsis === true) return 'Ellipsis';
     const parts = Object.entries(value).map(([key, item]) => (
-      `${typeof key === 'string' ? pyStringRepr(key) : key}: ${pyRepr(item)}`
+      `${pyStringRepr(key)}: ${pyRepr(item)}`
     ));
     return `{${parts.join(', ')}}`;
   }

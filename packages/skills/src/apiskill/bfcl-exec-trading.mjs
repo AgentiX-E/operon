@@ -198,7 +198,8 @@ export class TradingBot extends BfclApiClass {
       return { error: 'Market is closed. Transactions are not allowed.' };
     }
     if (num(amount) <= 0) return { error: 'Transaction amount must be positive.' };
-    if (num(amount) > num(this.account_info.balance)) {
+    const balance = num(this.account_info.balance ?? 0);
+    if (num(amount) > balance) {
       return { error: 'Insufficient funds for withdrawal.' };
     }
     this.account_info.balance = pySub(this.account_info.balance, amount);
@@ -236,7 +237,7 @@ export class TradingBot extends BfclApiClass {
       return { error: 'User not authenticated. Please log in to fund the account.' };
     }
     if (num(amount) <= 0) return { error: 'Funding amount must be positive.' };
-    this.account_info.balance = pyAdd(this.account_info.balance, amount);
+    this.account_info.balance = pyAdd(this.account_info.balance ?? pyFloat(0), amount);
     this.transaction_history.push({
       type: 'deposit', amount, timestamp: this._generateTransactionTimestamp(),
     });

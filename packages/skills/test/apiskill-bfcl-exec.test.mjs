@@ -169,3 +169,94 @@ test('MathAPI Python container and type-name semantics reject non-JSON values', 
   assert.equal(math.invoke('logarithm', [8, 2, undefined]),
     '{"error": "int() argument must be a string, a bytes-like object or a real number, not \'NoneType\'"}');
 });
+
+test('GorillaFileSystem find treats a slash-only path like the root', () => {
+  const scenario = {
+    root: {
+      '/': {
+        contents: {
+          docs: { type: 'directory', contents: { 'a.txt': { type: 'file', content: 'y' } } },
+          'note.txt': { type: 'file', content: 'x' },
+        },
+      },
+    },
+  };
+  const world = createBfclWorld({
+    involvedClasses: ['GorillaFileSystem'], initialConfig: { GorillaFileSystem: scenario },
+  });
+  const rootFind = world.executeOne("find('/')");
+  assert.equal(rootFind, '{"matches": ["/docs", "/docs/a.txt", "/note.txt"]}');
+  assert.equal(world.executeOne("find('//')"), rootFind);
+  const docsFind = world.executeOne("find('/docs')");
+  assert.equal(docsFind, '{"matches": ["/docs/a.txt"]}');
+  assert.equal(world.executeOne("find('/docs/')"), docsFind);
+});
+
+test('MessageAPI covers default and colliding generated ids', () => {
+  const fresh = createBfclWorld({
+    involvedClasses: ['MessageAPI'], initialConfig: { MessageAPI: {} },
+  });
+  assert.deepEqual(fresh.execute(["message_login('USR001')", "send_message('USR002', 'hi')"]), [
+    '{"login_status": true, "message": "User \'USR001\' logged in successfully."}',
+    '{"sent_status": true, "message_id": {"new_id": 67410}, "message": "Message sent to \'USR002\' successfully."}',
+  ]);
+  assert.equal(fresh.state().MessageAPI.generated_ids[0], 67410);
+
+  const colliding = createBfclWorld({
+    involvedClasses: ['MessageAPI'], initialConfig: { MessageAPI: { generated_ids: [67410] } },
+  });
+  assert.deepEqual(colliding.execute(["message_login('USR001')", "send_message('USR002', 'hi')"]), [
+    '{"login_status": true, "message": "User \'USR001\' logged in successfully."}',
+    '{"sent_status": true, "message_id": {"new_id": 41772}, "message": "Message sent to \'USR002\' successfully."}',
+  ]);
+  assert.deepEqual(colliding.state().MessageAPI.generated_ids, [41772, 67410]);
+});
+
+test('TradingBot covers missing balance, invalid amounts and malformed transaction timestamps', () => {
+  const missing = createBfclWorld({
+    involvedClasses: ['TradingBot'],
+    initialConfig: { TradingBot: { authenticated: true, market_status: 'Open', account_info: {} } },
+  });
+  assert.equal(missing.executeOne("place_order('buy', 'AAPL', 10, 1)"),
+    '{"error": "Insufficient funds: required $10.00 but only $0.00 available."}');
+  assert.equal(missing.executeOne('withdraw_funds(0)'),
+    '{"error": "Transaction amount must be positive."}');
+  assert.equal(missing.executeOne('withdraw_funds(10)'),
+    '{"error": "Insufficient funds for withdrawal."}');
+  assert.equal(missing.state().TradingBot.account_info.balance, undefined);
+  const funded = missing.execute(['fund_account(25)']);
+  assert.deepEqual(funded, ['{"status": "Account funded successfully", "new_balance": 25.0}']);
+  assert.equal(missing.state().TradingBot.account_info.balance.value, 25);
+
+  const history = createBfclWorld({
+    involvedClasses: ['TradingBot'],
+    initialConfig: {
+      TradingBot: {
+        authenticated: true,
+        transaction_history: [{ type: 'withdrawal', amount: 10, timestamp: 'bad-time' }],
+      },
+    },
+  });
+  assert.equal(history.executeOne('get_transaction_history()'),
+    "Error during execution: time data 'bad-time' does not match format '%Y-%m-%d %H:%M:%S'");
+
+  const lowBalance = createBfclWorld({
+    involvedClasses: ['TradingBot'],
+    initialConfig: { TradingBot: { authenticated: true, market_status: 'Open', account_info: { balance: 100 } } },
+  });
+  assert.equal(lowBalance.executeOne('withdraw_funds(1000)'),
+    '{"error": "Insufficient funds for withdrawal."}');
+});
+
+test('VehicleControlAPI locking skips doors that are already locked', () => {
+  const world = createBfclWorld({
+    involvedClasses: ['VehicleControlAPI'],
+    initialConfig: {
+      VehicleControlAPI: {
+        doorStatus: { driver: 'locked', passenger: 'unlocked', rear_left: 'unlocked', rear_right: 'unlocked' },
+      },
+    },
+  });
+  assert.equal(world.executeOne("lockDoors(False, ['driver', 'passenger'])"),
+    '{"lockStatus": "locked", "remainingUnlockedDoors": 2}');
+});
