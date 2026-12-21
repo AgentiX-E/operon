@@ -202,6 +202,8 @@ export function normalizeOpenAITools(
 export interface ToolCallMessage {
   role: string;
   content: string;
+  tool_calls?: Array<Record<string, unknown>>;
+  tool_call_id?: string;
 }
 export interface ParsedToolCall {
   id: string;
@@ -210,6 +212,7 @@ export interface ParsedToolCall {
   valid: boolean;
   error: string | null;
 }
+export function toolCallArgumentText(call: unknown): string | null;
 export interface ToolCallResponse {
   schema: 'operon.apiskill.toolcall/v1';
   provider: string;
@@ -324,6 +327,46 @@ export function runBfclArm(options: {
   toolChoice?: 'auto' | 'none' | 'required';
   convertDots?: boolean;
 }): Promise<BfclArmReport>;
+export const BFCL_MULTI_TURN_RUN_SCHEMA: 'operon.apiskill.bfcl-multi-turn-run/v1';
+export const BFCL_MULTI_TURN_MAX_STEPS: 20;
+export const BFCL_MULTI_TURN_MISSED_PROMPT: string;
+export function decodeBfclModelStep(step: unknown): string[];
+export interface BfclMultiTurnRunItem {
+  id: string;
+  category: BfclMultiTurnCategory;
+  question: Array<Array<{ role: string; content: string }>>;
+  involvedClasses: string[];
+  initialConfig?: Record<string, unknown>;
+  functions: Array<Record<string, unknown>>;
+  groundTruth: string[][];
+  missedFunction?: Record<string, Array<Record<string, unknown>>>;
+}
+export interface BfclMultiTurnArmReport {
+  schema: 'operon.apiskill.bfcl-multi-turn-run/v1';
+  status: 'completed' | 'budget-exhausted';
+  selected: number;
+  attempted: number;
+  passed: number;
+  failed: number;
+  notRun: number;
+  accuracy: number | null;
+  coverage: number;
+  categories: Record<string, BfclCategoryRunStats>;
+  failures: Array<{ id: string; category: BfclMultiTurnCategory; errorType: string; errors: readonly string[] }>;
+  budgetError: string | null;
+  client: ToolCallStats;
+}
+export function runBfclMultiTurnArm(options: {
+  client: ToolCallClient;
+  items: BfclMultiTurnRunItem[];
+  categories?: BfclMultiTurnCategory[];
+  limitPerCategory?: number;
+  systemPrompt?: string;
+  maxTokens?: number;
+  temperature?: number;
+  toolChoice?: 'auto' | 'none' | 'required';
+  maxStepsPerTurn?: number;
+}): Promise<BfclMultiTurnArmReport>;
 export const API_SKILL_ENVIRONMENTS: readonly ['non-prod', 'prod'];
 export const API_SKILL_EVALUATION_SCHEMA: 'operon.apiskill.evaluation/v1';
 export const API_SKILL_RELEASE_SCHEMA: 'operon.apiskill.release/v1';

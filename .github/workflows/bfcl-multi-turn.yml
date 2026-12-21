@@ -1,0 +1,160 @@
+name: bfcl-multi-turn
+
+# BFCL v4 multi-turn benchmark on a GitHub-hosted runner.
+#
+# Downloads the pinned official BFCL v4 multi-turn files (datasets, possible
+# answers and tool documents) at the referenced gorilla commit, verifies their
+# SHA-256 sums, then drives the provider-agnostic native tool-call client with
+# the org-level `DEEPSEEK_API_KEY` secret under explicit request/token budgets.
+# Each episode runs the official multi-turn protocol (tool execution with
+# returned results) and is scored by the parity `evaluateBfclMultiTurn`
+# checker. The key is never printed or written to the report. Dispatch-only
+# because the model arm spends tokens; `categories` and `limit` cap cost.
+
+on:
+  workflow_dispatch:
+    inputs:
+      categories:
+        description: 'Comma-separated BFCL multi-turn categories'
+        required: false
+        default: 'multi_turn_base,multi_turn_long_context,multi_turn_miss_func,multi_turn_miss_param'
+        type: string
+      limit:
+        description: 'Items per category'
+        required: false
+        default: '4'
+        type: string
+      max_requests:
+        description: 'Hard chat request budget'
+        required: false
+        default: '160'
+        type: string
+      max_total_tokens:
+        description: 'Hard chat token budget'
+        required: false
+        default: '800000'
+        type: string
+      model:
+        description: 'Model id: deepseek-chat (non-reasoning) or deepseek-reasoner (reasoning)'
+        required: false
+        default: 'deepseek-chat'
+        type: string
+      temperature:
+        description: 'Tool-call temperature'
+        required: false
+        default: '0'
+        type: string
+      max_tokens_per_call:
+        description: 'Per-call max_tokens'
+        required: false
+        default: '512'
+        type: string
+      timeout_ms:
+        description: 'Per-request timeout in milliseconds'
+        required: false
+        default: '45000'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  bfcl-multi-turn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Download pinned official BFCL v4 multi-turn files
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/bfcl-multi-turn"
+          mkdir -p "$dir/possible_answer" "$dir/multi_turn_func_doc"
+          base="https://raw.githubusercontent.com/ShishirPatil/gorilla/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/berkeley-function-call-leaderboard/bfcl_eval/data"
+          for file in BFCL_v4_multi_turn_base.json BFCL_v4_multi_turn_long_context.json BFCL_v4_multi_turn_miss_func.json BFCL_v4_multi_turn_miss_param.json; do
+            curl -fsSL --retry 3 -o "$dir/$file" "$base/$file"
+            curl -fsSL --retry 3 -o "$dir/possible_answer/$file" "$base/possible_answer/$file"
+          done
+          for file in gorilla_file_system.json math_api.json message_api.json posting_api.json ticket_api.json trading_bot.json travel_booking.json vehicle_control.json; do
+            curl -fsSL --retry 3 -o "$dir/multi_turn_func_doc/$file" "$base/multi_turn_func_doc/$file"
+          done
+          cat > "$dir/SHA256SUMS" <<'SUMS'
+          1a21a995d06fd6f20ba55de7bced30ef953ec35e998f502ec2ecf4d66ef1c43a  BFCL_v4_multi_turn_base.json
+          78c3268c5cc8e97c0f4ec6c811b3b9a2bba14323b1830b7a874b06d822749324  BFCL_v4_multi_turn_long_context.json
+          87d28ce10e37d864b72de85d5732eef2a867b241d6c1c99b4ae682c9e3ea921c  BFCL_v4_multi_turn_miss_func.json
+          f0c66dda3795f5f53e3e1c0cc8ba0246b6761c8f58bdba8317203bf451ab8838  BFCL_v4_multi_turn_miss_param.json
+          1fee67823b317571649177dd89d63969feaae4e810cc7448ee55ba797fb7c8fc  possible_answer/BFCL_v4_multi_turn_base.json
+          e82aa0e839c39d23c64a05834f7ae024d7c9738ec21738ecee78dc876e3d0d18  possible_answer/BFCL_v4_multi_turn_long_context.json
+          69e679b806d1c871b05393a4b95583bb973248e5b8d96c2d7f4ca05e29fc32e6  possible_answer/BFCL_v4_multi_turn_miss_func.json
+          59c442901779e2c31c33abcd566d032e03736e5ad8069de2fe05489873046ecf  possible_answer/BFCL_v4_multi_turn_miss_param.json
+          c4c1b741c71e2a17c97a5dc9c4a91d89978c4eaece56494d14272d5df6c650e9  multi_turn_func_doc/gorilla_file_system.json
+          83fa31708c89442bdcf12ac4dfbe3be8663ec9183a1b1524a9fda98164bc7e0b  multi_turn_func_doc/math_api.json
+          4d58ea933a5d2b280d7a52366617fb47fecd333d7b0e08e724db6fa12fb5f847  multi_turn_func_doc/message_api.json
+          87f9fc404a06e4107d7c366f1399c596440e84c16cb119faf374b2f532d86e8b  multi_turn_func_doc/posting_api.json
+          31324e0380782664fe82ba05bd23517808ad55692b45a5fe7c3d4d395fe4f0f8  multi_turn_func_doc/ticket_api.json
+          1a7933fd8f0cb8fbec38aeae05cb8c24132747cad4904fe1c13ac3d01fc22c2d  multi_turn_func_doc/trading_bot.json
+          f17b950c13adddf41d0848077df58788252e4c2e7cad5cfa71c8c4bf04f57b26  multi_turn_func_doc/travel_booking.json
+          0c8a66292844874ef7b168f343bc394d8615d2d9e1f4387999a9ee23011eac78  multi_turn_func_doc/vehicle_control.json
+          SUMS
+          (cd "$dir" && sha256sum -c SHA256SUMS)
+
+      - name: Run budgeted BFCL multi-turn arm
+        env:
+          BFCL_ROOT: ${{ runner.temp }}/bfcl-multi-turn
+          BFCL_CATEGORIES: ${{ inputs.categories }}
+          BFCL_LIMIT: ${{ inputs.limit }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          OPERON_LLM_BASE_URL: https://api.deepseek.com/v1
+          OPERON_LLM_MODEL: ${{ inputs.model }}
+          OPERON_LLM_TEMPERATURE: ${{ inputs.temperature }}
+          OPERON_LLM_MAX_TOKENS_PER_CALL: ${{ inputs.max_tokens_per_call }}
+          OPERON_LLM_TIMEOUT_MS: ${{ inputs.timeout_ms }}
+          OPERON_LLM_MAX_REQUESTS: ${{ inputs.max_requests }}
+          OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
+        run: node scripts/bfcl-multi-turn-benchmark.mjs --out bfcl-multi-turn-report.json
+
+      - name: Publish benchmark summary
+        if: always()
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const lines = ['# BFCL v4 multi-turn benchmark', ''];
+          if (!fs.existsSync('bfcl-multi-turn-report.json')) {
+            lines.push('report: missing');
+          } else {
+            const report = JSON.parse(fs.readFileSync('bfcl-multi-turn-report.json', 'utf8'));
+            const cfg = report.config;
+            lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
+              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens`, '');
+            const arm = report.arm;
+            if (arm) {
+              const s = arm.client;
+              lines.push(`arm: ${arm.status}; selected ${arm.selected}, attempted ${arm.attempted}, passed ${arm.passed}, failed ${arm.failed}, notRun ${arm.notRun}; accuracy ${arm.accuracy === null ? 'n/a' : arm.accuracy.toFixed(4)}; coverage ${arm.coverage.toFixed(4)}`,
+                `client: provider ${s.provider}, model ${s.model}, requests ${s.requests}/${s.maxRequests ?? 'unbounded'}, tokens ${s.totalTokens}/${s.maxTotalTokens ?? 'unbounded'}${arm.budgetError ? `; budget: ${arm.budgetError}` : ''}`, '',
+                '| category | total | attempted | passed | failed | notRun | accuracy | error types |', '|---|---|---|---|---|---|---|---|');
+              for (const [name, c] of Object.entries(arm.categories)) {
+                const errors = Object.entries(c.errorsByType).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
+                lines.push(`| ${name} | ${c.total} | ${c.attempted} | ${c.passed} | ${c.failed} | ${c.notRun} | ${c.accuracy === null ? 'n/a' : c.accuracy.toFixed(4)} | ${errors} |`);
+              }
+              lines.push('');
+            }
+          }
+          fs.writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+          console.log(lines.join('\n'));
+          NODE
+
+      - name: Upload BFCL multi-turn report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bfcl-multi-turn-report
+          path: bfcl-multi-turn-report.json
+          if-no-files-found: ignore

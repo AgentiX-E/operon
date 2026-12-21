@@ -156,6 +156,26 @@ function validTemperature(value) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 2;
 }
 
+// Raw argument JSON for calls created here, keyed by the frozen call object so
+// the public `{ id, name, arguments, valid, error }` shape stays untouched.
+// Evaluators that must mirror Python `json.loads` + `repr` (BFCL multi-turn
+// `convert_to_function_call`) read the original text to keep float tags such as
+// `1.0` intact.
+const RAW_ARGUMENTS = new WeakMap();
+
+/**
+ * Return the argument source of a normalized tool call: the raw JSON string
+ * when it was received from a provider, a serialized object for third-party
+ * clients that only expose parsed arguments, or `null` when there is none.
+ */
+export function toolCallArgumentText(call) {
+  if (!isObject(call)) return null;
+  const raw = RAW_ARGUMENTS.get(call);
+  if (raw !== undefined) return raw;
+  if (isObject(call.arguments)) return JSON.stringify(call.arguments);
+  return null;
+}
+
 function parseToolCall(raw, index) {
   const id = isObject(raw) && typeof raw.id === 'string' && raw.id !== '' ? raw.id : `call_${index + 1}`;
   if (!isObject(raw)) {
@@ -181,9 +201,11 @@ function parseToolCall(raw, index) {
       error = 'function arguments are not valid JSON';
     }
   }
-  return Object.freeze({
+  const call = Object.freeze({
     id, name: fn.name, arguments: args, valid: error === null, error,
   });
+  if (typeof fn.arguments === 'string') RAW_ARGUMENTS.set(call, fn.arguments);
+  return call;
 }
 
 /**
