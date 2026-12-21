@@ -262,8 +262,12 @@ export function createToolCallClient(options: {
   maxRequests?: number;
   maxTotalTokens?: number;
 }): ToolCallClient;
+export type BfclCategory =
+  | 'simple_python' | 'multiple' | 'parallel' | 'parallel_multiple' | 'irrelevance'
+  | 'live_simple' | 'live_multiple' | 'live_parallel' | 'live_parallel_multiple'
+  | 'live_relevance' | 'live_irrelevance';
 export const BFCL_EVALUATOR_SCHEMA: 'operon.apiskill.bfcl/v1';
-export const BFCL_CATEGORIES: readonly ['simple_python', 'multiple', 'parallel', 'parallel_multiple', 'irrelevance'];
+export const BFCL_CATEGORIES: readonly BfclCategory[];
 export interface BfclEvaluation {
   schema: 'operon.apiskill.bfcl/v1';
   valid: boolean;
@@ -271,12 +275,55 @@ export interface BfclEvaluation {
   errors: readonly string[];
 }
 export function evaluateBfclResponse(input: {
-  category: 'simple_python' | 'multiple' | 'parallel' | 'parallel_multiple' | 'irrelevance';
+  category: BfclCategory;
   functions: Array<Record<string, unknown>>;
   calls: Array<{ name?: unknown; arguments?: unknown; valid?: boolean; error?: string | null }>;
   answers?: Array<Record<string, unknown>>;
   options?: { convertDots?: boolean };
 }): BfclEvaluation;
+export const BFCL_RUN_SCHEMA: 'operon.apiskill.bfcl-run/v1';
+export interface BfclRunItem {
+  id: string;
+  category: BfclCategory;
+  messages: ToolCallMessage[];
+  functions: Array<Record<string, unknown>>;
+  groundTruth?: Array<Record<string, unknown>>;
+}
+export interface BfclCategoryRunStats {
+  total: number;
+  attempted: number;
+  passed: number;
+  failed: number;
+  notRun: number;
+  accuracy: number | null;
+  errorsByType: Record<string, number>;
+}
+export interface BfclArmReport {
+  schema: 'operon.apiskill.bfcl-run/v1';
+  status: 'completed' | 'budget-exhausted';
+  selected: number;
+  attempted: number;
+  passed: number;
+  failed: number;
+  notRun: number;
+  accuracy: number | null;
+  coverage: number;
+  categories: Record<string, BfclCategoryRunStats>;
+  failures: Array<{ id: string; category: BfclCategory; errorType: string; errors: readonly string[] }>;
+  budgetError: string | null;
+  client: ToolCallStats;
+}
+export function runBfclArm(options: {
+  client: ToolCallClient;
+  items: BfclRunItem[];
+  categories?: BfclCategory[];
+  limitPerCategory?: number;
+  systemPrompt?: string;
+  maxTokens?: number;
+  temperature?: number;
+  toolChoice?: 'auto' | 'none' | 'required';
+  convertDots?: boolean;
+}): Promise<BfclArmReport>;
 export const API_SKILL_ENVIRONMENTS: readonly ['non-prod', 'prod'];
 export const API_SKILL_EVALUATION_SCHEMA: 'operon.apiskill.evaluation/v1';
 export const API_SKILL_RELEASE_SCHEMA: 'operon.apiskill.release/v1';

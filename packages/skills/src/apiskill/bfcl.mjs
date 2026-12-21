@@ -1,12 +1,18 @@
 // BFCL v4 AST-style evaluator for native tool calls.
 //
 // This is a faithful port of the decision rules in the upstream
-// `bfcl_eval/eval_checker/ast_eval/ast_checker.py` for the non-live categories
-// (simple, multiple, parallel, parallel_multiple, irrelevance) under the
-// Python language mapping:
+// `bfcl_eval/eval_checker/ast_eval/ast_checker.py` for the single-turn
+// categories (non-live simple, multiple, parallel, parallel_multiple and the
+// live single-turn mirrors) and of `eval_runner.py`'s relevance/irrelevance
+// classification, under the Python language mapping:
 //
 //   * counts: simple and multiple expect exactly one call, parallel expects as
-//     many calls as acceptable answers, irrelevance expects zero ;
+//     many calls as acceptable answers ;
+//   * relevance/irrelevance: upstream classifies the decoded response, not the
+//     ground truth. A response whose calls are well formed and non-empty is a
+//     function call (`live_relevance` passes, irrelevance fails); an empty list
+//     or undecodable call syntax is no function call (`live_relevance` fails
+//     with `relevance_error:decoder_failed`, irrelevance passes) ;
 //   * names: expected function names have `.` rewritten to `_` for native
 //     function-calling endpoints (`convert_func_name`), and the predicted name
 //     must equal the rewritten name ;
@@ -30,6 +36,8 @@ import { inputError, isObject } from './internal.mjs';
 export const BFCL_EVALUATOR_SCHEMA = 'operon.apiskill.bfcl/v1';
 export const BFCL_CATEGORIES = Object.freeze([
   'simple_python', 'multiple', 'parallel', 'parallel_multiple', 'irrelevance',
+  'live_simple', 'live_multiple', 'live_parallel', 'live_parallel_multiple',
+  'live_relevance', 'live_irrelevance',
 ]);
 
 const PY_TYPE = Object.freeze({
@@ -352,27 +360,42 @@ export function evaluateBfclResponse(input) {
   if (!isObject(options)) throw inputError('evaluateBfclResponse options must be an object');
   const convertDots = options.convertDots === undefined ? true : options.convertDots;
   if (typeof convertDots !== 'boolean') throw inputError('convertDots must be a boolean');
-  if (!Array.isArray(functions) || functions.length === 0) {
-    throw inputError('evaluateBfclResponse needs a non-empty functions array');
+  if (!Array.isArray(functions)) {
+    throw inputError('evaluateBfclResponse needs a functions array');
   }
   if (!Array.isArray(calls)) throw inputError('evaluateBfclResponse needs a calls array');
-  if (category !== 'irrelevance' && (!Array.isArray(answers) || answers.length === 0)) {
-    throw inputError('evaluateBfclResponse needs a non-empty answers array');
+  const isRelevance = category === 'live_relevance';
+  const isIrrelevance = category === 'irrelevance' || category === 'live_irrelevance';
+  if (!isRelevance && !isIrrelevance) {
+    if (functions.length === 0) {
+      throw inputError('evaluateBfclResponse needs a non-empty functions array');
+    }
+    if (!Array.isArray(answers) || answers.length === 0) {
+      throw inputError('evaluateBfclResponse needs a non-empty answers array');
+    }
   }
   const normalized = [];
+  const malformed = [];
   for (const call of calls) {
     if (!isObject(call) || typeof call.name !== 'string' || call.name.trim() === ''
       || call.valid === false || !isObject(call.arguments)) {
-      return fail('tool_call:malformed_arguments',
-        isObject(call) && typeof call.error === 'string' && call.error !== ''
-          ? call.error : 'Tool call is missing a name or a JSON object argument payload.');
+      malformed.push(isObject(call) && typeof call.error === 'string' && call.error !== ''
+        ? call.error : 'Tool call is missing a name or a JSON object argument payload.');
+    } else {
+      normalized.push({ name: call.name, arguments: call.arguments });
     }
-    normalized.push({ name: call.name, arguments: call.arguments });
   }
-  if (category === 'irrelevance') {
-    return normalized.length === 0
-      ? pass() : fail('irrelevance_error:decoder_success', 'Irrelevance item produced a tool call.');
+  if (isRelevance || isIrrelevance) {
+    const decoded = malformed.length === 0 && normalized.length > 0;
+    if (isIrrelevance) {
+      return decoded ? fail('irrelevance_error:decoder_success', 'Irrelevance item produced a tool call.') : pass();
+    }
+    if (decoded) return pass();
+    return malformed.length > 0
+      ? fail('relevance_error:decoder_failed', ...malformed)
+      : fail('relevance_error:decoder_failed', 'No function call was produced.');
   }
+  if (malformed.length > 0) return fail('tool_call:malformed_arguments', malformed[0]);
   const rules = { convertDots };
   if (category.includes('parallel')) return parallelNoOrder(functions, normalized, answers, rules);
   if (category.includes('multiple')) {

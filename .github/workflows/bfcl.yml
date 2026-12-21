@@ -1,0 +1,159 @@
+name: bfcl
+
+# BFCL v4 single-turn benchmark on a GitHub-hosted runner.
+#
+# The workflow downloads the official pinned BFCL v4 files, verifies their
+# SHA-256 sums, then drives the provider-agnostic native tool-call client with
+# the org-level `DEEPSEEK_API_KEY` secret under explicit request/token budgets.
+# The key is never printed or written to the report. Dispatch-only because the
+# model arm spends tokens; use `categories` and `limit` to cap cost.
+
+on:
+  workflow_dispatch:
+    inputs:
+      categories:
+        description: 'Comma-separated BFCL categories (non-live + live single-turn)'
+        required: false
+        default: 'live_simple,live_multiple,live_parallel,live_parallel_multiple,live_relevance,live_irrelevance'
+        type: string
+      limit:
+        description: 'Items per category'
+        required: false
+        default: '10'
+        type: string
+      max_requests:
+        description: 'Hard chat request budget'
+        required: false
+        default: '110'
+        type: string
+      max_total_tokens:
+        description: 'Hard chat token budget'
+        required: false
+        default: '500000'
+        type: string
+      model:
+        description: 'Model id: deepseek-chat (non-reasoning) or deepseek-reasoner (reasoning)'
+        required: false
+        default: 'deepseek-chat'
+        type: string
+      temperature:
+        description: 'Tool-call temperature'
+        required: false
+        default: '0'
+        type: string
+      max_tokens_per_call:
+        description: 'Per-call max_tokens'
+        required: false
+        default: '512'
+        type: string
+      timeout_ms:
+        description: 'Per-request timeout in milliseconds'
+        required: false
+        default: '30000'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  bfcl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Download pinned official BFCL v4 files
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/bfcl"
+          mkdir -p "$dir/possible_answer"
+          base="https://raw.githubusercontent.com/ShishirPatil/gorilla/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/berkeley-function-call-leaderboard/bfcl_eval/data"
+          for file in BFCL_v4_simple_python.json BFCL_v4_multiple.json BFCL_v4_parallel.json BFCL_v4_parallel_multiple.json BFCL_v4_irrelevance.json BFCL_v4_live_simple.json BFCL_v4_live_multiple.json BFCL_v4_live_parallel.json BFCL_v4_live_parallel_multiple.json BFCL_v4_live_relevance.json BFCL_v4_live_irrelevance.json; do
+            curl -fsSL --retry 3 -o "$dir/$file" "$base/$file"
+          done
+          for file in BFCL_v4_simple_python.json BFCL_v4_multiple.json BFCL_v4_parallel.json BFCL_v4_parallel_multiple.json BFCL_v4_live_simple.json BFCL_v4_live_multiple.json BFCL_v4_live_parallel.json BFCL_v4_live_parallel_multiple.json; do
+            curl -fsSL --retry 3 -o "$dir/possible_answer/$file" "$base/possible_answer/$file"
+          done
+          cat > "$dir/SHA256SUMS" <<'SUMS'
+          2b6ed4c2e992cdcf5f1678a701851f944bef7550ee026ed1ddb89efed5be01a6  BFCL_v4_irrelevance.json
+          6559fda2beaceb609a2cd2e504c65b4a56cb448e1ef88fddfd199e163d163349  BFCL_v4_live_irrelevance.json
+          fd8ccfad4d911420d0e3341dbe2fff77d1d341da934248b9bb2bda24ab3a10c8  BFCL_v4_live_multiple.json
+          6c26e9fdc3350cf596e6d1ea9c179cbff834761bccf562f4141ed29a839ca421  BFCL_v4_live_parallel.json
+          21d4b9319c1faac431e22757b367ea28917fe467364c3a4b17f16ec06d4f6e79  BFCL_v4_live_parallel_multiple.json
+          e03f9e241657a137cba48a89ee12f47bf3fcb7e4f6274263e9c699a0c974203a  BFCL_v4_live_relevance.json
+          1af2ac87dca47556db7b7e37e51e28b459a38b594e3c7b3c792b4903598ca0c4  BFCL_v4_live_simple.json
+          aef168155ebd74b7ac2401198b201343bc7d16d7a3d7e0d4e6d8ee82c6969b2a  BFCL_v4_multiple.json
+          19f51a82eff42e5d62541aa500115a056eb78f437c2ba1f10415fd7c8e5dda84  BFCL_v4_parallel.json
+          8863ea8433239f55c5f016154cf0830853c89f693c6ea270396a2fa121960579  BFCL_v4_parallel_multiple.json
+          82dd63ba502eb2520c6b5d1d9a5c4b590e03ff261565175561f6228a367d1991  BFCL_v4_simple_python.json
+          97e90d59c5bd76c55a2920ce93e5566e9046307d3f558578f085f9d3a56c3084  possible_answer/BFCL_v4_live_multiple.json
+          8a9f189ff0e832ebbbbdade1fd95a7dbcc67406e9177df3f0aad76f59ab00350  possible_answer/BFCL_v4_live_parallel.json
+          f5b5f360556c5feb51db46fb9f56ee4b304f4b45b161599bbb14161c98a2873f  possible_answer/BFCL_v4_live_parallel_multiple.json
+          fec9cfa9744a936f9126981e85a2023da1e63e273eafebc81923a1162fad70ce  possible_answer/BFCL_v4_live_simple.json
+          244e00ce9395df948bcafc7bee64e8f9c87ef70887587d83cae45b13699f3047  possible_answer/BFCL_v4_multiple.json
+          8a6aa19c1adddc6a5a2f7e40f9dbf30cc7e95815e7b830c90589ab318229e0f0  possible_answer/BFCL_v4_parallel.json
+          5ebf24f458c1f16300c05505d83d6f0a1b68b79be273a033febd0d4f840507e3  possible_answer/BFCL_v4_parallel_multiple.json
+          90cd5bc653690ee8e459b5b3f3fc9458606f7f3fcbf795bb51b7dc581f8c86dc  possible_answer/BFCL_v4_simple_python.json
+          SUMS
+          (cd "$dir" && sha256sum -c SHA256SUMS)
+
+      - name: Run budgeted BFCL arm
+        env:
+          BFCL_ROOT: ${{ runner.temp }}/bfcl
+          BFCL_CATEGORIES: ${{ inputs.categories }}
+          BFCL_LIMIT: ${{ inputs.limit }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          OPERON_LLM_BASE_URL: https://api.deepseek.com/v1
+          OPERON_LLM_MODEL: ${{ inputs.model }}
+          OPERON_LLM_TEMPERATURE: ${{ inputs.temperature }}
+          OPERON_LLM_MAX_TOKENS_PER_CALL: ${{ inputs.max_tokens_per_call }}
+          OPERON_LLM_TIMEOUT_MS: ${{ inputs.timeout_ms }}
+          OPERON_LLM_MAX_REQUESTS: ${{ inputs.max_requests }}
+          OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
+        run: node scripts/bfcl-benchmark.mjs --out bfcl-report.json
+
+      - name: Publish benchmark summary
+        if: always()
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const lines = ['# BFCL v4 benchmark', ''];
+          if (!fs.existsSync('bfcl-report.json')) {
+            lines.push('report: missing');
+          } else {
+            const report = JSON.parse(fs.readFileSync('bfcl-report.json', 'utf8'));
+            const cfg = report.config;
+            lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
+              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens`, '');
+            const arm = report.arm;
+            if (arm) {
+              const s = arm.client;
+              lines.push(`arm: ${arm.status}; selected ${arm.selected}, attempted ${arm.attempted}, passed ${arm.passed}, failed ${arm.failed}, notRun ${arm.notRun}; accuracy ${arm.accuracy === null ? 'n/a' : arm.accuracy.toFixed(4)}; coverage ${arm.coverage.toFixed(4)}`,
+                `client: provider ${s.provider}, model ${s.model}, requests ${s.requests}/${s.maxRequests ?? 'unbounded'}, tokens ${s.totalTokens}/${s.maxTotalTokens ?? 'unbounded'}${arm.budgetError ? `; budget: ${arm.budgetError}` : ''}`, '',
+                '| category | total | attempted | passed | failed | notRun | accuracy | error types |', '|---|---|---|---|---|---|---|---|');
+              for (const [name, c] of Object.entries(arm.categories)) {
+                const errors = Object.entries(c.errorsByType).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
+                lines.push(`| ${name} | ${c.total} | ${c.attempted} | ${c.passed} | ${c.failed} | ${c.notRun} | ${c.accuracy === null ? 'n/a' : c.accuracy.toFixed(4)} | ${errors} |`);
+              }
+              lines.push('');
+            }
+          }
+          fs.writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+          console.log(lines.join('\n'));
+          NODE
+
+      - name: Upload BFCL report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bfcl-report
+          path: bfcl-report.json
+          if-no-files-found: ignore

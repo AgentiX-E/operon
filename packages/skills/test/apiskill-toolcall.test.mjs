@@ -198,8 +198,7 @@ test('createToolCallClient validates configuration, requests and budgets before 
   assert.equal(client.stats().remainingTokens, null);
 
   for (const request of [null, 5, {}, { messages: [] }, { messages: [{ role: 'user', content: 5 }], tools: [tool()] },
-    { messages: [{ role: '', content: 'x' }], tools: [tool()] }, { messages: [{ role: 'user', content: 'x' }] },
-    { messages: [{ role: 'user', content: 'x' }], tools: [] }]) {
+    { messages: [{ role: '', content: 'x' }], tools: [tool()] }, { messages: [{ role: 'user', content: 'x' }] }]) {
     await assert.rejects(() => client.call(request), isCode(API_SKILL_ERRORS.INPUT));
   }
   for (const extra of [{ toolChoice: 'any' }, { maxTokens: 0 }, { temperature: 3 }]) {
@@ -273,6 +272,12 @@ test('tool-calling client sends native tools and parses valid calls, malformed c
         usage: { prompt_tokens: 'x', completion_tokens: 2, total_tokens: 9 },
       }),
     });
+    replies.push({
+      body: JSON.stringify({
+        choices: [{ finish_reason: 'stop', message: { content: 'no tools', tool_calls: [] } }],
+        usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1 },
+      }),
+    });
 
     const request = {
       messages: [{ role: 'system', content: 'be brief' }, { role: 'user', content: 'weather in Paris' }],
@@ -327,15 +332,20 @@ test('tool-calling client sends native tools and parses valid calls, malformed c
     assert.deepEqual(third.content, { answer: 'object content' });
     assert.deepEqual(third.usage, { promptTokens: 0, completionTokens: 2, totalTokens: 9 });
     assert.equal(captured[2].body.tool_choice, 'required');
+    const fourth = await client.call({ ...request, tools: [] });
+    assert.equal(fourth.content, 'no tools');
+    assert.deepEqual(fourth.calls, []);
+    assert.equal('tools' in captured[3].body, false);
+    assert.equal('tool_choice' in captured[3].body, false);
     const stats = client.stats();
-    assert.equal(stats.requests, 3);
-    assert.equal(stats.promptTokens, 11);
+    assert.equal(stats.requests, 4);
+    assert.equal(stats.promptTokens, 12);
     assert.equal(stats.completionTokens, 9);
-    assert.equal(stats.totalTokens, 27);
+    assert.equal(stats.totalTokens, 28);
     assert.equal(stats.toolCalls, 9);
     assert.equal(Object.isFrozen(stats), true);
     assert.equal(JSON.stringify(stats).includes('sk-secret'), false);
-    assert.equal(wrapperCalls, 3);
+    assert.equal(wrapperCalls, 4);
   } finally {
     await server.close();
   }

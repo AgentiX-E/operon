@@ -58,10 +58,15 @@ test('evaluateBfclResponse validates its input contract', () => {
   assert.throws(() => evaluateBfclResponse({
     category: 'simple_python', functions: [fn('a', {})], calls: [], answers: [{ a: {} }], options: { convertDots: 'yes' },
   }), isCode(API_SKILL_ERRORS.INPUT));
-  for (const functions of [undefined, [], 'f']) {
+  for (const functions of [undefined, 'f']) {
     assert.throws(() => evaluateBfclResponse({ category: 'irrelevance', functions, calls: [] }),
       isCode(API_SKILL_ERRORS.INPUT));
   }
+  assert.throws(() => evaluateBfclResponse({ category: 'simple_python', functions: [], calls: [], answers: [{ a: {} }] }),
+    isCode(API_SKILL_ERRORS.INPUT));
+  assert.equal(evaluateBfclResponse({ category: 'irrelevance', functions: [], calls: [] }).valid, true);
+  assert.equal(evaluateBfclResponse({ category: 'live_irrelevance', functions: [], calls: [] }).valid, true);
+  assert.equal(evaluateBfclResponse({ category: 'live_relevance', functions: [], calls: [call('a', {})] }).valid, true);
   assert.throws(() => evaluateBfclResponse({ category: 'irrelevance', functions: [fn('a', {})], calls: null }),
     isCode(API_SKILL_ERRORS.INPUT));
   for (const answers of [undefined, [], 'x']) {
@@ -69,7 +74,11 @@ test('evaluateBfclResponse validates its input contract', () => {
       category: 'simple_python', functions: [fn('a', {})], calls: [call('a', {})], answers,
     }), isCode(API_SKILL_ERRORS.INPUT));
   }
-  assert.deepEqual(BFCL_CATEGORIES, ['simple_python', 'multiple', 'parallel', 'parallel_multiple', 'irrelevance']);
+  assert.deepEqual(BFCL_CATEGORIES, [
+    'simple_python', 'multiple', 'parallel', 'parallel_multiple', 'irrelevance',
+    'live_simple', 'live_multiple', 'live_parallel', 'live_parallel_multiple',
+    'live_relevance', 'live_irrelevance',
+  ]);
   const ok = evaluateBfclResponse({ category: 'irrelevance', functions: [fn('a', {})], calls: [] });
   assert.equal(Object.isFrozen(ok), true);
   assert.equal(ok.schema, BFCL_EVALUATOR_SCHEMA);
@@ -87,15 +96,89 @@ test('malformed calls and irrelevance replies are classified before scoring', ()
     assert.equal(result.valid, false);
     assert.equal(result.errorType, 'tool_call:malformed_arguments');
   }
-  const withMessage = evaluateBfclResponse({
+  // Upstream relevance/irrelevance classifies the decoded response: malformed
+  // call syntax is no function call, so irrelevance admits it and relevance
+  // rejects it with the decoder error.
+  const undecodable = evaluateBfclResponse({
     category: 'irrelevance', functions: description, calls: [call('a_b', {}, { valid: false, error: 'broken args' })],
   });
-  assert.equal(withMessage.errorType, 'tool_call:malformed_arguments');
-  assert.deepEqual(withMessage.errors, ['broken args']);
+  assert.equal(undecodable.valid, true);
+  const relevanceUndecodable = evaluateBfclResponse({
+    category: 'live_relevance', functions: description, calls: [call('a_b', {}, { valid: false, error: 'broken args' })],
+  });
+  assert.equal(relevanceUndecodable.valid, false);
+  assert.equal(relevanceUndecodable.errorType, 'relevance_error:decoder_failed');
+  assert.deepEqual(relevanceUndecodable.errors, ['broken args']);
+  const defaultMessage = evaluateBfclResponse({
+    category: 'live_relevance', functions: description, calls: [null],
+  });
+  assert.deepEqual(defaultMessage.errors, ['Tool call is missing a name or a JSON object argument payload.']);
+  const emptyRelevance = evaluateBfclResponse({
+    category: 'live_relevance', functions: description, calls: [],
+  });
+  assert.equal(emptyRelevance.errorType, 'relevance_error:decoder_failed');
+  assert.deepEqual(emptyRelevance.errors, ['No function call was produced.']);
   const refused = evaluateBfclResponse({ category: 'irrelevance', functions: description, calls: [call('a_b', {})] });
   assert.equal(refused.valid, false);
   assert.equal(refused.errorType, 'irrelevance_error:decoder_success');
+  const liveRefused = evaluateBfclResponse({
+    category: 'live_irrelevance', functions: description, calls: [call('a_b', {})],
+  });
+  assert.equal(liveRefused.errorType, 'irrelevance_error:decoder_success');
   assert.equal(evaluateBfclResponse({ category: 'irrelevance', functions: description, calls: [] }).valid, true);
+  assert.equal(evaluateBfclResponse({
+    category: 'live_irrelevance', functions: description, calls: [null],
+  }).valid, true);
+  const mixedRelevance = evaluateBfclResponse({
+    category: 'live_relevance', functions: description, calls: [call('a_b', {}), null],
+  });
+  assert.equal(mixedRelevance.valid, false);
+  assert.equal(mixedRelevance.errorType, 'relevance_error:decoder_failed');
+  const mixedIrrelevance = evaluateBfclResponse({
+    category: 'live_irrelevance', functions: description, calls: [call('a_b', {}), null],
+  });
+  assert.equal(mixedIrrelevance.valid, true);
+  assert.equal(evaluateBfclResponse({
+    category: 'live_relevance', functions: description, calls: [call('a_b', {})],
+  }).valid, true);
+});
+
+test('live single-turn categories reuse the AST rules and are accepted without answers for relevance', () => {
+  const { description, answer, good } = simpleSet();
+  assert.equal(evaluateBfclResponse({
+    category: 'live_simple', functions: [description], calls: [call('math_add', good)], answers: [answer],
+  }).valid, true);
+  assert.equal(evaluateBfclResponse({
+    category: 'live_simple', functions: [description], calls: [call('math_add', { ...good, a: 'x' })], answers: [answer],
+  }).errorType, 'type_error:simple');
+
+  const parallelDescription = fn('math.add', { x: { type: 'integer' } }, ['x']);
+  const parallelAnswers = [{ 'math.add': { x: [1] } }, { 'math.add': { x: [2] } }];
+  const parallelCalls = [call('math_add', { x: 2 }), call('math_add', { x: 1 })];
+  assert.equal(evaluateBfclResponse({
+    category: 'live_parallel', functions: [parallelDescription], calls: parallelCalls, answers: parallelAnswers,
+  }).valid, true);
+  assert.equal(evaluateBfclResponse({
+    category: 'live_parallel', functions: [parallelDescription],
+    calls: [call('math_add', { x: 2 })], answers: parallelAnswers,
+  }).errorType, 'parallel_function_checker_no_order:wrong_count');
+
+  const multipleAnswer = [{ 'math.add': { x: [1] } }];
+  assert.equal(evaluateBfclResponse({
+    category: 'live_multiple', functions: [parallelDescription], calls: [call('math_add', { x: 1 })],
+    answers: multipleAnswer,
+  }).valid, true);
+  assert.equal(evaluateBfclResponse({
+    category: 'live_multiple', functions: [parallelDescription], calls: [call('math_add', { x: 2 })],
+    answers: multipleAnswer,
+  }).errorType, 'value_error:others');
+  assert.equal(evaluateBfclResponse({
+    category: 'live_multiple', functions: [parallelDescription],
+    calls: [call('math_add', { x: 1 }), call('math_add', { x: 1 })], answers: multipleAnswer,
+  }).errorType, 'multiple_function_checker:wrong_count');
+  assert.equal(evaluateBfclResponse({
+    category: 'live_irrelevance', functions: [description], calls: [call('math_add', good)],
+  }).errorType, 'irrelevance_error:decoder_success');
 });
 
 test('simple scoring mirrors the upstream name, count, required, type and value rules', () => {

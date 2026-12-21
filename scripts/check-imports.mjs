@@ -123,6 +123,7 @@ const required = {
     'HTTP_TRANSPORT_DEFAULTS', 'HTTP_TRANSPORT_METRICS_SCHEMA', 'createHttpTransport',
     'API_SKILL_TOOL_CALL_SCHEMA', 'TOOL_CALL_DEFAULTS', 'TOOL_CHOICES', 'normalizeOpenAITools',
     'createToolCallClient', 'BFCL_EVALUATOR_SCHEMA', 'BFCL_CATEGORIES', 'evaluateBfclResponse',
+    'BFCL_RUN_SCHEMA', 'runBfclArm',
     'catalogGrantImpact', 'createApiSkillLifecycle',
     'API_SKILL_CHAT_SCHEMA', 'CHAT_DEFAULTS', 'createChatClient', 'createChatPlanner', 'extractJsonObject',
     'RESTBENCH_BENCHMARK_SCHEMA', 'scoreRestBenchTask', 'restBenchRecordsToTasks', 'summarizeRestBench',

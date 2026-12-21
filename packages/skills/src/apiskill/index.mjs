@@ -96,3 +96,4 @@ export {
 export {
   BFCL_EVALUATOR_SCHEMA, BFCL_CATEGORIES, evaluateBfclResponse,
 } from './bfcl.mjs';
+export { BFCL_RUN_SCHEMA, runBfclArm } from './bfcl-run.mjs';

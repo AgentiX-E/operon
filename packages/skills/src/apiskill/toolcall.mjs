@@ -272,10 +272,11 @@ export function createToolCallClient(options = {}) {
         && typeof message.content === 'string')) {
       throw inputError('tool call needs a non-empty array of { role, content } messages');
     }
-    if (!Array.isArray(request.tools) || request.tools.length === 0) {
-      throw inputError('tool call needs a non-empty tools array');
+    if (!Array.isArray(request.tools)) {
+      throw inputError('tool call needs a tools array');
     }
-    const tools = normalizeOpenAITools(request.tools);
+    const emptyTools = request.tools.length === 0;
+    const tools = emptyTools ? null : normalizeOpenAITools(request.tools);
     const callChoice = request.toolChoice === undefined ? toolChoice : request.toolChoice;
     if (!TOOL_CHOICES.includes(callChoice)) {
       throw inputError(`toolChoice must be one of ${TOOL_CHOICES.join(', ')}`);
@@ -292,9 +293,13 @@ export function createToolCallClient(options = {}) {
     }
 
     const payload = {
-      model: modelName, messages, tools, tool_choice: callChoice,
+      model: modelName, messages,
       temperature: callTemperature, max_tokens: callMaxTokens,
     };
+    if (!emptyTools) {
+      payload.tools = tools;
+      payload.tool_choice = callChoice;
+    }
     requests += 1;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
