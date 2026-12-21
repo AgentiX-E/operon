@@ -271,7 +271,11 @@ function bodyData(model) {
   const rest = {};
   for (const key of Object.keys(model.data)) {
     if (key === 'review' || (model.candidate && key === 'steps')) continue;
-    rest[key] = model.data[key];
+    // A view key is data: define it so `__proto__` stays an own entry instead
+    // of replacing the object's prototype and dropping the value.
+    Object.defineProperty(rest, key, {
+      value: model.data[key], enumerable: true, writable: true, configurable: true,
+    });
   }
   return Object.keys(rest).length === 0 ? null : rest;
 }

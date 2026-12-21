@@ -7,11 +7,14 @@
 // is typed: transport and HTTP refusals are `E_APISKILL_HITL_HTTP`, malformed
 // payloads or event frames are `E_APISKILL_HITL_RESPONSE`.
 
-import { API_SKILL_ERRORS, HitlHttpError, inputError, isObject, deepFreeze } from './internal.mjs';
+import {
+  API_SKILL_ERRORS, HitlHttpError, inputError, isObject, deepFreeze, readBoundedText,
+} from './internal.mjs';
 
 export const HITL_HTTP_DEFAULTS = Object.freeze({
   timeoutMs: 30000,
   maxEventBytes: 1048576,
+  maxResponseBytes: 1048576,
 });
 
 const isNonEmptyString = (value) => typeof value === 'string' && value.trim() !== '';
@@ -71,6 +74,11 @@ export function createHitlHttpClient(options = {}) {
   if (!Number.isInteger(maxEventBytes) || maxEventBytes < 1) {
     throw inputError('maxEventBytes must be a positive integer');
   }
+  const maxResponseBytes = options.maxResponseBytes === undefined
+    ? HITL_HTTP_DEFAULTS.maxResponseBytes : options.maxResponseBytes;
+  if (!Number.isInteger(maxResponseBytes) || maxResponseBytes < 1) {
+    throw inputError('maxResponseBytes must be a positive integer');
+  }
 
   async function requestJson(method, path, body) {
     const controller = new AbortController();
@@ -93,8 +101,13 @@ export function createHitlHttpClient(options = {}) {
         aborted ? 'HITL request timed out' : 'HITL request failed', { cause: aborted ? 'timeout' : 'transport' });
     }
     try {
-      const text = await response.text();
+      const bounded = await readBoundedText(response, maxResponseBytes);
+      const text = bounded.text;
       if (!response.ok) throw responseError(response.status, text);
+      if (bounded.exceeded) {
+        throw new HitlHttpError(API_SKILL_ERRORS.HITL_RESPONSE,
+          `HITL response exceeds ${maxResponseBytes} bytes`, { status: response.status });
+      }
       let parsed;
       try {
         parsed = JSON.parse(text);
@@ -191,7 +204,8 @@ export function createHitlHttpClient(options = {}) {
       if (!response.ok) {
         let text = '';
         try {
-          text = await response.text();
+          const bounded = await readBoundedText(response, maxResponseBytes);
+          text = bounded.text;
         } catch {
           text = '';
         }

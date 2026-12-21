@@ -464,3 +464,39 @@ test('tool-calling client enforces budgets, request shape errors and transport f
     await server.close();
   }
 });
+
+test('toolcall response reading cancels an oversized stream and reads a fitting stream', async () => {
+  let cancelled = false;
+  let pulls = 0;
+  const oversized = () => new Response(new ReadableStream({
+    pull(controller) {
+      pulls += 1;
+      controller.enqueue(new TextEncoder().encode('x'.repeat(64)));
+      if (pulls >= 32) controller.close();
+    },
+    cancel() { cancelled = true; },
+  }), { status: 200 });
+  const request = { messages: [{ role: 'user', content: 'hi' }], tools: [tool()] };
+  const small = createToolCallClient({
+    model: 'm', baseUrl: 'http://example.test', maxResponseBytes: 16,
+    fetchImpl: async () => oversized(),
+  });
+  await assert.rejects(() => small.call(request), (err) => err.code === API_SKILL_ERRORS.PLANNER_RESPONSE
+    && /exceeds 16 bytes/.test(err.message));
+  assert.equal(cancelled, true);
+  assert.ok(pulls < 10);
+
+  const body = JSON.stringify({ choices: [{ message: { content: 'ok', tool_calls: [] } }], usage: { prompt_tokens: 1 } });
+  const fitting = createToolCallClient({
+    model: 'm', baseUrl: 'http://example.test', maxResponseBytes: 1024,
+    fetchImpl: async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(body.slice(0, 10)));
+        controller.enqueue(new TextEncoder().encode(body.slice(10)));
+        controller.close();
+      },
+    }), { status: 200 }),
+  });
+  const reply = await fitting.call(request);
+  assert.equal(reply.content, 'ok');
+});

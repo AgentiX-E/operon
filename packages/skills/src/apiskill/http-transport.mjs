@@ -21,6 +21,24 @@ export const HTTP_TRANSPORT_METRICS_SCHEMA = 'operon.apiskill.http-transport.met
 
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
+// Header names are caller data. Defining an own property keeps reserved names
+// such as `__proto__` as ordinary headers instead of hitting a prototype setter.
+function setOwnHeader(target, name, value) {
+  Object.defineProperty(target, name, { value, enumerable: true, writable: true, configurable: true });
+  return target;
+}
+
+function responseHeadersOf(res) {
+  const headers = {};
+  for (const [key, value] of Object.entries(res.headers)) setOwnHeader(headers, key, value);
+  // Node drops `__proto__` from the parsed headers bag but keeps it in rawHeaders.
+  for (let index = 0; index < res.rawHeaders.length; index += 2) {
+    const key = res.rawHeaders[index].toLowerCase();
+    if (!Object.hasOwn(headers, key)) setOwnHeader(headers, key, res.rawHeaders[index + 1]);
+  }
+  return headers;
+}
+
 function positiveInt(value, label) {
   if (!Number.isInteger(value) || value < 1) throw inputError(`${label} must be a positive integer`);
   return value;
@@ -45,7 +63,7 @@ function normalizeHeaders(headers) {
     if (typeof value !== 'string' || /[\r\n]/.test(value)) {
       throw inputError('http transport header value must be a single-line string');
     }
-    out[name] = value;
+    setOwnHeader(out, name, value);
   }
   return out;
 }
@@ -155,8 +173,7 @@ export function createHttpTransport(options = {}) {
           let truncated = false;
           const complete = () => {
             if (settled) return;
-            const responseHeaders = {};
-            for (const [key, value] of Object.entries(res.headers)) responseHeaders[key] = value;
+            const responseHeaders = responseHeadersOf(res);
             const text = Buffer.concat(chunks).toString('utf8');
             stats.responses += 1;
             stats.bytesRead += bytes;

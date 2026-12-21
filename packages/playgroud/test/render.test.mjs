@@ -531,3 +531,14 @@ test('typeAheadTreeFocus matches visible labels case-insensitively, wrapping aft
   v(() => typeAheadTreeFocus(model, 'zz', 'do.0', { labels: { ...catalog, 'plan.do.label': '' } }));
   v(() => typeAheadTreeFocus(model, 'c', 'do.0', { labels: catalog, collapsed: 'x' }));
 });
+
+test('candidate data keeps a reserved __proto__ key as own data instead of mutating its prototype', () => {
+  const data = JSON.parse('{"__proto__":{"polluted":true},"kept":"yes","steps":[{"op":"fetch"}]}');
+  const model = buildViewModel('cand-reserved', { kind: 'skill.candidate', lsn: 5, data });
+  const tree = buildRenderTree(model, {});
+  const texts = findAll(tree, (n) => n.kind === 'text').map((n) => n.text);
+  assert.ok(texts.includes('__proto__'));
+  assert.ok(texts.includes('polluted'));
+  assert.ok(texts.includes('yes'));
+  assert.equal(({}).polluted, undefined);
+});

@@ -118,9 +118,16 @@ async function httpTarget() {
       req.socket.destroy();
       return;
     }
+    if (req.url === '/reserved-response') {
+      res.setHeader('__proto__', 'kept');
+      res.setHeader('content-type', 'application/json');
+      res.writeHead(200);
+      res.end('{}');
+      return;
+    }
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({
-      method: req.method, url: req.url, headers: req.headers, body,
+      method: req.method, url: req.url, headers: req.headers, rawHeaders: req.rawHeaders, body,
     }));
   });
   await listen(server);
@@ -317,5 +324,25 @@ test('HTTP_TRANSPORT maps timeouts and failures and honours TLS options', async 
   } finally {
     await closeServer(target.server);
     await closeServer(secure.server);
+  }
+});
+
+test('HTTP_TRANSPORT keeps reserved header names as own data in both directions', async () => {
+  const target = await httpTarget();
+  const transport = createHttpTransport({ timeoutMs: 2000 });
+  try {
+    const sent = await transport.request({
+      url: `http://127.0.0.1:${target.port}/echo`,
+      headers: JSON.parse('{"__proto__":"kept","x-test":"yes"}'),
+    });
+    assert.ok(sent.body.rawHeaders.includes('__proto__'));
+    assert.ok(sent.body.rawHeaders.includes('kept'));
+    const received = await transport.request({ url: `http://127.0.0.1:${target.port}/reserved-response` });
+    assert.equal(Object.hasOwn(received.headers, '__proto__'), true);
+    assert.equal(received.headers['__proto__'], 'kept');
+    assert.equal(Object.getPrototypeOf(received.headers), Object.prototype);
+    assert.deepEqual(received.body, {});
+  } finally {
+    await closeServer(target.server);
   }
 });

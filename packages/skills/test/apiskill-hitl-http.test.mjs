@@ -139,6 +139,7 @@ async function hitlServer() {
 test('HITL_HTTP validates configuration and base URL', () => {
   assert.equal(HITL_HTTP_DEFAULTS.timeoutMs, 30000);
   assert.equal(HITL_HTTP_DEFAULTS.maxEventBytes, 1048576);
+  assert.equal(HITL_HTTP_DEFAULTS.maxResponseBytes, 1048576);
   for (const value of [null, [], 'x']) {
     assert.throws(() => createHitlHttpClient(value), isCode(API_SKILL_ERRORS.INPUT));
   }
@@ -151,6 +152,8 @@ test('HITL_HTTP validates configuration and base URL', () => {
   assert.throws(() => createHitlHttpClient({ baseUrl: 'http://example.com', timeoutMs: 0 }),
     isCode(API_SKILL_ERRORS.INPUT));
   assert.throws(() => createHitlHttpClient({ baseUrl: 'http://example.com', maxEventBytes: 1.5 }),
+    isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => createHitlHttpClient({ baseUrl: 'http://example.com', maxResponseBytes: 1.5 }),
     isCode(API_SKILL_ERRORS.INPUT));
   const client = createHitlHttpClient({ baseUrl: 'http://example.com/', fetchImpl: globalThis.fetch });
   assert.equal(client.baseUrl, 'http://example.com');
@@ -447,4 +450,49 @@ test('HITL_HTTP streams SSE events, resumes and refuses malformed frames', async
   } finally {
     await server.close();
   }
+});
+
+test('HITL_HTTP bounds JSON bodies through a stream and cancels an oversized response', async () => {
+  let cancelled = false;
+  let pulls = 0;
+  const oversized = () => new Response(new ReadableStream({
+    pull(controller) {
+      pulls += 1;
+      controller.enqueue(new TextEncoder().encode('x'.repeat(64)));
+      if (pulls >= 32) controller.close();
+    },
+    cancel() { cancelled = true; },
+  }), { status: 200 });
+  const bounded = createHitlHttpClient({
+    baseUrl: 'http://example.test', maxResponseBytes: 16,
+    fetchImpl: async () => oversized(),
+  });
+  await assert.rejects(() => bounded.get('hitl_0001'), isCode(API_SKILL_ERRORS.HITL_RESPONSE));
+  assert.equal(cancelled, true);
+  assert.ok(pulls < 10);
+
+  const failing = createHitlHttpClient({
+    baseUrl: 'http://example.test', maxResponseBytes: 16,
+    fetchImpl: async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"code":"E_HITL_CLOSED"}'.repeat(4)));
+        controller.close();
+      },
+    }), { status: 410 }),
+  });
+  await assert.rejects(() => failing.get('hitl_0001'), (err) => err.code === API_SKILL_ERRORS.HITL_HTTP
+    && err.details.status === 410 && err.details.code === null);
+
+  const body = '{"task":{"id":"hitl_0001","kind":"release","status":"open","revision":1}}';
+  const fitting = createHitlHttpClient({
+    baseUrl: 'http://example.test', maxResponseBytes: 1024,
+    fetchImpl: async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(body));
+        controller.close();
+      },
+    }), { status: 200 }),
+  });
+  const task = await fitting.get('hitl_0001');
+  assert.equal(task.id, 'hitl_0001');
 });
