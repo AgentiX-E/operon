@@ -10,7 +10,7 @@ import { evaluate, evaluationOrLiteral } from './expr.mjs';
 import { hash } from './hash.mjs';
 
 export function initialState(input = null) {
-  return { input, vars: {}, output: null, outbox: [], forks: [] };
+  return { input, vars: {}, output: null, outbox: [] };
 }
 
 const faultOf = (err, instruction) => ({
@@ -188,38 +188,6 @@ export function stepOnce({ program, pc, state, functions = {}, interrupt = null 
       }
       case 'runIsolated':
         throw new WorkflowError(WORKFLOW_ERRORS.SANDBOX_DISABLED, 'sandbox-bound run requires an injected sandbox provider');
-      case 'fork': {
-        const frame = { targets: instruction.branches, index: 0, compete: instruction.compete, join: instruction.join };
-        return {
-          pc: program.labels[instruction.branches[0]],
-          done: false,
-          state: { ...state, forks: [...state.forks, frame] },
-          effect: { kind: 'fork', branches: instruction.branches.length, compete: instruction.compete },
-          fault: null,
-        };
-      }
-      case 'branchEnd': {
-        const stack = [...state.forks];
-        const frame = stack.pop();
-        if (frame.index + 1 < frame.targets.length) {
-          frame.index += 1;
-          stack.push(frame);
-          return {
-            pc: program.labels[frame.targets[frame.index]],
-            done: false,
-            state: { ...state, forks: stack },
-            effect: { kind: 'branch', index: frame.index },
-            fault: null,
-          };
-        }
-        return {
-          pc: program.labels[frame.join],
-          done: false,
-          state: { ...state, forks: stack },
-          effect: { kind: 'join', compete: frame.compete },
-          fault: null,
-        };
-      }
       case 'end':
         return { pc, done: true, state, effect: null, fault: null };
       default:

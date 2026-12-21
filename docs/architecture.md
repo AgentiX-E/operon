@@ -25,7 +25,7 @@ goal text
 
 Key properties:
 
-- **Closed language.** OWS admits twelve task kinds (`call`, `do`, `fork`, `emit`, `for`, `listen`, `raise`, `run`, `set`, `switch`, `try`, `wait`) and a closed set of shared fields (`if`, `input`, `output`, `export`, `timeout`, `then`, `metadata`). A definition that uses anything else is rejected at compile time with a path-addressed diagnostic.
+- **Closed language.** OWS admits twelve task kinds (`call`, `do`, `fork`, `emit`, `for`, `listen`, `raise`, `run`, `set`, `switch`, `try`, `wait`) and a closed set of shared fields (`if`, `input`, `output`, `export`, `timeout`, `then`, `metadata`). A definition that uses anything else is rejected at compile time with a path-addressed diagnostic. `fork` is inside the closed vocabulary but is refused at validation with `E_UNSUPPORTED_TASK` until the static fan-out lowering lands.
 - **Validation must come with a repair path.** Rejecting an unrepairable definition merely converts a silent error into a stopped service. The pipeline therefore pairs diagnostics with bounded repair: repair only touches defects the diagnostic can attribute to a step, and stops when the budget is exhausted.
 - **Frozen target code.** Freezing produces a content digest. A run references the digest rather than a conversation, so "which version of the plan ran" is a checkable question.
 - **Sub-workflows are compiled artifacts.** Splitting a definition into child workflows changes the cost of retry, not the success semantics: each child is compiled and run through the same path.

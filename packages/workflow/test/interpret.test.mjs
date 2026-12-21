@@ -188,25 +188,17 @@ test('child workflows bind outcomes: completed, pending, failed, cancelled, time
   assert.equal(undeclared.fault.type, WORKFLOW_ERRORS.RUNTIME_UNDECLARED);
 });
 
-test('fork runs every branch in order and joins; nested forks keep independent frames', () => {
-  const compiled = compile([
-    {
-      fork: {
-        compete: true,
-        branches: [
-          [{ set: { left: 1 } }, { fork: { branches: [[{ set: { deep: 1 } }]] } }],
-          [{ set: { right: 1 } }],
-        ],
-      },
-    },
-    { set: { after: '$.vars.right' } },
-  ]);
-  const result = runProgram(compiled, null);
-  assert.equal(result.status, 'completed');
-  assert.deepEqual(result.state.vars, { left: 1, deep: 1, right: 1, after: 1 });
-  assert.deepEqual(result.state.forks, []);
-  assert.ok(result.trace.some((t) => t.kind === 'fork'));
-  assert.ok(result.trace.some((t) => t.kind === 'join' && t.compete === true));
+test('a handcrafted fork instruction is outside the instruction set and faults by name', () => {
+  const state = initialState(null);
+  const result = stepOnce({
+    program: { code: [{ op: 'fork', branches: ['b'], compete: true, join: 'j' }, { op: 'end' }], labels: { b: 0, j: 1 } },
+    pc: 0,
+    state,
+  });
+  assert.equal(result.done, false);
+  assert.equal(result.fault?.type, WORKFLOW_ERRORS.DEFINITION_INVALID);
+  assert.deepEqual(result.state, state);
+  assert.deepEqual(initialState(null), { input: null, vars: {}, output: null, outbox: [] });
 });
 
 test('stepOnce is total over handcrafted programs: past end, unknown op, missing out', () => {

@@ -60,7 +60,7 @@ CLI entry points read one JSON job from stdin and print one JSON result:
 
 A definition has a document header (`dsl: "1.1.0"`, `namespace`, `name`, `version`) and a body containing steps. It may also carry `input`, `use` (capability/registry references), `timeout`, `output`, `schedule` and `evaluate` blocks.
 
-The task vocabulary is closed: `call`, `do`, `fork`, `emit`, `for`, `listen`, `raise`, `run`, `set`, `switch`, `try`, `wait`. Shared fields are closed too (`if`, `input`, `output`, `export`, `timeout`, `then`, `metadata`). Anything outside these sets is a compile-time error, not a runtime surprise.
+The task vocabulary is closed: `call`, `do`, `fork`, `emit`, `for`, `listen`, `raise`, `run`, `set`, `switch`, `try`, `wait`. Shared fields are closed too (`if`, `input`, `output`, `export`, `timeout`, `then`, `metadata`). Anything outside these sets is a compile-time error, not a runtime surprise. `fork` is part of the closed vocabulary but is refused at compile time with `E_UNSUPPORTED_TASK` until static fan-out is wired; write those branches as sequential steps or as child runs for now.
 
 You can write definitions by hand or let the planner produce them. Both go through the same `compile()`, the same conformance suite and the same replay checks. A small illustrative shape:
 

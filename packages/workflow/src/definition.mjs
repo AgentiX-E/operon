@@ -138,14 +138,7 @@ function validateTask(task, path, add) {
       }
       return;
     case 'fork':
-      if (!isObject(body) || !Array.isArray(body.branches) || body.branches.length === 0) {
-        add(`${path}/fork/branches`, 'fork.branches must be a non-empty array');
-        return;
-      }
-      body.branches.forEach((branch, j) => {
-        if (!Array.isArray(branch)) add(`${path}/fork/branches/${j}`, 'fork branch must be a task array');
-        else validateList(branch, `${path}/fork/branches/${j}`, add);
-      });
+      add(`${path}/fork`, 'fork is not supported until static fan-out is wired', WORKFLOW_ERRORS.UNSUPPORTED_TASK);
       return;
     case 'run': {
       const forms = isObject(body) ? RUN_FORMS.filter((f) => f in body) : [];
@@ -207,11 +200,6 @@ function collectNames(tasks, base, names, add) {
       if (Array.isArray(body.do)) collectNames(body.do, `${base}/${i}/try/do`, names, add);
       if (isObject(body.catch)) collectNames([body.catch], `${base}/${i}/try/catch`, names, add);
     }
-    if (kind === 'fork' && isObject(body) && Array.isArray(body.branches)) {
-      body.branches.forEach((branch, j) => {
-        if (Array.isArray(branch)) collectNames(branch, `${base}/${i}/fork/branches/${j}`, names, add);
-      });
-    }
   });
 }
 
@@ -238,11 +226,6 @@ function checkTargets(tasks, base, names, add) {
       if (Array.isArray(body.do)) checkTargets(body.do, `${base}/${i}/try/do`, names, add);
       if (isObject(body.catch)) checkTargets([body.catch], `${base}/${i}/try/catch`, names, add);
     }
-    if (kind === 'fork' && isObject(body) && Array.isArray(body.branches)) {
-      body.branches.forEach((branch, j) => {
-        if (Array.isArray(branch)) checkTargets(branch, `${base}/${i}/fork/branches/${j}`, names, add);
-      });
-    }
   });
 }
 
@@ -255,9 +238,6 @@ export function collectCalls(definition) {
       if (kind === 'do' && Array.isArray(body)) walk(body, `${base}/${i}/do`);
       if (kind === 'for' && isObject(body) && Array.isArray(body.do)) walk(body.do, `${base}/${i}/for/do`);
       if (kind === 'try' && isObject(body) && Array.isArray(body.do)) walk(body.do, `${base}/${i}/try/do`);
-      if (kind === 'fork' && isObject(body) && Array.isArray(body.branches)) {
-        body.branches.forEach((branch, j) => walk(branch, `${base}/${i}/fork/branches/${j}`));
-      }
     });
   };
   walk(definition.do, '/do');
@@ -384,18 +364,6 @@ export function compileDefinition(definition, { functions = null } = {}) {
         label(handler);
         if (body.catch) compileList([body.catch]);
         label(end);
-        return;
-      }
-      case 'fork': {
-        const join = fresh('__join');
-        const branches = body.branches.map(() => fresh('__branch'));
-        emit({ op: 'fork', branches, compete: body.compete === true, join });
-        body.branches.forEach((branch, i) => {
-          label(branches[i]);
-          compileList(branch);
-          emit({ op: 'branchEnd' });
-        });
-        label(join);
         return;
       }
     }

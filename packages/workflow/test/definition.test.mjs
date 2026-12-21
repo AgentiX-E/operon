@@ -55,9 +55,7 @@ test('each task kind rejects malformed bodies with a path', () => {
     [{ do: {} }, '/do/0/do'],
     [{ try: {} }, '/do/0/try/do'],
     [{ try: { do: [], catch: 5 } }, '/do/0/try/catch'],
-    [{ fork: {} }, '/do/0/fork/branches'],
-    [{ fork: { branches: [] } }, '/do/0/fork/branches'],
-    [{ fork: { branches: [5] } }, '/do/0/fork/branches/0'],
+    [{ fork: {} }, '/do/0/fork'],
     [{ run: {} }, '/do/0/run'],
     [{ run: { workflow: {}, container: {} } }, '/do/0/run'],
     [{ run: { workflow: {} } }, '/do/0/run/workflow/namespace'],
@@ -100,7 +98,6 @@ test('valid task bodies cover every kind and nested traversal of names and targe
     { switch: { cases: [{ when: '$.vars.a', then: 'done' }], default: 'end' } },
     { name: 'loop', for: { in: '$.vars.items', each: 'item', do: [{ set: { last: '$.vars.item' } }] } },
     { try: { do: [{ raise: { type: 'Boom', status: 422, title: 'boom' } }], catch: { set: { caught: true } } } },
-    { fork: { compete: true, branches: [[{ set: { left: 1 } }], [{ set: { right: 2 } }]] } },
     { name: 'child', run: { workflow: { namespace: 'acme', name: 'sub', version: '1.0.0' } }, with: { x: 1 }, timeout: { after: 'PT7S' } },
         { run: { container: { image: `img@sha256:${'a'.repeat(64)}`, command: ['true'] } } },
     { run: { script: { runtime: 'node', source: 'src-1' } } },
@@ -130,21 +127,19 @@ test('duplicate names and unknown jump targets are rejected at every nesting lev
     do: [
       { for: { in: '$.input.x', each: 'i', do: [{ set: { a: 1 }, then: 'none' }] } },
       { try: { do: [{ set: { b: 2 }, then: 'none' }], catch: { set: { c: 3 }, then: 'none' } } },
-      { fork: { branches: [[{ set: { d: 4 }, then: 'none' }]] } },
     ],
   }]));
-  assert.equal(nested.errors.length, 4);
+  assert.equal(nested.errors.length, 3);
   assert.ok(nested.errors.every((e) => e.message.includes('unknown jump target')));
 });
 
-test('compilation flattens all twelve task kinds and freezes the program', () => {
+test('compilation flattens every executable task kind and freezes the program', () => {
   const definition = make([
     { name: 'init', set: { total: 'add(1, 2)' } },
     { switch: { cases: [{ when: 'eq($.vars.total, 3)', then: 'run' }] } },
     { name: 'run', call: 'fetch', with: { n: '$.vars.total' }, output: 'body' },
     { set: { never: true }, if: '$.vars.total', then: 'emitStep' },
     { name: 'emitStep', emit: { event: { type: 'done', source: 'test', data: { total: '$.vars.total' } } } },
-    { fork: { branches: [[{ set: { l: 1 } }], [{ set: { r: 2 } }]] } },
     { try: { do: [{ call: 'fetch', with: { bad: '$.missing' } }], catch: { set: { caught: true } } } },
     { listen: { on: { type: 'approved' } } },
     { run: { workflow: { namespace: 'acme', name: 'sub', version: '1' } } },
@@ -161,7 +156,6 @@ test('compilation flattens all twelve task kinds and freezes the program', () =>
   assert.equal(Object.isFrozen(compiled.program), true);
   assert.equal(Object.isFrozen(compiled.program.code), true);
   assert.equal(compiled.program.code.at(-1).op, 'end');
-  assert.ok(compiled.program.code.some((i) => i.op === 'fork'));
   assert.ok(compiled.program.code.some((i) => i.op === 'runChild' && i.timeoutTicks === null));
   assert.ok(compiled.program.code.some((i) => i.op === 'runIsolated'));
   const timeout = compileDefinition(make([{ run: { workflow: { namespace: 'a', name: 'b', version: '1' } }, timeout: 'PT5S' }]));
@@ -176,20 +170,35 @@ test('compilation refuses invalid definitions with the first named code', () => 
   );
 });
 
+test('fork is a known kind refused before a run exists with its own named code', () => {
+  const forked = make([{ name: 'fan', fork: { compete: true, branches: [[{ set: { a: 1 } }], [{ set: { b: 2 } }]] } }]);
+  const checked = validateDefinition(forked);
+  assert.equal(checked.ok, false);
+  assert.deepEqual(checked.errors, [{
+    path: '/do/0/fork',
+    code: WORKFLOW_ERRORS.UNSUPPORTED_TASK,
+    message: 'fork is not supported until static fan-out is wired',
+  }]);
+  assert.throws(
+    () => compileDefinition(forked, { functions: {} }),
+    (err) => err instanceof WorkflowError && err.code === WORKFLOW_ERRORS.UNSUPPORTED_TASK
+      && err.details.errors.length === 1 && err.details.errors[0].path === '/do/0/fork',
+  );
+});
+
 test('call references are collected through every nested container and resolved against the registry', () => {
   const definition = make([
     { call: 'a' },
     { do: [{ call: 'b' }] },
     { for: { in: '$.input.x', each: 'i', do: [{ call: 'c' }] } },
     { try: { do: [{ call: 'd' }] } },
-    { fork: { branches: [[{ call: 'e' }]] } },
   ]);
-  assert.deepEqual(collectCalls(definition).map((c) => c.name), ['a', 'b', 'c', 'd', 'e']);
+  assert.deepEqual(collectCalls(definition).map((c) => c.name), ['a', 'b', 'c', 'd']);
   assert.throws(
-    () => compileDefinition(definition, { functions: { a: 1, b: 1, c: 1, d: 1 } }),
-    (err) => err.code === WORKFLOW_ERRORS.TOOL_UNRESOLVED && err.details.name === 'e',
+    () => compileDefinition(definition, { functions: { a: 1, b: 1, c: 1 } }),
+    (err) => err.code === WORKFLOW_ERRORS.TOOL_UNRESOLVED && err.details.name === 'd',
   );
-  assert.doesNotThrow(() => compileDefinition(definition, { functions: { a: 1, b: 1, c: 1, d: 1, e: 1 } }));
+  assert.doesNotThrow(() => compileDefinition(definition, { functions: { a: 1, b: 1, c: 1, d: 1 } }));
   // An unknown call inside a try body (the branch that adds the catch handler) is also resolved.
   assert.equal(collectCalls(make([{ try: { do: [], catch: { call: 'z' } } }])).length, 0);
 });

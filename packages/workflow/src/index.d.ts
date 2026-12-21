@@ -48,7 +48,6 @@ export interface RunState {
   vars: Record<string, unknown>;
   output: unknown;
   outbox: Array<Record<string, unknown>>;
-  forks: Array<Record<string, unknown>>;
 }
 export function initialState(input?: unknown): RunState;
 export function stepOnce(args: {
