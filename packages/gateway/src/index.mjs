@@ -6,7 +6,7 @@
 // Actions:  createActionPath, createDispatcher, ACTION_ERRORS, redactHeaders, subjectFromSession
 // Stream:   Gateway, foldEvents, STREAM_ERRORS, GATEWAY_ROUTES, DRAFT_ERRORS,
 //           DRAFT_KEY_MAX, DRAFT_VALUE_MAX
-// HTTP:     createGatewayServer, encodeFrame, encodeStream
+// HTTP:     GATEWAY_HTTP_DEFAULTS, createGatewayServer, encodeFrame, encodeStream
 // Serve:    SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig,
 //           resolveServeOptions, loadTlsMaterial, startServe
 // Content:  canonical, digestOf
@@ -20,7 +20,7 @@ export { createActionPath, createDispatcher, ACTION_ERRORS, redactHeaders } from
 export {
   Gateway, foldEvents, STREAM_ERRORS, GATEWAY_ROUTES, DRAFT_ERRORS, DRAFT_KEY_MAX, DRAFT_VALUE_MAX,
 } from './stream.mjs';
-export { createGatewayServer, encodeFrame, encodeStream } from './http.mjs';
+export { GATEWAY_HTTP_DEFAULTS, createGatewayServer, encodeFrame, encodeStream } from './http.mjs';
 export {
   SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions,
   loadTlsMaterial, startServe,

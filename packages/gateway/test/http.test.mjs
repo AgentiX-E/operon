@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ViewRegistry, LinkageBus, Gateway, createGatewayServer, encodeFrame, encodeStream,
+  ViewRegistry, LinkageBus, Gateway, GATEWAY_HTTP_DEFAULTS, createGatewayServer, encodeFrame, encodeStream,
   createActionPath, ACTION_ERRORS, STREAM_ERRORS, VIEW_ERRORS,
 } from '../src/index.mjs';
 
@@ -268,6 +268,40 @@ test('a server-only TLS gateway encrypts without demanding a client certificate'
     });
     assert.equal(response.status, 200);
     assert.deepEqual(JSON.parse(response.body).snapshot.payload, { n: 1 });
+  } finally {
+    await server.close();
+  }
+});
+
+test('createGatewayServer bounds JSON bodies, refuses oversize requests by name and keeps the exact limit', async () => {
+  assert.deepEqual(GATEWAY_HTTP_DEFAULTS, { host: '127.0.0.1', port: 0, maxBodyBytes: 1048576 });
+  const decisions = new Map();
+  const actions = createActionPath({
+    sessions: new Map([['sess-bound', { sub: 'u-bound', roles: ['ops'] }]]),
+    pep: { authorize: ({ action }) => ({ effect: 'permit', evaluationId: 'eval-bound', actorScope: 'session:u-bound', action }) },
+    decisions: { put: (d) => decisions.set(d.evaluationId, d) },
+    dispatcher: { dispatch: ({ opId }) => ({ opId, performed: true }) },
+  });
+  const { gateway } = liveGateway({ actions });
+  for (const maxBodyBytes of [0, -1, 1.5, '64', null]) {
+    assert.throws(() => createGatewayServer({ gateway, maxBodyBytes }), isCodeFor(STREAM_ERRORS.CONFIG));
+  }
+  const exact = JSON.stringify({ actionId: 'approve', args: {} });
+  const server = createGatewayServer({ gateway, maxBodyBytes: Buffer.byteLength(exact) });
+  const { url } = await server.listen();
+  try {
+    const headers = { 'x-operon-session': 'sess-bound', 'content-type': 'application/json' };
+    const ok = await fetch(`${url}/gateway/actions`, { method: 'POST', headers, body: exact });
+    assert.equal(ok.status, 202);
+    assert.equal((await ok.json()).forwarded, true);
+
+    const tooLarge = await fetch(`${url}/gateway/actions`, { method: 'POST', headers, body: `${exact} ` });
+    assert.equal(tooLarge.status, 400);
+    assert.equal(tooLarge.headers.get('content-type'), 'application/json');
+    assert.deepEqual(await tooLarge.json(), {
+      code: ACTION_ERRORS.INPUT,
+      detail: 'request body exceeds the byte limit',
+    });
   } finally {
     await server.close();
   }

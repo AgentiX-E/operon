@@ -3,8 +3,9 @@
 // The gateway itself returns `{ status, body, headers? }` and never touches a
 // socket, so the routing table, the refusals and the digests are testable
 // without a listener. This adapter exists for the process entry: it parses the
-// path, reads a JSON body, encodes the stream as SSE frames whose `id` is the
-// event sequence, and writes the response. When `tls` material is supplied it
+// path, reads a bounded JSON body (1 MiB by default; an oversize body is
+// refused with E_GATEWAY_ACTION_INPUT before any route runs), encodes the
+// stream as SSE frames whose `id` is the event sequence, and writes the response. When `tls` material is supplied it
 // listens over node:https; a `ca` in that material turns the listener into
 // mutual TLS (client certificates required and verified against the CA).
 
@@ -12,6 +13,12 @@ import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { ACTION_ERRORS } from './actions.mjs';
 import { STREAM_ERRORS } from './stream.mjs';
+
+export const GATEWAY_HTTP_DEFAULTS = Object.freeze({
+  host: '127.0.0.1',
+  port: 0,
+  maxBodyBytes: 1048576,
+});
 
 const failConfig = (message) => Object.assign(new Error(message), { code: STREAM_ERRORS.CONFIG });
 const isPem = (value) => typeof value === 'string' && value.trim().length > 0;
@@ -64,16 +71,29 @@ export function encodeStream(stream) {
   return `${frames.join('')}${end}`;
 }
 
-const readBody = (req) => new Promise((resolve, reject) => {
+async function readBody(req, maxBodyBytes) {
   const chunks = [];
-  req.on('data', (chunk) => chunks.push(chunk));
-  req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-  req.on('error', reject);
-});
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > maxBodyBytes) return null;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
 
-export function createGatewayServer({ gateway, host = '127.0.0.1', port = 0, tls = null } = {}) {
+export function createGatewayServer({
+  gateway,
+  host = GATEWAY_HTTP_DEFAULTS.host,
+  port = GATEWAY_HTTP_DEFAULTS.port,
+  tls = null,
+  maxBodyBytes = GATEWAY_HTTP_DEFAULTS.maxBodyBytes,
+} = {}) {
   if (!gateway || typeof gateway.handle !== 'function') {
     throw new TypeError('gateway server requires a gateway with handle()');
+  }
+  if (!Number.isInteger(maxBodyBytes) || maxBodyBytes < 1) {
+    throw failConfig('maxBodyBytes must be a positive integer');
   }
   const secure = tlsMaterial(tls);
   const listener = async (req, res) => {
@@ -81,7 +101,12 @@ export function createGatewayServer({ gateway, host = '127.0.0.1', port = 0, tls
       const path = new URL(req.url, 'http://localhost').pathname;
       let body = null;
       if (req.method !== 'GET' && req.method !== 'HEAD') {
-        const raw = await readBody(req);
+        const raw = await readBody(req, maxBodyBytes);
+        if (raw === null) {
+          res.writeHead(400, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ code: ACTION_ERRORS.INPUT, detail: 'request body exceeds the byte limit' }));
+          return;
+        }
         if (raw.length > 0) {
           try { body = JSON.parse(raw); } catch {
             res.writeHead(400, { 'content-type': 'application/json' });

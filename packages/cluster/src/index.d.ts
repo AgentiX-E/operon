@@ -153,8 +153,9 @@ export function createCluster(options?: {
 export interface TlsMaterial { key: string; cert: string; ca?: string | null }
 export interface TlsPaths { key: string; cert: string; ca: string | null }
 
+export const CLUSTER_HTTP_DEFAULTS: Readonly<{ host: string; port: number; maxBodyBytes: number }>;
 export function createClusterServer(options: {
-  cluster: Cluster; host?: string; port?: number; tls?: TlsMaterial | null;
+  cluster: Cluster; host?: string; port?: number; tls?: TlsMaterial | null; maxBodyBytes?: number;
 }): {
   server: unknown;
   listen(): Promise<{ host: string; port: number; url: string }>;

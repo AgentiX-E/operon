@@ -4,7 +4,9 @@ import https from 'node:https';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CLUSTER_ERRORS, PROBLEM_CONTENT_TYPE, createCluster, createClusterServer } from '../src/index.mjs';
+import {
+  CLUSTER_ERRORS, CLUSTER_HTTP_DEFAULTS, PROBLEM_CONTENT_TYPE, createCluster, createClusterServer,
+} from '../src/index.mjs';
 
 const TLS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'tls');
 const pem = (name) => readFileSync(join(TLS_DIR, name), 'utf8');
@@ -200,6 +202,44 @@ test('a server-only TLS cluster listener encrypts without demanding a client cer
     });
     assert.equal(response.status, 200);
     assert.deepEqual(JSON.parse(response.body).results, [{ state: 'idle' }]);
+  } finally {
+    await server.close();
+  }
+});
+
+test('createClusterServer bounds JSON bodies, refuses oversize requests by name and keeps the exact limit', async () => {
+  assert.deepEqual(CLUSTER_HTTP_DEFAULTS, { host: '127.0.0.1', port: 0, maxBodyBytes: 1048576 });
+  const cluster = createCluster({
+    verify,
+    position: () => 7,
+    ports: { workflows: { createRun: () => ({ runId: 'bounded' }) } },
+  });
+  for (const maxBodyBytes of [0, -1, 1.5, '64', null]) {
+    assert.throws(() => createClusterServer({ cluster, maxBodyBytes }), isCodeFor(CLUSTER_ERRORS.CONFIG));
+  }
+  const exact = JSON.stringify({ expectedLsn: 1 });
+  const server = createClusterServer({ cluster, maxBodyBytes: Buffer.byteLength(exact) });
+  const address = await server.listen();
+  try {
+    const path = `${address.url}/workflows/ns/name/ref/runs`;
+    const headers = { ...token, 'content-type': 'application/json', 'idempotency-key': 'k-bound' };
+    const ok = await fetch(path, { method: 'POST', headers, body: exact });
+    assert.equal(ok.status, 200);
+    assert.deepEqual((await ok.json()).results, [{ runId: 'bounded' }]);
+
+    const tooLarge = await fetch(path, {
+      method: 'POST', headers: { ...headers, 'idempotency-key': 'k-over' }, body: `${exact} `,
+    });
+    assert.equal(tooLarge.status, 400);
+    assert.equal(tooLarge.headers.get('content-type'), PROBLEM_CONTENT_TYPE);
+    assert.deepEqual(await tooLarge.json(), {
+      type: 'about:blank',
+      title: CLUSTER_ERRORS.REQUEST_INVALID,
+      status: 400,
+      code: CLUSTER_ERRORS.REQUEST_INVALID,
+      retryable: false,
+      engineWriteDelta: 0,
+    });
   } finally {
     await server.close();
   }

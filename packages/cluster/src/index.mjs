@@ -10,7 +10,7 @@
 // Routes:   CLUSTER_ROUTES, resolveRoute, splitTarget
 // Stream:   parseCursor, resumeEvents, encodeSseFrame, encodeSseEvents
 // Fencing:  FENCING_TOKEN_HEADER, parseClusterFencingToken, createClusterFence
-// Assembly: createCluster, createClusterServer
+// Assembly: createCluster, createClusterServer, CLUSTER_HTTP_DEFAULTS
 // Serve:    SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig,
 //           resolveServeOptions, loadTlsMaterial, startServe
 
@@ -26,7 +26,7 @@ export { CLUSTER_ROUTES, resolveRoute, splitTarget } from './routes.mjs';
 export { parseCursor, resumeEvents, encodeSseFrame, encodeSseEvents } from './sse.mjs';
 export { FENCING_TOKEN_HEADER, parseClusterFencingToken, createClusterFence } from './fence.mjs';
 export { createCluster } from './cluster.mjs';
-export { createClusterServer } from './http.mjs';
+export { CLUSTER_HTTP_DEFAULTS, createClusterServer } from './http.mjs';
 export {
   SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions,
   loadTlsMaterial, startServe,

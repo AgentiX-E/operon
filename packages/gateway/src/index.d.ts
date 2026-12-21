@@ -217,8 +217,9 @@ export interface GatewayServer {
 export interface TlsMaterial { key: string; cert: string; ca?: string | null }
 export interface TlsPaths { key: string; cert: string; ca: string | null }
 
+export const GATEWAY_HTTP_DEFAULTS: Readonly<{ host: string; port: number; maxBodyBytes: number }>;
 export function createGatewayServer(input: {
-  gateway: Gateway; host?: string; port?: number; tls?: TlsMaterial | null;
+  gateway: Gateway; host?: string; port?: number; tls?: TlsMaterial | null; maxBodyBytes?: number;
 }): GatewayServer;
 
 export const SERVE_DEFAULTS: Readonly<{ host: string; port: number; shutdownTimeoutMs: number }>;
