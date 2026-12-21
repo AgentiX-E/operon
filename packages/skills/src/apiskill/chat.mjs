@@ -244,7 +244,10 @@ export function createChatClient(options = {}) {
 // fails validation. This is the exact contract `validateSkill` enforces.
 export const API_SKILL_PLANNER_REMINDER = 'Copy every step operationId verbatim from catalog.operations[].operationId, '
   + 'including any METHOD_ prefix; do not invent, shorten or rename ids. '
-  + 'Plan only the steps the instruction actually requires.';
+  + 'Plan every step the instruction requires; repeat an operation only with different arguments.';
+
+export const API_SKILL_PLANNER_REPAIR_REMINDER = 'The previous proposal failed validation. Return the complete '
+  + 'corrected skill document as one JSON object only, fixing every listed error and changing nothing else that was valid.';
 
 export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply with one JSON object only, '
   + 'a skill document with exactly this shape: {"schema":"operon.apiskill.skill/v1","name":"<short-slug>",'
@@ -260,8 +263,62 @@ export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply wit
   + 'an output declared by an earlier step extract.outputs; steps run in array order; safety is "read" for GET/HEAD '
   + 'and "write" otherwise; extract.outputs maps output names to response body paths such as "body.id" or '
   + '"body.results.0.id"; never include inline code, scripts, credentials or literal secrets. '
-  + 'Plan the fewest steps that achieve the instruction: do not add searches, lookups, checks, '
-  + 'duplicate calls or side effects the instruction does not ask for; never repeat the same operation twice.';
+  + 'Plan the fewest steps that achieve the instruction and nothing else. A step is required when the instruction '
+  + 'asks for its effect, when it identifies the resource or value a later step operates on, or when a later step '
+  + 'consumes a value only that step returns; never skip such a step to shorten the plan. Omit only calls whose '
+  + 'result is unused and whose side effect the instruction does not ask for; never repeat the same operation with '
+  + 'the same arguments. Choose the operation whose path, summary and parameters match the requested resource; a '
+  + 'generic search or discover endpoint does not replace an endpoint scoped to the resource the instruction names '
+  + '(for example the user\'s own playlists or a resource\'s credits).';
+
+// Validate and normalize a planner repair input shared by the chat and HTTP
+// planners, so both expose the same reflection contract to `planSkill`.
+export function normalizePlannerRepairInput(input) {
+  if (!isObject(input) || !isObject(input.request) || !isObject(input.previous)
+    || !Array.isArray(input.errors) || input.errors.length === 0) {
+    throw inputError('planner repair needs { request, previous, errors }');
+  }
+  const errors = input.errors.map((entry) => {
+    if (!isObject(entry) || typeof entry.code !== 'string' || entry.code === ''
+      || typeof entry.message !== 'string' || entry.message === '') {
+      throw inputError('planner repair errors carry non-empty code and message strings');
+    }
+    return { ...entry };
+  });
+  return { request: input.request, previous: input.previous, errors };
+}
+
+// Build the user message content for an initial proposal or a repair round.
+export function plannerUserContent(request, repair) {
+  const body = {
+    task: request.task,
+    skillSchema: request.skillSchema,
+    catalog: request.catalog,
+    reminder: API_SKILL_PLANNER_REMINDER,
+  };
+  if (repair !== undefined) {
+    body.repair = {
+      reminder: API_SKILL_PLANNER_REPAIR_REMINDER,
+      previous: repair.previous,
+      errors: repair.errors,
+    };
+  }
+  return JSON.stringify(body);
+}
+
+function plannerParseReply(response) {
+  try {
+    return extractJsonObject(response.content);
+  } catch (error) {
+    // A reasoning model that spends the whole per-call budget on analysis
+    // returns truncated or empty content; name that cause explicitly so a
+    // parse failure is not mistaken for a model that cannot follow JSON.
+    if (response.finishReason === 'length') {
+      throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE, `${error.message} (finish_reason=length)`);
+    }
+    throw error;
+  }
+}
 
 /**
  * Wrap a chat client as the `{ provider, model, propose(request) }` planner
@@ -288,25 +345,19 @@ export function createChatPlanner(client, options = {}) {
     if (maxTokens !== undefined) callOptions.maxTokens = maxTokens;
     const response = await client.chat([
       { role: 'system', content: systemPrompt },
-      {
-        role: 'user',
-        content: JSON.stringify({
-          task: request.task, skillSchema: request.skillSchema, catalog: request.catalog,
-          reminder: API_SKILL_PLANNER_REMINDER,
-        }),
-      },
+      { role: 'user', content: plannerUserContent(request) },
     ], callOptions);
-    try {
-      return extractJsonObject(response.content);
-    } catch (error) {
-      // A reasoning model that spends the whole per-call budget on analysis
-      // returns truncated or empty content; name that cause explicitly so a
-      // parse failure is not mistaken for a model that cannot follow JSON.
-      if (response.finishReason === 'length') {
-        throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE, `${error.message} (finish_reason=length)`);
-      }
-      throw error;
-    }
+    return plannerParseReply(response);
   }
-  return Object.freeze({ provider: provider.trim(), model: client.model, propose });
+  async function repair(input) {
+    const { request, previous, errors } = normalizePlannerRepairInput(input);
+    const callOptions = {};
+    if (maxTokens !== undefined) callOptions.maxTokens = maxTokens;
+    const response = await client.chat([
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: plannerUserContent(request, { previous, errors }) },
+    ], callOptions);
+    return plannerParseReply(response);
+  }
+  return Object.freeze({ provider: provider.trim(), model: client.model, propose, repair });
 }

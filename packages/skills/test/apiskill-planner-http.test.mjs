@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import {
   API_SKILL_ERRORS, PlannerError, API_SKILL_HTTP_PLANNER_SCHEMA, API_SKILL_PLANNER_PROMPT,
-  API_SKILL_PLANNER_REMINDER,
+  API_SKILL_PLANNER_REMINDER, API_SKILL_PLANNER_REPAIR_REMINDER,
   HTTP_PLANNER_DEFAULTS,
   createOpenAICompatiblePlanner, ingestApiSkill, composeSkill, planSkill,
 } from '../src/index.mjs';
@@ -329,6 +329,55 @@ test('HTTP planner composes with planSkill and falls back deterministically on p
     assert.equal(fallback.errors[0].code, API_SKILL_ERRORS.PLANNER_HTTP);
     assert.equal(JSON.stringify(fallback).includes('sk-hidden'), false);
     assert.deepEqual(fallback.skill, skill);
+  } finally {
+    await server.close();
+  }
+});
+
+test('HTTP planner repair posts the previous proposal and validation errors', async () => {
+  const captured = [];
+  const server = await serve((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', () => {
+      captured.push(JSON.parse(raw));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        choices: [{ message: { content: '```json\n{"schema":"operon.apiskill.skill/v1","steps":[2]}\n```' }, finish_reason: 'stop' }],
+      }));
+    });
+  });
+  try {
+    const planner = createOpenAICompatiblePlanner({ model: 'm', baseUrl: server.baseUrl });
+    assert.equal(typeof planner.repair, 'function');
+    for (const bad of [null, {}, { request: {}, previous: {}, errors: 'x' }]) {
+      await assert.rejects(() => planner.repair(bad), (err) => err.code === API_SKILL_ERRORS.INPUT);
+    }
+    const request = { task: 'get an order', skillSchema: 'operon.apiskill.skill/v1', catalog: { operations: [] } };
+    const previous = { schema: 'operon.apiskill.skill/v1', steps: [] };
+    const errors = [{ stage: 'validate', code: 'E_API_SKILL_INPUT', message: 'bad step' }];
+    const revised = await planner.repair({ request, previous, errors });
+    assert.deepEqual(revised, { schema: 'operon.apiskill.skill/v1', steps: [2] });
+    assert.equal(captured.length, 1);
+    const body = JSON.parse(captured[0].messages[1].content);
+    assert.deepEqual(body.repair, {
+      reminder: API_SKILL_PLANNER_REPAIR_REMINDER,
+      previous,
+      errors,
+    });
+
+    const truncating = createOpenAICompatiblePlanner({
+      model: 'm',
+      baseUrl: server.baseUrl,
+      fetchImpl: async () => new Response(JSON.stringify({
+        choices: [{ message: { content: '{"schema":' }, finish_reason: 'length' }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }),
+    });
+    await assert.rejects(() => truncating.repair({ request, previous, errors }), (err) => {
+      assert.equal(err.code, API_SKILL_ERRORS.PLANNER_RESPONSE);
+      assert.match(err.message, /not a JSON object \(finish_reason=length\)/);
+      return true;
+    });
   } finally {
     await server.close();
   }

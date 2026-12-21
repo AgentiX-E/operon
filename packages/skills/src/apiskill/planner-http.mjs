@@ -11,8 +11,8 @@ import {
   API_SKILL_ERRORS, PlannerError, inputError, isObject,
 } from './internal.mjs';
 import {
-  API_SKILL_PLANNER_PROMPT, API_SKILL_PLANNER_REMINDER, buildEndpointUrl, normalizeHttpHeaders,
-  positiveIntOption,
+  API_SKILL_PLANNER_PROMPT, buildEndpointUrl, normalizeHttpHeaders,
+  normalizePlannerRepairInput, plannerUserContent, positiveIntOption,
 } from './chat.mjs';
 
 export const API_SKILL_HTTP_PLANNER_SCHEMA = 'operon.apiskill.planner-http/v1';
@@ -92,19 +92,12 @@ export function createOpenAICompatiblePlanner(options = {}) {
   const requestHeaders = { ...normalizeHttpHeaders(options.headers), 'content-type': 'application/json' };
   if (apiKey !== undefined) requestHeaders.authorization = `Bearer ${apiKey.trim()}`;
 
-  async function propose(request) {
-    if (!isObject(request)) throw inputError('planner propose needs a request object');
+  async function send(userContent) {
     const payload = {
       model: modelName,
       messages: [
         { role: 'system', content: API_SKILL_PLANNER_PROMPT },
-        {
-          role: 'user',
-          content: JSON.stringify({
-            task: request.task, skillSchema: request.skillSchema, catalog: request.catalog,
-            reminder: API_SKILL_PLANNER_REMINDER,
-          }),
-        },
+        { role: 'user', content: userContent },
       ],
       temperature,
       max_tokens: maxTokens,
@@ -156,5 +149,17 @@ export function createOpenAICompatiblePlanner(options = {}) {
     }
   }
 
-  return Object.freeze({ schema: API_SKILL_HTTP_PLANNER_SCHEMA, provider: providerName, model: modelName, propose });
+  async function propose(request) {
+    if (!isObject(request)) throw inputError('planner propose needs a request object');
+    return send(plannerUserContent(request));
+  }
+
+  async function repair(input) {
+    const { request, previous, errors } = normalizePlannerRepairInput(input);
+    return send(plannerUserContent(request, { previous, errors }));
+  }
+
+  return Object.freeze({
+    schema: API_SKILL_HTTP_PLANNER_SCHEMA, provider: providerName, model: modelName, propose, repair,
+  });
 }

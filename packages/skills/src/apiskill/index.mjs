@@ -15,7 +15,9 @@ export {
 } from './semantics.mjs';
 export { PROJECTION_DEFAULT_MAX_BYTES, projectResponse } from './projection.mjs';
 export { API_SKILL_MCP_SCHEMA, toMcpTools } from './export.mjs';
-export { API_SKILL_PLANNER_SCHEMA, plannerCatalogView, planSkill } from './planner.mjs';
+export {
+  API_SKILL_PLANNER_SCHEMA, API_SKILL_PLANNER_MAX_REPAIR_ROUNDS, plannerCatalogView, planSkill,
+} from './planner.mjs';
 export {
   API_SKILL_HTTP_PLANNER_SCHEMA, HTTP_PLANNER_DEFAULTS, createOpenAICompatiblePlanner,
 } from './planner-http.mjs';
@@ -69,7 +71,8 @@ export {
   catalogGrantImpact, createApiSkillLifecycle,
 } from './lifecycle.mjs';
 export {
-  API_SKILL_CHAT_SCHEMA, API_SKILL_PLANNER_PROMPT, API_SKILL_PLANNER_REMINDER, CHAT_DEFAULTS,
+  API_SKILL_CHAT_SCHEMA, API_SKILL_PLANNER_PROMPT, API_SKILL_PLANNER_REMINDER,
+  API_SKILL_PLANNER_REPAIR_REMINDER, CHAT_DEFAULTS,
   createChatClient, createChatPlanner, extractJsonObject,
 } from './chat.mjs';
 export {

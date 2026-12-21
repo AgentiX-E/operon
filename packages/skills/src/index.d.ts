@@ -160,6 +160,7 @@ export const API_SKILL_SEMANTICS_SCHEMA: 'operon.apiskill.semantics/v1';
 export const PROJECTION_DEFAULT_MAX_BYTES: 65536;
 export const API_SKILL_MCP_SCHEMA: 'operon.apiskill.mcp/v1';
 export const API_SKILL_PLANNER_SCHEMA: 'operon.apiskill.planner/v1';
+export const API_SKILL_PLANNER_MAX_REPAIR_ROUNDS: 4;
 export const API_SKILL_HTTP_PLANNER_SCHEMA: 'operon.apiskill.planner-http/v1';
 export const HTTP_PLANNER_DEFAULTS: Readonly<{
   provider: string;
@@ -175,6 +176,7 @@ export interface HttpPlanner extends SkillPlanner {
   schema: 'operon.apiskill.planner-http/v1';
   model: string;
   propose(request: PlannerRequest): Promise<unknown>;
+  repair(input: PlannerRepairInput): Promise<Record<string, unknown>>;
 }
 export function createOpenAICompatiblePlanner(options: {
   model: string;
@@ -467,16 +469,24 @@ export interface PlannerRequest {
   skillSchema: 'operon.apiskill.skill/v1';
   catalog: { schema: 'operon.apiskill.planner/v1'; operations: Array<Record<string, unknown>> };
 }
+export interface PlannerRepairInput {
+  schema: 'operon.apiskill.planner/v1';
+  request: PlannerRequest;
+  previous: Record<string, unknown>;
+  errors: ReadonlyArray<{ stage: string; code: string; message: string }>;
+}
 export interface SkillPlanner {
   provider: string;
   model?: string;
   propose(request: PlannerRequest): unknown | Promise<unknown>;
+  repair?(input: PlannerRepairInput): unknown | Promise<unknown>;
 }
 export function plannerCatalogView(
   catalog: ApiCatalog | { operations: unknown[] },
 ): { schema: 'operon.apiskill.planner/v1'; operations: Array<Record<string, unknown>> };
 export function planSkill(options: {
-  catalog: ApiCatalog; task: string; planner: SkillPlanner; name?: string; version?: string; inputs?: Record<string, unknown>;
+  catalog: ApiCatalog; task: string; planner: SkillPlanner; name?: string; version?: string;
+  inputs?: Record<string, unknown>; maxRepairRounds?: number;
 }): Promise<{
   ok: true;
   source: 'planner' | 'deterministic';
@@ -485,6 +495,7 @@ export function planSkill(options: {
   skill: Record<string, unknown>;
   errors: Array<{ stage: string; code: string; message: string }>;
   repairs: Array<{ stepId: string | null; field: 'operationId' | 'method' | 'path'; from: string | null; to: string }>;
+  repairRounds: number;
 }>;
 export interface SkillRunOutcome {
   schema: 'operon.apiskill.runtime/v1';
@@ -1138,6 +1149,7 @@ export function createApiSkillLifecycle(options: {
 export const API_SKILL_CHAT_SCHEMA: 'operon.apiskill.chat/v1';
 export const API_SKILL_PLANNER_PROMPT: string;
 export const API_SKILL_PLANNER_REMINDER: string;
+export const API_SKILL_PLANNER_REPAIR_REMINDER: string;
 export const CHAT_DEFAULTS: Readonly<{
   provider: string; path: string; timeoutMs: number; maxResponseBytes: number;
   maxTokens: number; temperature: number; responseFormat: boolean;
@@ -1194,7 +1206,11 @@ export function createChatPlanner(client: ChatClient, options?: {
   provider?: string;
   systemPrompt?: string;
   maxTokens?: number;
-}): { provider: string; model: string; propose(request: Record<string, unknown>): Promise<Record<string, unknown>> };
+}): {
+  provider: string; model: string;
+  propose(request: Record<string, unknown>): Promise<Record<string, unknown>>;
+  repair(input: unknown): Promise<Record<string, unknown>>;
+};
 export function extractJsonObject(content: unknown): Record<string, unknown>;
 export const RESTBENCH_BENCHMARK_SCHEMA: 'operon.apiskill.benchmark/v1';
 export interface RestBenchTaskScore {

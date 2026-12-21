@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import {
   API_SKILL_ERRORS, ApiSkillError, PlannerError, API_SKILL_CHAT_SCHEMA, CHAT_DEFAULTS,
-  API_SKILL_PLANNER_PROMPT, API_SKILL_PLANNER_REMINDER, createChatClient, createChatPlanner,
-  extractJsonObject,
+  API_SKILL_PLANNER_PROMPT, API_SKILL_PLANNER_REMINDER, API_SKILL_PLANNER_REPAIR_REMINDER,
+  createChatClient, createChatPlanner, extractJsonObject,
 } from '../src/index.mjs';
 
 const isCode = (code) => (err) => err instanceof ApiSkillError && err.code === code;
@@ -355,4 +355,67 @@ test('chat planner validates its client and options and proposes through the cli
   } finally {
     await server.close();
   }
+});
+
+test('chat planner repair replays the previous proposal and validation errors in one bounded call', async () => {
+  const captured = [];
+  const client = {
+    provider: 'p', model: 'm',
+    chat: async (messages, options) => {
+      captured.push({ messages, options });
+      return { content: '{"schema":"operon.apiskill.skill/v1","steps":[1]}', finishReason: 'stop' };
+    },
+  };
+  const planner = createChatPlanner(client, { maxTokens: 77 });
+  assert.equal(typeof planner.repair, 'function');
+  const badInputs = [
+    null, [], {},
+    { request: null, previous: {}, errors: [] },
+    { request: {}, previous: null, errors: [] },
+    { request: {}, previous: {}, errors: 'x' },
+    { request: {}, previous: {}, errors: [] },
+    { request: {}, previous: {}, errors: [null] },
+    { request: {}, previous: {}, errors: [{ code: '', message: 'x' }] },
+    { request: {}, previous: {}, errors: [{ code: 'E_X', message: '' }] },
+  ];
+  for (const bad of badInputs) {
+    await assert.rejects(() => planner.repair(bad), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  const request = { task: 'get an order', skillSchema: 'operon.apiskill.skill/v1', catalog: { operations: [] } };
+  const previous = { schema: 'operon.apiskill.skill/v1', steps: [] };
+  const errors = [{ stage: 'validate', code: 'E_API_SKILL_INPUT', message: 'step s names an unknown operation' }];
+  const revised = await planner.repair({ request, previous, errors });
+  assert.deepEqual(revised, { schema: 'operon.apiskill.skill/v1', steps: [1] });
+  assert.equal(captured.length, 1);
+  const sent = captured[0];
+  assert.equal(sent.messages.length, 2);
+  assert.equal(sent.messages[0].role, 'system');
+  assert.equal(sent.messages[0].content, API_SKILL_PLANNER_PROMPT);
+  assert.equal(sent.options.maxTokens, 77);
+  const body = JSON.parse(sent.messages[1].content);
+  assert.equal(body.task, 'get an order');
+  assert.equal(body.reminder, API_SKILL_PLANNER_REMINDER);
+  assert.deepEqual(body.repair, {
+    reminder: API_SKILL_PLANNER_REPAIR_REMINDER,
+    previous,
+    errors,
+  });
+
+  const truncated = createChatPlanner({
+    provider: 'p', model: 'm',
+    chat: async () => ({ content: '{"schema":', finishReason: 'length' }),
+  });
+  await assert.rejects(() => truncated.repair({ request, previous, errors }), (err) => {
+    assert.equal(err.code, API_SKILL_ERRORS.PLANNER_RESPONSE);
+    assert.match(err.message, /not a JSON object \(finish_reason=length\)/);
+    return true;
+  });
+});
+
+test('planner prompt keeps required lookups, allows argument-distinct repeats and forbids endpoint substitution', () => {
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('fewest steps'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('never skip such a step'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('never repeat the same operation with the same arguments'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('does not replace an endpoint scoped to the resource'), true);
+  assert.equal(API_SKILL_PLANNER_REMINDER.includes('repeat an operation only with different arguments'), true);
 });

@@ -176,6 +176,7 @@ const required = {
     'pyDiv', 'pyRound', 'copyPyValue',
     'catalogGrantImpact', 'createApiSkillLifecycle',
     'API_SKILL_CHAT_SCHEMA', 'CHAT_DEFAULTS', 'createChatClient', 'createChatPlanner', 'extractJsonObject',
+    'API_SKILL_PLANNER_MAX_REPAIR_ROUNDS', 'API_SKILL_PLANNER_REPAIR_REMINDER',
     'RESTBENCH_BENCHMARK_SCHEMA', 'scoreRestBenchTask', 'restBenchRecordsToTasks', 'summarizeRestBench',
     'skillSolutionPaths', 'bootstrapPairedDelta',
     'API_SKILL_JUDGE_SCHEMA', 'JUDGE_VERDICTS', 'JUDGE_MODES', 'buildJudgeMessages', 'parseJudgeVerdict',

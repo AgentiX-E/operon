@@ -171,6 +171,10 @@ async function llmArm(datasets) {
   const temperature = Number(process.env.OPERON_LLM_TEMPERATURE ?? '0');
   const responseFormat = envBool('OPERON_LLM_RESPONSE_FORMAT', true);
   const timeoutMs = Number(process.env.OPERON_LLM_TIMEOUT_MS ?? '45000');
+  const maxRepairRounds = Number(option('--max-repair-rounds', process.env.OPERON_LLM_MAX_REPAIR_ROUNDS ?? '0'));
+  if (!Number.isInteger(maxRepairRounds) || maxRepairRounds < 0) {
+    throw new Error('OPERON_LLM_MAX_REPAIR_ROUNDS must be a non-negative integer');
+  }
   const client = pkg.createChatClient({
     provider: process.env.OPERON_LLM_PROVIDER ?? 'deepseek',
     model: process.env.OPERON_LLM_MODEL ?? 'deepseek-chat',
@@ -216,6 +220,11 @@ async function llmArm(datasets) {
       lastProposal = candidate;
       return candidate;
     },
+    repair: async (input) => {
+      const candidate = await planner.repair(input);
+      lastProposal = candidate;
+      return candidate;
+    },
   };
   const arms = {};
   for (const [name, data] of Object.entries(datasets)) {
@@ -231,6 +240,8 @@ async function llmArm(datasets) {
     let plannerAccepted = 0;
     let plannerFallback = 0;
     let plannerRepaired = 0;
+    let plannerReflected = 0;
+    let plannerRepairRounds = 0;
     const errorCodes = [];
     const errorMessages = [];
     const taskErrors = new Map();
@@ -246,12 +257,16 @@ async function llmArm(datasets) {
     };
     for (const task of slice) {
       lastProposal = null;
-      const result = await pkg.planSkill({ catalog: data.catalog, task: task.instruction, planner: capturedPlanner });
+      const result = await pkg.planSkill({
+        catalog: data.catalog, task: task.instruction, planner: capturedPlanner, maxRepairRounds,
+      });
+      plannerRepairRounds += result.repairRounds;
       if (result.source === 'planner') {
         try {
           const paths = pkg.skillSolutionPaths(result.skill, data.catalog);
           plannerAccepted += 1;
           plannerRepaired += result.repairs.length;
+          if (result.repairRounds > 0) plannerReflected += 1;
           acceptedIds.add(String(task.id));
           llmPredictions[task.id] = paths;
           hybridPredictions[task.id] = paths;
@@ -337,6 +352,8 @@ async function llmArm(datasets) {
       plannerAccepted,
       plannerFallback,
       plannerRepaired,
+      plannerReflected,
+      plannerRepairRounds,
       errorCodes: [...new Set(errorCodes)].sort(),
       errorMessages: [...new Set(errorMessages)].slice(0, 3),
       deterministic: publicArm(baseSummary),
@@ -355,7 +372,7 @@ async function llmArm(datasets) {
   }
   return {
     status: 'measured', limit, maxRequests, maxTotalTokens,
-    budget: { maxTokensPerCall: perCallTokens, timeoutMs, temperature, responseFormat },
+    budget: { maxTokensPerCall: perCallTokens, timeoutMs, temperature, responseFormat, maxRepairRounds },
     stats: client.stats(), arms,
   };
 }

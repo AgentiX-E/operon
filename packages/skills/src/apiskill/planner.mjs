@@ -12,6 +12,9 @@ import { validateSkill } from './validate.mjs';
 import { deriveSemantics } from './semantics.mjs';
 
 export const API_SKILL_PLANNER_SCHEMA = 'operon.apiskill.planner/v1';
+// Reflection is bounded: each round costs one extra model call, so a planner
+// may be offered at most this many repair attempts and callers opt in.
+export const API_SKILL_PLANNER_MAX_REPAIR_ROUNDS = 4;
 
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
@@ -114,8 +117,13 @@ function canonicalizeProposal(candidate, catalog) {
 
 /**
  * Plan a skill through a provider-agnostic `planner` object
- * (`{ provider, model?, propose(request) }`), falling back to `composeSkill`.
- * Options: catalog, task, planner, plus optional name, version, inputs.
+ * (`{ provider, model?, propose(request), repair?(input) }`), falling back to
+ * `composeSkill`. Options: catalog, task, planner, plus optional name, version,
+ * inputs and `maxRepairRounds` (default 0, bounded by
+ * `API_SKILL_PLANNER_MAX_REPAIR_ROUNDS`). A planner that exposes `repair`
+ * receives a frozen `{ schema, request, previous, errors }` object after a
+ * validation failure and may return a corrected proposal; every failed attempt
+ * stays in `errors`, while `repairRounds` reports how many repair calls ran.
  */
 export async function planSkill(options = {}) {
   if (!isObject(options)) throw inputError('planSkill expects an options object');
@@ -135,6 +143,14 @@ export async function planSkill(options = {}) {
     || typeof planner.propose !== 'function') {
     throw inputError('planSkill needs a planner with a provider and a propose function');
   }
+  if (planner.repair !== undefined && typeof planner.repair !== 'function') {
+    throw inputError('planner.repair must be a function when provided');
+  }
+  const maxRepairRounds = options.maxRepairRounds === undefined ? 0 : options.maxRepairRounds;
+  if (!Number.isInteger(maxRepairRounds) || maxRepairRounds < 0
+    || maxRepairRounds > API_SKILL_PLANNER_MAX_REPAIR_ROUNDS) {
+    throw inputError(`maxRepairRounds must be an integer in [0, ${API_SKILL_PLANNER_MAX_REPAIR_ROUNDS}]`);
+  }
   const provider = planner.provider;
   const model = typeof planner.model === 'string' && planner.model !== '' ? planner.model : null;
   const request = deepFreeze({
@@ -144,38 +160,67 @@ export async function planSkill(options = {}) {
     catalog: plannerCatalogView(catalog),
   });
   const errors = [];
-  let repairs = [];
-  let proposed;
-  try {
-    proposed = await planner.propose(request);
-  } catch (error) {
-    errors.push(failure('propose', error));
-  }
-  if (errors.length === 0) {
-    let candidate = null;
+  const allowedRounds = typeof planner.repair === 'function' ? maxRepairRounds : 0;
+  let lastCandidate = null;
+  let lastErrors = [];
+  let failedRepairs = [];
+  let repairRounds = 0;
+  for (let round = 0; round <= allowedRounds; round += 1) {
+    let proposed;
+    if (round === 0) {
+      try {
+        proposed = await planner.propose(request);
+      } catch (error) {
+        errors.push(failure('propose', error));
+        break;
+      }
+    } else {
+      repairRounds += 1;
+      const repairInput = Object.freeze({
+        schema: API_SKILL_PLANNER_SCHEMA,
+        request,
+        previous: lastCandidate,
+        errors: lastErrors,
+      });
+      try {
+        proposed = await planner.repair(repairInput);
+      } catch (error) {
+        errors.push(failure('repair', error));
+        break;
+      }
+    }
+    let candidate;
     try {
       candidate = JSON.parse(JSON.stringify(proposed));
     } catch (error) {
-      errors.push(failure('validate', error));
+      const record = failure('validate', error);
+      errors.push(record);
+      lastErrors = Object.freeze([Object.freeze({ ...record })]);
+      lastCandidate = null;
+      break;
     }
-    if (errors.length === 0) {
-      repairs = canonicalizeProposal(candidate, catalog);
-      try {
-        validateSkill(candidate, catalog);
-      } catch (error) {
-        errors.push(failure('validate', error));
-      }
+    const repairs = canonicalizeProposal(candidate, catalog);
+    try {
+      validateSkill(candidate, catalog);
+    } catch (error) {
+      const record = failure('validate', error);
+      errors.push(record);
+      lastErrors = Object.freeze([Object.freeze({ ...record })]);
+      failedRepairs = repairs;
+      lastCandidate = deepFreeze(candidate);
+      continue;
     }
-    if (errors.length === 0) {
-      return deepFreeze({
-        ok: true, source: 'planner', provider, model, skill: deepFreeze(candidate), errors: [], repairs,
-      });
-    }
+    return deepFreeze({
+      ok: true, source: 'planner', provider, model, skill: deepFreeze(candidate), errors: [],
+      repairs, repairRounds: round,
+    });
   }
   const fallbackOptions = { catalog, task };
   if (name !== undefined) fallbackOptions.name = name;
   if (version !== undefined) fallbackOptions.version = version;
   if (inputs !== undefined) fallbackOptions.inputs = inputs;
   const skill = composeSkill(fallbackOptions);
-  return deepFreeze({ ok: true, source: 'deterministic', provider, model, skill, errors, repairs });
+  return deepFreeze({
+    ok: true, source: 'deterministic', provider, model, skill, errors, repairs: failedRepairs, repairRounds,
+  });
 }

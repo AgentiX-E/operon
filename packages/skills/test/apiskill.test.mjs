@@ -7,7 +7,7 @@ import {
   API_SKILL_SEMANTICS_SCHEMA, singularEntity, semanticTypeOfField, deriveSemantics, responseIdPath,
   PROJECTION_DEFAULT_MAX_BYTES, projectResponse,
   API_SKILL_MCP_SCHEMA, toMcpTools,
-  API_SKILL_PLANNER_SCHEMA, plannerCatalogView, planSkill, resolveTarget,
+  API_SKILL_PLANNER_SCHEMA, API_SKILL_PLANNER_MAX_REPAIR_ROUNDS, plannerCatalogView, planSkill, resolveTarget,
 } from '../src/index.mjs';
 
 const errorOf = (code) => (err) => err instanceof ApiSkillError && err.code === code;
@@ -2134,4 +2134,151 @@ test('PLANNER wraps a provider-agnostic proposal with validation and determinist
   await assert.rejects(planSkill({ catalog, task, name: '', planner: { provider: 'p', propose: () => null } }), errorOf(API_SKILL_ERRORS.INPUT));
   await assert.rejects(planSkill({ catalog, task, version: 2, planner: { provider: 'p', propose: () => null } }), errorOf(API_SKILL_ERRORS.INPUT));
   await assert.rejects(planSkill({ catalog, task, inputs: [], planner: { provider: 'p', propose: () => null } }), errorOf(API_SKILL_ERRORS.INPUT));
+});
+
+test('PLANNER bounded reflection rounds send validation errors back and accept a repaired proposal', async () => {
+  assert.equal(API_SKILL_PLANNER_MAX_REPAIR_ROUNDS, 4);
+  const catalog = semanticCatalog();
+  const task = 'create a film then get the movie';
+  const expected = composeSkill({ catalog, task });
+  const broken = {
+    schema: API_SKILL_SCHEMA, name: 'broken', version: '0.1.0', task, inputs: {},
+    steps: [{ stepId: 's', operationId: 'missing', method: 'GET', path: '/none', inputs: { path: {}, query: {}, body: {} }, extract: { outputs: {} } }],
+  };
+  const seen = [];
+  const repaired = await planSkill({
+    catalog,
+    task,
+    maxRepairRounds: 1,
+    planner: {
+      provider: 'local',
+      propose: () => JSON.parse(JSON.stringify(broken)),
+      repair: (input) => {
+        assert.equal(Object.isFrozen(input), true);
+        assert.equal(input.schema, API_SKILL_PLANNER_SCHEMA);
+        assert.equal(input.request.schema, API_SKILL_PLANNER_SCHEMA);
+        assert.equal(input.request.task, task);
+        assert.equal(Object.isFrozen(input.previous), true);
+        assert.equal(input.previous.steps[0].operationId, 'missing');
+        assert.equal(Object.isFrozen(input.errors), true);
+        assert.equal(input.errors.length, 1);
+        assert.equal(input.errors[0].stage, 'validate');
+        assert.equal(input.errors[0].code, API_SKILL_ERRORS.UNKNOWN_OPERATION);
+        seen.push(input.errors[0].message);
+        const fixed = JSON.parse(JSON.stringify(expected));
+        const step = fixed.steps.find((candidate) => candidate.operationId === 'getMovie');
+        step.operationId = 'getMovieAlias';
+        return fixed;
+      },
+    },
+  });
+  assert.equal(seen.length, 1);
+  assert.equal(repaired.ok, true);
+  assert.equal(repaired.source, 'planner');
+  assert.equal(repaired.repairRounds, 1);
+  assert.deepEqual(repaired.errors, []);
+  assert.deepEqual(repaired.skill, expected);
+  assert.deepEqual(repaired.repairs, [{
+    stepId: expected.steps.find((step) => step.operationId === 'getMovie').stepId,
+    field: 'operationId', from: 'getMovieAlias', to: 'getMovie',
+  }]);
+
+  const noRepairMethod = await planSkill({
+    catalog, task, maxRepairRounds: 2,
+    planner: { provider: 'local', propose: () => broken },
+  });
+  assert.equal(noRepairMethod.source, 'deterministic');
+  assert.equal(noRepairMethod.repairRounds, 0);
+  assert.equal(noRepairMethod.errors.length, 1);
+
+  const firstTry = await planSkill({
+    catalog, task, maxRepairRounds: 2,
+    planner: {
+      provider: 'local',
+      propose: () => JSON.parse(JSON.stringify(expected)),
+      repair: () => { throw new Error('repair must not run for a valid proposal'); },
+    },
+  });
+  assert.equal(firstTry.source, 'planner');
+  assert.equal(firstTry.repairRounds, 0);
+});
+
+test('PLANNER reflection is bounded, records failed attempts and validates its configuration', async () => {
+  const catalog = semanticCatalog();
+  const task = 'create a film then get the movie';
+  const expected = composeSkill({ catalog, task });
+  const broken = () => ({
+    schema: API_SKILL_SCHEMA, name: 'broken', version: '0.1.0', task, inputs: {},
+    steps: [{ stepId: 's', operationId: 'missing', method: 'GET', path: '/none', inputs: { path: {}, query: {}, body: {} }, extract: { outputs: {} } }],
+  });
+  let calls = 0;
+  const exhausted = await planSkill({
+    catalog, task, maxRepairRounds: 2,
+    planner: {
+      provider: 'local',
+      propose: () => broken(),
+      repair: (input) => {
+        calls += 1;
+        assert.equal(input.errors.length, 1);
+        assert.equal(input.errors[0].stage, 'validate');
+        assert.equal(input.errors[0].code, API_SKILL_ERRORS.UNKNOWN_OPERATION);
+        return broken();
+      },
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(exhausted.source, 'deterministic');
+  assert.equal(exhausted.repairRounds, 2);
+  assert.equal(exhausted.errors.length, 3);
+  assert.deepEqual(exhausted.errors.map((entry) => entry.stage), ['validate', 'validate', 'validate']);
+  assert.deepEqual(exhausted.skill, expected);
+  assert.deepEqual(exhausted.repairs, []);
+
+  const repairThrows = await planSkill({
+    catalog, task, maxRepairRounds: 1,
+    planner: {
+      provider: 'local',
+      propose: () => broken(),
+      repair: () => { throw new Error('repair transport down'); },
+    },
+  });
+  assert.equal(repairThrows.source, 'deterministic');
+  assert.equal(repairThrows.repairRounds, 1);
+  assert.deepEqual(repairThrows.errors.map((entry) => entry.stage), ['validate', 'repair']);
+  assert.equal(repairThrows.errors[1].message, 'repair transport down');
+
+  const circularRepair = {};
+  circularRepair.self = circularRepair;
+  const cyclicRepair = await planSkill({
+    catalog, task, maxRepairRounds: 1,
+    planner: { provider: 'local', propose: () => broken(), repair: () => circularRepair },
+  });
+  assert.equal(cyclicRepair.source, 'deterministic');
+  assert.equal(cyclicRepair.repairRounds, 1);
+  assert.deepEqual(cyclicRepair.errors.map((entry) => entry.stage), ['validate', 'validate']);
+  assert.equal(cyclicRepair.errors[1].code, API_SKILL_ERRORS.INPUT);
+
+  for (const maxRepairRounds of [-1, 1.5, '1', Number.NaN, API_SKILL_PLANNER_MAX_REPAIR_ROUNDS + 1]) {
+    await assert.rejects(
+      planSkill({
+        catalog, task, maxRepairRounds,
+        planner: { provider: 'local', propose: () => expected },
+      }),
+      errorOf(API_SKILL_ERRORS.INPUT),
+    );
+  }
+  await assert.rejects(
+    planSkill({
+      catalog, task, maxRepairRounds: 1,
+      planner: { provider: 'local', propose: () => expected, repair: 'nope' },
+    }),
+    errorOf(API_SKILL_ERRORS.INPUT),
+  );
+  await assert.rejects(
+    planSkill({
+      catalog, task,
+      planner: { provider: 'local', propose: () => expected, repair: 5 },
+    }),
+    errorOf(API_SKILL_ERRORS.INPUT),
+  );
 });

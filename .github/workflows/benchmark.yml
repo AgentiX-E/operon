@@ -64,6 +64,11 @@ on:
         required: false
         default: '45000'
         type: string
+      llm_max_repair_rounds:
+        description: 'Bounded planner reflection rounds after a validation failure (0 disables)'
+        required: false
+        default: '0'
+        type: string
       run_embed:
         description: 'Run the budgeted Zhipu embedding hybrid recall arm'
         required: false
@@ -182,6 +187,7 @@ jobs:
           OPERON_LLM_TEMPERATURE: ${{ inputs.llm_temperature }}
           OPERON_LLM_MAX_TOKENS_PER_CALL: ${{ inputs.llm_max_tokens_per_call }}
           OPERON_LLM_TIMEOUT_MS: ${{ inputs.llm_timeout_ms }}
+          OPERON_LLM_MAX_REPAIR_ROUNDS: ${{ inputs.llm_max_repair_rounds }}
           OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
           OPERON_BENCH_DATASETS: ${{ inputs.llm_datasets }}
           OPERON_BENCH_LLM: '1'
