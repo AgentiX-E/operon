@@ -94,7 +94,7 @@ export function applyJsonPatch(document, patch) {
         parent.splice(arrayIndex(leaf, parent.length, false, op.path), 1);
       } else {
         if (!hasOwn(parent, leaf)) throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'path does not exist', { path: op.path });
-        delete parent[leaf];
+        Reflect.deleteProperty(parent, leaf);
       }
       continue;
     }
