@@ -17,6 +17,16 @@ export const VERDICT_ERRORS = Object.freeze({
 
 const VERDICT_FIELDS = ['status', 'score', 'reason'];
 
+// The same closed shape parseVerdict accepts, checked without a text round-trip:
+// a direct caller must not be able to bypass the score gate with a missing,
+// non-finite or out-of-range value.
+const isVerdict = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+  && Object.keys(value).every((key) => VERDICT_FIELDS.includes(key))
+  && VERDICT_FIELDS.every((field) => value[field] !== undefined)
+  && VERDICT_STATUSES.includes(value.status)
+  && typeof value.score === 'number' && Number.isFinite(value.score) && value.score >= 0 && value.score <= 1
+  && typeof value.reason === 'string' && value.reason.length > 0;
+
 /**
  * Parse a verdict from model text. Accepts only a bare JSON object carrying
  * status, score and reason; fences, prose and extra keys are refused rather
@@ -62,15 +72,19 @@ export function parseVerdict(text) {
  */
 export class DecisionGuard {
   constructor({ minScore = 0.8, acceptStatuses = ['pass'] } = {}) {
-    if (typeof minScore !== 'number' || minScore < 0 || minScore > 1) {
-      throw new TypeError('minScore must be in [0, 1]');
+    if (typeof minScore !== 'number' || !Number.isFinite(minScore) || minScore < 0 || minScore > 1) {
+      throw new TypeError('minScore must be a finite number in [0, 1]');
+    }
+    if (!Array.isArray(acceptStatuses) || acceptStatuses.length === 0
+      || !acceptStatuses.every((status) => VERDICT_STATUSES.includes(status))) {
+      throw new TypeError('acceptStatuses must be a non-empty array of verdict statuses');
     }
     this.minScore = minScore;
     this.acceptStatuses = Object.freeze([...acceptStatuses]);
   }
 
   decide(verdict, { irreversible = false, requireExplicitForIrreversible = false } = {}) {
-    if (verdict === null || typeof verdict !== 'object' || !VERDICT_STATUSES.includes(verdict.status)) {
+    if (!isVerdict(verdict)) {
       return Object.freeze({ decision: 'escalate', reason: 'invalid-verdict' });
     }
     if (!this.acceptStatuses.includes(verdict.status)) {

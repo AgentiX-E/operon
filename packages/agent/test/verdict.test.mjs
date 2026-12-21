@@ -36,3 +36,37 @@ test('DecisionGuard maps verdicts to accept/reject/escalate with reasons', () =>
   assert.equal(permissive.decide({ status: 'needs_human', score: 0.1, reason: 'x' }).decision, 'accept');
   assert.equal(permissive.decide({ status: 'fail', score: 0.1, reason: 'x' }).decision, 'reject');
 });
+
+test('DecisionGuard refuses non-finite thresholds and malformed status lists at construction', () => {
+  for (const minScore of [NaN, Infinity, -Infinity, -0.1, '0.5', null, {}]) {
+    assert.throws(() => new DecisionGuard({ minScore }), TypeError);
+  }
+  for (const acceptStatuses of ['pass', null, {}, [], ['pass', 'maybe'], [1]]) {
+    assert.throws(() => new DecisionGuard({ acceptStatuses }), TypeError);
+  }
+  assert.equal(new DecisionGuard().minScore, 0.8);
+  assert.deepEqual(new DecisionGuard().acceptStatuses, ['pass']);
+  assert.deepEqual(new DecisionGuard({ minScore: 0 }).decide({ status: 'pass', score: 0, reason: 'x' }),
+    { decision: 'accept', reason: 'verdict-pass' });
+  assert.equal(new DecisionGuard({ minScore: 1 }).decide({ status: 'pass', score: 1, reason: 'x' }).decision, 'accept');
+});
+
+test('DecisionGuard treats malformed or extended verdicts as invalid and never accepts on a missing or non-finite score', () => {
+  const guard = new DecisionGuard({ minScore: 0.8 });
+  const invalid = (verdict) => assert.deepEqual(guard.decide(verdict), { decision: 'escalate', reason: 'invalid-verdict' });
+  invalid(undefined);
+  invalid('pass');
+  invalid([]);
+  invalid({ status: 'pass' });
+  invalid({ status: 'pass', score: NaN, reason: 'x' });
+  invalid({ status: 'pass', score: Infinity, reason: 'x' });
+  invalid({ status: 'pass', score: -0.01, reason: 'x' });
+  invalid({ status: 'pass', score: 1.01, reason: 'x' });
+  invalid({ status: 'pass', score: '0.9', reason: 'x' });
+  invalid({ status: 'pass', score: 0.9 });
+  invalid({ status: 'pass', score: 0.9, reason: '' });
+  invalid({ status: 'pass', score: 0.9, reason: 7 });
+  invalid({ status: 'pass', score: 0.9, reason: 'x', extra: true });
+  invalid({ status: 'weird', score: 0.9, reason: 'x' });
+  assert.equal(guard.decide({ status: 'pass', score: 0.9, reason: 'x' }).decision, 'accept');
+});

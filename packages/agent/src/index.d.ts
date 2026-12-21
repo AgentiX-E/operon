@@ -82,7 +82,7 @@ export function commitBatch(input: {
 export interface Verdict { status: 'pass' | 'fail' | 'needs_human'; score: number; reason: string }
 export function parseVerdict(text: string): { ok: true; verdict: Verdict } | { ok: false; error: string; [key: string]: unknown };
 export class DecisionGuard {
-  constructor(options?: { minScore?: number; acceptStatuses?: string[] });
+  constructor(options?: { minScore?: number; acceptStatuses?: Array<Verdict['status']> });
   decide(verdict: Verdict, options?: { irreversible?: boolean; requireExplicitForIrreversible?: boolean }):
     { decision: 'accept' | 'reject' | 'escalate'; reason: string };
 }
