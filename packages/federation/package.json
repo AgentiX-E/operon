@@ -12,6 +12,9 @@
     "url": "https://github.com/AgentiX-E/operon/issues"
   },
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "description": "Operon federation assembly: home and mirror sites, immutable content references, read-only mirror replication, epoch-fenced promotion and cross-DC decision parity.",
   "main": "./src/index.mjs",
   "types": "./src/index.d.ts",

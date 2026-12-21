@@ -12,6 +12,9 @@
     "url": "https://github.com/AgentiX-E/operon/issues"
   },
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "description": "Operon agent: planning, compilation, bounded repair, pure step interpretation, verdicts, AskUser, AG-UI folding, behaviour history, and review protocol.",
   "main": "./src/index.mjs",
   "types": "./src/index.d.ts",

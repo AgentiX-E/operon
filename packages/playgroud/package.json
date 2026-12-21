@@ -12,6 +12,9 @@
     "url": "https://github.com/AgentiX-E/operon/issues"
   },
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "description": "Operon Playground client: the static, dependency-free client for the four product entries, the gateway session stream and the AG-UI client state machine.",
   "main": "./src/index.mjs",
   "types": "./src/index.d.ts",

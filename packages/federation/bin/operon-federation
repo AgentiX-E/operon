@@ -57,8 +57,8 @@ async function serve(args) {
     const file = parsed.config === null ? null : loadServeConfig(parsed.config);
     const options = resolveServeOptions({ overrides: parsed.overrides, env: process.env, file });
     const tls = loadTlsMaterial(options.tls);
+    const site = createSite({ role: options.role, epoch: options.epoch, file: options.file });
     phase = 'serve';
-    const site = createSite({ role: options.role, epoch: options.epoch });
     const server = createFederationServer({ site, host: options.host, port: options.port, tls });
     const running = await startServe({ service: 'federation', server, options });
     const outcome = await running.stopped;

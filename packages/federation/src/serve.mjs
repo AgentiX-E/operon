@@ -17,6 +17,7 @@ export const SERVE_DEFAULTS = Object.freeze({
   shutdownTimeoutMs: 5000,
   role: 'home',
   epoch: 1,
+  file: null,
 });
 
 export const SERVE_SIGNALS = Object.freeze(['SIGTERM', 'SIGINT']);
@@ -29,6 +30,7 @@ const ENV_NAMES = Object.freeze({
   shutdownTimeoutMs: 'OPERON_SERVE_SHUTDOWN_TIMEOUT_MS',
   role: 'OPERON_SERVE_ROLE',
   epoch: 'OPERON_SERVE_EPOCH',
+  file: 'OPERON_SERVE_FILE',
   tlsKey: 'OPERON_SERVE_TLS_KEY',
   tlsCert: 'OPERON_SERVE_TLS_CERT',
   tlsCa: 'OPERON_SERVE_TLS_CA',
@@ -39,6 +41,7 @@ const FLAGS = new Map([
   ['--shutdown-timeout-ms', 'shutdownTimeoutMs'],
   ['--role', 'role'],
   ['--epoch', 'epoch'],
+  ['--file', 'file'],
   ['--config', 'config'],
   ['--tls-key', 'tlsKey'],
   ['--tls-cert', 'tlsCert'],
@@ -148,6 +151,12 @@ function hostOption(value, source) {
   return value;
 }
 
+function fileOption(value, source) {
+  if (value === undefined) return undefined;
+  if (!nonEmpty(value)) throw configError(`file from ${source} must be a non-empty string`);
+  return value;
+}
+
 function roleOption(value, source) {
   if (value === undefined) return undefined;
   if (!SITE_ROLES.includes(value)) {
@@ -207,11 +216,15 @@ export function resolveServeOptions(input = {}) {
     ?? integerOption(env[ENV_NAMES.epoch], { name: 'epoch', source: 'environment', min: 1, max: EPOCH_MAX })
     ?? integerOption(file?.epoch, { name: 'epoch', source: 'config file', min: 1, max: EPOCH_MAX })
     ?? SERVE_DEFAULTS.epoch;
+  const ledger = fileOption(overrides.file, 'flags')
+    ?? fileOption(env[ENV_NAMES.file], 'environment')
+    ?? fileOption(file?.file, 'config file')
+    ?? SERVE_DEFAULTS.file;
   const tls = tlsSource({ key: overrides.tlsKey, cert: overrides.tlsCert, ca: overrides.tlsCa }, 'flags')
     ?? tlsSource({ key: env[ENV_NAMES.tlsKey], cert: env[ENV_NAMES.tlsCert], ca: env[ENV_NAMES.tlsCa] }, 'environment')
     ?? fileTls(file);
 
-  return Object.freeze({ host, port, shutdownTimeoutMs, role, epoch, tls: tls ?? null });
+  return Object.freeze({ host, port, shutdownTimeoutMs, role, epoch, file: ledger, tls: tls ?? null });
 }
 
 /**

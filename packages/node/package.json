@@ -12,6 +12,9 @@
     "url": "https://github.com/AgentiX-E/operon/issues"
   },
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "description": "Operon node assembly: capability bits and profiles, the single-host assembly root, and a digest-chained fsync reference implementation of StoragePort.",
   "main": "./src/index.mjs",
   "types": "./src/index.d.ts",

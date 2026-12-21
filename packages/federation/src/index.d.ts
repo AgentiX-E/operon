@@ -72,7 +72,7 @@ export interface FederationSite {
   assumeMirror(maxEpoch: number): Readonly<SiteProjection>;
 }
 
-export function createSite(options?: { epoch?: number; role?: SiteRole }): FederationSite;
+export function createSite(options?: { epoch?: number; role?: SiteRole; file?: string | null }): FederationSite;
 
 export interface ReplicationSummary {
   readonly transferred: number;
@@ -178,6 +178,7 @@ export function createFederationServer(options?: {
 
 export const SERVE_DEFAULTS: Readonly<{
   host: string; port: number; shutdownTimeoutMs: number; role: 'home' | 'mirror'; epoch: number;
+  file: string | null;
 }>;
 export const SERVE_SIGNALS: readonly ['SIGTERM', 'SIGINT'];
 export interface ServeArgs {
@@ -192,6 +193,7 @@ export interface ServeOptions {
   readonly shutdownTimeoutMs: number;
   readonly role: 'home' | 'mirror';
   readonly epoch: number;
+  readonly file: string | null;
   readonly tls: Readonly<{ key: string; cert: string; ca: string | null }> | null;
 }
 export function resolveServeOptions(input?: {

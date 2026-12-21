@@ -50,12 +50,13 @@ const OPTIONS = Object.freeze({
 test('parseServeArgs accepts separated and inline flags, role, epoch and config', () => {
   const parsed = parseServeArgs([
     '--host', '0.0.0.0', '--port=8123', '--shutdown-timeout-ms', '250',
-    '--role', 'mirror', '--epoch', '4', '--config', '/tmp/operon.json',
+    '--role', 'mirror', '--epoch', '4', '--file', '/tmp/ledger.json', '--config', '/tmp/operon.json',
   ]);
   assert.deepEqual(parsed, {
     config: '/tmp/operon.json',
     overrides: {
       host: '0.0.0.0', port: '8123', shutdownTimeoutMs: '250', role: 'mirror', epoch: '4',
+      file: '/tmp/ledger.json',
     },
   });
   assert.equal(Object.isFrozen(parsed) && Object.isFrozen(parsed.overrides), true);
@@ -75,6 +76,8 @@ test('parseServeArgs refuses malformed argument lists with E_FEDERATION_CONFIG',
     ['--role'],
     ['--role='],
     ['--epoch'],
+    ['--file'],
+    ['--file='],
     ['--config'],
     ['--config', ''],
     ['--config='],
@@ -104,34 +107,37 @@ test('loadServeConfig reads a JSON object and refuses missing, malformed and non
 
 test('resolveServeOptions layers flags over env over file over defaults', () => {
   assert.deepEqual(resolveServeOptions(), {
-    host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000, role: 'home', epoch: 1, tls: null,
+    host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000, role: 'home', epoch: 1, file: null, tls: null,
   });
   assert.deepEqual(SERVE_DEFAULTS, {
-    host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000, role: 'home', epoch: 1,
+    host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000, role: 'home', epoch: 1, file: null,
   });
   const layered = resolveServeOptions({
-    file: { host: '10.0.0.1', port: 80, shutdownTimeoutMs: 900, role: 'mirror', epoch: 3 },
+    file: { host: '10.0.0.1', port: 80, shutdownTimeoutMs: 900, role: 'mirror', epoch: 3, file: '/cfg/ledger.json' },
     env: {
       OPERON_SERVE_HOST: '127.0.0.2', OPERON_SERVE_PORT: '8080',
-      OPERON_SERVE_ROLE: 'home', OPERON_SERVE_EPOCH: '5', OTHER: 'ignored',
+      OPERON_SERVE_ROLE: 'home', OPERON_SERVE_EPOCH: '5',
+      OPERON_SERVE_FILE: '/env/ledger.json', OTHER: 'ignored',
     },
     overrides: { port: '9090' },
   });
   assert.deepEqual(layered, {
-    host: '127.0.0.2', port: 9090, shutdownTimeoutMs: 900, role: 'home', epoch: 5, tls: null,
+    host: '127.0.0.2', port: 9090, shutdownTimeoutMs: 900, role: 'home', epoch: 5,
+    file: '/env/ledger.json', tls: null,
   });
   assert.equal(Object.isFrozen(layered), true);
   assert.deepEqual(
     resolveServeOptions({ file: { host: '::1', port: 4321, shutdownTimeoutMs: 20, role: 'mirror', epoch: 2 } }),
-    { host: '::1', port: 4321, shutdownTimeoutMs: 20, role: 'mirror', epoch: 2, tls: null },
+    { host: '::1', port: 4321, shutdownTimeoutMs: 20, role: 'mirror', epoch: 2, file: null, tls: null },
   );
   assert.deepEqual(
     resolveServeOptions({
-      overrides: { host: 'localhost', port: 7, shutdownTimeoutMs: 1, role: 'home', epoch: 1 },
+      overrides: { host: 'localhost', port: 7, shutdownTimeoutMs: 1, role: 'home', epoch: 1, file: '/flag/ledger.json' },
     }),
-    { host: 'localhost', port: 7, shutdownTimeoutMs: 1, role: 'home', epoch: 1, tls: null },
+    { host: 'localhost', port: 7, shutdownTimeoutMs: 1, role: 'home', epoch: 1, file: '/flag/ledger.json', tls: null },
   );
   assert.equal(resolveServeOptions({ env: { OPERON_SERVE_EPOCH: '7' } }).epoch, 7);
+  assert.equal(resolveServeOptions({ file: { file: '/cfg/ledger.json' } }).file, '/cfg/ledger.json');
 });
 
 test('resolveServeOptions refuses invalid option values from every source', () => {
@@ -169,6 +175,9 @@ test('resolveServeOptions refuses invalid option values from every source', () =
     { file: { epoch: 0 } },
     { file: { epoch: 2.5 } },
     { overrides: { epoch: '9007199254740992' } },
+    { overrides: { file: '' } },
+    { env: { OPERON_SERVE_FILE: '' } },
+    { file: { file: 7 } },
   ];
   for (const input of bad) assert.throws(() => resolveServeOptions(input), isCode(FEDERATION_ERRORS.CONFIG));
 });
@@ -528,6 +537,49 @@ test('two federation site processes replicate, promote and demote over real mutu
       if (home.child.exitCode === null) home.child.kill('SIGKILL');
       if (mirror.child.exitCode === null) mirror.child.kill('SIGKILL');
     }
+  });
+});
+
+test('the federation binary restores a file-backed site ledger across restarts and refuses a corrupt one', async () => {
+  await withTempDir(async (dir) => {
+    const ledger = join(dir, 'home-ledger.json');
+    const first = startChild(['--serve', '--host', '127.0.0.1', '--port', '0', '--role', 'home', '--epoch', '2', '--file', ledger]);
+    let stored;
+    try {
+      const listening = await first.waitForLine((line) => line.event === 'listening');
+      const appended = await fetch(`${listening.url}/federation/append`, {
+        method: 'POST', body: JSON.stringify({ content: { task: 'durable' } }),
+      });
+      assert.equal(appended.status, 200);
+      stored = (await appended.json()).reference;
+      first.child.kill('SIGTERM');
+      assert.equal((await first.exited).code, 0);
+    } finally {
+      if (first.child.exitCode === null) first.child.kill('SIGKILL');
+    }
+
+    const second = startChild(['--serve', '--host', '127.0.0.1', '--port', '0', '--file', ledger]);
+    try {
+      const listening = await second.waitForLine((line) => line.event === 'listening');
+      const site = await fetch(`${listening.url}/federation/site`);
+      assert.deepEqual((await site.json()).site, { role: 'home', epoch: 2, maxEpoch: 2, lsn: 1 });
+      const entries = await fetch(`${listening.url}/federation/entries`);
+      assert.deepEqual((await entries.json()).entries, [{ reference: stored, content: { task: 'durable' } }]);
+      const next = await fetch(`${listening.url}/federation/append`, {
+        method: 'POST', body: JSON.stringify({ content: { task: 'second' } }),
+      });
+      assert.equal((await next.json()).reference.lsn, 2);
+      second.child.kill('SIGTERM');
+      assert.equal((await second.exited).code, 0);
+    } finally {
+      if (second.child.exitCode === null) second.child.kill('SIGKILL');
+    }
+
+    const corrupt = join(dir, 'corrupt.json');
+    writeFileSync(corrupt, '{"version":1}');
+    const refused = runSync(['--serve', '--file', corrupt]);
+    assert.equal(refused.status, 2);
+    assert.equal(refused.json.code, FEDERATION_ERRORS.SCHEMA);
   });
 });
 

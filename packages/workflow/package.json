@@ -12,6 +12,9 @@
     "url": "https://github.com/AgentiX-E/operon/issues"
   },
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "description": "Operon workflow: definition validation and compilation, pure step interpretation, digest-chained journal, CAS runtime, workers and leases, triggers and read-only projection.",
   "main": "./src/index.mjs",
   "types": "./src/index.d.ts",

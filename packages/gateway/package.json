@@ -13,6 +13,9 @@
   },
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "description": "Operon gateway: view descriptor dispatch, pure projection and redaction, renderer arbitration, bounded linkage bus, cursor-addressed stream, and action reference forwarding.",
   "main": "./src/index.mjs",
   "types": "./src/index.d.ts",

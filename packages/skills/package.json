@@ -12,6 +12,9 @@
     "url": "https://github.com/AgentiX-E/operon/issues"
   },
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "description": "Operon skills: deterministic SkillWiki retrieval, alias ledger, ingestion, trajectory induction, bounded holdout refinement, quality gates, and lifecycle triggers.",
   "main": "./src/index.mjs",
   "types": "./src/index.d.ts",

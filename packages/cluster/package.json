@@ -12,6 +12,9 @@
     "url": "https://github.com/AgentiX-E/operon/issues"
   },
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "description": "Operon cluster control plane: route table, RFC 9457 problems, five-key envelopes, PEP authorization, Idempotency-Key window, SSE resumption and injected port dispatch.",
   "main": "./src/index.mjs",
   "types": "./src/index.d.ts",

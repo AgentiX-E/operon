@@ -51,6 +51,7 @@ try {
     if (typeof manifest.name !== 'string' || manifest.name === '') failOn(pkg, 'missing name');
     if (manifest.version !== '0.1.0') failOn(pkg, `unexpected version ${manifest.version}`);
     if (manifest.license !== 'MIT') failOn(pkg, 'license must be MIT');
+    if (manifest.engines?.node !== '>=20') failOn(pkg, 'engines.node must be >=20');
     const repository = manifest.repository;
     if (repository?.type !== 'git' || repository?.url !== REPOSITORY_URL
       || repository?.directory !== `packages/${pkg}`) {
