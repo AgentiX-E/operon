@@ -24,5 +24,11 @@
   ],
   "devDependencies": {
     "axe-core": "4.14.1"
+  },
+  "allowScripts": {
+    "@mongodb-js/zstd@7.0.1": true,
+    "better-sqlite3@12.11.1": true,
+    "lmdb@3.5.12": true,
+    "msgpackr-extract@3.0.7": true
   }
 }

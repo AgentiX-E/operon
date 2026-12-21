@@ -8,6 +8,7 @@ import { createEnvelope } from './envelope.mjs';
 import { authenticate, authorize, readHeader } from './auth.mjs';
 import { readExpectedLsn } from './cas.mjs';
 import { createIdempotencyStore } from './idempotency.mjs';
+import { createClusterFence, FENCING_TOKEN_HEADER } from './fence.mjs';
 import { resolveRoute, splitTarget } from './routes.mjs';
 import { parseCursor, resumeEvents, encodeSseEvents } from './sse.mjs';
 
@@ -43,7 +44,7 @@ function toEnvelope(result, appliedDefault) {
 export function createCluster(options = {}) {
   if (!isPlainObject(options)) throw fail(CLUSTER_ERRORS.CONFIG, 'cluster options must be an object');
   const {
-    ports, verify, position = () => 0, multiTenant = false, idempotency,
+    ports, verify, position = () => 0, multiTenant = false, idempotency, fence,
   } = options;
   if (!isPlainObject(ports)) throw fail(CLUSTER_ERRORS.CONFIG, 'ports must be an object');
   if (typeof verify !== 'function') throw fail(CLUSTER_ERRORS.CONFIG, 'verify must be a function');
@@ -53,6 +54,14 @@ export function createCluster(options = {}) {
   if (!isPlainObject(store) || typeof store.enter !== 'function'
     || typeof store.complete !== 'function' || typeof store.abort !== 'function') {
     throw fail(CLUSTER_ERRORS.CONFIG, 'idempotency must implement enter/complete/abort');
+  }
+  // Every cluster has a fencing guard over writes. The default admits requests
+  // that carry no token so existing callers keep working, while a token that is
+  // behind one already accepted is refused as E_NOT_LEADER; a host that wants
+  // fail-closed writes passes a fence built with requireToken: true.
+  const writeFence = fence === undefined ? createClusterFence({ requireToken: false }) : fence;
+  if (writeFence === null || typeof writeFence !== 'object' || typeof writeFence.admit !== 'function') {
+    throw fail(CLUSTER_ERRORS.CONFIG, 'fence must implement admit()');
   }
 
   async function dispatch(request) {
@@ -67,6 +76,10 @@ export function createCluster(options = {}) {
     const principal = await authenticate(headers, { verify });
     authorize(principal, route, { headers, params, multiTenant });
     const expectedLsn = readExpectedLsn(body);
+    if (route.write) {
+      const presented = readHeader(headers, FENCING_TOKEN_HEADER);
+      writeFence.admit(presented === undefined ? null : presented, `${route.method} ${pathname}`);
+    }
 
     let idempotencyKey = null;
     let scopedKey = null;

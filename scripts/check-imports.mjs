@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Dependency boundary and export-surface gate for every package.
 //
-// 1. specs imports nothing; the other packages import only specs and local
-//    modules (plus node builtins). agent must never import skills, workflow
-//    and sandbox must never import each other, and gateway imports no domain
-//    package (it is a transport adapter over ports).
-// 2. No package names operon-lab, db-stack or a domain engine.
+// 1. specs imports nothing; every other package imports only its declared
+//    dependencies, local modules, and node builtins. agent must never import
+//    skills, workflow and sandbox must never import each other, and gateway
+//    imports no domain package (it is a transport adapter over ports).
+// 2. No package names operon-lab or a domain engine; db-stack packages are
+//    allowed only when they are declared dependencies of the assembly package.
 // 3. The documented export surface exists at runtime, sandbox stays private
 //    and every declared bin is present.
 
@@ -18,6 +19,11 @@ const failures = [];
 
 const PACKAGES = ['specs', 'agent', 'skills', 'workflow', 'sandbox', 'gateway', 'node', 'cluster', 'federation', 'playgroud'];
 const importRe = /(?:from\s+|import\s*\()\s*['"]([^'"]+)['"]/g;
+const manifests = new Map(PACKAGES.map((pkg) => [
+  pkg,
+  JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8')),
+]));
+const imported = new Map(PACKAGES.map((pkg) => [pkg, new Set()]));
 for (const pkg of PACKAGES) {
   const dir = join(root, 'packages', pkg, 'src');
   // Recursive: a nested module is still a module. The Playground keeps its
@@ -28,11 +34,14 @@ for (const pkg of PACKAGES) {
     const rel = `packages/${pkg}/src/${file}`;
     const specs = [...source.matchAll(importRe)].map((m) => m[1]);
     for (const spec of specs) {
+      imported.get(pkg).add(spec);
       const local = spec.startsWith('./') || spec.startsWith('../');
       const nodeBuiltin = spec.startsWith('node:');
+      const declared = Object.keys(manifests.get(pkg).dependencies ?? {})
+        .some((dependency) => spec === dependency || spec.startsWith(`${dependency}/`));
       if (pkg === 'specs') {
         failures.push(`${rel}: specs must not import (${spec})`);
-      } else if (!(spec === '@agentix-e/operon-specs' || local || nodeBuiltin)) {
+      } else if (!(spec === '@agentix-e/operon-specs' || local || nodeBuiltin || declared)) {
         failures.push(`${rel}: disallowed import ${spec}`);
       }
       if (pkg === 'agent' && (spec.includes('operon-skills') || spec.includes('skills'))) {
@@ -60,12 +69,41 @@ for (const pkg of PACKAGES) {
   }
 }
 
-const expectedDeps = { specs: 0, agent: 1, skills: 1, workflow: 1, sandbox: 1, gateway: 1, node: 1, cluster: 1, federation: 1, playgroud: 1 };
-for (const [pkg, count] of Object.entries(expectedDeps)) {
-  const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
-  const deps = Object.keys(manifest.dependencies ?? {});
-  if (deps.length !== count || (count === 1 && deps[0] !== '@agentix-e/operon-specs')) {
+const expectedDeps = {
+  specs: [],
+  workflow: ['@agentix-e/operon-specs'],
+  sandbox: ['@agentix-e/operon-specs'],
+  skills: ['@agentix-e/operon-sandbox', '@agentix-e/operon-specs'],
+  agent: ['@agentix-e/operon-sandbox', '@agentix-e/operon-specs', '@agentix-e/operon-workflow'],
+  gateway: ['@agentix-e/operon-specs'],
+  node: ['@agentix-e/db-node', '@agentix-e/operon-agent', '@agentix-e/operon-specs'],
+  cluster: ['@agentix-e/db-cluster', '@agentix-e/operon-agent', '@agentix-e/operon-specs'],
+  federation: ['@agentix-e/db-federation', '@agentix-e/operon-agent', '@agentix-e/operon-specs'],
+  playgroud: ['@agentix-e/operon-specs'],
+};
+for (const [pkg, expected] of Object.entries(expectedDeps)) {
+  const manifest = manifests.get(pkg);
+  const dependencies = manifest.dependencies ?? {};
+  const deps = Object.keys(dependencies).sort();
+  if (JSON.stringify(deps) !== JSON.stringify([...expected].sort())) {
     failures.push(`packages/${pkg}/package.json: unexpected dependencies ${JSON.stringify(deps)}`);
+    continue;
+  }
+  for (const dependency of expected) {
+    const version = dependency.startsWith('@agentix-e/db-') ? '3.0.0' : '0.1.0';
+    if (dependencies[dependency] !== version) {
+      failures.push(`packages/${pkg}/package.json: ${dependency} must be pinned to ${version}`);
+    }
+  }
+}
+
+// A declared db-stack dependency is only a lane, not consumption: the storage
+// primitives must actually be imported by the package that claims them.
+for (const pkg of PACKAGES) {
+  for (const dependency of Object.keys(manifests.get(pkg).dependencies ?? {})) {
+    if (!dependency.startsWith('@agentix-e/db-')) continue;
+    const used = [...imported.get(pkg)].some((spec) => spec === dependency || spec.startsWith(`${dependency}/`));
+    if (!used) failures.push(`packages/${pkg}/package.json: declared ${dependency} is never imported by its source`);
   }
 }
 
@@ -173,11 +211,12 @@ const required = {
     'problemOf', 'canonical', 'digestOf', 'ENVELOPE_KEYS', 'createEnvelope', 'isEnvelope', 'SCOPES',
     'readHeader', 'authenticate', 'authorize', 'readExpectedLsn', 'createIdempotencyStore',
     'CLUSTER_ROUTES', 'resolveRoute', 'splitTarget', 'parseCursor', 'resumeEvents', 'encodeSseFrame',
-    'encodeSseEvents', 'createCluster', 'createClusterServer',
+    'encodeSseEvents', 'FENCING_TOKEN_HEADER', 'parseClusterFencingToken', 'createClusterFence',
+    'createCluster', 'createClusterServer',
     'SERVE_DEFAULTS', 'SERVE_SIGNALS', 'parseServeArgs', 'loadServeConfig', 'resolveServeOptions', 'startServe'],
   federation: ['FederationError', 'FEDERATION_ERRORS', 'canonical', 'hash', 'createReference',
     'verifyReference', 'decisionDigest', 'assertParity', 'createSite', 'SITE_ROLES', 'SITE_CONTRACT',
-    'createFederation'],
+    'createSiteFence', 'createCausalClock', 'createFederation'],
   playgroud: ['PLAYGROUND_ERRORS', 'PlaygroundError', 'canonical', 'digest', 'ENVELOPE_KEYS',
     'FORBIDDEN_BODY_KEYS', 'HTTP_METHODS', 'SESSION_HEADER', 'normaliseBaseUrl', 'assertSessionHandle',
     'validateEnvelope', 'problemFrom', 'createTransport', 'SSE_CONTENT_TYPE', 'SseDecoder', 'decodeSseStream',

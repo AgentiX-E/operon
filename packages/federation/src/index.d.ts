@@ -104,6 +104,45 @@ export interface FederationEdge {
   setPartition(value: boolean): Readonly<{ partitioned: boolean }>;
   promote(nextEpoch: number): Readonly<PromotionResult>;
   read(): Readonly<EdgeProjection>;
+  causal(): Readonly<CarriageStamp & { home: string; epoch: number }>;
+  observe(remote: CarriageStamp): Readonly<CarriageStamp & { home: string; epoch: number }>;
 }
 
-export function createFederation(options: { home: FederationSite; mirror: FederationSite }): FederationEdge;
+export interface CarriageStamp {
+  readonly wallTime: bigint;
+  readonly logical: number;
+  readonly nodeId: string;
+  readonly key: string;
+}
+
+export interface SiteFenceState {
+  readonly home: string;
+  readonly epoch: number;
+  readonly promotions: number;
+}
+
+export interface SiteFence {
+  admit(stamp: { home: string; epoch: number }): Readonly<{ home: string; epoch: number }>;
+  promote(nextHome: string, nextEpoch: number): Readonly<SiteFenceState>;
+  state(): Readonly<SiteFenceState>;
+}
+
+export interface CausalClock {
+  tick(): Readonly<CarriageStamp>;
+  observe(remote: CarriageStamp): Readonly<CarriageStamp>;
+  compare(left: CarriageStamp, right: CarriageStamp): number;
+}
+
+export function createSiteFence(options: { home: string; epoch: number }): SiteFence;
+export function createCausalClock(options?: {
+  nodeId?: string;
+  initialWall?: bigint | null;
+  initialLogical?: number;
+}): CausalClock;
+
+export function createFederation(options: {
+  home: FederationSite;
+  mirror: FederationSite;
+  nodeId?: string;
+  clock?: CausalClock;
+}): FederationEdge;

@@ -8,6 +8,8 @@
 
 import { FederationError, FEDERATION_ERRORS } from './errors.mjs';
 import { SITE_CONTRACT } from './site.mjs';
+import { createSiteFence } from './fence.mjs';
+import { createCausalClock } from './causal.mjs';
 
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = (code, message, details = {}) => new FederationError(code, message, details);
@@ -16,7 +18,7 @@ const isSite = (value) => value !== null && typeof value === 'object'
 
 export function createFederation(options = {}) {
   if (!isPlainObject(options)) throw fail(FEDERATION_ERRORS.SCHEMA, 'federation options must be an object');
-  const { home, mirror } = options;
+  const { home, mirror, clock = null } = options;
   if (!isSite(home)) throw fail(FEDERATION_ERRORS.SCHEMA, 'home site is missing the site contract', { site: 'home' });
   if (!isSite(mirror)) throw fail(FEDERATION_ERRORS.SCHEMA, 'mirror site is missing the site contract', { site: 'mirror' });
   if (home.read().role !== 'home' || mirror.read().role !== 'mirror') {
@@ -25,8 +27,17 @@ export function createFederation(options = {}) {
       mirror: mirror.read().role,
     });
   }
+  if (clock !== null && (typeof clock !== 'object' || typeof clock.tick !== 'function'
+    || typeof clock.observe !== 'function' || typeof clock.compare !== 'function')) {
+    throw fail(FEDERATION_ERRORS.SCHEMA, 'clock must implement tick/observe/compare');
+  }
   let primary = home;
   let secondary = mirror;
+  let primaryId = 'home';
+  let secondaryId = 'mirror';
+  const causal = clock ?? createCausalClock({ nodeId: options.nodeId ?? 'federation-edge' });
+  let stamp = causal.tick();
+  const fence = createSiteFence({ home: primaryId, epoch: primary.read().epoch });
   let partitioned = false;
 
   const read = () => {
@@ -45,9 +56,21 @@ export function createFederation(options = {}) {
     });
   };
 
+  const causalState = () => Object.freeze({
+    wallTime: stamp.wallTime,
+    logical: stamp.logical,
+    nodeId: stamp.nodeId,
+    key: stamp.key,
+    home: fence.state().home,
+    epoch: fence.state().epoch,
+  });
+
   return Object.freeze({
     write(content) {
-      return primary.append(content);
+      fence.admit({ home: primaryId, epoch: primary.read().epoch });
+      const reference = primary.append(content);
+      stamp = causal.tick();
+      return reference;
     },
 
     replicate() {
@@ -66,6 +89,7 @@ export function createFederation(options = {}) {
         secondary.accept(entry.reference, entry.content);
         transferred += 1;
       }
+      if (transferred > 0) stamp = causal.tick();
       return Object.freeze({
         transferred,
         blocked: false,
@@ -99,9 +123,19 @@ export function createFederation(options = {}) {
       const nextHome = secondary;
       nextHome.assumeHome(nextEpoch);
       previousHome.assumeMirror(nextEpoch);
+      fence.promote(secondaryId, nextEpoch);
       primary = nextHome;
       secondary = previousHome;
+      [primaryId, secondaryId] = [secondaryId, primaryId];
+      stamp = causal.tick();
       return Object.freeze({ epoch: nextEpoch, lsn: primary.read().lsn });
+    },
+
+    causal: causalState,
+
+    observe(remote) {
+      stamp = causal.observe(remote);
+      return causalState();
     },
 
     read,

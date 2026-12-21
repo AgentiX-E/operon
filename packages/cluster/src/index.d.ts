@@ -59,6 +59,23 @@ export function authorize(principal: Principal, route: ClusterRoute, context: {
 
 export function readExpectedLsn(body: unknown): number | null;
 
+export const FENCING_TOKEN_HEADER: 'x-operon-fencing-token';
+
+export interface ClusterFence {
+  admit(raw: unknown, context?: string): Readonly<{
+    admitted: true;
+    token: { term: number; index: number } | null;
+    highest: { term: number; index: number } | null;
+  }>;
+  highest(): { term: number; index: number } | null;
+}
+
+export function parseClusterFencingToken(value: unknown): Readonly<{ term: number; index: number }>;
+export function createClusterFence(options?: {
+  initial?: string | { term: number; index: number } | null;
+  requireToken?: boolean;
+}): ClusterFence;
+
 export interface IdempotencyDecision {
   readonly replay: { status: number; headers: Record<string, string>; body: Envelope } | null;
   readonly entered: boolean;
@@ -130,6 +147,7 @@ export function createCluster(options?: {
   position?: () => number | Promise<number>;
   multiTenant?: boolean;
   idempotency?: IdempotencyStore;
+  fence?: ClusterFence;
 }): Cluster;
 
 export interface TlsMaterial { key: string; cert: string; ca?: string | null }

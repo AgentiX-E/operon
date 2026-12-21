@@ -14,8 +14,9 @@
 // the host drives `apply(position)` explicitly, which is how a follower replays
 // a replicated log.
 
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { nodeDurableFileSystem } from '@agentix-e/db-node/audit';
 import { STORAGE_ERRORS, STORAGE_IDEMPOTENCY_SCOPES } from '@agentix-e/operon-specs';
 import { StorageError } from './errors.mjs';
 import { hash } from './hash.mjs';
@@ -82,14 +83,10 @@ export function createNodeStorage(options = {}) {
     if (file === null) return;
     mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.tmp`;
-    const fd = openSync(tmp, 'w');
-    try {
-      writeFileSync(fd, JSON.stringify(state));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
+    writeFileSync(tmp, JSON.stringify(state));
+    nodeDurableFileSystem.syncFile(tmp);
     renameSync(tmp, file);
+    nodeDurableFileSystem.syncDirectory(dirname(file));
   };
 
   const requireObject = (req, label) => {

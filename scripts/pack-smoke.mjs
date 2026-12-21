@@ -10,7 +10,7 @@
 
 import { execFileSync } from 'node:child_process';
 import {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync,
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -114,6 +114,23 @@ try {
     mkdirSync(dirname(target), { recursive: true });
     renameSync(join(extractDir, 'package'), target);
     packed.push({ pkg, name: manifest.name });
+  }
+
+  const packedNames = new Set(packed.map((entry) => entry.name));
+  for (const { pkg, name } of packed) {
+    const manifest = JSON.parse(readFileSync(join(packagesDir, pkg, 'package.json'), 'utf8'));
+    for (const dependency of Object.keys(manifest.dependencies ?? {})) {
+      if (packedNames.has(dependency)) continue;
+      const target = join(modulesRoot, ...dependency.split('/'));
+      if (existsSync(target)) continue;
+      const source = join(root, 'node_modules', ...dependency.split('/'));
+      if (!existsSync(source)) {
+        failOn(pkg, `external dependency ${dependency} is not installed in node_modules`);
+        continue;
+      }
+      mkdirSync(dirname(target), { recursive: true });
+      symlinkSync(source, target, 'dir');
+    }
   }
 
   for (const { pkg, name } of packed) {

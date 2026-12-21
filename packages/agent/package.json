@@ -22,7 +22,9 @@
     }
   },
   "dependencies": {
-    "@agentix-e/operon-specs": "0.1.0"
+    "@agentix-e/operon-sandbox": "0.1.0",
+    "@agentix-e/operon-specs": "0.1.0",
+    "@agentix-e/operon-workflow": "0.1.0"
   },
   "files": [
     "src",

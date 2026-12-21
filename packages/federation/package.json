@@ -25,6 +25,8 @@
     }
   },
   "dependencies": {
+    "@agentix-e/db-federation": "3.0.0",
+    "@agentix-e/operon-agent": "0.1.0",
     "@agentix-e/operon-specs": "0.1.0"
   },
   "files": [

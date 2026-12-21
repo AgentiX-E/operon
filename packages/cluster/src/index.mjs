@@ -9,6 +9,7 @@
 // Keys:     createIdempotencyStore
 // Routes:   CLUSTER_ROUTES, resolveRoute, splitTarget
 // Stream:   parseCursor, resumeEvents, encodeSseFrame, encodeSseEvents
+// Fencing:  FENCING_TOKEN_HEADER, parseClusterFencingToken, createClusterFence
 // Assembly: createCluster, createClusterServer
 // Serve:    SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig,
 //           resolveServeOptions, loadTlsMaterial, startServe
@@ -23,6 +24,7 @@ export { readExpectedLsn } from './cas.mjs';
 export { createIdempotencyStore } from './idempotency.mjs';
 export { CLUSTER_ROUTES, resolveRoute, splitTarget } from './routes.mjs';
 export { parseCursor, resumeEvents, encodeSseFrame, encodeSseEvents } from './sse.mjs';
+export { FENCING_TOKEN_HEADER, parseClusterFencingToken, createClusterFence } from './fence.mjs';
 export { createCluster } from './cluster.mjs';
 export { createClusterServer } from './http.mjs';
 export {
