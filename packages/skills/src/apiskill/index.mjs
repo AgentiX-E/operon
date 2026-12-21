@@ -84,8 +84,9 @@ export {
 } from './judge.mjs';
 export {
   JUDGE_PORT_VERSION, JUDGE_PORT_VERDICTS, JUDGE_PORT_EVAL_SCHEMA, JUDGE_AUDIT_DEFAULTS,
+  JUDGE_CALIBRATION_SCHEMA,
   JudgeError, judgePortDigest, adoptJudgePort, createHeuristicJudgePort,
-  evaluateRestBenchWithJudgePort, wilsonUpper, auditJudgeEvaluation,
+  evaluateRestBenchWithJudgePort, wilsonUpper, auditJudgeEvaluation, measureJudgeCalibration,
 } from './judge-port.mjs';
 export {
   API_SKILL_EMBEDDING_SCHEMA, EMBEDDING_DEFAULTS, createEmbeddingClient,

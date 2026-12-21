@@ -1361,6 +1361,25 @@ export function evaluateRestBenchWithJudgePort(options: {
   budget?: { maxCalls: number };
 }): Promise<JudgePortEvaluationReport>;
 export function wilsonUpper(successes: number, total: number, z?: number): number;
+export const JUDGE_CALIBRATION_SCHEMA: 'operon.apiskill.judge-calibration/v1';
+export interface JudgeCalibrationItem {
+  gold: boolean;
+  verdict: 'correct' | 'incorrect' | 'unresolved';
+  swappedVerdict?: 'correct' | 'incorrect' | 'unresolved';
+}
+export interface JudgeCalibrationReport {
+  schema: 'operon.apiskill.judge-calibration/v1';
+  n: number;
+  decided: number;
+  abstainRate: number;
+  agreement: number;
+  kappa: number;
+  falseAccepts: number;
+  falseAcceptUpper: number;
+  position: Readonly<{ checked: number; flips: number; flipRate: number; bias: number }>;
+  calibration: Readonly<{ kappa: number; n: number; falseAccepts: number; positionFlipRate: number }>;
+}
+export function measureJudgeCalibration(options?: { items?: JudgeCalibrationItem[] }): Readonly<JudgeCalibrationReport>;
 export function auditJudgeEvaluation(evaluation: Record<string, unknown>, options?: Partial<{
   minKappa: number; minAuditN: number; maxPositionFlipRate: number;
   maxFalseAcceptUpper: number; requireSignificance: boolean;

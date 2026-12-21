@@ -356,6 +356,81 @@ export function wilsonUpper(successes, total, z = 1.96) {
   return centre + margin;
 }
 
+export const JUDGE_CALIBRATION_SCHEMA = 'operon.apiskill.judge-calibration/v1';
+
+/**
+ * Measure judge calibration from paired audit items. Each item pairs a gold
+ * label with the judge verdict and, optionally, the verdict from a position
+ * swap. Unresolved verdicts are reported as abstentions and excluded from
+ * agreement and kappa; a single-class sample has undefined kappa and reports
+ * zero so the audit gate fails closed. False accepts count human-incorrect
+ * items the judge accepted, with a 95% Wilson upper bound over the full
+ * audit sample. The returned `calibration` object is directly injectable into
+ * `evaluation.judge.calibration` for `auditJudgeEvaluation`.
+ */
+export function measureJudgeCalibration(options = {}) {
+  if (!isObject(options)) throw inputError('measureJudgeCalibration needs an options object');
+  const items = options.items;
+  if (!Array.isArray(items) || items.length === 0) {
+    throw inputError('measureJudgeCalibration needs a non-empty items array');
+  }
+  let decided = 0;
+  let tp = 0;
+  let fp = 0;
+  let fn = 0;
+  let tn = 0;
+  let checked = 0;
+  let flips = 0;
+  let originalCorrect = 0;
+  let swappedCorrect = 0;
+  for (const item of items) {
+    if (!isObject(item)) throw inputError('a calibration item must be an object');
+    if (typeof item.gold !== 'boolean') throw inputError('a calibration item needs a boolean gold label');
+    if (!JUDGE_PORT_VERDICTS.includes(item.verdict)) {
+      throw inputError('a calibration item needs a judge verdict');
+    }
+    if (item.swappedVerdict !== undefined && !JUDGE_PORT_VERDICTS.includes(item.swappedVerdict)) {
+      throw inputError('a calibration swapped verdict must be correct, incorrect or unresolved');
+    }
+    if (item.verdict !== 'unresolved') {
+      decided += 1;
+      const accepted = item.verdict === 'correct';
+      if (item.gold) {
+        if (accepted) tp += 1;
+        else fn += 1;
+      } else if (accepted) fp += 1;
+      else tn += 1;
+    }
+    if (item.swappedVerdict !== undefined) {
+      checked += 1;
+      if (item.swappedVerdict !== item.verdict) flips += 1;
+      if (item.verdict === 'correct') originalCorrect += 1;
+      if (item.swappedVerdict === 'correct') swappedCorrect += 1;
+    }
+  }
+  const n = items.length;
+  const agreement = decided === 0 ? 0 : (tp + tn) / decided;
+  let kappa = 0;
+  if (decided > 0) {
+    const expected = ((tp + fp) * (tp + fn) + (fn + tn) * (fp + tn)) / (decided * decided);
+    if (expected < 1) kappa = (agreement - expected) / (1 - expected);
+  }
+  const flipRate = checked === 0 ? 0 : flips / checked;
+  const bias = checked === 0 ? 0 : Math.abs(originalCorrect - swappedCorrect) / checked;
+  return deepFreeze({
+    schema: JUDGE_CALIBRATION_SCHEMA,
+    n,
+    decided,
+    abstainRate: (n - decided) / n,
+    agreement,
+    kappa,
+    falseAccepts: fp,
+    falseAcceptUpper: wilsonUpper(fp, n),
+    position: { checked, flips, flipRate, bias },
+    calibration: { kappa, n, falseAccepts: fp, positionFlipRate: flipRate },
+  });
+}
+
 /**
  * Fail-closed judge audit gate. It checks the identity digest, calibration
  * agreement and sample size, position-flip rate, false-accept upper bound and

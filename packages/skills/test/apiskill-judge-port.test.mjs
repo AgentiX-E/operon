@@ -5,8 +5,9 @@ import crypto from 'node:crypto';
 import {
   API_SKILL_ERRORS, ApiSkillError, PlannerError,
   JUDGE_PORT_VERSION, JUDGE_PORT_VERDICTS, JUDGE_PORT_EVAL_SCHEMA, JUDGE_AUDIT_DEFAULTS,
+  JUDGE_CALIBRATION_SCHEMA,
   JudgeError, judgePortDigest, adoptJudgePort, createHeuristicJudgePort,
-  evaluateRestBenchWithJudgePort, wilsonUpper, auditJudgeEvaluation,
+  evaluateRestBenchWithJudgePort, wilsonUpper, auditJudgeEvaluation, measureJudgeCalibration,
   buildJudgeMessages, evaluateRestBenchWithJudge, createChatClient,
 } from '../src/index.mjs';
 
@@ -550,4 +551,104 @@ test('wilsonUpper and the fail-closed judge audit gate enforce every condition',
   const missingCalibration = auditJudgeEvaluation({ ...base, judge: { ...base.judge, calibration: undefined } });
   assert.deepEqual(missingCalibration.checks,
     { identity: true, calibration: false, position: false, falseAccept: false, significance: true });
+});
+
+
+test('judge calibration measures agreement, kappa, false accepts and position stability', () => {
+  assert.equal(JUDGE_CALIBRATION_SCHEMA, 'operon.apiskill.judge-calibration/v1');
+  const items = [
+    // gold true, judged correct, swap agrees
+    { gold: true, verdict: 'correct', swappedVerdict: 'correct' },
+    // gold true, judged correct, swap flips
+    { gold: true, verdict: 'correct', swappedVerdict: 'incorrect' },
+    // gold false, judged incorrect, swap flips to correct
+    { gold: false, verdict: 'incorrect', swappedVerdict: 'correct' },
+    // gold true, judged incorrect (false reject)
+    { gold: true, verdict: 'incorrect' },
+    // gold true, judged correct
+    { gold: true, verdict: 'correct' },
+    // gold true, judged correct
+    { gold: true, verdict: 'correct' },
+    // gold true, judged correct
+    { gold: true, verdict: 'correct' },
+    // gold false, judged incorrect
+    { gold: false, verdict: 'incorrect' },
+    // gold false, judged correct (false accept)
+    { gold: false, verdict: 'correct' },
+    // gold true, unresolved (abstain), swap says correct (position flip)
+    { gold: true, verdict: 'unresolved', swappedVerdict: 'correct' },
+  ];
+  const report = measureJudgeCalibration({ items });
+  assert.deepEqual(report, {
+    schema: JUDGE_CALIBRATION_SCHEMA,
+    n: 10,
+    decided: 9,
+    abstainRate: 0.1,
+    agreement: 7 / 9,
+    kappa: 0.5,
+    falseAccepts: 1,
+    falseAcceptUpper: wilsonUpper(1, 10),
+    position: { checked: 4, flips: 3, flipRate: 0.75, bias: 0.25 },
+    calibration: { kappa: 0.5, n: 10, falseAccepts: 1, positionFlipRate: 0.75 },
+  });
+  assert.equal(Object.isFrozen(report), true);
+  assert.equal(Object.isFrozen(report.position), true);
+  assert.equal(Object.isFrozen(report.calibration), true);
+
+  // Every unresolved item abstains: no decision, no position sample, no divide by zero.
+  const abstain = measureJudgeCalibration({
+    items: [{ gold: true, verdict: 'unresolved' }, { gold: false, verdict: 'unresolved' }],
+  });
+  assert.equal(abstain.decided, 0);
+  assert.equal(abstain.abstainRate, 1);
+  assert.equal(abstain.agreement, 0);
+  assert.equal(abstain.kappa, 0);
+  assert.equal(abstain.falseAccepts, 0);
+  assert.deepEqual(abstain.position, { checked: 0, flips: 0, flipRate: 0, bias: 0 });
+
+  // A single-class sample has undefined kappa; it fails closed as zero.
+  const degenerate = measureJudgeCalibration({
+    items: [{ gold: true, verdict: 'correct' }, { gold: true, verdict: 'correct' }],
+  });
+  assert.equal(degenerate.agreement, 1);
+  assert.equal(degenerate.kappa, 0);
+  const allNegative = measureJudgeCalibration({
+    items: [{ gold: false, verdict: 'incorrect' }, { gold: false, verdict: 'incorrect' }],
+  });
+  assert.equal(allNegative.kappa, 0);
+
+  // Invalid inputs are refused before any arithmetic.
+  for (const bad of [null, {}, { items: [] }, { items: 'x' }, { items: [null] },
+    { items: [{ gold: 'yes', verdict: 'correct' }] },
+    { items: [{ gold: true, verdict: 'maybe' }] },
+    { items: [{ gold: true, verdict: 'correct', swappedVerdict: 'maybe' }] },
+    { items: [{ gold: true, verdict: 'correct', swappedVerdict: null }] }]) {
+    assert.throws(() => measureJudgeCalibration(bad), isCode(API_SKILL_ERRORS.INPUT), JSON.stringify(bad));
+  }
+  assert.throws(() => measureJudgeCalibration(), isCode(API_SKILL_ERRORS.INPUT));
+
+  // A calibrated audit feeds the release gate without hand-written calibration fields.
+  const calibratedItems = [];
+  for (let index = 0; index < 25; index += 1) calibratedItems.push({ gold: true, verdict: 'correct' });
+  for (let index = 0; index < 15; index += 1) calibratedItems.push({ gold: false, verdict: 'incorrect' });
+  for (let index = 0; index < 20; index += 1) {
+    calibratedItems[index].swappedVerdict = index === 0 ? 'incorrect' : calibratedItems[index].verdict;
+  }
+  const calibrated = measureJudgeCalibration({ items: calibratedItems });
+  assert.equal(calibrated.kappa, 1);
+  assert.equal(calibrated.position.flipRate, 0.05);
+  const descriptor = {
+    schema: JUDGE_PORT_VERSION,
+    id: 'calibrated.judge',
+    promptVersion: '1',
+    promptTemplateHash: crypto.createHash('sha256').update('calibration prompt').digest('hex'),
+    modes: ['path', 'answer'],
+    outputs: ['correct', 'incorrect', 'unresolved'],
+  };
+  const audit = auditJudgeEvaluation({
+    judge: { ...descriptor, digest: judgePortDigest(descriptor), calibration: calibrated.calibration },
+    interval: { delta: 0.05, low: 0.01, high: 0.09, method: 'paired-bootstrap', resamples: 10000 },
+  });
+  assert.equal(audit.ok, true);
+  assert.equal(audit.code, null);
 });
