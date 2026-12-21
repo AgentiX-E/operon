@@ -15,7 +15,7 @@
   "engines": {
     "node": ">=20"
   },
-  "description": "Shared contracts and closed vocabularies for Operon. Types and data only: no implementation, no defaults, no environment access.",
+  "description": "Shared contracts, closed vocabularies and pure deterministic validators for Operon. No I/O, no environment access.",
   "main": "./src/index.mjs",
   "types": "./src/index.d.ts",
   "exports": {

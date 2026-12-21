@@ -1,17 +1,20 @@
 // AskUser: a durable question is a task, not a blocking phase.
 //
-// The envelope is a closed twelve-field object. Answers pass seven refusals in
+// The envelope is a closed twelve-field object. Answers pass eight refusals in
 // one fixed order -- fold, closed, generation, deadline, actor scope, unknown
-// field, missing required -- because the order is the difference between an
-// idempotent retry and a misclassified late answer. While a question is
-// suspended it releases the execution slot: eight suspended runs occupy zero
-// slots, not one.
+// field, missing required, free-text validity -- because the order is the
+// difference between an idempotent retry and a misclassified late answer. While
+// a question is suspended it releases the execution slot: eight suspended runs
+// occupy zero slots, not one.
 
 import {
   ASK_ANSWER_FIELDS,
   ASK_ERRORS,
   ASK_FIELDS,
+  ASK_FREE_TEXT,
   ASK_POLICIES,
+  OTHER_VALUE,
+  freeTextProblem,
 } from '@agentix-e/operon-specs';
 import { hash } from './hash.mjs';
 
@@ -40,6 +43,9 @@ const normalizeOptions = (options) => {
     if (typeof option.label !== 'string' || option.label.length === 0
       || typeof option.value !== 'string' || option.value.length === 0) {
       throw new AskError('E_ASK_MISSING_REQUIRED', `option ${index} needs string label and value`);
+    }
+    if (option.value === OTHER_VALUE) {
+      throw new AskError('E_ASK_MISSING_REQUIRED', `option ${index} uses the reserved Other value`);
     }
     if (option.header !== undefined && (typeof option.header !== 'string' || option.header.length > 12)) {
       throw new AskError('E_ASK_MISSING_REQUIRED', `option ${index} header exceeds 12 characters`);
@@ -164,18 +170,26 @@ const answerDigest = (envelope, answer) => hash({
   answerId: answer.answerId,
   optionValue: answer?.optionValue ?? null,
   value: answer?.value === undefined ? null : answer.value,
+  freeText: answer?.freeText === undefined ? null : answer.freeText,
   generation: envelope.generation,
 });
 
 /**
- * Admit one answer. The seven checks run in this order and never swap:
+ * Admit one answer. The eight checks run in this order and never swap:
  *   1 duplicate / fold   2 closed   3 generation   4 deadline
  *   5 actor scope        6 unknown field          7 missing required
+ *   8 free-text validity (only reachable with a `freeText` answer)
  * A retry with the same answerId and payload folds to { duplicate: true };
  * the same answerId with a different payload is a duplicate conflict.
  */
 export function answerAsk(envelope, answer, ctx = {}) {
-  const { nowTick = 0, generation, actor = '', seen = new Map(), status = 'suspended' } = ctx;
+  const {
+    nowTick = 0, generation, actor = '', seen = new Map(), status = 'suspended',
+    maxFreeTextChars = ASK_FREE_TEXT.maxChars,
+  } = ctx;
+  if (!Number.isInteger(maxFreeTextChars) || maxFreeTextChars < 1) {
+    throw new AskError('E_ASK_MISSING_REQUIRED', 'maxFreeTextChars must be a positive integer');
+  }
   const envelopeErrors = validateAskEnvelope(envelope);
   if (!envelopeErrors.ok) {
     const first = envelopeErrors.errors[0];
@@ -233,22 +247,37 @@ export function answerAsk(envelope, answer, ctx = {}) {
     return { ok: false, code: 'E_ASK_UNKNOWN_FIELD', details: { unknown } };
   }
 
-  // 7. Required values.
+  // 7. Required values. A free-text answer is admitted to check 8 rather than
+  //    rejected here, so its own code can name the exact problem.
   if (answer.optionValue !== undefined
     && !envelope.options.some((o) => o.value === answer.optionValue)) {
     return { ok: false, code: 'E_ASK_MISSING_REQUIRED', details: { field: 'optionValue' } };
   }
-  if (answer.optionValue === undefined && answer.value === undefined) {
+  if (answer.optionValue === undefined && answer.value === undefined && answer.freeText === undefined) {
     return { ok: false, code: 'E_ASK_MISSING_REQUIRED', details: { field: 'optionValue' } };
+  }
+
+  // 8. Free text is bounded, standalone and validated only after checks 1..7.
+  if (answer.freeText !== undefined) {
+    const problem = freeTextProblem(answer.freeText, maxFreeTextChars);
+    if (problem !== null) {
+      return { ok: false, code: 'E_ASK_FREE_TEXT_INVALID', details: { reason: problem } };
+    }
+    if (answer.optionValue !== undefined || answer.value !== undefined) {
+      return { ok: false, code: 'E_ASK_FREE_TEXT_INVALID', details: { reason: 'stand-alone' } };
+    }
   }
 
   if (typeof answer.answerId === 'string' && answer.answerId.length > 0) {
     seen.set(answer.answerId, answerDigest(envelope, answer));
   }
+  const values = answer.freeText !== undefined
+    ? { [envelope.slots[0]]: answer.freeText }
+    : answer.value !== undefined ? answer.value : { [envelope.slots[0]]: answer.optionValue };
   return {
     ok: true,
     duplicate: false,
-    values: answer.value !== undefined ? answer.value : { [envelope.slots[0]]: answer.optionValue },
+    values,
     releasedSlots: [...envelope.slots],
     status: 'resolved',
   };

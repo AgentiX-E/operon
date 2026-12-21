@@ -289,3 +289,41 @@ test('createAnswer uses the explicit interruptId and answers with a free value',
   assert.equal(again.answerId, answer.answerId);
   assert.equal(again.folded, false, 'nothing is folded until the answer event has been applied');
 });
+
+test('createAnswer carries a stand-alone freeText answer and derives its answerId from it', () => {
+  let model = createAguiModel();
+  model = applyAguiEvent(model, snapshot({})).model;
+  const question = {
+    questionId: 'q-ft',
+    questionHash: 'h-ft',
+    generation: 3,
+    options: [{ label: 'Yes', value: 'yes' }, { label: 'No', value: 'no' }],
+  };
+  model = applyAguiEvent(model, { type: 'CUSTOM', name: 'on_interrupt', value: question }).model;
+  assert.throws(() => createAnswer(model, { interruptId: 'q-ft', freeText: 'yes', optionValue: 'yes' }),
+    code(PLAYGROUND_ERRORS.ANSWER));
+  assert.throws(() => createAnswer(model, { interruptId: 'q-ft', freeText: 'yes', value: { x: 1 } }),
+    code(PLAYGROUND_ERRORS.ANSWER));
+  assert.throws(() => createAnswer(model, { interruptId: 'q-ft', freeText: 7 }), code(PLAYGROUND_ERRORS.ANSWER));
+  assert.throws(() => createAnswer(model, { interruptId: 'q-ft', freeText: '   ' }), code(PLAYGROUND_ERRORS.ANSWER));
+
+  const answer = createAnswer(model, { interruptId: 'q-ft', freeText: 'settle in EUR' });
+  assert.equal(answer.folded, false);
+  assert.deepEqual(answer.body, {
+    answerId: answer.answerId,
+    questionId: 'q-ft',
+    questionHash: 'h-ft',
+    generation: 3,
+    freeText: 'settle in EUR',
+  });
+  const retry = createAnswer(model, { interruptId: 'q-ft', freeText: 'settle in EUR' });
+  assert.equal(retry.answerId, answer.answerId);
+  const changed = createAnswer(model, { interruptId: 'q-ft', freeText: 'settle in USD' });
+  assert.notEqual(changed.answerId, answer.answerId, 'freeText is part of the content-derived id');
+
+  const applied = applyAguiEvent(model, answer.event);
+  assert.equal(applied.status, 'applied');
+  assert.equal(applied.model.answered['q-ft'], answer.answerId);
+  assert.throws(() => createAnswer(applied.model, { interruptId: 'q-ft', freeText: 'settle in USD' }),
+    code(PLAYGROUND_ERRORS.ANSWER));
+});

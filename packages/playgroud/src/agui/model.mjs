@@ -170,12 +170,22 @@ export function openInterrupts(model) {
  * content, so a retry after a lost acknowledgement re-sends the same id and is
  * folded by the server; a retry with different content is refused here.
  */
-export function createAnswer(model, { interruptId, optionValue, value } = {}) {
+export function createAnswer(model, { interruptId, optionValue, value, freeText } = {}) {
   if (!nonEmpty(interruptId)) fail(PLAYGROUND_ERRORS.ANSWER, 'an answer names its interruptId');
-  if (optionValue === undefined && value === undefined) {
-    fail(PLAYGROUND_ERRORS.ANSWER, 'an answer carries an optionValue or a value', { interruptId });
+  if (optionValue === undefined && value === undefined && freeText === undefined) {
+    fail(PLAYGROUND_ERRORS.ANSWER, 'an answer carries an optionValue, a value or freeText', { interruptId });
   }
-  const answerId = `ans-${digest({ interruptId, optionValue: optionValue ?? null, value: value ?? null })}`;
+  if (freeText !== undefined) {
+    if (optionValue !== undefined || value !== undefined) {
+      fail(PLAYGROUND_ERRORS.ANSWER, 'freeText is a stand-alone answer', { interruptId });
+    }
+    if (typeof freeText !== 'string' || freeText.trim() === '') {
+      fail(PLAYGROUND_ERRORS.ANSWER, 'freeText must be a non-empty string', { interruptId });
+    }
+  }
+  const digestInput = { interruptId, optionValue: optionValue ?? null, value: value ?? null };
+  if (freeText !== undefined) digestInput.freeText = freeText;
+  const answerId = `ans-${digest(digestInput)}`;
   const prior = model.answered[interruptId];
   if (prior !== undefined) {
     if (prior === answerId) return { folded: true, answerId, body: null, event: null };
@@ -195,6 +205,7 @@ export function createAnswer(model, { interruptId, optionValue, value } = {}) {
     questionHash: question.questionHash ?? null,
     generation: question.generation ?? 0,
     ...(optionValue === undefined ? {} : { optionValue }),
+    ...(freeText === undefined ? {} : { freeText }),
     ...(value === undefined ? {} : { value }),
   };
   return {

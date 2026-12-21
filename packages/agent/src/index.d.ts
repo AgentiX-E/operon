@@ -98,7 +98,9 @@ export function createAskEnvelope(input: Record<string, unknown>): AskEnvelope;
 export function validateAskEnvelope(envelope: unknown): { ok: boolean; errors: Array<{ path: string; message: string }> };
 export function answerAsk(envelope: AskEnvelope, answer: unknown, ctx?: {
   nowTick?: number; generation?: number; actor?: string; seen?: Map<string, string>; status?: string;
+  maxFreeTextChars?: number;
 }): Record<string, unknown>;
+export { presentationRows, presentationDigest, freeTextProblem } from '@agentix-e/operon-specs';
 export class AskSession {
   constructor(envelope: AskEnvelope);
   status: 'idle' | 'suspended' | 'resolved' | 'timeout' | 'cancelled';

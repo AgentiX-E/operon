@@ -142,11 +142,13 @@ for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'node', 
 }
 
 const required = {
-  specs: ['STORAGE_METHODS', 'ASK_FIELDS', 'ASK_ERRORS', 'BEHAVIOR_FORBIDDEN_FIELDS', 'SKILL_GATE_ORDER',
+  specs: ['STORAGE_METHODS', 'ASK_FIELDS', 'ASK_ERRORS', 'ASK_ANSWER_FIELDS', 'ASK_FREE_TEXT',
+    'OTHER_VALUE', 'OTHER_ROW', 'freeTextProblem', 'presentationRows', 'presentationDigest', 'canonicalAskJson',
+    'BEHAVIOR_FORBIDDEN_FIELDS', 'SKILL_GATE_ORDER',
     'JUDGE_AUDIT_GATE', 'SKILL_RELEASE_GATE_ORDER', 'JUDGE_ERRORS', 'NO_POSITION', 'SKILL_REVIEW_FILE'],
   agent: ['createAgent', 'createWorker', 'planToDefinition', 'compileDraft', 'repairDefinition', 'resolveCapabilities',
     'interpretStep', 'runGates', 'commitBatch', 'parseVerdict', 'DecisionGuard', 'createAskEnvelope', 'answerAsk',
-    'AskSession', 'toEvents', 'foldAgUiEvents', 'applyJsonPatch', 'BehaviorLog', 'ReviewStore',
+    'AskSession', 'presentationRows', 'presentationDigest', 'toEvents', 'foldAgUiEvents', 'applyJsonPatch', 'BehaviorLog', 'ReviewStore',
     'createOutboxEntry', 'planOutbox', 'dispatchOutbox', 'OUTBOX_ERRORS'],
   skills: ['evaluateGates', 'SkillWiki', 'AliasLedger', 'buildIndex', 'search', 'ingest', 'induceSkill',
     'applyEdit', 'refineSkill', 'dueDistill', 'refineSignal', 'createSkillReview', 'skillReviewFiles',

@@ -1,6 +1,6 @@
 // @agentix-e/operon-specs -- type declarations.
-// Types and closed-vocabulary constants only; no implementation, no defaults,
-// no environment access.
+// Types, closed vocabularies and pure deterministic validators; no I/O, no
+// defaults that read the environment, no environment access.
 
 export const CAPABILITIES: readonly ['agent', 'sandbox', 'skills', 'gateway'];
 export const TASK_KINDS: readonly [
@@ -32,11 +32,26 @@ export const ASK_FIELDS: readonly [
 export const ASK_ERRORS: readonly [
   'E_ASK_UNKNOWN_FIELD', 'E_ASK_MISSING_REQUIRED', 'E_ASK_GENERATION_MISMATCH',
   'E_ASK_DUPLICATE_ANSWER', 'E_ASK_EXPIRED', 'E_ASK_CLOSED', 'E_ASK_UNAUTHORIZED_ACTOR',
+  'E_ASK_FREE_TEXT_INVALID',
 ];
 export const ASK_POLICIES: readonly ['safe-guess-with-assumption', 'suspend-for-human'];
 export const ASK_ANSWER_FIELDS: readonly [
-  'answerId', 'questionHash', 'optionValue', 'value', 'generation', 'actor', 'atTick',
+  'answerId', 'questionHash', 'optionValue', 'value', 'generation', 'actor', 'atTick', 'freeText',
 ];
+export const ASK_FREE_TEXT: Readonly<{ maxChars: 1000 }>;
+export const OTHER_VALUE: '__other__';
+export const OTHER_ROW: Readonly<{
+  kind: 'other'; label: 'Other'; value: '__other__'; freeText: true; recommended: false;
+}>;
+export type FreeTextProblem = 'not-a-string' | 'empty' | 'too-long' | 'control-char';
+export type PresentationRow = Readonly<{
+  kind: 'option'; label: string; displayLabel: string; value: string;
+  description?: string; header?: string; recommended: boolean;
+}> | typeof OTHER_ROW;
+export function canonicalAskJson(value: unknown): string;
+export function freeTextProblem(freeText: unknown, maxChars?: number): FreeTextProblem | null;
+export function presentationRows(envelope: AskEnvelope | { options: ReadonlyArray<Record<string, unknown>> }): readonly PresentationRow[];
+export function presentationDigest(envelope: AskEnvelope | { options: ReadonlyArray<Record<string, unknown>> }, hash: (value: unknown) => string): string;
 
 export const BEHAVIOR_FORBIDDEN_FIELDS: readonly [
   'reflection', 'optimization', 'skillGeneration', 'trainingSignal',

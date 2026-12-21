@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   createAskEnvelope, validateAskEnvelope, answerAsk, AskSession, AskError,
 } from '../src/askuser.mjs';
+import { presentationRows, presentationDigest, freeTextProblem } from '../src/index.mjs';
 import { ASK_FIELDS, ASK_ERRORS } from '@agentix-e/operon-specs';
 
 const baseInput = () => ({
@@ -158,7 +159,7 @@ test('the seven refusals run in the fixed order, fold before everything', () => 
   assert.equal(answerAsk({ ...env, extra: 1 }, answer).code, 'E_ASK_UNKNOWN_FIELD');
   assert.equal(answerAsk({ ...env, questionHash: 'bad' }, answer).code, 'E_ASK_UNKNOWN_FIELD');
 
-  assert.equal(new Set(ASK_ERRORS).size, 7);
+  assert.equal(new Set(ASK_ERRORS).size, 8);
 });
 
 test('AskSession releases slots while suspended and handles timeout and cancel', () => {
@@ -212,4 +213,73 @@ test('AskSession releases slots while suspended and handles timeout and cancel',
     return s;
   });
   assert.equal(suspended.reduce((n, s) => n + s.executionSlotsUsed, 0), 0);
+});
+
+test('AskUser v1.1 accepts bounded free text, derives Other, and orders check 8 last', () => {
+  const env = createAskEnvelope(baseInput());
+  const ctx = { nowTick: 1, actor: 'session:owner' };
+  const accepted = answerAsk(env, { answerId: 'ft-1', questionHash: env.questionHash, freeText: 'settle in EUR' }, ctx);
+  assert.equal(accepted.ok, true);
+  assert.deepEqual(accepted.values, { region: 'settle in EUR' });
+  assert.deepEqual(accepted.releasedSlots, ['region']);
+  assert.equal(accepted.status, 'resolved');
+
+  assert.throws(() => createAskEnvelope({
+    ...baseInput(),
+    options: [{ label: 'Other', value: '__other__' }, { label: 'B', value: 'b' }],
+  }), (e) => e.code === 'E_ASK_MISSING_REQUIRED' && /reserved Other value/.test(e.message));
+
+  assert.equal(answerAsk(env, { answerId: 'ft-2', freeText: 'a'.repeat(1000) }, ctx).ok, true);
+  assert.equal(answerAsk(env, { answerId: 'ft-3', freeText: '😀'.repeat(1000) }, ctx).ok, true);
+  const bad = (answer, expectedReason) => {
+    const result = answerAsk(env, answer, ctx);
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'E_ASK_FREE_TEXT_INVALID');
+    assert.equal(result.details.reason, expectedReason);
+  };
+  bad({ answerId: 'b1', freeText: 42 }, 'not-a-string');
+  bad({ answerId: 'b2', freeText: '   ' }, 'empty');
+  bad({ answerId: 'b3', freeText: 'a'.repeat(1001) }, 'too-long');
+  bad({ answerId: 'b4', freeText: 'a\u0001b' }, 'control-char');
+  bad({ answerId: 'b5', freeText: 'ok', optionValue: 'us' }, 'stand-alone');
+  bad({ answerId: 'b6', freeText: 'ok', value: { region: 'eu' } }, 'stand-alone');
+  assert.equal(answerAsk(env, { answerId: 'b7', freeText: 'ok' }, { ...ctx, maxFreeTextChars: 1 }).ok, false);
+  assert.throws(() => answerAsk(env, { answerId: 'b8', freeText: 'ok' }, { ...ctx, maxFreeTextChars: 0 }), AskError);
+  assert.throws(() => answerAsk(env, { answerId: 'b9', freeText: 'ok' }, { ...ctx, maxFreeTextChars: 1.5 }), AskError);
+
+  // Checks 1..7 keep their precedence over check 8.
+  assert.equal(answerAsk(env, null, ctx).code, 'E_ASK_MISSING_REQUIRED');
+  assert.equal(answerAsk(env, { answerId: 'c1' }, ctx).code, 'E_ASK_MISSING_REQUIRED');
+  assert.equal(answerAsk(env, { answerId: 'c2', optionValue: 'mars', freeText: '' }, ctx).code, 'E_ASK_MISSING_REQUIRED');
+
+  const seen = new Map();
+  assert.equal(answerAsk(env, { answerId: 'c3', freeText: 'one' }, { ...ctx, seen }).ok, true);
+  assert.equal(answerAsk(env, { answerId: 'c3', freeText: 'one' }, { ...ctx, seen }).duplicate, true);
+  const conflict = answerAsk(env, { answerId: 'c3', freeText: 'two' }, { ...ctx, seen });
+  assert.equal(conflict.code, 'E_ASK_DUPLICATE_ANSWER');
+  assert.equal(answerAsk(env, { answerId: 'c3', freeText: '' }, { ...ctx, seen }).code, 'E_ASK_DUPLICATE_ANSWER');
+
+  assert.equal(answerAsk(env, { answerId: 'c4', freeText: '' }, { ...ctx, status: 'cancelled' }).code, 'E_ASK_CLOSED');
+  assert.equal(answerAsk(env, { answerId: 'c5', freeText: '' }, { ...ctx, generation: 9 }).code, 'E_ASK_GENERATION_MISMATCH');
+  assert.equal(answerAsk(env, { answerId: 'c6', freeText: '' }, { ...ctx, nowTick: 11 }).code, 'E_ASK_EXPIRED');
+  assert.equal(answerAsk(env, { answerId: 'c7', freeText: '' }, { ...ctx, actor: 'someone' }).code, 'E_ASK_UNAUTHORIZED_ACTOR');
+  assert.equal(answerAsk(env, { answerId: 'c8', freeText: 'ok', nope: 1 }, ctx).code, 'E_ASK_UNKNOWN_FIELD');
+
+  const session = new AskSession(env);
+  session.start();
+  const answered = session.answer({ answerId: 'ft-s', freeText: 'by hand' }, { nowTick: 2, actor: 'session:owner' });
+  assert.deepEqual(answered.values, { region: 'by hand' });
+  assert.equal(session.status, 'resolved');
+
+  const rows = presentationRows(env);
+  assert.deepEqual(rows, [
+    { kind: 'option', label: 'CN', displayLabel: 'CN (Recommended)', value: 'cn', recommended: true, header: 'CN' },
+    { kind: 'option', label: 'US', displayLabel: 'US', value: 'us', recommended: false, description: 'United States' },
+    { kind: 'other', label: 'Other', value: '__other__', freeText: true, recommended: false },
+  ]);
+  assert.equal(rows.length, 3);
+  assert.equal(freeTextProblem('free'), null);
+  assert.equal(freeTextProblem(''), 'empty');
+  assert.equal(presentationDigest(env, (value) => JSON.stringify(value)).startsWith('['), true);
+  assert.match(presentationDigest(env, (value) => JSON.stringify(value)), /__other__/);
 });

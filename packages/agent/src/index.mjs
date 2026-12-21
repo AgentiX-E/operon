@@ -5,7 +5,8 @@
 //            resolveCapabilities, replan
 // Loop:      interpretStep, runGates, commitBatch
 // Verdict:   parseVerdict, DecisionGuard
-// AskUser:   createAskEnvelope, validateAskEnvelope, answerAsk, AskSession
+// AskUser:   createAskEnvelope, validateAskEnvelope, answerAsk, AskSession,
+//            presentationRows, presentationDigest
 // AG-UI:     toEvents, foldAgUiEvents, applyJsonPatch
 // History:   BehaviorLog, redact, redactionComplete
 // Review:    ReviewStore
@@ -20,6 +21,7 @@ export { parseVerdict, DecisionGuard, VERDICT_ERRORS } from './verdict.mjs';
 export {
   createAskEnvelope, validateAskEnvelope, answerAsk, AskSession, AskError,
 } from './askuser.mjs';
+export { presentationRows, presentationDigest, freeTextProblem } from '@agentix-e/operon-specs';
 export { toEvents, foldAgUiEvents, applyJsonPatch, AguiError, AGUI_ERRORS } from './agui.mjs';
 export { BehaviorLog, redact, redactionComplete } from './history.mjs';
 export { ReviewStore, ReviewError } from './review.mjs';

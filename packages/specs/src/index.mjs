@@ -45,13 +45,67 @@ export const ASK_FIELDS = Object.freeze([
 export const ASK_ERRORS = Object.freeze([
   'E_ASK_UNKNOWN_FIELD', 'E_ASK_MISSING_REQUIRED', 'E_ASK_GENERATION_MISMATCH',
   'E_ASK_DUPLICATE_ANSWER', 'E_ASK_EXPIRED', 'E_ASK_CLOSED', 'E_ASK_UNAUTHORIZED_ACTOR',
+  'E_ASK_FREE_TEXT_INVALID',
 ]);
 
 export const ASK_POLICIES = Object.freeze(['safe-guess-with-assumption', 'suspend-for-human']);
 
 export const ASK_ANSWER_FIELDS = Object.freeze([
-  'answerId', 'questionHash', 'optionValue', 'value', 'generation', 'actor', 'atTick',
+  'answerId', 'questionHash', 'optionValue', 'value', 'generation', 'actor', 'atTick', 'freeText',
 ]);
+
+// AskUser v1.1: free text is a bounded stand-alone answer. `Other` is a derived
+// presentation row, never stored in `options` and never part of questionHash.
+export const ASK_FREE_TEXT = Object.freeze({ maxChars: 1000 });
+export const OTHER_VALUE = '__other__';
+export const OTHER_ROW = Object.freeze({
+  kind: 'other', label: 'Other', value: OTHER_VALUE, freeText: true, recommended: false,
+});
+
+export function canonicalAskJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalAskJson).join(',')}]`;
+  return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonicalAskJson(value[k])}`).join(',')}}`;
+}
+
+/** Return the closed free-text problem name, or null when the text is valid. */
+export function freeTextProblem(freeText, maxChars = ASK_FREE_TEXT.maxChars) {
+  if (!Number.isInteger(maxChars) || maxChars < 1) {
+    throw new TypeError('maxChars must be a positive integer');
+  }
+  if (typeof freeText !== 'string') return 'not-a-string';
+  if (freeText.trim().length === 0) return 'empty';
+  if ([...freeText].length > maxChars) return 'too-long';
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(freeText)) return 'control-char';
+  return null;
+}
+
+/** Derive the presentation rows: stored options first, exactly one derived Other last. */
+export function presentationRows(envelope) {
+  if (envelope === null || typeof envelope !== 'object' || !Array.isArray(envelope.options)) {
+    throw new TypeError('presentationRows needs an ask envelope with an options array');
+  }
+  const rows = envelope.options.map((option) => {
+    const row = {
+      kind: 'option',
+      label: option.label,
+      displayLabel: option.recommended ? `${option.label} (Recommended)` : option.label,
+      value: option.value,
+      recommended: Boolean(option.recommended),
+    };
+    if (option.description !== undefined) row.description = option.description;
+    if (option.header !== undefined) row.header = option.header;
+    return Object.freeze(row);
+  });
+  rows.push(OTHER_ROW);
+  return Object.freeze(rows);
+}
+
+/** Digest the derived rows with a caller-supplied canonical hash (specs owns no crypto). */
+export function presentationDigest(envelope, hash) {
+  if (typeof hash !== 'function') throw new TypeError('presentationDigest needs a hash function');
+  return hash(presentationRows(envelope));
+}
 
 // ── Behaviour history: append-only, seven forbidden fields ───────────────
 

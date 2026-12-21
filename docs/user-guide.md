@@ -98,7 +98,7 @@ Three different continuation operations exist, and they are deliberately not one
 
 Using the wrong key is a contract error, not a best-effort fallback. A step that must not run twice is protected by its step address and idempotency key.
 
-When a planner lacks required information, it does not guess: the definition compiles an AskUser interaction (question, allowed answers, expiry) and suspends the run. Answers return through the interaction channel above. Expired or stale answers are refused.
+When a planner lacks required information, it does not guess: the definition compiles an AskUser interaction (question, allowed answers, expiry) and suspends the run. Answers return through the interaction channel above. Expired or stale answers are refused. A free-text answer is a stand-alone bounded reply (up to 1000 code points) that fills the first slot; `Other` is derived for presentation and never stored in the options.
 
 ## 6. Generations and replanning
 
