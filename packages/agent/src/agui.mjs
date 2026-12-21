@@ -25,14 +25,58 @@ export class AguiError extends Error {
 }
 
 const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+// RFC 6901 allows any member name, but a patch path is untrusted input: naming
+// a prototype member would rewrite the prototype of every object in the realm.
+const PROTOTYPE_TOKENS = new Set(['__proto__', 'prototype', 'constructor']);
 const tokens = (path) => {
   if (typeof path !== 'string' || !path.startsWith('/')) return null;
-  return path.slice(1).split('/').map((t) => t.replace(/~1/g, '/').replace(/~0/g, '~'));
+  return path.slice(1).split('/').map((token) => {
+    const decoded = token.replace(/~1/g, '/').replace(/~0/g, '~');
+    if (PROTOTYPE_TOKENS.has(decoded)) {
+      throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'a patch path may not name a prototype member', { token: decoded });
+    }
+    return decoded;
+  });
+};
+
+const arrayIndex = (leaf, length, allowEnd, path) => {
+  const index = leaf === '-' && allowEnd
+    ? length
+    : (/^(0|[1-9]\d*)$/.test(leaf) ? Number(leaf) : NaN);
+  const max = allowEnd ? length : length - 1;
+  if (!Number.isInteger(index) || index < 0 || index > max) {
+    throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'array index out of range', { path });
+  }
+  return index;
+};
+
+const parentOf = (doc, parts, path) => {
+  let parent = doc;
+  for (const token of parts.slice(0, -1)) {
+    if (Array.isArray(parent)) {
+      parent = parent[arrayIndex(token, parent.length, false, path)];
+    } else if (parent !== null && typeof parent === 'object' && hasOwn(parent, token)) {
+      parent = parent[token];
+    } else {
+      throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'path does not exist', { path });
+    }
+  }
+  if (parent === null || typeof parent !== 'object') {
+    throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'path traverses a scalar', { path });
+  }
+  return parent;
+};
+
+const writeMember = (parent, key, value) => {
+  Object.defineProperty(parent, key, { value, writable: true, enumerable: true, configurable: true });
 };
 
 /**
  * RFC 6902 subset: add, replace, remove. Returns a new document; the input is
  * never mutated. Any invalid path or op raises rather than silently skipping.
+ * Paths address own members only, refuse prototype member names and require
+ * canonical array indices, so a patch cannot reach an inherited prototype.
  */
 export function applyJsonPatch(document, patch) {
   if (!Array.isArray(patch)) throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'patch must be an array');
@@ -43,23 +87,13 @@ export function applyJsonPatch(document, patch) {
     }
     const parts = tokens(op.path);
     if (!parts || parts.length === 0) throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'invalid path', { path: op.path });
-    let parent = doc;
-    for (const token of parts.slice(0, -1)) {
-      if (parent === null || typeof parent !== 'object' || !(token in parent)) {
-        throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'path does not exist', { path: op.path });
-      }
-      parent = parent[token];
-    }
     const leaf = parts.at(-1);
+    const parent = parentOf(doc, parts, op.path);
     if (op.op === 'remove') {
       if (Array.isArray(parent)) {
-        const index = Number(leaf);
-        if (!Number.isInteger(index) || index < 0 || index >= parent.length) {
-          throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'array index out of range', { path: op.path });
-        }
-        parent.splice(index, 1);
+        parent.splice(arrayIndex(leaf, parent.length, false, op.path), 1);
       } else {
-        if (!(leaf in parent)) throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'path does not exist', { path: op.path });
+        if (!hasOwn(parent, leaf)) throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'path does not exist', { path: op.path });
         delete parent[leaf];
       }
       continue;
@@ -67,23 +101,15 @@ export function applyJsonPatch(document, patch) {
     if (op.value === undefined) throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'add/replace needs a value', { path: op.path });
     if (Array.isArray(parent)) {
       if (op.op === 'add') {
-        const index = leaf === '-' ? parent.length : Number(leaf);
-        if (!Number.isInteger(index) || index < 0 || index > parent.length) {
-          throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'array index out of range', { path: op.path });
-        }
-        parent.splice(index, 0, clone(op.value));
+        parent.splice(arrayIndex(leaf, parent.length, true, op.path), 0, clone(op.value));
       } else {
-        const index = Number(leaf);
-        if (!Number.isInteger(index) || index < 0 || index >= parent.length) {
-          throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'array index out of range', { path: op.path });
-        }
-        parent[index] = clone(op.value);
+        parent[arrayIndex(leaf, parent.length, false, op.path)] = clone(op.value);
       }
     } else {
-      if (op.op === 'replace' && !(leaf in parent)) {
+      if (op.op === 'replace' && !hasOwn(parent, leaf)) {
         throw new AguiError(AGUI_ERRORS.BAD_PATCH, 'replace target does not exist', { path: op.path });
       }
-      parent[leaf] = clone(op.value);
+      writeMember(parent, leaf, clone(op.value));
     }
   }
   return doc;

@@ -99,3 +99,36 @@ test('toEvents and fold cover optional fields and enumerate all event types', ()
   const noInterrupt = foldAgUiEvents([{ type: 'RUN_INTERRUPTED' }]);
   assert.equal(noInterrupt.interrupt, null);
 });
+
+test('applyJsonPatch refuses prototype members, inherited paths, non-canonical indices and scalar traversal', () => {
+  const bad = (fn) => assert.throws(fn, (e) => e instanceof AguiError && e.code === AGUI_ERRORS.BAD_PATCH);
+  const keysBefore = Object.getOwnPropertyNames(Object.prototype).sort().join(',');
+  for (const path of ['/__proto__/polluted', '/constructor/prototype/evil', '/prototype/x', '/a/__proto__']) {
+    bad(() => applyJsonPatch({ a: {} }, [{ op: 'add', path, value: 'x' }]));
+  }
+  assert.equal(({}).polluted, undefined);
+  assert.equal(({}).evil, undefined);
+  assert.equal(Object.getOwnPropertyNames(Object.prototype).sort().join(','), keysBefore);
+
+  // Inherited members are not JSON members: traversal and replacement require own properties.
+  bad(() => applyJsonPatch({}, [{ op: 'replace', path: '/toString', value: 'x' }]));
+  bad(() => applyJsonPatch({}, [{ op: 'remove', path: '/toString' }]));
+  bad(() => applyJsonPatch({}, [{ op: 'add', path: '/toString/x', value: 1 }]));
+  assert.equal(applyJsonPatch({ toString: 'own' }, [{ op: 'replace', path: '/toString', value: 'next' }]).toString, 'next');
+
+  // A JSON document is not a scalar: traversing it or addressing a member through it refuses.
+  bad(() => applyJsonPatch(42, [{ op: 'add', path: '/a', value: 1 }]));
+  bad(() => applyJsonPatch(null, [{ op: 'add', path: '/a', value: 1 }]));
+  bad(() => applyJsonPatch({ a: 1 }, [{ op: 'add', path: '/a/b', value: 1 }]));
+
+  // Array indices are canonical non-negative decimal integers; "-" is only an append position.
+  bad(() => applyJsonPatch({ list: [1] }, [{ op: 'remove', path: '/list/-' }]));
+  bad(() => applyJsonPatch({ list: [1] }, [{ op: 'replace', path: '/list/-', value: 2 }]));
+  for (const token of ['00', '01', '1e0', '+1', '-0', '0x1']) {
+    bad(() => applyJsonPatch({ list: [1, 2] }, [{ op: 'replace', path: `/list/${token}`, value: 9 }]));
+    bad(() => applyJsonPatch({ list: [1, 2] }, [{ op: 'add', path: `/list/${token}`, value: 9 }]));
+  }
+  assert.deepEqual(applyJsonPatch([[1, 2]], [{ op: 'remove', path: '/0/1' }]), [[1]]);
+  assert.deepEqual(applyJsonPatch([[1, 2]], [{ op: 'add', path: '/0/-', value: 3 }]), [[1, 2, 3]]);
+  bad(() => applyJsonPatch([[1]], [{ op: 'replace', path: '/0/01', value: 2 }]));
+});

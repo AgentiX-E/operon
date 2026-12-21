@@ -161,6 +161,7 @@ Rules:
 - **Fail closed.** An approval that cannot be verified, an expired answer, a stale digest or a fenced epoch blocks the action.
 - **No silent downgrade.** If an optional backend is absent, the result is `NOT RUN` with a reason and a reproduce command, not a pass.
 - **Verdicts fail closed.** `DecisionGuard` validates its own options at construction (`minScore` a finite number in `[0, 1]`; `acceptStatuses` a non-empty list of known verdict statuses) and escalates any verdict that is not the closed `{ status, score, reason }` shape with a finite score in range and a non-empty reason as `invalid-verdict`, so a missing or non-numeric score can never bypass the threshold.
+- **Patches fail closed.** `applyJsonPatch` addresses own members only: it refuses prototype member names (`__proto__`, `prototype`, `constructor`), inherited properties, traversal through scalar values and non-canonical array indices (`00`, `1e0`, `+1`), so an untrusted AG-UI patch cannot reach a prototype or rewrite shared state.
 - **Idempotency conflicts are rejected** rather than overwriting the first accepted record.
 - **Error codes are catalogued**; documentation is checked against the implementation, so a documented code exists or is explicitly listed as declared-only.
 
