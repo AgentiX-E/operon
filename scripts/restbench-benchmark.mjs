@@ -172,8 +172,9 @@ async function llmArm(datasets) {
   const responseFormat = envBool('OPERON_LLM_RESPONSE_FORMAT', true);
   const timeoutMs = Number(process.env.OPERON_LLM_TIMEOUT_MS ?? '45000');
   const maxRepairRounds = Number(option('--max-repair-rounds', process.env.OPERON_LLM_MAX_REPAIR_ROUNDS ?? '0'));
-  if (!Number.isInteger(maxRepairRounds) || maxRepairRounds < 0) {
-    throw new Error('OPERON_LLM_MAX_REPAIR_ROUNDS must be a non-negative integer');
+  const repairLimit = pkg.API_SKILL_PLANNER_MAX_REPAIR_ROUNDS;
+  if (!Number.isInteger(maxRepairRounds) || maxRepairRounds < 0 || maxRepairRounds > repairLimit) {
+    throw new Error(`OPERON_LLM_MAX_REPAIR_ROUNDS must be an integer in [0, ${repairLimit}]`);
   }
   const client = pkg.createChatClient({
     provider: process.env.OPERON_LLM_PROVIDER ?? 'deepseek',
