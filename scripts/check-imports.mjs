@@ -143,7 +143,7 @@ for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'node', 
 
 const required = {
   specs: ['STORAGE_METHODS', 'ASK_FIELDS', 'ASK_ERRORS', 'BEHAVIOR_FORBIDDEN_FIELDS', 'SKILL_GATE_ORDER',
-    'JUDGE_AUDIT_GATE', 'SKILL_RELEASE_GATE_ORDER', 'JUDGE_ERRORS', 'NO_POSITION'],
+    'JUDGE_AUDIT_GATE', 'SKILL_RELEASE_GATE_ORDER', 'JUDGE_ERRORS', 'NO_POSITION', 'SKILL_REVIEW_FILE'],
   agent: ['createAgent', 'createWorker', 'planToDefinition', 'compileDraft', 'repairDefinition', 'resolveCapabilities',
     'interpretStep', 'runGates', 'commitBatch', 'parseVerdict', 'DecisionGuard', 'createAskEnvelope', 'answerAsk',
     'AskSession', 'toEvents', 'foldAgUiEvents', 'applyJsonPatch', 'BehaviorLog', 'ReviewStore',
@@ -224,6 +224,7 @@ const required = {
     'PATCH_OPS', 'applyPatch', 'AGUI_MODEL_KEYS', 'MESSAGE_ROLES_CLIENT_ONLY', 'createAguiModel',
     'applyAguiEvent', 'openInterrupts', 'createAnswer', 'STREAM_EVENTS', 'STREAM_ROUTES',
     'createSessionStream', 'VIEW_KINDS', 'WCAG_CONTRAST', 'ACTION_FIELDS', 'validateView', 'buildPlanTree',
+    'buildCandidateLines',
     'buildViewModel', 'nextFocus', 'relativeLuminance', 'contrastRatio', 'meetsContrast',
     'SELECTION_ACTION', 'SELECTION_PATH', 'createSelectionClient', 'RENDER_NODE_KINDS', 'RENDER_TAGS',
     'RENDER_ATTRS', 'TREE_KEYS', 'MAX_DATA_DEPTH', 'buildRenderTree', 'visibleTreeNodes', 'moveTreeFocus',

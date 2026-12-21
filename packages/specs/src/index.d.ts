@@ -53,6 +53,7 @@ export const JUDGE_ERRORS: Readonly<{
   E_JUDGE_BUDGET_EXHAUSTED: 'E_JUDGE_BUDGET_EXHAUSTED';
   E_JUDGE_AUDIT_FAILED: 'E_JUDGE_AUDIT_FAILED';
 }>;
+export const SKILL_REVIEW_FILE: 'skill.steps';
 export const SKILL_ERRORS: Readonly<Record<string, string>>;
 
 export const VERDICT_STATUSES: readonly ['pass', 'fail', 'needs_human'];

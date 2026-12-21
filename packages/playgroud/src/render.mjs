@@ -24,6 +24,7 @@
 // A host binds this tree to a DOM (the example shell does so with
 // createElement + textContent + setAttribute). Nothing here touches a DOM.
 
+import { SKILL_REVIEW_FILE } from '@agentix-e/operon-specs';
 import { PLAYGROUND_ERRORS, fail } from './errors.mjs';
 import { buildReviewLayout, buildReviewTree } from './review.mjs';
 
@@ -35,7 +36,8 @@ export const RENDER_TAGS = Object.freeze([
 ]);
 export const RENDER_ATTRS = Object.freeze([
   'aria-controls', 'aria-current', 'aria-expanded', 'aria-label', 'aria-level', 'aria-posinset',
-  'aria-selected', 'aria-setsize', 'colspan', 'data-action-id', 'data-lsn', 'data-panel-tab', 'data-region-id',
+  'aria-selected', 'aria-setsize', 'colspan', 'data-action-id', 'data-candidate-line', 'data-candidate-step',
+  'data-candidate-threads', 'data-lsn', 'data-panel-tab', 'data-region-id',
   'data-requires', 'data-review-comment', 'data-review-comment-file', 'data-review-composer',
   'data-review-decide', 'data-review-draft', 'data-review-file', 'data-review-open-count',
   'data-review-panel', 'data-review-pending', 'data-review-pending-add', 'data-review-pending-count',
@@ -260,20 +262,72 @@ function buildTreeElement(tree, labels, focusId, collapsedSet, treeLabel) {
   return element('ul', { role: 'tree', 'aria-label': treeLabel }, items);
 }
 
-// When a view carries a review projection, the document is rendered by the
-// review surface, not echoed a second time as generic data.
+// When a view carries a review projection or a candidate step table, that
+// projection is rendered by its dedicated surface and not echoed a second
+// time as generic data.
 function bodyData(model) {
-  if (!model.review) return model.data;
+  if (!model.review && !model.candidate) return model.data;
   if (!isPlainObject(model.data)) return null;
   const rest = {};
   for (const key of Object.keys(model.data)) {
-    if (key !== 'review') rest[key] = model.data[key];
+    if (key === 'review' || (model.candidate && key === 'steps')) continue;
+    rest[key] = model.data[key];
   }
   return Object.keys(rest).length === 0 ? null : rest;
 }
 
+function assertCandidate(candidate) {
+  if (!isPlainObject(candidate) || candidate.file !== SKILL_REVIEW_FILE
+    || !Array.isArray(candidate.lines) || candidate.lines.length === 0
+    || candidate.count !== candidate.lines.length) {
+    fail(PLAYGROUND_ERRORS.VIEW, 'a candidate model carries its review file and one line per step');
+  }
+  candidate.lines.forEach((line, index) => {
+    if (!isPlainObject(line) || line.pointer !== `/steps/${index}` || line.line !== index + 1
+      || typeof line.content !== 'string') {
+      fail(PLAYGROUND_ERRORS.VIEW, 'a candidate step line carries its pointer, line number and content', { index });
+    }
+  });
+}
+
+function candidateElement(model, candidate, labels) {
+  assertCandidate(candidate);
+  const openByLine = new Map();
+  if (model.review) {
+    for (const thread of model.review.threads) {
+      if (thread.status !== 'open' || thread.anchor.file !== SKILL_REVIEW_FILE) continue;
+      openByLine.set(thread.anchor.line, (openByLine.get(thread.anchor.line) ?? 0) + 1);
+    }
+  }
+  const header = ['candidate.column.line', 'candidate.column.pointer', 'candidate.column.step',
+    'candidate.column.threads'].map((key) => element('th', { scope: 'col' }, [text(labelOf(labels, key))]));
+  const rows = candidate.lines.map((line) => {
+    const open = openByLine.get(line.line) ?? 0;
+    return element('tr', {
+      'data-candidate-step': line.pointer,
+      'data-candidate-line': String(line.line),
+      'data-candidate-threads': String(open),
+    }, [
+      element('td', {}, [text(String(line.line))]),
+      element('td', {}, [text(line.pointer)]),
+      element('td', {}, [text(line.content)]),
+      element('td', {}, [text(String(open))]),
+    ]);
+  });
+  return element('table', { 'aria-label': labelOf(labels, 'candidate.table') }, [
+    element('thead', {}, [element('tr', {}, header)]),
+    element('tbody', {}, rows),
+  ]);
+}
+
 function buildRegionChildren(region, model, labels, focusId, collapsedSet, regionLabel) {
   if (region.id === 'body') {
+    if (model.candidate !== null && model.candidate !== undefined) {
+      const children = [candidateElement(model, model.candidate, labels)];
+      const rest = bodyData(model);
+      if (rest !== null) children.push(buildDataNode(rest, new Set(), 0));
+      return children;
+    }
     if (model.tree !== null && model.tree !== undefined) {
       if (!isPlainObject(model.tree) || !Array.isArray(model.tree.nodes)) {
         fail(PLAYGROUND_ERRORS.VIEW, 'a plan tree carries nodes');

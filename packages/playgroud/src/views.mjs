@@ -6,8 +6,9 @@
 // plan tree for keyboard traversal, and can check the two WCAG contrast
 // thresholds the plan commits to (4.5:1 body, 3:1 large text).
 
-import { PLAYGROUND_VIEW_KINDS } from '@agentix-e/operon-specs';
+import { PLAYGROUND_VIEW_KINDS, SKILL_REVIEW_FILE } from '@agentix-e/operon-specs';
 import { PLAYGROUND_ERRORS, fail } from './errors.mjs';
+import { canonical } from './hash.mjs';
 import { normalizeReview } from './review.mjs';
 
 export const VIEW_KINDS = PLAYGROUND_VIEW_KINDS;
@@ -118,6 +119,30 @@ export function buildPlanTree(data) {
   return Object.freeze({ role: 'tree', nodes: Object.freeze(nodes) });
 }
 
+/** Candidate steps as pointer-addressable, canonical review lines. */
+export function buildCandidateLines(data) {
+  if (!isPlainObject(data) || !Array.isArray(data.steps) || data.steps.length === 0) {
+    fail(PLAYGROUND_ERRORS.VIEW, 'a skill candidate carries a non-empty steps array');
+  }
+  const lines = data.steps.map((step, index) => {
+    if (!isPlainObject(step)) {
+      fail(PLAYGROUND_ERRORS.VIEW, 'a skill candidate step is an object', { index });
+    }
+    let content;
+    try {
+      content = canonical(step);
+    } catch {
+      fail(PLAYGROUND_ERRORS.VIEW, 'a skill candidate step is canonical JSON', { index });
+    }
+    return Object.freeze({ pointer: `/steps/${index}`, line: index + 1, content });
+  });
+  return Object.freeze({
+    file: SKILL_REVIEW_FILE,
+    count: lines.length,
+    lines: Object.freeze(lines),
+  });
+}
+
 /** Build the view model: regions with roles and derived label keys, no copy. */
 export function buildViewModel(viewId, payload, { locale = 'en', direction = 'ltr' } = {}) {
   const view = validateView(viewId, payload);
@@ -143,6 +168,7 @@ export function buildViewModel(viewId, payload, { locale = 'en', direction = 'lt
   const review = isPlainObject(view.data) && Object.prototype.hasOwnProperty.call(view.data, 'review')
     ? normalizeReview(view.data.review)
     : null;
+  const candidate = view.kind === 'skill.candidate' ? buildCandidateLines(view.data) : null;
   return Object.freeze({
     viewId: view.viewId,
     kind: view.kind,
@@ -153,6 +179,7 @@ export function buildViewModel(viewId, payload, { locale = 'en', direction = 'lt
     titleKey: `view.${view.kind}.title`,
     regions: Object.freeze(regions.map((region) => Object.freeze(region))),
     tree: view.kind === 'agent.plan' ? buildPlanTree(view.data) : null,
+    candidate,
     review,
   });
 }

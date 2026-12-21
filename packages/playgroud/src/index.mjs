@@ -6,7 +6,7 @@
 //   SSE:        SseDecoder, decodeSseStream
 //   AG-UI:      createAguiModel, applyAguiEvent, createAnswer, openInterrupts, applyPatch
 //   Stream:     createSessionStream, STREAM_EVENTS, STREAM_ROUTES
-//   Views:      validateView, buildViewModel, buildPlanTree, nextFocus, contrastRatio, meetsContrast
+//   Views:      validateView, buildViewModel, buildPlanTree, buildCandidateLines, nextFocus, contrastRatio, meetsContrast
 //   Render:     buildRenderTree, moveTreeFocus, RENDER_TAGS, RENDER_ATTRS
 //   Panels:     buildPanels, movePanelFocus, buildPanelBar, PANEL_LIMIT, PANEL_KEYS, PANEL_ORDER
 //   Review:     normalizeReview, buildReviewLayout, buildReviewTree, createReviewDrafts, draftKey,
@@ -31,7 +31,7 @@ export {
 export { STREAM_EVENTS, STREAM_ROUTES, createSessionStream } from './stream.mjs';
 export {
   VIEW_KINDS, WCAG_CONTRAST, ACTION_FIELDS,
-  validateView, buildPlanTree, buildViewModel, nextFocus, relativeLuminance, contrastRatio, meetsContrast,
+  validateView, buildPlanTree, buildCandidateLines, buildViewModel, nextFocus, relativeLuminance, contrastRatio, meetsContrast,
 } from './views.mjs';
 export {
   RENDER_NODE_KINDS, RENDER_TAGS, RENDER_ATTRS, TREE_KEYS, MAX_DATA_DEPTH,

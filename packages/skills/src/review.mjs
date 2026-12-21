@@ -7,11 +7,11 @@
 // review store (for example `ReviewStore` from `@agentix-e/operon-agent`), and
 // skills maps candidate steps to `/steps/N` pointers on top of it.
 
-import { REVIEW_ERRORS, SKILL_ERRORS } from '@agentix-e/operon-specs';
+import { REVIEW_ERRORS, SKILL_ERRORS, SKILL_REVIEW_FILE } from '@agentix-e/operon-specs';
 import { hash, canonical } from './hash.mjs';
 import { applyEdit } from './refine.mjs';
 
-export const SKILL_REVIEW_FILE = 'skill.steps';
+export { SKILL_REVIEW_FILE };
 export const SKILL_REVIEW_STATES = Object.freeze(['idle', 'open', 'approved', 'changes-requested', 'commented']);
 
 const POINTER = /^\/steps\/(0|[1-9]\d*)$/;

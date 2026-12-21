@@ -138,6 +138,16 @@ export interface ViewPayload {
   actions?: Array<{ id: string; labelKey: string; requires?: string }>;
   redacted?: string[];
 }
+export interface CandidateLine {
+  readonly pointer: string;
+  readonly line: number;
+  readonly content: string;
+}
+export interface CandidateModel {
+  readonly file: 'skill.steps';
+  readonly count: number;
+  readonly lines: readonly CandidateLine[];
+}
 export interface ViewModel {
   readonly viewId: string;
   readonly kind: string;
@@ -148,10 +158,12 @@ export interface ViewModel {
   readonly titleKey: string;
   readonly regions: readonly Record<string, unknown>[];
   readonly tree: { readonly role: 'tree'; readonly nodes: readonly Record<string, unknown>[] } | null;
+  readonly candidate: CandidateModel | null;
   readonly review: ReviewDocument | null;
 }
 export function validateView(viewId: string, payload: unknown): Record<string, unknown>;
 export function buildPlanTree(data: unknown): { readonly role: 'tree'; readonly nodes: readonly Record<string, unknown>[] };
+export function buildCandidateLines(data: unknown): CandidateModel;
 export function buildViewModel(
   viewId: string,
   payload: unknown,

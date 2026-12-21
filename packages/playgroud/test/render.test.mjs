@@ -206,6 +206,105 @@ test('non-plan views render their data as text-only lists and maps', () => {
   assert.equal(findAll(dagTree, (n) => n.tag === 'dt').filter((n) => n.children[0].text === 'a').length, 2);
 });
 
+test('skill.candidate renders pointer-addressable step lines and links open step threads', () => {
+  const model = buildViewModel('cand-1', {
+    kind: 'skill.candidate',
+    lsn: 3,
+    data: {
+      name: 'refund.policy',
+      steps: [
+        { op: 'fetch', tool: 'orders.get' },
+        { op: 'verify', guard: 'amount <= limit' },
+      ],
+      review: {
+        reviewId: 'rev-skill',
+        revision: 'r1',
+        digest: 'd-1',
+        status: 'open',
+        files: [],
+        threads: [
+          {
+            id: 'th-1',
+            status: 'open',
+            anchor: { file: 'skill.steps', line: 2, quote: '{"guard":"amount <= limit","op":"verify"}' },
+            replies: [{ author: 'bob', body: 'tighten the guard' }],
+          },
+          {
+            id: 'th-2',
+            status: 'closed',
+            anchor: { file: 'skill.steps', line: 1, quote: '{"op":"fetch","tool":"orders.get"}' },
+            replies: [{ author: 'bob', body: 'done' }],
+          },
+        ],
+      },
+    },
+  });
+  const catalog = {
+    'view.skill.candidate.title': 'Skill candidate',
+    'view.skill.candidate.body': 'Candidate steps',
+    'candidate.table': 'Candidate steps table',
+    'candidate.column.line': 'Line',
+    'candidate.column.pointer': 'Pointer',
+    'candidate.column.step': 'Step',
+    'candidate.column.threads': 'Open threads',
+  };
+  const tree = buildRenderTree(model, catalog);
+  const table = find(tree, (n) => n.tag === 'table' && n.attrs?.['aria-label'] === 'Candidate steps table');
+  assert.ok(table);
+  assert.deepEqual(
+    findAll(table, (n) => n.tag === 'th').map((n) => n.children[0].text),
+    ['Line', 'Pointer', 'Step', 'Open threads'],
+  );
+  const rows = findAll(table, (n) => n.attrs?.['data-candidate-step'] !== undefined);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0].attrs, {
+    'data-candidate-step': '/steps/0',
+    'data-candidate-line': '1',
+    'data-candidate-threads': '0',
+  });
+  assert.deepEqual(rows[1].attrs, {
+    'data-candidate-step': '/steps/1',
+    'data-candidate-line': '2',
+    'data-candidate-threads': '1',
+  });
+  assert.deepEqual(rows[0].children.map((cell) => cell.children[0].text), [
+    '1', '/steps/0', '{"op":"fetch","tool":"orders.get"}', '0',
+  ]);
+  assert.deepEqual(rows[1].children.map((cell) => cell.children[0].text), [
+    '2', '/steps/1', '{"guard":"amount <= limit","op":"verify"}', '1',
+  ]);
+  // Step lines are structured table data, not echoed again as generic data;
+  // remaining metadata and the review surface still render.
+  assert.equal(find(tree, (n) => n.tag === 'dd' && n.children[0].text === 'refund.policy') !== null, true);
+  assert.equal(findAll(tree, (n) => n.tag === 'dt').some((n) => n.children[0].text === 'steps'), false);
+  assert.ok(find(tree, (n) => n.attrs?.['data-review-panel'] === 'rev-skill'));
+
+  // A candidate without a review still renders its table (open count 0).
+  const bare = buildViewModel('cand-2', {
+    kind: 'skill.candidate', lsn: 4, data: { steps: [{ op: 'fetch' }] },
+  });
+  const bareTree = buildRenderTree(bare, {});
+  assert.equal(find(bareTree, (n) => n.attrs?.['aria-label'] === 'candidate.table') !== null, true);
+  assert.equal(find(bareTree, (n) => n.attrs?.['data-candidate-step'] !== undefined).attrs['data-candidate-threads'], '0');
+  assert.equal(find(bareTree, (n) => n.tag === 'dl'), null);
+
+  // A malformed candidate model is refused with a named Playground error.
+  v(() => buildRenderTree({ ...model, candidate: 'x' }));
+  v(() => buildRenderTree({ ...model, candidate: { file: 'other', lines: [], count: 0 } }));
+  v(() => buildRenderTree({ ...model, candidate: { file: 'skill.steps', lines: [], count: 0 } }));
+  v(() => buildRenderTree({ ...model, candidate: { file: 'skill.steps', lines: [], count: 1 } }));
+  v(() => buildRenderTree({ ...model, candidate: {
+    file: 'skill.steps', count: 1, lines: [{ pointer: '/steps/1', line: 1, content: '{}' }],
+  } }));
+  v(() => buildRenderTree({ ...model, candidate: {
+    file: 'skill.steps', count: 1, lines: [{ pointer: '/steps/0', line: 2, content: '{}' }],
+  } }));
+  v(() => buildRenderTree({ ...model, candidate: {
+    file: 'skill.steps', count: 1, lines: [{ pointer: '/steps/0', line: 1, content: 5 }],
+  } }));
+  v(() => buildRenderTree(model, { ...catalog, 'candidate.table': '' }));
+});
+
 test('a shared reference is not a cycle, but a cycle, depth overrun and bad data are refused', () => {
   let deep = { leaf: 1 };
   for (let i = 0; i < MAX_DATA_DEPTH - 1; i += 1) deep = { next: deep };

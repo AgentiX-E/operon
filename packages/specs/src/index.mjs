@@ -90,6 +90,10 @@ export const JUDGE_ERRORS = Object.freeze({
   E_JUDGE_AUDIT_FAILED: 'E_JUDGE_AUDIT_FAILED',
 });
 
+// Shared by skill review and client projections: candidate steps are lines
+// of this synthetic review file, addressed by /steps/<index> pointers.
+export const SKILL_REVIEW_FILE = 'skill.steps';
+
 export const SKILL_ERRORS = Object.freeze({
   E_SKILL_UNSAFE: 'E_SKILL_UNSAFE',
   E_SKILL_UNEXECUTABLE: 'E_SKILL_UNEXECUTABLE',

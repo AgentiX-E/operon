@@ -7,6 +7,7 @@ import {
   ACTION_FIELDS,
   validateView,
   buildPlanTree,
+  buildCandidateLines,
   buildViewModel,
   nextFocus,
   relativeLuminance,
@@ -92,6 +93,31 @@ test('buildPlanTree derives parent links, levels and sibling positions and refus
   v(() => buildPlanTree({ steps: [{ path: 'a', kind: 'do' }, { path: 'a', kind: 'do' }] }));
 });
 
+test('skill.candidate builds pointer-addressable step lines in canonical form', () => {
+  const lines = buildCandidateLines({
+    name: 'refund.policy',
+    steps: [
+      { tool: 'orders.get', op: 'fetch' },
+      { op: 'verify', guard: 'amount <= limit' },
+    ],
+  });
+  assert.equal(lines.file, 'skill.steps');
+  assert.equal(lines.count, 2);
+  assert.deepEqual(lines.lines, [
+    { pointer: '/steps/0', line: 1, content: '{"op":"fetch","tool":"orders.get"}' },
+    { pointer: '/steps/1', line: 2, content: '{"guard":"amount <= limit","op":"verify"}' },
+  ]);
+  assert.equal(Object.isFrozen(lines), true);
+  assert.equal(Object.isFrozen(lines.lines), true);
+  assert.equal(Object.isFrozen(lines.lines[0]), true);
+
+  for (const bad of [null, [], {}, { steps: [] }, { steps: 'x' }, { steps: [null] }, { steps: [[]] },
+    { steps: [{ op: 'fetch', fn: () => 1 }] }, { steps: [{ op: 'fetch', n: Number.NaN }] },
+    { steps: [{ op: 'fetch', big: 1n }] }]) {
+    v(() => buildCandidateLines(bad));
+  }
+});
+
 test('buildViewModel derives regions, actions, redaction and the plan tree without copy', () => {
   const model = buildViewModel('v-plan', {
     kind: 'agent.plan',
@@ -113,10 +139,50 @@ test('buildViewModel derives regions, actions, redaction and the plan tree witho
 
   const simple = buildViewModel('v-run', run);
   assert.equal(simple.tree, null);
+  assert.equal(simple.candidate, null);
   assert.equal(simple.locale, 'en');
   assert.equal(simple.regions.length, 1);
   v(() => buildViewModel('v-run', run, { locale: '' }));
   v(() => buildViewModel('v-run', run, { direction: 'up' }));
+});
+
+test('skill.candidate views expose a candidate model and normalize their review', () => {
+  const review = {
+    reviewId: 'rev-skill',
+    revision: 'r1',
+    digest: 'd-1',
+    status: 'open',
+    files: [],
+    threads: [{
+      id: 'th-1',
+      status: 'open',
+      anchor: { file: 'skill.steps', line: 2, quote: '{"op":"verify"}' },
+      replies: [{ author: 'bob', body: 'tighten the guard' }],
+    }],
+  };
+  const model = buildViewModel('cand-1', {
+    kind: 'skill.candidate',
+    lsn: 4,
+    data: { name: 'refund.policy', steps: [{ op: 'fetch' }, { op: 'verify' }], review },
+  });
+  assert.equal(model.tree, null);
+  assert.equal(model.candidate.file, 'skill.steps');
+  assert.equal(model.candidate.count, 2);
+  assert.equal(model.candidate.lines[1].pointer, '/steps/1');
+  assert.equal(model.review.reviewId, 'rev-skill');
+  assert.equal(model.review.openCount, 1);
+  assert.equal(Object.isFrozen(model.candidate), true);
+
+  const bare = buildViewModel('cand-2', {
+    kind: 'skill.candidate',
+    lsn: 5,
+    data: { steps: [{ op: 'fetch' }] },
+  });
+  assert.equal(bare.candidate.count, 1);
+  assert.equal(bare.review, null);
+
+  v(() => buildViewModel('cand-3', { kind: 'skill.candidate', lsn: 6, data: { steps: [] } }));
+  v(() => buildViewModel('cand-4', { kind: 'skill.candidate', lsn: 6, data: { steps: [{ op: 'ok' }], review: { reviewId: 'bad' } } }));
 });
 
 test('nextFocus walks the tree then the actions and wraps', () => {

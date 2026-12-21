@@ -25,6 +25,7 @@ test('specs exports frozen closed vocabularies with exact sizes', () => {
     E_JUDGE_AUDIT_FAILED: 'E_JUDGE_AUDIT_FAILED',
   });
   assert.equal(specs.NO_POSITION, -1);
+  assert.equal(specs.SKILL_REVIEW_FILE, 'skill.steps');
   assert.equal(specs.AGUI_EVENT_TYPES.length, 7);
   assert.deepEqual([...specs.PLAYGROUND_ENTRIES], ['build', 'learn', 'import', 'improve']);
   assert.deepEqual([...specs.PLAYGROUND_VIEW_KINDS], [
