@@ -9,6 +9,7 @@
 
 import {
   API_SKILL_ERRORS, HitlHttpError, inputError, isObject, deepFreeze, readBoundedText,
+  cancelResponseBody,
 } from './internal.mjs';
 
 export const HITL_HTTP_DEFAULTS = Object.freeze({
@@ -120,6 +121,13 @@ export function createHitlHttpClient(options = {}) {
           { status: response.status });
       }
       return parsed;
+    } catch (error) {
+      if (error instanceof HitlHttpError) throw error;
+      await cancelResponseBody(response);
+      const aborted = controller.signal.aborted || (isObject(error) && error.name === 'AbortError');
+      throw new HitlHttpError(API_SKILL_ERRORS.HITL_HTTP,
+        aborted ? 'HITL request timed out' : 'HITL response body could not be read',
+        { cause: aborted ? 'timeout' : 'transport' });
     } finally {
       clearTimeout(timer);
     }

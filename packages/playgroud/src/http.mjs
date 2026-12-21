@@ -24,32 +24,36 @@ const DEFAULT_MAX_RESPONSE_BYTES = 1048576;
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 async function readBoundedText(response, maxBytes) {
-  const body = response?.body;
-  if (typeof body?.getReader !== 'function') {
-    const text = await response.text();
-    return { text, exceeded: new TextEncoder().encode(text).byteLength > maxBytes };
-  }
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  const chunks = [];
-  let bytes = 0;
-  let exceeded = false;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (bytes + value.byteLength > maxBytes) {
-      chunks.push(value.subarray(0, maxBytes - bytes));
-      exceeded = true;
-      await reader.cancel();
-      break;
+  try {
+    const body = response?.body;
+    if (typeof body?.getReader !== 'function') {
+      const text = await response.text();
+      return { text, exceeded: new TextEncoder().encode(text).byteLength > maxBytes };
     }
-    chunks.push(value);
-    bytes += value.byteLength;
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    const chunks = [];
+    let bytes = 0;
+    let exceeded = false;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (bytes + value.byteLength > maxBytes) {
+        chunks.push(value.subarray(0, maxBytes - bytes));
+        exceeded = true;
+        await reader.cancel();
+        break;
+      }
+      chunks.push(value);
+      bytes += value.byteLength;
+    }
+    let text = '';
+    for (const chunk of chunks) text += decoder.decode(chunk, { stream: true });
+    text += decoder.decode();
+    return { text, exceeded };
+  } catch (cause) {
+    return fail(PLAYGROUND_ERRORS.NETWORK, 'response body could not be read', { cause: String(cause) });
   }
-  let text = '';
-  for (const chunk of chunks) text += decoder.decode(chunk, { stream: true });
-  text += decoder.decode();
-  return { text, exceeded };
 }
 
 /** Validate and normalise the base URL once, at construction. */
@@ -65,6 +69,9 @@ export function normaliseBaseUrl(baseUrl) {
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     fail(PLAYGROUND_ERRORS.CONFIG, 'base URL must be http or https', { protocol: url.protocol });
+  }
+  if (url.username !== '' || url.password !== '') {
+    fail(PLAYGROUND_ERRORS.CONFIG, 'base URL must not embed credentials');
   }
   if (url.search || url.hash) fail(PLAYGROUND_ERRORS.CONFIG, 'base URL must not carry a query or fragment');
   return url.href.replace(/\/+$/, '');

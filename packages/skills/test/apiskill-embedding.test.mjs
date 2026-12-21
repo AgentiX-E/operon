@@ -467,3 +467,48 @@ test('embedding cancels unread non-2xx bodies before retry and final failure', a
     (err) => err.code === API_SKILL_ERRORS.EMBEDDING_HTTP && /HTTP 503 after 2 attempts/.test(err.message));
   assert.equal(attempts.every((state) => state.cancelled && state.pulls === 0), true);
 });
+
+
+test('embedding timeout covers the response body read and retries an aborted read', async () => {
+  const abortable = (init, onCall) => new ReadableStream({
+    start(controller) {
+      init.signal.addEventListener('abort', () => {
+        const error = new Error('aborted');
+        error.name = 'AbortError';
+        controller.error(error);
+      });
+    },
+    pull() { return new Promise(() => {}); },
+  }, { highWaterMark: 0 });
+
+  let calls = 0;
+  const recovered = createEmbeddingClient({
+    baseUrl: 'https://api.example.com', model: 'm', timeoutMs: 5, maxRetries: 1,
+    baseDelayMs: 0, sleep: async () => {},
+    fetchImpl: async (_url, init) => {
+      calls += 1;
+      if (calls === 1) return { status: 200, headers: new Headers(), body: abortable(init) };
+      return respond(200, { data: closer([[2]]) });
+    },
+  });
+  const raced = await Promise.race([
+    recovered.embed(['a']).then((vectors) => ({ vectors }), (error) => ({ error })),
+    new Promise((resolve) => { setTimeout(() => resolve({ hang: true }), 300); }),
+  ]);
+  assert.equal(raced.hang, undefined);
+  assert.equal(raced.error, undefined);
+  assert.deepEqual([...raced.vectors[0]], [2]);
+  assert.equal(recovered.stats().retries, 1);
+
+  const timedOut = createEmbeddingClient({
+    baseUrl: 'https://api.example.com', model: 'm', timeoutMs: 5, maxRetries: 0,
+    fetchImpl: async (_url, init) => ({ status: 200, headers: new Headers(), body: abortable(init) }),
+  });
+  const failed = await Promise.race([
+    timedOut.embed(['a']).then(() => ({ ok: true }), (error) => ({ error })),
+    new Promise((resolve) => { setTimeout(() => resolve({ hang: true }), 300); }),
+  ]);
+  assert.equal(failed.hang, undefined);
+  assert.equal(failed.error.code, API_SKILL_ERRORS.EMBEDDING_HTTP);
+  assert.match(failed.error.message, /timed out after 5ms/);
+});

@@ -201,6 +201,7 @@ export function createEmbeddingClient(options = {}) {
           signal: controller.signal,
         });
       } catch (error) {
+        clearTimeout(timer);
         if (attempt < maxRetries) {
           retries += 1;
           await sleep(delayForRetry(null, attempt));
@@ -211,41 +212,56 @@ export function createEmbeddingClient(options = {}) {
           API_SKILL_ERRORS.EMBEDDING_HTTP,
           `embedding request ${reason}: ${String(error)}`,
         );
+      }
+      if (response.status < 200 || response.status >= 300) {
+        clearTimeout(timer);
+        await cancelResponseBody(response);
+        if (response.status === 429) {
+          rateLimited += 1;
+          if (attempt < maxRetries) {
+            retries += 1;
+            await sleep(delayForRetry(response, attempt));
+            continue;
+          }
+          throw new ApiSkillError(
+            API_SKILL_ERRORS.EMBEDDING_RATE_LIMIT,
+            `embedding endpoint rate limited (HTTP 429) after ${attempt + 1} attempts`,
+          );
+        }
+        if (response.status >= 500) {
+          if (attempt < maxRetries) {
+            retries += 1;
+            await sleep(delayForRetry(response, attempt));
+            continue;
+          }
+          throw new ApiSkillError(
+            API_SKILL_ERRORS.EMBEDDING_HTTP,
+            `embedding endpoint returned HTTP ${response.status} after ${attempt + 1} attempts`,
+          );
+        }
+        throw new ApiSkillError(API_SKILL_ERRORS.EMBEDDING_HTTP, `embedding endpoint returned HTTP ${response.status}`);
+      }
+      try {
+        const vectors = await readVectors(response, batch.length);
+        embeddedTexts += batch.length;
+        return vectors.map((vector) => Object.freeze([...vector]));
+      } catch (error) {
+        clearTimeout(timer);
+        if (controller.signal.aborted) {
+          if (attempt < maxRetries) {
+            retries += 1;
+            await sleep(delayForRetry(null, attempt));
+            continue;
+          }
+          throw new ApiSkillError(
+            API_SKILL_ERRORS.EMBEDDING_HTTP,
+            `embedding request timed out after ${timeoutMs}ms: ${String(error)}`,
+          );
+        }
+        throw error;
       } finally {
         clearTimeout(timer);
       }
-      if (response.status < 200 || response.status >= 300) {
-        await cancelResponseBody(response);
-      }
-      if (response.status === 429) {
-        rateLimited += 1;
-        if (attempt < maxRetries) {
-          retries += 1;
-          await sleep(delayForRetry(response, attempt));
-          continue;
-        }
-        throw new ApiSkillError(
-          API_SKILL_ERRORS.EMBEDDING_RATE_LIMIT,
-          `embedding endpoint rate limited (HTTP 429) after ${attempt + 1} attempts`,
-        );
-      }
-      if (response.status >= 500) {
-        if (attempt < maxRetries) {
-          retries += 1;
-          await sleep(delayForRetry(response, attempt));
-          continue;
-        }
-        throw new ApiSkillError(
-          API_SKILL_ERRORS.EMBEDDING_HTTP,
-          `embedding endpoint returned HTTP ${response.status} after ${attempt + 1} attempts`,
-        );
-      }
-      if (response.status < 200 || response.status >= 300) {
-        throw new ApiSkillError(API_SKILL_ERRORS.EMBEDDING_HTTP, `embedding endpoint returned HTTP ${response.status}`);
-      }
-      const vectors = await readVectors(response, batch.length);
-      embeddedTexts += batch.length;
-      return vectors.map((vector) => Object.freeze([...vector]));
     }
   }
 

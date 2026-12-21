@@ -496,3 +496,41 @@ test('HITL_HTTP bounds JSON bodies through a stream and cancels an oversized res
   const task = await fitting.get('hitl_0001');
   assert.equal(task.id, 'hitl_0001');
 });
+
+
+test('HITL_HTTP wraps response body failures and read timeouts as typed transport errors', async () => {
+  const broken = createHitlHttpClient({
+    baseUrl: 'http://example.test',
+    fetchImpl: async () => ({
+      status: 200,
+      ok: true,
+      headers: new Headers(),
+      body: new ReadableStream({
+        pull(controller) { controller.error(new Error('body broke')); },
+      }, { highWaterMark: 0 }),
+    }),
+  });
+  await assert.rejects(() => broken.get('hitl_0001'), (err) => err.code === API_SKILL_ERRORS.HITL_HTTP
+    && err.details.cause === 'transport' && /could not be read/.test(err.message));
+
+  const slow = createHitlHttpClient({
+    baseUrl: 'http://example.test', timeoutMs: 10,
+    fetchImpl: async (_url, init) => ({
+      status: 200,
+      ok: true,
+      headers: new Headers(),
+      body: new ReadableStream({
+        start(controller) {
+          init.signal.addEventListener('abort', () => {
+            const error = new Error('aborted');
+            error.name = 'AbortError';
+            controller.error(error);
+          });
+        },
+        pull() { return new Promise(() => {}); },
+      }, { highWaterMark: 0 }),
+    }),
+  });
+  await assert.rejects(() => slow.get('hitl_0001'), (err) => err.code === API_SKILL_ERRORS.HITL_HTTP
+    && err.details.cause === 'timeout' && /timed out/.test(err.message));
+});

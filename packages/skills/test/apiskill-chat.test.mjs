@@ -440,3 +440,29 @@ test('chat cancels an unread response body on a non-2xx status', async () => {
   assert.equal(cancelled, true);
   assert.equal(pulls, 0);
 });
+
+
+test('chat keeps a reserved header name as own data', async () => {
+  const seen = [];
+  const client = createChatClient({
+    model: 'm', baseUrl: 'https://api.example.com',
+    headers: JSON.parse('{"__proto__":"kept","X-Test":"1"}'),
+    fetchImpl: async (_url, init) => {
+      seen.push(init.headers);
+      return {
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          choices: [{ message: { content: '{"ok":true}' } }],
+          usage: {},
+        }),
+      };
+    },
+  });
+  const out = await client.chat([{ role: 'user', content: 'x' }]);
+  assert.equal(out.finishReason, null);
+  assert.equal(Object.hasOwn(seen[0], '__proto__'), true);
+  assert.equal(seen[0]['__proto__'], 'kept');
+  assert.equal(seen[0]['x-test'], '1');
+  assert.equal(Object.getPrototypeOf(seen[0]), Object.prototype);
+});

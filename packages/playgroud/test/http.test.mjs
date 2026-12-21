@@ -217,3 +217,25 @@ test('transport bounds response bodies and cancels an oversized stream', async (
   });
   assert.deepEqual(await accepted.request({ path: '/gateway/snapshot' }), { a: 1 });
 });
+
+
+test('normaliseBaseUrl refuses embedded credentials', () => {
+  assert.throws(() => normaliseBaseUrl('https://user:secret@example.test'), code(PLAYGROUND_ERRORS.CONFIG));
+  assert.throws(() => normaliseBaseUrl('https://user@example.test'), code(PLAYGROUND_ERRORS.CONFIG));
+  assert.throws(() => normaliseBaseUrl('https://:secret@example.test'), code(PLAYGROUND_ERRORS.CONFIG));
+});
+
+test('a response body stream failure is reported as E_PLAYGROUND_NETWORK', async () => {
+  const transport = createTransport({
+    baseUrl: 'http://x.test',
+    fetchImpl: async () => ({
+      status: 200,
+      headers: new Headers(),
+      body: new ReadableStream({
+        pull(controller) { controller.error(new Error('body broke')); },
+      }, { highWaterMark: 0 }),
+    }),
+  });
+  await assert.rejects(() => transport.request({ path: '/gateway/snapshot' }),
+    (err) => err.code === PLAYGROUND_ERRORS.NETWORK && /could not be read/.test(err.message));
+});

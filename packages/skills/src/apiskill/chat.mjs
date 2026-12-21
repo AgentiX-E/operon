@@ -57,7 +57,9 @@ export function normalizeHttpHeaders(raw) {
       || /[\r\n]/.test(name) || /[\r\n]/.test(value)) {
       throw inputError('headers must map non-empty names to single-line non-empty strings');
     }
-    normalized[name.toLowerCase()] = value;
+    Object.defineProperty(normalized, name.toLowerCase(), {
+      value, enumerable: true, writable: true, configurable: true,
+    });
   }
   return normalized;
 }
