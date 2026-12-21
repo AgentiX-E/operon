@@ -28,6 +28,7 @@ const outFile = option('--out', null);
 const runLlm = flag('--llm') || process.env.OPERON_BENCH_LLM === '1';
 const runEmbed = flag('--embed') || process.env.OPERON_BENCH_EMBED === '1';
 const runAnswer = flag('--answer') || process.env.OPERON_BENCH_ANSWER === '1';
+const judgePrefilter = flag('--judge-prefilter') || envBool('OPERON_JUDGE_PREFILTER', false);
 const limit = Number(option('--llm-limit', process.env.OPERON_BENCH_LLM_LIMIT ?? '4'));
 if (!Number.isInteger(limit) || limit < 1) {
   console.error('--llm-limit must be a positive integer');
@@ -148,6 +149,42 @@ function armSummary(catalog, tasks, predictions) {
     avgPredictedSteps: round6(summary.avgPredictedSteps),
     byGoldLength: summary.byGoldLength,
     scores: summary.tasks,
+  };
+}
+
+// Judge a slice through either the legacy binary judge or the injectable port
+// with a deterministic prefilter. The port path settles exact-shape path
+// matches or normalized answer equality without a model call and reports how
+// many calls the prefilter saved alongside the judge descriptor digest.
+async function judgeSlice(client, tasks, predictions, mode) {
+  if (!judgePrefilter) {
+    const verdicts = mode === null
+      ? await pkg.evaluateRestBenchWithJudge({ chat: client, tasks, predictions })
+      : await pkg.evaluateRestBenchWithJudge({ chat: client, tasks, predictions, mode });
+    return {
+      verdicts,
+      judge: {
+        total: verdicts.total, judged: verdicts.judged, correct: verdicts.correct,
+        rate: round6(verdicts.rate), judgedRate: round6(verdicts.judgedRate),
+      },
+    };
+  }
+  const port = pkg.createHeuristicJudgePort({ chat: client });
+  const report = await pkg.evaluateRestBenchWithJudgePort({
+    port,
+    tasks,
+    predictions,
+    prefilter: 'deterministic',
+    ...(mode === null ? {} : { mode }),
+  });
+  return {
+    verdicts: report,
+    judge: {
+      total: report.total, judged: report.judged, correct: report.correct,
+      rate: round6(report.rate), judgedRate: round6(report.judgedRate),
+      unresolved: report.unresolved, unresolvedRate: round6(report.unresolvedRate),
+      prefilter: report.prefilter, sourceCounts: report.sourceCounts, judgeDigest: report.judge.digest,
+    },
   };
 }
 
@@ -294,13 +331,9 @@ async function llmArm(datasets) {
     let judgeLlmOnly = null;
     let verdicts = null;
     try {
-      verdicts = await pkg.evaluateRestBenchWithJudge({
-        chat: client, tasks: slice, predictions: hybridPredictions,
-      });
-      judge = {
-        total: verdicts.total, judged: verdicts.judged, correct: verdicts.correct,
-        rate: round6(verdicts.rate), judgedRate: round6(verdicts.judgedRate),
-      };
+      const judged = await judgeSlice(client, slice, hybridPredictions, null);
+      verdicts = judged.verdicts;
+      judge = judged.judge;
       // A rejected proposal has no prediction in the LLM-only arm, so it is
       // incorrect without another judge call; accepted tasks reuse the verdict.
       const acceptedVerdicts = verdicts.tasks.filter((record) => acceptedIds.has(String(record.id)));
@@ -545,9 +578,8 @@ async function answerArm(datasets) {
     let judge = null;
     if (taskDetails.some((detail) => detail.answered)) {
       try {
-        const verdicts = await pkg.evaluateRestBenchWithJudge({
-          chat: client, tasks: slice, predictions, mode: 'answer',
-        });
+        const judged = await judgeSlice(client, slice, predictions, 'answer');
+        const verdicts = judged.verdicts;
         for (let index = 0; index < slice.length; index += 1) {
           const detail = taskDetails[index];
           if (detail !== undefined) {
@@ -560,13 +592,7 @@ async function answerArm(datasets) {
             };
           }
         }
-        judge = {
-          total: verdicts.total,
-          judged: verdicts.judged,
-          correct: verdicts.correct,
-          rate: round6(verdicts.rate),
-          judgedRate: round6(verdicts.judgedRate),
-        };
+        judge = judged.judge;
       } catch (error) {
         judge = { error: error?.code ?? String(error).slice(0, 120) };
       }

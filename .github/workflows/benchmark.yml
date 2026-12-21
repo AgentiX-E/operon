@@ -69,6 +69,11 @@ on:
         required: false
         default: '0'
         type: string
+      judge_prefilter:
+        description: 'Settle exact-shape or normalized-answer matches without a judge call (0 uses the legacy judge on every task)'
+        required: false
+        default: '0'
+        type: string
       run_embed:
         description: 'Run the budgeted Zhipu embedding hybrid recall arm'
         required: false
@@ -188,6 +193,7 @@ jobs:
           OPERON_LLM_MAX_TOKENS_PER_CALL: ${{ inputs.llm_max_tokens_per_call }}
           OPERON_LLM_TIMEOUT_MS: ${{ inputs.llm_timeout_ms }}
           OPERON_LLM_MAX_REPAIR_ROUNDS: ${{ inputs.llm_max_repair_rounds }}
+          OPERON_JUDGE_PREFILTER: ${{ inputs.judge_prefilter }}
           OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
           OPERON_BENCH_DATASETS: ${{ inputs.llm_datasets }}
           OPERON_BENCH_LLM: '1'
@@ -231,6 +237,7 @@ jobs:
           OPERON_ANSWER_MAX_STEPS: ${{ inputs.answer_max_steps }}
           OPERON_ANSWER_MAX_REQUESTS: ${{ inputs.answer_max_requests }}
           OPERON_ANSWER_MAX_TOTAL_TOKENS: ${{ inputs.answer_max_total_tokens }}
+          OPERON_JUDGE_PREFILTER: ${{ inputs.judge_prefilter }}
           OPERON_BENCH_DATASETS: ${{ inputs.answer_datasets }}
           OPERON_BENCH_ANSWER: '1'
         run: |
