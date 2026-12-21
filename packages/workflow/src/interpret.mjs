@@ -8,6 +8,7 @@
 import { WorkflowError, WORKFLOW_ERRORS } from './errors.mjs';
 import { evaluate, evaluationOrLiteral } from './expr.mjs';
 import { hash } from './hash.mjs';
+import { setOwn } from './own.mjs';
 
 export function initialState(input = null) {
   return { input, vars: {}, output: null, outbox: [] };
@@ -36,9 +37,9 @@ export function stepOnce({ program, pc, state, functions = {}, interrupt = null 
             if (!Array.isArray(list)) {
               throw new WorkflowError(WORKFLOW_ERRORS.EXPRESSION_FAILED, `${key} did not resolve to an array`);
             }
-            next[key] = { items: list, index: 0, each: expr.each };
+            setOwn(next, key, { items: list, index: 0, each: expr.each });
           } else {
-            next[key] = evaluate(expr, { input: state.input, vars, output: state.output });
+            setOwn(next, key, evaluate(expr, { input: state.input, vars, output: state.output }));
           }
         }
         return {
@@ -56,7 +57,7 @@ export function stepOnce({ program, pc, state, functions = {}, interrupt = null 
         }
         const args = {};
         for (const [key, expr] of Object.entries(instruction.with)) {
-          args[key] = evaluate(expr, { input: state.input, vars, output: state.output });
+          setOwn(args, key, evaluate(expr, { input: state.input, vars, output: state.output }));
         }
         const result = fn(args, { input: state.input, vars, output: state.output });
         const next = instruction.out ? { ...vars, [instruction.out]: result } : vars;
@@ -153,7 +154,7 @@ export function stepOnce({ program, pc, state, functions = {}, interrupt = null 
         }
         const ctx = { input: state.input, vars, output: state.output };
         const args = {};
-        for (const [k, expr] of Object.entries(instruction.input)) args[k] = evaluate(expr, ctx);
+        for (const [k, expr] of Object.entries(instruction.input)) setOwn(args, k, evaluate(expr, ctx));
         const result = fn({ ...args, taskPath: instruction.name, timeoutTicks: instruction.timeoutTicks }, ctx);
         if (result && result.status === 'pending') {
           return {

@@ -7,6 +7,7 @@
 
 import { WorkflowError, WORKFLOW_ERRORS } from './errors.mjs';
 import { hash } from './hash.mjs';
+import { getOwn, setOwn } from './own.mjs';
 
 const PATH = /^\$(\.[A-Za-z_][\w-]*|\[\d+\])*$/;
 
@@ -71,7 +72,7 @@ export function evaluationOrLiteral(value, ctx, path = '') {
   if (Array.isArray(value)) return value.map((v) => evaluationOrLiteral(v, ctx, path));
   if (value && typeof value === 'object') {
     const out = {};
-    for (const [k, v] of Object.entries(value)) out[k] = evaluationOrLiteral(v, ctx, path);
+    for (const [k, v] of Object.entries(value)) setOwn(out, k, evaluationOrLiteral(v, ctx, path));
     return out;
   }
   return value;
@@ -108,7 +109,7 @@ function readPath(expr, ctx, path) {
     } else {
       const key = token.slice(1);
       if (value === null || typeof value !== 'object') return fail(`path into non-object at ${token}`, path);
-      value = value[key];
+      value = getOwn(value, key);
     }
     if (value === undefined) return fail(`missing path ${expr}`, path);
   }

@@ -7,6 +7,7 @@
 
 import { TASK_KINDS } from '@agentix-e/operon-specs';
 import { hash } from './hash.mjs';
+import { setOwn } from './own.mjs';
 import { WorkflowError, WORKFLOW_ERRORS } from './errors.mjs';
 
 const SHARED_KEYS = new Set(['name', 'if', 'then', 'with', 'output', 'metadata', 'timeout', ...TASK_KINDS]);
@@ -259,11 +260,11 @@ export function compileDefinition(definition, { functions = null } = {}) {
   }
 
   const code = [];
-  const labels = {};
+  const labels = Object.create(null);
   let labelSeq = 0;
   const fresh = (prefix) => `${prefix}_${labelSeq++}`;
   const emit = (instruction) => code.push(instruction);
-  const label = (name) => { labels[name] = code.length; };
+  const label = (name) => { setOwn(labels, name, code.length); };
 
   function compileList(tasks) {
     for (const task of tasks) {

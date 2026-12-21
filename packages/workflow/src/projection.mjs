@@ -2,17 +2,20 @@
 //
 // The projection is a pure fold of the log up to a position. It writes
 // nothing, never advances a run, and reports the position it read so a caller
-// can tell a fresh view from a stale one.
+// can tell a fresh view from a stale one. Run ids are dictionary keys: an id
+// such as `__proto__` is stored as an own entry, never followed to a prototype.
+
+import { getOwn, setOwn } from './own.mjs';
 
 export function projectRuns(entries, { upTo = entries.length, head = entries.length } = {}) {
   const runs = {};
   for (const entry of entries) {
     if (entry.lsn > upTo) break;
     if (entry.kind === 'RunStarted') {
-      runs[entry.runId] = { runId: entry.runId, status: 'running', steps: 0, lsn: entry.lsn };
+      setOwn(runs, entry.runId, { runId: entry.runId, status: 'running', steps: 0, lsn: entry.lsn });
       continue;
     }
-    const run = runs[entry.runId];
+    const run = getOwn(runs, entry.runId);
     if (run === undefined) continue;
     run.lsn = entry.lsn;
     if (entry.kind === 'StepCheckpoint') run.steps += 1;
