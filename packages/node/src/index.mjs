@@ -6,6 +6,9 @@
 // Storage:      createNodeStorage (reference nine-method StoragePort),
 //               StorageError, canonical, hash
 // Assembly:     CLOCKS, SANDBOX_TIERS, validateStoragePort, createAssembly
+// HTTP/serve:   NODE_HTTP_DEFAULTS, NODE_HTTP_ROUTES, createNodeServer,
+//               SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig,
+//               resolveServeOptions, loadTlsMaterial, startServe
 // Errors:       NodeError, NODE_ERRORS, STORAGE_ERROR_CODES, STORAGE_METHODS,
 //               STORAGE_ERRORS, STORAGE_IDEMPOTENCY_SCOPES
 
@@ -21,3 +24,8 @@ export {
 } from './capabilities.mjs';
 export { createNodeStorage } from './storage.mjs';
 export { CLOCKS, SANDBOX_TIERS, validateStoragePort, createAssembly } from './assembly.mjs';
+export { NODE_HTTP_DEFAULTS, NODE_HTTP_ROUTES, createNodeServer } from './http.mjs';
+export {
+  SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions,
+  loadTlsMaterial, startServe,
+} from './serve.mjs';

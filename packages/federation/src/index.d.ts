@@ -146,3 +146,68 @@ export function createFederation(options: {
   nodeId?: string;
   clock?: CausalClock;
 }): FederationEdge;
+
+export const FEDERATION_HTTP_DEFAULTS: Readonly<{ host: string; port: number; maxBodyBytes: number }>;
+export const FEDERATION_HTTP_ROUTES: readonly string[];
+export interface FederationSite {
+  readonly read: () => Readonly<Record<string, unknown>>;
+  readonly append: (content: unknown) => Readonly<Record<string, unknown>>;
+  readonly accept: (reference: unknown, content: unknown) => Readonly<Record<string, unknown>>;
+  readonly entries: () => readonly unknown[];
+  readonly assumeHome: (epoch: number) => Readonly<Record<string, unknown>>;
+  readonly assumeMirror: (maxEpoch: number) => Readonly<Record<string, unknown>>;
+}
+export interface FederationTlsMaterial {
+  readonly key: string;
+  readonly cert: string;
+  readonly ca: string | null;
+}
+export interface FederationHttpServer {
+  readonly server: import('node:http').Server | import('node:https').Server;
+  listen(): Promise<{ host: string; port: number; url: string }>;
+  close(): Promise<void>;
+  closeNow(): Promise<void>;
+}
+export function createFederationServer(options?: {
+  site: FederationSite;
+  host?: string;
+  port?: number;
+  tls?: Partial<FederationTlsMaterial> | null;
+  maxBodyBytes?: number;
+}): FederationHttpServer;
+
+export const SERVE_DEFAULTS: Readonly<{
+  host: string; port: number; shutdownTimeoutMs: number; role: 'home' | 'mirror'; epoch: number;
+}>;
+export const SERVE_SIGNALS: readonly ['SIGTERM', 'SIGINT'];
+export interface ServeArgs {
+  readonly config: string | null;
+  readonly overrides: Readonly<Record<string, string>>;
+}
+export function parseServeArgs(argv?: readonly string[]): ServeArgs;
+export function loadServeConfig(path: string): Record<string, unknown>;
+export interface ServeOptions {
+  readonly host: string;
+  readonly port: number;
+  readonly shutdownTimeoutMs: number;
+  readonly role: 'home' | 'mirror';
+  readonly epoch: number;
+  readonly tls: Readonly<{ key: string; cert: string; ca: string | null }> | null;
+}
+export function resolveServeOptions(input?: {
+  overrides?: Record<string, string>;
+  env?: Record<string, string | undefined>;
+  file?: Record<string, unknown> | null;
+}): ServeOptions;
+export function loadTlsMaterial(tls?: { key?: string; cert?: string; ca?: string | null } | null): FederationTlsMaterial | null;
+export function startServe(input?: {
+  service: string;
+  server: Pick<FederationHttpServer, 'listen' | 'close' | 'closeNow'>;
+  options: Pick<ServeOptions, 'shutdownTimeoutMs'>;
+  signals?: Pick<NodeJS.Process, 'on' | 'off'>;
+  stdout?: Pick<NodeJS.WritableStream, 'write'>;
+}): Promise<{
+  readonly service: string;
+  readonly address: { host: string; port: number; url: string };
+  readonly stopped: Promise<Readonly<{ signal: string; forced: boolean }>>;
+}>;

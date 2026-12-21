@@ -19,6 +19,11 @@ export const NODE_ERRORS: Readonly<{
   STORAGE_PORT: 'E_NODE_STORAGE_PORT';
   STOPPED: 'E_NODE_STOPPED';
   JOB_INVALID: 'E_NODE_JOB_INVALID';
+  CONFIG: 'E_NODE_CONFIG';
+  REQUEST_INVALID: 'E_NODE_REQUEST_INVALID';
+  ROUTE_UNKNOWN: 'E_NODE_ROUTE_UNKNOWN';
+  METHOD_NOT_ALLOWED: 'E_NODE_METHOD_NOT_ALLOWED';
+  INTERNAL: 'E_NODE_INTERNAL';
 }>;
 
 export class NodeError extends Error {
@@ -117,3 +122,57 @@ export interface OperonAssembly {
   assertEcho(provided: unknown): Readonly<Record<CapabilityBit, boolean>>;
 }
 export function createAssembly(options?: AssemblyOptions): OperonAssembly;
+
+export const NODE_HTTP_DEFAULTS: Readonly<{ host: string; port: number; maxBodyBytes: number }>;
+export const NODE_HTTP_ROUTES: readonly string[];
+export interface NodeTlsMaterial {
+  readonly key: string;
+  readonly cert: string;
+  readonly ca: string | null;
+}
+export interface NodeHttpServer {
+  readonly server: import('node:http').Server | import('node:https').Server;
+  listen(): Promise<{ host: string; port: number; url: string }>;
+  close(): Promise<void>;
+  closeNow(): Promise<void>;
+}
+export function createNodeServer(options?: {
+  storage: Pick<NodeStorage, 'position' | 'append'>;
+  host?: string;
+  port?: number;
+  tls?: Partial<NodeTlsMaterial> | null;
+  maxBodyBytes?: number;
+}): NodeHttpServer;
+
+export const SERVE_DEFAULTS: Readonly<{ host: string; port: number; shutdownTimeoutMs: number; file: string | null }>;
+export const SERVE_SIGNALS: readonly ['SIGTERM', 'SIGINT'];
+export interface ServeArgs {
+  readonly config: string | null;
+  readonly overrides: Readonly<Record<string, string>>;
+}
+export function parseServeArgs(argv?: readonly string[]): ServeArgs;
+export function loadServeConfig(path: string): Record<string, unknown>;
+export interface ServeOptions {
+  readonly host: string;
+  readonly port: number;
+  readonly shutdownTimeoutMs: number;
+  readonly file: string | null;
+  readonly tls: Readonly<{ key: string; cert: string; ca: string | null }> | null;
+}
+export function resolveServeOptions(input?: {
+  overrides?: Record<string, string>;
+  env?: Record<string, string | undefined>;
+  file?: Record<string, unknown> | null;
+}): ServeOptions;
+export function loadTlsMaterial(tls?: { key?: string; cert?: string; ca?: string | null } | null): NodeTlsMaterial | null;
+export function startServe(input?: {
+  service: string;
+  server: Pick<NodeHttpServer, 'listen' | 'close' | 'closeNow'>;
+  options: Pick<ServeOptions, 'shutdownTimeoutMs'>;
+  signals?: Pick<NodeJS.Process, 'on' | 'off'>;
+  stdout?: Pick<NodeJS.WritableStream, 'write'>;
+}): Promise<{
+  readonly service: string;
+  readonly address: { host: string; port: number; url: string };
+  readonly stopped: Promise<Readonly<{ signal: string; forced: boolean }>>;
+}>;

@@ -1,0 +1,294 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import https from 'node:https';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  FEDERATION_ERRORS, FEDERATION_HTTP_DEFAULTS, FEDERATION_HTTP_ROUTES,
+  createFederationServer, createReference, createSite,
+} from '../src/index.mjs';
+
+const TLS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'tls');
+const pem = (name) => readFileSync(join(TLS_DIR, name), 'utf8');
+const SERVER_TLS = Object.freeze({ key: pem('server.key'), cert: pem('server.pem'), ca: pem('ca.pem') });
+const TLS_ONLY = Object.freeze({ key: pem('server.key'), cert: pem('server.pem') });
+
+const request = (url, { method = 'GET', headers = {}, body, ...options } = {}) => new Promise((resolve, reject) => {
+  const transport = url.startsWith('https:') ? https : http;
+  const req = transport.request(url, { method, headers, ...options }, (res) => {
+    const chunks = [];
+    res.on('data', (chunk) => chunks.push(chunk));
+    res.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      resolve({ status: res.statusCode, body: text, json: () => JSON.parse(text) });
+    });
+  });
+  req.on('error', reject);
+  if (body !== undefined) req.write(body);
+  req.end();
+});
+
+const listen = async (site, options = {}) => {
+  const server = createFederationServer({ site, ...options });
+  const address = await server.listen();
+  return { server, address };
+};
+
+test('createFederationServer validates the site contract, body limit and TLS material', () => {
+  assert.deepEqual(FEDERATION_HTTP_DEFAULTS, { host: '127.0.0.1', port: 0, maxBodyBytes: 1048576 });
+  assert.deepEqual(FEDERATION_HTTP_ROUTES, [
+    'GET /federation/site', 'GET /federation/entries', 'POST /federation/append',
+    'POST /federation/accept', 'POST /federation/promote', 'POST /federation/mirror',
+  ]);
+  const site = createSite();
+  assert.throws(() => createFederationServer(), TypeError);
+  assert.throws(() => createFederationServer({ site: null }), TypeError);
+  assert.throws(() => createFederationServer({ site: {} }), TypeError);
+  assert.throws(() => createFederationServer({ site: { read: () => ({}) } }), TypeError);
+  const configError = (err) => {
+    assert.equal(err?.code, FEDERATION_ERRORS.CONFIG, `expected ${FEDERATION_ERRORS.CONFIG}, got ${err?.code}`);
+    return true;
+  };
+  assert.throws(() => createFederationServer({ site, maxBodyBytes: 0 }), configError);
+  assert.throws(() => createFederationServer({ site, maxBodyBytes: 2.5 }), configError);
+  for (const tls of ['x', [], { key: ' ', cert: 'c' }, { key: 'k', cert: '' },
+    { key: 'k', cert: 'c', ca: ' ' }, { key: 'k', cert: 'c', ca: 9 }]) {
+    assert.throws(() => createFederationServer({ site, tls }), configError);
+  }
+});
+
+test('a home site serves append, snapshot, entries, promote and mirror transitions', async () => {
+  const site = createSite({ epoch: 1 });
+  const { server, address } = await listen(site);
+  try {
+    const initial = await request(`${address.url}/federation/site`);
+    assert.equal(initial.status, 200);
+    assert.deepEqual(initial.json(), {
+      ok: true, site: { role: 'home', epoch: 1, maxEpoch: 1, lsn: 0 },
+    });
+
+    const first = await request(`${address.url}/federation/append?trace=1`, {
+      method: 'POST', body: JSON.stringify({ content: { order: 1 } }),
+    });
+    assert.equal(first.status, 200);
+    const reference = first.json().reference;
+    assert.equal(reference.epoch, 1);
+    assert.equal(reference.lsn, 1);
+
+    const second = await request(`${address.url}/federation/append`, {
+      method: 'POST', body: JSON.stringify({ content: { order: 2 } }),
+    });
+    assert.equal(second.json().reference.lsn, 2);
+
+    const homeAccept = await request(`${address.url}/federation/accept`, {
+      method: 'POST',
+      body: JSON.stringify({
+        reference: createReference({ epoch: 1, lsn: 1, content: { order: 1 } }), content: { order: 1 },
+      }),
+    });
+    assert.equal(homeAccept.status, 409);
+    assert.equal(homeAccept.json().code, FEDERATION_ERRORS.NOT_MIRROR);
+
+    const entries = await request(`${address.url}/federation/entries`);
+    assert.equal(entries.status, 200);
+    assert.equal(entries.json().entries.length, 2);
+    assert.deepEqual(entries.json().entries[0].content, { order: 1 });
+
+    const promoted = await request(`${address.url}/federation/promote`, {
+      method: 'POST', body: JSON.stringify({ epoch: 3 }),
+    });
+    assert.equal(promoted.status, 200);
+    assert.equal(promoted.json().result.epoch, 3);
+
+    const mirrored = await request(`${address.url}/federation/mirror`, {
+      method: 'POST', body: JSON.stringify({ maxEpoch: 4 }),
+    });
+    assert.equal(mirrored.status, 200);
+    assert.equal(mirrored.json().result.role, 'mirror');
+    assert.equal(mirrored.json().result.maxEpoch, 4);
+
+    // The demoted site keeps its old epoch, so the fence refuses the write first.
+    const fenced = await request(`${address.url}/federation/append`, {
+      method: 'POST', body: JSON.stringify({ content: { order: 3 } }),
+    });
+    assert.equal(fenced.status, 409);
+    assert.equal(fenced.json().code, FEDERATION_ERRORS.EPOCH_FENCED);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a mirror site accepts replicated references and reports duplicates and conflicts', async () => {
+  const mirror = createSite({ role: 'mirror', epoch: 1 });
+  const { server, address } = await listen(mirror);
+  try {
+    const reference = createReference({ epoch: 1, lsn: 1, content: { step: 'a' } });
+    const applied = await request(`${address.url}/federation/accept`, {
+      method: 'POST', body: JSON.stringify({ reference, content: { step: 'a' } }),
+    });
+    assert.equal(applied.status, 200);
+    assert.deepEqual(applied.json().result, { applied: true, duplicate: false, lsn: 1, watermark: 1 });
+
+    const duplicate = await request(`${address.url}/federation/accept`, {
+      method: 'POST', body: JSON.stringify({ reference, content: { step: 'a' } }),
+    });
+    assert.deepEqual(duplicate.json().result, { applied: false, duplicate: true, lsn: 1, watermark: 1 });
+
+    const conflicting = createReference({ epoch: 1, lsn: 1, content: { step: 'b' } });
+    const conflict = await request(`${address.url}/federation/accept`, {
+      method: 'POST', body: JSON.stringify({ reference: conflicting, content: { step: 'b' } }),
+    });
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.json().code, FEDERATION_ERRORS.REPLICATION_CONFLICT);
+
+    const wrongContent = await request(`${address.url}/federation/accept`, {
+      method: 'POST', body: JSON.stringify({ reference, content: { step: 'tampered' } }),
+    });
+    assert.equal(wrongContent.status, 400);
+    assert.equal(wrongContent.json().code, FEDERATION_ERRORS.REFERENCE_INVALID);
+
+    const append = await request(`${address.url}/federation/append`, {
+      method: 'POST', body: JSON.stringify({ content: { step: 'c' } }),
+    });
+    assert.equal(append.status, 409);
+    assert.equal(append.json().code, FEDERATION_ERRORS.NOT_HOME);
+
+    const promotion = await request(`${address.url}/federation/promote`, {
+      method: 'POST', body: JSON.stringify({ epoch: 0 }),
+    });
+    assert.equal(promotion.status, 409);
+    assert.equal(promotion.json().code, FEDERATION_ERRORS.PROMOTION);
+  } finally {
+    await server.close();
+  }
+});
+
+test('the federation listener refuses malformed routes, methods and bodies with named codes', async () => {
+  const site = createSite();
+  const { server, address } = await listen(site, { maxBodyBytes: 64 });
+  try {
+    const wrongMethod = await request(`${address.url}/federation/site`, { method: 'POST' });
+    assert.equal(wrongMethod.status, 405);
+    assert.equal(wrongMethod.json().code, FEDERATION_ERRORS.METHOD_NOT_ALLOWED);
+
+    const wrongMethodGet = await request(`${address.url}/federation/append`);
+    assert.equal(wrongMethodGet.status, 405);
+    assert.equal(wrongMethodGet.json().code, FEDERATION_ERRORS.METHOD_NOT_ALLOWED);
+
+    const unknown = await request(`${address.url}/federation/nope`);
+    assert.equal(unknown.status, 404);
+    assert.equal(unknown.json().code, FEDERATION_ERRORS.ROUTE_UNKNOWN);
+
+    const empty = await request(`${address.url}/federation/append`, { method: 'POST', body: '' });
+    assert.equal(empty.status, 400);
+    assert.equal(empty.json().code, FEDERATION_ERRORS.REQUEST_INVALID);
+
+    const malformed = await request(`${address.url}/federation/append`, { method: 'POST', body: '{nope' });
+    assert.equal(malformed.status, 400);
+    assert.equal(malformed.json().code, FEDERATION_ERRORS.REQUEST_INVALID);
+
+    const list = await request(`${address.url}/federation/append`, { method: 'POST', body: '[1,2]' });
+    assert.equal(list.status, 400);
+    assert.equal(list.json().code, FEDERATION_ERRORS.REQUEST_INVALID);
+
+    const huge = await request(`${address.url}/federation/append`, {
+      method: 'POST', body: JSON.stringify({ content: 'x'.repeat(200) }),
+    });
+    assert.equal(huge.status, 400);
+    assert.equal(huge.json().code, FEDERATION_ERRORS.REQUEST_INVALID);
+
+    const missingContent = await request(`${address.url}/federation/append`, {
+      method: 'POST', body: JSON.stringify({}),
+    });
+    assert.equal(missingContent.status, 400);
+    assert.equal(missingContent.json().code, FEDERATION_ERRORS.REFERENCE_INVALID);
+
+    const badReference = await request(`${address.url}/federation/accept`, {
+      method: 'POST', body: JSON.stringify({ reference: null, content: 1 }),
+    });
+    assert.equal(badReference.status, 400);
+    assert.equal(badReference.json().code, FEDERATION_ERRORS.REFERENCE_INVALID);
+  } finally {
+    await server.close();
+  }
+});
+
+test('site refusals keep their status and unknown failures become an internal refusal', async () => {
+  let next = null;
+  const site = {
+    read: () => ({ role: 'home', epoch: 1, maxEpoch: 1, lsn: 0 }),
+    entries: () => [],
+    append: () => { throw next; },
+    accept: () => { throw next; },
+    assumeHome: () => { throw next; },
+    assumeMirror: () => { throw next; },
+  };
+  const { server, address } = await listen(site);
+  try {
+    const cases = [
+      [{ code: FEDERATION_ERRORS.SCHEMA, message: 'schema' }, 400, FEDERATION_ERRORS.SCHEMA, 'schema'],
+      [{ code: FEDERATION_ERRORS.EPOCH_FENCED, message: 'fenced' }, 409, FEDERATION_ERRORS.EPOCH_FENCED, 'fenced'],
+      [{ code: FEDERATION_ERRORS.SEQUENCE, message: 'sequence' }, 409, FEDERATION_ERRORS.SEQUENCE, 'sequence'],
+      [{ code: FEDERATION_ERRORS.PARITY, message: 'parity' }, 409, FEDERATION_ERRORS.PARITY, 'parity'],
+      [{ code: 'E_CUSTOM_FED', message: 'custom' }, 500, 'E_CUSTOM_FED', 'custom'],
+      [{}, 500, FEDERATION_ERRORS.INTERNAL, 'internal error'],
+      [new Error('plain'), 500, FEDERATION_ERRORS.INTERNAL, 'plain'],
+    ];
+    for (const [error, status, code, message] of cases) {
+      next = error;
+      const res = await request(`${address.url}/federation/append`, {
+        method: 'POST', body: JSON.stringify({ content: 1 }),
+      });
+      assert.equal(res.status, status, code);
+      assert.deepEqual(res.json(), { ok: false, code, message });
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test('a TLS federation listener encrypts without requiring a client certificate', async () => {
+  const site = createSite();
+  const { server, address } = await listen(site, { tls: TLS_ONLY });
+  try {
+    assert.match(address.url, /^https:\/\//);
+    const res = await request(`${address.url}/federation/site`, { ca: SERVER_TLS.ca });
+    assert.equal(res.status, 200);
+    assert.equal(res.json().ok, true);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a mutual-TLS federation listener verifies client certificates', async () => {
+  const site = createSite();
+  const { server, address } = await listen(site, { tls: { ...SERVER_TLS, ca: pem('ca.pem') } });
+  try {
+    const allowed = await request(`${address.url}/federation/site`, {
+      key: pem('client.key'), cert: pem('client.pem'), ca: pem('ca.pem'),
+    });
+    assert.equal(allowed.status, 200);
+    await assert.rejects(request(`${address.url}/federation/site`, { ca: pem('ca.pem') }));
+    await assert.rejects(request(`${address.url}/federation/site`, {
+      key: pem('rogue-client.key'), cert: pem('rogue-client.pem'), ca: pem('ca.pem'),
+    }));
+  } finally {
+    await server.close();
+  }
+});
+
+test('an HTTPS append with anonymous TLS (ca omitted) still appends to the site log', async () => {
+  const site = createSite();
+  const { server, address } = await listen(site, { tls: { key: pem('server.key'), cert: pem('server.pem'), ca: null } });
+  try {
+    const res = await request(`${address.url}/federation/append`, {
+      method: 'POST', body: JSON.stringify({ content: { a: 1 } }), ca: pem('ca.pem'),
+    });
+    assert.equal(res.status, 200);
+    assert.equal(site.read().lsn, 1);
+  } finally {
+    await server.close();
+  }
+});

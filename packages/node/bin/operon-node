@@ -1,36 +1,76 @@
 #!/usr/bin/env node
-// bin/operon-node -- single-host assembly root driven by one JSON job on stdin.
+// bin/operon-node -- single-host assembly root.
 //
-// Jobs (one object per invocation, one JSON result on stdout):
+// Two modes:
+//
+// 1. Job mode (no arguments; one JSON object on stdin, one JSON result on stdout):
 //   { "op": "capabilities", "input"?: profile | bits }
 //   { "op": "assemble", "capabilities"?: profile | bits, "file"?: path,
 //     "clock"?: "logical" | "injected", "sandboxTier"?: "S0".."S4" }
 //   { "op": "append", "file"?: path, "body": ..., "epoch"?: 0,
 //     "expectedPosition"?: null | position, "idempotency"?: { key, scope } }
 //   { "op": "position", "file"?: path }
-// A malformed job exits 2; a refusal exits 1 with its stable code; success 0.
+// 2. Standing server (first argument `--serve`):
+//      operon-node --serve [--host H] [--port N] [--config FILE]
+//                  [--shutdown-timeout-ms MS] [--file PATH]
+//                  [--tls-key FILE] [--tls-cert FILE] [--tls-ca FILE]
+//    The listener exposes the durable journal over HTTP(S): `GET /node/position`
+//    and `POST /node/append`. Readiness and shutdown are reported as one JSON
+//    line each; SIGTERM/SIGINT drain with a bounded window.
+//
+// Malformed jobs or serve configuration exit 2; named refusals exit 1; success 0.
 
 import { readFileSync } from 'node:fs';
 import { NODE_ERRORS } from '../src/errors.mjs';
 import { resolveCapabilities, capabilityEcho } from '../src/capabilities.mjs';
 import { createNodeStorage } from '../src/storage.mjs';
 import { createAssembly } from '../src/assembly.mjs';
+import { createNodeServer } from '../src/http.mjs';
+import {
+  loadServeConfig, loadTlsMaterial, parseServeArgs, resolveServeOptions, startServe,
+} from '../src/serve.mjs';
 
 const output = (value, code) => {
   process.stdout.write(`${JSON.stringify(value)}\n`);
   process.exitCode = code;
 };
 const invalid = (message) => output({ ok: false, code: NODE_ERRORS.JOB_INVALID, message }, 2);
+const argv = process.argv.slice(2);
 
-let job;
-try {
-  job = JSON.parse(readFileSync(0, 'utf8'));
-} catch (err) {
-  invalid(`job is not valid JSON: ${err.message}`);
+if (argv[0] === '--serve') {
+  await serve(argv.slice(1));
+} else if (argv.length > 0) {
+  invalid(`unknown arguments ${argv.join(' ')}`);
+} else {
+  let job;
+  try {
+    job = JSON.parse(readFileSync(0, 'utf8'));
+  } catch (err) {
+    invalid(`job is not valid JSON: ${err.message}`);
+  }
+  if (job !== undefined) {
+    if (job === null || typeof job !== 'object' || Array.isArray(job)) invalid('job must be an object');
+    else await run(job);
+  }
 }
-if (job !== undefined) {
-  if (job === null || typeof job !== 'object' || Array.isArray(job)) invalid('job must be an object');
-  else await run(job);
+
+async function serve(args) {
+  let phase = 'config';
+  try {
+    const parsed = parseServeArgs(args);
+    const file = parsed.config === null ? null : loadServeConfig(parsed.config);
+    const options = resolveServeOptions({ overrides: parsed.overrides, env: process.env, file });
+    const tls = loadTlsMaterial(options.tls);
+    phase = 'serve';
+    const storage = createNodeStorage({ file: options.file });
+    const server = createNodeServer({ storage, host: options.host, port: options.port, tls });
+    const running = await startServe({ service: 'node', server, options });
+    const outcome = await running.stopped;
+    process.exitCode = outcome.forced ? 1 : 0;
+  } catch (err) {
+    output({ ok: false, code: err.code ?? NODE_ERRORS.INTERNAL, message: err.message },
+      phase === 'config' ? 2 : 1);
+  }
 }
 
 async function run(input) {

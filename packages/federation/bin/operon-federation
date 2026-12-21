@@ -1,17 +1,29 @@
 #!/usr/bin/env node
-// bin/operon-federation -- drive the federation edge with one JSON job.
+// bin/operon-federation -- drive the federation edge or serve one federation site.
 //
-// Jobs (one object on stdin, one JSON result on stdout):
+// Two modes:
+//
+// 1. Job mode (no arguments; one JSON object on stdin, one JSON result on stdout):
 //   { "op": "reference", "reference": {...} }
 //   { "op": "replicate", "epoch"?: 1, "payloads"?: [...] }
 //   { "op": "promote", "epoch"?: 1, "payloads"?: [...], "to": 2 }
 //   { "op": "read", "epoch"?: 1, "payloads"?: [...], "partition"?: true }
 //   { "op": "parity", "left": {...}, "right": {...} }
-// Malformed jobs exit 2; named refusals exit 1; success exits 0.
+// 2. Standing site (first argument `--serve`):
+//      operon-federation --serve [--host H] [--port N] [--config FILE]
+//                        [--shutdown-timeout-ms MS] [--role home|mirror] [--epoch N]
+//                        [--tls-key FILE] [--tls-cert FILE] [--tls-ca FILE]
+//    The listener exposes one federation site over HTTP(S): reads of the site
+//    snapshot and entries, append on a home, accept on a mirror, promote and
+//    mirror transitions. Readiness and shutdown are reported as one JSON line
+//    each; SIGTERM/SIGINT drain with a bounded window.
+//
+// Malformed jobs or serve configuration exit 2; named refusals exit 1; success 0.
 
 import { readFileSync } from 'node:fs';
 import {
-  FEDERATION_ERRORS, assertParity, createFederation, createSite, verifyReference,
+  FEDERATION_ERRORS, assertParity, createFederation, createFederationServer, createSite,
+  loadServeConfig, loadTlsMaterial, parseServeArgs, resolveServeOptions, startServe, verifyReference,
 } from '../src/index.mjs';
 
 const output = (value, code) => {
@@ -19,16 +31,42 @@ const output = (value, code) => {
   process.exitCode = code;
 };
 const invalid = (message) => output({ ok: false, code: FEDERATION_ERRORS.JOB_INVALID, message }, 2);
+const argv = process.argv.slice(2);
 
-let job;
-try {
-  job = JSON.parse(readFileSync(0, 'utf8'));
-} catch (err) {
-  invalid(`job is not valid JSON: ${err.message}`);
+if (argv[0] === '--serve') {
+  await serve(argv.slice(1));
+} else if (argv.length > 0) {
+  invalid(`unknown arguments ${argv.join(' ')}`);
+} else {
+  let job;
+  try {
+    job = JSON.parse(readFileSync(0, 'utf8'));
+  } catch (err) {
+    invalid(`job is not valid JSON: ${err.message}`);
+  }
+  if (job !== undefined) {
+    if (job === null || typeof job !== 'object' || Array.isArray(job)) invalid('job must be an object');
+    else run(job);
+  }
 }
-if (job !== undefined) {
-  if (job === null || typeof job !== 'object' || Array.isArray(job)) invalid('job must be an object');
-  else run(job);
+
+async function serve(args) {
+  let phase = 'config';
+  try {
+    const parsed = parseServeArgs(args);
+    const file = parsed.config === null ? null : loadServeConfig(parsed.config);
+    const options = resolveServeOptions({ overrides: parsed.overrides, env: process.env, file });
+    const tls = loadTlsMaterial(options.tls);
+    phase = 'serve';
+    const site = createSite({ role: options.role, epoch: options.epoch });
+    const server = createFederationServer({ site, host: options.host, port: options.port, tls });
+    const running = await startServe({ service: 'federation', server, options });
+    const outcome = await running.stopped;
+    process.exitCode = outcome.forced ? 1 : 0;
+  } catch (err) {
+    output({ ok: false, code: err.code ?? FEDERATION_ERRORS.INTERNAL, message: err.message },
+      phase === 'config' ? 2 : 1);
+  }
 }
 
 function pair(input) {
