@@ -500,3 +500,24 @@ test('toolcall response reading cancels an oversized stream and reads a fitting 
   const reply = await fitting.call(request);
   assert.equal(reply.content, 'ok');
 });
+
+
+test('toolcall cancels an unread response body on a non-2xx status', async () => {
+  let cancelled = false;
+  let pulls = 0;
+  const client = createToolCallClient({
+    model: 'm', baseUrl: 'http://example.test',
+    fetchImpl: async () => ({
+      status: 500,
+      headers: new Headers(),
+      body: new ReadableStream({
+        pull(controller) { pulls += 1; controller.enqueue(new TextEncoder().encode('boom')); },
+        cancel() { cancelled = true; },
+      }, { highWaterMark: 0 }),
+    }),
+  });
+  await assert.rejects(() => client.call({ messages: [{ role: 'user', content: 'hi' }], tools: [tool()] }),
+    (err) => err.code === API_SKILL_ERRORS.PLANNER_HTTP && /HTTP 500/.test(err.message));
+  assert.equal(cancelled, true);
+  assert.equal(pulls, 0);
+});

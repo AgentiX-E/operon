@@ -382,3 +382,24 @@ test('HTTP planner repair posts the previous proposal and validation errors', as
     await server.close();
   }
 });
+
+
+test('HTTP planner cancels an unread response body on a non-2xx status', async () => {
+  let cancelled = false;
+  let pulls = 0;
+  const planner = createOpenAICompatiblePlanner({
+    model: 'm', baseUrl: 'https://api.example.com',
+    fetchImpl: async () => ({
+      status: 429,
+      headers: new Headers(),
+      body: new ReadableStream({
+        pull(controller) { pulls += 1; controller.enqueue(new TextEncoder().encode('slow down')); },
+        cancel() { cancelled = true; },
+      }, { highWaterMark: 0 }),
+    }),
+  });
+  await assert.rejects(() => planner.propose({ task: 't' }),
+    (err) => err.code === API_SKILL_ERRORS.PLANNER_HTTP && /HTTP 429/.test(err.message));
+  assert.equal(cancelled, true);
+  assert.equal(pulls, 0);
+});

@@ -9,7 +9,7 @@
 // fallback so the hybrid retrieval path runs without a provider.
 
 import {
-  API_SKILL_ERRORS, ApiSkillError, inputError, isObject, readBoundedText,
+  API_SKILL_ERRORS, ApiSkillError, inputError, isObject, readBoundedText, cancelResponseBody,
 } from './internal.mjs';
 import { buildEndpointUrl, normalizeHttpHeaders, positiveIntOption } from './chat.mjs';
 
@@ -213,6 +213,9 @@ export function createEmbeddingClient(options = {}) {
         );
       } finally {
         clearTimeout(timer);
+      }
+      if (response.status < 200 || response.status >= 300) {
+        await cancelResponseBody(response);
       }
       if (response.status === 429) {
         rateLimited += 1;

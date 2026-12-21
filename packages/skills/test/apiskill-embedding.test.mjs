@@ -427,3 +427,43 @@ test('bounded response reading cancels an oversized stream and accepts a fitting
   const vectors = await accepted.embed(['a']);
   assert.deepEqual([...vectors[0]], [1, 2]);
 });
+
+
+test('embedding cancels unread non-2xx bodies before retry and final failure', async () => {
+  const attempts = [];
+  const make = (status, headers = {}) => {
+    const state = { cancelled: false, pulls: 0 };
+    const body = new ReadableStream({
+      pull(controller) { state.pulls += 1; controller.enqueue(new TextEncoder().encode('busy')); },
+      cancel() { state.cancelled = true; },
+    }, { highWaterMark: 0 });
+    attempts.push(state);
+    return { status, headers: new Headers(headers), body };
+  };
+  let call = 0;
+  const client = createEmbeddingClient({
+    baseUrl: 'https://api.example.com', model: 'm', maxRetries: 1,
+    baseDelayMs: 1, maxDelayMs: 1, sleep: async () => {},
+    fetchImpl: async () => {
+      call += 1;
+      if (call === 1) return make(429, { 'retry-after': '0' });
+      if (call === 2) return respond(200, { data: closer([[1]]) });
+      return make(503);
+    },
+  });
+  const vectors = await client.embed(['a']);
+  assert.deepEqual([...vectors[0]], [1]);
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].cancelled, true);
+  assert.equal(attempts[0].pulls, 0);
+
+  call = 0;
+  const failing = createEmbeddingClient({
+    baseUrl: 'https://api.example.com', model: 'm', maxRetries: 1,
+    baseDelayMs: 1, maxDelayMs: 1, sleep: async () => {},
+    fetchImpl: async () => make(503),
+  });
+  await assert.rejects(() => failing.embed(['a']),
+    (err) => err.code === API_SKILL_ERRORS.EMBEDDING_HTTP && /HTTP 503 after 2 attempts/.test(err.message));
+  assert.equal(attempts.every((state) => state.cancelled && state.pulls === 0), true);
+});

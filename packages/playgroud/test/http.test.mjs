@@ -168,3 +168,52 @@ test('stream needs a body, a valid cursor and a non-error status', async () => {
   await assert.rejects(transport.stream({ path: '/gateway/stream' }), code('E_CLUSTER_UNAUTHENTICATED'));
   await assert.rejects(transport.stream({ path: '/gateway/stream', lastEventId: '' }), code(PLAYGROUND_ERRORS.CURSOR));
 });
+
+
+test('transport bounds response bodies and cancels an oversized stream', async () => {
+  assert.throws(() => createTransport({ baseUrl: 'http://x.test', maxResponseBytes: 0 }),
+    code(PLAYGROUND_ERRORS.CONFIG));
+  const streamed = (status, size) => {
+    const state = { cancelled: false, pulls: 0 };
+    const body = new ReadableStream({
+      pull(controller) {
+        state.pulls += 1;
+        controller.enqueue(new TextEncoder().encode('x'.repeat(size)));
+        if (state.pulls >= 16) controller.close();
+      },
+      cancel() { state.cancelled = true; },
+    }, { highWaterMark: 0 });
+    return { response: { status, headers: new Headers(), body }, state };
+  };
+  const ok = streamed(200, 64);
+  const transport = createTransport({
+    baseUrl: 'http://x.test', maxResponseBytes: 12,
+    fetchImpl: async () => ok.response,
+  });
+  await assert.rejects(() => transport.request({ path: '/gateway/snapshot' }),
+    code(PLAYGROUND_ERRORS.RESPONSE));
+  assert.equal(ok.state.cancelled, true);
+  assert.equal(ok.state.pulls, 1);
+
+  const refused = streamed(409, 64);
+  const refusal = createTransport({
+    baseUrl: 'http://x.test', maxResponseBytes: 12,
+    fetchImpl: async () => refused.response,
+  });
+  await assert.rejects(() => refusal.request({ path: '/gateway/snapshot' }),
+    code(PLAYGROUND_ERRORS.PROBLEM));
+  assert.equal(refused.state.cancelled, true);
+
+  const fitting = new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"a":'));
+      controller.enqueue(new TextEncoder().encode('1}'));
+      controller.close();
+    },
+  }), { status: 200 });
+  const accepted = createTransport({
+    baseUrl: 'http://x.test', maxResponseBytes: 64,
+    fetchImpl: async () => fitting,
+  });
+  assert.deepEqual(await accepted.request({ path: '/gateway/snapshot' }), { a: 1 });
+});

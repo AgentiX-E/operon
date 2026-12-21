@@ -8,7 +8,7 @@
 // only enters the request header and never appears in errors, stats or output.
 
 import {
-  API_SKILL_ERRORS, PlannerError, inputError, isObject, readBoundedText,
+  API_SKILL_ERRORS, PlannerError, inputError, isObject, readBoundedText, cancelResponseBody,
 } from './internal.mjs';
 
 export const API_SKILL_CHAT_SCHEMA = 'operon.apiskill.chat/v1';
@@ -193,6 +193,7 @@ export function createChatClient(options = {}) {
         signal: controller.signal,
       });
       if (response.status < 200 || response.status >= 300) {
+        await cancelResponseBody(response);
         throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP, `chat endpoint returned HTTP ${response.status}`);
       }
       const bounded = await readBoundedText(response, maxResponseBytes);

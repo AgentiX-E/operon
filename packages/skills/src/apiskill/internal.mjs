@@ -97,6 +97,21 @@ export function inputError(message, details = {}) {
 }
 
 /**
+ * Release an unread response body. Fetch implementations hold keep-alive
+ * connections and buffers until the body is read or cancelled, so every early
+ * exit on a non-2xx status calls this before throwing or retrying.
+ */
+export async function cancelResponseBody(response) {
+  if (typeof response?.body?.cancel === 'function') {
+    try {
+      await response.body.cancel();
+    } catch {
+      // A locked or already-consumed stream has nothing left to release.
+    }
+  }
+}
+
+/**
  * Read a response body as UTF-8 text with a hard byte ceiling. A response that
  * exposes a stream is read incrementally and cancelled at the ceiling, so an
  * oversized body cannot be buffered in memory before the size check; simple

@@ -20,7 +20,37 @@ export const HTTP_METHODS = Object.freeze(['GET', 'POST', 'PUT', 'DELETE']);
 export const SESSION_HEADER = 'x-operon-session';
 
 const TOKEN_SHAPED = /^(bearer\s|basic\s|github_pat_|ghp_|gho_|sk-|xox[bap]-|ey[A-Za-z0-9_-]{10,}\.)/i;
+const DEFAULT_MAX_RESPONSE_BYTES = 1048576;
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+async function readBoundedText(response, maxBytes) {
+  const body = response?.body;
+  if (typeof body?.getReader !== 'function') {
+    const text = await response.text();
+    return { text, exceeded: new TextEncoder().encode(text).byteLength > maxBytes };
+  }
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const chunks = [];
+  let bytes = 0;
+  let exceeded = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (bytes + value.byteLength > maxBytes) {
+      chunks.push(value.subarray(0, maxBytes - bytes));
+      exceeded = true;
+      await reader.cancel();
+      break;
+    }
+    chunks.push(value);
+    bytes += value.byteLength;
+  }
+  let text = '';
+  for (const chunk of chunks) text += decoder.decode(chunk, { stream: true });
+  text += decoder.decode();
+  return { text, exceeded };
+}
 
 /** Validate and normalise the base URL once, at construction. */
 export function normaliseBaseUrl(baseUrl) {
@@ -94,8 +124,15 @@ export function problemFrom(status, text) {
   });
 }
 
-export function createTransport({ baseUrl, fetchImpl = globalThis.fetch, session = null, headers: extraHeaders = {} } = {}) {
+export function createTransport({
+  baseUrl, fetchImpl = globalThis.fetch, session = null, headers: extraHeaders = {},
+  maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES,
+} = {}) {
   if (typeof fetchImpl !== 'function') fail(PLAYGROUND_ERRORS.CONFIG, 'transport needs a fetch implementation');
+  if (!Number.isInteger(maxResponseBytes) || maxResponseBytes <= 0) {
+    fail(PLAYGROUND_ERRORS.CONFIG, 'transport maxResponseBytes must be a positive integer',
+      { maxResponseBytes });
+  }
   const base = normaliseBaseUrl(baseUrl);
   if (session !== null) assertSessionHandle(session);
   if (!isPlainObject(extraHeaders)) {
@@ -148,8 +185,13 @@ export function createTransport({ baseUrl, fetchImpl = globalThis.fetch, session
       headers,
       body: body === null ? undefined : JSON.stringify(body),
     });
-    const text = await response.text();
+    const bounded = await readBoundedText(response, maxResponseBytes);
+    const text = bounded.text;
     if (response.status < 200 || response.status >= 300) throw problemFrom(response.status, text);
+    if (bounded.exceeded) {
+      fail(PLAYGROUND_ERRORS.RESPONSE, `response exceeds ${maxResponseBytes} bytes`,
+        { status: response.status });
+    }
     try {
       return JSON.parse(text);
     } catch {
@@ -171,7 +213,8 @@ export function createTransport({ baseUrl, fetchImpl = globalThis.fetch, session
     }
     const response = await send(urlFor(path), { method: 'GET', headers });
     if (response.status < 200 || response.status >= 300) {
-      throw problemFrom(response.status, await response.text());
+      const bounded = await readBoundedText(response, maxResponseBytes);
+      throw problemFrom(response.status, bounded.text);
     }
     if (!response.body) fail(PLAYGROUND_ERRORS.RESPONSE, 'the stream response has no body');
     return response;

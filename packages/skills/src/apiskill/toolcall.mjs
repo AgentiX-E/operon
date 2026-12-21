@@ -11,7 +11,7 @@
 // transport failure and never an executed call. The API key lives only in the
 // Authorization header and is absent from errors and stats.
 
-import { API_SKILL_ERRORS, PlannerError, inputError, isObject, deepFreeze, readBoundedText } from './internal.mjs';
+import { API_SKILL_ERRORS, PlannerError, inputError, isObject, deepFreeze, readBoundedText, cancelResponseBody } from './internal.mjs';
 import { buildEndpointUrl, normalizeHttpHeaders, positiveIntOption } from './chat.mjs';
 import { toMcpTools } from './export.mjs';
 
@@ -334,6 +334,7 @@ export function createToolCallClient(options = {}) {
         signal: controller.signal,
       });
       if (response.status < 200 || response.status >= 300) {
+        await cancelResponseBody(response);
         throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP,
           `tool call endpoint returned HTTP ${response.status}`);
       }

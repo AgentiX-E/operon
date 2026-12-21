@@ -8,7 +8,7 @@
 // back to the deterministic composer when the proposal is not a valid skill.
 
 import {
-  API_SKILL_ERRORS, PlannerError, inputError, isObject, readBoundedText,
+  API_SKILL_ERRORS, PlannerError, inputError, isObject, readBoundedText, cancelResponseBody,
 } from './internal.mjs';
 import {
   API_SKILL_PLANNER_PROMPT, buildEndpointUrl, normalizeHttpHeaders,
@@ -115,6 +115,7 @@ export function createOpenAICompatiblePlanner(options = {}) {
         signal: controller.signal,
       });
       if (response.status < 200 || response.status >= 300) {
+        await cancelResponseBody(response);
         throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP,
           `planner endpoint returned HTTP ${response.status}`);
       }

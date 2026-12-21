@@ -419,3 +419,24 @@ test('planner prompt keeps required lookups, allows argument-distinct repeats an
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('does not replace an endpoint scoped to the resource'), true);
   assert.equal(API_SKILL_PLANNER_REMINDER.includes('repeat an operation only with different arguments'), true);
 });
+
+
+test('chat cancels an unread response body on a non-2xx status', async () => {
+  let cancelled = false;
+  let pulls = 0;
+  const client = createChatClient({
+    model: 'm', baseUrl: 'https://api.example.com',
+    fetchImpl: async () => ({
+      status: 503,
+      headers: new Headers(),
+      body: new ReadableStream({
+        pull(controller) { pulls += 1; controller.enqueue(new TextEncoder().encode('busy')); },
+        cancel() { cancelled = true; },
+      }, { highWaterMark: 0 }),
+    }),
+  });
+  await assert.rejects(() => client.chat([{ role: 'user', content: 'x' }]),
+    (err) => err.code === API_SKILL_ERRORS.PLANNER_HTTP && /HTTP 503/.test(err.message));
+  assert.equal(cancelled, true);
+  assert.equal(pulls, 0);
+});
