@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import net from 'node:net';
 import {
   API_SKILL_ERRORS, HITL_TASK_KINDS, HITL_TASK_STATUSES, HITL_HUB_DEFAULTS, HITL_DECISION_RULES,
@@ -36,6 +37,30 @@ function parseFrames(text) {
       fields[line.slice(0, colon)] = line.slice(colon + 1).trim();
     }
     return { id: fields.id, event: fields.event, data: JSON.parse(fields.data) };
+  });
+}
+
+
+function httpStream(url, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { headers }, (res) => {
+      const client = {
+        res,
+        chunks: [],
+        ended: false,
+        error: null,
+        text() { return Buffer.concat(client.chunks).toString('utf8'); },
+      };
+      client.done = new Promise((done) => {
+        res.on('data', (chunk) => client.chunks.push(chunk));
+        res.on('end', () => { client.ended = true; done(); });
+        res.on('aborted', () => { client.error ??= new Error('aborted'); done(); });
+        res.on('error', (error) => { client.error = error; done(); });
+      });
+      res.pause();
+      resolve(client);
+    });
+    req.on('error', reject);
   });
 }
 
@@ -367,6 +392,9 @@ test('HITL_SERVER validates configuration and answers the REST routes over real 
   assert.equal(HITL_SERVER_DEFAULTS.host, '127.0.0.1');
   assert.equal(HITL_SERVER_DEFAULTS.port, 0);
   assert.equal(HITL_SERVER_DEFAULTS.maxBodyBytes, 65536);
+  assert.equal(HITL_SERVER_DEFAULTS.streamHighWaterMark, 16384);
+  assert.equal(HITL_SERVER_DEFAULTS.maxStreamPendingEvents, 64);
+  assert.equal(HITL_SERVER_DEFAULTS.maxStreamPendingBytes, 1048576);
   assert.equal(typeof encodeHitlEvent({ id: 1, type: 'CUSTOM', data: { a: 1 } }), 'string');
 
   for (const options of [null, [], 'x']) {
@@ -385,6 +413,12 @@ test('HITL_SERVER validates configuration and answers the REST routes over real 
   assert.throws(() => createHitlHttpServer({ hub, port: 1.5 }), isCode(INPUT));
   assert.throws(() => createHitlHttpServer({ hub, maxBodyBytes: 0 }), isCode(INPUT));
   assert.throws(() => createHitlHttpServer({ hub, maxBodyBytes: 1.5 }), isCode(INPUT));
+  assert.throws(() => createHitlHttpServer({ hub, streamHighWaterMark: 0 }), isCode(INPUT));
+  assert.throws(() => createHitlHttpServer({ hub, streamHighWaterMark: 1.5 }), isCode(INPUT));
+  assert.throws(() => createHitlHttpServer({ hub, maxStreamPendingEvents: 0 }), isCode(INPUT));
+  assert.throws(() => createHitlHttpServer({ hub, maxStreamPendingEvents: '4' }), isCode(INPUT));
+  assert.throws(() => createHitlHttpServer({ hub, maxStreamPendingBytes: 0 }), isCode(INPUT));
+  assert.throws(() => createHitlHttpServer({ hub, maxStreamPendingBytes: 2.5 }), isCode(INPUT));
 
   const release = hub.open(RELEASE);
   const ask = hub.open({ kind: 'ask', subjectDigest: 'sha256:question-three' });
@@ -663,5 +697,114 @@ test('HITL_SERVER ends active streams on close and isolates an internal failure'
     });
   } finally {
     await failing.close();
+  }
+});
+
+test('HITL_SERVER bounds a slow SSE reader and flushes queued frames when the socket drains', async () => {
+  const hub = createHitlHub({ now: () => 1000 });
+  const task = hub.open({
+    ...RELEASE,
+    subjectDigest: 'sha256:slow-drain',
+    prompt: { blob: 'x'.repeat(4000) },
+  });
+  const server = createHitlHttpServer({
+    hub,
+    streamHighWaterMark: 64,
+    maxStreamPendingEvents: 8,
+    maxStreamPendingBytes: 65536,
+  });
+  try {
+    const { url } = await server.listen();
+    const client = await httpStream(`${url}/hitl/tasks/${task.id}/events`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const answered = hub.answer(task.id, {
+      answerId: 'slow-drain', revision: 1, verdict: 'approve', by: 'alice',
+    });
+    assert.equal(answered.ok, true);
+    // Paused TCP reader: the queue holds the replay remainder and live events.
+    assert.equal(client.ended, false);
+    client.res.resume();
+    await client.done;
+    assert.equal(client.error, null);
+    const frames = parseFrames(client.text());
+    assert.deepEqual(frames.map((frame) => [Number(frame.id), frame.event]), [
+      [1, 'RUN_STARTED'], [2, 'STATE_SNAPSHOT'], [3, 'CUSTOM'],
+      [4, 'STATE_DELTA'], [5, 'CUSTOM'], [6, 'RUN_FINISHED'],
+    ]);
+    assert.deepEqual(frames[5].data, {
+      id: 6, type: 'RUN_FINISHED', taskId: task.id, at: 1000, data: { result: 'approve' },
+    });
+  } finally {
+    await server.closeNow();
+  }
+});
+
+test('HITL_SERVER drops a reader that overflows the event or byte backlog and keeps the replay durable', async () => {
+  const hub = createHitlHub({ now: () => 1000 });
+  const task = hub.open({
+    ...RELEASE,
+    subjectDigest: 'sha256:slow-drop',
+    prompt: { blob: 'y'.repeat(1200) },
+  });
+  assert.equal(hub.answer(task.id, {
+    answerId: 'slow-drop', revision: 1, verdict: 'approve', by: 'alice',
+  }).ok, true);
+
+  const eventBound = createHitlHttpServer({
+    hub, streamHighWaterMark: 64, maxStreamPendingEvents: 1, maxStreamPendingBytes: 1048576,
+  });
+  try {
+    const { url } = await eventBound.listen();
+    await assert.rejects(async () => {
+      const response = await fetch(`${url}/hitl/tasks/${task.id}/events`);
+      await response.text();
+    });
+  } finally {
+    await eventBound.closeNow();
+  }
+
+  const byteBound = createHitlHttpServer({
+    hub, streamHighWaterMark: 64, maxStreamPendingEvents: 8, maxStreamPendingBytes: 128,
+  });
+  try {
+    const { url } = await byteBound.listen();
+    await assert.rejects(async () => {
+      const response = await fetch(`${url}/hitl/tasks/${task.id}/events`);
+      await response.text();
+    });
+  } finally {
+    await byteBound.closeNow();
+  }
+
+  // An open task whose replay overflows is dropped before subscribing; its
+  // events stay in the hub and no subscription is retained.
+  const openTask = hub.open({
+    ...RELEASE,
+    subjectDigest: 'sha256:slow-drop-open',
+    prompt: { blob: 'z'.repeat(1200) },
+  });
+  const openOverflow = createHitlHttpServer({
+    hub, streamHighWaterMark: 64, maxStreamPendingEvents: 1, maxStreamPendingBytes: 1048576,
+  });
+  try {
+    const { url } = await openOverflow.listen();
+    await assert.rejects(async () => {
+      const response = await fetch(`${url}/hitl/tasks/${openTask.id}/events`);
+      await response.text();
+    });
+    assert.equal(hub.get(openTask.id).status, 'open');
+  } finally {
+    await openOverflow.closeNow();
+  }
+
+  // The hub still holds every event: a normal reader replays the full closed task.
+  const healthy = createHitlHttpServer({ hub });
+  try {
+    const { url } = await healthy.listen();
+    const response = await fetch(`${url}/hitl/tasks/${task.id}/events`);
+    const frames = parseFrames(await response.text());
+    assert.deepEqual(frames.map((frame) => Number(frame.id)), [1, 2, 3, 4, 5, 6]);
+  } finally {
+    await healthy.closeNow();
   }
 });

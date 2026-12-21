@@ -15,6 +15,9 @@ export const HITL_SERVER_DEFAULTS = Object.freeze({
   host: '127.0.0.1',
   port: 0,
   maxBodyBytes: 65536,
+  streamHighWaterMark: 16384,
+  maxStreamPendingEvents: 64,
+  maxStreamPendingBytes: 1048576,
 });
 
 const STATUS_FOR_CODE = Object.freeze({
@@ -72,7 +75,10 @@ function readBody(req, maxBodyBytes) {
 
 /**
  * Serve a HITL hub over HTTP and SSE. Options: `hub` (required),
- * `host?`, `port?`, `maxBodyBytes?`.
+ * `host?`, `port?`, `maxBodyBytes?`, `streamHighWaterMark?`,
+ * `maxStreamPendingEvents?`, `maxStreamPendingBytes?`. A slow SSE reader is
+ * bounded to one socket write plus a pending queue; past the queue the stream
+ * is dropped and the client resumes from its durable cursor.
  */
 export function createHitlHttpServer(options = {}) {
   if (!isObject(options)) throw inputError('createHitlHttpServer needs an options object');
@@ -91,6 +97,21 @@ export function createHitlHttpServer(options = {}) {
     ? HITL_SERVER_DEFAULTS.maxBodyBytes : options.maxBodyBytes;
   if (!Number.isInteger(maxBodyBytes) || maxBodyBytes < 1) {
     throw inputError('maxBodyBytes must be a positive integer');
+  }
+  const streamHighWaterMark = options.streamHighWaterMark === undefined
+    ? HITL_SERVER_DEFAULTS.streamHighWaterMark : options.streamHighWaterMark;
+  if (!Number.isInteger(streamHighWaterMark) || streamHighWaterMark < 1) {
+    throw inputError('streamHighWaterMark must be a positive integer');
+  }
+  const maxStreamPendingEvents = options.maxStreamPendingEvents === undefined
+    ? HITL_SERVER_DEFAULTS.maxStreamPendingEvents : options.maxStreamPendingEvents;
+  if (!Number.isInteger(maxStreamPendingEvents) || maxStreamPendingEvents < 1) {
+    throw inputError('maxStreamPendingEvents must be a positive integer');
+  }
+  const maxStreamPendingBytes = options.maxStreamPendingBytes === undefined
+    ? HITL_SERVER_DEFAULTS.maxStreamPendingBytes : options.maxStreamPendingBytes;
+  if (!Number.isInteger(maxStreamPendingBytes) || maxStreamPendingBytes < 1) {
+    throw inputError('maxStreamPendingBytes must be a positive integer');
   }
 
   const streams = new Set();
@@ -130,24 +151,76 @@ export function createHitlHttpServer(options = {}) {
       'cache-control': 'no-store',
       connection: 'keep-alive',
     });
-    for (const event of replay.events) res.write(encodeHitlEvent(event));
-    if (replay.task.status !== 'open') {
+    const stream = {
+      res,
+      pending: [],
+      pendingBytes: 0,
+      draining: false,
+      ending: false,
+      closed: false,
+      unsubscribe: null,
+    };
+    const cleanup = () => {
+      if (stream.closed) return;
+      stream.closed = true;
+      streams.delete(stream);
+      stream.pending.length = 0;
+      stream.pendingBytes = 0;
+      if (stream.unsubscribe !== null) stream.unsubscribe();
+    };
+    const finish = () => {
+      cleanup();
       res.end();
+    };
+    const stop = () => {
+      cleanup();
+      res.destroy();
+    };
+    const flush = () => {
+      while (!stream.closed && !stream.draining && stream.pending.length > 0) {
+        const frame = stream.pending.shift();
+        stream.pendingBytes -= frame.bytes;
+        if (!res.write(frame.text)) stream.draining = true;
+      }
+      if (!stream.closed && !stream.draining && stream.ending) finish();
+    };
+    const writeFrame = (event) => {
+      if (stream.closed) return;
+      const text = encodeHitlEvent(event);
+      if (stream.draining || stream.pending.length > 0) {
+        const bytes = Buffer.byteLength(text);
+        if (stream.pending.length >= maxStreamPendingEvents
+          || stream.pendingBytes + bytes > maxStreamPendingBytes) {
+          stop();
+          return;
+        }
+        stream.pending.push({ text, bytes });
+        stream.pendingBytes += bytes;
+        return;
+      }
+      if (!res.write(text)) stream.draining = true;
+    };
+    res.on('drain', () => {
+      stream.draining = false;
+      flush();
+    });
+    for (const event of replay.events) writeFrame(event);
+    if (replay.task.status !== 'open') {
+      stream.ending = true;
+      flush();
       return;
     }
-    const stream = { res, unsubscribe: null };
+    if (stream.closed) return;
     stream.unsubscribe = hub.subscribe(taskId, (event) => {
-      res.write(encodeHitlEvent(event));
+      writeFrame(event);
       if (event.type === 'RUN_FINISHED') {
-        streams.delete(stream);
-        stream.unsubscribe();
-        res.end();
+        stream.ending = true;
+        flush();
       }
     });
     streams.add(stream);
     req.on('close', () => {
-      streams.delete(stream);
-      stream.unsubscribe();
+      cleanup();
       res.end();
     });
   }
@@ -261,7 +334,7 @@ export function createHitlHttpServer(options = {}) {
     }
   }
 
-  const server = createServer((req, res) => {
+  const server = createServer({ highWaterMark: streamHighWaterMark }, (req, res) => {
     handle(req, res);
   });
 

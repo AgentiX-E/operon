@@ -1013,13 +1013,19 @@ export interface HitlHub {
   subscribe(taskId: string, listener: (event: HitlEvent) => void): () => void;
 }
 export function createHitlHub(options?: { now?: () => number; maxTasks?: number }): HitlHub;
-export const HITL_SERVER_DEFAULTS: Readonly<{ host: string; port: number; maxBodyBytes: number }>;
+export const HITL_SERVER_DEFAULTS: Readonly<{
+  host: string; port: number; maxBodyBytes: number; streamHighWaterMark: number;
+  maxStreamPendingEvents: number; maxStreamPendingBytes: number;
+}>;
 export function encodeHitlEvent(event: HitlEvent): string;
 export function createHitlHttpServer(options: {
   hub: HitlHub;
   host?: string;
   port?: number;
   maxBodyBytes?: number;
+  streamHighWaterMark?: number;
+  maxStreamPendingEvents?: number;
+  maxStreamPendingBytes?: number;
 }): {
   server: unknown;
   listen(): Promise<{ host: string; port: number; url: string }>;
