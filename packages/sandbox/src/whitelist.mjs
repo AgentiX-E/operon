@@ -253,7 +253,17 @@ export function createMemoryWhitelistStore(initial = emptyState()) {
 }
 
 export function createFileWhitelistStore(file, { lockFile = `${file}.lock`, staleLockMs = 30000, now = () => Date.now() } = {}) {
-  const readState = () => (existsSync(file) ? validateState(JSON.parse(readFileSync(file, 'utf8'))) : emptyState());
+  const readState = () => {
+    if (!existsSync(file)) return emptyState();
+    let parsed;
+    try {
+      parsed = JSON.parse(readFileSync(file, 'utf8'));
+    } catch (error) {
+      throw new SandboxError(SANDBOX_ERRORS.REQUEST_INVALID,
+        `whitelist state ${file} cannot be read: ${error.message}`);
+    }
+    return validateState(parsed);
+  };
 
   const acquire = () => {
     try {

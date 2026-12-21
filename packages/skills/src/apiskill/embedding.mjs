@@ -9,7 +9,7 @@
 // fallback so the hybrid retrieval path runs without a provider.
 
 import {
-  API_SKILL_ERRORS, ApiSkillError, inputError, isObject,
+  API_SKILL_ERRORS, ApiSkillError, inputError, isObject, readBoundedText,
 } from './internal.mjs';
 import { buildEndpointUrl, normalizeHttpHeaders, positiveIntOption } from './chat.mjs';
 
@@ -134,17 +134,19 @@ export function createEmbeddingClient(options = {}) {
   async function readVectors(response, batchLength) {
     let text;
     try {
-      text = await response.text();
+      const bounded = await readBoundedText(response, maxResponseBytes);
+      if (bounded.exceeded) {
+        throw new ApiSkillError(
+          API_SKILL_ERRORS.EMBEDDING_RESPONSE,
+          `embedding response exceeds ${maxResponseBytes} bytes`,
+        );
+      }
+      text = bounded.text;
     } catch (error) {
+      if (error instanceof ApiSkillError) throw error;
       throw new ApiSkillError(
         API_SKILL_ERRORS.EMBEDDING_RESPONSE,
         `embedding response could not be read: ${String(error)}`,
-      );
-    }
-    if (Buffer.byteLength(text, 'utf8') > maxResponseBytes) {
-      throw new ApiSkillError(
-        API_SKILL_ERRORS.EMBEDDING_RESPONSE,
-        `embedding response exceeds ${maxResponseBytes} bytes`,
       );
     }
     let data;

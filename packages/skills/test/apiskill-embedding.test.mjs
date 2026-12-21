@@ -392,3 +392,38 @@ test('createEmbeddingClient tolerates missing and malformed usage without losing
     totalTokens: 6, maxTotalTokens: null, remainingTokens: null,
   });
 });
+
+test('bounded response reading cancels an oversized stream and accepts a fitting stream', async () => {
+  let cancelled = false;
+  let pulls = 0;
+  const oversized = new ReadableStream({
+    pull(controller) {
+      pulls += 1;
+      if (pulls <= 32) controller.enqueue(new TextEncoder().encode('x'.repeat(64)));
+      else controller.close();
+    },
+    cancel() { cancelled = true; },
+  });
+  const rejected = createEmbeddingClient({
+    baseUrl: 'https://api.example.com', model: 'm', maxResponseBytes: 16,
+    fetchImpl: async () => new Response(oversized, { status: 200 }),
+  });
+  await assert.rejects(rejected.embed(['a']), (err) => {
+    return err.code === API_SKILL_ERRORS.EMBEDDING_RESPONSE && /exceeds 16 bytes/.test(err.message);
+  });
+  assert.equal(cancelled, true);
+  assert.ok(pulls < 5, `expected early cancel, pulled ${pulls} chunks`);
+
+  const fitting = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(JSON.stringify({ data: [{ index: 0, embedding: [1, 2] }] })));
+      controller.close();
+    },
+  });
+  const accepted = createEmbeddingClient({
+    baseUrl: 'https://api.example.com', model: 'm', maxResponseBytes: 256,
+    fetchImpl: async () => new Response(fitting, { status: 200 }),
+  });
+  const vectors = await accepted.embed(['a']);
+  assert.deepEqual([...vectors[0]], [1, 2]);
+});

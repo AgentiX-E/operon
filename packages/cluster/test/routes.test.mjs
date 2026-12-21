@@ -56,3 +56,13 @@ test('splitTarget separates path and query string without decoding values twice'
   assert.throws(() => splitTarget('relative'), (err) => err.code === CLUSTER_ERRORS.ROUTE_UNKNOWN);
   assert.throws(() => splitTarget(null), (err) => err.code === CLUSTER_ERRORS.ROUTE_UNKNOWN);
 });
+
+test('splitTarget keeps reserved query names as own data instead of prototype members', () => {
+  const split = splitTarget('/skills/wiki?__proto__=kept&toString=ts&constructor=ctor');
+  assert.equal(Object.getPrototypeOf(split.query), Object.prototype);
+  assert.equal(Object.hasOwn(split.query, '__proto__'), true);
+  assert.equal(split.query.__proto__, 'kept');
+  assert.equal(split.query.toString, 'ts');
+  assert.equal(split.query.constructor, 'ctor');
+  assert.deepEqual(Object.keys(split.query).sort(), ['__proto__', 'constructor', 'toString'].sort());
+});

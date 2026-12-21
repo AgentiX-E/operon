@@ -548,3 +548,20 @@ test('egress policy enforces method scopes and keeps host-wide rules unchanged',
   );
   assert.deepEqual(createEgressRule({ host: 'm.example', methods: ['post', 'get'] }, nowMs).methods, ['GET', 'POST']);
 });
+
+test('file whitelist store refuses syntactically corrupt state by name and releases its lock', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-sb-corrupt-'));
+  try {
+    const file = join(dir, 'egress.json');
+    const lockFile = `${file}.lock`;
+    writeFileSync(file, '{"schemaVersion":1,"entries":[');
+    const store = createFileWhitelistStore(file);
+    assert.throws(() => store.read(), isCode(SANDBOX_ERRORS.REQUEST_INVALID));
+    assert.throws(() => store.digest(), isCode(SANDBOX_ERRORS.REQUEST_INVALID));
+    assert.throws(() => store.update((state) => state), isCode(SANDBOX_ERRORS.REQUEST_INVALID));
+    assert.equal(existsSync(lockFile), false);
+    assert.equal(readFileSync(file, 'utf8'), '{"schemaVersion":1,"entries":[');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

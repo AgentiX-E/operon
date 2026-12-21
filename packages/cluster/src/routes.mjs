@@ -221,7 +221,11 @@ export function splitTarget(target) {
   const queryString = mark === -1 ? '' : target.slice(mark + 1);
   const query = {};
   if (mark !== -1) {
-    for (const [key, value] of new URLSearchParams(queryString)) query[key] = value;
+    for (const [key, value] of new URLSearchParams(queryString)) {
+      // Query names are untrusted: assigning `__proto__` through the setter
+      // drops the parameter, so every pair becomes an own data property.
+      Object.defineProperty(query, key, { value, enumerable: true, writable: true, configurable: true });
+    }
   }
   return { pathname, query, queryString };
 }

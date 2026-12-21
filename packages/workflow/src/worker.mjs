@@ -85,9 +85,14 @@ export function createWorker({ runtime, functions = {}, workerId = 'worker-1', l
       const step = stepOnce({ program: run.program, pc: run.pc, state: run.state, functions, interrupt });
       const kind = step.fault ? 'RunFailed' : step.waiting ? 'RunSuspended' : step.done ? 'RunCompleted' : 'StepCheckpoint';
       const payloadDigest = hash({ pc: run.pc, effect: step.effect, fault: step.fault });
+      // A loop revisits the same pc with the same effect, so pc and effect
+      // digest alone would fold a later iteration onto the first one's entry
+      // and make its checkpoint regress. The committed position before this
+      // step is the monotonic identity; a retry of the same attempt keeps it.
+      const fromPosition = run.position === null ? runtime.position().committedPosition : run.position;
       const commit = runtime.commitCAS({
         runId,
-        idempotencyKey: `step:${runId}:${run.pc}:${payloadDigest.slice(0, 16)}`,
+        idempotencyKey: `step:${runId}:${fromPosition}:${run.pc}:${payloadDigest.slice(0, 16)}`,
         epoch,
         event: { kind, runId, generation: run.generation, taskPath: String(run.pc) },
         payloadDigest,

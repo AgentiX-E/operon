@@ -8,7 +8,7 @@
 // back to the deterministic composer when the proposal is not a valid skill.
 
 import {
-  API_SKILL_ERRORS, PlannerError, inputError, isObject,
+  API_SKILL_ERRORS, PlannerError, inputError, isObject, readBoundedText,
 } from './internal.mjs';
 import {
   API_SKILL_PLANNER_PROMPT, buildEndpointUrl, normalizeHttpHeaders,
@@ -118,17 +118,18 @@ export function createOpenAICompatiblePlanner(options = {}) {
         throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP,
           `planner endpoint returned HTTP ${response.status}`);
       }
-      text = await response.text();
+      const bounded = await readBoundedText(response, maxResponseBytes);
+      if (bounded.exceeded) {
+        throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE,
+          `planner response exceeds ${maxResponseBytes} bytes`);
+      }
+      text = bounded.text;
     } catch (error) {
       if (error instanceof PlannerError) throw error;
       const reason = controller.signal.aborted ? `timed out after ${timeoutMs}ms` : `failed: ${String(error)}`;
       throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP, `planner request ${reason}`);
     } finally {
       clearTimeout(timer);
-    }
-    if (Buffer.byteLength(text, 'utf8') > maxResponseBytes) {
-      throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE,
-        `planner response exceeds ${maxResponseBytes} bytes`);
     }
     let data;
     try {

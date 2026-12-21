@@ -933,3 +933,14 @@ test('the drafts route requires an open session, validates its body and maps por
     assert.equal(refused.body.code, STREAM_ERRORS.SESSION_UNKNOWN, JSON.stringify(body));
   }
 });
+
+test('redactHeaders keeps a hostile __proto__ header as own data and leaves the prototype alone', () => {
+  const hostile = JSON.parse('{"__proto__":{"x-api-key":"sec_live_hidden"},"x-safe":"ok"}');
+  const out = redactHeaders(hostile);
+  assert.equal(Object.getPrototypeOf(out), Object.prototype);
+  assert.equal(Object.hasOwn(out, '__proto__'), true);
+  assert.equal(out['x-api-key'], undefined);
+  assert.equal(out['x-safe'], 'ok');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(out, '__proto__').value, { 'x-api-key': 'sec_live_hidden' });
+  assert.deepEqual(Object.keys(out), ['__proto__', 'x-safe']);
+});

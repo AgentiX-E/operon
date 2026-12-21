@@ -8,7 +8,7 @@
 // only enters the request header and never appears in errors, stats or output.
 
 import {
-  API_SKILL_ERRORS, PlannerError, inputError, isObject,
+  API_SKILL_ERRORS, PlannerError, inputError, isObject, readBoundedText,
 } from './internal.mjs';
 
 export const API_SKILL_CHAT_SCHEMA = 'operon.apiskill.chat/v1';
@@ -195,16 +195,17 @@ export function createChatClient(options = {}) {
       if (response.status < 200 || response.status >= 300) {
         throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP, `chat endpoint returned HTTP ${response.status}`);
       }
-      text = await response.text();
+      const bounded = await readBoundedText(response, maxResponseBytes);
+      if (bounded.exceeded) {
+        throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE, `chat response exceeds ${maxResponseBytes} bytes`);
+      }
+      text = bounded.text;
     } catch (error) {
       if (error instanceof PlannerError) throw error;
       const reason = controller.signal.aborted ? `timed out after ${timeoutMs}ms` : `failed: ${String(error)}`;
       throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP, `chat request ${reason}`);
     } finally {
       clearTimeout(timer);
-    }
-    if (Buffer.byteLength(text, 'utf8') > maxResponseBytes) {
-      throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE, `chat response exceeds ${maxResponseBytes} bytes`);
     }
     let data;
     try {

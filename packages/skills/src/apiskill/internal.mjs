@@ -96,6 +96,38 @@ export function inputError(message, details = {}) {
   return new ApiSkillError(API_SKILL_ERRORS.INPUT, message, details);
 }
 
+/**
+ * Read a response body as UTF-8 text with a hard byte ceiling. A response that
+ * exposes a stream is read incrementally and cancelled at the ceiling, so an
+ * oversized body cannot be buffered in memory before the size check; simple
+ * response doubles without a stream fall back to `text()`. The caller decides
+ * which named response error an exceeded ceiling is.
+ */
+export async function readBoundedText(response, maxBytes) {
+  if (!response || typeof response.body?.getReader !== 'function') {
+    const text = await response.text();
+    return { text, exceeded: Buffer.byteLength(text, 'utf8') > maxBytes };
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let bytes = 0;
+  let exceeded = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+    if (bytes + chunk.length > maxBytes) {
+      chunks.push(chunk.subarray(0, maxBytes - bytes));
+      exceeded = true;
+      await reader.cancel();
+      break;
+    }
+    chunks.push(chunk);
+    bytes += chunk.length;
+  }
+  return { text: Buffer.concat(chunks).toString('utf8'), exceeded };
+}
+
 /** Recursively freeze a catalog or skill so callers cannot mutate shared state. */
 export function deepFreeze(value) {
   if (value !== null && typeof value === 'object') {

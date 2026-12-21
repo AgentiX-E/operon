@@ -326,3 +326,34 @@ test('two clients sharing a runtime share one idempotency domain without resetti
   );
   assert.equal(clientA.drive(first.runId).status, 'completed');
 });
+
+test('worker advances loop iterations without reusing an earlier step idempotency key', () => {
+  const runtime = createRuntime();
+  const compiled = compileDefinition(make([
+    {
+      name: 'loop',
+      for: {
+        in: '$.input.items',
+        each: 'item',
+        do: [{ name: 'keep', set: { last: '$.vars.item' } }],
+      },
+    },
+  ]));
+  const worker = createWorker({ runtime });
+  worker.addRun('r-loop', compiled, { items: [1, 1, 2] });
+  worker.lease('r-loop', 0);
+  let advances = 0;
+  let step = null;
+  for (let i = 0; i < 40; i += 1) {
+    step = worker.advance('r-loop', 0);
+    advances += 1;
+    if (step.status === 'completed') break;
+  }
+  assert.equal(step.status, 'completed');
+  assert.equal(step.state.vars.last, 2);
+  assert.equal(runtime.journal.verify().ok, true);
+  const entries = runtime.journal.all();
+  // Each advance writes its commit entry and its StepCheckpoint entry.
+  assert.equal(entries.length, advances * 2);
+  assert.deepEqual(entries.map((entry) => entry.lsn), entries.map((_, index) => index + 1));
+});

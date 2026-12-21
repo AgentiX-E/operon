@@ -23,6 +23,16 @@ export const ACTION_ERRORS = {
 
 const fail = (code, message, detail = {}) => Object.assign(new Error(message), { code, ...detail });
 
+// Header names come from the caller; `out[name] = value` on a plain object
+// would route a `__proto__` key through the prototype setter and let an
+// attacker-supplied header object change the result's prototype. Defining an
+// own data property keeps every header name as data and invisible to reads of
+// other names.
+const setOwn = (target, key, value) => {
+  Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+  return target;
+};
+
 /** Values that are credentials rather than session handles. */
 const TOKEN_SHAPED = /^(bearer\s|basic\s|github_pat_|ghp_|gho_|sk-|xox[bap]-|ey[A-Za-z0-9_-]{10,}\.)/i;
 
@@ -39,7 +49,7 @@ export function redactHeaders(headers = {}) {
   for (const [name, value] of Object.entries(headers)) {
     const named = /^(authorization|cookie|x-api-key|x-auth-token)$/i.test(name);
     const valued = typeof value === 'string' && TOKEN_SHAPED.test(value);
-    out[name] = named || valued ? '<redacted:credential>' : value;
+    setOwn(out, name, named || valued ? '<redacted:credential>' : value);
   }
   return out;
 }
