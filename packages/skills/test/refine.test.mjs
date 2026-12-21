@@ -174,3 +174,109 @@ test('directionOf handles a null proposal and ops without a kind', () => {
   assert.equal(unknownOp.rejected[0].code, 'E_SKILL_EDIT_INVALID');
   assert.equal(unknownOp.rejected[0].direction, 'unknown');
 });
+
+test('refineSkill validates preference options and emits digest-only preference records', () => {
+  assert.throws(() => refineSkill(skill(), {}), RefineError);
+  assert.throws(() => refineSkill(skill(), { evaluate: () => 1, evaluateDetail: 'x' }), RefineError);
+  assert.throws(() => refineSkill(skill(), { evaluate: () => 1, preferenceSink: 'x' }), RefineError);
+  assert.throws(() => refineSkill(skill(), { evaluate: () => 1, tieTolerance: -1 }), RefineError);
+  assert.throws(() => refineSkill(skill(), { evaluate: () => 1, tieTolerance: Number.NaN }), RefineError);
+  assert.throws(() => refineSkill(skill(), { evaluate: () => 1, taskDigest: ' ' }), RefineError);
+  assert.throws(() => refineSkill(skill(), { evaluate: () => 1, taskDigest: 5 }), RefineError);
+  assert.throws(() => refineSkill(skill(), { evaluateDetail: () => { throw new Error('baseline'); } }), RefineError);
+
+  const records = [];
+  const result = refineSkill(skill(), {
+    proposals: [
+      { direction: 'improve', ops: [{ kind: 'replace', at: 1, step: { op: 'verify', v: 2 } }] },
+      { direction: 'same', ops: [{ kind: 'delete', at: 1 }] },
+      { direction: 'worse', ops: [{ kind: 'replace', at: 0, step: { op: 'worse' } }] },
+    ],
+    preferenceSink: (record) => records.push(record),
+    taskDigest: 'task-digest-fixture',
+    evaluate(candidate) {
+      if (candidate.steps.some((step) => step.v === 2)) return 0.75;
+      const ops = candidate.steps.map((step) => step.op).join(',');
+      if (ops === 'fetch,post') return 0.75;
+      if (ops === 'fetch,verify,post') return 0.5;
+      return 0.25;
+    },
+  });
+  assert.equal(result.initial, 0.5);
+  assert.equal(result.baseline, 0.75);
+  assert.equal(result.accepted.length, 2);
+  assert.equal(records.length, 3);
+  assert.deepEqual(records.map((record) => record.outcome), ['b', 'tie', 'a']);
+  for (const record of records) {
+    assert.equal(Object.isFrozen(record), true);
+    assert.equal(record.schema, 'operon.skill-preference/1');
+    assert.equal(record.taskDigest, 'task-digest-fixture');
+    assert.equal(/^[0-9a-f]{64}$/.test(record.pairId), true);
+    assert.equal(/^[0-9a-f]{64}$/.test(record.aDigest), true);
+    assert.equal(/^[0-9a-f]{64}$/.test(record.bDigest), true);
+    assert.equal('criterion' in record, false);
+    assert.equal(JSON.stringify(record).includes('fetch'), false);
+  }
+  assert.notEqual(records[0].aDigest, records[0].bDigest);
+  assert.equal(records[1].aDigest, records[0].bDigest);
+  assert.notEqual(records[2].aDigest, records[1].aDigest);
+
+  // no sink: legacy path unchanged and no records emitted
+  const withoutSink = refineSkill(skill(), {
+    proposals: [{ ops: [{ kind: 'replace', at: 0, step: { op: 'a' } }] }],
+    evaluate: () => 0.5,
+  });
+  assert.equal(withoutSink.rejected.length, 1);
+  assert.equal('preferences' in withoutSink, false);
+});
+
+test('refineSkill detail mode turns evaluator errors into abstain and keeps tieTolerance', () => {
+  const records = [];
+  const proposals = [
+    { direction: 'up', ops: [{ kind: 'replace', at: 1, step: { op: 'up' } }] },
+    { direction: 'down', ops: [{ kind: 'replace', at: 0, step: { op: 'down' } }] },
+    { direction: 'tie', ops: [{ kind: 'replace', at: 2, step: { op: 'tie' } }] },
+    { direction: 'throw', ops: [{ kind: 'replace', at: 1, step: { op: 'boom' } }] },
+    { direction: 'bad', ops: [{ kind: 'replace', at: 1, step: { op: 'nan' } }] },
+    { direction: 'null', ops: [{ kind: 'replace', at: 1, step: { op: 'null' } }] },
+  ];
+  const result = refineSkill(skill(), {
+    proposals,
+    maxProposals: 6,
+    tieTolerance: 0.05,
+    preferenceSink: (record) => records.push(record),
+    evaluateDetail(candidate) {
+      const ops = candidate.steps.map((step) => step.op);
+      if (ops.includes('boom')) throw new Error('judge failed');
+      if (ops.includes('nan')) return { score: Number.NaN };
+      if (ops.includes('null')) return null;
+      if (ops.includes('down')) return { score: 0.45, criterion: 'regression' };
+      if (ops.includes('tie')) return { score: 0.65 };
+      if (ops.includes('up')) return { score: 0.65, criterion: 'better' };
+      return { score: 0.5, criterion: 5 };
+    },
+  });
+  assert.equal(result.initial, 0.5);
+  assert.equal(result.accepted.length, 1);
+  assert.equal(result.accepted[0].score, 0.65);
+  assert.equal(result.baseline, 0.65);
+  assert.equal(result.rejected.length, 5);
+  assert.equal(result.rejected.filter((entry) => entry.reason === 'abstain' && entry.score === null).length, 3);
+  assert.equal(result.rejected.some((entry) => entry.reason === 'heldout-not-improved'), true);
+  assert.equal(records.length, 6);
+  assert.deepEqual(records.map((record) => record.outcome), ['b', 'a', 'tie', 'abstain', 'abstain', 'abstain']);
+  assert.equal(records[0].criterion, 'better');
+  assert.equal(records[1].criterion, 'regression');
+  assert.equal('criterion' in records[2], false);
+  assert.equal(records[3].criterion, 'better');
+  assert.equal(records[4].criterion, 'better');
+  assert.equal(records[5].criterion, 'better');
+  const nonStringInitial = refineSkill(skill(), {
+    proposals: [{ direction: 'up', ops: [{ kind: 'replace', at: 1, step: { op: 'up' } }] }],
+    evaluateDetail(candidate) {
+      if (candidate.steps.some((step) => step.op === 'up')) return { score: 0.6, criterion: 'better' };
+      return { score: 0.5, criterion: 5 };
+    },
+  });
+  assert.equal(nonStringInitial.baseline, 0.6);
+});

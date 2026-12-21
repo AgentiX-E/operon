@@ -4,7 +4,7 @@ export { evaluateGates, allowedOps, FORBIDDEN_OPS, FETCH_OPS, PRODUCE_OPS } from
 export { SkillWiki, AliasLedger, buildIndex, search, tokenize, BM25_K1, BM25_B, PATH_PRIOR } from './wiki.mjs';
 export { ingest, candidateFromResource, INGEST_KINDS, IngestError } from './ingest.mjs';
 export { induceSkill, induceVariants } from './induce.mjs';
-export { applyEdit, refineSkill, REFINE_DEFAULTS, RefineError } from './refine.mjs';
+export { applyEdit, refineSkill, REFINE_DEFAULTS, SKILL_PREFERENCE_SCHEMA, RefineError } from './refine.mjs';
 export {
   resolveLifecycleConfig, admitTraces, dueDistill, refineSignal, LIFECYCLE_DEFAULTS,
 } from './lifecycle.mjs';
@@ -47,6 +47,9 @@ export {
   RESTBENCH_BENCHMARK_SCHEMA, scoreRestBenchTask, restBenchRecordsToTasks, summarizeRestBench,
   skillSolutionPaths, bootstrapPairedDelta,
   API_SKILL_JUDGE_SCHEMA, JUDGE_VERDICTS, JUDGE_MODES, buildJudgeMessages, parseJudgeVerdict, evaluateRestBenchWithJudge,
+  JUDGE_PORT_VERSION, JUDGE_PORT_VERDICTS, JUDGE_PORT_EVAL_SCHEMA, JUDGE_AUDIT_DEFAULTS,
+  JudgeError, judgePortDigest, adoptJudgePort, createHeuristicJudgePort,
+  evaluateRestBenchWithJudgePort, wilsonUpper, auditJudgeEvaluation,
   API_SKILL_EMBEDDING_SCHEMA, EMBEDDING_DEFAULTS, createEmbeddingClient,
   createHashedEmbedding, cosineSimilarity,
   RRF_K, reciprocalRankFusion, rankCatalogOperationsHybrid, evaluateRestBenchHybridRecall,

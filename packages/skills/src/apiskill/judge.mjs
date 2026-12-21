@@ -26,7 +26,11 @@ const ANSWER_JUDGE_SYSTEM = 'You are a strict benchmark judge for API-using task
   + 'Judge the outcome the answer states, not its wording; an answer that is evasive, contradicts itself '
   + 'or ignores a stated constraint is incorrect.';
 
-function assertMode(mode) {
+/** The fixed system prompts a judge descriptor hashes. */
+export const JUDGE_PROMPTS = Object.freeze({ path: JUDGE_SYSTEM, answer: ANSWER_JUDGE_SYSTEM });
+
+/** Resolve a judge mode; the only modes are `path` (default) and `answer`. */
+export function resolveJudgeMode(mode) {
   if (mode === undefined) return 'path';
   if (!JUDGE_MODES.includes(mode)) throw inputError(`judge mode ${String(mode)} is not path or answer`);
   return mode;
@@ -35,7 +39,32 @@ function assertMode(mode) {
 function resolveMode(options) {
   if (options === undefined) return 'path';
   if (!isObject(options)) throw inputError('judge options must be an object');
-  return assertMode(options.mode);
+  return resolveJudgeMode(options.mode);
+}
+
+/** Validate judge tasks and return `{ id, task }` pairs with string ids. */
+export function validateJudgeTasks(tasks) {
+  if (!Array.isArray(tasks) || tasks.length === 0) {
+    throw inputError('evaluateRestBenchWithJudge needs at least one task');
+  }
+  const seen = new Set();
+  return tasks.map((task) => {
+    if (!isObject(task) || (typeof task.id !== 'string' && typeof task.id !== 'number')) {
+      throw inputError('judge task needs an id');
+    }
+    const id = String(task.id);
+    if (id === '' || seen.has(id)) throw inputError(`duplicate or empty judge task id ${id}`);
+    seen.add(id);
+    if (typeof task.instruction !== 'string' || task.instruction.trim() === '') {
+      throw inputError(`judge task ${id} needs a non-empty instruction`);
+    }
+    return { id, task };
+  });
+}
+
+/** Select the prediction for a task according to the judge mode. */
+export function judgePredictionOf(predictions, id, mode) {
+  return mode === 'answer' ? answerOf(predictions, id) : predictionOf(predictions, id);
 }
 
 function pathLines(solution) {
@@ -118,36 +147,21 @@ function answerOf(predictions, id) {
  */
 export async function evaluateRestBenchWithJudge(options = {}) {
   if (!isObject(options)) throw inputError('evaluateRestBenchWithJudge needs an options object');
-  const { chat, tasks } = options;
-  const mode = assertMode(options.mode);
+  const { chat } = options;
+  const mode = resolveJudgeMode(options.mode);
   const predictions = options.predictions === undefined ? {} : options.predictions;
   if (!isObject(chat) || typeof chat.chat !== 'function') {
     throw inputError('evaluateRestBenchWithJudge needs a chat client');
   }
-  if (!Array.isArray(tasks) || tasks.length === 0) {
-    throw inputError('evaluateRestBenchWithJudge needs at least one task');
-  }
   if (!isObject(predictions)) {
     throw inputError('evaluateRestBenchWithJudge predictions must be an object');
   }
-  const seen = new Set();
-  const validated = tasks.map((task) => {
-    if (!isObject(task) || (typeof task.id !== 'string' && typeof task.id !== 'number')) {
-      throw inputError('judge task needs an id');
-    }
-    const id = String(task.id);
-    if (id === '' || seen.has(id)) throw inputError(`duplicate or empty judge task id ${id}`);
-    seen.add(id);
-    if (typeof task.instruction !== 'string' || task.instruction.trim() === '') {
-      throw inputError(`judge task ${id} needs a non-empty instruction`);
-    }
-    return { id, task };
-  });
+  const validated = validateJudgeTasks(options.tasks);
   const records = [];
   let judged = 0;
   let correct = 0;
   for (const { id, task } of validated) {
-    const prediction = mode === 'answer' ? answerOf(predictions, id) : predictionOf(predictions, id);
+    const prediction = judgePredictionOf(predictions, id, mode);
     if (prediction === null) {
       records.push({ id, verdict: 'incorrect', correct: false, reason: 'no prediction', judged: false });
       continue;

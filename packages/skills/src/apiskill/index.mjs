@@ -80,6 +80,11 @@ export {
   API_SKILL_JUDGE_SCHEMA, JUDGE_VERDICTS, JUDGE_MODES, buildJudgeMessages, parseJudgeVerdict, evaluateRestBenchWithJudge,
 } from './judge.mjs';
 export {
+  JUDGE_PORT_VERSION, JUDGE_PORT_VERDICTS, JUDGE_PORT_EVAL_SCHEMA, JUDGE_AUDIT_DEFAULTS,
+  JudgeError, judgePortDigest, adoptJudgePort, createHeuristicJudgePort,
+  evaluateRestBenchWithJudgePort, wilsonUpper, auditJudgeEvaluation,
+} from './judge-port.mjs';
+export {
   API_SKILL_EMBEDDING_SCHEMA, EMBEDDING_DEFAULTS, createEmbeddingClient,
   createHashedEmbedding, cosineSimilarity,
 } from './embedding.mjs';

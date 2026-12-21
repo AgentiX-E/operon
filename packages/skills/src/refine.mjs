@@ -5,6 +5,9 @@
 // of refusals instead of spending more holdout evaluations on them.
 
 import { SKILL_ERRORS } from '@agentix-e/operon-specs';
+import { hash } from './hash.mjs';
+
+export const SKILL_PREFERENCE_SCHEMA = 'operon.skill-preference/1';
 
 export const REFINE_DEFAULTS = Object.freeze({
   maxDelta: 2,
@@ -78,26 +81,93 @@ const directionOf = (proposal) => {
 
 /**
  * Run bounded refinement over proposals. `evaluate(skill)` returns the held-out
- * success rate. Returns the accepted skill plus the rejected buffer.
+ * success rate; `evaluateDetail(skill)` may supply `{ score, criterion }` and
+ * lets a thrown or non-finite result become an explicit `abstain` instead of a
+ * hard failure. When `preferenceSink` is given, each evaluated pair emits one
+ * digest-only `operon.skill-preference/1` record (never task or skill text).
  */
 export function refineSkill(skill, {
   proposals = [],
   evaluate,
+  evaluateDetail,
+  preferenceSink,
+  taskDigest,
+  tieTolerance = 0,
   maxDelta = REFINE_DEFAULTS.maxDelta,
   maxProposals = REFINE_DEFAULTS.maxProposals,
   suppressAfter = REFINE_DEFAULTS.suppressAfter,
 } = {}) {
-  if (typeof evaluate !== 'function') throw new RefineError('E_SKILL_EDIT_INVALID', 'evaluate must be a function');
+  if (typeof evaluate !== 'function' && typeof evaluateDetail !== 'function') {
+    throw new RefineError('E_SKILL_EDIT_INVALID', 'evaluate must be a function');
+  }
+  if (evaluateDetail !== undefined && typeof evaluateDetail !== 'function') {
+    throw new RefineError('E_SKILL_EDIT_INVALID', 'evaluateDetail must be a function');
+  }
+  if (preferenceSink !== undefined && typeof preferenceSink !== 'function') {
+    throw new RefineError('E_SKILL_EDIT_INVALID', 'preferenceSink must be a function');
+  }
+  if (typeof tieTolerance !== 'number' || !Number.isFinite(tieTolerance) || tieTolerance < 0) {
+    throw new RefineError('E_SKILL_EDIT_INVALID', 'tieTolerance must be a non-negative finite number');
+  }
+  if (taskDigest !== undefined && (typeof taskDigest !== 'string' || taskDigest.trim() === '')) {
+    throw new RefineError('E_SKILL_EDIT_INVALID', 'taskDigest must be a non-empty string');
+  }
   if (!Array.isArray(proposals)) throw new RefineError('E_SKILL_EDIT_INVALID', 'proposals must be an array');
   if (!Number.isInteger(maxProposals) || maxProposals < 1 || !Number.isInteger(suppressAfter) || suppressAfter < 1) {
     throw new RefineError('E_SKILL_EDIT_INVALID', 'maxProposals and suppressAfter must be positive integers');
   }
-  const initial = evaluate(skill);
-  if (typeof initial !== 'number' || !Number.isFinite(initial)) {
+  const detailMode = typeof evaluateDetail === 'function';
+  const contextDigest = taskDigest ?? hash(skill);
+  const readScore = (candidate) => {
+    if (!detailMode) {
+      const score = evaluate(candidate);
+      if (typeof score !== 'number' || !Number.isFinite(score)) {
+        throw new RefineError('E_SKILL_EDIT_INVALID', 'evaluate must return a finite number');
+      }
+      return { score, abstain: false, criterion: null };
+    }
+    let detail;
+    try {
+      detail = evaluateDetail(candidate);
+    } catch {
+      return { score: null, abstain: true, criterion: null };
+    }
+    if (detail === null || typeof detail !== 'object'
+      || typeof detail.score !== 'number' || !Number.isFinite(detail.score)) {
+      return { score: null, abstain: true, criterion: null };
+    }
+    const criterion = typeof detail.criterion === 'string' && detail.criterion !== '' ? detail.criterion : null;
+    return { score: detail.score, abstain: false, criterion };
+  };
+  const emitPreference = (baselineSkill, candidateSkill, baseline, candidate) => {
+    if (typeof preferenceSink !== 'function') return;
+    const aDigest = hash(baselineSkill);
+    const bDigest = hash(candidateSkill);
+    let outcome = 'abstain';
+    if (!baseline.abstain && !candidate.abstain) {
+      if (candidate.score > baseline.score + tieTolerance) outcome = 'b';
+      else if (baseline.score > candidate.score + tieTolerance) outcome = 'a';
+      else outcome = 'tie';
+    }
+    const criterion = candidate.abstain ? baseline.criterion : candidate.criterion;
+    preferenceSink(Object.freeze({
+      schema: SKILL_PREFERENCE_SCHEMA,
+      pairId: hash({ schema: SKILL_PREFERENCE_SCHEMA, taskDigest: contextDigest, aDigest, bDigest }),
+      taskDigest: contextDigest,
+      aDigest,
+      bDigest,
+      outcome,
+      ...(criterion === null ? {} : { criterion }),
+    }));
+  };
+  const initialDetail = readScore(skill);
+  if (initialDetail.abstain) {
     throw new RefineError('E_SKILL_EDIT_INVALID', 'evaluate must return a finite number');
   }
+  const initial = initialDetail.score;
   let current = skill;
   let baseline = initial;
+  let baselineDetail = initialDetail;
   const accepted = [];
   const rejected = [];
   const suppressed = [];
@@ -118,16 +188,24 @@ export function refineSkill(skill, {
       rejectStreak.set(direction, (rejectStreak.get(direction) ?? 0) + 1);
       continue;
     }
-    const score = evaluate(edited.skill);
-    if (typeof score !== 'number' || !Number.isFinite(score)) {
-      throw new RefineError('E_SKILL_EDIT_INVALID', 'evaluate must return a finite number');
+    const candidateDetail = readScore(edited.skill);
+    emitPreference(current, edited.skill, baselineDetail, candidateDetail);
+    if (candidateDetail.abstain) {
+      rejected.push({
+        index, direction, score: null, code: SKILL_ERRORS.E_SKILL_NO_LIFT, reason: 'abstain',
+      });
+      rejectedBuffer.push({ index, direction, score: null, code: SKILL_ERRORS.E_SKILL_NO_LIFT });
+      rejectStreak.set(direction, (rejectStreak.get(direction) ?? 0) + 1);
+      continue;
     }
+    const score = candidateDetail.score;
     const improves = score > baseline;
     const shorterAtTie = score === baseline && edited.skill.steps.length < current.steps.length;
     if (improves || shorterAtTie) {
       accepted.push({ index, direction, score, reason: improves ? 'heldout-improved' : 'shorter-at-tie' });
       current = edited.skill;
       baseline = score;
+      baselineDetail = candidateDetail;
       rejectStreak.set(direction, 0);
     } else {
       rejected.push({ index, direction, score, code: SKILL_ERRORS.E_SKILL_NO_LIFT, reason: 'heldout-not-improved' });

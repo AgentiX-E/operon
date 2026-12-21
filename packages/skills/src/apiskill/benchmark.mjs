@@ -14,6 +14,8 @@ import { positiveIntOption } from './chat.mjs';
 
 export const RESTBENCH_BENCHMARK_SCHEMA = 'operon.apiskill.benchmark/v1';
 
+const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+
 function collapseBraces(text) {
   let out = '';
   let at = 0;
@@ -171,13 +173,20 @@ export function summarizeRestBench(options = {}) {
   if (!isObject(options)) throw inputError('summarizeRestBench needs an options object');
   const { tasks } = options;
   const predictions = options.predictions === undefined ? {} : options.predictions;
+  const sources = options.sources === undefined ? {} : options.sources;
+  const judgeDigest = options.judgeDigest === undefined ? null : options.judgeDigest;
   if (!Array.isArray(tasks) || tasks.length === 0) {
     throw inputError('summarizeRestBench needs at least one task');
   }
   if (!isObject(predictions)) throw inputError('summarizeRestBench predictions must be an object');
+  if (!isObject(sources)) throw inputError('summarizeRestBench sources must be an object');
+  if (judgeDigest !== null && (typeof judgeDigest !== 'string' || judgeDigest.trim() === '')) {
+    throw inputError('summarizeRestBench judgeDigest must be a non-empty string');
+  }
   const seen = new Set();
   const records = [];
   const strata = new Map();
+  const sourceCounts = { deterministic: 0, judge: 0, none: 0, unspecified: 0 };
   let exactTemplate = 0;
   let exactShape = 0;
   let f1Sum = 0;
@@ -198,6 +207,11 @@ export function summarizeRestBench(options = {}) {
     const score = scoreRestBenchTask({ solution: task.solution, prediction });
     if (score.exactTemplate) exactTemplate += 1;
     if (score.exactShape) exactShape += 1;
+    const source = hasOwn(sources, id) ? sources[id] : 'unspecified';
+    if (!hasOwn(sourceCounts, source)) {
+      throw inputError(`summarizeRestBench source ${String(source)} is not a known provenance`);
+    }
+    sourceCounts[source] += 1;
     f1Sum += score.sequenceF1;
     predictedSum += score.predictedSteps;
     goldSum += score.goldSteps;
@@ -233,6 +247,8 @@ export function summarizeRestBench(options = {}) {
     meanSequenceF1: f1Sum / total,
     avgPredictedSteps: predictedSum / total,
     avgGoldSteps: goldSum / total,
+    judgeDigest,
+    sourceCounts,
     byGoldLength,
     tasks: records,
   });

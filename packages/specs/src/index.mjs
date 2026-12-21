@@ -77,6 +77,19 @@ export const BEHAVIOR_ERRORS = Object.freeze({
 
 export const SKILL_GATE_ORDER = Object.freeze(['safety', 'executability', 'completeness', 'lift']);
 
+// The release ordering appends the judge-audit gate after the four quality
+// gates: existing quality-gate ranks stay untouched, and a release under the
+// audited policy cannot proceed without an evaluator identity and calibration.
+export const JUDGE_AUDIT_GATE = 'judge-audited';
+
+export const SKILL_RELEASE_GATE_ORDER = Object.freeze([...SKILL_GATE_ORDER, JUDGE_AUDIT_GATE]);
+
+export const JUDGE_ERRORS = Object.freeze({
+  E_JUDGE_PORT_INVALID: 'E_JUDGE_PORT_INVALID',
+  E_JUDGE_BUDGET_EXHAUSTED: 'E_JUDGE_BUDGET_EXHAUSTED',
+  E_JUDGE_AUDIT_FAILED: 'E_JUDGE_AUDIT_FAILED',
+});
+
 export const SKILL_ERRORS = Object.freeze({
   E_SKILL_UNSAFE: 'E_SKILL_UNSAFE',
   E_SKILL_UNEXECUTABLE: 'E_SKILL_UNEXECUTABLE',

@@ -46,6 +46,13 @@ export const BEHAVIOR_ALLOWED_FIELDS: readonly string[];
 export const BEHAVIOR_ERRORS: Readonly<Record<string, string>>;
 
 export const SKILL_GATE_ORDER: readonly ['safety', 'executability', 'completeness', 'lift'];
+export const JUDGE_AUDIT_GATE: 'judge-audited';
+export const SKILL_RELEASE_GATE_ORDER: readonly ['safety', 'executability', 'completeness', 'lift', 'judge-audited'];
+export const JUDGE_ERRORS: Readonly<{
+  E_JUDGE_PORT_INVALID: 'E_JUDGE_PORT_INVALID';
+  E_JUDGE_BUDGET_EXHAUSTED: 'E_JUDGE_BUDGET_EXHAUSTED';
+  E_JUDGE_AUDIT_FAILED: 'E_JUDGE_AUDIT_FAILED';
+}>;
 export const SKILL_ERRORS: Readonly<Record<string, string>>;
 
 export const VERDICT_STATUSES: readonly ['pass', 'fail', 'needs_human'];

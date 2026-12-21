@@ -240,3 +240,34 @@ test('bootstrapPairedDelta is deterministic, seeded and validates its inputs', (
   assert.throws(() => bootstrapPairedDelta([1], { alpha: 1 }), isCode(API_SKILL_ERRORS.INPUT));
   assert.throws(() => bootstrapPairedDelta([1], { alpha: 'x' }), isCode(API_SKILL_ERRORS.INPUT));
 });
+
+test('summarizeRestBench reports judgeDigest and per-source counts', () => {
+  const tasks = [
+    { id: 'a', instruction: 'one', solution: ['GET /a'] },
+    { id: 'b', instruction: 'two', solution: ['GET /b'] },
+    { id: 'c', instruction: 'three', solution: ['GET /c'] },
+  ];
+  const base = summarizeRestBench({ tasks, predictions: { a: ['GET /a'], b: ['GET /b'] } });
+  assert.equal(base.judgeDigest, null);
+  assert.deepEqual(base.sourceCounts, { deterministic: 0, judge: 0, none: 0, unspecified: 3 });
+
+  const digest = 'a'.repeat(64);
+  const report = summarizeRestBench({
+    tasks,
+    predictions: { a: ['GET /a'], b: ['GET /b'] },
+    judgeDigest: digest,
+    sources: { a: 'deterministic', b: 'judge', extra: 'deterministic' },
+  });
+  assert.equal(report.judgeDigest, digest);
+  assert.deepEqual(report.sourceCounts, { deterministic: 1, judge: 1, none: 0, unspecified: 1 });
+  const noneReport = summarizeRestBench({ tasks, sources: { c: 'none' } });
+  assert.equal(noneReport.sourceCounts.none, 1);
+  assert.equal(noneReport.sourceCounts.unspecified, 2);
+
+  for (const sources of [null, 5, [], { a: 'bogus' }, { a: 7 }]) {
+    assert.throws(() => summarizeRestBench({ tasks, sources }), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  for (const judgeDigest of [5, '', '   ']) {
+    assert.throws(() => summarizeRestBench({ tasks, judgeDigest }), isCode(API_SKILL_ERRORS.INPUT));
+  }
+});

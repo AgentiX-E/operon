@@ -104,7 +104,8 @@ for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'node', 
 }
 
 const required = {
-  specs: ['STORAGE_METHODS', 'ASK_FIELDS', 'ASK_ERRORS', 'BEHAVIOR_FORBIDDEN_FIELDS', 'SKILL_GATE_ORDER', 'NO_POSITION'],
+  specs: ['STORAGE_METHODS', 'ASK_FIELDS', 'ASK_ERRORS', 'BEHAVIOR_FORBIDDEN_FIELDS', 'SKILL_GATE_ORDER',
+    'JUDGE_AUDIT_GATE', 'SKILL_RELEASE_GATE_ORDER', 'JUDGE_ERRORS', 'NO_POSITION'],
   agent: ['createAgent', 'createWorker', 'planToDefinition', 'compileDraft', 'repairDefinition', 'resolveCapabilities',
     'interpretStep', 'runGates', 'commitBatch', 'parseVerdict', 'DecisionGuard', 'createAskEnvelope', 'answerAsk',
     'AskSession', 'toEvents', 'foldAgUiEvents', 'applyJsonPatch', 'BehaviorLog', 'ReviewStore',
@@ -141,6 +142,9 @@ const required = {
     'skillSolutionPaths', 'bootstrapPairedDelta',
     'API_SKILL_JUDGE_SCHEMA', 'JUDGE_VERDICTS', 'JUDGE_MODES', 'buildJudgeMessages', 'parseJudgeVerdict',
     'evaluateRestBenchWithJudge',
+    'SKILL_PREFERENCE_SCHEMA', 'JUDGE_PORT_VERSION', 'JUDGE_PORT_VERDICTS', 'JUDGE_PORT_EVAL_SCHEMA',
+    'JUDGE_AUDIT_DEFAULTS', 'JudgeError', 'judgePortDigest', 'adoptJudgePort', 'createHeuristicJudgePort',
+    'evaluateRestBenchWithJudgePort', 'wilsonUpper', 'auditJudgeEvaluation',
     'API_SKILL_ANSWER_SCHEMA', 'ANSWER_DEFAULTS', 'CATALOG_HTTP_EXECUTOR_DEFAULTS',
     'RESTBENCH_ANSWER_PROMPT', 'createCatalogHttpExecutor', 'runRestBenchAnswerEpisode',
     'API_SKILL_STAFF_PROXY_SCHEMA', 'API_SKILL_STAFF_PROXY_METRICS_SCHEMA', 'STAFF_PROXY_RETRY_DEFAULTS',

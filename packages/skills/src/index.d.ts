@@ -74,12 +74,26 @@ export function induceVariants(traces: Array<Record<string, unknown>>, options?:
   Array<{ context: string; k: number; threshold: number; admitted: string[]; steps: SkillStep[] }>;
 
 export const REFINE_DEFAULTS: Readonly<{ maxDelta: number; maxProposals: number; suppressAfter: number }>;
+export const SKILL_PREFERENCE_SCHEMA: 'operon.skill-preference/1';
 export class RefineError extends Error { code: string; details: Record<string, unknown> }
+export interface SkillPreferenceRecord {
+  schema: 'operon.skill-preference/1';
+  pairId: string;
+  taskDigest: string;
+  aDigest: string;
+  bDigest: string;
+  outcome: 'a' | 'b' | 'tie' | 'abstain';
+  criterion?: string;
+}
 export function applyEdit(skill: Skill, edit: unknown, options?: { maxDelta?: number }):
   { ok: true; skill: Skill } | { ok: false; code: string; reason: string };
 export function refineSkill(skill: Skill, input: {
   proposals?: unknown[];
-  evaluate: (skill: Skill) => number;
+  evaluate?: (skill: Skill) => number;
+  evaluateDetail?: (skill: Skill) => { score: number; criterion?: string } | null | undefined;
+  preferenceSink?: (record: SkillPreferenceRecord) => void;
+  taskDigest?: string;
+  tieTolerance?: number;
   maxDelta?: number;
   maxProposals?: number;
   suppressAfter?: number;
@@ -1219,6 +1233,8 @@ export interface RestBenchSummary {
   meanSequenceF1: number;
   avgPredictedSteps: number;
   avgGoldSteps: number;
+  judgeDigest: string | null;
+  sourceCounts: Readonly<{ deterministic: number; judge: number; none: number; unspecified: number }>;
   byGoldLength: Record<string, RestBenchLengthStratum>;
   tasks: Array<{
     id: string; goldSteps: number; predictedSteps: number;
@@ -1228,6 +1244,8 @@ export interface RestBenchSummary {
 export function summarizeRestBench(options: {
   tasks: Array<Record<string, unknown>>;
   predictions?: Record<string, unknown>;
+  sources?: Record<string, 'deterministic' | 'judge' | 'none'>;
+  judgeDigest?: string;
 }): RestBenchSummary;
 export function skillSolutionPaths(skill: Record<string, unknown>, catalog: ApiCatalog): string[];
 export interface PairedDeltaSummary {
@@ -1265,6 +1283,77 @@ export function evaluateRestBenchWithJudge(options: {
   predictions?: Record<string, unknown>;
   mode?: 'path' | 'answer';
 }): Promise<RestBenchJudgeReport>;
+export const JUDGE_PORT_VERSION: 'operon.apiskill.judge-port/1';
+export const JUDGE_PORT_VERDICTS: ReadonlyArray<'correct' | 'incorrect' | 'unresolved'>;
+export const JUDGE_PORT_EVAL_SCHEMA: 'operon.apiskill.judge-port-eval/v1';
+export const JUDGE_AUDIT_DEFAULTS: Readonly<{
+  minKappa: number; minAuditN: number; maxPositionFlipRate: number;
+  maxFalseAcceptUpper: number; requireSignificance: boolean;
+}>;
+export class JudgeError extends ApiSkillError {}
+export interface JudgePortDescriptor {
+  id: string;
+  promptVersion: string;
+  promptTemplateHash: string;
+  modes: ReadonlyArray<'path' | 'answer'>;
+  outputs: ReadonlyArray<'correct' | 'incorrect' | 'unresolved'>;
+}
+export interface JudgeDecision {
+  verdict: 'correct' | 'incorrect' | 'unresolved';
+  correct: boolean | null;
+  reason: string;
+  score?: number;
+  evidence?: Array<{ field: string; value: string | string[] | null }>;
+  judge?: { id: string; digest: string; promptVersion: string };
+}
+export interface JudgePort extends JudgePortDescriptor {
+  digest: string;
+  decide(task: Record<string, unknown>, prediction: unknown, context?: { mode?: 'path' | 'answer'; swap?: boolean }): Promise<JudgeDecision>;
+}
+export function judgePortDigest(descriptor: Record<string, unknown>): string;
+export function adoptJudgePort(port: JudgePort): Readonly<JudgePort>;
+export function createHeuristicJudgePort(options: {
+  chat: ChatClient; id?: string; promptVersion?: string;
+}): Readonly<JudgePort>;
+export interface JudgePortEvaluationReport {
+  schema: string;
+  mode: 'path' | 'answer';
+  total: number;
+  judged: number;
+  correct: number;
+  incorrect: number;
+  unresolved: number;
+  rate: number;
+  judgedRate: number;
+  unresolvedRate: number;
+  sourceCounts: Readonly<{ deterministic: number; judge: number; none: number; budget: number }>;
+  prefilter: Readonly<{ mode: 'deterministic' | 'none'; hits: number; hitRate: number }>;
+  budget: Readonly<{ maxCalls: number | null; calls: number; exhausted: boolean }>;
+  swap: Readonly<{ enabled: boolean; checked: number; flips: number; flipRate: number; bias: number }>;
+  judge: Readonly<{ id: string; digest: string; promptVersion: string }>;
+  tasks: Array<Record<string, unknown>>;
+}
+export function evaluateRestBenchWithJudgePort(options: {
+  port: JudgePort;
+  tasks: Array<Record<string, unknown>>;
+  predictions?: Record<string, unknown>;
+  mode?: 'path' | 'answer';
+  prefilter?: 'deterministic' | 'none';
+  swapCheck?: boolean;
+  markFlipUnresolved?: boolean;
+  strictBudget?: boolean;
+  budget?: { maxCalls: number };
+}): Promise<JudgePortEvaluationReport>;
+export function wilsonUpper(successes: number, total: number, z?: number): number;
+export function auditJudgeEvaluation(evaluation: Record<string, unknown>, options?: Partial<{
+  minKappa: number; minAuditN: number; maxPositionFlipRate: number;
+  maxFalseAcceptUpper: number; requireSignificance: boolean;
+}>): Readonly<{
+  ok: boolean; code: string | null;
+  checks: Readonly<{ identity: boolean; calibration: boolean; position: boolean; falseAccept: boolean; significance: boolean }>;
+  failures: string[];
+  gate: Record<string, unknown>;
+}>;
 export const API_SKILL_EMBEDDING_SCHEMA: 'operon.apiskill.embedding/v1';
 export const EMBEDDING_DEFAULTS: Readonly<{
   path: string; maxBatch: number; maxRetries: number; baseDelayMs: number;

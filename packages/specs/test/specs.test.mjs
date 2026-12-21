@@ -17,6 +17,13 @@ test('specs exports frozen closed vocabularies with exact sizes', () => {
   assert.equal(specs.ASK_ERRORS.length, 7);
   assert.equal(specs.BEHAVIOR_FORBIDDEN_FIELDS.length, 7);
   assert.deepEqual([...specs.SKILL_GATE_ORDER], ['safety', 'executability', 'completeness', 'lift']);
+  assert.equal(specs.JUDGE_AUDIT_GATE, 'judge-audited');
+  assert.deepEqual([...specs.SKILL_RELEASE_GATE_ORDER], ['safety', 'executability', 'completeness', 'lift', 'judge-audited']);
+  assert.deepEqual(specs.JUDGE_ERRORS, {
+    E_JUDGE_PORT_INVALID: 'E_JUDGE_PORT_INVALID',
+    E_JUDGE_BUDGET_EXHAUSTED: 'E_JUDGE_BUDGET_EXHAUSTED',
+    E_JUDGE_AUDIT_FAILED: 'E_JUDGE_AUDIT_FAILED',
+  });
   assert.equal(specs.NO_POSITION, -1);
   assert.equal(specs.AGUI_EVENT_TYPES.length, 7);
   assert.deepEqual([...specs.PLAYGROUND_ENTRIES], ['build', 'learn', 'import', 'improve']);
@@ -31,7 +38,8 @@ test('specs exports frozen closed vocabularies with exact sizes', () => {
   assert.equal(specs.SKILL_ERRORS.E_SKILL_NO_LIFT, 'E_SKILL_NO_LIFT');
   assert.equal(specs.REVIEW_ERRORS.SELF_REVIEW, 'E_REVIEW_SELF_REVIEW');
   for (const key of ['CAPABILITIES', 'TASK_KINDS', 'STORAGE_METHODS', 'STORAGE_ERRORS', 'ASK_FIELDS',
-    'ASK_ERRORS', 'BEHAVIOR_FORBIDDEN_FIELDS', 'SKILL_GATE_ORDER', 'VERDICT_STATUSES', 'DECISIONS']) {
+    'ASK_ERRORS', 'BEHAVIOR_FORBIDDEN_FIELDS', 'SKILL_GATE_ORDER', 'SKILL_RELEASE_GATE_ORDER', 'JUDGE_ERRORS',
+    'VERDICT_STATUSES', 'DECISIONS']) {
     assert.equal(Object.isFrozen(specs[key]), true, `${key} must be frozen`);
   }
 });
