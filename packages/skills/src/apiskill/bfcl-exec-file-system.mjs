@@ -10,6 +10,20 @@
 import { BfclApiClass, signatures } from './bfcl-exec-base.mjs';
 import { BFCL_LONG_CONTEXT } from './bfcl-long-context.mjs';
 
+const stripTrailingSlashes = (value) => {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+};
+
+const stripSlashes = (value) => {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === 47) start += 1;
+  while (end > start && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(start, end);
+};
+
 const { FILE_CONTENT_EXTENSION, FILES_TAIL_USED, POPULATE_FILE_EXTENSION } = BFCL_LONG_CONTEXT;
 
 const splitLines = (text) => {
@@ -138,7 +152,7 @@ export class GorillaFileSystem extends BfclApiClass {
     if (path === null || path === undefined || path === '.') return this._current_dir;
     if (path === '/') return this.root;
     const fromRoot = path.startsWith('/');
-    const dirs = path.replace(/^\/+|\/+$/g, '').split('/');
+    const dirs = stripSlashes(path).split('/');
     let temp = fromRoot ? this.root : this._current_dir;
     for (const dirName of dirs) {
       const next = temp.getItem(dirName);
@@ -165,7 +179,7 @@ export class GorillaFileSystem extends BfclApiClass {
   }
 
   cd(folder) {
-    let target = String(folder).replace(/\/+$/, '');
+    let target = stripTrailingSlashes(String(folder));
     if (target === '') target = '/';
     if (!['.', '..', '/'].includes(target) && target.includes('/')) {
       return { error: `cd: ${target}: Unsupported path. Only one folder level at a time is supported.` };
@@ -247,7 +261,7 @@ export class GorillaFileSystem extends BfclApiClass {
         if (item instanceof DirectoryNode) walk(item, itemPath);
       }
     };
-    walk(target, String(path).replace(/\/+$/, ''));
+    walk(target, stripTrailingSlashes(String(path)));
     return { matches };
   }
 
