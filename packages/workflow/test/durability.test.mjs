@@ -161,3 +161,31 @@ test('commitCAS defaults the event kind and fields', () => {
   assert.equal(entry.taskPath, '');
   assert.equal(entry.generation, 0);
 });
+
+test('a corrupt or malformed journal file is refused by name at construction', () => {
+  const { dir, file } = tempFile();
+  try {
+    const isCorrupt = (err) => err instanceof WorkflowError && err.code === WORKFLOW_ERRORS.JOURNAL_CORRUPT;
+    writeFileSync(file, '{not json');
+    assert.throws(() => createJournal({ file }), isCorrupt);
+    writeFileSync(file, JSON.stringify({ entries: [] }));
+    assert.throws(() => createJournal({ file }), isCorrupt);
+    for (const entry of [
+      null,
+      'entry',
+      [],
+      { lsn: '1', prev: 'GENESIS', digest: 'd' },
+      { lsn: 1, prev: 7, digest: 'd' },
+      { lsn: 1, prev: 'GENESIS', digest: null },
+      { prev: 'GENESIS', digest: 'd' },
+    ]) {
+      writeFileSync(file, JSON.stringify([entry]));
+      assert.throws(() => createJournal({ file }), isCorrupt);
+    }
+    // A wrong lsn value is a shape-valid entry; verify still names the tampered lsn.
+    writeFileSync(file, JSON.stringify([{ lsn: 9, prev: 'GENESIS', digest: 'd' }]));
+    assert.deepEqual(createJournal({ file }).verify(), { ok: false, lsn: 9, reason: 'lsn' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

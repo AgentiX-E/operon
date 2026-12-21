@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  NODE_ERRORS, SERVE_DEFAULTS, SERVE_SIGNALS, createNodeServer, createNodeStorage,
+  NODE_ERRORS, STORAGE_ERRORS, SERVE_DEFAULTS, SERVE_SIGNALS, createNodeServer, createNodeStorage,
   loadServeConfig, loadTlsMaterial, parseServeArgs, resolveServeOptions, startServe,
 } from '../src/index.mjs';
 
@@ -548,7 +548,7 @@ test('the node binary refuses malformed serve invocations, bad TLS and unreadabl
     writeFileSync(corrupt, '{not json');
     const badJournal = runSync(['--serve', '--file', corrupt]);
     assert.equal(badJournal.status, 1);
-    assert.equal(badJournal.json.code, NODE_ERRORS.INTERNAL);
+    assert.equal(badJournal.json.code, STORAGE_ERRORS.SCHEMA);
 
     // Environment variables configure the listener as well.
     const envPort = runSync(['--serve', '--port', 'bad'], { OPERON_SERVE_PORT: '0' });

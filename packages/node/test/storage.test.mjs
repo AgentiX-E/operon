@@ -354,3 +354,92 @@ test('every port method refuses malformed requests with E_STORAGE_SCHEMA', async
   await schema(storage.promote({ ref: 'r', expectedDigest: '', epoch: 0 }));
   await schema(storage.promote({ ref: 'r', expectedDigest: 'd', epoch: -1 }));
 });
+
+test('a corrupt or malformed persisted state is refused with E_STORAGE_SCHEMA at construction', async () => {
+  const { writeFileSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'operon-node-bad-'));
+  const at = (name, content) => {
+    const file = join(dir, name);
+    writeFileSync(file, content);
+    return file;
+  };
+  const isSchema = (err) => err instanceof StorageError && err.code === STORAGE_ERRORS.SCHEMA;
+  assert.throws(() => createNodeStorage({ file: at('broken.json', '{not json') }), isSchema);
+  assert.throws(() => createNodeStorage({ file: at('array.json', '[]') }), isSchema);
+  const base = () => ({
+    version: 1, head: 0, applied: 0, lastDigest: 'GENESIS', maxEpoch: 0, owner: null,
+    entries: [], checkpoints: {}, idempotency: {}, refs: {}, mirrorCursors: {}, promoted: null,
+  });
+  for (const [label, mutate] of [
+    ['version', (s) => { s.version = 2; }],
+    ['head', (s) => { s.head = -1; }],
+    ['applied', (s) => { s.applied = 1; }],
+    ['applied-type', (s) => { s.applied = 0.5; }],
+    ['lastDigest', (s) => { s.lastDigest = ''; }],
+    ['maxEpoch', (s) => { s.maxEpoch = -1; }],
+    ['owner', (s) => { s.owner = 7; }],
+    ['entries', (s) => { s.entries = {}; }],
+    ['entries-length', (s) => { s.head = 1; }],
+    ['entry-shape', (s) => { s.head = 1; s.applied = 1; s.entries = [null]; }],
+    ['entry-position', (s) => { s.head = 1; s.applied = 1; s.entries = [{ position: 2, digest: 'd', body: 1, epoch: 0 }]; }],
+    ['entry-digest', (s) => { s.head = 1; s.applied = 1; s.entries = [{ position: 1, digest: '', body: 1, epoch: 0 }]; }],
+    ['entry-epoch', (s) => { s.head = 1; s.applied = 1; s.entries = [{ position: 1, digest: 'd', body: 1, epoch: -1 }]; }],
+    ['checkpoints', (s) => { s.checkpoints = []; }],
+    ['checkpoint-value', (s) => { s.checkpoints = { r1: { position: -1, digest: 'd' } }; }],
+    ['checkpoint-shape', (s) => { s.checkpoints = { r1: null }; }],
+    ['idempotency', (s) => { s.idempotency = null; }],
+    ['idempotency-position', (s) => { s.idempotency = { k: { position: 0, digest: 'd', scope: 'content', payloadDigest: 'p' } }; }],
+    ['idempotency-scope', (s) => { s.idempotency = { k: { position: 1, digest: 'd', scope: 'other', payloadDigest: 'p' } }; }],
+    ['idempotency-digest', (s) => { s.idempotency = { k: { position: 1, digest: '', scope: 'content', payloadDigest: 'p' } }; }],
+    ['idempotency-payload', (s) => { s.idempotency = { k: { position: 1, digest: 'd', scope: 'content', payloadDigest: '' } }; }],
+    ['refs', (s) => { s.refs = 5; }],
+    ['ref-shape', (s) => { s.refs = { r: null }; }],
+    ['ref-source', (s) => { s.refs = { r: { sourceCluster: '', upTo: 0, position: 0, digest: 'd' } }; }],
+    ['ref-upTo', (s) => { s.refs = { r: { sourceCluster: 'a', upTo: -1, position: 0, digest: 'd' } }; }],
+    ['ref-position', (s) => { s.refs = { r: { sourceCluster: 'a', upTo: 0, position: -1, digest: 'd' } }; }],
+    ['ref-digest', (s) => { s.refs = { r: { sourceCluster: 'a', upTo: 0, position: 0, digest: '' } }; }],
+    ['cursors', (s) => { s.mirrorCursors = 'x'; }],
+    ['cursor-value', (s) => { s.mirrorCursors = { c: 0 }; }],
+    ['promoted', (s) => { s.promoted = 'yes'; }],
+    ['promoted-ref', (s) => { s.promoted = { ref: '', epoch: 0 }; }],
+    ['promoted-epoch', (s) => { s.promoted = { ref: 'r', epoch: -1 }; }],
+  ]) {
+    const state = base();
+    mutate(state);
+    assert.throws(() => createNodeStorage({ file: at(`${label}.json`, JSON.stringify(state)) }), isSchema, label);
+  }
+});
+
+test('object keys that name inherited members are ordinary dictionary keys in a persisted storage', async () => {
+  const file = tmpStore();
+  const storage = createNodeStorage({ file });
+  const first = await storage.append({
+    epoch: 0, expectedPosition: null, body: { n: 1 }, idempotency: { key: '__proto__', scope: 'content' },
+  });
+  assert.equal(first.replayed, false);
+  assert.equal(first.position, 1);
+  const replay = await storage.append({
+    epoch: 0, expectedPosition: null, body: { n: 1 }, idempotency: { key: '__proto__', scope: 'content' },
+  });
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.position, 1);
+  assert.equal(replay.digest, first.digest);
+  await assert.rejects(
+    storage.append({ epoch: 0, expectedPosition: null, body: { n: 2 }, idempotency: { key: '__proto__', scope: 'content' } }),
+    isCode(STORAGE_ERRORS.IDEMPOTENCY_CONFLICT),
+  );
+  const ckpt = await storage.checkpoint({ runId: 'toString', position: 1, digest: 'd', epoch: 0 });
+  assert.equal(ckpt.written, true);
+  const ckptProto = await storage.checkpoint({ runId: '__proto__', position: 1, digest: 'd', epoch: 0 });
+  assert.equal(ckptProto.written, true);
+
+  // Reload keeps the reserved-key entries as own entries and still folds/compares them.
+  const reopened = createNodeStorage({ file });
+  const again = await reopened.append({
+    epoch: 0, expectedPosition: null, body: { n: 1 }, idempotency: { key: '__proto__', scope: 'content' },
+  });
+  assert.equal(again.replayed, true);
+  assert.equal(again.position, 1);
+  assert.equal((await reopened.checkpoint({ runId: 'toString', position: 1, digest: 'd', epoch: 0 })).written, false);
+  assert.equal((await reopened.checkpoint({ runId: '__proto__', position: 1, digest: 'd', epoch: 0 })).written, false);
+});

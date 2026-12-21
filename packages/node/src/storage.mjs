@@ -40,6 +40,10 @@ const fenced = (epoch, maxEpoch) => new StorageError(STORAGE_ERRORS.EPOCH_FENCED
 const conflict = (message, details = {}) => new StorageError(STORAGE_ERRORS.POSITION_CONFLICT, message, details);
 const notFound = (message, details = {}) => new StorageError(STORAGE_ERRORS.NOT_FOUND, message, details);
 
+// Dictionaries are prototype-free so a reserved member name used as a key
+// (for example an idempotency key of `__proto__`) is an ordinary own entry,
+// never a lookup on Object.prototype.
+const emptyDictionary = () => Object.create(null);
 const freshState = () => ({
   version: 1,
   head: 0,
@@ -48,12 +52,81 @@ const freshState = () => ({
   maxEpoch: 0,
   owner: null,
   entries: [],
-  checkpoints: {},
-  idempotency: {},
-  refs: {},
-  mirrorCursors: {},
+  checkpoints: emptyDictionary(),
+  idempotency: emptyDictionary(),
+  refs: emptyDictionary(),
+  mirrorCursors: emptyDictionary(),
   promoted: null,
 });
+
+function dictionary(source, name, valid, bad) {
+  if (!isObject(source)) throw bad(`${name} must be an object`);
+  const map = emptyDictionary();
+  for (const [key, value] of Object.entries(source)) {
+    if (!valid(value)) throw bad(`${name}.${key} is malformed`);
+    map[key] = value;
+  }
+  return map;
+}
+
+function loadState(file) {
+  if (file === null || !existsSync(file)) return freshState();
+  const bad = (message, details = {}) => schema(`storage file ${file} is malformed: ${message}`, { file, ...details });
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw schema(`storage file ${file} cannot be read: ${error.message}`, { file });
+  }
+  if (!isObject(parsed)) throw bad('state must be an object');
+  if (parsed.version !== 1) throw bad('version must be 1');
+  if (!isIntAtLeast(parsed.head, 0)) throw bad('head must be a non-negative integer');
+  if (!isIntAtLeast(parsed.applied, 0) || parsed.applied > parsed.head) {
+    throw bad('applied must be an integer in [0, head]');
+  }
+  if (!isNonEmptyString(parsed.lastDigest)) throw bad('lastDigest must be a non-empty string');
+  if (!isIntAtLeast(parsed.maxEpoch, 0)) throw bad('maxEpoch must be a non-negative integer');
+  if (!(parsed.owner === null || isNonEmptyString(parsed.owner))) {
+    throw bad('owner must be null or a non-empty string');
+  }
+  if (!Array.isArray(parsed.entries)) throw bad('entries must be an array');
+  if (parsed.entries.length !== parsed.head) throw bad('entries must hold one record per position');
+  parsed.entries.forEach((entry, index) => {
+    if (!isObject(entry) || entry.position !== index + 1 || !isNonEmptyString(entry.digest)
+      || !isJsonValue(entry.body) || !isIntAtLeast(entry.epoch, 0)) {
+      throw bad(`entry ${index + 1} is malformed`, { position: index + 1 });
+    }
+  });
+  const checkpoints = dictionary(parsed.checkpoints, 'checkpoints', (value) => isObject(value)
+    && isIntAtLeast(value.position, 0) && isNonEmptyString(value.digest), bad);
+  const idempotency = dictionary(parsed.idempotency, 'idempotency', (value) => isObject(value)
+    && isIntAtLeast(value.position, 1) && isNonEmptyString(value.digest)
+    && STORAGE_IDEMPOTENCY_SCOPES.includes(value.scope) && isNonEmptyString(value.payloadDigest), bad);
+  const refs = dictionary(parsed.refs, 'refs', (value) => isObject(value)
+    && isNonEmptyString(value.sourceCluster) && isIntAtLeast(value.upTo, 0)
+    && isIntAtLeast(value.position, 0) && isNonEmptyString(value.digest), bad);
+  const mirrorCursors = dictionary(parsed.mirrorCursors, 'mirrorCursors',
+    (value) => isIntAtLeast(value, 1), bad);
+  const { promoted } = parsed;
+  if (!(promoted === null || (isObject(promoted) && isNonEmptyString(promoted.ref)
+    && isIntAtLeast(promoted.epoch, 0)))) {
+    throw bad('promoted must be null or {ref, epoch}');
+  }
+  return {
+    version: 1,
+    head: parsed.head,
+    applied: parsed.applied,
+    lastDigest: parsed.lastDigest,
+    maxEpoch: parsed.maxEpoch,
+    owner: parsed.owner,
+    entries: parsed.entries,
+    checkpoints,
+    idempotency,
+    refs,
+    mirrorCursors,
+    promoted,
+  };
+}
 
 export function createNodeStorage(options = {}) {
   if (!isObject(options)) throw schema('storage options must be an object');
@@ -75,9 +148,7 @@ export function createNodeStorage(options = {}) {
   }
 
   let writable = !readOnly;
-  const state = file !== null && existsSync(file)
-    ? JSON.parse(readFileSync(file, 'utf8'))
-    : freshState();
+  const state = loadState(file);
 
   const persist = () => {
     if (file === null) return;

@@ -8,8 +8,33 @@
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { hash } from './hash.mjs';
+import { WorkflowError, WORKFLOW_ERRORS } from './errors.mjs';
 
 const GENESIS = 'GENESIS';
+
+// A stored log is authority input, not trusted memory: parse and shape-check it
+// before exposing a journal. Digest and linkage mismatches are left to verify()
+// so a tampered entry is reported by its lsn and reason rather than crashing.
+function loadEntries(file) {
+  if (file === null || !existsSync(file)) return [];
+  const corrupt = (message, details = {}) => new WorkflowError(
+    WORKFLOW_ERRORS.JOURNAL_CORRUPT, message, { file, ...details },
+  );
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw corrupt(`journal ${file} cannot be read: ${error.message}`);
+  }
+  if (!Array.isArray(parsed)) throw corrupt(`journal ${file} must hold an array of entries`);
+  parsed.forEach((entry, index) => {
+    const shaped = entry !== null && typeof entry === 'object' && !Array.isArray(entry);
+    if (!shaped || !Number.isInteger(entry.lsn) || typeof entry.prev !== 'string' || typeof entry.digest !== 'string') {
+      throw corrupt(`journal ${file} entry ${index + 1} is malformed`, { lsn: index + 1 });
+    }
+  });
+  return parsed;
+}
 
 function persist(file, entries) {
   mkdirSync(dirname(file), { recursive: true });
@@ -25,7 +50,7 @@ function persist(file, entries) {
 }
 
 export function createJournal({ file = null } = {}) {
-  const entries = file !== null && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+  const entries = loadEntries(file);
   const lastDigest = () => (entries.length > 0 ? entries[entries.length - 1].digest : GENESIS);
 
   return {
