@@ -1325,3 +1325,98 @@ export function runRestBenchAnswerEpisode(options: {
   maxObservationChars?: number;
   maxTokens?: number;
 }): Promise<AnswerEpisodeRecord>;
+export type BfclMultiTurnCategory =
+  | 'multi_turn_base' | 'multi_turn_long_context'
+  | 'multi_turn_miss_func' | 'multi_turn_miss_param';
+export const BFCL_MULTI_TURN_SCHEMA: 'operon.apiskill.bfcl-multi-turn/v1';
+export const BFCL_MULTI_TURN_CATEGORIES: readonly BfclMultiTurnCategory[];
+export interface BfclMultiTurnEvaluation {
+  schema: 'operon.apiskill.bfcl-multi-turn/v1';
+  valid: boolean;
+  errorType: string | null;
+  errors: readonly string[];
+  details?: Record<string, unknown>;
+}
+export function pyValueEquals(left: unknown, right: unknown): boolean;
+export function isEmptyExecuteResponse(responseList: unknown[]): boolean;
+export function evaluateBfclMultiTurn(input: {
+  category: BfclMultiTurnCategory;
+  involvedClasses: string[];
+  initialConfig?: Record<string, unknown>;
+  groundTruth: string[][];
+  modelResults: unknown;
+  decodeStep?: (step: unknown) => string[];
+}): BfclMultiTurnEvaluation;
+export function evaluateBfclMultiTurnIrrelevance(input: {
+  groundTruth: string[][];
+  modelResults: string[][][];
+}): BfclMultiTurnEvaluation;
+export interface BfclWorldSpec {
+  involvedClasses: string[];
+  initialConfig?: Record<string, unknown>;
+  longContext?: boolean;
+}
+export class BfclApiClass {
+  static signatures: Readonly<Record<string, {
+    params: readonly string[]; defaults: Readonly<Record<string, unknown>>;
+  }>>;
+  invoke(name: string, positional?: unknown[], keywords?: Record<string, unknown>): string;
+  stateView(): Record<string, unknown>;
+}
+export const BFCL_API_CLASSES: Readonly<Record<string, typeof BfclApiClass>>;
+export const BFCL_STATELESS_CLASSES: readonly string[];
+export class BfclWorld {
+  constructor(spec: BfclWorldSpec);
+  readonly longContext: boolean;
+  readonly involvedClasses: readonly string[];
+  executeOne(text: string): string;
+  execute(callStrings: string[]): string[];
+  state(): Record<string, Record<string, unknown>>;
+}
+export function createBfclWorld(spec: BfclWorldSpec): BfclWorld;
+export interface ParsedBfclCall {
+  name: string;
+  positional: unknown[];
+  keywords: Record<string, unknown>;
+}
+export function parseBfclCallString(text: string): ParsedBfclCall;
+export function dpsToPrec(dps: number): number;
+export function toStr(value: unknown, dps: number): string;
+export function mpmathLogRepr(value: number, base: number, precision: number): string;
+export const mpmathInternals: Readonly<Record<string, unknown>>;
+export function createTradingBotDefaultState(): Record<string, unknown>;
+export const BFCL_LONG_CONTEXT: Readonly<Record<string, unknown>>;
+export const BFCL_BASE_COSTS: Readonly<Record<string, unknown>>;
+export class PyFloat {
+  constructor(value: number);
+  value: number;
+  valueOf(): number;
+}
+export class PyRaw {
+  constructor(text: string);
+  text: string;
+}
+export function pyFloat(value: number): PyFloat;
+export function num(value: unknown): number;
+export function pyFloatRepr(input: unknown): string;
+export function pyStringRepr(text: string): string;
+export function pyRepr(value: unknown): string;
+export function pyStr(value: unknown): string;
+export function pyJsonDumps(value: unknown): string;
+export function resultString(value: unknown): string;
+export function parsePyJson(text: string): unknown;
+export function parsePyJsonLines(text: string): unknown[];
+export class PyRandom {
+  constructor(seed: number);
+  getrandbits(bits: number): number;
+  randBelow(n: number): number;
+  randint(low: number, high: number): number;
+  random(): number;
+  uniform(low: number, high: number): number;
+}
+export function pyAdd(a: unknown, b: unknown): unknown;
+export function pySub(a: unknown, b: unknown): unknown;
+export function pyMul(a: unknown, b: unknown): unknown;
+export function pyDiv(a: unknown, b: unknown): PyFloat;
+export function pyRound(value: unknown, decimals?: number): unknown;
+export function copyPyValue(value: unknown): unknown;

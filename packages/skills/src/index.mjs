@@ -56,5 +56,12 @@ export {
   HTTP_TRANSPORT_DEFAULTS, HTTP_TRANSPORT_METRICS_SCHEMA, createHttpTransport,
   API_SKILL_TOOL_CALL_SCHEMA, TOOL_CALL_DEFAULTS, TOOL_CHOICES, normalizeOpenAITools, createToolCallClient,
   BFCL_EVALUATOR_SCHEMA, BFCL_CATEGORIES, evaluateBfclResponse, BFCL_RUN_SCHEMA, runBfclArm,
+  BFCL_MULTI_TURN_SCHEMA, BFCL_MULTI_TURN_CATEGORIES, pyValueEquals, isEmptyExecuteResponse,
+  evaluateBfclMultiTurn, evaluateBfclMultiTurnIrrelevance,
+  BFCL_API_CLASSES, BFCL_STATELESS_CLASSES, BfclWorld, createBfclWorld, BfclApiClass,
+  parseBfclCallString, dpsToPrec, toStr, mpmathLogRepr, mpmathInternals,
+  createTradingBotDefaultState, BFCL_LONG_CONTEXT, BFCL_BASE_COSTS,
+  PyFloat, PyRaw, pyFloat, num, pyFloatRepr, pyStringRepr, pyRepr, pyStr, pyJsonDumps, resultString,
+  parsePyJson, parsePyJsonLines, PyRandom, pyAdd, pySub, pyMul, pyDiv, pyRound, copyPyValue,
   catalogGrantImpact, createApiSkillLifecycle,
 } from './apiskill/index.mjs';
