@@ -275,7 +275,7 @@ test('AskUser v1.1 accepts bounded free text, derives Other, and orders check 8 
   assert.deepEqual(rows, [
     { kind: 'option', label: 'CN', displayLabel: 'CN (Recommended)', value: 'cn', recommended: true, header: 'CN' },
     { kind: 'option', label: 'US', displayLabel: 'US', value: 'us', recommended: false, description: 'United States' },
-    { kind: 'other', label: 'Other', value: '__other__', freeText: true, recommended: false },
+    { kind: 'other', label: 'Other', displayLabel: 'Other', value: '__other__', freeText: true, recommended: false },
   ]);
   assert.equal(rows.length, 3);
   assert.equal(freeTextProblem('free'), null);

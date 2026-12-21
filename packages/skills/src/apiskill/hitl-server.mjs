@@ -125,7 +125,11 @@ export function createHitlHttpServer(options = {}) {
     message: `${req.method} ${pathname}`,
   });
   const sendRefusal = (res, outcome) => {
-    sendJson(res, STATUS_FOR_CODE[outcome.code], { code: outcome.code, message: outcome.message });
+    sendJson(res, STATUS_FOR_CODE[outcome.code], {
+      code: outcome.code,
+      message: outcome.message,
+      ...(outcome.details === undefined ? {} : { details: outcome.details }),
+    });
   };
 
   function streamEvents(req, res, url, taskId) {

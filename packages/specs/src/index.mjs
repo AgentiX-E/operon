@@ -59,7 +59,7 @@ export const ASK_ANSWER_FIELDS = Object.freeze([
 export const ASK_FREE_TEXT = Object.freeze({ maxChars: 1000 });
 export const OTHER_VALUE = '__other__';
 export const OTHER_ROW = Object.freeze({
-  kind: 'other', label: 'Other', value: OTHER_VALUE, freeText: true, recommended: false,
+  kind: 'other', label: 'Other', displayLabel: 'Other', value: OTHER_VALUE, freeText: true, recommended: false,
 });
 
 export function canonicalAskJson(value) {

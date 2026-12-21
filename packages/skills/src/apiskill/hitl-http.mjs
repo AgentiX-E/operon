@@ -101,6 +101,7 @@ export function createHitlHttpClient(options = {}) {
       throw new HitlHttpError(API_SKILL_ERRORS.HITL_HTTP,
         aborted ? 'HITL request timed out' : 'HITL request failed', { cause: aborted ? 'timeout' : 'transport' });
     }
+    let parsed;
     try {
       const bounded = await readBoundedText(response, maxResponseBytes);
       const text = bounded.text;
@@ -109,7 +110,6 @@ export function createHitlHttpClient(options = {}) {
         throw new HitlHttpError(API_SKILL_ERRORS.HITL_RESPONSE,
           `HITL response exceeds ${maxResponseBytes} bytes`, { status: response.status });
       }
-      let parsed;
       try {
         parsed = JSON.parse(text);
       } catch {
@@ -120,17 +120,17 @@ export function createHitlHttpClient(options = {}) {
         throw new HitlHttpError(API_SKILL_ERRORS.HITL_RESPONSE, 'HITL response must be a JSON object',
           { status: response.status });
       }
-      return parsed;
     } catch (error) {
+      clearTimeout(timer);
       if (error instanceof HitlHttpError) throw error;
       await cancelResponseBody(response);
       const aborted = controller.signal.aborted || (isObject(error) && error.name === 'AbortError');
       throw new HitlHttpError(API_SKILL_ERRORS.HITL_HTTP,
         aborted ? 'HITL request timed out' : 'HITL response body could not be read',
         { cause: aborted ? 'timeout' : 'transport' });
-    } finally {
-      clearTimeout(timer);
     }
+    clearTimeout(timer);
+    return parsed;
   }
 
   function taskPath(taskId) {

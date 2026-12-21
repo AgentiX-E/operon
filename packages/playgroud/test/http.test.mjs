@@ -219,6 +219,25 @@ test('transport bounds response bodies and cancels an oversized stream', async (
 });
 
 
+test('transport falls back to text() and keeps the byte ceiling without a stream', async () => {
+  const plain = createTransport({
+    baseUrl: 'http://x.test', maxResponseBytes: 64,
+    fetchImpl: async () => ({
+      status: 200, headers: new Headers(), text: async () => JSON.stringify({ ok: true }),
+    }),
+  });
+  assert.deepEqual(await plain.request({ path: '/gateway/snapshot' }), { ok: true });
+
+  const oversized = createTransport({
+    baseUrl: 'http://x.test', maxResponseBytes: 4,
+    fetchImpl: async () => ({
+      status: 200, headers: new Headers(), text: async () => JSON.stringify({ ok: true }),
+    }),
+  });
+  await assert.rejects(() => oversized.request({ path: '/gateway/snapshot' }),
+    code(PLAYGROUND_ERRORS.RESPONSE));
+});
+
 test('normaliseBaseUrl refuses embedded credentials', () => {
   assert.throws(() => normaliseBaseUrl('https://user:secret@example.test'), code(PLAYGROUND_ERRORS.CONFIG));
   assert.throws(() => normaliseBaseUrl('https://user@example.test'), code(PLAYGROUND_ERRORS.CONFIG));

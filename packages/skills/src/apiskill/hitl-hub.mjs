@@ -13,6 +13,7 @@
 // Nothing here reads a clock or opens a socket: the caller injects `now`, so
 // every acceptance run is reproducible.
 
+import { ASK_ANSWER_FIELDS } from '@agentix-e/operon-specs';
 import { hash } from '../hash.mjs';
 import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.mjs';
 
@@ -33,7 +34,6 @@ export const HITL_DECISION_RULES = Object.freeze({
 const isText = (value) => typeof value === 'string' && value.trim() !== '';
 
 function snapshot(task) {
-  const rules = HITL_DECISION_RULES[task.kind];
   return deepFreeze({
     id: task.id,
     kind: task.kind,
@@ -42,8 +42,8 @@ function snapshot(task) {
     revision: task.revision,
     subjectDigest: task.subjectDigest,
     decisionSchema: {
-      allowed: [...rules.allowed],
-      reasonRequiredFor: [...rules.reasonRequiredFor],
+      allowed: [...task.decisionSchema.allowed],
+      reasonRequiredFor: [...task.decisionSchema.reasonRequiredFor],
     },
     prompt: structuredClone(task.prompt),
     binding: structuredClone(task.binding),
@@ -55,14 +55,36 @@ function snapshot(task) {
   });
 }
 
-const refuse = (code, message) => ({ ok: false, code, message });
+const refuse = (code, message, details) => (
+  details === undefined ? { ok: false, code, message } : { ok: false, code, message, details }
+);
+
+function decisionSchemaOf(kind, schema) {
+  if (schema === undefined) return HITL_DECISION_RULES[kind];
+  if (!isObject(schema)) throw inputError('decisionSchema must be an object');
+  if (Object.keys(schema).some((key) => key !== 'allowed' && key !== 'reasonRequiredFor')) {
+    throw inputError('decisionSchema has unknown fields');
+  }
+  if (!Array.isArray(schema.allowed) || schema.allowed.length === 0
+    || schema.allowed.some((verdict) => typeof verdict !== 'string' || verdict === '')) {
+    throw inputError('decisionSchema.allowed must be a non-empty array of strings');
+  }
+  if (!Array.isArray(schema.reasonRequiredFor)
+    || schema.reasonRequiredFor.some((verdict) => typeof verdict !== 'string' || !schema.allowed.includes(verdict))) {
+    throw inputError('decisionSchema.reasonRequiredFor must list allowed verdicts');
+  }
+  return schema;
+}
 
 /**
  * Create an in-memory HITL task hub for `release` and `ask` tasks.
  *
  * Options: `now?` (injected clock, default `Date.now`), `maxTasks?` (bound on
- * open tasks, default 512). Every mutating or reading call returns a frozen
- * snapshot or a typed outcome; a refusal never changes the task.
+ * open tasks, default 512), `onDecision?` (hook called after the hub's own
+ * checks; it may return `{ ok: true, answer? }` or refuse with
+ * `{ ok: false, askCode, message, details? }`). Every mutating or reading call
+ * returns a frozen snapshot or a typed outcome; a refusal never changes the
+ * task.
  */
 export function createHitlHub(options = {}) {
   if (!isObject(options)) throw inputError('createHitlHub needs an options object');
@@ -70,6 +92,10 @@ export function createHitlHub(options = {}) {
   if (typeof now !== 'function') throw inputError('now must be a function');
   const maxTasks = options.maxTasks === undefined ? HITL_HUB_DEFAULTS.maxTasks : options.maxTasks;
   if (!Number.isInteger(maxTasks) || maxTasks < 1) throw inputError('maxTasks must be a positive integer');
+  const onDecision = options.onDecision;
+  if (onDecision !== undefined && typeof onDecision !== 'function') {
+    throw inputError('onDecision must be a function');
+  }
 
   const tasks = new Map();
   const bySubject = new Map();
@@ -116,6 +142,7 @@ export function createHitlHub(options = {}) {
     if (!Number.isInteger(revision) || revision < 1) {
       throw inputError('revision must be a positive integer');
     }
+    const decisionSchema = decisionSchemaOf(task.kind, task.decisionSchema);
 
     const subjectKey = `${task.kind}\u0000${task.subjectDigest}`;
     const existing = bySubject.get(subjectKey);
@@ -130,6 +157,10 @@ export function createHitlHub(options = {}) {
       status: 'open',
       revision,
       subjectDigest: task.subjectDigest,
+      decisionSchema: {
+        allowed: [...decisionSchema.allowed],
+        reasonRequiredFor: [...decisionSchema.reasonRequiredFor],
+      },
       prompt: task.prompt === undefined ? {} : structuredClone(task.prompt),
       binding: task.binding === undefined ? {} : structuredClone(task.binding),
       requestedBy,
@@ -186,8 +217,12 @@ export function createHitlHub(options = {}) {
       by: typeof input.by === 'string' ? input.by : '',
       reason: typeof input.reason === 'string' ? input.reason : null,
     };
+    const askPayload = {};
+    for (const field of ASK_ANSWER_FIELDS) {
+      if (field !== 'answerId' && input[field] !== undefined) askPayload[field] = input[field];
+    }
     const replayKey = `${task.id}\u0000${input.answerId}`;
-    const digest = hash(normalized);
+    const digest = hash({ ...normalized, ask: askPayload });
     const prior = replays.get(replayKey);
     if (prior !== undefined) {
       if (prior !== digest) {
@@ -210,7 +245,7 @@ export function createHitlHub(options = {}) {
       return refuse(API_SKILL_ERRORS.HITL_REVISION_CONFLICT,
         `answer targets revision ${String(normalized.revision)}; task is at ${task.revision}`);
     }
-    const rules = HITL_DECISION_RULES[task.kind];
+    const rules = task.decisionSchema;
     if (!rules.allowed.includes(normalized.verdict)) {
       return refuse(API_SKILL_ERRORS.HITL_ANSWER_INVALID,
         `verdict ${normalized.verdict} is not allowed`);
@@ -224,12 +259,29 @@ export function createHitlHub(options = {}) {
       return refuse(API_SKILL_ERRORS.HITL_ANSWER_INVALID, 'by is required');
     }
 
+    let extraAnswer = {};
+    if (onDecision !== undefined) {
+      const decision = onDecision(snapshot(task), input);
+      if (decision !== undefined && decision !== null) {
+        if (!isObject(decision)) throw inputError('onDecision must return an object or null');
+        if (decision.ok === false) {
+          return refuse(API_SKILL_ERRORS.HITL_ANSWER_INVALID, decision.message, {
+            ...(decision.details === undefined ? {} : decision.details),
+            askCode: decision.askCode,
+          });
+        }
+        if (decision.ok !== true) throw inputError('onDecision outcome must carry ok');
+        if (decision.answer !== undefined) extraAnswer = decision.answer;
+      }
+    }
+
     const recorded = {
       answerId: input.answerId,
       revision: normalized.revision,
       verdict: normalized.verdict,
       by: normalized.by,
       reason: normalized.reason,
+      ...extraAnswer,
       at,
     };
     task.status = 'answered';

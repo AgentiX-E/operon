@@ -59,6 +59,9 @@ export {
   HITL_TASK_KINDS, HITL_TASK_STATUSES, HITL_HUB_DEFAULTS, HITL_DECISION_RULES, createHitlHub,
 } from './hitl-hub.mjs';
 export {
+  ASK_DECISION_SCHEMA, buildAskTask, openAskTask, askDecisionValidator, askTaskView,
+} from './ask-contract.mjs';
+export {
   HITL_SERVER_DEFAULTS, encodeHitlEvent, createHitlHttpServer,
 } from './hitl-server.mjs';
 export {

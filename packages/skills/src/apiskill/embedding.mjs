@@ -241,10 +241,9 @@ export function createEmbeddingClient(options = {}) {
         }
         throw new ApiSkillError(API_SKILL_ERRORS.EMBEDDING_HTTP, `embedding endpoint returned HTTP ${response.status}`);
       }
+      let vectors;
       try {
-        const vectors = await readVectors(response, batch.length);
-        embeddedTexts += batch.length;
-        return vectors.map((vector) => Object.freeze([...vector]));
+        vectors = await readVectors(response, batch.length);
       } catch (error) {
         clearTimeout(timer);
         if (controller.signal.aborted) {
@@ -259,9 +258,10 @@ export function createEmbeddingClient(options = {}) {
           );
         }
         throw error;
-      } finally {
-        clearTimeout(timer);
       }
+      clearTimeout(timer);
+      embeddedTexts += batch.length;
+      return vectors.map((vector) => Object.freeze([...vector]));
     }
   }
 

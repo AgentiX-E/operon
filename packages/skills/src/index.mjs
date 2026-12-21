@@ -41,6 +41,7 @@ export {
   fingerprintCredential, createCredentialGate, createStaffProxy, createStaffProxyClient,
   HITL_HTTP_DEFAULTS, createHitlHttpClient,
   HITL_TASK_KINDS, HITL_TASK_STATUSES, HITL_HUB_DEFAULTS, HITL_DECISION_RULES, createHitlHub,
+  ASK_DECISION_SCHEMA, buildAskTask, openAskTask, askDecisionValidator, askTaskView,
   HITL_SERVER_DEFAULTS, encodeHitlEvent, createHitlHttpServer,
   API_SKILL_CHAT_SCHEMA, API_SKILL_PLANNER_PROMPT, API_SKILL_PLANNER_REMINDER,
   API_SKILL_PLANNER_REPAIR_REMINDER, CHAT_DEFAULTS,

@@ -1012,7 +1012,20 @@ export interface HitlHub {
   events(taskId: string, options?: { after?: number }): HitlEventsOutcome;
   subscribe(taskId: string, listener: (event: HitlEvent) => void): () => void;
 }
-export function createHitlHub(options?: { now?: () => number; maxTasks?: number }): HitlHub;
+export function createHitlHub(options?: {
+  now?: () => number;
+  maxTasks?: number;
+  onDecision?: (task: HitlTask, answer: Record<string, unknown>) =>
+    { ok: true; answer?: Record<string, unknown> } | { ok: false; askCode?: string; message?: string; details?: Record<string, unknown> } | null | undefined;
+}): HitlHub;
+export const ASK_DECISION_SCHEMA: Readonly<{ allowed: readonly string[]; reasonRequiredFor: readonly string[] }>;
+export function buildAskTask(input: Record<string, unknown>): Record<string, unknown>;
+export function openAskTask(hub: HitlHub, input: Record<string, unknown>): HitlTask;
+export function askDecisionValidator(task: HitlTask, answer: Record<string, unknown>): Record<string, unknown>;
+export function askTaskView(task: HitlTask): {
+  id: string; questionId: string; envelope: Record<string, unknown>;
+  rows: readonly Record<string, unknown>[]; rowsDigest: string; verified: boolean;
+} | null;
 export const HITL_SERVER_DEFAULTS: Readonly<{
   host: string; port: number; maxBodyBytes: number; streamHighWaterMark: number;
   maxStreamPendingEvents: number; maxStreamPendingBytes: number;

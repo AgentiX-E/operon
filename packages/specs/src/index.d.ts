@@ -41,7 +41,7 @@ export const ASK_ANSWER_FIELDS: readonly [
 export const ASK_FREE_TEXT: Readonly<{ maxChars: 1000 }>;
 export const OTHER_VALUE: '__other__';
 export const OTHER_ROW: Readonly<{
-  kind: 'other'; label: 'Other'; value: '__other__'; freeText: true; recommended: false;
+  kind: 'other'; label: 'Other'; displayLabel: 'Other'; value: '__other__'; freeText: true; recommended: false;
 }>;
 export type FreeTextProblem = 'not-a-string' | 'empty' | 'too-long' | 'control-char';
 export type PresentationRow = Readonly<{

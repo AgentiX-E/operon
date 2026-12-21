@@ -159,6 +159,7 @@ const required = {
     'reduceApiSkillFacts', 'materializeApiSkillWhitelist',
     'HITL_HTTP_DEFAULTS', 'createHitlHttpClient',
     'HITL_TASK_KINDS', 'HITL_TASK_STATUSES', 'HITL_HUB_DEFAULTS', 'HITL_DECISION_RULES', 'createHitlHub',
+    'ASK_DECISION_SCHEMA', 'buildAskTask', 'openAskTask', 'askDecisionValidator', 'askTaskView',
     'HITL_SERVER_DEFAULTS', 'encodeHitlEvent', 'createHitlHttpServer',
     'CONNECT_TRANSPORT_DEFAULTS', 'createConnectTransport',
     'HTTP_TRANSPORT_DEFAULTS', 'HTTP_TRANSPORT_METRICS_SCHEMA', 'createHttpTransport',

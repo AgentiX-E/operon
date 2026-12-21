@@ -21,7 +21,7 @@ test('specs exports frozen closed vocabularies with exact sizes', () => {
   assert.deepEqual({ ...specs.ASK_FREE_TEXT }, { maxChars: 1000 });
   assert.equal(specs.OTHER_VALUE, '__other__');
   assert.deepEqual({ ...specs.OTHER_ROW }, {
-    kind: 'other', label: 'Other', value: '__other__', freeText: true, recommended: false,
+    kind: 'other', label: 'Other', displayLabel: 'Other', value: '__other__', freeText: true, recommended: false,
   });
   assert.equal(specs.BEHAVIOR_FORBIDDEN_FIELDS.length, 7);
   assert.deepEqual([...specs.SKILL_GATE_ORDER], ['safety', 'executability', 'completeness', 'lift']);
