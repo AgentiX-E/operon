@@ -215,10 +215,12 @@ test('runBfclMultiTurnArm validates options, items and the frozen report contrac
 
 test('runBfclMultiTurnArm feeds third-party client calls back with fallback ids and argument text', async () => {
   let step = 0;
+  const seen = [];
   const client = {
-    call: async () => {
+    call: async (request) => {
       step += 1;
-      if (step === 1) return { calls: [{ name: 'pwd', arguments: {} }] };
+      seen.push(request.messages);
+      if (step === 1) return { calls: [{ name: 'pwd', arguments: {} }], reasoning_content: 'third-party plan' };
       if (step === 2) return { calls: [{ id: '', name: 'pwd', arguments: {} }] };
       return { calls: [], content: 'done' };
     },
@@ -234,6 +236,9 @@ test('runBfclMultiTurnArm feeds third-party client calls back with fallback ids 
   });
   assert.equal(report.passed, 1);
   assert.equal(report.client.requests, 3);
+  assert.equal(seen[1][1].reasoning_content, 'third-party plan');
+  assert.equal(seen[2][1].reasoning_content, 'third-party plan');
+  assert.equal('reasoning_content' in seen[2][3], false);
 
   // Default initialConfig (none supplied) and per-category caps.
   const statelessItem = mathItem({ id: 'noconfig' });
@@ -275,21 +280,24 @@ test('runBfclMultiTurnArm drives a real conversation, executes tools and scores 
       assert.equal(request.tools[0].function.parameters.properties.dir_name.type, 'string');
       reply(res, {
         content: 'Calling mkdir.',
+        reasoning_content: 'think mkdir',
         tool_calls: [toolCall('call_mkdir', 'mkdir', '{"dir_name": "docs2"}')],
       });
     } else if (index === 1) {
       assert.equal(request.messages.length, 3);
       assert.equal(request.messages[1].role, 'assistant');
       assert.equal(request.messages[1].content, 'Calling mkdir.');
+      assert.equal(request.messages[1].reasoning_content, 'think mkdir');
       assert.equal(request.messages[1].tool_calls[0].id, 'call_mkdir');
       assert.equal(request.messages[1].tool_calls[0].function.arguments, '{"dir_name": "docs2"}');
       assert.deepEqual(request.messages[2], {
         role: 'tool', tool_call_id: 'call_mkdir', content: expectedMkdir,
       });
-      reply(res, { content: 'Directory created.' });
+      reply(res, { content: 'Directory created.', reasoning_content: 'mkdir done' });
     } else if (index === 2) {
       assert.equal(request.messages.at(-3).role, 'tool');
       assert.equal(request.messages.at(-2).content, 'Directory created.');
+      assert.equal(request.messages.at(-2).reasoning_content, 'mkdir done');
       assert.equal(request.messages.at(-1).role, 'user');
       assert.equal(request.messages.at(-1).content, 'show the current working directory');
       reply(res, { tool_calls: [toolCall('call_pwd', 'pwd', '{}')] });
@@ -298,6 +306,7 @@ test('runBfclMultiTurnArm drives a real conversation, executes tools and scores 
       assert.equal(last.role, 'tool');
       assert.equal(last.tool_call_id, 'call_pwd');
       assert.equal(last.content, expectedPwd);
+      assert.equal('reasoning_content' in request.messages.at(-2), false);
       reply(res, { content: null, tool_calls: [] });
     }
   }, async ({ baseUrl, requests }) => {

@@ -245,6 +245,7 @@ test('tool-calling client sends native tools and parses valid calls, malformed c
           finish_reason: 'tool_calls',
           message: {
             content: null,
+            reasoning_content: 'need weather data',
             tool_calls: [
               { id: 'call_a', type: 'function', function: { name: 'lookup_weather', arguments: '{"city":"Paris"}' } },
               { type: 'function', function: { name: 'lookup_weather', arguments: '{"city":"Rome"}' } },
@@ -289,6 +290,7 @@ test('tool-calling client sends native tools and parses valid calls, malformed c
     assert.equal(Object.isFrozen(first), true);
     assert.equal(first.schema, API_SKILL_TOOL_CALL_SCHEMA);
     assert.equal(first.content, null);
+    assert.equal(first.reasoningContent, 'need weather data');
     assert.equal(first.finishReason, 'tool_calls');
     assert.deepEqual(first.usage, { promptTokens: 11, completionTokens: 7, totalTokens: 18 });
     assert.equal(first.calls.length, 9);
@@ -323,6 +325,7 @@ test('tool-calling client sends native tools and parses valid calls, malformed c
 
     const second = await client.call(request);
     assert.equal(second.content, 'No tool needed');
+    assert.equal(second.reasoningContent, null);
     assert.deepEqual(second.calls, []);
     assert.equal(second.finishReason, 'stop');
     assert.equal(second.calls.length, 0);
@@ -387,6 +390,9 @@ test('tool-calling client enforces budgets, request shape errors and transport f
     } else if (mode === 'badtools') {
       res.writeHead(200);
       res.end(JSON.stringify({ choices: [{ message: { content: 'x', tool_calls: 'no' } }] }));
+    } else if (mode === 'badreasoning') {
+      res.writeHead(200);
+      res.end(JSON.stringify({ choices: [{ message: { content: 'x', reasoning_content: 5 } }] }));
     } else if (mode === 'huge') {
       res.writeHead(200);
       res.end(JSON.stringify({ choices: [{ message: { content: 'x'.repeat(600) } }] }));
@@ -432,6 +438,7 @@ test('tool-calling client enforces budgets, request shape errors and transport f
       ['badmessage', API_SKILL_ERRORS.PLANNER_RESPONSE, /no message/],
       ['badcontent', API_SKILL_ERRORS.PLANNER_RESPONSE, /content is invalid/],
       ['badtools', API_SKILL_ERRORS.PLANNER_RESPONSE, /tool_calls must be an array/],
+      ['badreasoning', API_SKILL_ERRORS.PLANNER_RESPONSE, /reasoning_content must be a string/],
       ['huge', API_SKILL_ERRORS.PLANNER_RESPONSE, /exceeds 600 bytes/],
     ]) {
       mode = state;

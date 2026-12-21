@@ -202,6 +202,7 @@ export function normalizeOpenAITools(
 export interface ToolCallMessage {
   role: string;
   content: string;
+  reasoning_content?: string;
   tool_calls?: Array<Record<string, unknown>>;
   tool_call_id?: string;
 }
@@ -218,6 +219,7 @@ export interface ToolCallResponse {
   provider: string;
   model: string;
   content: string | Record<string, unknown> | null;
+  reasoningContent: string | null;
   calls: readonly ParsedToolCall[];
   finishReason: string | null;
   usage: { promptTokens: number; completionTokens: number; totalTokens: number };

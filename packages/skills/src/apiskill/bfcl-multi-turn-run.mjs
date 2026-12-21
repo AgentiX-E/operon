@@ -211,7 +211,16 @@ function failureResult(error) {
 function normalizeResponse(response) {
   const calls = isObject(response) && Array.isArray(response.calls) ? response.calls : [];
   const content = isObject(response) && typeof response.content === 'string' ? response.content : null;
-  return { calls, content };
+  // Thinking-mode tool callers (DeepSeek V3.2) require the assistant
+  // `reasoning_content` to be replayed verbatim on later tool-enabled turns.
+  // Accept the camelCase field from `createToolCallClient` and the raw wire
+  // snake_case from third-party clients.
+  let reasoningContent = null;
+  if (isObject(response)) {
+    if (typeof response.reasoningContent === 'string') reasoningContent = response.reasoningContent;
+    else if (typeof response.reasoning_content === 'string') reasoningContent = response.reasoning_content;
+  }
+  return { calls, content, reasoningContent };
 }
 
 function callId(call, index) {
@@ -227,20 +236,23 @@ function recordedStep(calls, content) {
   });
 }
 
-function assistantMessage(calls, content) {
-  if (calls.length === 0) return { role: 'assistant', content: content ?? '' };
-  return {
-    role: 'assistant',
-    content: content ?? '',
-    tool_calls: calls.map((call, index) => ({
-      id: callId(call, index),
-      type: 'function',
-      function: {
-        name: isObject(call) && typeof call.name === 'string' ? call.name : '',
-        arguments: toolCallArgumentText(call) ?? '{}',
-      },
-    })),
-  };
+function assistantMessage(calls, content, reasoningContent) {
+  const message = calls.length === 0
+    ? { role: 'assistant', content: content ?? '' }
+    : {
+      role: 'assistant',
+      content: content ?? '',
+      tool_calls: calls.map((call, index) => ({
+        id: callId(call, index),
+        type: 'function',
+        function: {
+          name: isObject(call) && typeof call.name === 'string' ? call.name : '',
+          arguments: toolCallArgumentText(call) ?? '{}',
+        },
+      })),
+    };
+  if (reasoningContent !== null) message.reasoning_content = reasoningContent;
+  return message;
 }
 
 async function scoreItem(item, config) {
@@ -270,12 +282,12 @@ async function scoreItem(item, config) {
     const steps = [];
     let count = 0;
     for (;;) {
-      const { calls, content } = normalizeResponse(
+      const { calls, content, reasoningContent } = normalizeResponse(
         await config.client.call({ ...requestBase, messages: [...messages], tools: functions }),
       );
       const step = recordedStep(calls, content);
       steps.push(step);
-      messages.push(assistantMessage(calls, content));
+      messages.push(assistantMessage(calls, content, reasoningContent));
       let callStrings;
       try {
         callStrings = decodeBfclModelStep(step);

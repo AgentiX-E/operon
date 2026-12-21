@@ -367,6 +367,14 @@ export function createToolCallClient(options = {}) {
     if (message.tool_calls !== undefined && message.tool_calls !== null && !Array.isArray(message.tool_calls)) {
       throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE, 'tool call message tool_calls must be an array');
     }
+    // Thinking providers (DeepSeek V3.2) return `reasoning_content` alongside
+    // tool calls. The multi-turn protocol must replay that reasoning verbatim
+    // on later tool-enabled requests, so surface it without interpreting it.
+    const reasoningContent = message.reasoning_content === undefined ? null : message.reasoning_content;
+    if (reasoningContent !== null && typeof reasoningContent !== 'string') {
+      throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE,
+        'tool call message reasoning_content must be a string');
+    }
     const rawCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
     const calls = Object.freeze(rawCalls.map((raw, index) => parseToolCall(raw, index)));
     toolCalls += calls.length;
@@ -382,6 +390,7 @@ export function createToolCallClient(options = {}) {
       provider: providerName,
       model: modelName,
       content,
+      reasoningContent,
       calls,
       finishReason: typeof choice.finish_reason === 'string' ? choice.finish_reason : null,
       usage: Object.freeze({ promptTokens: prompt, completionTokens: completion, totalTokens: total }),
