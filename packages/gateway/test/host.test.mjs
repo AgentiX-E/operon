@@ -120,6 +120,23 @@ test('the session store refuses malformed subjects, invalid options and corrupt 
       sessions: { d: { subject: { sub: '', roles: [] }, createdAt: 1, expiresAt: 2, revokedAt: null } },
     }));
     assert.throws(() => createFileSessionStore({ file: corrupt }), isCode(HOST_ERRORS.SESSION_STORE));
+    // A subject field with the wrong type must fail at load, not on every
+    // later resolve where the gateway would surface it as an internal error.
+    for (const subject of [
+      { sub: 'u', roles: [], tenant: 7 },
+      { sub: 'u', roles: [], email: 5 },
+      { sub: 'u', roles: [], department: false },
+    ]) {
+      writeFileSync(corrupt, JSON.stringify({
+        version: 1,
+        sessions: { d: { subject, createdAt: 1, expiresAt: 2, revokedAt: null } },
+      }));
+      assert.throws(
+        () => createFileSessionStore({ file: corrupt, clock: () => 1 }),
+        isCode(HOST_ERRORS.SESSION_STORE),
+        JSON.stringify(subject),
+      );
+    }
   });
 });
 

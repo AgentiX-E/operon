@@ -54,9 +54,12 @@ function loadFile(file) {
     fail(HOST_ERRORS.SESSION_STORE, 'the session store file has an unknown shape', { file });
   }
   for (const [digest, record] of Object.entries(parsed.sessions)) {
-    if (!isPlainObject(record) || !isPlainObject(record.subject) || !nonEmpty(record.subject.sub)
-      || !Array.isArray(record.subject.roles) || record.subject.roles.some((role) => !nonEmpty(role))
-      || !Number.isFinite(record.createdAt) || !Number.isFinite(record.expiresAt)
+    const shaped = isPlainObject(record) && isPlainObject(record.subject)
+      && nonEmpty(record.subject.sub)
+      && Array.isArray(record.subject.roles) && record.subject.roles.every(nonEmpty)
+      && ['tenant', 'email', 'department'].every((field) => record.subject[field] === undefined
+        || record.subject[field] === null || typeof record.subject[field] === 'string');
+    if (!shaped || !Number.isFinite(record.createdAt) || !Number.isFinite(record.expiresAt)
       || !(record.revokedAt === null || Number.isFinite(record.revokedAt))) {
       fail(HOST_ERRORS.SESSION_STORE, 'the session store file carries a malformed record', { file, digest });
     }

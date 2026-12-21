@@ -200,6 +200,15 @@ test('renderer arbitration ranks deterministically and tells the loser', () => {
 test('linkage bus bounds slow subscribers and coalesces them into one snapshot', () => {
   assert.throws(() => new LinkageBus().open(5), isCode(BUS_ERRORS.SESSION));
   assert.throws(() => new LinkageBus().open(''), isCode(BUS_ERRORS.SESSION));
+  assert.equal(BUS_ERRORS.CONFIG, 'E_GATEWAY_CONFIG_INVALID');
+  for (const capacity of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '8', null, {}]) {
+    assert.throws(() => new LinkageBus({ capacity }), isCode(BUS_ERRORS.CONFIG), `capacity ${String(capacity)}`);
+  }
+  for (const options of [null, 'bus', []]) {
+    assert.throws(() => new LinkageBus(options), isCode(BUS_ERRORS.CONFIG), JSON.stringify(options));
+  }
+  assert.equal(new LinkageBus({ capacity: 1 }).capacity, 1);
+  assert.equal(new LinkageBus().capacity, 8);
   const bus = new LinkageBus({ capacity: 2 });
   assert.equal(bus.open('sess-1').seq, 0);
   assert.equal(bus.open('sess-1').seq, 0);
@@ -545,6 +554,72 @@ test('a sessions port makes stream and snapshot verify liveness and adopt live s
   assert.equal(local.gateway.handle({
     method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': 's3' },
   }).status, 200);
+});
+
+test('a sessions port is checked without materializing a stream window on draft and unknown routes', () => {
+  let live = true;
+  const sessions = { get: () => (live ? { sub: 'u1' } : null) };
+  const drafts = {
+    list: () => ({ revision: 0, entries: {}, tombstones: {} }),
+    set: () => true,
+    delete: () => false,
+  };
+  const { gateway, bus } = sampleGateway({ sessions, drafts });
+
+  // A live handle may write drafts after a restart without opening a stream.
+  const draft = gateway.handle({
+    method: 'POST', path: '/gateway/drafts', headers: { 'x-operon-session': 's1' }, body: { op: 'list' },
+  });
+  assert.equal(draft.status, 200);
+  assert.deepEqual(bus.sessions(), []);
+  assert.throws(
+    () => gateway.push({ sessionId: 's1', viewId: 'run.account', payload: { n: 1 } }),
+    isCode(STREAM_ERRORS.SESSION_UNKNOWN),
+  );
+
+  // An unknown route stays a route refusal and also does not adopt a window.
+  const unknown = gateway.handle({
+    method: 'GET', path: '/gateway/unknown', headers: { 'x-operon-session': 's1' },
+  });
+  assert.equal(unknown.status, 404);
+  assert.equal(unknown.body.code, STREAM_ERRORS.ROUTE);
+  assert.deepEqual(bus.sessions(), []);
+
+  // The stream route still adopts the live handle on demand.
+  const stream = gateway.handle({
+    method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': 's1' },
+  });
+  assert.equal(stream.status, 200);
+  assert.deepEqual(bus.sessions(), ['s1']);
+  assert.equal(gateway.push({ sessionId: 's1', viewId: 'run.account', payload: { n: 1 } }).seq, 1);
+
+  // Drafts on the adopted session keep the window, while a handle the port
+  // stops resolving is refused and its retained window is evicted.
+  assert.equal(gateway.handle({
+    method: 'POST', path: '/gateway/drafts', headers: { 'x-operon-session': 's1' }, body: { op: 'list' },
+  }).status, 200);
+  assert.equal(gateway.snapshot('s1').lsn, 1);
+  live = false;
+  const refused = gateway.handle({
+    method: 'POST', path: '/gateway/drafts', headers: { 'x-operon-session': 's1' }, body: { op: 'list' },
+  });
+  assert.equal(refused.status, 404);
+  assert.equal(refused.body.code, STREAM_ERRORS.SESSION_UNKNOWN);
+  assert.equal(gateway.snapshot('s1').lsn, 0);
+
+  // A dead handle on an unknown route is refused by session, not by route,
+  // and without re-opening anything.
+  live = true;
+  assert.equal(gateway.handle({
+    method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': 's1' },
+  }).status, 200);
+  live = false;
+  const deadUnknown = gateway.handle({
+    method: 'GET', path: '/gateway/unknown', headers: { 'x-operon-session': 's1' },
+  });
+  assert.equal(deadUnknown.status, 404);
+  assert.equal(deadUnknown.body.code, STREAM_ERRORS.SESSION_UNKNOWN);
+  assert.equal(gateway.snapshot('s1').lsn, 0);
 });
 
 test('gateway retains a bounded cursor window and folds one consistent world', () => {

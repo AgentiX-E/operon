@@ -205,24 +205,35 @@ export class Gateway {
     }
 
     if (!sessionId) return { status: 400, body: { code: STREAM_ERRORS.SESSION } };
-    if (this.#liveSession(sessionId) === null) {
-      return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
-    }
 
     if (method === 'POST' && path === '/gateway/drafts') {
+      if (!this.#sessionLive(sessionId)) {
+        return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
+      }
       return this.#draftsHandler({ sessionId, body });
     }
 
     if (method === 'GET' && path === '/gateway/stream') {
+      if (this.#liveSession(sessionId) === null) {
+        return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
+      }
       const stream = this.openStream({ sessionId, lastEventId: headers['last-event-id'] ?? null });
       return { status: 200, body: stream, headers: { 'content-type': 'text/event-stream' } };
     }
 
     const snapshotPath = /^\/gateway\/snapshot\/([A-Za-z0-9._-]+)$/.exec(path);
     if (method === 'GET' && snapshotPath) {
+      if (this.#liveSession(sessionId) === null) {
+        return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
+      }
       try { return { status: 200, body: { snapshot: this.snapshotOf(snapshotPath[1], sessionId) } }; } catch (err) { return { status: 404, body: { code: err.code } }; }
     }
 
+    // Any other session-addressed route still checks liveness, but without
+    // opening a stream window for a route that does not serve one.
+    if (!this.#sessionLive(sessionId)) {
+      return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
+    }
     return { status: 404, body: { code: STREAM_ERRORS.ROUTE } };
   }
 
@@ -297,6 +308,23 @@ export class Gateway {
   }
 
   /**
+   * Whether the session is allowed to cross the gateway at all: a wired port
+   * decides, otherwise the local table does. A handle the port stops resolving
+   * loses its retained window here even on a route that never reads it.
+   */
+  #portAllows(sessionId, local) {
+    if (this.#sessionsPort === null) return local !== null;
+    if (this.#sessionsPort.get(sessionId)) return true;
+    if (local !== null) this.#sessions.delete(sessionId);
+    return false;
+  }
+
+  /** Liveness only; never opens or adopts a stream window. */
+  #sessionLive(sessionId) {
+    return this.#portAllows(sessionId, this.#sessions.get(sessionId) ?? null);
+  }
+
+  /**
    * The local window for a session, verified against the injected liveness
    * port when one is wired. A revoked or expired session is refused even if
    * this process opened it earlier, and its retained window is dropped; a live
@@ -304,11 +332,7 @@ export class Gateway {
    */
   #liveSession(sessionId) {
     const local = this.#sessions.get(sessionId) ?? null;
-    if (this.#sessionsPort === null) return local;
-    if (!this.#sessionsPort.get(sessionId)) {
-      if (local !== null) this.#sessions.delete(sessionId);
-      return null;
-    }
+    if (!this.#portAllows(sessionId, local)) return null;
     if (local !== null) return local;
     this.bus.open(sessionId);
     const opened = { events: [] };

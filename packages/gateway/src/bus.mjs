@@ -14,6 +14,7 @@ export const BUS_ERRORS = {
   CLOSED: 'E_GATEWAY_BUS_CLOSED',
   SESSION: 'E_GATEWAY_SESSION_UNKNOWN',
   SUBSCRIBER: 'E_GATEWAY_SUBSCRIBER_UNKNOWN',
+  CONFIG: 'E_GATEWAY_CONFIG_INVALID',
 };
 
 const fail = (code, message, detail = {}) => Object.assign(new Error(message), { code, ...detail });
@@ -25,7 +26,14 @@ export class LinkageBus {
   #subscribers = new Map();
   #closed = false;
 
-  constructor({ capacity = 8 } = {}) {
+  constructor(options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw fail(BUS_ERRORS.CONFIG, 'bus options must be an object', {});
+    }
+    const { capacity = 8 } = options;
+    if (!Number.isInteger(capacity) || capacity < 1) {
+      throw fail(BUS_ERRORS.CONFIG, 'capacity must be a positive integer', { capacity });
+    }
     this.capacity = capacity;
   }
 
