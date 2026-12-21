@@ -173,7 +173,7 @@ Standing process entrypoints: `bin/operon-cluster --serve` and `bin/operon-gatew
 
 Persistence is supplied by the host as a nine-method `StoragePort` (`append`, `read`, `position`, `fold`, `checkpoint`, `fence`, `mirror`, `view`, `promote`). Writes obey a fixed order — idempotent fold → epoch fence → compare-and-set — and reads report the position they observed together with the applied barrier. A host with its own replicated log (for example NovaDB over `db-stack`) implements the port and can assemble only `operon-agent` and `operon-skills`, without importing `operon-node`, `operon-cluster` or `operon-federation`.
 
-While `AgentiX-E/db-stack`, `cortex` and `microglia` are under active development, their packages are consumed through local links; coordinates stay stable after release. Docker and Helm are not required deployment paths.
+While `AgentiX-E/db-stack`, `cortex` and `microglia` are under active development, `@agentix-e/db-node`, `@agentix-e/db-cluster` and `@agentix-e/db-federation` are published at 3.0.0 on npm while the lab still checks out and builds the repository HEAD to test the latest code (the published 3.0.0 packages are the compatibility floor); `cortex` and `microglia` remain unpublished and are consumed through local links or host injection; coordinates stay stable after release. Docker and Helm are not required deployment paths.
 
 ## 13. Observability and evidence
 
