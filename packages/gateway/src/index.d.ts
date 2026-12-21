@@ -145,6 +145,31 @@ export function createDispatcher(input: {
   frames?: Array<{ hop: string; payload: unknown }>;
 }): Dispatcher;
 
+export const DRAFT_ERRORS: Readonly<{
+  UNWIRED: 'E_GATEWAY_DRAFTS_UNWIRED';
+  INPUT: 'E_GATEWAY_DRAFTS_INPUT';
+  LIMIT: 'E_GATEWAY_DRAFTS_LIMIT';
+}>;
+
+export const DRAFT_KEY_MAX: 240;
+export const DRAFT_VALUE_MAX: 262144;
+
+export interface DraftState {
+  revision: number;
+  entries: Record<string, string>;
+  tombstones: Record<string, number>;
+}
+
+export interface DraftsPort {
+  list(sessionId: string): DraftState | null;
+  set(sessionId: string, key: string, value: string): boolean | null;
+  delete(sessionId: string, key: string): boolean | null;
+}
+
+export interface SessionsPort {
+  get(handle: string): unknown | null;
+}
+
 export const STREAM_ERRORS: Readonly<{
   DISABLED: 'E_GATEWAY_DISABLED';
   CONFIG: 'E_GATEWAY_CONFIG_INVALID';
@@ -161,6 +186,7 @@ export const GATEWAY_ROUTES: readonly [
   Readonly<{ method: 'POST'; path: '/gateway/actions' }>,
   Readonly<{ method: 'GET'; path: '/gateway/stream' }>,
   Readonly<{ method: 'GET'; path: '/gateway/snapshot/{viewId}' }>,
+  Readonly<{ method: 'POST'; path: '/gateway/drafts' }>,
 ];
 
 export function foldEvents(events?: BusEvent[]): Record<string, unknown>;
@@ -190,6 +216,8 @@ export class Gateway {
     capabilities?: Capabilities | null;
     retain?: number;
     actions?: ActionPath | null;
+    drafts?: DraftsPort | null;
+    sessions?: SessionsPort | null;
   });
   readonly views: ViewRegistry;
   readonly bus: LinkageBus;

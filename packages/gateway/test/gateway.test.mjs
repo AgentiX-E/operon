@@ -492,6 +492,59 @@ test('gateway configuration validates ports, retain and the capability echo', ()
   }
   const drafts = { list: () => ({}), set: () => true, delete: () => false };
   assert.equal(new Gateway({ views, bus, drafts }).handle({ method: 'POST', path: '/gateway/drafts' }).status, 400);
+  // A sessions port must expose get(handle); any other shape is a wiring bug.
+  for (const bad of ['x', 5, [], {}, { get: 'no' }]) {
+    assert.throws(() => new Gateway({ views, bus, sessions: bad }), isCode(STREAM_ERRORS.CONFIG));
+  }
+  assert.equal(new Gateway({ views, bus, sessions: { get: () => null } }).enabled, true);
+});
+
+test('a sessions port makes stream and snapshot verify liveness and adopt live sessions lazily', () => {
+  let live = true;
+  const checked = [];
+  const sessions = { get(handle) { checked.push(handle); return live ? { sub: 'u1' } : null; } };
+  const { gateway, bus } = sampleGateway({ sessions });
+
+  // A live session is adopted without an earlier openSession call.
+  const adopted = gateway.handle({ method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': 's1' } });
+  assert.equal(adopted.status, 200);
+  assert.equal(adopted.body.mode, 'snapshot');
+  assert.equal(adopted.body.snapshot.lsn, 0);
+  assert.deepEqual(bus.sessions(), ['s1']);
+  gateway.push({ sessionId: 's1', viewId: 'run.account', payload: { n: 1 } });
+  const snap = gateway.handle({
+    method: 'GET', path: '/gateway/snapshot/run.account', headers: { 'x-operon-session': 's1' },
+  });
+  assert.equal(snap.status, 200);
+  assert.equal(snap.body.snapshot.lsn, 1);
+
+  // A port that stops resolving evicts the retained window and refuses.
+  live = false;
+  const gone = gateway.handle({ method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': 's1' } });
+  assert.equal(gone.status, 404);
+  assert.equal(gone.body.code, STREAM_ERRORS.SESSION_UNKNOWN);
+  assert.equal(gateway.snapshot('s1').lsn, 0);
+  const goneSnap = gateway.handle({
+    method: 'GET', path: '/gateway/snapshot/run.account', headers: { 'x-operon-session': 's1' },
+  });
+  assert.equal(goneSnap.status, 404);
+  assert.equal(goneSnap.body.code, STREAM_ERRORS.SESSION_UNKNOWN);
+
+  // A live port with a local window keeps that window's events.
+  live = true;
+  gateway.openSession('s2');
+  gateway.push({ sessionId: 's2', viewId: 'run.account', payload: { n: 2 } });
+  const kept = gateway.handle({ method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': 's2' } });
+  assert.equal(kept.status, 200);
+  assert.equal(kept.body.snapshot.lsn, 1);
+  assert.ok(checked.length >= 5 && checked.includes('s1') && checked.includes('s2')
+    && checked.every((handle) => handle === 's1' || handle === 's2'));
+  // A null port keeps the local window as the only authority.
+  const local = sampleGateway({ sessions: null });
+  local.gateway.openSession('s3');
+  assert.equal(local.gateway.handle({
+    method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': 's3' },
+  }).status, 200);
 });
 
 test('gateway retains a bounded cursor window and folds one consistent world', () => {

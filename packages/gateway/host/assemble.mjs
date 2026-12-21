@@ -67,7 +67,9 @@ export function createHost({
   });
   const dispatcher = createDispatcher({ decisions, run: dispatch, frames });
   const actions = createActionPath({ sessions, pep: pdp, decisions, dispatcher, frames });
-  const gateway = new Gateway({ views, bus, state, enabled, capabilities, retain, actions, drafts });
+  // The host session store is the authority for liveness: the gateway never
+  // serves a stream or snapshot for a revoked or expired handle.
+  const gateway = new Gateway({ views, bus, state, enabled, capabilities, retain, actions, drafts, sessions });
 
   /** Issue a session handle and open its gateway stream session. */
   function openSession(subject, options = {}) {

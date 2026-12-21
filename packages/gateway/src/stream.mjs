@@ -96,13 +96,18 @@ export class Gateway {
 
   #drafts = null;
 
-  constructor({ views, bus, state = null, enabled, capabilities = null, retain = 64, actions = null, drafts = null } = {}) {
+  #sessionsPort = null;
+
+  constructor({ views, bus, state = null, enabled, capabilities = null, retain = 64, actions = null, drafts = null, sessions = null } = {}) {
     if (!views) throw fail(STREAM_ERRORS.CONFIG, 'a gateway needs a view registry', {});
     if (!bus) throw fail(STREAM_ERRORS.CONFIG, 'a gateway needs a linkage bus', {});
     if (!Number.isInteger(retain) || retain < 1) throw fail(STREAM_ERRORS.CONFIG, 'retain must be a positive integer', { retain });
     if (drafts !== null && (typeof drafts !== 'object' || typeof drafts.list !== 'function'
       || typeof drafts.set !== 'function' || typeof drafts.delete !== 'function')) {
       throw fail(STREAM_ERRORS.CONFIG, 'a drafts port provides list, set and delete', {});
+    }
+    if (sessions !== null && (typeof sessions !== 'object' || Array.isArray(sessions) || typeof sessions.get !== 'function')) {
+      throw fail(STREAM_ERRORS.CONFIG, 'a sessions port provides get(handle)', {});
     }
     const active = capabilities === null ? (enabled ?? true) : gatewayEnabledFrom(capabilities);
     this.views = views;
@@ -112,6 +117,7 @@ export class Gateway {
     this.retain = retain;
     this.#actions = actions;
     this.#drafts = drafts;
+    this.#sessionsPort = sessions;
   }
 
   openSession(sessionId) {
@@ -199,7 +205,9 @@ export class Gateway {
     }
 
     if (!sessionId) return { status: 400, body: { code: STREAM_ERRORS.SESSION } };
-    if (!this.#sessions.has(sessionId)) return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
+    if (this.#liveSession(sessionId) === null) {
+      return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
+    }
 
     if (method === 'POST' && path === '/gateway/drafts') {
       return this.#draftsHandler({ sessionId, body });
@@ -286,6 +294,26 @@ export class Gateway {
     }
     if (!this.#actions) return { status: 500, body: { code: ACTION_ERRORS.UNWIRED, detail: 'no policy engine and dispatcher are wired into this gateway' } };
     return this.#actions.post({ headers, body });
+  }
+
+  /**
+   * The local window for a session, verified against the injected liveness
+   * port when one is wired. A revoked or expired session is refused even if
+   * this process opened it earlier, and its retained window is dropped; a live
+   * session this process has not seen (after a restart) gets a fresh window.
+   */
+  #liveSession(sessionId) {
+    const local = this.#sessions.get(sessionId) ?? null;
+    if (this.#sessionsPort === null) return local;
+    if (!this.#sessionsPort.get(sessionId)) {
+      if (local !== null) this.#sessions.delete(sessionId);
+      return null;
+    }
+    if (local !== null) return local;
+    this.bus.open(sessionId);
+    const opened = { events: [] };
+    this.#sessions.set(sessionId, opened);
+    return opened;
   }
 
   #eventsOf(session) {

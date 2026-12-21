@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ViewRegistry, LinkageBus } from '../src/index.mjs';
+import { ViewRegistry, LinkageBus, createGatewayServer } from '../src/index.mjs';
 import {
   createFileSessionStore, createGrantPdp, createFileDecisionStore, createHost,
   createReviewBoard, REVIEW_BOARD_PENDING_MAX,
@@ -883,6 +883,114 @@ test('the assembled host wires the draft route to per-user storage across sessio
   });
 });
 
+
+test('the assembled host enforces session liveness on stream and snapshot routes across revoke, expiry and restart', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-host-live-'));
+  try {
+    let at = 10_000;
+    const makeHost = () => createHost({
+      dir,
+      clock: () => at,
+      sessionTtlMs: 10_000,
+      policies: [],
+      views: new ViewRegistry(),
+      bus: new LinkageBus({ capacity: 8 }),
+    });
+    const host = makeHost();
+    const streamOf = (gateway, handle) => gateway.handle({
+      method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': handle },
+    });
+    const snapOf = (gateway, handle) => gateway.handle({
+      method: 'GET', path: '/gateway/snapshot/run.account', headers: { 'x-operon-session': handle },
+    });
+
+    const live = host.openSession({ sub: 'u1', roles: ['operator'], tenant: 't1' });
+    host.gateway.push({ sessionId: live.handle, viewId: 'run.account', payload: { tenant: 't1', n: 1 } });
+    const ok = streamOf(host.gateway, live.handle);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.mode, 'snapshot');
+    assert.equal(ok.body.snapshot.lsn, 1);
+    assert.equal(snapOf(host.gateway, live.handle).status, 200);
+
+    // Revocation is enforced on every session-addressed route and evicts the retained window.
+    assert.equal(host.sessions.revoke(live.handle), true);
+    for (const refused of [streamOf(host.gateway, live.handle), snapOf(host.gateway, live.handle)]) {
+      assert.equal(refused.status, 404);
+      assert.equal(refused.body.code, STREAM_ERRORS.SESSION_UNKNOWN);
+    }
+    assert.equal(host.gateway.snapshot(live.handle).lsn, 0);
+
+    // Expiry is judged by the host clock, not by whether the gateway opened it.
+    const expiring = host.openSession({ sub: 'u2', roles: ['viewer'] }, { ttlMs: 500 });
+    host.gateway.push({ sessionId: expiring.handle, viewId: 'run.account', payload: { n: 2 } });
+    assert.equal(streamOf(host.gateway, expiring.handle).status, 200);
+    at += 500;
+    const expired = streamOf(host.gateway, expiring.handle);
+    assert.equal(expired.status, 404);
+    assert.equal(expired.body.code, STREAM_ERRORS.SESSION_UNKNOWN);
+
+    // A second host on the same directory adopts a still-live handle with a fresh
+    // local window, because the host session store is the authority.
+    const survivor = host.openSession({ sub: 'u3', roles: ['operator'], tenant: 't1' });
+    host.gateway.push({ sessionId: survivor.handle, viewId: 'run.account', payload: { n: 3 } });
+    const restarted = makeHost();
+    const adopted = streamOf(restarted.gateway, survivor.handle);
+    assert.equal(adopted.status, 200);
+    assert.equal(adopted.body.mode, 'snapshot');
+    assert.equal(adopted.body.snapshot.lsn, 0);
+    restarted.gateway.push({ sessionId: survivor.handle, viewId: 'run.account', payload: { n: 4 } });
+    const afterPush = streamOf(restarted.gateway, survivor.handle);
+    assert.equal(afterPush.body.snapshot.lsn, 1);
+    assert.deepEqual(afterPush.body.snapshot.views, { 'run.account': { n: 4 } });
+    // The drafts route uses the same adopted session after a restart.
+    const draft = restarted.gateway.handle({
+      method: 'POST',
+      path: '/gateway/drafts',
+      headers: { 'x-operon-session': survivor.handle },
+      body: { op: 'set', key: 'k', value: 'v' },
+    });
+    assert.equal(draft.status, 200);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the gateway HTTP edge refuses a revoked session and serves a live one over a real socket', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-host-http-'));
+  let server = null;
+  try {
+    const host = createHost({
+      dir,
+      policies: [],
+      views: new ViewRegistry(),
+      bus: new LinkageBus({ capacity: 8 }),
+    });
+    const live = host.openSession({ sub: 'u1', roles: ['operator'], tenant: 't1' });
+    const doomed = host.openSession({ sub: 'u2', roles: ['operator'], tenant: 't1' });
+    host.gateway.push({ sessionId: live.handle, viewId: 'run.account', payload: { tenant: 't1', n: 1 } });
+    assert.equal(host.sessions.revoke(doomed.handle), true);
+    server = createGatewayServer({ gateway: host.gateway, port: 0 });
+    const listening = await server.listen();
+    const get = (path, handle) => fetch(`${listening.url}${path}`, { headers: { 'x-operon-session': handle } });
+
+    const ok = await get('/gateway/stream', live.handle);
+    assert.equal(ok.status, 200);
+    assert.match(ok.headers.get('content-type') ?? '', /text\/event-stream/);
+    const text = await ok.text();
+    assert.match(text, /event: state_snapshot/);
+    assert.match(text, /"n":1/);
+
+    const revoked = await get('/gateway/stream', doomed.handle);
+    assert.equal(revoked.status, 404);
+    assert.deepEqual(await revoked.json(), { code: STREAM_ERRORS.SESSION_UNKNOWN });
+    const revokedSnap = await get('/gateway/snapshot/run.account', doomed.handle);
+    assert.equal(revokedSnap.status, 404);
+    assert.deepEqual(await revokedSnap.json(), { code: STREAM_ERRORS.SESSION_UNKNOWN });
+  } finally {
+    if (server) await server.closeNow();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('the host accepts injected session, decision and draft stores without a directory', () => {
   withDir((dir) => {
