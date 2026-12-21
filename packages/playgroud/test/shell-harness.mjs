@@ -46,7 +46,14 @@ export function normalizeAx(nodes) {
  */
 export function startShellServer({ gateway, bootSession }) {
   const requests = [];
+  let blocked = false;
+  let blockedCount = 0;
   const server = createServer(async (req, res) => {
+    if (blocked) {
+      blockedCount += 1;
+      req.socket.destroy();
+      return;
+    }
     const url = new URL(req.url, 'http://127.0.0.1');
     const pathname = decodeURIComponent(url.pathname);
     requests.push({ method: req.method, path: pathname, query: url.search, headers: req.headers });
@@ -106,6 +113,8 @@ export function startShellServer({ gateway, bootSession }) {
       resolveListen({
         url: `http://127.0.0.1:${port}`,
         requests,
+        setBlocked: (value) => { blocked = Boolean(value); },
+        blockedRequests: () => blockedCount,
         close: () => new Promise((done) => {
           server.close(() => done());
           server.closeAllConnections();

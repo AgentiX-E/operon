@@ -367,3 +367,69 @@ test('the example shell renders panels in a real browser, passes the accessibili
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a real browser survives a network outage without advancing state and resumes from its Last-Event-ID cursor', { timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-shell-outage-'));
+  const { gateway, handle } = buildHost(dir);
+  const initial = gateway.push({
+    sessionId: handle,
+    viewId: 'run.plan',
+    payload: planPayload(1, [{ path: 'do.0', kind: 'do' }, { path: 'do.0/do.1', kind: 'call' }]),
+  });
+  assert.equal(initial.seq, 1);
+  const server = await startShellServer({ gateway, bootSession: handle });
+  let browser = null;
+  try {
+    browser = await launchBrowser();
+    await browser.navigate(`${server.url}/${shellIndex}`);
+    await browser.waitFor("document.querySelectorAll('[role=\"treeitem\"]').length === 2");
+    await until(() => server.requests.some(
+      (r) => r.path === '/gateway/stream' && r.headers['last-event-id'] === '1',
+    ));
+
+    // The network path dies: the browser keeps its last good view, shows the
+    // named network refusal and advances nothing while the gateway moves on.
+    server.setBlocked(true);
+    gateway.push({
+      sessionId: handle,
+      viewId: 'run.plan',
+      payload: planPayload(2, [
+        { path: 'do.0', kind: 'do' }, { path: 'do.0/do.1', kind: 'call' }, { path: 'do.2', kind: 'listen' },
+      ]),
+    });
+    gateway.push({
+      sessionId: handle,
+      viewId: 'run.plan',
+      payload: planPayload(3, [
+        { path: 'do.0', kind: 'do' }, { path: 'do.0/do.1', kind: 'call' },
+        { path: 'do.2', kind: 'listen' }, { path: 'do.3', kind: 'emit' },
+      ]),
+    });
+    await browser.waitFor(
+      "document.querySelector('[role=\"alert\"]')?.getAttribute('data-error') === 'E_PLAYGROUND_NETWORK'",
+      { timeout: 15000 },
+    );
+    assert.equal(await browser.evaluate("document.querySelectorAll('[role=\"treeitem\"]').length"), 2);
+    assert.ok(server.blockedRequests() >= 1);
+
+    // Restoring the network resumes from the cursor the browser already had;
+    // the two missed deltas arrive once and the transient alert is cleared.
+    server.setBlocked(false);
+    await browser.waitFor(
+      "document.querySelectorAll('[role=\"treeitem\"]').length === 4"
+      + " && document.querySelector('[role=\"alert\"]') === null",
+      { timeout: 15000 },
+    );
+    const streams = server.requests.filter((r) => r.path === '/gateway/stream');
+    const fresh = streams.filter((r) => r.headers['last-event-id'] === undefined);
+    assert.equal(fresh.length, 1, 'only the first stream request starts without a cursor');
+    assert.ok(streams.some((r) => r.headers['last-event-id'] === '1'));
+    await until(() => server.requests.some(
+      (r) => r.path === '/gateway/stream' && r.headers['last-event-id'] === '3',
+    ));
+  } finally {
+    if (browser) await browser.close();
+    await server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
