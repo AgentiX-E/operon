@@ -1,0 +1,78 @@
+{
+  "schema": "operon.benchmark.judge-paired-preregistration/1",
+  "experiment": "seed-binary-judge-vs-host-injected-declarative-evaluator",
+  "registeredAt": "2026-12-21",
+  "question": "Does a host-injected declarative evaluator program (microglia.evaluator-program/1, scored deterministically over model-extracted observations) judge RESTBench API paths more accurately than the default binary LLM judge on the same items and model?",
+  "datasets": {
+    "tmdb": {
+      "tasksFile": "tmdb.json",
+      "oasFile": "tmdb_oas.json",
+      "tasksSha256": "6a9686067683ec6c33221de05bd2e763cfbfedf2cac6f4e6b607d7ab80a858d4",
+      "oasSha256": "6e5a3c4ebdf2e3deeada3331ad65c7b802b0aeb58c6167704db700be49b00017",
+      "sampleTasks": 24,
+      "selection": "first 24 tasks in dataset order"
+    },
+    "spotify": {
+      "tasksFile": "spotify.json",
+      "oasFile": "spotify_oas.json",
+      "tasksSha256": "b6ba57cc6f29adf352c6a1ceeb4434d6fd508eedfe514afb2d79b6a282f8efc0",
+      "oasSha256": "7cfaf223ea373d8aa7429e6d62d9085b4678617556865cf23496ab2c4bf44c54",
+      "sampleTasks": 16,
+      "selection": "first 16 tasks in dataset order"
+    }
+  },
+  "program": {
+    "file": "evaluator-program.json",
+    "digest": "2b7f9af074a6104a",
+    "note": "Host-authored candidate compiled from the seed rubric. It is not the output of an evolution loop: microglia R356 provides deterministic scoring and preference-mining primitives, not a finished evaluator-evolution loop."
+  },
+  "items": {
+    "perTask": 2,
+    "positive": "gold solution path",
+    "negative": "gold with the last step dropped when it has at least two steps, otherwise the same method with path /__unrelated",
+    "groundTruth": "scoreRestBenchTask({ solution, prediction }).exactShape"
+  },
+  "arms": {
+    "seed": {
+      "port": "createHeuristicJudgePort (default binary prompt + parseJudgeVerdict)",
+      "model": "deepseek-chat",
+      "temperature": 0,
+      "responseFormat": true,
+      "maxTokensPerCall": 220,
+      "maxRequests": 90,
+      "maxTotalTokens": 60000,
+      "prefilter": "none"
+    },
+    "candidate": {
+      "port": "judgePortFromMicrogliaProgram (host-side adapter; model extracts observations, rules score deterministically)",
+      "model": "deepseek-chat",
+      "temperature": 0,
+      "responseFormat": true,
+      "maxTokensPerCall": 500,
+      "maxRequests": 120,
+      "maxTotalTokens": 300000,
+      "prefilter": "none",
+      "tieTolerance": 0
+    }
+  },
+  "endpoints": {
+    "primary": "paired accuracy delta (candidate - seed) over 80 items; unresolved counts as incorrect; task-clustered paired bootstrap with 10,000 resamples, alpha 0.05, product bootstrapPairedDelta seed judge-paired-20261221",
+    "decisionRule": "the candidate qualifies for the audit-gate stage only when the 95% CI lower bound is > 0 and candidate abstainRate <= 0.10 with both budgets unexhausted; if the CI includes 0 or the candidate is worse, the legacy binary judge stays the default",
+    "mde": 0.08,
+    "alpha": 0.05,
+    "secondary": [
+      "abstain rate per arm",
+      "McNemar exact two-sided p on discordant item correctness",
+      "candidate swap flipRate and bias on the swap subset",
+      "request and token counts per arm"
+    ]
+  },
+  "swapSubset": {
+    "rule": "first 4 sampled tasks of each dataset (8 tasks, 16 items), evaluated with swapCheck true",
+    "expectedItems": 16
+  },
+  "budget": {
+    "maxTotalRequests": 210,
+    "note": "org-level DEEPSEEK_API_KEY on the GitHub-hosted runner; the key is never written to the report"
+  }
+}

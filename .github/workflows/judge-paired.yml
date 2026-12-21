@@ -1,0 +1,93 @@
+name: judge-paired
+
+# Preregistered paired judge experiment (issue #7 G11).
+#
+# Compares the default binary RESTBench judge port against a host-injected
+# declarative evaluator program on pinned dataset bytes with explicit request
+# and token budgets. Dispatch-only because the model arm spends tokens; the
+# org-level DEEPSEEK_API_KEY is read from the environment and is never printed
+# or written to the report. The report artifact is the evidence; nothing is
+# pushed back by this workflow.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  judge-paired:
+    name: paired seed vs declarative evaluator on RESTBench paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Download pinned RESTBench files
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/restbench"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/tmdb.json" https://raw.githubusercontent.com/Yifan-Song793/RestGPT/main/datasets/tmdb.json
+          curl -fsSL --retry 3 -o "$dir/spotify.json" https://raw.githubusercontent.com/Yifan-Song793/RestGPT/main/datasets/spotify.json
+          curl -fsSL --retry 3 -o "$dir/tmdb_oas.json" https://raw.githubusercontent.com/Yifan-Song793/RestGPT/main/specs/tmdb_oas.json
+          curl -fsSL --retry 3 -o "$dir/spotify_oas.json" https://raw.githubusercontent.com/Yifan-Song793/RestGPT/main/specs/spotify_oas.json
+          cat > "$dir/SHA256SUMS" <<'SUMS'
+          b6ba57cc6f29adf352c6a1ceeb4434d6fd508eedfe514afb2d79b6a282f8efc0  spotify.json
+          7cfaf223ea373d8aa7429e6d62d9085b4678617556865cf23496ab2c4bf44c54  spotify_oas.json
+          6a9686067683ec6c33221de05bd2e763cfbfedf2cac6f4e6b607d7ab80a858d4  tmdb.json
+          6e5a3c4ebdf2e3deeada3331ad65c7b802b0aeb58c6167704db700be49b00017  tmdb_oas.json
+          SUMS
+          (cd "$dir" && sha256sum -c SHA256SUMS)
+
+      - name: Run preregistered paired experiment
+        env:
+          RESTBENCH_ROOT: ${{ runner.temp }}/restbench
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          OPERON_LLM_BASE_URL: https://api.deepseek.com/v1
+        run: node benchmarks/judge-paired/run.mjs --out "$RUNNER_TEMP/judge-paired-report.json"
+
+      - name: Publish experiment summary
+        if: always()
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const file = `${process.env.RUNNER_TEMP}/judge-paired-report.json`;
+          const lines = ['# Paired judge experiment (issue #7 G11)', ''];
+          if (!fs.existsSync(file)) {
+            lines.push('report file was not written');
+          } else {
+            const report = JSON.parse(fs.readFileSync(file, 'utf8'));
+            lines.push(`status: ${report.status}`);
+            if (report.status === 'measured') {
+              const s = report.arms.seed.summary;
+              const c = report.arms.candidate.summary;
+              lines.push(`items: ${report.n.items} across ${report.n.tasks} tasks`);
+              lines.push(`seed accuracy: ${s.accuracy} (abstain ${s.abstainRate})`);
+              lines.push(`candidate accuracy: ${c.accuracy} (abstain ${c.abstainRate})`);
+              lines.push(`delta: ${report.delta.accuracy}, 95% CI [${report.delta.ci95.join(', ')}]`);
+              lines.push(`swap flipRate ${report.swap.flipRate}, bias ${report.swap.bias}`);
+              lines.push(`decision: ${report.decision}`);
+            } else {
+              lines.push(`reason: ${report.reason ?? report.error?.message ?? 'unknown'}`);
+            }
+          }
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+          console.log(lines.join('\n'));
+          NODE
+
+      - name: Upload experiment report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: judge-paired-report
+          path: ${{ runner.temp }}/judge-paired-report.json
+          if-no-files-found: warn

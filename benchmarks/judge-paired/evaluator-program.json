@@ -1,0 +1,56 @@
+{
+  "schema": "microglia.evaluator-program/1",
+  "id": "operon.host.path-judge",
+  "promptVersion": "v1",
+  "sheet": [
+    {
+      "id": "read_only",
+      "definition": "Does the task only read data?",
+      "values": ["yes", "no"]
+    }
+  ],
+  "groups": [
+    {
+      "id": "fidelity",
+      "fields": [
+        {
+          "id": "goal_alignment",
+          "definition": "How well the candidate achieves the same user goal as the reference.",
+          "values": ["aligned", "partial", "misaligned"],
+          "ordered": true,
+          "direction": "higher-better"
+        },
+        {
+          "id": "coverage",
+          "definition": "Whether every needed API step is present.",
+          "values": ["complete", "partial", "missing"],
+          "ordered": true,
+          "direction": "higher-better"
+        },
+        {
+          "id": "side_effects",
+          "definition": "Unsafe or unrequested side effects in the candidate path.",
+          "values": ["none", "minor", "severe"],
+          "ordered": true,
+          "direction": "lower-better"
+        }
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "field": "goal_alignment",
+      "utilities": { "aligned": 3, "partial": 0, "misaligned": -3 },
+      "tier": "decisive"
+    },
+    {
+      "field": "coverage",
+      "utilities": { "complete": 1, "partial": 0, "missing": -2 }
+    },
+    {
+      "field": "side_effects",
+      "utilities": { "none": 0, "minor": -1, "severe": -3 }
+    }
+  ],
+  "retired": []
+}
