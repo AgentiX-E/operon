@@ -149,6 +149,7 @@ export function createSkillReview(options?: { store?: SkillReviewStore; reviewId
   status(): Record<string, unknown>;
 };
 export function hash(value: unknown): string;
+export function hashCanonicalJson(canonicalJson: string): string;
 export function canonical(value: unknown): string;
 
 export const API_SKILL_CATALOG_SCHEMA: 'operon.apiskill.catalog/v1';

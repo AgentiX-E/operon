@@ -372,6 +372,11 @@ export interface AccessMappings {
   assignmentsDigest: string;
 }
 
+export const ACCESS_MAPPING_REVISION_FIELDS: readonly [
+  'id', 'revision', 'mappingsDigest', 'policiesDigest', 'assignmentsDigest',
+];
+export function normalizeAccessMappingRevision(input: AccessMappings): AccessMappings;
+
 export interface AccessDecision {
   effect: AccessEffect;
   policyId?: string;

@@ -10,7 +10,11 @@ export function canonical(value) {
   return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`;
 }
 
+export function hashCanonicalJson(canonicalJson) {
+  return createHash('sha256').update(canonicalJson).digest('hex');
+}
+
 export function hash(value) {
-  return createHash('sha256').update(canonical(value)).digest('hex');
+  return hashCanonicalJson(canonical(value));
 }
 

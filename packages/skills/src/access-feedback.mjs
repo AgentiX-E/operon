@@ -6,16 +6,16 @@
 import {
   denialSkillLensVerdict, denialSkillOptSignal, denialSpan,
 } from '@agentix-e/operon-specs';
-import { hash } from './hash.mjs';
+import { hashCanonicalJson } from './hash.mjs';
 
 export function denialSpanOf(record) {
-  return denialSpan(record, hash);
+  return denialSpan(record, hashCanonicalJson);
 }
 
 export function skillOptSignalFromDenials(input) {
-  return denialSkillOptSignal(input, hash);
+  return denialSkillOptSignal(input, hashCanonicalJson);
 }
 
 export function skillLensVerdictFromDenials(input) {
-  return denialSkillLensVerdict(input, hash);
+  return denialSkillLensVerdict(input, hashCanonicalJson);
 }
