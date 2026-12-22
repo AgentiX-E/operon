@@ -230,6 +230,25 @@ export interface AccessControlStats {
   readonly cacheEntries: number;
 }
 
+export type AccessReplicaKind = 'AccessMappingRecorded' | 'PreplanDenied';
+
+export interface AccessReplicaEntry {
+  readonly kind: AccessReplicaKind;
+  readonly idemKey: string;
+  readonly runId: string | null;
+  readonly taskPath: string | null;
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly digest: string;
+}
+
+export interface AccessReplicaApplyResult {
+  readonly kind: AccessReplicaKind;
+  readonly idemKey: string;
+  readonly duplicate: boolean;
+  readonly digest: string;
+  readonly seq: number;
+}
+
 export interface AccessControlOptions {
   readonly decide: (request: {
     subject: unknown; action: string; resource: unknown; context: Record<string, unknown>;
@@ -244,6 +263,7 @@ export interface AccessControl {
   listRevisions(id: string): AccessRevisionList;
   simulate(input: unknown): AccessProjection;
   recordDenial(record: AccessDenialRecord): AccessDenialRecordResult;
+  applyReplica(entry: unknown): AccessReplicaApplyResult;
   listDenials(): AccessDenialList;
   replayDenial(recordId: string, options?: Record<string, unknown> | null): AccessDenialReplay;
   stats(): AccessControlStats;

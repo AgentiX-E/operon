@@ -18,12 +18,12 @@ import type {
   AccessDenialRecord, AccessMappings, AccessProjection, DenialSkillLensInput, DenialSkillOptInput,
   ProjectAccessInput,
 } from '@agentix-e/operon-specs';
-import { ClusterError } from './errors.js';
+import { CLUSTER_ERRORS, ClusterError } from './errors.js';
 import { canonical } from './hash.js';
 import type {
   AccessControl, AccessControlContext, AccessControlOptions, AccessControlStats, AccessDenialList,
   AccessDenialRecordResult, AccessDenialReplay, AccessMappingList, AccessMappingRevision, AccessPublishResult,
-  AccessRevisionList, Principal,
+  AccessReplicaApplyResult, AccessReplicaEntry, AccessReplicaKind, AccessRevisionList, Principal,
 } from './types.js';
 
 const hashText = (canonicalJson: string): string => createHash('sha256').update(canonicalJson).digest('hex');
@@ -41,6 +41,13 @@ const SIMULATE_FIELDS: readonly string[] = Object.freeze([
 const REPLAY_FIELDS: readonly string[] = Object.freeze([
   'now', 'lastRefineAt', 'minSamples', 'cooldownMs', 'skillId',
 ]);
+const REPLICA_CREATE_FIELDS: readonly string[] = Object.freeze(['kind', 'mapping', 'record']);
+const REPLICA_PAYLOAD_FIELDS: readonly string[] = Object.freeze(['mapping', 'record']);
+
+/** Replicated record kinds: one committed mapping revision or one denial. */
+export const ACCESS_REPLICA_KINDS: readonly AccessReplicaKind[] = Object.freeze([
+  'AccessMappingRecorded', 'PreplanDenied',
+]);
 
 function assertFields(
   input: unknown, fields: readonly string[], what: string, code: string,
@@ -51,11 +58,93 @@ function assertFields(
   }
 }
 
+function replicaDigest(kind: AccessReplicaKind, idemKey: string, payload: Readonly<Record<string, unknown>>): string {
+  return hashText(canonical({ kind, idemKey, payload }));
+}
+
+/**
+ * Build one deterministic, self-addressed replica entry for an access mapping
+ * revision or a denial record. The entry is the log-journalable fact: its
+ * `idemKey` is derived from the content identity and its `digest` covers the
+ * kind, key and payload, so a replica can verify what it received instead of
+ * trusting an origin string.
+ */
+export function createAccessReplicaEntry(input: unknown): AccessReplicaEntry {
+  assertFields(input, REPLICA_CREATE_FIELDS, 'access replica entry', ACCESS_ERRORS.INVALID);
+  const kind = input.kind;
+  if (kind === 'AccessMappingRecorded') {
+    if (!('mapping' in input) || 'record' in input) {
+      fail(ACCESS_ERRORS.INVALID, 'AccessMappingRecorded needs exactly a mapping');
+    }
+    const mapping = normalizeAccessMappingRevision(input.mapping as AccessMappings);
+    const idemKey = `access:mapping:${mapping.id}:${mapping.revision}`;
+    const payload = Object.freeze({ mapping });
+    return Object.freeze({
+      kind,
+      idemKey,
+      runId: null,
+      taskPath: `/access/mappings/${mapping.id}/${mapping.revision}`,
+      payload,
+      digest: replicaDigest(kind, idemKey, payload),
+    });
+  }
+  if (kind === 'PreplanDenied') {
+    if (!('record' in input) || 'mapping' in input) {
+      fail(ACCESS_ERRORS.INVALID, 'PreplanDenied needs exactly a record');
+    }
+    const record = input.record as AccessDenialRecord;
+    denialSpan(record, hashText);
+    const idemKey = `access:denial:${record.recordId}`;
+    const payload = Object.freeze({ record });
+    return Object.freeze({
+      kind,
+      idemKey,
+      runId: record.task.id,
+      taskPath: `/access/denials/${record.recordId}`,
+      payload,
+      digest: replicaDigest(kind, idemKey, payload),
+    });
+  }
+  fail(ACCESS_ERRORS.INVALID, `access replica kind must be ${ACCESS_REPLICA_KINDS.join('/')}`);
+}
+
+function canonicalReplicaEntry(input: unknown): AccessReplicaEntry {
+  if (!isPlain(input)) fail(ACCESS_ERRORS.INVALID, 'access replica entry must be an object');
+  if (!isPlain(input.payload)) fail(ACCESS_ERRORS.INVALID, 'access replica payload must be an object');
+  const payload = input.payload;
+  const kind = input.kind;
+  let created: AccessReplicaEntry;
+  if (kind === 'AccessMappingRecorded') {
+    assertFields(payload, REPLICA_PAYLOAD_FIELDS, 'access replica payload', ACCESS_ERRORS.INVALID);
+    if (!('mapping' in payload) || 'record' in payload) {
+      fail(ACCESS_ERRORS.INVALID, 'AccessMappingRecorded payload needs exactly a mapping');
+    }
+    created = createAccessReplicaEntry({ kind, mapping: payload.mapping });
+  } else if (kind === 'PreplanDenied') {
+    assertFields(payload, REPLICA_PAYLOAD_FIELDS, 'access replica payload', ACCESS_ERRORS.INVALID);
+    if (!('record' in payload) || 'mapping' in payload) {
+      fail(ACCESS_ERRORS.INVALID, 'PreplanDenied payload needs exactly a record');
+    }
+    created = createAccessReplicaEntry({ kind, record: payload.record });
+  } else {
+    fail(ACCESS_ERRORS.INVALID, `access replica kind must be ${ACCESS_REPLICA_KINDS.join('/')}`);
+  }
+  if (!nonEmpty(input.idemKey) || input.idemKey !== created.idemKey) {
+    fail(ACCESS_ERRORS.INVALID, 'access replica idemKey does not match its payload');
+  }
+  if (input.digest !== undefined) {
+    if (typeof input.digest !== 'string' || input.digest !== created.digest) {
+      fail(ACCESS_ERRORS.INVALID, 'access replica digest does not match its content');
+    }
+  }
+  return created;
+}
+
 /**
  * Create the access-control assembly over injected ports. `decide` is the
  * host PDP decision port; `isSuperAdmin` is the host's log-materialized gate;
- * `onEvent` receives `access.mapping.published`, `access.projection.computed`
- * and `access.denied` telemetry events.
+ * `onEvent` receives `access.mapping.published`, `access.projection.computed`,
+ * `access.denied` and `access.replica.applied` telemetry events.
  */
 export function createAccessControl(options: AccessControlOptions): AccessControl {
   const rawOptions: unknown = options;
@@ -72,25 +161,14 @@ export function createAccessControl(options: AccessControlOptions): AccessContro
   const revisions = new Map<string, readonly AccessMappingRevision[]>();
   const ledger = new DenialLedger(hashText);
   const projectionCache = new Map<string, AccessProjection>();
+  const appliedReplicas = new Map<string, { readonly digest: string; readonly seq: number }>();
 
   const emit = (event: Record<string, unknown>): void => {
     if (onEvent === undefined) return;
     onEvent(Object.freeze({ ...event }));
   };
 
-  function publishMapping(input: unknown, principal?: Principal | null): AccessPublishResult {
-    if (typeof isSuperAdmin !== 'function') {
-      fail(ACCESS_ERRORS.MAPPING_NOT_AUTHORIZED, 'a host super-admin gate is required to publish mappings');
-    }
-    let allowed = false;
-    try {
-      allowed = isSuperAdmin(principal ?? null, 'access.publishMapping');
-    } catch {
-      allowed = false;
-    }
-    if (allowed !== true) {
-      fail(ACCESS_ERRORS.MAPPING_NOT_AUTHORIZED, 'super-admin gate refused mapping publication');
-    }
+  function storeMapping(input: unknown): AccessPublishResult {
     const header = normalizeAccessMappingRevision(input as AccessMappings);
     const list = revisions.get(header.id) ?? [];
     const same = list.find((entry) => entry.revision === header.revision);
@@ -122,6 +200,22 @@ export function createAccessControl(options: AccessControlOptions): AccessContro
       previousRevision: previous === null ? null : previous.revision,
     });
     return Object.freeze({ duplicate: false, mapping: header, revisionCount: next.length });
+  }
+
+  function publishMapping(input: unknown, principal?: Principal | null): AccessPublishResult {
+    if (typeof isSuperAdmin !== 'function') {
+      fail(ACCESS_ERRORS.MAPPING_NOT_AUTHORIZED, 'a host super-admin gate is required to publish mappings');
+    }
+    let allowed = false;
+    try {
+      allowed = isSuperAdmin(principal ?? null, 'access.publishMapping');
+    } catch {
+      allowed = false;
+    }
+    if (allowed !== true) {
+      fail(ACCESS_ERRORS.MAPPING_NOT_AUTHORIZED, 'super-admin gate refused mapping publication');
+    }
+    return storeMapping(input);
   }
 
   function listMappings(): AccessMappingList {
@@ -235,6 +329,42 @@ export function createAccessControl(options: AccessControlOptions): AccessContro
     return Object.freeze({ recordId: record.recordId, duplicate: outcome.duplicate, seq: outcome.seq, digest: outcome.digest });
   }
 
+  function applyReplica(rawEntry: unknown): AccessReplicaApplyResult {
+    const entry = canonicalReplicaEntry(rawEntry);
+    const existing = appliedReplicas.get(entry.idemKey);
+    if (existing !== undefined) {
+      if (existing.digest !== entry.digest) {
+        fail(CLUSTER_ERRORS.IDEMPOTENCY_CONFLICT, `replica ${entry.idemKey} was already applied with different content`);
+      }
+      return Object.freeze({
+        kind: entry.kind, idemKey: entry.idemKey, duplicate: true, digest: existing.digest, seq: existing.seq,
+      });
+    }
+    let duplicate = false;
+    let seq: number;
+    if (entry.kind === 'AccessMappingRecorded') {
+      const stored = storeMapping(entry.payload.mapping);
+      duplicate = stored.duplicate;
+      seq = stored.mapping.revision;
+    } else {
+      const result = recordDenial(entry.payload.record as AccessDenialRecord);
+      duplicate = result.duplicate;
+      seq = result.seq;
+    }
+    appliedReplicas.set(entry.idemKey, Object.freeze({ digest: entry.digest, seq }));
+    emit({
+      type: 'access.replica.applied',
+      kind: entry.kind,
+      idemKey: entry.idemKey,
+      digest: entry.digest,
+      duplicate,
+      seq,
+    });
+    return Object.freeze({
+      kind: entry.kind, idemKey: entry.idemKey, duplicate, digest: entry.digest, seq,
+    });
+  }
+
   function listDenials(): AccessDenialList {
     const entries = ledger.entries();
     return Object.freeze({
@@ -296,7 +426,7 @@ export function createAccessControl(options: AccessControlOptions): AccessContro
   });
 
   return Object.freeze({
-    publishMapping, listMappings, listRevisions, simulate, recordDenial,
+    publishMapping, listMappings, listRevisions, simulate, recordDenial, applyReplica,
     listDenials, replayDenial, stats, ports,
   });
 }
