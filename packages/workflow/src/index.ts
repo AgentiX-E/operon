@@ -19,6 +19,7 @@ export {
   validateDefinition, compileDefinition, collectCalls, entryOf,
 } from './definition.js';
 export type { TaskKind } from './definition.js';
+export { printDefinition } from './print.js';
 export { initialState, stepOnce, runProgram } from './interpret.js';
 export { createJournal } from './journal.js';
 export type { Journal, JournalAppend, JournalEntry, JournalVerification } from './journal.js';
@@ -40,7 +41,8 @@ export type { TriggerKind, TriggerOptions, TriggerSurface } from './triggers.js'
 export { projectRuns } from './projection.js';
 export type { ProjectionEntry, ProjectedRun, RunProjection } from './projection.js';
 export type {
-  GlobalFunction, FunctionRegistry, ValidationError, CompiledInstruction, CompiledProgram,
+  GlobalFunction, FunctionEntry, FunctionTarget, FunctionDescriptor, FunctionRegistry,
+  Requirement, FunctionContract, ValidationError, CompiledInstruction, CompiledProgram,
   CompiledDefinition, OutboxRecord, RunState, Interrupt, WaitingState, Fault, Effect,
-  StepResult, StepArgs, RunProgramResult,
+  StepResult, StepArgs, TraceEntry, RunProgramResult,
 } from './types.js';

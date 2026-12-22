@@ -6,11 +6,13 @@
 // name and never re-parses the document.
 
 import { TASK_KINDS } from '@agentix-e/operon-specs';
+import { expressionRoots } from './expr.js';
 import { hash } from './hash.js';
 import { setOwn } from './own.js';
 import { WorkflowError, WORKFLOW_ERRORS } from './errors.js';
 import type {
-  CompiledDefinition, CompiledInstruction, CompiledProgram, FunctionRegistry, ValidationError,
+  CompiledDefinition, CompiledInstruction, CompiledProgram, FunctionContract, FunctionRegistry,
+  FunctionTarget, Requirement, ValidationError,
 } from './types.js';
 
 export type TaskKind = (typeof TASK_KINDS)[number];
@@ -18,6 +20,10 @@ export type TaskKind = (typeof TASK_KINDS)[number];
 const SHARED_KEYS = new Set<string>(['name', 'if', 'then', 'with', 'output', 'metadata', 'timeout', ...TASK_KINDS]);
 const RUN_FORMS = ['workflow', 'container', 'script', 'shell'] as const;
 const PINNED_IMAGE = /^[^@]+@sha256:[0-9a-f]{64}$/;
+const ALLOWED_ROOTS = new Set<string>(['input', 'vars', 'output']);
+const ALLOWED_ROOTS_TEXT = '.input, .vars, .output';
+const DESCRIPTOR_KEYS = new Set<string>(['handler', 'risk', 'source', 'schema', 'targets']);
+const TARGET_KEYS = new Set<string>(['type', 'operation', 'id', 'attributes']);
 
 type AddError = (path: string, message: string, code?: string) => void;
 
@@ -54,6 +60,50 @@ export function validateDefinition(definition: unknown): { ok: boolean; errors: 
   collectNames(tasks, '/do', names, add);
   checkTargets(tasks, '/do', names, add);
   return { ok: errors.length === 0, errors };
+}
+
+
+function checkExpression(value: unknown, path: string, add: AddError): void {
+  for (const root of expressionRoots(value)) {
+    if (!ALLOWED_ROOTS.has(root)) {
+      const shown = root === '$' ? '$' : `.${root}`;
+      add(
+        path,
+        `expression root ${shown} is not allowed; allowed roots are ${ALLOWED_ROOTS_TEXT}`,
+        WORKFLOW_ERRORS.EXPRESSION_INVALID,
+      );
+      return;
+    }
+  }
+}
+
+function checkObjectExpressions(record: Record<string, unknown>, base: string, add: AddError): void {
+  for (const [key, value] of Object.entries(record)) {
+    checkExpression(value, `${base}/${key}`, add);
+  }
+}
+
+function checkSetBindings(bindings: Record<string, unknown>, base: string, add: AddError): void {
+  for (const [key, value] of Object.entries(bindings)) {
+    const path = `${base}/${key}`;
+    if (isObject(value) && 'start' in value && 'each' in value) {
+      checkExpression(value.start, `${path}/start`, add);
+    } else {
+      checkExpression(value, path, add);
+    }
+  }
+}
+
+function checkDataExpressions(value: unknown, path: string, add: AddError): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => checkDataExpressions(item, `${path}/${index}`, add));
+    return;
+  }
+  if (isObject(value)) {
+    for (const [key, item] of Object.entries(value)) checkDataExpressions(item, `${path}/${key}`, add);
+    return;
+  }
+  checkExpression(value, path, add);
 }
 
 function validateDocument(doc: unknown, add: AddError): void {
@@ -98,13 +148,16 @@ function validateTask(task: unknown, path: string, add: AddError): void {
     }
   }
   if (task.if !== undefined && typeof task.if !== 'string') add(`${path}/if`, 'if must be an expression string');
+  if (typeof task.if === 'string') checkExpression(task.if, `${path}/if`, add);
 
   switch (kind) {
     case 'set':
       if (!isObject(body)) add(`${path}/set`, 'set must be an object of bindings');
+      else checkSetBindings(body, `${path}/set`, add);
       return;
     case 'call':
       if (typeof body !== 'string') add(`${path}/call`, 'call must name a registered function');
+      else if (isObject(task.with)) checkObjectExpressions(task.with, `${path}/with`, add);
       return;
     case 'raise':
       if (!isObject(body) || typeof body.type !== 'string') add(`${path}/raise/type`, 'raise.type must be a string');
@@ -115,13 +168,18 @@ function validateTask(task: unknown, path: string, add: AddError): void {
     case 'emit':
       if (!isObject(body) || !isObject(body.event) || typeof body.event.type !== 'string') {
         add(`${path}/emit/event/type`, 'emit.event.type must be a string');
+      } else if (body.event.data !== undefined) {
+        checkDataExpressions(body.event.data, `${path}/emit/event/data`, add);
       }
       return;
     case 'listen':
       if (!isObject(body) || (!body.on && !body.until)) {
         add(`${path}/listen/on`, 'listen needs `on` (event) or `until` (condition)');
-      } else if (body.on && (!isObject(body.on) || typeof body.on.type !== 'string')) {
-        add(`${path}/listen/on/type`, 'listen.on.type must be a string');
+      } else {
+        if (body.on && (!isObject(body.on) || typeof body.on.type !== 'string')) {
+          add(`${path}/listen/on/type`, 'listen.on.type must be a string');
+        }
+        if (typeof body.until === 'string') checkExpression(body.until, `${path}/listen/until`, add);
       }
       return;
     case 'switch':
@@ -134,6 +192,9 @@ function validateTask(task: unknown, path: string, add: AddError): void {
           if (!isObject(branch) || typeof branch.then !== 'string' || branch.then === '') {
             add(`${path}/switch/cases/${j}/then`, 'then must name a step');
           }
+          if (isObject(branch) && typeof branch.when === 'string') {
+            checkExpression(branch.when, `${path}/switch/cases/${j}/when`, add);
+          }
         });
       }
       return;
@@ -141,6 +202,7 @@ function validateTask(task: unknown, path: string, add: AddError): void {
       if (!isObject(body) || !Array.isArray(body.do)) add(`${path}/for/do`, 'for.do must be an array');
       else validateList(body.do as unknown[], `${path}/for/do`, add);
       if (!isObject(body) || typeof body.in !== 'string') add(`${path}/for/in`, 'for.in must be an expression');
+      else checkExpression(body.in, `${path}/for/in`, add);
       if (!isObject(body) || typeof body.each !== 'string' || body.each === '') add(`${path}/for/each`, 'for.each must name the loop variable');
       return;
     case 'do':
@@ -166,6 +228,7 @@ function validateTask(task: unknown, path: string, add: AddError): void {
       }
       const form = forms[0]!;
       const runBody = body as Record<string, unknown>;
+      if (isObject(task.with)) checkObjectExpressions(task.with, `${path}/with`, add);
       if (form === 'workflow') {
         const wf = runBody.workflow;
         for (const key of ['namespace', 'name', 'version']) {
@@ -268,6 +331,103 @@ export function collectCalls(definition: unknown): Array<{ name: string; path: s
   return calls;
 }
 
+function collectRequirements(definition: unknown): Requirement[] {
+  const requirements: Requirement[] = [];
+  const walkList = (tasks: readonly unknown[], base: string): void => {
+    (tasks as unknown[]).forEach((raw, index) => walkTask(raw, `${base}/${index}`));
+  };
+  const walkTask = (raw: unknown, at: string): void => {
+    const task = raw as Record<string, unknown>;
+    const [kind, body] = entryOf(task);
+    if (kind === 'call') {
+      requirements.push({ kind: 'call', ref: body as string, path: `${at}/call` });
+    }
+    if (kind === 'run' && (body as Record<string, unknown>).workflow !== undefined) {
+      const wf = (body as { workflow: { namespace: string; name: string; version: string } }).workflow;
+      requirements.push({
+        kind: 'child',
+        ref: `run:${wf.namespace}/${wf.name}@${wf.version}`,
+        path: `${at}/run/workflow`,
+      });
+    }
+    if (kind === 'do') walkList(body as unknown[], `${at}/do`);
+    if (kind === 'for') walkList((body as { do: unknown[] }).do, `${at}/for/do`);
+    if (kind === 'try') {
+      const attempt = body as { do: unknown[]; catch?: unknown };
+      walkList(attempt.do, `${at}/try/do`);
+      if (attempt.catch !== undefined) walkTask(attempt.catch, `${at}/try/catch`);
+    }
+  };
+  walkList((definition as { do: unknown[] }).do, '/do');
+  return requirements;
+}
+
+function invalidDescriptor(ref: string, path: string, message: string): never {
+  throw new WorkflowError(
+    WORKFLOW_ERRORS.FUNCTION_DESCRIPTOR_INVALID,
+    `function descriptor ${ref}: ${message}`,
+    { ref, path },
+  );
+}
+
+function normalizeTargets(raw: unknown, ref: string, path: string): FunctionTarget[] {
+  if (!Array.isArray(raw)) invalidDescriptor(ref, path, 'targets must be an array');
+  return raw.map((item, index) => {
+    if (!isObject(item)) invalidDescriptor(ref, path, `targets[${index}] must be an object`);
+    for (const key of Object.keys(item)) {
+      if (!TARGET_KEYS.has(key)) invalidDescriptor(ref, path, `unknown targets[${index}] field ${key}`);
+    }
+    const type = item.type;
+    if (typeof type !== 'string' || type === '') {
+      invalidDescriptor(ref, path, `targets[${index}].type must be a non-empty string`);
+    }
+    const operation = item.operation;
+    if (operation !== undefined && (typeof operation !== 'string' || operation === '')) {
+      invalidDescriptor(ref, path, `targets[${index}].operation must be a non-empty string`);
+    }
+    const id = item.id;
+    if (id !== undefined && (typeof id !== 'string' || id === '')) {
+      invalidDescriptor(ref, path, `targets[${index}].id must be a non-empty string`);
+    }
+    const attributes = item.attributes;
+    if (attributes !== undefined && !isObject(attributes)) {
+      invalidDescriptor(ref, path, `targets[${index}].attributes must be an object`);
+    }
+    const target: Record<string, unknown> = { type };
+    if (operation !== undefined) target.operation = operation;
+    if (id !== undefined) target.id = id;
+    if (attributes !== undefined) target.attributes = Object.freeze({ ...attributes });
+    return Object.freeze(target) as unknown as FunctionTarget;
+  });
+}
+
+function normalizeContract(ref: string, entry: unknown, path: string): FunctionContract | null {
+  if (typeof entry === 'function') return null;
+  if (!isObject(entry)) invalidDescriptor(ref, path, 'must be a function or a descriptor object');
+  for (const key of Object.keys(entry)) {
+    if (!DESCRIPTOR_KEYS.has(key)) invalidDescriptor(ref, path, `unknown descriptor field ${key}`);
+  }
+  const handler: unknown = entry.handler;
+  if (typeof handler !== 'function') invalidDescriptor(ref, path, 'handler must be a function');
+  const risk = entry.risk;
+  if (risk !== undefined && (typeof risk !== 'string' || risk === '')) {
+    invalidDescriptor(ref, path, 'risk must be a non-empty string');
+  }
+  const source = entry.source;
+  if (source !== undefined && (typeof source !== 'string' || source === '')) {
+    invalidDescriptor(ref, path, 'source must be a non-empty string');
+  }
+  const rawTargets = entry.targets;
+  const targets = rawTargets === undefined ? [] : normalizeTargets(rawTargets, ref, path);
+  return Object.freeze({
+    ref,
+    risk: risk === undefined ? null : risk,
+    source: source === undefined ? null : source,
+    schema: entry.schema === undefined ? null : entry.schema,
+    targets: Object.freeze(targets),
+  });
+}
+
 export function compileDefinition(
   definition: unknown,
   { functions = null }: { functions?: FunctionRegistry | null } = {},
@@ -275,13 +435,27 @@ export function compileDefinition(
   const checked = validateDefinition(definition);
   if (!checked.ok) {
     const first = checked.errors[0]!;
-    throw new WorkflowError(first.code, 'definition validation failed', { errors: checked.errors });
+    throw new WorkflowError(first.code, `${first.path}: ${first.message}`, {
+      errors: checked.errors,
+      path: first.path,
+    });
   }
+  const requirements = collectRequirements(definition);
+  const contracts: FunctionContract[] = [];
   if (functions !== null) {
-    for (const call of collectCalls(definition)) {
-      if (!Object.hasOwn(functions, call.name)) {
-        throw new WorkflowError(WORKFLOW_ERRORS.TOOL_UNRESOLVED, `call to unregistered function ${call.name}`, call);
+    const seen = new Set<string>();
+    for (const requirement of requirements) {
+      if (!Object.hasOwn(functions, requirement.ref)) {
+        throw new WorkflowError(
+          WORKFLOW_ERRORS.TOOL_UNRESOLVED,
+          `call to unregistered function ${requirement.ref}`,
+          { name: requirement.ref, ref: requirement.ref, path: requirement.path, kind: requirement.kind },
+        );
       }
+      if (seen.has(requirement.ref)) continue;
+      seen.add(requirement.ref);
+      const contract = normalizeContract(requirement.ref, functions[requirement.ref], requirement.path);
+      if (contract !== null) contracts.push(contract);
     }
   }
 
@@ -434,10 +608,14 @@ export function compileDefinition(
     code: Object.freeze(code.map((instruction) => Object.freeze(instruction))),
     labels: Object.freeze(labels),
   });
+  const frozenRequirements = Object.freeze(requirements.map((requirement) => Object.freeze(requirement)));
+  const frozenContracts = Object.freeze(contracts);
   return Object.freeze({
     document: Object.freeze({ ...root.document }),
     program,
-    digest: hash(program),
+    requirements: frozenRequirements,
+    contracts: frozenContracts,
+    digest: hash({ program, requirements: frozenRequirements, contracts: frozenContracts }),
     bytes: Buffer.byteLength(JSON.stringify(definition) as string),
   });
 }
