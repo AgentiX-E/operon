@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createReference } from '../src/index.mjs';
+import { createReference } from '../dist/index.js';
 
 const BIN = fileURLToPath(new URL('../bin/operon-federation', import.meta.url));
 
-const runBin = (job) => {
+const runBin = (job: unknown) => {
   const result = spawnSync(process.execPath, [BIN], {
     input: typeof job === 'string' ? job : JSON.stringify(job),
     encoding: 'utf8',

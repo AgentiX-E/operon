@@ -24,6 +24,9 @@
     },
     {
       "path": "./packages/cluster"
+    },
+    {
+      "path": "./packages/federation"
     }
   ]
 }

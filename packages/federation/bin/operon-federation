@@ -24,7 +24,7 @@ import { readFileSync } from 'node:fs';
 import {
   FEDERATION_ERRORS, assertParity, createFederation, createFederationServer, createSite,
   loadServeConfig, loadTlsMaterial, parseServeArgs, resolveServeOptions, startServe, verifyReference,
-} from '../src/index.mjs';
+} from '../dist/index.js';
 
 const output = (value, code) => {
   process.stdout.write(`${JSON.stringify(value)}\n`);

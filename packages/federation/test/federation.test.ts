@@ -2,10 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FEDERATION_ERRORS, assertParity, createFederation, createReference, createSite,
-} from '../src/index.mjs';
+} from '../dist/index.js';
+import type { FederationOptions } from '../dist/index.js';
 
-const isCode = (code) => (err) => err.code === code;
-const pair = (options = {}) => {
+const asValue = <T>(value: unknown): T => value as unknown as T;
+const codeOf = (err: unknown): unknown => (err as { code?: unknown } | null | undefined)?.code;
+const detailsOf = (err: unknown): Record<string, unknown> => (err as { details?: Record<string, unknown> } | null | undefined)?.details ?? {};
+const isCode = (code: string) => (err: unknown) => codeOf(err) === code;
+const pair = (options: { epoch?: number } = {}) => {
   const home = createSite({ epoch: options.epoch ?? 1 });
   const mirror = createSite({ epoch: options.epoch ?? 1, role: 'mirror' });
   return { home, mirror, edge: createFederation({ home, mirror }) };
@@ -14,10 +18,10 @@ const pair = (options = {}) => {
 test('the edge refuses malformed or role-swapped site wiring', () => {
   const home = createSite();
   const mirror = createSite({ role: 'mirror' });
-  assert.throws(() => createFederation(null), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createFederation({ home, mirror: null }), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createFederation({ home: { read() {} }, mirror }),
-    (err) => err.code === FEDERATION_ERRORS.SCHEMA && err.details.site === 'home');
+  assert.throws(() => createFederation(asValue<FederationOptions>(null)), isCode(FEDERATION_ERRORS.SCHEMA));
+  assert.throws(() => createFederation(asValue<FederationOptions>({ home, mirror: null })), isCode(FEDERATION_ERRORS.SCHEMA));
+  assert.throws(() => createFederation(asValue<FederationOptions>({ home: { read() {} }, mirror })),
+    (err: unknown) => codeOf(err) === FEDERATION_ERRORS.SCHEMA && detailsOf(err).site === 'home');
   assert.throws(() => createFederation({ home: mirror, mirror: home }), isCode(FEDERATION_ERRORS.SCHEMA));
   assert.throws(() => createFederation({ home, mirror: home }), isCode(FEDERATION_ERRORS.SCHEMA));
 });
@@ -67,7 +71,7 @@ test('a partition blocks shipping while the mirror keeps serving a degraded read
   assert.equal(edge.replicate().transferred, 1);
   assert.equal(mirror.read().lsn, 2);
   assert.equal(edge.read().degraded, false);
-  assert.throws(() => edge.setPartition('yes'), isCode(FEDERATION_ERRORS.SCHEMA));
+  assert.throws(() => edge.setPartition(asValue<boolean>('yes')), isCode(FEDERATION_ERRORS.SCHEMA));
 });
 
 test('promotion swaps roles behind an epoch fence once the prefix is caught up', () => {
@@ -76,7 +80,7 @@ test('promotion swaps roles behind an epoch fence once the prefix is caught up',
   assert.throws(() => edge.promote(2.5), isCode(FEDERATION_ERRORS.PROMOTION));
   edge.write('before');
   assert.throws(() => edge.promote(2),
-    (err) => err.code === FEDERATION_ERRORS.PROMOTION && err.details.homeLsn === 1 && err.details.mirrorLsn === 0);
+    (err: unknown) => codeOf(err) === FEDERATION_ERRORS.PROMOTION && detailsOf(err).homeLsn === 1 && detailsOf(err).mirrorLsn === 0);
   edge.replicate();
 
   const promoted = edge.promote(2);
@@ -88,7 +92,7 @@ test('promotion swaps roles behind an epoch fence once the prefix is caught up',
   assert.equal(home.read().maxEpoch, 2);
 
   assert.throws(() => home.append('returning home'),
-    (err) => err.code === FEDERATION_ERRORS.EPOCH_FENCED && err.details.maxEpoch === 2);
+    (err: unknown) => codeOf(err) === FEDERATION_ERRORS.EPOCH_FENCED && detailsOf(err).maxEpoch === 2);
   const stale = createReference({ epoch: 1, lsn: 2, content: 'stale' });
   assert.throws(() => home.accept(stale, 'stale'), isCode(FEDERATION_ERRORS.EPOCH_FENCED));
 
@@ -114,7 +118,7 @@ test('identical decision streams across two data centers have zero parity diverg
   assert.equal(a.mirror.read().lsn, b.mirror.read().lsn);
   assert.equal(a.mirror.read().epoch, b.mirror.read().epoch);
 
-  const decision = (side) => Object.fromEntries(side.mirror.entries().map((entry) => [entry.reference.lsn, entry.reference.digest]));
+  const decision = (side: ReturnType<typeof pair>): Record<string, unknown> => Object.fromEntries(side.mirror.entries().map((entry) => [entry.reference.lsn, entry.reference.digest]));
   const parity = assertParity(decision(a), decision(b));
   assert.equal(parity.agree, true);
   assert.equal(parity.left, parity.right);

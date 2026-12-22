@@ -17,19 +17,36 @@ import {
   closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
-import { FederationError, FEDERATION_ERRORS } from './errors.mjs';
-import { hash } from './hash.mjs';
-import { createReference, verifyReference } from './reference.mjs';
+import { FederationError, FEDERATION_ERRORS } from './errors.js';
+import { hash } from './hash.js';
+import { createReference, verifyReference } from './reference.js';
+import type {
+  AcceptOutcome, FederationReference, FederationSite, SiteEntry, SiteOptions, SiteProjection, SiteRole,
+} from './types.js';
 
-export const SITE_ROLES = Object.freeze(['home', 'mirror']);
-export const SITE_CONTRACT = Object.freeze(['read', 'append', 'accept', 'entries', 'assumeHome', 'assumeMirror']);
+export const SITE_ROLES = Object.freeze(['home', 'mirror'] as const);
+export const SITE_CONTRACT = Object.freeze(['read', 'append', 'accept', 'entries', 'assumeHome', 'assumeMirror'] as const);
 const LEDGER_VERSION = 1;
-const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const nonEmpty = (value) => typeof value === 'string' && value.length > 0;
-const fail = (code, message, details = {}) => new FederationError(code, message, details);
-const schema = (message, details = {}) => fail(FEDERATION_ERRORS.SCHEMA, message, details);
+const isPlainObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+const isRole = (value: unknown): value is SiteRole => SITE_ROLES.includes(value as SiteRole);
+const isPositiveInteger = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1;
+const fail = (code: string, message: string, details: Record<string, unknown> = {}): FederationError => new FederationError(code, message, details);
+const schema = (message: string, details: Record<string, unknown> = {}): FederationError => fail(FEDERATION_ERRORS.SCHEMA, message, details);
 
-function persistLedger(file, state) {
+interface StoredEntry {
+  reference: Readonly<FederationReference>;
+  content: unknown;
+}
+
+interface SiteState {
+  role: SiteRole;
+  epoch: number;
+  maxEpoch: number;
+  entries: StoredEntry[];
+}
+
+function persistLedger(file: string, state: SiteState): void {
   try {
     mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.tmp`;
@@ -55,34 +72,36 @@ function persistLedger(file, state) {
       closeSync(directory);
     }
   } catch (error) {
-    throw fail(FEDERATION_ERRORS.CONFIG, `cannot persist site ledger ${file}: ${error.message}`, { file });
+    throw fail(FEDERATION_ERRORS.CONFIG, `cannot persist site ledger ${file}: ${(error as Error).message}`, { file });
   }
 }
 
-function loadLedger(file) {
-  let parsed;
+function loadLedger(file: string): SiteState {
+  let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(file, 'utf8'));
   } catch (error) {
-    throw schema(`cannot load site ledger ${file}: ${error.message}`, { file });
+    throw schema(`cannot load site ledger ${file}: ${(error as Error).message}`, { file });
   }
-  if (!isPlainObject(parsed) || parsed.version !== LEDGER_VERSION || !SITE_ROLES.includes(parsed.role)
-    || !Number.isInteger(parsed.epoch) || parsed.epoch < 1
-    || !Number.isInteger(parsed.maxEpoch) || parsed.maxEpoch < parsed.epoch
-    || !Array.isArray(parsed.entries)) {
+  if (!isPlainObject(parsed)) {
     throw schema(`site ledger ${file} does not carry a valid header`, { file });
   }
-  const entries = [];
-  for (let index = 0; index < parsed.entries.length; index += 1) {
-    const row = parsed.entries[index];
+  const { version, role, epoch, maxEpoch, entries } = parsed;
+  if (version !== LEDGER_VERSION || !isRole(role) || !isPositiveInteger(epoch)
+    || !isPositiveInteger(maxEpoch) || maxEpoch < epoch || !Array.isArray(entries)) {
+    throw schema(`site ledger ${file} does not carry a valid header`, { file });
+  }
+  const result: StoredEntry[] = [];
+  for (let index = 0; index < entries.length; index += 1) {
+    const row: unknown = entries[index];
     if (!isPlainObject(row) || !('reference' in row) || !('content' in row)) {
       throw schema(`site ledger ${file} entry ${index + 1} needs a reference and content`, { file, lsn: index + 1 });
     }
-    let reference;
+    let reference: Readonly<FederationReference>;
     try {
       reference = verifyReference(row.reference);
     } catch (error) {
-      throw schema(`site ledger ${file} entry ${index + 1} has an invalid reference: ${error.message}`, {
+      throw schema(`site ledger ${file} entry ${index + 1} has an invalid reference: ${(error as Error).message}`, {
         file, lsn: index + 1,
       });
     }
@@ -94,12 +113,12 @@ function loadLedger(file) {
         file, lsn: index + 1,
       });
     }
-    entries.push({ reference, content: row.content });
+    result.push({ reference, content: row.content });
   }
-  return { role: parsed.role, epoch: parsed.epoch, maxEpoch: parsed.maxEpoch, entries };
+  return { role, epoch, maxEpoch, entries: result };
 }
 
-function jsonStable(value) {
+function jsonStable(value: unknown): boolean {
   try {
     return hash(JSON.parse(JSON.stringify(value))) === hash(value);
   } catch {
@@ -107,31 +126,36 @@ function jsonStable(value) {
   }
 }
 
-export function createSite(options = {}) {
-  if (!isPlainObject(options)) throw schema('site options must be an object');
-  const epoch = options.epoch ?? 1;
-  const role = options.role ?? 'home';
-  const file = options.file ?? null;
-  if (!Number.isInteger(epoch) || epoch < 1) throw schema('epoch must be a positive integer', { epoch });
-  if (!SITE_ROLES.includes(role)) throw schema(`role must be one of ${SITE_ROLES.join(', ')}`, { role });
-  if (file !== null && !nonEmpty(file)) throw schema('file must be null or a non-empty string', { file });
-  let state;
-  if (file !== null && existsSync(file)) {
-    state = loadLedger(file);
+export function createSite(options: SiteOptions = {}): FederationSite {
+  const rawOptions: unknown = options;
+  if (!isPlainObject(rawOptions)) throw schema('site options must be an object');
+  const epoch = rawOptions.epoch === undefined ? 1 : rawOptions.epoch;
+  const role = rawOptions.role === undefined ? 'home' : rawOptions.role;
+  const file = rawOptions.file === undefined ? null : rawOptions.file;
+  if (!isPositiveInteger(epoch)) throw schema('epoch must be a positive integer', { epoch });
+  if (!isRole(role)) throw schema(`role must be one of ${SITE_ROLES.join(', ')}`, { role });
+  let ledgerFile: string | null = null;
+  if (file !== null) {
+    if (!nonEmpty(file)) throw schema('file must be null or a non-empty string', { file });
+    ledgerFile = file;
+  }
+  let state: SiteState;
+  if (ledgerFile !== null && existsSync(ledgerFile)) {
+    state = loadLedger(ledgerFile);
   } else {
     state = { role, epoch, maxEpoch: epoch, entries: [] };
-    if (file !== null) persistLedger(file, state);
+    if (ledgerFile !== null) persistLedger(ledgerFile, state);
   }
-  const commit = (rollback) => {
-    if (file === null) return;
+  const commit = (rollback: () => void): void => {
+    if (ledgerFile === null) return;
     try {
-      persistLedger(file, state);
+      persistLedger(ledgerFile, state);
     } catch (error) {
       rollback();
       throw error;
     }
   };
-  const snapshot = () => Object.freeze({
+  const snapshot = (): Readonly<SiteProjection> => Object.freeze({
     role: state.role,
     epoch: state.epoch,
     maxEpoch: state.maxEpoch,
@@ -141,7 +165,7 @@ export function createSite(options = {}) {
   return Object.freeze({
     read: snapshot,
 
-    append(content) {
+    append(content: unknown): Readonly<FederationReference> {
       if (state.epoch < state.maxEpoch) {
         throw fail(FEDERATION_ERRORS.EPOCH_FENCED, `site epoch ${state.epoch} is fenced by ${state.maxEpoch}`, {
           epoch: state.epoch,
@@ -150,7 +174,7 @@ export function createSite(options = {}) {
       }
       if (state.role !== 'home') throw fail(FEDERATION_ERRORS.NOT_HOME, 'only the home site accepts writes', { role: state.role });
       const reference = createReference({ epoch: state.epoch, lsn: state.entries.length + 1, content });
-      if (file !== null && !jsonStable(content)) {
+      if (ledgerFile !== null && !jsonStable(content)) {
         throw fail(FEDERATION_ERRORS.REFERENCE_INVALID, 'a file-backed site needs JSON-stable content', {
           lsn: reference.lsn,
         });
@@ -160,12 +184,12 @@ export function createSite(options = {}) {
       return reference;
     },
 
-    accept(reference, content) {
+    accept(reference: unknown, content: unknown): Readonly<AcceptOutcome> {
       const verified = verifyReference(reference);
       if (hash(content) !== verified.contentDigest) {
         throw fail(FEDERATION_ERRORS.REFERENCE_INVALID, 'content does not match the reference contentDigest', { lsn: verified.lsn });
       }
-      if (file !== null && !jsonStable(content)) {
+      if (ledgerFile !== null && !jsonStable(content)) {
         throw fail(FEDERATION_ERRORS.REFERENCE_INVALID, 'a file-backed site needs JSON-stable content', {
           lsn: verified.lsn,
         });
@@ -202,11 +226,11 @@ export function createSite(options = {}) {
       return Object.freeze({ applied: true, duplicate: false, lsn: verified.lsn, watermark: state.entries.length });
     },
 
-    entries() {
+    entries(): ReadonlyArray<Readonly<SiteEntry>> {
       return Object.freeze(state.entries.map((entry) => Object.freeze({ reference: entry.reference, content: entry.content })));
     },
 
-    assumeHome(nextEpoch) {
+    assumeHome(nextEpoch: number): Readonly<SiteProjection> {
       if (!Number.isInteger(nextEpoch) || nextEpoch < state.epoch) {
         throw fail(FEDERATION_ERRORS.PROMOTION, `home epoch must be an integer not below ${state.epoch}`, {
           epoch: nextEpoch,
@@ -221,7 +245,7 @@ export function createSite(options = {}) {
       return snapshot();
     },
 
-    assumeMirror(nextMaxEpoch) {
+    assumeMirror(nextMaxEpoch: number): Readonly<SiteProjection> {
       if (!Number.isInteger(nextMaxEpoch) || nextMaxEpoch < state.maxEpoch) {
         throw fail(FEDERATION_ERRORS.PROMOTION, `mirror fence must be an integer not below ${state.maxEpoch}`, {
           maxEpoch: nextMaxEpoch,

@@ -20,10 +20,13 @@ export const FEDERATION_ERRORS = Object.freeze({
   ROUTE_UNKNOWN: 'E_FEDERATION_ROUTE_UNKNOWN',
   METHOD_NOT_ALLOWED: 'E_FEDERATION_METHOD_NOT_ALLOWED',
   INTERNAL: 'E_FEDERATION_INTERNAL',
-});
+} as const);
 
 export class FederationError extends Error {
-  constructor(code, message, details = {}) {
+  readonly code: string;
+  readonly details: Record<string, unknown>;
+
+  constructor(code: string, message: string, details: Record<string, unknown> = {}) {
     super(message);
     this.name = 'FederationError';
     this.code = code;
