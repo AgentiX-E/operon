@@ -5,7 +5,7 @@ import {
   ACCESS_DENIAL_SCHEMA, ACCESS_ERRORS, buildDenialRecord, normalizeAccessMappingRevision,
 } from '@agentix-e/operon-specs';
 import {
-  ACCESS_REPLICA_KINDS, createAccessControl, createAccessReplicaEntry, createCluster,
+  ACCESS_REPLICA_KINDS, CLUSTER_ROUTES, SCOPES, createAccessControl, createAccessReplicaEntry, createCluster,
 } from '../dist/index.js';
 import { CLUSTER_ERRORS } from '../dist/index.js';
 import type {
@@ -427,4 +427,66 @@ test('applyReplica is idempotent, conflict-safe and needs no super-admin gate', 
   assert.equal(local.stats().denials, 1);
   const typed: AccessReplicaEntry = mappingEntry;
   assert.equal(typed.kind, 'AccessMappingRecorded');
+});
+
+test('policy shape: every route declares a scope and a super-admin cannot bypass PDP visibility or audit scope', async () => {
+  const allowed = [...SCOPES] as readonly string[];
+  assert.ok(CLUSTER_ROUTES.length > 0);
+  for (const route of CLUSTER_ROUTES) {
+    assert.ok(allowed.includes(route.scope), `${route.method} ${route.path} scope ${route.scope}`);
+  }
+  const accessScopes = new Map(CLUSTER_ROUTES
+    .filter((route) => route.path.startsWith('/control/access/'))
+    .map((route) => [`${route.method} ${route.path}`, route.scope]));
+  assert.deepEqual([...accessScopes.entries()].sort(), [
+    ['GET /control/access/denials', 'audit'],
+    ['GET /control/access/mappings', 'read'],
+    ['GET /control/access/mappings/{id}/revisions', 'read'],
+    ['POST /control/access/denials/{id}/replay', 'audit'],
+    ['POST /control/access/mappings', 'admin'],
+    ['POST /control/access/simulate', 'read'],
+  ]);
+
+  let decisionCalls = 0;
+  const control = createAccessControl({
+    decide: () => { decisionCalls += 1; return 'deny'; },
+    isSuperAdmin: () => true,
+  });
+  const principals: Record<string, Principal> = {
+    root: { sub: 'root', tenant: null, scopes: ['admin'] },
+    auditor: { sub: 'audit', tenant: null, scopes: ['audit'] },
+  };
+  const cluster = createCluster({
+    ports: { access: control.ports },
+    verify: (token) => principals[token]!,
+  });
+
+  const published = await cluster.handle({
+    method: 'POST', path: '/control/access/mappings',
+    headers: { authorization: 'Bearer root', 'idempotency-key': 'shape-pub' },
+    body: REV1,
+  });
+  assert.equal(published.status, 200);
+
+  // Super-admin publication never widens what a subject may see: the PDP still decides.
+  const simulated = await cluster.handle({
+    method: 'POST', path: '/control/access/simulate',
+    headers: { authorization: 'Bearer root' },
+    body: { subject: SUBJECT, catalog: CATALOG, mappingId: 'map-1' },
+  });
+  const body = asValue<{ results?: Array<{ visible?: { tools: string[]; skills: string[]; resources: string[] }; excluded?: unknown[] }> }>(simulated.body);
+  assert.equal(simulated.status, 200);
+  assert.deepEqual(body.results![0]!.visible, { tools: [], skills: [], resources: [] });
+  assert.equal(body.results![0]!.excluded!.length, CATALOG.length);
+  assert.ok(decisionCalls >= CATALOG.length);
+
+  // The same super-admin subject without the audit scope cannot read denial records.
+  const deniedList = await cluster.handle({
+    method: 'GET', path: '/control/access/denials', headers: { authorization: 'Bearer root' },
+  });
+  assert.equal(deniedList.status, 403);
+  const audited = await cluster.handle({
+    method: 'GET', path: '/control/access/denials', headers: { authorization: 'Bearer auditor' },
+  });
+  assert.equal(audited.status, 200);
 });

@@ -292,3 +292,32 @@ test('createAgent accepts an optional access gate and exposes planTask', () => {
   assert.equal(result.ok, true);
   assert.match(result.prompt, /tool:search/);
 });
+
+test('a schedule task is gated with the owner rights and records the schedule actor', () => {
+  const gate = createPreplanGate(gateConfig());
+  let calls = 0;
+  const admitted = gate.plan({
+    task: task({ tools: ['search'] }, { id: 'sched-task-1', kind: 'schedule', goal: 'nightly report' }),
+    actor: { kind: 'schedule', id: 'sched-1', owner: 'alice' },
+    at: 77,
+    planner: () => { calls += 1; return { steps: [{ id: 's1', tool: 'search' }] }; },
+  });
+  assert.equal(admitted.ok, true);
+  assert.equal(calls, 1);
+  const refused = gate.plan({
+    task: task({ tools: ['delete'] }, { id: 'sched-task-2', kind: 'schedule', goal: 'nightly cleanup' }),
+    actor: { kind: 'schedule', id: 'sched-1', owner: 'alice' },
+    at: 78,
+    planner: () => { calls += 1; return { steps: [] }; },
+  });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.workflowGenerated, false);
+  assert.equal(field<number>(refused, 'plannerInvocations'), 0);
+  assert.equal(calls, 1);
+  const denial = field<{ actor: { kind: string; id: string; owner?: string }; task: { id: string; kind: string } }>(refused, 'denial');
+  assert.equal(denial.actor.kind, 'schedule');
+  assert.equal(denial.actor.id, 'sched-1');
+  assert.equal(denial.actor.owner, 'alice');
+  assert.equal(denial.task.kind, 'schedule');
+  assert.equal(denial.task.id, 'sched-task-2');
+});

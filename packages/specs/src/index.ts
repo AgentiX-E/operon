@@ -560,6 +560,7 @@ export interface AccessMappings {
   mappingsDigest: string;
   policiesDigest: string;
   assignmentsDigest: string;
+  tenant?: string;
 }
 
 export interface AccessDecision {
@@ -790,7 +791,7 @@ interface NormalizedSubject {
   readonly tenant?: string;
 }
 
-function normalizeSubject(subject: unknown): AccessSubject {
+function normalizeSubject(subject: unknown): NormalizedSubject {
   assertKeys(subject, ['type', 'id', 'roles', 'attributes', 'tenant'], 'subject', ACCESS_ERRORS.INVALID);
   if (!nonEmpty(subject.type) || !nonEmpty(subject.id)) {
     fail(ACCESS_ERRORS.INVALID, 'subject needs a non-empty type and id');
@@ -811,6 +812,37 @@ function normalizeSubject(subject: unknown): AccessSubject {
     out.tenant = subject.tenant;
   }
   return Object.freeze(out) as NormalizedSubject;
+}
+
+// Credential-shaped attribute names and values are redacted from audit
+// records. The PDP still receives the unredacted subject in the decision
+// request; redaction applies only to the retained denial record.
+const CREDENTIAL_ATTRIBUTE_KEY = /^(?:authorization|cookie|credentials?|password|passwd|secret|token|api[-_]?key|x-api-key|x-auth-token)$/i;
+const CREDENTIAL_ATTRIBUTE_VALUE = /^(?:bearer\s|basic\s|github_pat_|ghp_|gho_|sk-|xox[bap]-|ey[A-Za-z0-9_-]{10,}\.)/i;
+const REDACTED_ATTRIBUTE = '<redacted:credential>';
+
+function redactAttribute(value: unknown, key: string): unknown {
+  if (CREDENTIAL_ATTRIBUTE_KEY.test(key)) return REDACTED_ATTRIBUTE;
+  if (typeof value === 'string' && CREDENTIAL_ATTRIBUTE_VALUE.test(value)) return REDACTED_ATTRIBUTE;
+  if (Array.isArray(value)) return Object.freeze(value.map((entry) => redactAttribute(entry, '')));
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [name, entry] of Object.entries(value)) out[name] = redactAttribute(entry, name);
+    return Object.freeze(out);
+  }
+  return value;
+}
+
+function redactSubject(subject: NormalizedSubject): AccessSubject {
+  const attributes: Record<string, unknown> = {};
+  for (const [name, entry] of Object.entries(subject.attributes)) {
+    attributes[name] = redactAttribute(entry, name);
+  }
+  const out: {
+    type: string; id: string; roles: readonly string[]; attributes: Record<string, unknown>; tenant?: string;
+  } = { type: subject.type, id: subject.id, roles: subject.roles, attributes: Object.freeze(attributes) };
+  if (subject.tenant !== undefined) out.tenant = subject.tenant;
+  return Object.freeze(out);
 }
 
 interface NormalizedCatalog {
@@ -848,6 +880,10 @@ function normalizeCatalog(catalog: unknown, hash: CanonicalHash): NormalizedCata
 }
 
 export const ACCESS_MAPPING_REVISION_FIELDS = Object.freeze([
+  'id', 'revision', 'mappingsDigest', 'policiesDigest', 'assignmentsDigest', 'tenant',
+] as const);
+
+const REQUIRED_MAPPING_REVISION_FIELDS = Object.freeze([
   'id', 'revision', 'mappingsDigest', 'policiesDigest', 'assignmentsDigest',
 ] as const);
 
@@ -859,7 +895,7 @@ export function normalizeAccessMappingRevision(mappings: AccessMappings): Access
   const fields = ACCESS_MAPPING_REVISION_FIELDS;
   const raw: unknown = mappings;
   assertKeys(raw, fields, 'mappings', ACCESS_ERRORS.MAPPING_INVALID);
-  requireKeys(raw, fields, 'mappings', ACCESS_ERRORS.MAPPING_INVALID);
+  requireKeys(raw, REQUIRED_MAPPING_REVISION_FIELDS, 'mappings', ACCESS_ERRORS.MAPPING_INVALID);
   if (!nonEmpty(raw.id)) fail(ACCESS_ERRORS.MAPPING_INVALID, 'mappings.id must be a non-empty string');
   if (!Number.isInteger(raw.revision) || (raw.revision as number) < 1) {
     fail(ACCESS_ERRORS.MAPPING_INVALID, 'mappings.revision must be a positive integer');
@@ -867,13 +903,21 @@ export function normalizeAccessMappingRevision(mappings: AccessMappings): Access
   for (const field of ['mappingsDigest', 'policiesDigest', 'assignmentsDigest'] as const) {
     if (!nonEmpty(raw[field])) fail(ACCESS_ERRORS.MAPPING_INVALID, `mappings.${field} must be a non-empty string`);
   }
-  return Object.freeze({
+  if (raw.tenant !== undefined && !nonEmpty(raw.tenant)) {
+    fail(ACCESS_ERRORS.MAPPING_INVALID, 'mappings.tenant must be a non-empty string');
+  }
+  const out: {
+    id: string; revision: number; mappingsDigest: string; policiesDigest: string;
+    assignmentsDigest: string; tenant?: string;
+  } = {
     id: raw.id,
     revision: raw.revision as number,
     mappingsDigest: raw.mappingsDigest as string,
     policiesDigest: raw.policiesDigest as string,
     assignmentsDigest: raw.assignmentsDigest as string,
-  });
+  };
+  if (raw.tenant !== undefined) out.tenant = raw.tenant;
+  return Object.freeze(out);
 }
 
 function normalizeMappings(mappings: unknown): AccessMappings {
@@ -1036,6 +1080,10 @@ export function projectAccess(input: ProjectAccessInput, hash: CanonicalHash): A
   const subject = normalizeSubject(raw.subject);
   const catalog = normalizeCatalog(raw.catalog, hash);
   const mappings = normalizeMappings(raw.mappings);
+  if (mappings.tenant !== undefined && subject.tenant !== mappings.tenant) {
+    fail(ACCESS_ERRORS.MAPPING_INVALID,
+      `mapping ${mappings.id} is scoped to tenant ${mappings.tenant}, not ${subject.tenant ?? 'an unscoped subject'}`);
+  }
   const context = normalizeContext(raw.context);
   const subjectDigest = digestOf(subject, hash);
   const visible: { tools: string[]; skills: string[]; resources: string[] } = {
@@ -1080,6 +1128,7 @@ export function projectAccess(input: ProjectAccessInput, hash: CanonicalHash): A
       mappingsDigest: mappings.mappingsDigest,
       policiesDigest: mappings.policiesDigest,
       assignmentsDigest: mappings.assignmentsDigest,
+      ...(mappings.tenant === undefined ? {} : { tenant: mappings.tenant }),
     },
     catalogDigest: catalog.digest,
     visible: frozenVisible,
@@ -1185,7 +1234,7 @@ export function buildDenialRecord(input: DenialRecordInput, hash: CanonicalHash)
   if (!nonEmpty(raw.code) || !nonEmpty(raw.message)) {
     fail(ACCESS_ERRORS.INVALID, 'denial record needs a non-empty code and message');
   }
-  const subject = normalizeSubject(raw.subject);
+  const subject = redactSubject(normalizeSubject(raw.subject));
   const actor = normalizeActor(raw.actor);
   const task = normalizeTask(raw.task);
   const missing = normalizeMissing(raw.missing);
