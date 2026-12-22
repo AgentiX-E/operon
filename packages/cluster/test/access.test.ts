@@ -4,12 +4,14 @@ import { createHash } from 'node:crypto';
 import {
   ACCESS_DENIAL_SCHEMA, ACCESS_ERRORS, buildDenialRecord, normalizeAccessMappingRevision,
 } from '@agentix-e/operon-specs';
-import { createAccessControl, createCluster } from '../dist/index.js';
+import {
+  ACCESS_REPLICA_KINDS, createAccessControl, createAccessReplicaEntry, createCluster,
+} from '../dist/index.js';
 import { CLUSTER_ERRORS } from '../dist/index.js';
 import type {
   AccessControlContext, AccessControlOptions, AccessDenialList, AccessDenialReplay,
   AccessDenialReplayFound, AccessMappingList, AccessRevisionList,
-  ClusterResponse, Principal, VerifyResult,
+  AccessReplicaEntry, ClusterResponse, Principal, VerifyResult,
 } from '../dist/index.js';
 import type { AccessProjection } from '@agentix-e/operon-specs';
 type DenialInput = Parameters<typeof buildDenialRecord>[0];
@@ -297,4 +299,132 @@ test('ports work without an event sink and normalization re-export matches', () 
   const replayed = asValue<AccessDenialReplay>(ports.replayDenial!(ctx({ params: { id: 'none' }, body: null })));
   assert.equal(replayed.found, false);
   assert.deepEqual(normalizeAccessMappingRevision(REV1), REV1);
+});
+
+
+test('replica entries are deterministic closed facts for mappings and denials', () => {
+  assert.deepEqual(ACCESS_REPLICA_KINDS, ['AccessMappingRecorded', 'PreplanDenied']);
+  const bad = (value: unknown) => assert.throws(
+    () => createAccessReplicaEntry(value), isCode(ACCESS_ERRORS.INVALID),
+  );
+  bad(null);
+  bad({});
+  bad({ kind: 'Nope' });
+  bad({ kind: 'AccessMappingRecorded' });
+  bad({ kind: 'AccessMappingRecorded', mapping: REV1, extra: true });
+  bad({ kind: 'AccessMappingRecorded', mapping: REV1, record: denialRecord });
+  assert.throws(() => createAccessReplicaEntry({ kind: 'AccessMappingRecorded', mapping: { id: 'map-1' } }),
+    isCode(ACCESS_ERRORS.MAPPING_INVALID));
+  bad({ kind: 'PreplanDenied' });
+  bad({ kind: 'PreplanDenied', record: denialRecord, mapping: REV1 });
+  bad({ kind: 'PreplanDenied', record: {} });
+
+  const mappingEntry = createAccessReplicaEntry({ kind: 'AccessMappingRecorded', mapping: REV1 });
+  assert.equal(mappingEntry.kind, 'AccessMappingRecorded');
+  assert.equal(mappingEntry.idemKey, 'access:mapping:map-1:1');
+  assert.equal(mappingEntry.runId, null);
+  assert.equal(mappingEntry.taskPath, '/access/mappings/map-1/1');
+  assert.deepEqual(mappingEntry.payload, { mapping: REV1 });
+  assert.match(mappingEntry.digest, /^[0-9a-f]{64}$/);
+  assert.deepEqual(createAccessReplicaEntry({ kind: 'AccessMappingRecorded', mapping: { ...REV1 } }), mappingEntry);
+
+  const denialEntry = createAccessReplicaEntry({ kind: 'PreplanDenied', record: denialRecord });
+  assert.equal(denialEntry.kind, 'PreplanDenied');
+  assert.equal(denialEntry.idemKey, `access:denial:${denialRecord.recordId}`);
+  assert.equal(denialEntry.runId, denialRecord.task.id);
+  assert.equal(denialEntry.taskPath, `/access/denials/${denialRecord.recordId}`);
+  assert.deepEqual(denialEntry.payload, { record: denialRecord });
+  assert.match(denialEntry.digest, /^[0-9a-f]{64}$/);
+  assert.deepEqual(createAccessReplicaEntry({ kind: 'PreplanDenied', record: denialRecord }), denialEntry);
+});
+
+test('applyReplica is idempotent, conflict-safe and needs no super-admin gate', () => {
+  const events: Array<Record<string, unknown>> = [];
+  const control = createAccessControl({ decide, onEvent: (event) => events.push(event) });
+  const mappingEntry = createAccessReplicaEntry({ kind: 'AccessMappingRecorded', mapping: REV1 });
+  const denialEntry = createAccessReplicaEntry({ kind: 'PreplanDenied', record: denialRecord });
+  const invalid = (value: unknown) => assert.throws(
+    () => control.applyReplica(value), isCode(ACCESS_ERRORS.INVALID),
+  );
+  invalid(null);
+  invalid({});
+  invalid({ kind: 'Nope', idemKey: 'k', payload: {} });
+  invalid({ kind: 'AccessMappingRecorded', idemKey: 'access:mapping:map-1:1', payload: null });
+  invalid({ kind: 'AccessMappingRecorded', idemKey: 'access:mapping:map-1:1', payload: { extra: 1 } });
+  invalid({ kind: 'AccessMappingRecorded', idemKey: 'access:mapping:map-1:1', payload: {} });
+  invalid({
+    kind: 'AccessMappingRecorded', idemKey: 'access:mapping:map-1:1',
+    payload: { mapping: REV1, record: denialRecord },
+  });
+  invalid({ kind: 'PreplanDenied', idemKey: 'access:denial:x', payload: { extra: 1 } });
+  invalid({ kind: 'PreplanDenied', idemKey: 'access:denial:x', payload: {} });
+  invalid({
+    kind: 'PreplanDenied', idemKey: `access:denial:${denialRecord.recordId}`,
+    payload: { mapping: REV1, record: denialRecord },
+  });
+  invalid({ kind: 'AccessMappingRecorded', idemKey: '', payload: { mapping: REV1 } });
+  invalid({
+    kind: 'AccessMappingRecorded', idemKey: 'access:mapping:map-1:2',
+    payload: { mapping: REV1 },
+  });
+  invalid({
+    kind: 'AccessMappingRecorded', idemKey: mappingEntry.idemKey,
+    payload: { mapping: REV1 }, digest: 'not-the-digest',
+  });
+  invalid({
+    kind: 'AccessMappingRecorded', idemKey: mappingEntry.idemKey,
+    payload: { mapping: REV1 }, digest: 42,
+  });
+
+  // A journaled entry without our digest and with the transport-only fields.
+  const fromJournal = {
+    kind: mappingEntry.kind, idemKey: mappingEntry.idemKey, payload: mappingEntry.payload,
+    runId: mappingEntry.runId, taskPath: mappingEntry.taskPath, originPos: 7,
+  };
+  const first = control.applyReplica(fromJournal);
+  assert.deepEqual(first, {
+    kind: 'AccessMappingRecorded', idemKey: 'access:mapping:map-1:1',
+    duplicate: false, digest: mappingEntry.digest, seq: 1,
+  });
+  assert.deepEqual(control.stats(), { mappings: 1, revisions: 1, denials: 0, cacheEntries: 0 });
+  const duplicate = control.applyReplica(mappingEntry);
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.digest, mappingEntry.digest);
+  assert.equal(duplicate.seq, 1);
+  assert.throws(() => control.applyReplica({
+    kind: 'AccessMappingRecorded', idemKey: mappingEntry.idemKey,
+    payload: { mapping: { ...REV1, policiesDigest: 'sha256:other' } },
+  }), isCode(CLUSTER_ERRORS.IDEMPOTENCY_CONFLICT));
+  assert.ok(events.some((event) => event.type === 'access.replica.applied'
+    && event.idemKey === mappingEntry.idemKey && event.duplicate === false));
+
+  const denied = control.applyReplica(denialEntry);
+  assert.deepEqual(denied, {
+    kind: 'PreplanDenied', idemKey: `access:denial:${denialRecord.recordId}`,
+    duplicate: false, digest: denialEntry.digest, seq: 1,
+  });
+  const deniedAgain = control.applyReplica({
+    kind: denialEntry.kind, idemKey: denialEntry.idemKey, payload: denialEntry.payload,
+  });
+  assert.equal(deniedAgain.duplicate, true);
+  assert.equal(deniedAgain.seq, 1);
+  const listed = control.listDenials();
+  assert.equal(listed.count, 1);
+  assert.equal(listed.verified, true);
+  assert.equal(listed.entries[0]!.digest, control.listDenials().entries[0]!.digest);
+  assert.equal(control.stats().denials, 1);
+
+  // Replica entries for facts already held locally fold without duplicating.
+  const local = createAccessControl({ decide, isSuperAdmin: ALLOW });
+  local.publishMapping(REV1, principalOf('root'));
+  local.recordDenial(denialRecord);
+  const localMapping = local.applyReplica(mappingEntry);
+  assert.equal(localMapping.duplicate, true);
+  assert.equal(localMapping.seq, 1);
+  const localDenial = local.applyReplica(denialEntry);
+  assert.equal(localDenial.duplicate, true);
+  assert.equal(localDenial.seq, 1);
+  assert.equal(local.stats().denials, 1);
+  const typed: AccessReplicaEntry = mappingEntry;
+  assert.equal(typed.kind, 'AccessMappingRecorded');
 });
