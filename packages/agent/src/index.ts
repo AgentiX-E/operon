@@ -11,6 +11,8 @@
 // History:   BehaviorLog, redact, redactionComplete
 // Review:    ReviewStore
 // Access:    createPreplanGate, AccessGateError
+// Memory:    createMemoryRuntime, fromAnswer, createReferenceMemoryProvider,
+//            MemoryError
 
 export { createAgent, createWorker, AgentConfigError } from './assembly.js';
 export {
@@ -29,5 +31,14 @@ export { ReviewStore, ReviewError } from './review.js';
 export { createOutboxEntry, planOutbox, dispatchOutbox, OUTBOX_ERRORS } from './outbox.js';
 export { hash, canonical } from './hash.js';
 export { createPreplanGate, AccessGateError } from './access.js';
+export { createMemoryRuntime, fromAnswer, createReferenceMemoryProvider, MemoryError } from './memory.js';
+export type {
+  MemoryProvider, MemoryRecallRequest, MemoryProposeRequest, MemoryTicketReference,
+  MemoryRecallOutcome, MemoryEnvelope, MemoryDegraded, MemoryItem, MemoryCounts,
+  MemoryLocalState, MemoryAudit, MemoryEnrichOutcome, MemoryEnrichSuccess,
+  MemoryAnswerFrame, MemoryAguiOutcome, MemoryAguiTriggered, MemoryAguiIgnored,
+  MemoryProposeOutcome, MemoryProposeSuccess, MemoryRuntime, MemoryOrigin,
+  MemoryLocalStatus, ReferenceMemoryProviderOptions, ReferenceMemoryTicket,
+} from './memory.js';
 
 export type * from './types.js';
