@@ -1,19 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import * as specs from '../src/index.mjs';
+import * as specs from '../dist/index.js';
 
 const {
   AccessError, ACCESS_DENIAL_FIELDS, ACCESS_DENIAL_SCHEMA, ACCESS_ERRORS,
   ACCESS_ITEM_KINDS, ACCESS_DENIAL_STAGES, selectItem, checkRequirements, visiblePrompt,
 } = specs;
 
-const hash = (canonicalJson) => `sha256:${createHash('sha256').update(canonicalJson).digest('hex')}`;
-const digestOf = (value) => specs.digestOf(value, hash);
-const projectAccess = (input) => specs.projectAccess(input, hash);
-const buildDenialRecord = (input) => specs.buildDenialRecord(input, hash);
-const preplanAccess = (input) => specs.preplanAccess(input, hash);
-const verifyDenialChain = (entries) => specs.verifyDenialChain(entries, hash);
+const hash = (canonicalJson: string): string => `sha256:${createHash('sha256').update(canonicalJson).digest('hex')}`;
+const digestOf = (value: unknown): string => specs.digestOf(value, hash);
+const projectAccess = (input: unknown): specs.AccessProjection => (
+  specs.projectAccess(input as specs.ProjectAccessInput, hash)
+);
+const buildDenialRecord = (input: unknown): specs.AccessDenialRecord => (
+  specs.buildDenialRecord(input as Parameters<typeof specs.buildDenialRecord>[0], hash)
+);
+const preplanAccess = (input: unknown): specs.PreplanAccessResult => (
+  specs.preplanAccess(input as specs.PreplanAccessInput, hash)
+);
+const verifyDenialChain = (entries: unknown): specs.DenialChainVerification => (
+  specs.verifyDenialChain(entries as readonly unknown[], hash)
+);
 class DenialLedger extends specs.DenialLedger {
   constructor() { super(hash); }
 }
@@ -40,17 +48,17 @@ const CATALOG = Object.freeze([
   { id: 'table:orders', kind: 'resource', effects: ['read'] },
 ]);
 
-function expectCode(fn, code) {
-  assert.throws(fn, (error) => {
+function expectCode(fn: () => unknown, code: string): void {
+  assert.throws(fn, (error: unknown) => {
     assert.ok(error instanceof AccessError);
-    assert.equal(error.code, code);
+    assert.equal((error as specs.AccessError).code, code);
     return true;
   });
 }
 
-const allowAll = () => ({ effect: 'permit' });
+const allowAll = (): specs.AccessDecision => ({ effect: 'permit' });
 
-function standardDecide({ action }) {
+function standardDecide({ action }: { action: string }): specs.AccessEffect | specs.AccessDecision {
   if (action === 'tool:orders.read:invoke') return { effect: 'permit' };
   if (action === 'tool:pii.export:invoke') return { effect: 'deny', policyId: 'support-no-pii', policyIds: ['support-no-pii', 'support-no-pii'] };
   if (action === 'resource:table:customers:invoke') return { effect: 'deny' };
@@ -113,21 +121,21 @@ test('projectAccess is permutation-invariant over catalog order and gives equal 
 });
 
 test('projectAccess passes the dotted request shape to the injected port', () => {
-  const seen = [];
+  const seen: specs.AccessDecisionRequest[] = [];
   const view = projectAccess({
     subject: { type: 'user', id: 'alice', roles: ['support'], attributes: { tenant: 'acme' }, tenant: 'acme' },
     catalog: [{ id: 'x', kind: 'skill', description: 'd', effects: ['read'] }],
     mappings: MAPPINGS,
     context: { mode: 'test' },
-    decide: (request) => {
+    decide: (request: specs.AccessDecisionRequest) => {
       seen.push(request);
       return { effect: 'permit', policyId: 'p1' };
     },
   });
   assert.equal(seen.length, 1);
-  assert.equal(seen[0].action, 'skill:x:invoke');
-  assert.deepEqual(seen[0].resource, { type: 'operon.skill', id: 'x', attributes: { effects: ['read'] } });
-  assert.deepEqual(seen[0].context, { mode: 'test' });
+  assert.equal(seen[0]?.action, 'skill:x:invoke');
+  assert.deepEqual(seen[0]?.resource, { type: 'operon.skill', id: 'x', attributes: { effects: ['read'] } });
+  assert.deepEqual(seen[0]?.context, { mode: 'test' });
   assert.equal(view.visible.skills[0], 'x');
 });
 
@@ -180,8 +188,8 @@ test('projectAccess policyId and policyIds are merged and deduplicated', () => {
     ...{ subject: SUBJECT, catalog: [{ id: 'x', kind: 'tool' }], mappings: MAPPINGS },
     decide: () => ({ effect: 'deny', policyId: 'p2', policyIds: ['p1', 'p2'] }),
   });
-  assert.deepEqual(view.excluded[0].policyIds, ['p1', 'p2']);
-  assert.equal(view.excluded[0].code, ACCESS_ERRORS.EXPLICITLY_DENIED);
+  assert.deepEqual(view.excluded[0]!.policyIds, ['p1', 'p2']);
+  assert.equal(view.excluded[0]!.code, ACCESS_ERRORS.EXPLICITLY_DENIED);
 });
 
 test('selectItem returns visible items and typed refusals', () => {
@@ -193,17 +201,21 @@ test('selectItem returns visible items and typed refusals', () => {
     kind: 'tool', id: 'pii.export',
   });
   const notGranted = selectItem(view, { kind: 'resource', id: 'table:customers' });
+  assert.equal(notGranted.ok, false);
+  if (notGranted.ok) throw new Error('expected refusal');
   assert.equal(notGranted.cause, ACCESS_ERRORS.NOT_GRANTED);
   const unknown = selectItem(view, { kind: 'skill', id: 'missing' });
+  assert.equal(unknown.ok, false);
+  if (unknown.ok) throw new Error('expected refusal');
   assert.equal(unknown.code, ACCESS_ERRORS.ITEM_NOT_VISIBLE);
   assert.equal(unknown.cause, ACCESS_ERRORS.NOT_GRANTED);
 });
 
 test('selectItem validates its view and reference', () => {
   const view = projectAccess({ subject: SUBJECT, catalog: CATALOG, mappings: MAPPINGS, decide: standardDecide });
-  expectCode(() => selectItem(null, { kind: 'tool', id: 'orders.read' }), ACCESS_ERRORS.INVALID);
-  expectCode(() => selectItem(view, { kind: 'tool', id: 'orders.read', extra: 1 }), ACCESS_ERRORS.INVALID);
-  expectCode(() => selectItem(view, { kind: 'bad', id: 'orders.read' }), ACCESS_ERRORS.INVALID);
+  expectCode(() => selectItem(null as never, { kind: 'tool', id: 'orders.read' }), ACCESS_ERRORS.INVALID);
+  expectCode(() => selectItem(view, { kind: 'tool', id: 'orders.read', extra: 1 } as never), ACCESS_ERRORS.INVALID);
+  expectCode(() => selectItem(view, { kind: 'bad', id: 'orders.read' } as never), ACCESS_ERRORS.INVALID);
   expectCode(() => selectItem(view, { kind: 'tool', id: '' }), ACCESS_ERRORS.INVALID);
 });
 
@@ -219,9 +231,9 @@ test('visiblePrompt serializes visible items and never names excluded ones', () 
   assert.equal(prompt.includes('table:customers'), false);
   const bare = visiblePrompt(view, { refusalInstruction: false });
   assert.equal(bare.includes('E_PREPLAN_INSUFFICIENT_AUTHORITY'), false);
-  expectCode(() => visiblePrompt(null), ACCESS_ERRORS.INVALID);
-  expectCode(() => visiblePrompt(view, { extra: true }), ACCESS_ERRORS.INVALID);
-  expectCode(() => visiblePrompt(view, { refusalInstruction: 'yes' }), ACCESS_ERRORS.INVALID);
+  expectCode(() => visiblePrompt(null as never), ACCESS_ERRORS.INVALID);
+  expectCode(() => visiblePrompt(view, { extra: true } as never), ACCESS_ERRORS.INVALID);
+  expectCode(() => visiblePrompt(view, { refusalInstruction: 'yes' } as never), ACCESS_ERRORS.INVALID);
 });
 
 test('checkRequirements reports missing items with the exclusion cause', () => {
@@ -248,10 +260,10 @@ test('checkRequirements reports missing items with the exclusion cause', () => {
 
 test('checkRequirements validates closed requirement shapes', () => {
   const view = projectAccess({ subject: SUBJECT, catalog: CATALOG, mappings: MAPPINGS, decide: standardDecide });
-  expectCode(() => checkRequirements(null, {}), ACCESS_ERRORS.INVALID);
-  expectCode(() => checkRequirements(view, { unknown: [] }), ACCESS_ERRORS.INVALID);
-  expectCode(() => checkRequirements(view, { tools: '' }), ACCESS_ERRORS.INVALID);
-  expectCode(() => checkRequirements(view, { tools: [1] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => checkRequirements(null as never, {}), ACCESS_ERRORS.INVALID);
+  expectCode(() => checkRequirements(view, { unknown: [] } as never), ACCESS_ERRORS.INVALID);
+  expectCode(() => checkRequirements(view, { tools: '' } as never), ACCESS_ERRORS.INVALID);
+  expectCode(() => checkRequirements(view, { tools: [1] } as never), ACCESS_ERRORS.INVALID);
 });
 
 const BASE_RECORD = Object.freeze({
@@ -322,7 +334,7 @@ test('buildDenialRecord accepts null trace and rejects malformed shapes', () => 
   const base = BASE_RECORD;
   expectCode(() => buildDenialRecord(null), ACCESS_ERRORS.INVALID);
   expectCode(() => buildDenialRecord({ ...base, extra: true }), ACCESS_ERRORS.INVALID);
-  const missingField = { ...base };
+  const missingField: Record<string, unknown> = { ...base };
   delete missingField.message;
   expectCode(() => buildDenialRecord(missingField), ACCESS_ERRORS.INVALID);
   expectCode(() => buildDenialRecord({ ...base, schema: 'wrong' }), ACCESS_ERRORS.INVALID);
@@ -375,6 +387,28 @@ test('preplanAccess admits a complete requirement set with a visible-only prompt
   assert.equal(result.prompt.includes('pii.export'), false);
 });
 
+test('preplanAccess forwards its optional context to the decision port', () => {
+  const seen: specs.AccessDecisionRequest['context'][] = [];
+  const result = preplanAccess({
+    subject: SUBJECT,
+    catalog: CATALOG,
+    mappings: MAPPINGS,
+    decide: (request: specs.AccessDecisionRequest): specs.AccessEffect => {
+      seen.push(request.context);
+      return 'permit';
+    },
+    context: { channel: 'mobile', region: 'eu' },
+    requires: {},
+    task: { id: 'task-ctx', kind: 'conversation', requires: {} },
+    actor: { kind: 'user', id: 'alice' },
+    at: 11,
+  });
+  assert.equal(result.admitted, true);
+  assert.equal(seen.length, CATALOG.length);
+  assert.deepEqual(seen[0], { channel: 'mobile', region: 'eu' });
+  assert.ok(Object.isFrozen(seen[0]));
+});
+
 test('preplanAccess refuses before workflow generation and records the denial', () => {
   const result = preplanAccess({
     subject: SUBJECT,
@@ -414,7 +448,7 @@ test('preplanAccess validates its closed input', () => {
   };
   expectCode(() => preplanAccess(null), ACCESS_ERRORS.INVALID);
   expectCode(() => preplanAccess({ ...valid, extra: 1 }), ACCESS_ERRORS.INVALID);
-  const missing = { ...valid };
+  const missing: Record<string, unknown> = { ...valid };
   delete missing.at;
   expectCode(() => preplanAccess(missing), ACCESS_ERRORS.INVALID);
 });
@@ -431,14 +465,14 @@ test('DenialLedger chains records, folds duplicates and verifies tamper', () => 
   const duplicate = ledger.append(record);
   assert.deepEqual(duplicate, { ok: true, duplicate: true, seq: 1, digest: first.digest });
   assert.equal(ledger.entries().length, 1);
-  assert.equal(ledger.head().seq, 1);
+  assert.equal(ledger.head()!.seq, 1);
   assert.deepEqual(ledger.verify(), { ok: true, length: 1 });
 
   const secondRecord = buildDenialRecord({ ...BASE_RECORD, message: 'second refusal', at: 7 });
   const second = ledger.append(secondRecord);
   assert.equal(second.seq, 2);
   const entries = ledger.entries();
-  assert.equal(entries[1].prev, entries[0].digest);
+  assert.equal(entries[1]!.prev, entries[0]!.digest);
   assert.deepEqual(verifyDenialChain(entries), { ok: true, length: 2 });
 
   const brokenSeq = [{ ...entries[0], seq: 2 }];
@@ -453,10 +487,10 @@ test('DenialLedger chains records, folds duplicates and verifies tamper', () => 
   assert.equal(verifyDenialChain(notEntry).ok, false);
   expectCode(() => verifyDenialChain(null), ACCESS_ERRORS.INVALID);
 
-  expectCode(() => ledger.append(null), ACCESS_ERRORS.INVALID);
+  expectCode(() => ledger.append(null as never), ACCESS_ERRORS.INVALID);
   expectCode(() => ledger.append({ ...record, recordId: '' }), ACCESS_ERRORS.INVALID);
   expectCode(() => ledger.append({ ...record, recordId: 'sha256:forged' }), ACCESS_ERRORS.DENIAL_CHAIN);
-  expectCode(() => ledger.append({ ...record, extra: 1 }), ACCESS_ERRORS.INVALID);
+  expectCode(() => ledger.append({ ...record, extra: 1 } as never), ACCESS_ERRORS.INVALID);
 });
 
 test('DenialLedger append rejects a record with tampered content but original recordId', () => {
@@ -468,19 +502,19 @@ test('DenialLedger append rejects a record with tampered content but original re
 });
 
 test('access helpers require an injected hash function', () => {
-  assert.throws(() => specs.digestOf('x'), (error) => error instanceof TypeError);
+  assert.throws(() => (specs.digestOf as (value: unknown, h?: unknown) => string)('x'), (error: unknown) => error instanceof TypeError);
   const base = { subject: SUBJECT, catalog: CATALOG, mappings: MAPPINGS, decide: allowAll };
-  expectCode(() => specs.projectAccess(base), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.buildDenialRecord(BASE_RECORD), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.preplanAccess({
+  expectCode(() => specs.projectAccess(base as specs.ProjectAccessInput, undefined as never), ACCESS_ERRORS.INVALID);
+  expectCode(() => (specs.buildDenialRecord as (a: unknown, b?: unknown) => unknown)(BASE_RECORD), ACCESS_ERRORS.INVALID);
+  expectCode(() => (specs.preplanAccess as (a: unknown, b?: unknown) => unknown)({
     ...base,
     requires: {},
     task: { id: 't', kind: 'k', requires: {} },
     actor: { kind: 'user', id: 'alice' },
     at: 0,
   }), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.verifyDenialChain([]), ACCESS_ERRORS.INVALID);
-  expectCode(() => new specs.DenialLedger(), ACCESS_ERRORS.INVALID);
+  expectCode(() => (specs.verifyDenialChain as (a: unknown, b?: unknown) => unknown)([]), ACCESS_ERRORS.INVALID);
+  expectCode(() => new specs.DenialLedger(undefined as never), ACCESS_ERRORS.INVALID);
 });
 
 test('denialSpan projects a verified record to an advisory guardrail.check span', () => {
@@ -538,9 +572,9 @@ test('denialSpan projects a verified record to an advisory guardrail.check span'
 test('denialSpan fails closed on forged records and a missing hash', () => {
   const record = buildDenialRecord(BASE_RECORD);
   expectCode(() => specs.denialSpan({ ...record, message: 'edited' }, hash), ACCESS_ERRORS.DENIAL_CHAIN);
-  expectCode(() => specs.denialSpan(BASE_RECORD, hash), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.denialSpan(null, hash), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.denialSpan(record), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSpan(BASE_RECORD as never, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSpan(null as never, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => (specs.denialSpan as (a: unknown, b?: unknown) => unknown)(record), ACCESS_ERRORS.INVALID);
 });
 
 test('denialSkillOptSignal counts denials as failures and respects sample/cooldown gates', () => {
@@ -598,26 +632,26 @@ test('denialSkillOptSignal counts denials as failures and respects sample/cooldo
 test('denial feedback signals reject malformed inputs', () => {
   const record = buildDenialRecord(BASE_RECORD);
   const forged = { ...record, message: 'edited' };
-  expectCode(() => specs.denialSkillOptSignal(null, hash), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.denialSkillOptSignal({ denials: [record], extra: 1 }, hash), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.denialSkillOptSignal({}, hash), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.denialSkillOptSignal({ denials: {} }, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal(null as never, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: [record], extra: 1 } as never, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({} as never, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: {} } as never, hash), ACCESS_ERRORS.INVALID);
   expectCode(() => specs.denialSkillOptSignal({ denials: [record], skillId: '' }, hash), ACCESS_ERRORS.INVALID);
   expectCode(() => specs.denialSkillOptSignal({ denials: [record], minSamples: 0 }, hash), ACCESS_ERRORS.INVALID);
   expectCode(() => specs.denialSkillOptSignal({ denials: [record], minSamples: 1.5 }, hash), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.denialSkillOptSignal({ denials: [record], minSamples: 'x' }, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: [record], minSamples: 'x' } as never, hash), ACCESS_ERRORS.INVALID);
   expectCode(() => specs.denialSkillOptSignal({ denials: [record], cooldownMs: -1 }, hash), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.denialSkillOptSignal({ denials: [record], now: 'x' }, hash), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.denialSkillOptSignal({ denials: [record], lastRefineAt: 'x' }, hash), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.denialSkillOptSignal({ denials: [record] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: [record], now: 'x' } as never, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: [record], lastRefineAt: 'x' } as never, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => (specs.denialSkillOptSignal as (a: unknown, b?: unknown) => unknown)({ denials: [record] }), ACCESS_ERRORS.INVALID);
   expectCode(() => specs.denialSkillOptSignal({ denials: [forged] }, hash), ACCESS_ERRORS.DENIAL_CHAIN);
 
-  expectCode(() => specs.denialSkillLensVerdict(null, hash), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.denialSkillLensVerdict({ denials: [record], extra: 1 }, hash), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.denialSkillLensVerdict({}, hash), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.denialSkillLensVerdict({ denials: {} }, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillLensVerdict(null as never, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillLensVerdict({ denials: [record], extra: 1 } as never, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillLensVerdict({} as never, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillLensVerdict({ denials: {} } as never, hash), ACCESS_ERRORS.INVALID);
   expectCode(() => specs.denialSkillLensVerdict({ denials: [record], skillId: '' }, hash), ACCESS_ERRORS.INVALID);
-  expectCode(() => specs.denialSkillLensVerdict({ denials: [record] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => (specs.denialSkillLensVerdict as (a: unknown, b?: unknown) => unknown)({ denials: [record] }), ACCESS_ERRORS.INVALID);
   expectCode(() => specs.denialSkillLensVerdict({ denials: [forged] }, hash), ACCESS_ERRORS.DENIAL_CHAIN);
 });
 
@@ -654,7 +688,7 @@ test('normalizeAccessMappingRevision accepts the closed header and rejects drift
   assert.equal(Object.isFrozen(normalized), true);
   assert.deepEqual(specs.ACCESS_MAPPING_REVISION_FIELDS,
     ['id', 'revision', 'mappingsDigest', 'policiesDigest', 'assignmentsDigest']);
-  const bad = [
+  const bad: unknown[] = [
     null,
     { ...header, extra: true },
     { ...header, id: '' },
@@ -664,5 +698,5 @@ test('normalizeAccessMappingRevision accepts the closed header and rejects drift
     { ...header, policiesDigest: 7 },
     { ...header, assignmentsDigest: null },
   ];
-  for (const input of bad) expectCode(() => specs.normalizeAccessMappingRevision(input), ACCESS_ERRORS.MAPPING_INVALID);
+  for (const input of bad) expectCode(() => specs.normalizeAccessMappingRevision(input as specs.AccessMappings), ACCESS_ERRORS.MAPPING_INVALID);
 });

@@ -21,7 +21,7 @@ const testFiles = [];
 for (const pkg of packages) {
   const dir = join(root, 'packages', pkg, 'test');
   for (const file of readdirSync(dir).sort()) {
-    if (file.endsWith('.test.mjs')) testFiles.push(join(dir, file));
+    if (file.endsWith('.test.mjs') || file.endsWith('.test.ts')) testFiles.push(join(dir, file));
   }
 }
 
@@ -48,11 +48,17 @@ for (const file of readdirSync(rawDir).filter((f) => f.endsWith('.json'))) {
     const pathname = decodeURIComponent(new URL(script.url).pathname);
     if (!pathname.startsWith(srcRoot)) continue;
     const rel = pathname.slice(root.length + 1);
-    if (!/^packages\/[^/]+\/src\/.+\.mjs$/.test(rel)) continue;
-    if (!files.has(rel)) files.set(rel, { spans: [], runs: [], functions: new Map(), blocks: new Map() });
+    const sourceEntry = /^packages\/[^/]+\/src\/.+\.mjs$/.test(rel)
+      || /^packages\/specs\/dist\/index\.js$/.test(rel);
+    if (!sourceEntry) continue;
+    // Compiled TypeScript packages are measured on the exact artifact Node
+    // executes (dist/index.js); the row is labelled with its single TypeScript
+    // source so the source-file census stays one entry per module.
+    const display = rel === 'packages/specs/dist/index.js' ? 'packages/specs/src/index.ts' : rel;
+    if (!files.has(display)) files.set(display, { path: rel, spans: [], runs: [], functions: new Map(), blocks: new Map() });
     const executed = (script.functions ?? []).some((fn) => (fn.ranges ?? []).some((r) => r.count > 0));
     if (!executed) continue; // a process that merely parsed the module observes nothing
-    const entry = files.get(rel);
+    const entry = files.get(display);
     const run = [];
     for (const fn of script.functions ?? []) {
       const ranges = [...(fn.ranges ?? [])].sort((a, b) => (b.endOffset - b.startOffset) - (a.endOffset - a.startOffset));
@@ -115,7 +121,8 @@ const rows = [];
 let failed = false;
 for (const rel of [...files.keys()].sort()) {
   const entry = files.get(rel);
-  const source = readFileSync(join(root, rel), 'utf8');
+  const filePath = join(root, entry.path);
+  const source = readFileSync(filePath, 'utf8');
   const uncovered = uncoveredIntervals(entry.spans, source.length);
   const uncoveredBytes = uncovered.reduce((n, [a, b]) => n + (b - a), 0);
   const bytePct = source.length === 0 ? 100 : ((source.length - uncoveredBytes) / source.length) * 100;
@@ -168,10 +175,10 @@ console.log(`\nthreshold ${threshold}% per dimension; ${rows.length} source file
 if (process.env.COVERAGE_SHOW_UNCOVERED === '1') {
   for (const r of rows) {
     for (const [a, b] of r.uncovered) {
-      console.log(`UNCOVERED ${r.rel}:L${sourceLine(join(root, r.rel), a)} (${b - a}b)`);
+      console.log(`UNCOVERED ${r.rel}:L${sourceLine(join(root, files.get(r.rel).path), a)} (${b - a}b)`);
     }
     for (const block of r.uncoveredBranches ?? []) {
-      console.log(`UNCOVERED_BRANCH ${r.rel}:L${sourceLine(join(root, r.rel), block.offset)} (${block.offset} ${block.name})`);
+      console.log(`UNCOVERED_BRANCH ${r.rel}:L${sourceLine(join(root, files.get(r.rel).path), block.offset)} (${block.offset} ${block.name})`);
     }
   }
 }
