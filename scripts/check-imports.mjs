@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
 
-const PACKAGES = ['specs', 'access', 'agent', 'skills', 'workflow', 'sandbox', 'gateway', 'node', 'cluster', 'federation', 'playgroud'];
+const PACKAGES = ['specs', 'agent', 'skills', 'workflow', 'sandbox', 'gateway', 'node', 'cluster', 'federation', 'playground'];
 const importRe = /(?:from\s+|import\s*\()\s*['"]([^'"]+)['"]/g;
 const manifests = new Map(PACKAGES.map((pkg) => [
   pkg,
@@ -56,8 +56,8 @@ for (const pkg of PACKAGES) {
       if (pkg === 'gateway' && (/\.\.\/(agent|skills|workflow|sandbox)\//.test(spec) || /operon-(agent|skills|workflow|sandbox)/.test(spec))) {
         failures.push(`${rel}: gateway must not import a domain package (${spec})`);
       }
-      if (pkg === 'playgroud' && nodeBuiltin) {
-        failures.push(`${rel}: playgroud is a browser client and must not import ${spec}`);
+      if (pkg === 'playground' && nodeBuiltin) {
+        failures.push(`${rel}: playground is a browser client and must not import ${spec}`);
       }
     }
     if (/(?:operon-lab|db-stack|micro-kinetic|cortex)/i.test(source)) {
@@ -71,7 +71,6 @@ for (const pkg of PACKAGES) {
 
 const expectedDeps = {
   specs: [],
-  access: ['@agentix-e/operon-specs'],
   workflow: ['@agentix-e/operon-specs'],
   sandbox: ['@agentix-e/operon-specs'],
   skills: ['@agentix-e/operon-sandbox', '@agentix-e/operon-specs'],
@@ -80,7 +79,7 @@ const expectedDeps = {
   node: ['@agentix-e/db-node', '@agentix-e/operon-agent', '@agentix-e/operon-specs'],
   cluster: ['@agentix-e/db-cluster', '@agentix-e/operon-agent', '@agentix-e/operon-specs'],
   federation: ['@agentix-e/db-federation', '@agentix-e/operon-agent', '@agentix-e/operon-specs'],
-  playgroud: ['@agentix-e/operon-specs'],
+  playground: ['@agentix-e/operon-specs'],
 };
 for (const [pkg, expected] of Object.entries(expectedDeps)) {
   const manifest = manifests.get(pkg);
@@ -108,7 +107,7 @@ for (const pkg of PACKAGES) {
   }
 }
 
-for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'node', 'cluster', 'federation', 'playgroud']) {
+for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'node', 'cluster', 'federation', 'playground']) {
   const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
   if (pkg === 'workflow' && manifest.private === true) {
     failures.push('packages/workflow/package.json: must not be private');
@@ -128,10 +127,10 @@ for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'node', 
   if (pkg === 'federation' && manifest.private === true) {
     failures.push('packages/federation/package.json: must not be private');
   }
-  if (pkg === 'playgroud') {
-    if (manifest.private === true) failures.push('packages/playgroud/package.json: must not be private');
-    if (manifest.name !== '@agentix-e/operon-playground') failures.push('packages/playgroud/package.json: package name must be @agentix-e/operon-playground');
-    if (Object.keys(manifest.bin ?? {}).length !== 0) failures.push('packages/playgroud/package.json: a static client ships no bin');
+  if (pkg === 'playground') {
+    if (manifest.private === true) failures.push('packages/playground/package.json: must not be private');
+    if (manifest.name !== '@agentix-e/operon-playground') failures.push('packages/playground/package.json: package name must be @agentix-e/operon-playground');
+    if (Object.keys(manifest.bin ?? {}).length !== 0) failures.push('packages/playground/package.json: a static client ships no bin');
     continue;
   }
   for (const [name, target] of Object.entries(manifest.bin ?? {})) {
@@ -146,11 +145,11 @@ const required = {
   specs: ['STORAGE_METHODS', 'ASK_FIELDS', 'ASK_ERRORS', 'ASK_ANSWER_FIELDS', 'ASK_FREE_TEXT',
     'ACCESS_ITEM_KINDS', 'ACCESS_DISCLOSURE_KINDS', 'ACCESS_DENIAL_FIELDS', 'ACCESS_ERRORS',
     'ACCESS_DENIAL_SCHEMA', 'ACCESS_DENIAL_STAGES', 'ACCESS_WORKFLOW_KINDS',
+    'AccessError', 'DenialLedger', 'digestOf', 'projectAccess', 'selectItem', 'visiblePrompt',
+    'checkRequirements', 'buildDenialRecord', 'preplanAccess', 'verifyDenialChain',
     'OTHER_VALUE', 'OTHER_ROW', 'freeTextProblem', 'presentationRows', 'presentationDigest', 'canonicalAskJson',
     'BEHAVIOR_FORBIDDEN_FIELDS', 'SKILL_GATE_ORDER',
     'JUDGE_AUDIT_GATE', 'SKILL_RELEASE_GATE_ORDER', 'JUDGE_ERRORS', 'NO_POSITION', 'SKILL_REVIEW_FILE'],
-  access: ['AccessError', 'DenialLedger', 'digestOf', 'projectAccess', 'selectItem', 'visiblePrompt',
-    'checkRequirements', 'buildDenialRecord', 'preplanAccess', 'verifyDenialChain'],
   agent: ['createAgent', 'createWorker', 'planToDefinition', 'compileDraft', 'repairDefinition', 'resolveCapabilities',
     'interpretStep', 'runGates', 'commitBatch', 'parseVerdict', 'DecisionGuard', 'createAskEnvelope', 'answerAsk',
     'AskSession', 'presentationRows', 'presentationDigest', 'toEvents', 'foldAgUiEvents', 'applyJsonPatch', 'BehaviorLog', 'ReviewStore',
@@ -234,7 +233,7 @@ const required = {
     'FEDERATION_HTTP_DEFAULTS', 'FEDERATION_HTTP_ROUTES', 'createFederationServer',
     'SERVE_DEFAULTS', 'SERVE_SIGNALS', 'parseServeArgs', 'loadServeConfig', 'resolveServeOptions',
     'loadTlsMaterial', 'startServe'],
-  playgroud: ['PLAYGROUND_ERRORS', 'PlaygroundError', 'canonical', 'digest', 'ENVELOPE_KEYS',
+  playground: ['PLAYGROUND_ERRORS', 'PlaygroundError', 'canonical', 'digest', 'ENVELOPE_KEYS',
     'FORBIDDEN_BODY_KEYS', 'HTTP_METHODS', 'SESSION_HEADER', 'normaliseBaseUrl', 'assertSessionHandle',
     'validateEnvelope', 'problemFrom', 'createTransport', 'SSE_CONTENT_TYPE', 'SseDecoder', 'decodeSseStream',
     'PATCH_OPS', 'applyPatch', 'AGUI_MODEL_KEYS', 'MESSAGE_ROLES_CLIENT_ONLY', 'createAguiModel',

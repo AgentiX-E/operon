@@ -10,7 +10,7 @@ import {
 } from '../../gateway/src/index.mjs';
 import { createHost, createReviewBoard } from '../../gateway/host/index.mjs';
 
-const shellIndex = 'packages/playgroud/shell/index.html';
+const shellIndex = 'packages/playground/shell/index.html';
 
 // Headless Chromium needs the text payload on Enter to trigger a focused
 // button's native activation, which is what a real keyboard sends.

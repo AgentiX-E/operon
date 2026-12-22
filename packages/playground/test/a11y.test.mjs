@@ -9,7 +9,7 @@ import { injectAxe, runAxe } from './axe.mjs';
 import { ViewRegistry, LinkageBus } from '../../gateway/src/index.mjs';
 import { createHost } from '../../gateway/host/index.mjs';
 
-const shellIndex = 'packages/playgroud/shell/index.html';
+const shellIndex = 'packages/playground/shell/index.html';
 
 const planPayload = {
   kind: 'agent.plan',

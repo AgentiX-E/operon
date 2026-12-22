@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { encodeStream } from '../../gateway/src/index.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
-const shellIndex = 'packages/playgroud/shell/index.html';
+const shellIndex = 'packages/playground/shell/index.html';
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
