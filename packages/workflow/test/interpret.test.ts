@@ -139,7 +139,7 @@ test('try catches raised faults into __fault; uncaught raise and expression faul
   assert.equal(failed.fault!.title, 'Boom');
 
   const caughtExpr = compile([
-    { try: { do: [{ set: { x: '$.missing.path' } }], catch: { set: { handled: true } } } },
+    { try: { do: [{ set: { x: '$.vars.missing.path' } }], catch: { set: { handled: true } } } },
   ]);
   assert.equal(runProgram(caughtExpr, null).state.vars.handled, true);
 });

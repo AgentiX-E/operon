@@ -307,7 +307,7 @@ export async function startServe({
   const address = await server.listen();
   emit({ event: 'listening', host: address.host, port: address.port, url: address.url });
 
-  let resolveStopped: (value: StoppedResult) => void = () => {};
+  let resolveStopped: ((value: StoppedResult) => void) | undefined;
   const stopped = new Promise<StoppedResult>((resolve) => { resolveStopped = resolve; });
   const handlers = new Map<string, () => void>();
   let closing = false;
@@ -329,7 +329,7 @@ export async function startServe({
       if (forced) await server.closeNow();
       for (const [name, handler] of handlers) signals.off(name, handler);
       emit({ event: 'closed', signal, forced });
-      resolveStopped(Object.freeze({ signal, forced }));
+      resolveStopped!(Object.freeze({ signal, forced }));
     });
   };
 

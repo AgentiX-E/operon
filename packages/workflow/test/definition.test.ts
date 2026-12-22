@@ -140,7 +140,7 @@ test('compilation flattens every executable task kind and freezes the program', 
     { name: 'run', call: 'fetch', with: { n: '$.vars.total' }, output: 'body' },
     { set: { never: true }, if: '$.vars.total', then: 'emitStep' },
     { name: 'emitStep', emit: { event: { type: 'done', source: 'test', data: { total: '$.vars.total' } } } },
-    { try: { do: [{ call: 'fetch', with: { bad: '$.missing' } }], catch: { set: { caught: true } } } },
+    { try: { do: [{ call: 'fetch', with: { bad: '$.vars.missing' } }], catch: { set: { caught: true } } } },
     { listen: { on: { type: 'approved' } } },
     { run: { workflow: { namespace: 'acme', name: 'sub', version: '1' } } },
     { run: { shell: { command: ['true'] } } },
@@ -149,7 +149,7 @@ test('compilation flattens every executable task kind and freezes the program', 
     { raise: { type: 'End', status: 500, title: 'stop' } },
     { do: [{ set: { final: 1 } }] },
   ]);
-  const compiled = compileDefinition(definition, { functions: { fetch: () => 1 } });
+  const compiled = compileDefinition(definition, { functions: { fetch: () => 1, 'run:acme/sub@1': () => 1 } });
   assert.match(compiled.digest, /^[0-9a-f]{64}$/);
   assert.ok(compiled.bytes > 0);
   assert.equal(Object.isFrozen(compiled), true);

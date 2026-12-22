@@ -64,6 +64,45 @@ export function evaluate(expr: unknown, ctx: Record<string, unknown>, path = '')
   return readPath(text, ctx, path);
 }
 
+
+// Static roots of every `$` path in an expression. Compilation uses this to
+// refuse a wrong root (for example `${ .query }` instead of `${ .input.query }`)
+// before a run exists; evaluation keeps the same normalization rules.
+export function expressionRoots(expr: unknown): string[] {
+  if (typeof expr !== 'string') return [];
+  let text = expr.trim();
+  const wrapped = /^\$\{([\s\S]*)\}$/.exec(text);
+  if (wrapped) text = wrapped[1]!.trim();
+  if (text.startsWith('.')) text = `$${text}`;
+  const isExpression = wrapped !== null || text.startsWith('$') || /^[a-z]+\(.*\)$/.test(text);
+  if (!isExpression) return [];
+  const roots: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === "'" || ch === '"') {
+      i += 1;
+      while (i < text.length && text[i] !== ch) i += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '$' || ch === '.') {
+      const match = (ch === '$'
+        ? /^\$((?:\.[A-Za-z_][\w-]*|\[\d+\])*)/.exec(text.slice(i))
+        : /^((?:\.[A-Za-z_][\w-]*|\[\d+\])+)/.exec(text.slice(i)));
+      if (match) {
+        const rest = ch === '$' ? match[1]! : match[0];
+        const first = /^(?:\.[A-Za-z_][\w-]*|\[\d+\])/.exec(rest);
+        roots.push(first ? first[0]!.replace(/^\./, '') : '$');
+        i += match[0].length;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return roots;
+}
+
 export function evaluateArg(token: string, ctx: Record<string, unknown>, path = ''): unknown {
   const t = token.trim();
   if (/^'.*'$/.test(t) || /^".*"$/.test(t)) return t.slice(1, -1);

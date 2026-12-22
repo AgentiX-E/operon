@@ -11,8 +11,30 @@ import { hash } from './hash.js';
 import { setOwn } from './own.js';
 import type {
   CompiledDefinition, CompiledInstruction, CompiledProgram, Effect, Fault, FunctionRegistry,
-  OutboxRecord, RunProgramResult, RunState, StepArgs, StepResult, WaitingState,
+  GlobalFunction, OutboxRecord, RunProgramResult, RunState, StepArgs, StepResult, TraceEntry, WaitingState,
 } from './types.js';
+
+function resolveHandler(functions: FunctionRegistry, name: string): GlobalFunction | null {
+  const entry = functions[name];
+  if (typeof entry === 'function') return entry;
+  if (typeof entry === 'object' && entry !== null && typeof entry.handler === 'function') {
+    return entry.handler;
+  }
+  return null;
+}
+
+function synchronous(value: unknown, ref: string): unknown {
+  if (value === null) return value;
+  if (typeof value !== 'object' && typeof value !== 'function') return value;
+  if (typeof (value as { then?: unknown }).then === 'function') {
+    throw new WorkflowError(
+      WORKFLOW_ERRORS.ASYNC_UNSUPPORTED,
+      `handler ${ref} returned a thenable; the synchronous interpreter does not await handlers`,
+      { ref },
+    );
+  }
+  return value;
+}
 
 export function initialState(input: unknown = null): RunState {
   return { input, vars: {}, output: null, outbox: [] };
@@ -81,15 +103,15 @@ export function stepOnce({ program, pc, state, functions = {}, interrupt = null 
       }
       case 'call': {
         const name = instruction.name as string;
-        const fn = functions[name];
-        if (typeof fn !== 'function') {
+        const handler = resolveHandler(functions, name);
+        if (handler === null) {
           throw new WorkflowError(WORKFLOW_ERRORS.TOOL_UNRESOLVED, `unknown function ${name}`);
         }
         const args: Record<string, unknown> = {};
         for (const [key, expr] of Object.entries(instruction.with as Record<string, unknown>)) {
           setOwn(args, key, evaluate(expr, { input: state.input, vars, output: state.output }));
         }
-        const result = fn(args, { input: state.input, vars, output: state.output });
+        const result = synchronous(handler(args, { input: state.input, vars, output: state.output }), name);
         const out = instruction.out ?? null;
         const next = instruction.out ? { ...vars, [instruction.out]: result } : vars;
         return {
@@ -194,8 +216,8 @@ export function stepOnce({ program, pc, state, functions = {}, interrupt = null 
       case 'runChild': {
         const child = instruction.child as { namespace: string; name: string; version: string };
         const key = `run:${child.namespace}/${child.name}@${child.version}`;
-        const fn = functions[key];
-        if (typeof fn !== 'function') {
+        const handler = resolveHandler(functions, key);
+        if (handler === null) {
           throw new WorkflowError(WORKFLOW_ERRORS.RUNTIME_UNDECLARED, `undeclared child workflow ${key}`);
         }
         const ctx = { input: state.input, vars, output: state.output };
@@ -203,8 +225,10 @@ export function stepOnce({ program, pc, state, functions = {}, interrupt = null 
         for (const [k, expr] of Object.entries(instruction.input as Record<string, unknown>)) {
           setOwn(args, k, evaluate(expr, ctx));
         }
-        const result = fn({ ...args, taskPath: instruction.name, timeoutTicks: instruction.timeoutTicks }, ctx) as
-          ChildResult | null | undefined;
+        const result = synchronous(
+          handler({ ...args, taskPath: instruction.name, timeoutTicks: instruction.timeoutTicks }, ctx),
+          key,
+        ) as ChildResult | null | undefined;
         if (result && result.status === 'pending') {
           const childRunId = result.childRunId as string;
           return {
@@ -273,11 +297,13 @@ export function runProgram(
   const program: CompiledProgram = compiled.program;
   let state = initialState(input);
   let pc = 0;
-  const trace: Array<Record<string, unknown>> = [];
+  const trace: TraceEntry[] = [];
   for (let i = 0; i < maxSteps; i += 1) {
     const step = stepOnce({ program, pc, state, functions });
     const effect: Effect | null = step.effect;
-    trace.push({ pc, ...(effect ?? {}) });
+    const entry: TraceEntry = { pc, ...(effect ?? {}) };
+    if (step.fault) entry.fault = step.fault;
+    trace.push(entry);
     state = step.state;
     if (step.done) return { status: 'completed', state, trace, pc, fault: null };
     if (step.fault) return { status: 'failed', state, trace, pc, fault: step.fault };

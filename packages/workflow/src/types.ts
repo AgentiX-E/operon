@@ -3,7 +3,38 @@
 
 export type GlobalFunction = (args: Record<string, unknown>, ctx: Record<string, unknown>) => unknown;
 
-export type FunctionRegistry = Record<string, GlobalFunction>;
+export interface FunctionTarget {
+  readonly type: string;
+  readonly operation?: string;
+  readonly id?: string;
+  readonly attributes?: Readonly<Record<string, unknown>>;
+}
+
+export interface FunctionDescriptor {
+  readonly handler: GlobalFunction;
+  readonly risk?: string;
+  readonly source?: string;
+  readonly schema?: unknown;
+  readonly targets?: readonly FunctionTarget[];
+}
+
+export type FunctionEntry = GlobalFunction | FunctionDescriptor;
+
+export type FunctionRegistry = Record<string, FunctionEntry>;
+
+export interface Requirement {
+  readonly kind: 'call' | 'child';
+  readonly ref: string;
+  readonly path: string;
+}
+
+export interface FunctionContract {
+  readonly ref: string;
+  readonly risk: string | null;
+  readonly source: string | null;
+  readonly schema: unknown;
+  readonly targets: readonly FunctionTarget[];
+}
 
 export interface ValidationError {
   path: string;
@@ -44,6 +75,8 @@ export interface CompiledProgram {
 export interface CompiledDefinition {
   readonly document: Readonly<Record<string, string>>;
   readonly program: CompiledProgram;
+  readonly requirements: readonly Requirement[];
+  readonly contracts: readonly FunctionContract[];
   readonly digest: string;
   readonly bytes: number;
 }
@@ -107,10 +140,17 @@ export interface StepArgs {
   interrupt?: Interrupt | null;
 }
 
+export interface TraceEntry {
+  pc: number;
+  kind?: string;
+  fault?: Fault;
+  [key: string]: unknown;
+}
+
 export interface RunProgramResult {
   status: 'completed' | 'failed' | 'waiting';
   state: RunState;
-  trace: Array<Record<string, unknown>>;
+  trace: TraceEntry[];
   pc: number;
   fault: Fault | null;
   waiting?: WaitingState | null;
