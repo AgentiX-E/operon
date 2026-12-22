@@ -833,3 +833,183 @@ export class DenialLedger {
     return verifyDenialChain(this.#entries, this.#hash);
   }
 }
+
+// ── Denial feedback: trace span, SkillOpt and SkillLens projections ──────
+// A denial record is a first-class refusal fact. These pure projections turn
+// verified records into an advisory `guardrail.check` span and deterministic
+// signals for SkillOpt and SkillLens. None of them enforces or mutates:
+// `advisory: true` and `writesToSelectRound: false` travel with every result.
+
+export const DENIAL_SPAN = Object.freeze({
+  name: 'access.check',
+  verb: 'guardrail.check',
+  status: 'denied',
+});
+
+export const SKILL_OPT_SIGNAL = Object.freeze({
+  reasons: Object.freeze(['FAILURE_RATE', 'TOOL_SURFACE_CHANGED']),
+  hint: 'grant-change-or-rewrite',
+});
+
+export const SKILL_LENS_VERDICT = Object.freeze({
+  veto: 'veto',
+  admit: 'admit',
+  authorityGap: 'AUTHORITY_GAP',
+});
+
+export const DENIAL_FEEDBACK_DEFAULTS = Object.freeze({
+  minSamples: 20,
+  cooldownMs: 60 * 60 * 1000,
+});
+
+function verifiedDenials(denials, hash) {
+  if (!Array.isArray(denials)) fail(ACCESS_ERRORS.INVALID, 'denials must be an array');
+  return denials.map((entry) => rebuildRecord(entry, hash));
+}
+
+function missingIds(records, kind) {
+  const ids = new Set();
+  for (const record of records) {
+    for (const entry of record.missing[`${kind}s`]) ids.add(entry.id);
+  }
+  return Object.freeze([...ids].sort());
+}
+
+function spanTraceText(trace, field) {
+  return typeof trace[field] === 'string' && trace[field].length > 0 ? trace[field] : null;
+}
+
+function spanTraceInteger(trace, field) {
+  return Number.isInteger(trace[field]) ? trace[field] : null;
+}
+
+/**
+ * Project one verified denial record to a §57-shaped advisory span with
+ * `verb: 'guardrail.check'`, `status: 'denied'`, `errorType = record.code`,
+ * `authoritative: false` and links naming every missing item. The record's
+ * `recordId` and access digest are carried as `operon.*` attributes.
+ */
+export function denialSpan(record, hash) {
+  requireHash(hash);
+  const rebuilt = rebuildRecord(record, hash);
+  const links = [];
+  for (const kind of ['tool', 'skill', 'resource']) {
+    for (const entry of rebuilt.missing[`${kind}s`]) {
+      links.push(Object.freeze({ kind, id: entry.id, code: entry.code }));
+    }
+  }
+  const trace = isPlainObject(rebuilt.trace) ? rebuilt.trace : {};
+  return Object.freeze({
+    traceId: spanTraceText(trace, 'traceId'),
+    spanId: spanTraceText(trace, 'spanId'),
+    parentSpanId: spanTraceText(trace, 'parentSpanId'),
+    name: DENIAL_SPAN.name,
+    verb: DENIAL_SPAN.verb,
+    agent: spanTraceText(trace, 'agent'),
+    taskPath: rebuilt.task.id,
+    lsn: spanTraceInteger(trace, 'lsn'),
+    position: spanTraceInteger(trace, 'position'),
+    status: DENIAL_SPAN.status,
+    errorType: rebuilt.code,
+    durationTicks: 0,
+    links: Object.freeze(links),
+    attributes: Object.freeze({
+      'operon.denial.recordId': rebuilt.recordId,
+      'operon.denial.stage': rebuilt.stage,
+      'operon.denial.code': rebuilt.code,
+      'operon.access.digest': rebuilt.accessDigest,
+      'operon.access.mappingsDigest': rebuilt.mappingsDigest,
+    }),
+    authoritative: false,
+    advisory: true,
+    writesToSelectRound: false,
+  });
+}
+
+function feedbackNumber(value, what, fallback) {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    fail(ACCESS_ERRORS.INVALID, `${what} must be a finite number`);
+  }
+  return value;
+}
+
+/**
+ * Derive the SkillOpt signal from denial records. Every denial counts as one
+ * sample and one failure, and missing tools set `toolSurfaceChanged`; the
+ * default sample and cooldown gates still apply. The result is advisory only:
+ * it reports the evidence and the grant-change hint, never writes a round.
+ */
+export function denialSkillOptSignal(input, hash) {
+  requireHash(hash);
+  if (!isPlainObject(input)) fail(ACCESS_ERRORS.INVALID, 'denialSkillOptSignal needs an input object');
+  assertKeys(input, ['denials', 'skillId', 'now', 'lastRefineAt', 'minSamples', 'cooldownMs'],
+    'denialSkillOptSignal input', ACCESS_ERRORS.INVALID);
+  if (input.denials === undefined) fail(ACCESS_ERRORS.INVALID, 'denialSkillOptSignal needs denials');
+  const records = verifiedDenials(input.denials, hash);
+  const skillId = input.skillId === undefined ? null : input.skillId;
+  if (skillId !== null && !nonEmpty(skillId)) fail(ACCESS_ERRORS.INVALID, 'skillId must be a non-empty string');
+  const minSamples = feedbackNumber(input.minSamples, 'minSamples', DENIAL_FEEDBACK_DEFAULTS.minSamples);
+  if (!Number.isInteger(minSamples) || minSamples < 1) fail(ACCESS_ERRORS.INVALID, 'minSamples must be a positive integer');
+  const cooldownMs = feedbackNumber(input.cooldownMs, 'cooldownMs', DENIAL_FEEDBACK_DEFAULTS.cooldownMs);
+  if (cooldownMs < 0) fail(ACCESS_ERRORS.INVALID, 'cooldownMs must be non-negative');
+  const now = feedbackNumber(input.now, 'now', 0);
+  const lastRefineAt = input.lastRefineAt === undefined ? null
+    : feedbackNumber(input.lastRefineAt, 'lastRefineAt', null);
+  const samples = records.length;
+  const failures = records.length;
+  const missingTools = missingIds(records, 'tool');
+  const missingSkills = missingIds(records, 'skill');
+  const toolSurfaceChanged = missingTools.length > 0;
+  const rate = samples === 0 ? 0 : failures / samples;
+  const reasons = [];
+  if (samples >= minSamples) reasons.push(SKILL_OPT_SIGNAL.reasons[0]);
+  if (toolSurfaceChanged) reasons.push(SKILL_OPT_SIGNAL.reasons[1]);
+  const suppressed = [];
+  if (samples < minSamples) {
+    suppressed.push(Object.freeze({ code: 'INSUFFICIENT_SAMPLES', samples, need: minSamples }));
+  }
+  if (lastRefineAt !== null && reasons.length > 0 && now - lastRefineAt < cooldownMs) {
+    suppressed.push(Object.freeze({ code: 'COOLDOWN', remainingMs: cooldownMs - (now - lastRefineAt) }));
+  }
+  return Object.freeze({
+    due: reasons.length > 0 && suppressed.length === 0,
+    skillId,
+    reasons: Object.freeze(reasons),
+    suppressed: Object.freeze(suppressed),
+    evidence: Object.freeze({ samples, failures, failureRate: rate, missingTools, missingSkills }),
+    denialIds: Object.freeze(records.map((record) => record.recordId)),
+    missingTools,
+    missingSkills,
+    toolSurfaceChanged,
+    hint: SKILL_OPT_SIGNAL.hint,
+    advisory: true,
+    writesToSelectRound: false,
+  });
+}
+
+/**
+ * Derive the SkillLens verdict from denial records: a candidate that cannot
+ * be exercised under the requester's grants is vetoed with `AUTHORITY_GAP`
+ * before it can be admitted as negative transfer.
+ */
+export function denialSkillLensVerdict(input, hash) {
+  requireHash(hash);
+  if (!isPlainObject(input)) fail(ACCESS_ERRORS.INVALID, 'denialSkillLensVerdict needs an input object');
+  assertKeys(input, ['denials', 'skillId'], 'denialSkillLensVerdict input', ACCESS_ERRORS.INVALID);
+  if (input.denials === undefined) fail(ACCESS_ERRORS.INVALID, 'denialSkillLensVerdict needs denials');
+  const records = verifiedDenials(input.denials, hash);
+  const skillId = input.skillId === undefined ? null : input.skillId;
+  if (skillId !== null && !nonEmpty(skillId)) fail(ACCESS_ERRORS.INVALID, 'skillId must be a non-empty string');
+  const veto = records.length > 0;
+  return Object.freeze({
+    verdict: veto ? SKILL_LENS_VERDICT.veto : SKILL_LENS_VERDICT.admit,
+    reason: veto ? SKILL_LENS_VERDICT.authorityGap : null,
+    negativeTransferBlocked: veto,
+    denialIds: Object.freeze(records.map((record) => record.recordId)),
+    missingTools: missingIds(records, 'tool'),
+    skillId,
+    advisory: true,
+    writesToSelectRound: false,
+  });
+}

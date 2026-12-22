@@ -102,6 +102,13 @@ test('a pre-plan refusal never calls the planner and records a closed denial', (
   assert.equal(result.denial.writesToSelectRound, false);
   assert.equal(result.denial.at, 42);
   assert.deepEqual(result.denial.trace, { span: 's-1' });
+  assert.equal(result.span.verb, 'guardrail.check');
+  assert.equal(result.span.status, 'denied');
+  assert.equal(result.span.authoritative, false);
+  assert.equal(result.span.writesToSelectRound, false);
+  assert.equal(result.span.errorType, result.code);
+  assert.deepEqual(result.span.links, [{ kind: 'tool', id: 'delete', code: 'E_ACCESS_EXPLICITLY_DENIED' }]);
+  assert.deepEqual(gate.spanOf(result.denial), result.span);
   assert.match(result.message, /no workflow was generated/);
   assert.equal(gate.ledger.entries().length, 1);
   assert.equal(gate.ledger.head().seq, 1);
@@ -179,6 +186,9 @@ test('selection-time check refuses a draft naming items outside the projection',
   assert.match(result.message, /skill:ghost/);
   assert.match(result.message, /no workflow was generated/);
   assert.equal(result.denial.at, 50);
+  assert.equal(result.span.verb, 'guardrail.check');
+  assert.equal(result.span.attributes['operon.denial.stage'], 'selection');
+  assert.deepEqual(result.span.links.map((entry) => `${entry.kind}:${entry.id}`), ['tool:archive', 'skill:ghost']);
   assert.equal(gate.ledger.entries().length, 1);
   assert.equal(gate.ledger.verify().ok, true);
 });

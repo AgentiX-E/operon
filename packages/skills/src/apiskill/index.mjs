@@ -64,7 +64,7 @@ export {
 } from './access-mapping.mjs';
 export {
   ACCESS_DISCLOSURE_SCHEMA, ACCESS_RELEASE_PURPOSE, AccessDisclosureError,
-  buildAccessDisclosure, assertAccessDisclosure, validateDisclosureAnnotations,
+  normalizeAccessMapping, buildAccessDisclosure, assertAccessDisclosure, validateDisclosureAnnotations,
   requestAccessReleaseTask, accessReleaseValidator,
 } from './access-disclosure.mjs';
 export {
