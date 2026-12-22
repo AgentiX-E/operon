@@ -244,6 +244,30 @@ export const REVIEW_ERRORS = Object.freeze({
   DECISION_INVALID: 'E_REVIEW_DECISION_INVALID',
 } as const);
 
+// ── Skill review provider contract ──────────────────────────────────────
+// A host-injected reviewer is advisory: it may only contribute annotations
+// to an open skill review and never decide or register the candidate. The
+// contract name, event names, failure codes and skipped-finding reasons are
+// shared vocabulary so hosts and the core agree without importing each other.
+
+export const SKILL_REVIEW_PROVIDER_CONTRACT = 'operon.skills.review-provider' as const;
+
+export const SKILL_REVIEW_EVENTS = Object.freeze({
+  REQUESTED: 'operon.skills.review.requested',
+  COMPLETED: 'operon.skills.review.completed',
+  DEGRADED: 'operon.skills.review.degraded',
+} as const);
+
+export const SKILL_REVIEW_PROVIDER_ERRORS = Object.freeze({
+  PROVIDER_INVALID: 'E_HITL_PROVIDER_INVALID',
+  PROVIDER_ABSENT: 'E_HITL_PROVIDER_ABSENT',
+  PROVIDER_FAILED: 'E_HITL_PROVIDER_FAILED',
+} as const);
+
+export const SKILL_REVIEW_SKIP_REASONS = Object.freeze([
+  'anchor-drift', 'empty-body', 'invalid-finding',
+] as const);
+
 // Positions start at 1 in a replicated log; 0 is the empty cursor.
 export const NO_POSITION = -1;
 

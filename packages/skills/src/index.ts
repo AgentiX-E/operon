@@ -14,6 +14,10 @@ export {
 export {
   SKILL_REVIEW_FILE, SKILL_REVIEW_STATES, SkillReviewError, skillReviewFiles, createSkillReview,
 } from './review.js';
+export {
+  SKILL_REVIEW_PROVIDER_CONTRACT, SKILL_REVIEW_EVENTS, SKILL_REVIEW_PROVIDER_ERRORS,
+  SKILL_REVIEW_SKIP_REASONS,
+} from '@agentix-e/operon-specs';
 export { hash, canonical, hashCanonicalJson } from './hash.js';
 export {
   API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError, ProxyError, PlannerError,
