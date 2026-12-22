@@ -9,17 +9,98 @@
 
 import {
   ASK_ANSWER_FIELDS,
-  ASK_ERRORS,
   ASK_FIELDS,
   ASK_FREE_TEXT,
   ASK_POLICIES,
   OTHER_VALUE,
   freeTextProblem,
 } from '@agentix-e/operon-specs';
-import { hash } from './hash.mjs';
+import { hash } from './hash.js';
+import type { AskEnvelope } from './types.js';
+
+type AskPolicy = 'safe-guess-with-assumption' | 'suspend-for-human';
+
+type AskOption = {
+  label: string;
+  value: string;
+  description?: string;
+  recommended?: boolean;
+  header?: string;
+};
+
+type AskValidationError = {
+  path: string;
+  message: string;
+};
+
+type AskValidationResult = {
+  ok: boolean;
+  errors: AskValidationError[];
+};
+
+type AskStatus = 'idle' | 'suspended' | 'resolved' | 'timeout' | 'cancelled';
+
+type AskAnswerContext = {
+  nowTick?: number | undefined;
+  generation?: number | undefined;
+  actor?: string | undefined;
+  seen?: Map<string, string> | undefined;
+  status?: string | undefined;
+  maxFreeTextChars?: number | undefined;
+};
+
+type AskAnswerResult =
+  | { ok: false; code: string; path: string; message: string; duplicate?: false }
+  | { ok: false; code: string; details: Record<string, unknown>; duplicate?: false }
+  | { ok: true; duplicate: true; folded: true; values: null }
+  | { ok: true; duplicate: false; values: unknown; releasedSlots: string[]; status: 'resolved' };
+
+type AskClosedResult = { ok: false; code: string; details: { status: string } };
+
+type AskStartResult =
+  | AskClosedResult
+  | { ok: true; status: 'suspended'; executionSlotsUsed: 0 };
+
+type AskTimeoutResult =
+  | AskClosedResult
+  | { ok: true; transitioned: false; status: 'suspended'; policy?: 'suspend-for-human' }
+  | { ok: true; transitioned: true; status: 'timeout'; assumption: { slot: string; value: string } };
+
+type AskCancelResult =
+  | AskClosedResult
+  | { ok: true; status: 'cancelled' };
+
+type AskView = Readonly<{
+  questionId: string;
+  questionHash: string;
+  generation: number;
+  status: AskStatus;
+  slots: readonly string[];
+  executionSlotsUsed: number;
+}>;
+
+type AskSessionAnswerOptions = {
+  nowTick?: number | undefined;
+  generation?: number | undefined;
+  actor?: string | undefined;
+};
+
+const ASK_FIELD_LIST: readonly string[] = ASK_FIELDS;
+const ASK_ANSWER_FIELD_LIST: readonly string[] = ASK_ANSWER_FIELDS;
+const ASK_POLICY_LIST: readonly string[] = ASK_POLICIES;
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const isUnknownArray = (value: unknown): value is unknown[] => Array.isArray(value);
+
+const isAskPolicy = (value: string): value is AskPolicy => ASK_POLICY_LIST.includes(value);
 
 export class AskError extends Error {
-  constructor(code, message, details = {}) {
+  code: string;
+  details: Record<string, unknown>;
+
+  constructor(code: string, message: string, details: Record<string, unknown> = {}) {
     super(message);
     this.name = 'AskError';
     this.code = code;
@@ -27,35 +108,35 @@ export class AskError extends Error {
   }
 }
 
-const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-
-const normalizeOptions = (options) => {
-  if (!Array.isArray(options) || options.length < 2 || options.length > 4) {
+const normalizeOptions = (options: unknown): AskOption[] => {
+  if (!isUnknownArray(options) || options.length < 2 || options.length > 4) {
     throw new AskError('E_ASK_MISSING_REQUIRED', 'options must contain 2..4 entries');
   }
-  const normalized = options.map((option, index) => {
+  const normalized = options.map((option, index): AskOption => {
     if (!isPlainObject(option)) {
       throw new AskError('E_ASK_MISSING_REQUIRED', `option ${index} must be an object`);
     }
     const allowed = ['label', 'value', 'description', 'recommended', 'header'];
     const unknown = Object.keys(option).filter((k) => !allowed.includes(k));
     if (unknown.length > 0) throw new AskError('E_ASK_UNKNOWN_FIELD', `option has unknown fields: ${unknown.join(', ')}`);
-    if (typeof option.label !== 'string' || option.label.length === 0
-      || typeof option.value !== 'string' || option.value.length === 0) {
+    const { label, value, header } = option;
+    if (typeof label !== 'string' || label.length === 0
+      || typeof value !== 'string' || value.length === 0) {
       throw new AskError('E_ASK_MISSING_REQUIRED', `option ${index} needs string label and value`);
     }
-    if (option.value === OTHER_VALUE) {
+    if (value === OTHER_VALUE) {
       throw new AskError('E_ASK_MISSING_REQUIRED', `option ${index} uses the reserved Other value`);
     }
-    if (option.header !== undefined && (typeof option.header !== 'string' || option.header.length > 12)) {
+    if (header !== undefined && (typeof header !== 'string' || header.length > 12)) {
       throw new AskError('E_ASK_MISSING_REQUIRED', `option ${index} header exceeds 12 characters`);
     }
+    const description = option.description;
     return {
-      label: option.label,
-      value: option.value,
-      ...(option.description ? { description: option.description } : {}),
+      label,
+      value,
+      ...(description ? { description: description as string } : {}),
       ...(option.recommended ? { recommended: true } : {}),
-      ...(option.header ? { header: option.header } : {}),
+      ...(header ? { header } : {}),
     };
   });
   const recommendedAt = normalized.findIndex((o) => o.recommended);
@@ -68,44 +149,63 @@ const normalizeOptions = (options) => {
  * suspension is implemented by a durable listen, never by a flag a caller can
  * set to true and forget.
  */
-export function createAskEnvelope(input) {
+export function createAskEnvelope(input: unknown): Readonly<AskEnvelope> {
   if (!isPlainObject(input)) throw new AskError('E_ASK_MISSING_REQUIRED', 'ask input must be an object');
   const inputKeys = ['questionId', 'slots', 'options', 'generation', 'irreversible', 'actorScope', 'source', 'timeoutTicks', 'defaultPolicy', 'recommended'];
   const unknown = Object.keys(input).filter((k) => !inputKeys.includes(k));
   if (unknown.length > 0) throw new AskError('E_ASK_UNKNOWN_FIELD', `unknown input fields: ${unknown.join(', ')}`);
 
-  if (!Array.isArray(input.slots) || input.slots.length < 1 || input.slots.length > 4
-    || input.slots.some((s) => typeof s !== 'string' || s.length === 0)) {
+  const rawSlots = input.slots;
+  if (!isUnknownArray(rawSlots) || rawSlots.length < 1 || rawSlots.length > 4) {
     throw new AskError('E_ASK_MISSING_REQUIRED', 'slots must contain 1..4 non-empty names');
   }
+  const slots: string[] = [];
+  for (const s of rawSlots) {
+    if (typeof s !== 'string' || s.length === 0) {
+      throw new AskError('E_ASK_MISSING_REQUIRED', 'slots must contain 1..4 non-empty names');
+    }
+    slots.push(s);
+  }
   const options = normalizeOptions(input.options);
-  const generation = input.generation ?? 0;
-  if (!Number.isInteger(generation) || generation < 0) {
+  const rawGeneration: unknown = input.generation ?? 0;
+  if (typeof rawGeneration !== 'number' || !Number.isInteger(rawGeneration) || rawGeneration < 0) {
     throw new AskError('E_ASK_MISSING_REQUIRED', 'generation must be a non-negative integer');
   }
+  const generation = rawGeneration;
   const irreversible = Boolean(input.irreversible);
-  const defaultPolicy = input.defaultPolicy
+  const rawDefaultPolicy: unknown = input.defaultPolicy
     ?? (irreversible ? 'suspend-for-human' : 'safe-guess-with-assumption');
-  if (!ASK_POLICIES.includes(defaultPolicy)) {
+  if (typeof rawDefaultPolicy !== 'string' || !isAskPolicy(rawDefaultPolicy)) {
     throw new AskError('E_ASK_MISSING_REQUIRED', `defaultPolicy must be one of ${ASK_POLICIES.join(', ')}`);
   }
-  const timeoutTicks = input.timeoutTicks ?? 12;
-  if (!Number.isInteger(timeoutTicks) || timeoutTicks < 1) {
+  const defaultPolicy: AskPolicy = rawDefaultPolicy;
+  const rawTimeoutTicks: unknown = input.timeoutTicks ?? 12;
+  if (typeof rawTimeoutTicks !== 'number' || !Number.isInteger(rawTimeoutTicks) || rawTimeoutTicks < 1) {
     throw new AskError('E_ASK_MISSING_REQUIRED', 'timeoutTicks must be a positive integer');
   }
-  const actorScope = input.actorScope ?? ['session:owner'];
-  if (!Array.isArray(actorScope) || actorScope.some((a) => typeof a !== 'string' || a.length === 0)) {
+  const timeoutTicks = rawTimeoutTicks;
+  const rawActorScope: unknown = input.actorScope ?? ['session:owner'];
+  if (!isUnknownArray(rawActorScope)) {
     throw new AskError('E_ASK_MISSING_REQUIRED', 'actorScope must be an array of non-empty strings');
   }
-  const slots = [...input.slots];
-  const questionId = input.questionId ?? `q-${hash({ slots, options, generation, irreversible }).slice(0, 12)}`;
-  if (typeof questionId !== 'string' || questionId.length === 0) {
+  const actorScope: string[] = [];
+  for (const a of rawActorScope) {
+    if (typeof a !== 'string' || a.length === 0) {
+      throw new AskError('E_ASK_MISSING_REQUIRED', 'actorScope must be an array of non-empty strings');
+    }
+    actorScope.push(a);
+  }
+  const questionIdValue: unknown = input.questionId
+    ?? `q-${hash({ slots, options, generation, irreversible }).slice(0, 12)}`;
+  if (typeof questionIdValue !== 'string' || questionIdValue.length === 0) {
     throw new AskError('E_ASK_MISSING_REQUIRED', 'questionId must be a non-empty string');
   }
-  const source = input.source ?? 'operon://agent';
-  if (typeof source !== 'string' || !source.includes('://')) {
+  const questionId = questionIdValue;
+  const sourceValue: unknown = input.source ?? 'operon://agent';
+  if (typeof sourceValue !== 'string' || !sourceValue.includes('://')) {
     throw new AskError('E_ASK_MISSING_REQUIRED', 'source must be a URI');
   }
+  const source = sourceValue;
   const questionHash = hash({ questionId, slots, options, generation });
   const dedupeKey = `${questionId}:${hash(slots).slice(0, 12)}:${generation}`;
   return Object.freeze({
@@ -114,7 +214,7 @@ export function createAskEnvelope(input) {
     slots: Object.freeze(slots),
     options: Object.freeze(options.map((o) => Object.freeze(o))),
     defaultPolicy,
-    blocking: false,
+    blocking: false as const,
     timeoutTicks,
     dedupeKey,
     generation,
@@ -125,52 +225,58 @@ export function createAskEnvelope(input) {
 }
 
 /** Schema validation for an envelope; returns every path violation, never throws. */
-export function validateAskEnvelope(envelope) {
-  const errors = [];
+export function validateAskEnvelope(envelope: unknown): AskValidationResult {
+  const errors: AskValidationError[] = [];
   if (!isPlainObject(envelope)) {
     return { ok: false, errors: [{ path: '$', message: 'envelope must be an object' }] };
   }
   for (const key of Object.keys(envelope)) {
-    if (!ASK_FIELDS.includes(key)) errors.push({ path: key, message: 'unknown field (unevaluatedProperties)' });
+    if (!ASK_FIELD_LIST.includes(key)) errors.push({ path: key, message: 'unknown field (unevaluatedProperties)' });
   }
   for (const field of ASK_FIELDS) {
     if (envelope[field] === undefined) errors.push({ path: field, message: 'required field is missing' });
   }
+  const rawSlots = envelope.slots;
+  const rawOptions = envelope.options;
   if (Object.keys(envelope).length === ASK_FIELDS.length
+    && isUnknownArray(rawSlots) && isUnknownArray(rawOptions)
     && envelope.questionHash !== hash({
       questionId: envelope.questionId,
-      slots: [...envelope.slots],
-      options: envelope.options.map((o) => ({ ...o })),
+      slots: [...rawSlots],
+      options: rawOptions.map((o) => Object.assign({}, o)),
       generation: envelope.generation,
     })) {
     errors.push({ path: 'questionHash', message: 'questionHash does not bind questionId, slots, options, generation' });
   }
-  if (envelope.defaultPolicy !== undefined && !ASK_POLICIES.includes(envelope.defaultPolicy)) {
+  if (envelope.defaultPolicy !== undefined
+    && (typeof envelope.defaultPolicy !== 'string' || !ASK_POLICY_LIST.includes(envelope.defaultPolicy))) {
     errors.push({ path: 'defaultPolicy', message: 'not in the closed enum' });
   }
   if (envelope.blocking !== undefined && envelope.blocking !== false) {
     errors.push({ path: 'blocking', message: 'must be false; suspension is a listen, not a flag' });
   }
-  if (envelope.options !== undefined) {
-    if (!Array.isArray(envelope.options) || envelope.options.length < 2 || envelope.options.length > 4) {
+  const options = envelope.options;
+  if (options !== undefined) {
+    if (!isUnknownArray(options) || options.length < 2 || options.length > 4) {
       errors.push({ path: 'options', message: 'must contain 2..4 entries' });
-    } else if (envelope.options.some((o) => !isPlainObject(o) || typeof o.label !== 'string' || typeof o.value !== 'string')) {
+    } else if (options.some((o) => !isPlainObject(o) || typeof o.label !== 'string' || typeof o.value !== 'string')) {
       errors.push({ path: 'options', message: 'each option needs string label and value' });
     }
   }
-  if (envelope.slots !== undefined
-    && (!Array.isArray(envelope.slots) || envelope.slots.length < 1 || envelope.slots.length > 4)) {
+  const slots = envelope.slots;
+  if (slots !== undefined
+    && (!isUnknownArray(slots) || slots.length < 1 || slots.length > 4)) {
     errors.push({ path: 'slots', message: 'must contain 1..4 entries' });
   }
   return { ok: errors.length === 0, errors };
 }
 
-const answerDigest = (envelope, answer) => hash({
+const answerDigest = (envelope: AskEnvelope, answer: Record<string, unknown>): string => hash({
   questionId: envelope.questionId,
   answerId: answer.answerId,
-  optionValue: answer?.optionValue ?? null,
-  value: answer?.value === undefined ? null : answer.value,
-  freeText: answer?.freeText === undefined ? null : answer.freeText,
+  optionValue: answer.optionValue ?? null,
+  value: answer.value === undefined ? null : answer.value,
+  freeText: answer.freeText === undefined ? null : answer.freeText,
   generation: envelope.generation,
 });
 
@@ -182,9 +288,9 @@ const answerDigest = (envelope, answer) => hash({
  * A retry with the same answerId and payload folds to { duplicate: true };
  * the same answerId with a different payload is a duplicate conflict.
  */
-export function answerAsk(envelope, answer, ctx = {}) {
+export function answerAsk(envelope: unknown, answer: unknown, ctx: AskAnswerContext = {}): AskAnswerResult {
   const {
-    nowTick = 0, generation, actor = '', seen = new Map(), status = 'suspended',
+    nowTick = 0, generation, actor = '', seen = new Map<string, string>(), status = 'suspended',
     maxFreeTextChars = ASK_FREE_TEXT.maxChars,
   } = ctx;
   if (!Number.isInteger(maxFreeTextChars) || maxFreeTextChars < 1) {
@@ -192,7 +298,7 @@ export function answerAsk(envelope, answer, ctx = {}) {
   }
   const envelopeErrors = validateAskEnvelope(envelope);
   if (!envelopeErrors.ok) {
-    const first = envelopeErrors.errors[0];
+    const first = envelopeErrors.errors[0]!;
     return {
       ok: false,
       code: first.path === '$' || first.message === 'required field is missing' || first.message.includes('closed enum')
@@ -202,12 +308,13 @@ export function answerAsk(envelope, answer, ctx = {}) {
       message: first.message,
     };
   }
+  const env = envelope as AskEnvelope;
 
   // 1. Fold first: a retry whose ACK was lost must be a no-op, never "late".
   if (isPlainObject(answer) && typeof answer.answerId === 'string' && answer.answerId.length > 0) {
     const prior = seen.get(answer.answerId);
     if (prior !== undefined) {
-      if (prior === answerDigest(envelope, answer)) {
+      if (prior === answerDigest(env, answer)) {
         return { ok: true, duplicate: true, folded: true, values: null };
       }
       return { ok: false, code: 'E_ASK_DUPLICATE_ANSWER', details: { answerId: answer.answerId } };
@@ -220,20 +327,20 @@ export function answerAsk(envelope, answer, ctx = {}) {
   }
 
   // 3. Generation fence: a stale answer answers a different question.
-  if ((generation !== undefined && generation !== envelope.generation)
-    || (isPlainObject(answer) && answer.generation !== undefined && answer.generation !== envelope.generation)
-    || (isPlainObject(answer) && answer.questionHash !== undefined && answer.questionHash !== envelope.questionHash)) {
-    return { ok: false, code: 'E_ASK_GENERATION_MISMATCH', details: { expected: envelope.generation } };
+  if ((generation !== undefined && generation !== env.generation)
+    || (isPlainObject(answer) && answer.generation !== undefined && answer.generation !== env.generation)
+    || (isPlainObject(answer) && answer.questionHash !== undefined && answer.questionHash !== env.questionHash)) {
+    return { ok: false, code: 'E_ASK_GENERATION_MISMATCH', details: { expected: env.generation } };
   }
 
   // 4. Deadline before actor scope: nobody changes the outcome after expiry.
-  if (nowTick > envelope.timeoutTicks) {
-    return { ok: false, code: 'E_ASK_EXPIRED', details: { nowTick, timeoutTicks: envelope.timeoutTicks } };
+  if (nowTick > env.timeoutTicks) {
+    return { ok: false, code: 'E_ASK_EXPIRED', details: { nowTick, timeoutTicks: env.timeoutTicks } };
   }
 
   // 5. Actor scope before field validation: an unauthorised actor must not
   //    learn that its field names were wrong.
-  if (envelope.actorScope.length > 0 && !envelope.actorScope.includes(actor)) {
+  if (env.actorScope.length > 0 && !env.actorScope.includes(actor)) {
     return { ok: false, code: 'E_ASK_UNAUTHORIZED_ACTOR', details: { actor } };
   }
 
@@ -242,7 +349,7 @@ export function answerAsk(envelope, answer, ctx = {}) {
   }
 
   // 6. Closed field set.
-  const unknown = Object.keys(answer).filter((k) => !ASK_ANSWER_FIELDS.includes(k));
+  const unknown = Object.keys(answer).filter((k) => !ASK_ANSWER_FIELD_LIST.includes(k));
   if (unknown.length > 0) {
     return { ok: false, code: 'E_ASK_UNKNOWN_FIELD', details: { unknown } };
   }
@@ -250,7 +357,7 @@ export function answerAsk(envelope, answer, ctx = {}) {
   // 7. Required values. A free-text answer is admitted to check 8 rather than
   //    rejected here, so its own code can name the exact problem.
   if (answer.optionValue !== undefined
-    && !envelope.options.some((o) => o.value === answer.optionValue)) {
+    && !env.options.some((o) => o.value === answer.optionValue)) {
     return { ok: false, code: 'E_ASK_MISSING_REQUIRED', details: { field: 'optionValue' } };
   }
   if (answer.optionValue === undefined && answer.value === undefined && answer.freeText === undefined) {
@@ -269,16 +376,17 @@ export function answerAsk(envelope, answer, ctx = {}) {
   }
 
   if (typeof answer.answerId === 'string' && answer.answerId.length > 0) {
-    seen.set(answer.answerId, answerDigest(envelope, answer));
+    seen.set(answer.answerId, answerDigest(env, answer));
   }
-  const values = answer.freeText !== undefined
-    ? { [envelope.slots[0]]: answer.freeText }
-    : answer.value !== undefined ? answer.value : { [envelope.slots[0]]: answer.optionValue };
+  const slot = env.slots[0]!;
+  const values: unknown = answer.freeText !== undefined
+    ? { [slot]: answer.freeText }
+    : answer.value !== undefined ? answer.value : { [slot]: answer.optionValue };
   return {
     ok: true,
     duplicate: false,
     values,
-    releasedSlots: [...envelope.slots],
+    releasedSlots: [...env.slots],
     status: 'resolved',
   };
 }
@@ -292,21 +400,30 @@ export function answerAsk(envelope, answer, ctx = {}) {
  * While suspended, the machine holds zero execution slots.
  */
 export class AskSession {
-  constructor(envelope) {
+  envelope: AskEnvelope;
+  status: AskStatus;
+  seen: Map<string, string>;
+  resolution: { values: unknown; releasedSlots: string[] } | null;
+  assumption: { slot: string; value: string } | null;
+
+  constructor(envelope: unknown) {
     const check = validateAskEnvelope(envelope);
-    if (!check.ok) throw new AskError('E_ASK_MISSING_REQUIRED', check.errors[0].message, check.errors[0]);
-    this.envelope = envelope;
+    if (!check.ok) {
+      const first = check.errors[0]!;
+      throw new AskError('E_ASK_MISSING_REQUIRED', first.message, first);
+    }
+    this.envelope = envelope as AskEnvelope;
     this.status = 'idle';
-    this.seen = new Map();
+    this.seen = new Map<string, string>();
     this.resolution = null;
     this.assumption = null;
   }
 
-  get executionSlotsUsed() {
+  get executionSlotsUsed(): number {
     return this.status === 'idle' ? 1 : 0;
   }
 
-  start() {
+  start(): AskStartResult {
     if (this.status !== 'idle') {
       return { ok: false, code: 'E_ASK_CLOSED', details: { status: this.status } };
     }
@@ -314,7 +431,7 @@ export class AskSession {
     return { ok: true, status: 'suspended', executionSlotsUsed: 0 };
   }
 
-  answer(answer, { nowTick = 0, generation, actor = '' } = {}) {
+  answer(answer: unknown, { nowTick = 0, generation, actor = '' }: AskSessionAnswerOptions = {}): AskAnswerResult {
     const result = answerAsk(this.envelope, answer, {
       nowTick,
       generation,
@@ -329,7 +446,7 @@ export class AskSession {
     return result;
   }
 
-  timeout(nowTick) {
+  timeout(nowTick: number): AskTimeoutResult {
     if (this.status !== 'suspended') {
       return { ok: false, code: 'E_ASK_CLOSED', details: { status: this.status } };
     }
@@ -342,11 +459,14 @@ export class AskSession {
       return { ok: true, transitioned: false, status: 'suspended', policy: 'suspend-for-human' };
     }
     this.status = 'timeout';
-    this.assumption = { slot: this.envelope.slots[0], value: this.envelope.options[0].value };
-    return { ok: true, transitioned: true, status: 'timeout', assumption: this.assumption };
+    const slot = this.envelope.slots[0]!;
+    const option = this.envelope.options[0]!;
+    const assumption = { slot, value: option.value };
+    this.assumption = assumption;
+    return { ok: true, transitioned: true, status: 'timeout', assumption };
   }
 
-  cancel() {
+  cancel(): AskCancelResult {
     if (this.status === 'resolved' || this.status === 'cancelled' || this.status === 'timeout') {
       return { ok: false, code: 'E_ASK_CLOSED', details: { status: this.status } };
     }
@@ -354,7 +474,7 @@ export class AskSession {
     return { ok: true, status: 'cancelled' };
   }
 
-  view() {
+  view(): AskView {
     return Object.freeze({
       questionId: this.envelope.questionId,
       questionHash: this.envelope.questionHash,

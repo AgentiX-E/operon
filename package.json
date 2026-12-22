@@ -16,7 +16,7 @@
   },
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc -b --pretty false && tsc -p packages/specs/tsconfig.test.json && tsc -p packages/workflow/tsconfig.test.json && tsc -p packages/sandbox/tsconfig.test.json && tsc -p packages/gateway/tsconfig.test.json && tsc -p packages/skills/tsconfig.test.json",
+    "typecheck": "tsc -b --pretty false && tsc -p packages/specs/tsconfig.test.json && tsc -p packages/workflow/tsconfig.test.json && tsc -p packages/sandbox/tsconfig.test.json && tsc -p packages/gateway/tsconfig.test.json && tsc -p packages/skills/tsconfig.test.json && tsc -p packages/agent/tsconfig.test.json",
     "test": "npm run build && node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts",
     "coverage": "npm run build && node scripts/coverage.mjs",
     "check": "npm run build && node scripts/check-language.mjs && node scripts/check-imports.mjs && node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts",

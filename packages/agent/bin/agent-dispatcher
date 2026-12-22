@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createOutboxEntry, dispatchOutbox, OUTBOX_ERRORS } from '../src/outbox.mjs';
+import { createOutboxEntry, dispatchOutbox, OUTBOX_ERRORS } from '../dist/outbox.js';
 
 const output = (value, code) => {
   process.stdout.write(`${JSON.stringify(value)}\n`);

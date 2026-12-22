@@ -1,22 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseVerdict, DecisionGuard, VERDICT_ERRORS } from '../src/verdict.mjs';
+import { parseVerdict, DecisionGuard, VERDICT_ERRORS } from '../dist/verdict.js';
+
+const errorOf = (result: unknown): unknown => (result as Record<string, unknown>).error;
 
 test('parseVerdict accepts only a bare object with status, score, reason', () => {
   const good = parseVerdict('{"status":"pass","score":0.9,"reason":"ok"}');
   assert.equal(good.ok, true);
   assert.deepEqual(good.verdict, { status: 'pass', score: 0.9, reason: 'ok' });
   assert.equal(Object.isFrozen(good.verdict), true);
-  assert.equal(parseVerdict(42).error, VERDICT_ERRORS.NOT_JSON);
-  assert.equal(parseVerdict('not json').error, VERDICT_ERRORS.NOT_JSON);
-  assert.equal(parseVerdict('[]').error, VERDICT_ERRORS.NOT_JSON);
-  assert.equal(parseVerdict('null').error, VERDICT_ERRORS.NOT_JSON);
-  assert.equal(parseVerdict('{"status":"pass","score":0.5,"reason":"ok","extra":1}').error, VERDICT_ERRORS.UNKNOWN_FIELD);
-  assert.equal(parseVerdict('{"status":"pass","score":0.5}').error, VERDICT_ERRORS.MISSING_FIELD);
-  assert.equal(parseVerdict('{"status":"maybe","score":0.5,"reason":"x"}').error, VERDICT_ERRORS.BAD_STATUS);
-  assert.equal(parseVerdict('{"status":"pass","score":2,"reason":"x"}').error, VERDICT_ERRORS.BAD_SCORE);
-  assert.equal(parseVerdict('{"status":"pass","score":"1","reason":"x"}').error, VERDICT_ERRORS.BAD_SCORE);
-  assert.equal(parseVerdict('{"status":"pass","score":0.5,"reason":""}').error, VERDICT_ERRORS.BAD_REASON);
+  assert.equal(errorOf(parseVerdict(42)), VERDICT_ERRORS.NOT_JSON);
+  assert.equal(errorOf(parseVerdict('not json')), VERDICT_ERRORS.NOT_JSON);
+  assert.equal(errorOf(parseVerdict('[]')), VERDICT_ERRORS.NOT_JSON);
+  assert.equal(errorOf(parseVerdict('null')), VERDICT_ERRORS.NOT_JSON);
+  assert.equal(errorOf(parseVerdict('{"status":"pass","score":0.5,"reason":"ok","extra":1}')), VERDICT_ERRORS.UNKNOWN_FIELD);
+  assert.equal(errorOf(parseVerdict('{"status":"pass","score":0.5}')), VERDICT_ERRORS.MISSING_FIELD);
+  assert.equal(errorOf(parseVerdict('{"status":"maybe","score":0.5,"reason":"x"}')), VERDICT_ERRORS.BAD_STATUS);
+  assert.equal(errorOf(parseVerdict('{"status":"pass","score":2,"reason":"x"}')), VERDICT_ERRORS.BAD_SCORE);
+  assert.equal(errorOf(parseVerdict('{"status":"pass","score":"1","reason":"x"}')), VERDICT_ERRORS.BAD_SCORE);
+  assert.equal(errorOf(parseVerdict('{"status":"pass","score":0.5,"reason":""}')), VERDICT_ERRORS.BAD_REASON);
 });
 
 test('DecisionGuard maps verdicts to accept/reject/escalate with reasons', () => {
@@ -39,10 +41,10 @@ test('DecisionGuard maps verdicts to accept/reject/escalate with reasons', () =>
 
 test('DecisionGuard refuses non-finite thresholds and malformed status lists at construction', () => {
   for (const minScore of [NaN, Infinity, -Infinity, -0.1, '0.5', null, {}]) {
-    assert.throws(() => new DecisionGuard({ minScore }), TypeError);
+    assert.throws(() => new DecisionGuard({ minScore } as unknown as ConstructorParameters<typeof DecisionGuard>[0]), TypeError);
   }
   for (const acceptStatuses of ['pass', null, {}, [], ['pass', 'maybe'], [1]]) {
-    assert.throws(() => new DecisionGuard({ acceptStatuses }), TypeError);
+    assert.throws(() => new DecisionGuard({ acceptStatuses } as unknown as ConstructorParameters<typeof DecisionGuard>[0]), TypeError);
   }
   assert.equal(new DecisionGuard().minScore, 0.8);
   assert.deepEqual(new DecisionGuard().acceptStatuses, ['pass']);
@@ -53,7 +55,7 @@ test('DecisionGuard refuses non-finite thresholds and malformed status lists at 
 
 test('DecisionGuard treats malformed or extended verdicts as invalid and never accepts on a missing or non-finite score', () => {
   const guard = new DecisionGuard({ minScore: 0.8 });
-  const invalid = (verdict) => assert.deepEqual(guard.decide(verdict), { decision: 'escalate', reason: 'invalid-verdict' });
+  const invalid = (verdict: unknown) => assert.deepEqual(guard.decide(verdict), { decision: 'escalate', reason: 'invalid-verdict' });
   invalid(undefined);
   invalid('pass');
   invalid([]);

@@ -3,24 +3,30 @@ import assert from 'node:assert/strict';
 import {
   createAgent, createWorker, AgentConfigError, BehaviorLog, DecisionGuard,
   planToDefinition, interpretStep, hash,
-} from '../src/index.mjs';
+} from '../dist/index.js';
 
 const stubWorkflow = { start: async () => ({ runId: 'r', position: 1, digest: 'd' }), inspect: async () => ({}) };
 const stubSandbox = { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) };
 
-function makeAgent(extra = {}) {
+const missingOf = (error: unknown): string[] => (error as { details: { missing: string[] } }).details.missing;
+
+function makeAgent(extra: Record<string, unknown> = {}) {
   return createAgent({ workflow: stubWorkflow, sandbox: stubSandbox, history: new BehaviorLog(), ...extra });
 }
 
 test('createAgent validates required ports and returns a frozen surface', () => {
   assert.throws(() => createAgent(null), (e) => e instanceof AgentConfigError && e.code === 'E_AGENT_CONFIG');
-  assert.throws(() => createAgent({}), (e) => e.details.missing.length === 3);
-  assert.throws(() => createAgent({ workflow: stubWorkflow }), (e) => e.details.missing.includes('sandbox'));
-  assert.throws(() => createAgent({ workflow: stubWorkflow, sandbox: stubSandbox }), (e) => e.details.missing.includes('history'));
+  assert.throws(() => createAgent({}), (e) => missingOf(e).length === 3);
+  assert.throws(() => createAgent({ workflow: stubWorkflow }), (e) => missingOf(e).includes('sandbox'));
+  assert.throws(() => createAgent({ workflow: stubWorkflow, sandbox: stubSandbox }), (e) => missingOf(e).includes('history'));
   assert.throws(() => createAgent({ workflow: {}, sandbox: stubSandbox, history: new BehaviorLog() }),
-    (e) => e.details.missing.includes('workflow'));
+    (e) => missingOf(e).includes('workflow'));
   assert.throws(() => createAgent({ workflow: stubWorkflow, sandbox: {}, history: new BehaviorLog() }),
-    (e) => e.details.missing.includes('sandbox'));
+    (e) => missingOf(e).includes('sandbox'));
+  assert.throws(() => createAgent({ workflow: stubWorkflow, sandbox: stubSandbox, history: 42 }),
+    (e) => missingOf(e).includes('history'));
+  assert.throws(() => createAgent({ workflow: stubWorkflow, sandbox: stubSandbox, history: () => {} }),
+    (e) => missingOf(e).includes('history'));
 
   const agent = makeAgent();
   assert.equal(Object.isFrozen(agent), true);
@@ -47,8 +53,8 @@ test('createAgent validates required ports and returns a frozen surface', () => 
   assert.equal(custom.limits.maxReplan, 5);
   assert.equal(custom.limits.maxSteps, 10);
   assert.equal(custom.limits.maxToolCalls, 8);
-  assert.equal(typeof custom.skillIndex.retrieve, 'function');
-  assert.equal(typeof custom.memory.recall, 'function');
+  assert.equal(typeof custom.skillIndex!.retrieve, 'function');
+  assert.equal(typeof custom.memory!.recall, 'function');
   const withOptionsGuard = makeAgent({ guard: { minScore: 0.5 } });
   assert.equal(withOptionsGuard.judge('{"status":"pass","score":0.6,"reason":"ok"}').decision, 'accept');
 });
@@ -69,7 +75,7 @@ test('agent surface composes planner, loop, verdict, ask, agui, and review', () 
   assert.equal(session.start().ok, true);
 
   const events = agent.agui.toEvents({ runId: 'r', state: { x: 1 }, patches: [[{ op: 'replace', path: '/x', value: 2 }]] });
-  assert.equal(agent.agui.fold(events).snapshot.x, 2);
+  assert.equal((agent.agui.fold(events).snapshot as { x: number }).x, 2);
   assert.equal(agent.agui.applyPatch({ x: 1 }, [{ op: 'replace', path: '/x', value: 3 }]).x, 3);
 
   const review = agent.review();
@@ -84,6 +90,8 @@ test('createWorker leases, advances purely, records history, and surfaces refusa
   assert.throws(() => createWorker({ agent, id: '' }), AgentConfigError);
   assert.throws(() => createWorker({ agent, leaseTicks: 0 }), AgentConfigError);
 
+  assert.throws(() => createWorker({ agent: 42 }), (e) => e instanceof AgentConfigError);
+  assert.throws(() => createWorker({ agent: () => {} }), (e) => e instanceof AgentConfigError);
   const worker = createWorker({ agent });
   assert.equal(worker.id, 'worker-1');
   const lease = worker.lease(5);
@@ -105,7 +113,7 @@ test('createWorker leases, advances purely, records history, and surfaces refusa
   assert.equal(out.ok, true);
   assert.equal(out.lsn, 1);
   assert.equal(out.done, true);
-  const record = agent.history.read()[0];
+  const record = agent.history.read()[0]!;
   assert.equal(record.runId, 'r9');
   assert.equal(record.generation, 2);
   assert.equal(record.kind, 'step');
@@ -116,8 +124,8 @@ test('createWorker leases, advances purely, records history, and surfaces refusa
   const minimal = createWorker({ agent, id: 'w2', leaseTicks: 5 });
   const bare = minimal.advance({ state: { pc: 0, values: {}, effects: [], steps: 0, toolCalls: 0, done: false } }, { kind: 'emit', event: 'e' });
   assert.equal(bare.ok, true);
-  assert.equal(agent.history.read().at(-1).generation, 1);
-  assert.equal(agent.history.read().at(-1).runId, 'run');
+  assert.equal(agent.history.read().at(-1)!.generation, 1);
+  assert.equal(agent.history.read().at(-1)!.runId, 'run');
 
   const failing = createWorker({
     agent: {

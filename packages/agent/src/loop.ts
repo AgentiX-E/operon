@@ -8,7 +8,9 @@
 // it only succeeds when the expected position equals the current position.
 
 import { TASK_KINDS } from '@agentix-e/operon-specs';
-import { hash } from './hash.mjs';
+import type { JsonValue } from '@agentix-e/operon-specs';
+import type { CompiledProgram, LoopState } from './types.js';
+import { hash } from './hash.js';
 
 export const LOOP_ERRORS = Object.freeze({
   E_STEP_UNSUPPORTED: 'E_STEP_UNSUPPORTED',
@@ -16,16 +18,20 @@ export const LOOP_ERRORS = Object.freeze({
   E_COMMIT_EMPTY: 'E_COMMIT_EMPTY',
 });
 
-const clone = (value) => JSON.parse(JSON.stringify(value));
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-const requireState = (state) => {
+function requireState(state: unknown): asserts state is Record<string, unknown> {
   if (state === null || typeof state !== 'object' || Array.isArray(state)) {
     throw new TypeError('state must be an object');
   }
-};
+}
+
+type InterpretStepResult =
+  | { state: LoopState; effect: null; done: boolean; pc: number; fault: string }
+  | { state: LoopState; effect: Record<string, unknown>; done: boolean; pc: number; fault: null };
 
 /** Interpret one step against a copy of the state and return the pure transition. */
-export function interpretStep(state, step, program = null) {
+export function interpretStep(state: unknown, step: unknown, program: CompiledProgram | null = null): InterpretStepResult {
   requireState(state);
   if (step === null || typeof step !== 'object' || Array.isArray(step)) {
     throw new TypeError('step must be an object');
@@ -37,52 +43,55 @@ export function interpretStep(state, step, program = null) {
     steps: state.steps ?? 0,
     toolCalls: state.toolCalls ?? 0,
     done: state.done ?? false,
-  });
-  if (!TASK_KINDS.includes(step.kind)) {
+  }) as LoopState;
+  const record = step as Record<string, unknown>;
+  const kind = record.kind;
+  if (typeof kind !== 'string' || !TASK_KINDS.some((known) => known === kind)) {
     return { state: next, effect: null, done: next.done, pc: next.pc, fault: LOOP_ERRORS.E_STEP_UNSUPPORTED };
   }
-  let effect;
-  switch (step.kind) {
+  let effect: Record<string, unknown>;
+  switch (kind) {
     case 'set': {
-      const value = clone(step.value === undefined ? null : step.value);
-      next.values[step.id ?? `v-${next.steps}`] = value;
-      effect = { type: 'set', id: step.id ?? null, value };
+      const value = clone(record.value === undefined ? null : record.value) as JsonValue;
+      const key = (record.id ?? `v-${next.steps}`) as string;
+      next.values[key] = value;
+      effect = { type: 'set', id: record.id ?? null, value };
       break;
     }
     case 'call': {
-      effect = { type: 'tool', tool: step.tool ?? null, args: clone(step.args ?? {}) };
+      effect = { type: 'tool', tool: record.tool ?? null, args: clone(record.args ?? {}) };
       next.toolCalls += 1;
       break;
     }
     case 'emit':
-      effect = { type: 'event', event: step.event ?? null, data: clone(step.args ?? step.data ?? null) };
+      effect = { type: 'event', event: record.event ?? null, data: clone(record.args ?? record.data ?? null) };
       break;
     case 'wait':
-      effect = { type: 'wait', until: step.until ?? null, ticks: step.ticks ?? null };
+      effect = { type: 'wait', until: record.until ?? null, ticks: record.ticks ?? null };
       break;
     case 'listen':
-      effect = { type: 'listen', to: step.event ?? step.to ?? null };
+      effect = { type: 'listen', to: record.event ?? record.to ?? null };
       break;
     case 'raise':
-      effect = { type: 'raise', error: step.error ?? 'E_UNSPECIFIED' };
+      effect = { type: 'raise', error: record.error ?? 'E_UNSPECIFIED' };
       break;
     case 'run':
-      effect = { type: 'run', ref: step.ref ?? step.tool ?? null };
+      effect = { type: 'run', ref: record.ref ?? record.tool ?? null };
       break;
     case 'switch':
-      effect = { type: 'switch', on: step.on ?? null, cases: clone(step.cases ?? []) };
+      effect = { type: 'switch', on: record.on ?? null, cases: clone(record.cases ?? []) };
       break;
     case 'try':
-      effect = { type: 'try', body: clone(step.body ?? []), maxAttempts: step.maxAttempts ?? 1 };
+      effect = { type: 'try', body: clone(record.body ?? []), maxAttempts: record.maxAttempts ?? 1 };
       break;
     case 'for':
-      effect = { type: 'for', each: step.each ?? null, body: clone(step.body ?? []) };
+      effect = { type: 'for', each: record.each ?? null, body: clone(record.body ?? []) };
       break;
     case 'fork':
-      effect = { type: 'fork', branches: clone(step.branches ?? []) };
+      effect = { type: 'fork', branches: clone(record.branches ?? []) };
       break;
     default: // 'do'
-      effect = { type: 'do', steps: clone(step.steps ?? []) };
+      effect = { type: 'do', steps: clone(record.steps ?? []) };
       break;
   }
   next.effects.push(effect);
@@ -94,13 +103,58 @@ export function interpretStep(state, step, program = null) {
   return { state: next, effect, done: next.done, pc: next.pc, fault: null };
 }
 
+interface GateLimits {
+  maxSteps?: number;
+  maxToolCalls?: number;
+}
+
+interface GateEffect {
+  type?: unknown;
+  requiresApproval?: unknown;
+  [key: string]: unknown;
+}
+
+interface GatePolicy {
+  allow?: (effect: GateEffect | null | undefined) => boolean;
+}
+
+interface GateApproval {
+  approved?: unknown;
+}
+
+interface GateState {
+  steps?: number;
+  toolCalls?: number;
+  fault?: unknown;
+}
+
+interface RunGatesInput {
+  state?: GateState | null;
+  effect?: GateEffect | null;
+  limits?: GateLimits;
+  policy?: GatePolicy | null;
+  approval?: GateApproval | null;
+}
+
+interface GateRefusal {
+  gate: 'budget' | 'policy' | 'approval' | 'verdict';
+  code: string;
+  reason: string;
+}
+
+interface RunGatesResult {
+  ok: boolean;
+  refusals: GateRefusal[];
+  first: GateRefusal | null;
+}
+
 /**
  * Four gates, in this order: budget -> policy -> approval -> verdict.
  * Each failure is a named refusal; the summary carries every failure in order
  * so a caller cannot see only the last one.
  */
-export function runGates({ state, effect, limits = {}, policy = null, approval = null } = {}) {
-  const refusals = [];
+export function runGates({ state, effect, limits = {}, policy = null, approval = null }: RunGatesInput = {}): RunGatesResult {
+  const refusals: GateRefusal[] = [];
   const steps = state?.steps ?? 0;
   const toolCalls = (state?.toolCalls ?? 0) + (effect?.type === 'tool' ? 1 : 0);
   if (limits.maxSteps !== undefined && steps > limits.maxSteps) {
@@ -120,16 +174,40 @@ export function runGates({ state, effect, limits = {}, policy = null, approval =
   return { ok: refusals.length === 0, refusals, first: refusals[0] ?? null };
 }
 
+interface CommitReceipt {
+  ok: true;
+  replayed: boolean;
+  position: number;
+  digest: string;
+}
+
+interface CommitFailure {
+  ok: false;
+  code: string;
+  position: number;
+}
+
+type CommitResult = CommitReceipt | CommitFailure;
+
+interface CommitBatchInput {
+  state?: unknown;
+  expectedPosition?: number;
+  batch?: unknown;
+  idempotencyKey?: string | null;
+  seen?: Map<string, CommitReceipt> | null;
+}
+
 /**
  * CAS commit batch. The input journal state is never mutated.
  * A non-matching expectedPosition is a conflict; a replayed idempotencyKey
  * returns the prior receipt without appending a second batch.
  */
-export function commitBatch({ state, expectedPosition, batch, idempotencyKey = null, seen = null } = {}) {
+export function commitBatch({ state, expectedPosition, batch, idempotencyKey = null, seen = null }: CommitBatchInput = {}): CommitResult {
   requireState(state);
-  const position = state.position ?? 0;
+  const position = (state.position ?? 0) as number;
   if (idempotencyKey !== null && seen instanceof Map && seen.has(idempotencyKey)) {
-    return { ...seen.get(idempotencyKey), ok: true, replayed: true };
+    const prior = seen.get(idempotencyKey);
+    if (prior !== undefined) return { ...prior, ok: true, replayed: true };
   }
   if (expectedPosition !== position) {
     return { ok: false, code: LOOP_ERRORS.E_COMMIT_CONFLICT, position };
@@ -139,7 +217,7 @@ export function commitBatch({ state, expectedPosition, batch, idempotencyKey = n
   }
   const digest = hash({ prev: state.digest ?? 'GENESIS', batch });
   const nextPosition = position + 1;
-  const receipt = { ok: true, replayed: false, position: nextPosition, digest };
+  const receipt: CommitReceipt = { ok: true, replayed: false, position: nextPosition, digest };
   if (idempotencyKey !== null && seen instanceof Map) seen.set(idempotencyKey, receipt);
   return receipt;
 }

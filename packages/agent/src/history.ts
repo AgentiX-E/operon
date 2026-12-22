@@ -11,65 +11,123 @@ import {
   BEHAVIOR_ERRORS,
   BEHAVIOR_FORBIDDEN_FIELDS,
 } from '@agentix-e/operon-specs';
-import { hash } from './hash.mjs';
+import { hash } from './hash.js';
 
 const GENESIS = 'GENESIS';
-const MUTATING_VERBS = ['set', 'update', 'delete', 'patch', 'remove', 'rewrite', 'truncate', 'compact'];
+const MUTATING_VERBS: readonly string[] = ['set', 'update', 'delete', 'patch', 'remove', 'rewrite', 'truncate', 'compact'];
+
+interface StoredBehaviorRecord {
+  lsn: number;
+  prev: string;
+  digest: string;
+  [key: string]: unknown;
+}
+
+interface BehaviorRejection {
+  field: string | null;
+  error: string;
+}
+
+type AppendResult =
+  | { ok: true; lsn: number; digest: string }
+  | { ok: false; error: string; field: string | null };
+
+interface BehaviorHead {
+  lsn: number;
+  digest: string;
+}
+
+interface ReadOptions {
+  afterLsn?: number;
+  kind?: string;
+}
+
+interface VerifyResultOk {
+  ok: true;
+  records: number;
+}
+
+interface VerifyResultBroken {
+  ok: false;
+  at: number;
+  error: string;
+}
+
+type VerifyResult = VerifyResultOk | VerifyResultBroken;
+
+interface MutationAttemptResult {
+  ok: false;
+  error: string;
+  verb?: unknown;
+  lsn?: unknown;
+}
+
+interface RedactPolicy {
+  fields?: readonly string[];
+}
 
 export class BehaviorLog {
+  _records: StoredBehaviorRecord[];
+  rejections: BehaviorRejection[];
+
   constructor() {
     this._records = [];
     this.rejections = [];
   }
 
-  append(record) {
+  append(record: unknown): AppendResult {
     if (record === null || typeof record !== 'object' || Array.isArray(record)) {
       this.rejections.push({ field: null, error: BEHAVIOR_ERRORS.FORBIDDEN });
       return { ok: false, error: BEHAVIOR_ERRORS.FORBIDDEN, field: null };
     }
+    const entry = record as Record<string, unknown>;
     for (const field of BEHAVIOR_FORBIDDEN_FIELDS) {
-      if (Object.hasOwn(record, field)) {
+      if (Object.hasOwn(entry, field)) {
         this.rejections.push({ field, error: BEHAVIOR_ERRORS.FORBIDDEN });
         return { ok: false, error: BEHAVIOR_ERRORS.FORBIDDEN, field };
       }
     }
-    for (const field of Object.keys(record)) {
-      if (!BEHAVIOR_ALLOWED_FIELDS.includes(field)) {
+    for (const field of Object.keys(entry)) {
+      if (!BEHAVIOR_ALLOWED_FIELDS.some((allowed) => allowed === field)) {
         this.rejections.push({ field, error: BEHAVIOR_ERRORS.FORBIDDEN });
         return { ok: false, error: BEHAVIOR_ERRORS.FORBIDDEN, field };
       }
     }
     const prev = this.head().digest;
     const lsn = this._records.length + 1;
-    const body = { lsn, ...record };
+    const body = { lsn, ...entry };
     const digest = hash({ prev, body });
-    this._records.push({ ...body, prev, digest });
+    this._records.push({ lsn, ...entry, prev, digest });
     return { ok: true, lsn, digest };
   }
 
-  head() {
-    return this._records.length
-      ? { lsn: this._records.at(-1).lsn, digest: this._records.at(-1).digest }
+  head(): BehaviorHead {
+    const last = this._records.at(-1);
+    return last !== undefined
+      ? { lsn: last.lsn, digest: last.digest }
       : { lsn: 0, digest: GENESIS };
   }
 
-  get length() {
+  get length(): number {
     return this._records.length;
   }
 
   /** A read-only projection; every record is frozen so a caller cannot rewrite history. */
-  read({ afterLsn = 0, kind } = {}) {
+  read({ afterLsn = 0, kind }: ReadOptions = {}): ReadonlyArray<StoredBehaviorRecord> {
     return this._records
       .filter((r) => r.lsn > afterLsn && (!kind || r.kind === kind))
-      .map((r) => Object.freeze({ ...r, verdict: r.verdict ? Object.freeze({ ...r.verdict }) : undefined }));
+      .map((r) => Object.freeze({
+        ...r,
+        verdict: r.verdict ? Object.freeze({ ...(r.verdict as Record<string, unknown>) }) : undefined,
+      }));
   }
 
   /** Walk the chain and report the first link that does not hold. */
-  verify() {
+  verify(): VerifyResult {
     let prev = GENESIS;
     for (const record of this._records) {
-      if (record.prev !== prev) return { ok: false, at: record.lsn, error: BEHAVIOR_ERRORS.CHAIN };
-      const { prev: _p, digest, ...body } = record;
+      const { prev: recordPrev, digest, ...body } = record;
+      if (recordPrev !== prev) return { ok: false, at: record.lsn, error: BEHAVIOR_ERRORS.CHAIN };
       if (hash({ prev, body }) !== digest) return { ok: false, at: record.lsn, error: BEHAVIOR_ERRORS.CHAIN };
       prev = digest;
     }
@@ -80,22 +138,22 @@ export class BehaviorLog {
    * The negative surface: every mutating verb a caller might reach for is
    * refused by name. No branch succeeds, which is what append-only means.
    */
-  attemptMutation(verb, lsn) {
-    if (!MUTATING_VERBS.includes(verb)) return { ok: false, error: 'E_UNKNOWN_VERB' };
+  attemptMutation(verb: unknown, lsn?: unknown): MutationAttemptResult {
+    if (!MUTATING_VERBS.some((known) => known === verb)) return { ok: false, error: 'E_UNKNOWN_VERB' };
     return { ok: false, error: BEHAVIOR_ERRORS.FROZEN, verb, lsn };
   }
 
   /** No method on this class optimises, reflects, trains, or tunes. */
-  optimizationConsumers() {
+  optimizationConsumers(): number {
     return Object.getOwnPropertyNames(BehaviorLog.prototype)
       .filter((name) => /^(optimize|reflect|train|tune)/.test(name)).length;
   }
 }
 
 /** Redaction happens at capture; a history that can be edited later is not evidence. */
-export function redact(record, policy = {}) {
+export function redact(record: Record<string, unknown>, policy: RedactPolicy = {}): Record<string, unknown> {
   const fields = policy.fields ?? ['args_digest'];
-  const out = { ...record };
+  const out: Record<string, unknown> = { ...record };
   let applied = 0;
   for (const field of fields) {
     if (out[field] === undefined) continue;
@@ -107,7 +165,7 @@ export function redact(record, policy = {}) {
 }
 
 /** True when every field the policy would redact already carries a digest. */
-export function redactionComplete(record, policy = {}) {
+export function redactionComplete(record: Record<string, unknown>, policy: RedactPolicy = {}): boolean {
   const fields = policy.fields ?? ['args_digest'];
   return fields.every((field) => record[field] === undefined || /^[0-9a-f]{64}$/.test(String(record[field])));
 }

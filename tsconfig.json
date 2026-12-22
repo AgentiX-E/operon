@@ -15,6 +15,9 @@
     },
     {
       "path": "./packages/skills"
+    },
+    {
+      "path": "./packages/agent"
     }
   ]
 }

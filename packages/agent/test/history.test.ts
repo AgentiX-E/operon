@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BehaviorLog, redact, redactionComplete } from '../src/history.mjs';
+import { BehaviorLog, redact, redactionComplete } from '../dist/history.js';
 import { BEHAVIOR_FORBIDDEN_FIELDS } from '@agentix-e/operon-specs';
+
+const field = <T = unknown>(value: unknown, key: string): T =>
+  (value as Record<string, unknown>)[key] as T;
 
 test('BehaviorLog appends a hash chain and refuses non-records', () => {
   const log = new BehaviorLog();
@@ -17,7 +20,7 @@ test('BehaviorLog appends a hash chain and refuses non-records', () => {
   assert.equal(b.ok, true);
   assert.equal(log.length, 2);
   assert.equal(log.head().lsn, 2);
-  assert.equal(log.verify().records, 2);
+  assert.equal(field<number>(log.verify(), 'records'), 2);
 
   for (const bad of [null, [], 'x', 3]) {
     const r = log.append(bad);
@@ -50,7 +53,7 @@ test('BehaviorLog reads projections, detects tampering, and has no mutating verb
   const all = log.read();
   assert.equal(all.length, 3);
   assert.equal(Object.isFrozen(all[0]), true);
-  assert.equal(Object.isFrozen(all[0].verdict), true);
+  assert.equal(Object.isFrozen(all[0]!.verdict), true);
   assert.deepEqual(log.read({ afterLsn: 1 }).map((r) => r.lsn), [2, 3]);
   assert.deepEqual(log.read({ kind: 'a' }).map((r) => r.lsn), [1, 3]);
   assert.deepEqual(log.read({ afterLsn: 2, kind: 'a' }).map((r) => r.lsn), [3]);
@@ -59,7 +62,7 @@ test('BehaviorLog reads projections, detects tampering, and has no mutating verb
   assert.equal(log.attemptMutation('explode').error, 'E_UNKNOWN_VERB');
   assert.equal(log.optimizationConsumers(), 0);
 
-  log._records[1].prev = 'TAMPERED';
+  log._records[1]!.prev = 'TAMPERED';
   const broken = log.verify();
   assert.equal(broken.ok, false);
   assert.equal(broken.error, 'E_AGENT_HISTORY_CHAIN_BROKEN');
@@ -67,9 +70,9 @@ test('BehaviorLog reads projections, detects tampering, and has no mutating verb
 
   const log2 = new BehaviorLog();
   log2.append({ runId: 'r', kind: 'a' });
-  log2._records[0].kind = 'tampered';
+  log2._records[0]!.kind = 'tampered';
   assert.equal(log2.verify().ok, false);
-  assert.equal(log2.verify().at, 1);
+  assert.equal(field<number>(log2.verify(), 'at'), 1);
 });
 
 test('redaction hashes fields and reports completeness', () => {
@@ -77,7 +80,7 @@ test('redaction hashes fields and reports completeness', () => {
   assert.equal(redactionComplete({}), true);
   assert.equal(redactionComplete({ args_digest: 'a'.repeat(64) }), true);
   const once = redact({ runId: 'r', args_digest: 'secret' });
-  assert.match(once.args_digest, /^[0-9a-f]{64}$/);
+  assert.match(once.args_digest as string, /^[0-9a-f]{64}$/);
   assert.equal(once.redacted, 1);
   assert.equal(redactionComplete(once), true);
   assert.equal(redact({ runId: 'r' }).redacted, undefined);

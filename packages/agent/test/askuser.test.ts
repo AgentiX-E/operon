@@ -2,9 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createAskEnvelope, validateAskEnvelope, answerAsk, AskSession, AskError,
-} from '../src/askuser.mjs';
-import { presentationRows, presentationDigest, freeTextProblem } from '../src/index.mjs';
+} from '../dist/askuser.js';
+import { presentationRows, presentationDigest, freeTextProblem } from '../dist/index.js';
 import { ASK_FIELDS, ASK_ERRORS } from '@agentix-e/operon-specs';
+
+const codeOf = (error: unknown): string | undefined =>
+  (error as { code?: string }).code;
+
+const messageOf = (error: unknown): string =>
+  (error as { message: string }).message;
+
+const field = <T = unknown>(value: unknown, key: string): T =>
+  (value as Record<string, unknown>)[key] as T;
 
 const baseInput = () => ({
   questionId: 'q-1',
@@ -30,8 +39,8 @@ test('createAskEnvelope builds exactly the twelve closed fields', () => {
   assert.equal(env.questionId, 'q-1');
   assert.equal(env.generation, 2);
   assert.equal(env.defaultPolicy, 'safe-guess-with-assumption');
-  assert.equal(env.options[0].value, 'cn', 'recommended option moves first');
-  assert.equal(env.options[1].description, 'United States');
+  assert.equal(env.options[0]!.value, 'cn', 'recommended option moves first');
+  assert.equal(env.options[1]!.description, 'United States');
   assert.equal(env.source, 'operon://agent');
   assert.match(env.questionHash, /^[0-9a-f]{64}$/);
   assert.match(env.dedupeKey, /^q-1:[0-9a-f]{12}:2$/);
@@ -50,21 +59,24 @@ test('createAskEnvelope builds exactly the twelve closed fields', () => {
   assert.equal(explicit.defaultPolicy, 'safe-guess-with-assumption');
 
   assert.throws(() => createAskEnvelope(null), (e) => e instanceof AskError && e.code === 'E_ASK_MISSING_REQUIRED');
-  assert.throws(() => createAskEnvelope({ ...baseInput(), extra: 1 }), (e) => e.code === 'E_ASK_UNKNOWN_FIELD');
-  assert.throws(() => createAskEnvelope({ ...baseInput(), slots: [] }), (e) => e.code === 'E_ASK_MISSING_REQUIRED');
-  assert.throws(() => createAskEnvelope({ ...baseInput(), slots: ['a', 'b', 'c', 'd', 'e'] }), (e) => e.code === 'E_ASK_MISSING_REQUIRED');
-  assert.throws(() => createAskEnvelope({ ...baseInput(), options: [{ label: 'A', value: 'a' }] }), (e) => e.code === 'E_ASK_MISSING_REQUIRED');
-  assert.throws(() => createAskEnvelope({ ...baseInput(), options: [null, { label: 'B', value: 'b' }] }), (e) => e.code === 'E_ASK_MISSING_REQUIRED');
-  assert.throws(() => createAskEnvelope({ ...baseInput(), options: [{ label: 'A', value: 'a', x: 1 }, { label: 'B', value: 'b' }] }), (e) => e.code === 'E_ASK_UNKNOWN_FIELD');
-  assert.throws(() => createAskEnvelope({ ...baseInput(), options: [{ label: '', value: 'a' }, { label: 'B', value: 'b' }] }), (e) => e.code === 'E_ASK_MISSING_REQUIRED');
-  assert.throws(() => createAskEnvelope({ ...baseInput(), options: [{ label: 'A', value: 'a', header: '1234567890123' }, { label: 'B', value: 'b' }] }), (e) => e.code === 'E_ASK_MISSING_REQUIRED');
-  assert.throws(() => createAskEnvelope({ ...baseInput(), generation: -1 }), (e) => e.code === 'E_ASK_MISSING_REQUIRED');
-  assert.throws(() => createAskEnvelope({ ...baseInput(), defaultPolicy: 'block' }), (e) => e.code === 'E_ASK_MISSING_REQUIRED');
-  assert.throws(() => createAskEnvelope({ ...baseInput(), timeoutTicks: 0 }), (e) => e.code === 'E_ASK_MISSING_REQUIRED');
-  assert.throws(() => createAskEnvelope({ ...baseInput(), actorScope: [''] }), (e) => e.code === 'E_ASK_MISSING_REQUIRED');
-  assert.throws(() => createAskEnvelope({ ...baseInput(), questionId: '' }), (e) => e.code === 'E_ASK_MISSING_REQUIRED');
-  assert.throws(() => createAskEnvelope({ ...baseInput(), source: 'not-a-uri' }), (e) => e.code === 'E_ASK_MISSING_REQUIRED');
-  assert.throws(() => createAskEnvelope({ ...baseInput(), options: [{ label: 'A', value: '' }, { label: 'B', value: 'b' }] }), (e) => e.code === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), extra: 1 }), (e) => codeOf(e) === 'E_ASK_UNKNOWN_FIELD');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), slots: [] }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), slots: ['a', 'b', 'c', 'd', 'e'] }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), slots: [''] }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), slots: [42] }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), options: [{ label: 'A', value: 'a' }] }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), options: [null, { label: 'B', value: 'b' }] }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), options: [{ label: 'A', value: 'a', x: 1 }, { label: 'B', value: 'b' }] }), (e) => codeOf(e) === 'E_ASK_UNKNOWN_FIELD');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), options: [{ label: '', value: 'a' }, { label: 'B', value: 'b' }] }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), options: [{ label: 'A', value: 'a', header: '1234567890123' }, { label: 'B', value: 'b' }] }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), generation: -1 }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), defaultPolicy: 'block' }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), timeoutTicks: 0 }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), actorScope: [''] }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), actorScope: 'session:owner' }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), questionId: '' }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), source: 'not-a-uri' }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
+  assert.throws(() => createAskEnvelope({ ...baseInput(), options: [{ label: 'A', value: '' }, { label: 'B', value: 'b' }] }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
 });
 
 test('validateAskEnvelope reports paths for every schema violation', () => {
@@ -75,7 +87,7 @@ test('validateAskEnvelope reports paths for every schema violation', () => {
   const unknown = { ...env, extra: 1 };
   assert.equal(validateAskEnvelope(unknown).errors.some((e) => e.path === 'extra' && e.message.includes('unknown')), true);
 
-  const missing = { ...env };
+  const missing: Record<string, unknown> = { ...env };
   delete missing.dedupeKey;
   assert.equal(validateAskEnvelope(missing).errors.some((e) => e.path === 'dedupeKey'), true);
 
@@ -97,7 +109,7 @@ test('the seven refusals run in the fixed order, fold before everything', () => 
   const env = createAskEnvelope(baseInput());
   const answer = baseAnswer();
   answer.questionHash = env.questionHash;
-  const seen = new Map();
+  const seen = new Map<string, string>();
 
   // success first
   const ok = answerAsk(env, answer, { nowTick: 5, generation: 2, actor: 'session:owner', seen });
@@ -119,45 +131,45 @@ test('the seven refusals run in the fixed order, fold before everything', () => 
   // 2. closed beats generation, deadline, actor and fields
   for (const status of ['resolved', 'cancelled', 'timeout']) {
     const r = answerAsk(env, { answerId: 'new', questionHash: 'wrong', foo: 1 }, { status, nowTick: 99, generation: 0, actor: 'nobody' });
-    assert.equal(r.code, 'E_ASK_CLOSED', `closed status ${status}`);
+    assert.equal(field(r, 'code'), 'E_ASK_CLOSED', `closed status ${status}`);
   }
 
   // 3. generation beats deadline, actor and fields
   const gen = answerAsk(env, { answerId: 'n2', foo: 1 }, { generation: 1, nowTick: 99, actor: 'nobody' });
-  assert.equal(gen.code, 'E_ASK_GENERATION_MISMATCH');
+  assert.equal(field(gen, 'code'), 'E_ASK_GENERATION_MISMATCH');
   const genHash = answerAsk(env, { answerId: 'n2', questionHash: 'wrong' }, { nowTick: 99, actor: 'nobody' });
-  assert.equal(genHash.code, 'E_ASK_GENERATION_MISMATCH');
+  assert.equal(field(genHash, 'code'), 'E_ASK_GENERATION_MISMATCH');
   const genAnswer = answerAsk(env, { answerId: 'n2', generation: 0 }, { nowTick: 99, actor: 'nobody' });
-  assert.equal(genAnswer.code, 'E_ASK_GENERATION_MISMATCH');
+  assert.equal(field(genAnswer, 'code'), 'E_ASK_GENERATION_MISMATCH');
 
   // 4. deadline beats actor and fields
   const expired = answerAsk(env, { answerId: 'n3', foo: 1 }, { nowTick: 11, actor: 'nobody' });
-  assert.equal(expired.code, 'E_ASK_EXPIRED');
+  assert.equal(field(expired, 'code'), 'E_ASK_EXPIRED');
   assert.equal(answerAsk(env, answer, { nowTick: 10, actor: 'session:owner' }).ok, true, 'deadline is inclusive');
 
   // 5. actor beats fields
   const actor = answerAsk(env, { answerId: 'n4', foo: 1 }, { nowTick: 1, actor: 'nobody' });
-  assert.equal(actor.code, 'E_ASK_UNAUTHORIZED_ACTOR');
+  assert.equal(field(actor, 'code'), 'E_ASK_UNAUTHORIZED_ACTOR');
   const noScope = createAskEnvelope({ ...baseInput(), actorScope: [] });
   assert.equal(answerAsk(noScope, { answerId: 'a-x', questionHash: noScope.questionHash, optionValue: 'us' }, { actor: 'anyone' }).ok, true);
 
   // 6. unknown field beats missing required
   const unknown = answerAsk(env, { answerId: 'n5', foo: 1 }, { nowTick: 1, actor: 'session:owner' });
-  assert.equal(unknown.code, 'E_ASK_UNKNOWN_FIELD');
+  assert.equal(field(unknown, 'code'), 'E_ASK_UNKNOWN_FIELD');
 
   // 7. missing required
-  assert.equal(answerAsk(env, null, { nowTick: 1, actor: 'session:owner' }).code, 'E_ASK_MISSING_REQUIRED');
-  assert.equal(answerAsk(env, { answerId: 'n6' }, { nowTick: 1, actor: 'session:owner' }).code, 'E_ASK_MISSING_REQUIRED');
-  assert.equal(answerAsk(env, { answerId: 'n7', optionValue: 'mars' }, { nowTick: 1, actor: 'session:owner' }).code, 'E_ASK_MISSING_REQUIRED');
+  assert.equal(field(answerAsk(env, null, { nowTick: 1, actor: 'session:owner' }), 'code'), 'E_ASK_MISSING_REQUIRED');
+  assert.equal(field(answerAsk(env, { answerId: 'n6' }, { nowTick: 1, actor: 'session:owner' }), 'code'), 'E_ASK_MISSING_REQUIRED');
+  assert.equal(field(answerAsk(env, { answerId: 'n7', optionValue: 'mars' }, { nowTick: 1, actor: 'session:owner' }), 'code'), 'E_ASK_MISSING_REQUIRED');
 
   // value rather than optionValue is accepted
   const byValue = answerAsk(env, { answerId: 'n8', value: { region: 'eu' } }, { nowTick: 1, actor: 'session:owner' });
-  assert.deepEqual(byValue.values, { region: 'eu' });
+  assert.deepEqual(field(byValue, 'values'), { region: 'eu' });
 
   // invalid envelope path mapping
-  assert.equal(answerAsk(null, answer).code, 'E_ASK_MISSING_REQUIRED');
-  assert.equal(answerAsk({ ...env, extra: 1 }, answer).code, 'E_ASK_UNKNOWN_FIELD');
-  assert.equal(answerAsk({ ...env, questionHash: 'bad' }, answer).code, 'E_ASK_UNKNOWN_FIELD');
+  assert.equal(field(answerAsk(null, answer), 'code'), 'E_ASK_MISSING_REQUIRED');
+  assert.equal(field(answerAsk({ ...env, extra: 1 }, answer), 'code'), 'E_ASK_UNKNOWN_FIELD');
+  assert.equal(field(answerAsk({ ...env, questionHash: 'bad' }, answer), 'code'), 'E_ASK_UNKNOWN_FIELD');
 
   assert.equal(new Set(ASK_ERRORS).size, 8);
 });
@@ -168,9 +180,9 @@ test('AskSession releases slots while suspended and handles timeout and cancel',
   const session = new AskSession(env);
   assert.equal(session.status, 'idle');
   assert.equal(session.executionSlotsUsed, 1);
-  assert.equal(session.start().executionSlotsUsed, 0);
+  assert.equal(field<number>(session.start(), 'executionSlotsUsed'), 0);
   assert.equal(session.status, 'suspended');
-  assert.equal(session.start().code, 'E_ASK_CLOSED');
+  assert.equal(field(session.start(), 'code'), 'E_ASK_CLOSED');
   assert.equal(session.view().status, 'suspended');
   assert.equal(Object.isFrozen(session.view()), true);
 
@@ -180,32 +192,32 @@ test('AskSession releases slots while suspended and handles timeout and cancel',
   assert.equal(session.status, 'resolved');
   assert.deepEqual(session.resolution, { values: { region: 'us' }, releasedSlots: ['region'] });
   assert.equal(session.answer(answer, { nowTick: 2, generation: 2, actor: 'session:owner' }).duplicate, true);
-  assert.equal(session.answer({ ...answer, answerId: 'a-2' }, { nowTick: 2 }).code, 'E_ASK_CLOSED');
-  assert.equal(session.cancel().code, 'E_ASK_CLOSED');
-  assert.equal(session.timeout(99).code, 'E_ASK_CLOSED');
+  assert.equal(field(session.answer({ ...answer, answerId: 'a-2' }, { nowTick: 2 }), 'code'), 'E_ASK_CLOSED');
+  assert.equal(field(session.cancel(), 'code'), 'E_ASK_CLOSED');
+  assert.equal(field(session.timeout(99), 'code'), 'E_ASK_CLOSED');
 
   const reversible = new AskSession(env);
   reversible.start();
   assert.deepEqual(reversible.timeout(10), { ok: true, transitioned: false, status: 'suspended' });
   const timedOut = reversible.timeout(11);
-  assert.equal(timedOut.transitioned, true);
-  assert.equal(timedOut.status, 'timeout');
-  assert.deepEqual(timedOut.assumption, { slot: 'region', value: 'cn' });
-  assert.equal(reversible.answer({ answerId: 'z', optionValue: 'us' }, { nowTick: 1, actor: 'session:owner' }).code, 'E_ASK_CLOSED');
+  assert.equal(field(timedOut, 'transitioned'), true);
+  assert.equal(field(timedOut, 'status'), 'timeout');
+  assert.deepEqual(field(timedOut, 'assumption'), { slot: 'region', value: 'cn' });
+  assert.equal(field(reversible.answer({ answerId: 'z', optionValue: 'us' }, { nowTick: 1, actor: 'session:owner' }), 'code'), 'E_ASK_CLOSED');
 
   const irreversibleEnv = createAskEnvelope({ ...baseInput(), irreversible: true });
   const irreversible = new AskSession(irreversibleEnv);
-  assert.equal(irreversible.timeout(1).code, 'E_ASK_CLOSED');
+  assert.equal(field(irreversible.timeout(1), 'code'), 'E_ASK_CLOSED');
   irreversible.start();
   const held = irreversible.timeout(11);
-  assert.equal(held.transitioned, false);
-  assert.equal(held.status, 'suspended');
-  assert.equal(held.policy, 'suspend-for-human');
+  assert.equal(field(held, 'transitioned'), false);
+  assert.equal(field(held, 'status'), 'suspended');
+  assert.equal(field(held, 'policy'), 'suspend-for-human');
   assert.equal(irreversible.executionSlotsUsed, 0);
 
   const cancelled = new AskSession(env);
-  assert.equal(cancelled.cancel().status, 'cancelled');
-  assert.equal(cancelled.cancel().code, 'E_ASK_CLOSED');
+  assert.equal(field(cancelled.cancel(), 'status'), 'cancelled');
+  assert.equal(field(cancelled.cancel(), 'code'), 'E_ASK_CLOSED');
 
   const suspended = Array.from({ length: 8 }, () => {
     const s = new AskSession(env);
@@ -227,15 +239,15 @@ test('AskUser v1.1 accepts bounded free text, derives Other, and orders check 8 
   assert.throws(() => createAskEnvelope({
     ...baseInput(),
     options: [{ label: 'Other', value: '__other__' }, { label: 'B', value: 'b' }],
-  }), (e) => e.code === 'E_ASK_MISSING_REQUIRED' && /reserved Other value/.test(e.message));
+  }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED' && /reserved Other value/.test(messageOf(e)));
 
   assert.equal(answerAsk(env, { answerId: 'ft-2', freeText: 'a'.repeat(1000) }, ctx).ok, true);
   assert.equal(answerAsk(env, { answerId: 'ft-3', freeText: '😀'.repeat(1000) }, ctx).ok, true);
-  const bad = (answer, expectedReason) => {
+  const bad = (answer: unknown, expectedReason: string): void => {
     const result = answerAsk(env, answer, ctx);
     assert.equal(result.ok, false);
-    assert.equal(result.code, 'E_ASK_FREE_TEXT_INVALID');
-    assert.equal(result.details.reason, expectedReason);
+    assert.equal(field(result, 'code'), 'E_ASK_FREE_TEXT_INVALID');
+    assert.equal(field<Record<string, unknown>>(result, 'details').reason, expectedReason);
   };
   bad({ answerId: 'b1', freeText: 42 }, 'not-a-string');
   bad({ answerId: 'b2', freeText: '   ' }, 'empty');
@@ -248,27 +260,27 @@ test('AskUser v1.1 accepts bounded free text, derives Other, and orders check 8 
   assert.throws(() => answerAsk(env, { answerId: 'b9', freeText: 'ok' }, { ...ctx, maxFreeTextChars: 1.5 }), AskError);
 
   // Checks 1..7 keep their precedence over check 8.
-  assert.equal(answerAsk(env, null, ctx).code, 'E_ASK_MISSING_REQUIRED');
-  assert.equal(answerAsk(env, { answerId: 'c1' }, ctx).code, 'E_ASK_MISSING_REQUIRED');
-  assert.equal(answerAsk(env, { answerId: 'c2', optionValue: 'mars', freeText: '' }, ctx).code, 'E_ASK_MISSING_REQUIRED');
+  assert.equal(field(answerAsk(env, null, ctx), 'code'), 'E_ASK_MISSING_REQUIRED');
+  assert.equal(field(answerAsk(env, { answerId: 'c1' }, ctx), 'code'), 'E_ASK_MISSING_REQUIRED');
+  assert.equal(field(answerAsk(env, { answerId: 'c2', optionValue: 'mars', freeText: '' }, ctx), 'code'), 'E_ASK_MISSING_REQUIRED');
 
-  const seen = new Map();
+  const seen = new Map<string, string>();
   assert.equal(answerAsk(env, { answerId: 'c3', freeText: 'one' }, { ...ctx, seen }).ok, true);
   assert.equal(answerAsk(env, { answerId: 'c3', freeText: 'one' }, { ...ctx, seen }).duplicate, true);
   const conflict = answerAsk(env, { answerId: 'c3', freeText: 'two' }, { ...ctx, seen });
-  assert.equal(conflict.code, 'E_ASK_DUPLICATE_ANSWER');
-  assert.equal(answerAsk(env, { answerId: 'c3', freeText: '' }, { ...ctx, seen }).code, 'E_ASK_DUPLICATE_ANSWER');
+  assert.equal(field(conflict, 'code'), 'E_ASK_DUPLICATE_ANSWER');
+  assert.equal(field(answerAsk(env, { answerId: 'c3', freeText: '' }, { ...ctx, seen }), 'code'), 'E_ASK_DUPLICATE_ANSWER');
 
-  assert.equal(answerAsk(env, { answerId: 'c4', freeText: '' }, { ...ctx, status: 'cancelled' }).code, 'E_ASK_CLOSED');
-  assert.equal(answerAsk(env, { answerId: 'c5', freeText: '' }, { ...ctx, generation: 9 }).code, 'E_ASK_GENERATION_MISMATCH');
-  assert.equal(answerAsk(env, { answerId: 'c6', freeText: '' }, { ...ctx, nowTick: 11 }).code, 'E_ASK_EXPIRED');
-  assert.equal(answerAsk(env, { answerId: 'c7', freeText: '' }, { ...ctx, actor: 'someone' }).code, 'E_ASK_UNAUTHORIZED_ACTOR');
-  assert.equal(answerAsk(env, { answerId: 'c8', freeText: 'ok', nope: 1 }, ctx).code, 'E_ASK_UNKNOWN_FIELD');
+  assert.equal(field(answerAsk(env, { answerId: 'c4', freeText: '' }, { ...ctx, status: 'cancelled' }), 'code'), 'E_ASK_CLOSED');
+  assert.equal(field(answerAsk(env, { answerId: 'c5', freeText: '' }, { ...ctx, generation: 9 }), 'code'), 'E_ASK_GENERATION_MISMATCH');
+  assert.equal(field(answerAsk(env, { answerId: 'c6', freeText: '' }, { ...ctx, nowTick: 11 }), 'code'), 'E_ASK_EXPIRED');
+  assert.equal(field(answerAsk(env, { answerId: 'c7', freeText: '' }, { ...ctx, actor: 'someone' }), 'code'), 'E_ASK_UNAUTHORIZED_ACTOR');
+  assert.equal(field(answerAsk(env, { answerId: 'c8', freeText: 'ok', nope: 1 }, ctx), 'code'), 'E_ASK_UNKNOWN_FIELD');
 
   const session = new AskSession(env);
   session.start();
   const answered = session.answer({ answerId: 'ft-s', freeText: 'by hand' }, { nowTick: 2, actor: 'session:owner' });
-  assert.deepEqual(answered.values, { region: 'by hand' });
+  assert.deepEqual(field(answered, 'values'), { region: 'by hand' });
   assert.equal(session.status, 'resolved');
 
   const rows = presentationRows(env);
