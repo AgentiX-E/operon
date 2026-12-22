@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import * as specs from '../src/index.mjs';
+import * as specs from '../dist/index.js';
 
 test('specs exports frozen closed vocabularies with exact sizes', () => {
   assert.deepEqual([...specs.CAPABILITIES], ['agent', 'sandbox', 'skills', 'gateway']);
@@ -49,19 +49,19 @@ test('specs exports frozen closed vocabularies with exact sizes', () => {
   for (const key of ['CAPABILITIES', 'TASK_KINDS', 'STORAGE_METHODS', 'STORAGE_ERRORS', 'ASK_FIELDS',
     'ASK_ERRORS', 'ASK_FREE_TEXT', 'OTHER_ROW', 'BEHAVIOR_FORBIDDEN_FIELDS', 'SKILL_GATE_ORDER',
     'SKILL_RELEASE_GATE_ORDER', 'JUDGE_ERRORS', 'VERDICT_STATUSES', 'DECISIONS']) {
-    assert.equal(Object.isFrozen(specs[key]), true, `${key} must be frozen`);
+    assert.equal(Object.isFrozen((specs as Record<string, unknown>)[key]), true, `${key} must be frozen`);
   }
 });
 
 test('specs type declarations cover StoragePort and pure validators without I/O', () => {
-  const dts = readFileSync(fileURLToPath(new URL('../src/index.d.ts', import.meta.url)), 'utf8');
+  const dts = readFileSync(fileURLToPath(new URL('../dist/index.d.ts', import.meta.url)), 'utf8');
   for (const method of specs.STORAGE_METHODS) {
     assert.match(dts, new RegExp(`\\b${method}\\b`));
   }
   for (const fn of ['freeTextProblem', 'presentationRows', 'presentationDigest', 'canonicalAskJson']) {
     assert.match(dts, new RegExp(`\\bfunction ${fn}\\b`));
   }
-  const source = readFileSync(fileURLToPath(new URL('../src/index.mjs', import.meta.url)), 'utf8');
+  const source = readFileSync(fileURLToPath(new URL('../dist/index.js', import.meta.url)), 'utf8');
   assert.equal(/(?:^|\n)\s*import\s/.test(source), false, 'specs must stay import-free');
   assert.equal(/process\.env/.test(source), false, 'specs must not read the environment');
 });
@@ -80,13 +80,13 @@ test('freeTextProblem enforces the closed free-text reasons and bounds', () => {
   assert.equal(specs.freeTextProblem('abc', 3), null);
   assert.throws(() => specs.freeTextProblem('x', 0), TypeError);
   assert.throws(() => specs.freeTextProblem('x', 1.5), TypeError);
-  assert.throws(() => specs.freeTextProblem('x', '5'), TypeError);
+  assert.throws(() => specs.freeTextProblem('x', '5' as never), TypeError);
 });
 
 test('presentationRows appends one derived Other row and presentationDigest uses a caller hash', () => {
-  assert.throws(() => specs.presentationRows(null), TypeError);
-  assert.throws(() => specs.presentationRows('envelope'), TypeError);
-  assert.throws(() => specs.presentationRows({ options: 'none' }), TypeError);
+  assert.throws(() => specs.presentationRows(null as never), TypeError);
+  assert.throws(() => specs.presentationRows('envelope' as never), TypeError);
+  assert.throws(() => specs.presentationRows({ options: 'none' } as never), TypeError);
   const options = [
     { label: 'US', value: 'us', description: 'United States' },
     { label: 'CN', value: 'cn', recommended: true, header: 'CN' },
@@ -108,7 +108,7 @@ test('presentationRows appends one derived Other row and presentationDigest uses
   assert.equal(specs.presentationRows({ options: [] }).length, 1, 'Other is derived even for an empty list');
   assert.equal(specs.presentationDigest(envelope, (value) => specs.canonicalAskJson(value)),
     specs.canonicalAskJson(rows));
-  assert.throws(() => specs.presentationDigest(envelope, null), TypeError);
+  assert.throws(() => specs.presentationDigest(envelope, null as never), TypeError);
   assert.equal(specs.canonicalAskJson(null), 'null');
   assert.equal(specs.canonicalAskJson('x'), '"x"');
   assert.equal(specs.canonicalAskJson({ b: 1, a: [2, null] }), '{"a":[2,null],"b":1}');

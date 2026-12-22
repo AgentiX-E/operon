@@ -22,8 +22,10 @@ The package sources for `@agentix-e/operon-specs`, `@agentix-e/operon-workflow`,
 
 ```bash
 npm ci
+npm run typecheck
+node scripts/check-language.mjs
 node scripts/check-imports.mjs
-node --test packages/*/test/*.test.mjs
+node --test packages/*/test/*.test.mjs packages/specs/test/*.test.ts
 node scripts/coverage.mjs
 ```
 

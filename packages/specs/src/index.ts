@@ -1,0 +1,1645 @@
+// @agentix-e/operon-specs -- shared contracts, closed vocabularies and pure
+// deterministic helpers.
+//
+// This package imports nothing and reads no environment: closed sets that
+// another package or the host switches on, plus pure validation and access
+// adapter functions whose external effects (hashing) are injected by callers.
+// Adding a member is a contract change rather than a convenience.
+
+// ── Closed vocabularies ──────────────────────────────────────────────────
+
+export const CAPABILITIES = Object.freeze(
+  ['agent', 'sandbox', 'skills', 'gateway'] as const,
+);
+
+export const TASK_KINDS = Object.freeze([
+  'call', 'do', 'fork', 'emit', 'for', 'listen', 'raise', 'run', 'set', 'switch', 'try', 'wait',
+] as const);
+
+export const RUN_STATES = Object.freeze([
+  'created', 'running', 'waiting', 'suspended', 'completed', 'failed', 'cancelled',
+] as const);
+
+// ── StoragePort: the nine-method generic persistence port ───────────────
+
+export const STORAGE_METHODS = Object.freeze([
+  'append', 'read', 'position', 'fold', 'checkpoint', 'fence', 'mirror', 'view', 'promote',
+] as const);
+
+export const STORAGE_IDEMPOTENCY_SCOPES = Object.freeze(['content', 'intent'] as const);
+
+export const STORAGE_ERRORS = Object.freeze({
+  EPOCH_FENCED: 'E_STORAGE_EPOCH_FENCED',
+  POSITION_CONFLICT: 'E_STORAGE_POSITION_CONFLICT',
+  IDEMPOTENCY_CONFLICT: 'E_STORAGE_IDEMPOTENCY_CONFLICT',
+  NOT_FOUND: 'E_STORAGE_NOT_FOUND',
+  READ_ONLY: 'E_STORAGE_READ_ONLY',
+  UNSUPPORTED: 'E_STORAGE_UNSUPPORTED',
+  SCHEMA: 'E_STORAGE_SCHEMA',
+} as const);
+
+export const STORAGE_WRITE_ORDER = Object.freeze(['idempotent-fold', 'epoch-fence', 'cas'] as const);
+
+// ── AskUser: the twelve-field closed envelope ───────────────────────────
+
+export const ASK_FIELDS = Object.freeze([
+  'questionId', 'questionHash', 'slots', 'options', 'defaultPolicy', 'blocking',
+  'timeoutTicks', 'dedupeKey', 'generation', 'irreversible', 'actorScope', 'source',
+] as const);
+
+export const ASK_ERRORS = Object.freeze([
+  'E_ASK_UNKNOWN_FIELD', 'E_ASK_MISSING_REQUIRED', 'E_ASK_GENERATION_MISMATCH',
+  'E_ASK_DUPLICATE_ANSWER', 'E_ASK_EXPIRED', 'E_ASK_CLOSED', 'E_ASK_UNAUTHORIZED_ACTOR',
+  'E_ASK_FREE_TEXT_INVALID',
+] as const);
+
+export const ASK_POLICIES = Object.freeze(['safe-guess-with-assumption', 'suspend-for-human'] as const);
+
+export const ASK_ANSWER_FIELDS = Object.freeze([
+  'answerId', 'questionHash', 'optionValue', 'value', 'generation', 'actor', 'atTick', 'freeText',
+] as const);
+
+// AskUser v1.1: free text is a bounded stand-alone answer. `Other` is a derived
+// presentation row, never stored in `options` and never part of questionHash.
+export const ASK_FREE_TEXT = Object.freeze({ maxChars: 1000 } as const);
+export const OTHER_VALUE = '__other__' as const;
+export const OTHER_ROW = Object.freeze({
+  kind: 'other', label: 'Other', displayLabel: 'Other', value: OTHER_VALUE, freeText: true, recommended: false,
+} as const);
+
+export type FreeTextProblem = 'not-a-string' | 'empty' | 'too-long' | 'control-char';
+
+export type PresentationRow = Readonly<{
+  kind: 'option'; label: string; displayLabel: string; value: string;
+  description?: string; header?: string; recommended: boolean;
+}> | typeof OTHER_ROW;
+
+export function canonicalAskJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) as string;
+  if (Array.isArray(value)) return `[${(value as unknown[]).map(canonicalAskJson).join(',')}]`;
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record).sort().map(
+    (k) => `${JSON.stringify(k)}:${canonicalAskJson(record[k])}`,
+  ).join(',')}}`;
+}
+
+/** Return the closed free-text problem name, or null when the text is valid. */
+export function freeTextProblem(
+  freeText: unknown,
+  maxChars: number = ASK_FREE_TEXT.maxChars,
+): FreeTextProblem | null {
+  if (!Number.isInteger(maxChars) || maxChars < 1) {
+    throw new TypeError('maxChars must be a positive integer');
+  }
+  if (typeof freeText !== 'string') return 'not-a-string';
+  if (freeText.trim().length === 0) return 'empty';
+  if ([...freeText].length > maxChars) return 'too-long';
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(freeText)) return 'control-char';
+  return null;
+}
+
+type PresentationEnvelope = {
+  readonly options: ReadonlyArray<Record<string, unknown>>;
+};
+
+type OptionInput = {
+  readonly label: string;
+  readonly value: string;
+  readonly recommended?: boolean;
+  readonly description?: string;
+  readonly header?: string;
+};
+
+/** Derive the presentation rows: stored options first, exactly one derived Other last. */
+export function presentationRows(envelope: PresentationEnvelope): readonly PresentationRow[] {
+  if (envelope === null || typeof envelope !== 'object' || !Array.isArray(envelope.options)) {
+    throw new TypeError('presentationRows needs an ask envelope with an options array');
+  }
+  const rows: PresentationRow[] = envelope.options.map((raw) => {
+    const option = raw as OptionInput;
+    const base = {
+      kind: 'option' as const,
+      label: option.label,
+      displayLabel: option.recommended ? `${option.label} (Recommended)` : option.label,
+      value: option.value,
+      recommended: Boolean(option.recommended),
+    };
+    const row: PresentationRow = {
+      ...base,
+      ...(option.description === undefined ? {} : { description: option.description }),
+      ...(option.header === undefined ? {} : { header: option.header }),
+    };
+    return Object.freeze(row);
+  });
+  rows.push(OTHER_ROW);
+  return Object.freeze(rows);
+}
+
+/** Digest the derived rows with a caller-supplied canonical hash (specs owns no crypto). */
+export function presentationDigest(
+  envelope: PresentationEnvelope,
+  hash: (value: unknown) => string,
+): string {
+  if (typeof hash !== 'function') throw new TypeError('presentationDigest needs a hash function');
+  return hash(presentationRows(envelope));
+}
+
+// ── Behaviour history: append-only, seven forbidden fields ───────────────
+
+export const BEHAVIOR_FORBIDDEN_FIELDS = Object.freeze([
+  'reflection', 'optimization', 'skillGeneration', 'trainingSignal',
+  'promptUpdate', 'reward', 'gradient',
+] as const);
+
+export const BEHAVIOR_ALLOWED_FIELDS = Object.freeze([
+  'runId', 'generation', 'parentLsn', 'kind', 'taskPath', 'tool',
+  'args_digest', 'outcome', 'verdict', 'direction', 'fault', 'tick', 'actor', 'redacted',
+] as const);
+
+export const BEHAVIOR_ERRORS = Object.freeze({
+  FORBIDDEN: 'E_AGENT_OPTIMIZATION_FORBIDDEN',
+  FROZEN: 'E_AGENT_HISTORY_FROZEN',
+  CHAIN: 'E_AGENT_HISTORY_CHAIN_BROKEN',
+  ORDER: 'E_AGENT_HISTORY_ORDER',
+  REDACTION: 'E_AGENT_REDACTION_INCOMPLETE',
+} as const);
+
+// ── Skill quality gates: fixed order, each may refuse ────────────────────
+
+export const SKILL_GATE_ORDER = Object.freeze(
+  ['safety', 'executability', 'completeness', 'lift'] as const,
+);
+
+// The release ordering appends the judge-audit gate after the four quality
+// gates: existing quality-gate ranks stay untouched, and a release under the
+// audited policy cannot proceed without an evaluator identity and calibration.
+export const JUDGE_AUDIT_GATE = 'judge-audited' as const;
+
+export const SKILL_RELEASE_GATE_ORDER = Object.freeze([
+  ...SKILL_GATE_ORDER, JUDGE_AUDIT_GATE,
+] as const);
+
+export const JUDGE_ERRORS = Object.freeze({
+  E_JUDGE_PORT_INVALID: 'E_JUDGE_PORT_INVALID',
+  E_JUDGE_BUDGET_EXHAUSTED: 'E_JUDGE_BUDGET_EXHAUSTED',
+  E_JUDGE_AUDIT_FAILED: 'E_JUDGE_AUDIT_FAILED',
+} as const);
+
+// Shared by skill review and client projections: candidate steps are lines
+// of this synthetic review file, addressed by /steps/<index> pointers.
+export const SKILL_REVIEW_FILE = 'skill.steps' as const;
+
+export const SKILL_ERRORS = Object.freeze({
+  E_SKILL_UNSAFE: 'E_SKILL_UNSAFE',
+  E_SKILL_UNEXECUTABLE: 'E_SKILL_UNEXECUTABLE',
+  E_SKILL_INCOMPLETE: 'E_SKILL_INCOMPLETE',
+  E_SKILL_NO_LIFT: 'E_SKILL_NO_LIFT',
+  E_SKILL_ALIAS_CYCLE: 'E_SKILL_ALIAS_CYCLE',
+  E_SKILL_ALIAS_STALE: 'E_SKILL_ALIAS_STALE',
+  E_SKILL_DUPLICATE: 'E_SKILL_DUPLICATE',
+  E_SKILL_NOT_FOUND: 'E_SKILL_NOT_FOUND',
+  E_SKILL_REVIEW_REQUIRED: 'E_SKILL_REVIEW_REQUIRED',
+} as const);
+
+// ── Agent verdicts and decisions ─────────────────────────────────────────
+
+export const VERDICT_STATUSES = Object.freeze(['pass', 'fail', 'needs_human'] as const);
+
+export const DECISIONS = Object.freeze(['accept', 'reject', 'escalate'] as const);
+
+// ── AG-UI event vocabulary (folding subset) ──────────────────────────────
+
+export const AGUI_EVENT_TYPES = Object.freeze([
+  'RUN_STARTED', 'STATE_SNAPSHOT', 'STATE_DELTA', 'TEXT_MESSAGE_CONTENT',
+  'CUSTOM', 'RUN_INTERRUPTED', 'RUN_FINISHED',
+] as const);
+
+// ── Playground client vocabulary ──────────────────────────────────────────
+// Four product entries, six view kinds and the client side of AG-UI. The
+// vocabulary lives here so the client, the gateway and the documents name the
+// same closed sets.
+
+export const PLAYGROUND_ENTRIES = Object.freeze(['build', 'learn', 'import', 'improve'] as const);
+
+export const PLAYGROUND_VIEW_KINDS = Object.freeze([
+  'agent.run', 'agent.plan', 'agent.lineage', 'agent.diagnostics', 'skill.wiki', 'skill.candidate',
+] as const);
+
+export const AGUI_CLIENT_EVENTS = Object.freeze([
+  'STATE_SNAPSHOT', 'STATE_DELTA', 'MESSAGES_SNAPSHOT', 'MESSAGES_DELTA', 'CUSTOM',
+] as const);
+
+export const AGUI_CUSTOM_NAMES = Object.freeze(['on_interrupt', 'on_answer'] as const);
+
+// ── Review protocol ──────────────────────────────────────────────────────
+
+export const REVIEW_DECISIONS = Object.freeze(['approve', 'request-changes', 'comment'] as const);
+
+export const REVIEW_ERRORS = Object.freeze({
+  ANCHOR_DRIFT: 'E_REVIEW_ANCHOR_DRIFT',
+  STALE_DECISION: 'E_REVIEW_STALE_DECISION',
+  SELF_REVIEW: 'E_REVIEW_SELF_REVIEW',
+  THREAD_CLOSED: 'E_REVIEW_THREAD_CLOSED',
+  UNKNOWN_THREAD: 'E_REVIEW_UNKNOWN_THREAD',
+  DECISION_INVALID: 'E_REVIEW_DECISION_INVALID',
+} as const);
+
+// Positions start at 1 in a replicated log; 0 is the empty cursor.
+export const NO_POSITION = -1;
+
+// ── Branded primitives ───────────────────────────────────────────────────
+export type Position = number & { readonly __brand: 'Position' };
+export type JsonValue =
+  | string | number | boolean | null
+  | JsonValue[] | { [key: string]: JsonValue };
+
+// ── Five-key thin envelope ───────────────────────────────────────────────
+
+export interface Envelope<T> {
+  results: T[];
+  applied: number;
+  degraded: boolean;
+  checks: Record<string, unknown>;
+  explain: Record<string, unknown>;
+}
+
+// ── StoragePort ──────────────────────────────────────────────────────────
+
+export interface StorageIdempotency {
+  key: string;
+  /** content: same key must carry the same digest; intent: same key replays. */
+  scope: 'content' | 'intent';
+}
+
+export interface StorageRequest<T> {
+  epoch: number;
+  /** CAS guard: null means "append at the current head". */
+  expectedPosition: Position | null;
+  idempotency?: StorageIdempotency;
+  body: T;
+}
+
+export interface StorageReceipt {
+  position: Position;
+  digest: string;
+  replayed: boolean;
+  /** Position the backend had actually applied when the receipt was written. */
+  appliedPosition: Position;
+}
+
+export interface StorageError extends Error {
+  code:
+    | 'E_STORAGE_EPOCH_FENCED'
+    | 'E_STORAGE_POSITION_CONFLICT'
+    | 'E_STORAGE_IDEMPOTENCY_CONFLICT'
+    | 'E_STORAGE_NOT_FOUND'
+    | 'E_STORAGE_READ_ONLY'
+    | 'E_STORAGE_UNSUPPORTED'
+    | 'E_STORAGE_SCHEMA';
+  details: Record<string, unknown>;
+}
+
+export interface PositionReport {
+  position: Position;
+  committedPosition: Position;
+  appliedPosition: Position;
+  epoch: number;
+}
+
+export interface ReadRequest {
+  after: Position;
+  limit?: number;
+  /** When true, a read behind appliedPosition reports barrier 'pending'. */
+  requireApplied?: boolean;
+}
+
+export interface ReadResult {
+  records: Array<{ position: Position; digest: string; body: JsonValue }>;
+  position: Position;
+  appliedPosition: Position;
+  barrier: 'satisfied' | 'pending';
+}
+
+export interface FoldRequest {
+  projection: string;
+  from: Position | null;
+  to: Position | null;
+  epoch: number;
+}
+
+export interface FoldResult {
+  projection: string;
+  position: Position;
+  digest: string;
+  state: JsonValue;
+}
+
+export interface CheckpointRequest {
+  runId: string;
+  position: Position;
+  digest: string;
+  epoch: number;
+}
+
+export interface CheckpointResult {
+  runId: string;
+  position: Position;
+  digest: string;
+  written: boolean;
+}
+
+export interface FenceRequest {
+  owner: string;
+  epoch: number;
+}
+
+export interface FenceResult {
+  owner: string;
+  epoch: number;
+  fenced: boolean;
+}
+
+export interface MirrorRequest {
+  sourceCluster: string;
+  upTo: Position;
+  ref: string;
+}
+
+export interface MirrorResult {
+  mirrored: number;
+  position: Position;
+  ref: string;
+}
+
+export interface ViewRequest {
+  name: string;
+  params?: Record<string, JsonValue>;
+  atPosition?: Position;
+}
+
+export interface ViewResult {
+  name: string;
+  asOf: Position;
+  appliedPosition: Position;
+  rows: JsonValue[];
+}
+
+export interface PromoteRequest {
+  ref: string;
+  expectedDigest: string;
+  epoch: number;
+}
+
+export interface PromoteResult {
+  position: Position;
+  digest: string;
+  promoted: boolean;
+}
+
+export interface StoragePort {
+  append<T>(req: StorageRequest<T>): Promise<StorageReceipt>;
+  read(req: ReadRequest): Promise<ReadResult>;
+  position(): Promise<PositionReport>;
+  fold(req: FoldRequest): Promise<FoldResult>;
+  checkpoint(req: CheckpointRequest): Promise<CheckpointResult>;
+  fence(req: FenceRequest): Promise<FenceResult>;
+  mirror(req: MirrorRequest): Promise<MirrorResult>;
+  view(req: ViewRequest): Promise<ViewResult>;
+  promote(req: PromoteRequest): Promise<PromoteResult>;
+}
+
+// ── Ports injected into an assembly ──────────────────────────────────────
+
+export interface SandboxRunRequest {
+  command: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  tier?: 'S0' | 'S1' | 'S2' | 'S3' | 'S4';
+  timeoutMs?: number;
+}
+
+export interface SandboxRunResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  artifacts?: Array<{ path: string; digest: string }>;
+}
+
+export interface SandboxProvider {
+  run(req: SandboxRunRequest): Promise<SandboxRunResult>;
+}
+
+export interface IWorkflowClient {
+  start(def: unknown, input: JsonValue, opts: Record<string, unknown>): Promise<{ runId: string; position: Position; digest: string }>;
+  signal(runId: string, event: unknown): Promise<void>;
+  inspect(runId: string): Promise<unknown>;
+}
+
+export interface AgentConfig {
+  workflow: IWorkflowClient;
+  sandbox: SandboxProvider;
+  history: BehaviorLog;
+  skillIndex?: SkillIndex;
+  memory?: MemoryPort;
+  limits?: { maxReplan?: number; maxSteps?: number; maxToolCalls?: number };
+}
+
+export interface BehaviorRecord {
+  runId: string;
+  generation: number;
+  parentLsn: string;
+  kind: string;
+  [key: string]: JsonValue;
+}
+
+export interface BehaviorLog {
+  append(record: BehaviorRecord): { ok: boolean; lsn?: number; digest?: string; error?: string; field?: string };
+  read(afterLsn?: number): BehaviorRecord[];
+  head(): { lsn: number; digest: string };
+  verify(): { ok: boolean; error?: string; lsn?: number };
+}
+
+export interface SkillIndex {
+  retrieve(query: string, opts?: { topK?: number }): SkillEntry[];
+}
+
+export interface SkillEntry {
+  id: string;
+  path?: string[];
+  steps: Array<{ op: string; [key: string]: JsonValue }>;
+}
+
+export interface MemoryPort {
+  remember(entry: Record<string, JsonValue>): Promise<void>;
+  recall(query: string): Promise<Array<Record<string, JsonValue>>>;
+}
+
+export interface PolicyDecision {
+  allow: boolean;
+  reason?: string;
+}
+
+// ── Access control: closed Operon-domain vocabularies ────────────────────
+// The generic identity/policy contract belongs to @agentix-e/db-node/auth;
+// specs carries only the Operon-domain closed sets. No condition operator or
+// policy grammar is defined here.
+
+export const ACCESS_ITEM_KINDS = Object.freeze(['tool', 'skill', 'resource'] as const);
+
+export const ACCESS_WORKFLOW_KINDS = Object.freeze(['resource2skill', 'skillopt'] as const);
+
+export const ACCESS_MODES = Object.freeze(['enforce', 'observe'] as const);
+
+export const ACCESS_DISCLOSURE_KINDS = Object.freeze([
+  'access-mapping', 'network-prod', 'network-eval', 'tool-effects', 'skill-steps', 'evaluation',
+] as const);
+
+export const ACCESS_DENIAL_STAGES = Object.freeze(['pre-workflow', 'selection', 'release'] as const);
+
+export const ACCESS_DENIAL_SCHEMA = 'operon.denial/1' as const;
+
+export const ACCESS_DENIAL_FIELDS = Object.freeze([
+  'schema', 'recordId', 'stage', 'code', 'message', 'subject', 'actor', 'task',
+  'missing', 'excluded', 'visible', 'accessDigest', 'mappingsDigest', 'trace',
+  'advisory', 'writesToSelectRound', 'at',
+] as const);
+
+export const ACCESS_ERRORS = Object.freeze({
+  INVALID: 'E_ACCESS_INVALID',
+  NOT_GRANTED: 'E_ACCESS_NOT_GRANTED',
+  EXPLICITLY_DENIED: 'E_ACCESS_EXPLICITLY_DENIED',
+  MAPPING_INVALID: 'E_ACCESS_MAPPING_INVALID',
+  MAPPING_UNKNOWN_ITEM: 'E_ACCESS_MAPPING_UNKNOWN_ITEM',
+  MAPPING_NOT_AUTHORIZED: 'E_ACCESS_MAPPING_NOT_AUTHORIZED',
+  MAPPING_REQUIRED: 'E_ACCESS_MAPPING_REQUIRED',
+  PREPLAN_INSUFFICIENT_AUTHORITY: 'E_PREPLAN_INSUFFICIENT_AUTHORITY',
+  ITEM_NOT_VISIBLE: 'E_PREPLAN_AUTHZ_ITEM_NOT_VISIBLE',
+  DENIAL_CHAIN: 'E_ACCESS_DENIAL_CHAIN',
+} as const);
+
+export const ACCESS_DISCLOSURE_ERRORS = Object.freeze({
+  MISSING: 'E_DISCLOSURE_MISSING',
+  ITEM_UNKNOWN: 'E_DISCLOSURE_ITEM_UNKNOWN',
+  ANCHOR_INVALID: 'E_DISCLOSURE_ANCHOR_INVALID',
+  QUOTE_MISSING: 'E_DISCLOSURE_QUOTE_MISSING',
+  BODY_EMPTY: 'E_DISCLOSURE_BODY_EMPTY',
+} as const);
+
+// ── Access adapter: pure projection, pre-plan gate and denial ledger ─────
+// The generic identity and policy contract belongs to @agentix-e/db-node/auth
+// on the host side; these pure functions own only the Operon-domain adapter:
+// catalog and mapping validation, deterministic visibility projection, the
+// visible-only prompt, requirement checks, the pre-plan gate and a closed
+// hash-chained denial ledger. No I/O, no clock, no randomness; digests use a
+// caller-supplied hash over canonical JSON because specs imports nothing.
+
+export type AccessItemKind = 'tool' | 'skill' | 'resource';
+export type AccessEffect = 'permit' | 'deny' | 'indeterminate';
+export type AccessMode = 'enforce' | 'observe';
+export type AccessDenialStage = 'pre-workflow' | 'selection' | 'release';
+export type CanonicalHash = (canonicalJson: string) => string;
+
+export interface AccessItem {
+  id: string;
+  kind: AccessItemKind;
+  description?: string;
+  effects?: readonly string[];
+}
+
+export interface AccessSubject {
+  type: string;
+  id: string;
+  roles?: readonly string[];
+  attributes?: Record<string, unknown>;
+  tenant?: string;
+}
+
+export interface AccessMappings {
+  id: string;
+  revision: number;
+  mappingsDigest: string;
+  policiesDigest: string;
+  assignmentsDigest: string;
+}
+
+export interface AccessDecision {
+  effect: AccessEffect;
+  policyId?: string;
+  policyIds?: readonly string[];
+}
+
+export interface AccessDecisionRequest {
+  subject: AccessSubject;
+  action: string;
+  resource: { type: string; id: string; attributes: Record<string, unknown> };
+  context: Record<string, unknown>;
+}
+
+export type AccessDecider = (request: AccessDecisionRequest) => AccessEffect | AccessDecision;
+
+export interface ExcludedAccessItem {
+  type: AccessItemKind;
+  id: string;
+  code: string;
+  policyIds: readonly string[];
+}
+
+export interface AccessProjection {
+  subjectDigest: string;
+  mappingsDigest: string;
+  catalogDigest: string;
+  accessDigest: string;
+  visible: { tools: readonly string[]; skills: readonly string[]; resources: readonly string[] };
+  visibleItems: readonly AccessItem[];
+  excluded: readonly ExcludedAccessItem[];
+}
+
+export interface AccessRequires {
+  tools?: readonly string[];
+  skills?: readonly string[];
+  resources?: readonly string[];
+}
+
+export interface DenialRequirementEntry {
+  readonly id: string;
+  readonly code: string;
+}
+
+export interface DenialMissing {
+  readonly tools: readonly DenialRequirementEntry[];
+  readonly skills: readonly DenialRequirementEntry[];
+  readonly resources: readonly DenialRequirementEntry[];
+}
+
+export interface DenialActor {
+  readonly kind: string;
+  readonly id: string;
+  readonly owner?: string;
+}
+
+export interface DenialTask {
+  readonly id: string;
+  readonly kind: string;
+  readonly goal?: string;
+  readonly requires: AccessRequires;
+}
+
+export interface AccessDenialRecord {
+  schema: typeof ACCESS_DENIAL_SCHEMA;
+  recordId: string;
+  stage: AccessDenialStage;
+  code: string;
+  message: string;
+  subject: AccessSubject;
+  actor: DenialActor;
+  task: DenialTask;
+  missing: DenialMissing;
+  excluded: readonly ExcludedAccessItem[];
+  visible: { tools: number; skills: number; resources: number };
+  accessDigest: string;
+  mappingsDigest: string;
+  trace: Record<string, unknown> | null;
+  advisory: true;
+  writesToSelectRound: false;
+  at: number;
+}
+
+export interface ProjectAccessInput {
+  subject: AccessSubject;
+  catalog: readonly AccessItem[];
+  mappings: AccessMappings;
+  decide: AccessDecider;
+  context?: Record<string, unknown>;
+}
+
+export interface PreplanAccessInput {
+  subject: AccessSubject;
+  catalog: readonly AccessItem[];
+  mappings: AccessMappings;
+  decide: AccessDecider;
+  context?: Record<string, unknown>;
+  requires: AccessRequires;
+  task: DenialTask;
+  actor: DenialActor;
+  trace?: Record<string, unknown> | null;
+  at: number;
+}
+
+export type SelectItemResult =
+  | { readonly ok: true; readonly item: AccessItem }
+  | { readonly ok: false; readonly code: string; readonly cause: string; readonly kind: AccessItemKind; readonly id: string };
+
+export interface RequirementsVerdict {
+  readonly ok: boolean;
+  readonly missing: DenialMissing;
+}
+
+export type PreplanAccessResult =
+  | { readonly admitted: true; readonly workflowGenerated: true; readonly view: AccessProjection; readonly prompt: string }
+  | {
+    readonly admitted: false;
+    readonly workflowGenerated: false;
+    readonly code: string;
+    readonly missing: DenialMissing;
+    readonly denial: AccessDenialRecord;
+  };
+
+export interface DenialChainVerification {
+  readonly ok: boolean;
+  readonly length?: number;
+  readonly seq?: number;
+  readonly code?: string;
+}
+
+export interface DenialLedgerEntry {
+  readonly seq: number;
+  readonly prev: string | null;
+  readonly record: AccessDenialRecord;
+  readonly digest: string;
+}
+
+export interface DenialAppendResult {
+  readonly ok: true;
+  readonly duplicate: boolean;
+  readonly seq: number;
+  readonly digest: string;
+}
+
+export class AccessError extends Error {
+  constructor(code: string, message: string, details: Record<string, unknown> = {}) {
+    super(message);
+    this.name = 'AccessError';
+    this.code = code;
+    this.details = details;
+  }
+
+  readonly code: string;
+
+  readonly details: Record<string, unknown>;
+}
+
+type UnknownRecord = Record<string, unknown>;
+
+function fail(code: string, message: string, details?: Record<string, unknown>): never {
+  throw new AccessError(code, message, details);
+}
+
+function isPlainObject(value: unknown): value is UnknownRecord {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function nonEmpty(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+/**
+ * Digest canonical JSON with a caller-supplied hash function. `specs` stays
+ * zero-import, so the caller injects hashing (for example SHA-256 through
+ * `node:crypto`); it receives the canonical JSON text and returns a digest.
+ */
+export function digestOf(value: unknown, hash: CanonicalHash): string {
+  if (typeof hash !== 'function') throw new TypeError('digestOf needs a hash function');
+  return hash(canonicalAskJson(value));
+}
+
+function requireHash(hash: unknown): CanonicalHash {
+  if (typeof hash !== 'function') fail(ACCESS_ERRORS.INVALID, 'a canonical hash function is required');
+  return hash as CanonicalHash;
+}
+
+function cloneJson(value: unknown): unknown {
+  return JSON.parse(canonicalAskJson(value)) as unknown;
+}
+
+function assertKeys(
+  object: unknown,
+  allowed: readonly string[],
+  what: string,
+  code: string,
+): asserts object is UnknownRecord {
+  if (!isPlainObject(object)) fail(code, `${what} must be an object`);
+  for (const key of Object.keys(object)) {
+    if (!allowed.includes(key)) fail(code, `${what} carries unknown field ${key}`, { field: key });
+  }
+}
+
+function requireKeys(object: UnknownRecord, fields: readonly string[], what: string, code: string): void {
+  for (const field of fields) {
+    if (!Object.prototype.hasOwnProperty.call(object, field)) {
+      fail(code, `${what} is missing field ${field}`, { field });
+    }
+  }
+}
+
+function assertStringArray(
+  value: unknown,
+  what: string,
+  { code }: { code: string },
+): readonly string[] {
+  if (!Array.isArray(value) || (value as unknown[]).some((item) => !nonEmpty(item))) {
+    fail(code, `${what} must be an array of non-empty strings`);
+  }
+  return Object.freeze([...new Set(value as string[])].sort());
+}
+
+interface NormalizedSubject {
+  readonly type: string;
+  readonly id: string;
+  readonly roles: readonly string[];
+  readonly attributes: Record<string, unknown>;
+  readonly tenant?: string;
+}
+
+function normalizeSubject(subject: unknown): AccessSubject {
+  assertKeys(subject, ['type', 'id', 'roles', 'attributes', 'tenant'], 'subject', ACCESS_ERRORS.INVALID);
+  if (!nonEmpty(subject.type) || !nonEmpty(subject.id)) {
+    fail(ACCESS_ERRORS.INVALID, 'subject needs a non-empty type and id');
+  }
+  const roles = subject.roles === undefined
+    ? Object.freeze([])
+    : assertStringArray(subject.roles, 'subject.roles', { code: ACCESS_ERRORS.INVALID });
+  if (subject.attributes !== undefined && !isPlainObject(subject.attributes)) {
+    fail(ACCESS_ERRORS.INVALID, 'subject.attributes must be an object');
+  }
+  const attributes = Object.freeze(cloneJson(subject.attributes ?? {}) as Record<string, unknown>);
+  const out: {
+    type: string; id: string; roles: readonly string[];
+    attributes: Record<string, unknown>; tenant?: string;
+  } = { type: subject.type, id: subject.id, roles, attributes };
+  if (subject.tenant !== undefined) {
+    if (!nonEmpty(subject.tenant)) fail(ACCESS_ERRORS.INVALID, 'subject.tenant must be a non-empty string');
+    out.tenant = subject.tenant;
+  }
+  return Object.freeze(out) as NormalizedSubject;
+}
+
+interface NormalizedCatalog {
+  readonly items: readonly AccessItem[];
+  readonly digest: string;
+}
+
+function normalizeCatalog(catalog: unknown, hash: CanonicalHash): NormalizedCatalog {
+  if (!Array.isArray(catalog)) fail(ACCESS_ERRORS.INVALID, 'catalog must be an array');
+  const seen = new Set<string>();
+  const items = (catalog as unknown[]).map((raw, index) => {
+    const at = `catalog[${index}]`;
+    assertKeys(raw, ['id', 'kind', 'description', 'effects'], at, ACCESS_ERRORS.INVALID);
+    if (!nonEmpty(raw.id)) fail(ACCESS_ERRORS.INVALID, `${at} needs a non-empty id`);
+    if (!ACCESS_ITEM_KINDS.includes(raw.kind as AccessItemKind)) {
+      fail(ACCESS_ERRORS.INVALID, `${at}.kind is one of ${ACCESS_ITEM_KINDS.join('/')}`, { kind: raw.kind });
+    }
+    const kind = raw.kind as AccessItemKind;
+    const key = `${kind}:${raw.id}`;
+    if (seen.has(key)) fail(ACCESS_ERRORS.INVALID, `duplicate catalog item ${key}`, { item: key });
+    seen.add(key);
+    const out: {
+      id: string; kind: AccessItemKind; description?: string; effects?: readonly string[];
+    } = { id: raw.id, kind };
+    if (raw.description !== undefined) {
+      if (typeof raw.description !== 'string') fail(ACCESS_ERRORS.INVALID, `${at}.description must be a string`);
+      out.description = raw.description;
+    }
+    if (raw.effects !== undefined) {
+      out.effects = assertStringArray(raw.effects, `${at}.effects`, { code: ACCESS_ERRORS.INVALID });
+    }
+    return Object.freeze(out) as AccessItem;
+  }).sort((a, b) => `${a.kind}:${a.id}`.localeCompare(`${b.kind}:${b.id}`));
+  return Object.freeze({ items: Object.freeze(items), digest: digestOf(items, hash) });
+}
+
+export const ACCESS_MAPPING_REVISION_FIELDS = Object.freeze([
+  'id', 'revision', 'mappingsDigest', 'policiesDigest', 'assignmentsDigest',
+] as const);
+
+/**
+ * Validate a closed mapping revision header. This is the immutable identity a
+ * host publishes for an access mapping; `projectAccess` uses the same shape.
+ */
+export function normalizeAccessMappingRevision(mappings: AccessMappings): AccessMappings {
+  const fields = ACCESS_MAPPING_REVISION_FIELDS;
+  const raw: unknown = mappings;
+  assertKeys(raw, fields, 'mappings', ACCESS_ERRORS.MAPPING_INVALID);
+  requireKeys(raw, fields, 'mappings', ACCESS_ERRORS.MAPPING_INVALID);
+  if (!nonEmpty(raw.id)) fail(ACCESS_ERRORS.MAPPING_INVALID, 'mappings.id must be a non-empty string');
+  if (!Number.isInteger(raw.revision) || (raw.revision as number) < 1) {
+    fail(ACCESS_ERRORS.MAPPING_INVALID, 'mappings.revision must be a positive integer');
+  }
+  for (const field of ['mappingsDigest', 'policiesDigest', 'assignmentsDigest'] as const) {
+    if (!nonEmpty(raw[field])) fail(ACCESS_ERRORS.MAPPING_INVALID, `mappings.${field} must be a non-empty string`);
+  }
+  return Object.freeze({
+    id: raw.id,
+    revision: raw.revision as number,
+    mappingsDigest: raw.mappingsDigest as string,
+    policiesDigest: raw.policiesDigest as string,
+    assignmentsDigest: raw.assignmentsDigest as string,
+  });
+}
+
+function normalizeMappings(mappings: unknown): AccessMappings {
+  return normalizeAccessMappingRevision(mappings as AccessMappings);
+}
+
+function normalizeContext(context: unknown): Record<string, unknown> {
+  if (context === undefined) return Object.freeze({});
+  if (!isPlainObject(context)) fail(ACCESS_ERRORS.INVALID, 'context must be an object');
+  return Object.freeze(cloneJson(context) as Record<string, unknown>);
+}
+
+interface NormalizedVerdict {
+  readonly effect: AccessEffect;
+  readonly policyIds: readonly string[];
+}
+
+function normalizeVerdict(raw: unknown, itemKey: string): NormalizedVerdict {
+  let effect: unknown;
+  let policyIds: string[];
+  if (typeof raw === 'string') {
+    effect = raw;
+    policyIds = [];
+  } else {
+    assertKeys(raw, ['effect', 'policyId', 'policyIds'], `decision for ${itemKey}`, ACCESS_ERRORS.MAPPING_INVALID);
+    requireKeys(raw, ['effect'], `decision for ${itemKey}`, ACCESS_ERRORS.MAPPING_INVALID);
+    effect = raw.effect;
+    const collected: string[] = [];
+    if (raw.policyId !== undefined) {
+      if (!nonEmpty(raw.policyId)) fail(ACCESS_ERRORS.MAPPING_INVALID, 'decision.policyId must be a non-empty string');
+      collected.push(raw.policyId);
+    }
+    if (raw.policyIds !== undefined) {
+      collected.push(...assertStringArray(raw.policyIds, 'decision.policyIds', { code: ACCESS_ERRORS.MAPPING_INVALID }));
+    }
+    policyIds = [...new Set(collected)].sort();
+  }
+  if (!['permit', 'deny', 'indeterminate'].includes(effect as string)) {
+    fail(ACCESS_ERRORS.MAPPING_INVALID, `decision effect must be permit/deny/indeterminate, got ${String(effect)}`);
+  }
+  return Object.freeze({ effect: effect as AccessEffect, policyIds: Object.freeze(policyIds) });
+}
+
+type RequirementKey = 'tools' | 'skills' | 'resources';
+
+interface NormalizedRequires {
+  readonly tools: readonly string[];
+  readonly skills: readonly string[];
+  readonly resources: readonly string[];
+}
+
+function normalizeRequires(requires: unknown): NormalizedRequires {
+  assertKeys(requires, ['tools', 'skills', 'resources'], 'requires', ACCESS_ERRORS.INVALID);
+  const tools = requires.tools === undefined
+    ? Object.freeze([])
+    : assertStringArray(requires.tools, 'requires.tools', { code: ACCESS_ERRORS.INVALID });
+  const skills = requires.skills === undefined
+    ? Object.freeze([])
+    : assertStringArray(requires.skills, 'requires.skills', { code: ACCESS_ERRORS.INVALID });
+  const resources = requires.resources === undefined
+    ? Object.freeze([])
+    : assertStringArray(requires.resources, 'requires.resources', { code: ACCESS_ERRORS.INVALID });
+  return Object.freeze({ tools, skills, resources });
+}
+
+function normalizeActor(actor: unknown): DenialActor {
+  assertKeys(actor, ['kind', 'id', 'owner'], 'actor', ACCESS_ERRORS.INVALID);
+  if (!nonEmpty(actor.kind) || !nonEmpty(actor.id)) fail(ACCESS_ERRORS.INVALID, 'actor needs a non-empty kind and id');
+  if (actor.owner !== undefined && !nonEmpty(actor.owner)) {
+    fail(ACCESS_ERRORS.INVALID, 'actor.owner must be a non-empty string');
+  }
+  const out: { kind: string; id: string; owner?: string } = { kind: actor.kind, id: actor.id };
+  if (actor.owner !== undefined) out.owner = actor.owner;
+  return Object.freeze(out);
+}
+
+function normalizeTask(task: unknown): DenialTask {
+  assertKeys(task, ['id', 'kind', 'goal', 'requires'], 'task', ACCESS_ERRORS.INVALID);
+  if (!nonEmpty(task.id) || !nonEmpty(task.kind)) fail(ACCESS_ERRORS.INVALID, 'task needs a non-empty id and kind');
+  if (task.goal !== undefined && typeof task.goal !== 'string') {
+    fail(ACCESS_ERRORS.INVALID, 'task.goal must be a string');
+  }
+  if (task.requires === undefined) fail(ACCESS_ERRORS.INVALID, 'task.requires is required');
+  const out: { id: string; kind: string; requires: AccessRequires; goal?: string } = {
+    id: task.id, kind: task.kind, requires: normalizeRequires(task.requires),
+  };
+  if (task.goal !== undefined) out.goal = task.goal;
+  return Object.freeze(out);
+}
+
+function normalizeMissing(missing: unknown): DenialMissing {
+  assertKeys(missing, ['tools', 'skills', 'resources'], 'missing', ACCESS_ERRORS.INVALID);
+  const tools = normalizeMissingEntries(missing.tools, 'missing.tools');
+  const skills = normalizeMissingEntries(missing.skills, 'missing.skills');
+  const resources = normalizeMissingEntries(missing.resources, 'missing.resources');
+  return Object.freeze({ tools, skills, resources });
+}
+
+function normalizeMissingEntries(entries: unknown, what: string): readonly DenialRequirementEntry[] {
+  if (!Array.isArray(entries)) fail(ACCESS_ERRORS.INVALID, `${what} must be an array`);
+  return Object.freeze((entries as unknown[]).map((entry, index) => {
+    const at = `${what}[${index}]`;
+    assertKeys(entry, ['id', 'code'], at, ACCESS_ERRORS.INVALID);
+    if (!nonEmpty(entry.id) || !nonEmpty(entry.code)) fail(ACCESS_ERRORS.INVALID, `${at} needs id and code`);
+    return Object.freeze({ id: entry.id, code: entry.code });
+  }).sort((a, b) => a.id.localeCompare(b.id)));
+}
+
+function normalizeExcluded(excluded: unknown): readonly ExcludedAccessItem[] {
+  if (!Array.isArray(excluded)) fail(ACCESS_ERRORS.INVALID, 'excluded must be an array');
+  return Object.freeze((excluded as unknown[]).map((entry, index) => {
+    const at = `excluded[${index}]`;
+    assertKeys(entry, ['type', 'id', 'code', 'policyIds'], at, ACCESS_ERRORS.INVALID);
+    if (!ACCESS_ITEM_KINDS.includes(entry.type as AccessItemKind)) {
+      fail(ACCESS_ERRORS.INVALID, `${at}.type is not an item kind`);
+    }
+    if (!nonEmpty(entry.id) || !nonEmpty(entry.code)) fail(ACCESS_ERRORS.INVALID, `${at} needs id and code`);
+    const policyIds = assertStringArray(entry.policyIds, `${at}.policyIds`, { code: ACCESS_ERRORS.INVALID });
+    return Object.freeze({
+      type: entry.type as AccessItemKind, id: entry.id, code: entry.code, policyIds,
+    });
+  }).sort((a, b) => `${a.type}:${a.id}`.localeCompare(`${b.type}:${b.id}`)));
+}
+
+function normalizeVisibleCounts(visible: unknown): { tools: number; skills: number; resources: number } {
+  assertKeys(visible, ['tools', 'skills', 'resources'], 'visible', ACCESS_ERRORS.INVALID);
+  const read = (key: RequirementKey): number => {
+    const count = visible[key];
+    if (!Number.isInteger(count) || (count as number) < 0) {
+      fail(ACCESS_ERRORS.INVALID, `visible.${key} must be a non-negative integer`);
+    }
+    return count as number;
+  };
+  return Object.freeze({ tools: read('tools'), skills: read('skills'), resources: read('resources') });
+}
+
+function normalizeTrace(trace: unknown): Record<string, unknown> | null {
+  if (trace === null || trace === undefined) return null;
+  if (!isPlainObject(trace)) fail(ACCESS_ERRORS.INVALID, 'trace must be an object or null');
+  return Object.freeze(cloneJson(trace) as Record<string, unknown>);
+}
+
+function excludedCause(view: AccessProjection, type: AccessItemKind, id: string): string {
+  const hit = view.excluded.find((entry) => entry.type === type && entry.id === id);
+  return hit ? hit.code : ACCESS_ERRORS.NOT_GRANTED;
+}
+
+/**
+ * Project the visible catalog for one subject through an injected decision
+ * port. The port receives `{subject, action, resource, context}` and returns
+ * either an effect string or `{effect, policyId?, policyIds?}`.
+ */
+export function projectAccess(input: ProjectAccessInput, hash: CanonicalHash): AccessProjection {
+  const raw: unknown = input;
+  assertKeys(raw, ['subject', 'catalog', 'mappings', 'decide', 'context'], 'projectAccess input', ACCESS_ERRORS.INVALID);
+  requireKeys(raw, ['subject', 'catalog', 'mappings', 'decide'], 'projectAccess input', ACCESS_ERRORS.INVALID);
+  if (typeof raw.decide !== 'function') fail(ACCESS_ERRORS.INVALID, 'decide must be a function');
+  requireHash(hash);
+  const decide = raw.decide as AccessDecider;
+  const subject = normalizeSubject(raw.subject);
+  const catalog = normalizeCatalog(raw.catalog, hash);
+  const mappings = normalizeMappings(raw.mappings);
+  const context = normalizeContext(raw.context);
+  const subjectDigest = digestOf(subject, hash);
+  const visible: { tools: string[]; skills: string[]; resources: string[] } = {
+    tools: [], skills: [], resources: [],
+  };
+  const visibleItems: AccessItem[] = [];
+  const excluded: ExcludedAccessItem[] = [];
+  for (const item of catalog.items) {
+    const request = Object.freeze({
+      subject,
+      action: `${item.kind}:${item.id}:invoke`,
+      resource: Object.freeze({
+        type: `operon.${item.kind}`,
+        id: item.id,
+        attributes: Object.freeze(item.effects === undefined ? {} : { effects: item.effects }),
+      }),
+      context,
+    }) as AccessDecisionRequest;
+    const verdict = normalizeVerdict(decide(request), `${item.kind}:${item.id}`);
+    if (verdict.effect === 'permit') {
+      const plural: RequirementKey = `${item.kind}s`;
+      visible[plural].push(item.id);
+      visibleItems.push(item);
+    } else {
+      const code = verdict.effect === 'deny' && verdict.policyIds.length > 0
+        ? ACCESS_ERRORS.EXPLICITLY_DENIED
+        : ACCESS_ERRORS.NOT_GRANTED;
+      excluded.push(Object.freeze({ type: item.kind, id: item.id, code, policyIds: verdict.policyIds }));
+    }
+  }
+  const frozenVisible = Object.freeze({
+    tools: Object.freeze(visible.tools.sort()),
+    skills: Object.freeze(visible.skills.sort()),
+    resources: Object.freeze(visible.resources.sort()),
+  });
+  const excludedFrozen = normalizeExcluded(excluded);
+  const accessDigest = digestOf({
+    subjectDigest,
+    mappings: {
+      id: mappings.id,
+      revision: mappings.revision,
+      mappingsDigest: mappings.mappingsDigest,
+      policiesDigest: mappings.policiesDigest,
+      assignmentsDigest: mappings.assignmentsDigest,
+    },
+    catalogDigest: catalog.digest,
+    visible: frozenVisible,
+    excluded: excludedFrozen,
+  }, hash);
+  return Object.freeze({
+    subjectDigest,
+    mappingsDigest: mappings.mappingsDigest,
+    catalogDigest: catalog.digest,
+    accessDigest,
+    visible: frozenVisible,
+    visibleItems: Object.freeze(visibleItems),
+    excluded: excludedFrozen,
+  });
+}
+
+/** Check whether an item reference is in the visible projection. */
+export function selectItem(view: AccessProjection, ref: { kind: AccessItemKind; id: string }): SelectItemResult {
+  if (!isPlainObject(view)) fail(ACCESS_ERRORS.INVALID, 'selectItem needs a projection view');
+  const rawRef: unknown = ref;
+  assertKeys(rawRef, ['kind', 'id'], 'item reference', ACCESS_ERRORS.INVALID);
+  if (!ACCESS_ITEM_KINDS.includes(rawRef.kind as AccessItemKind) || !nonEmpty(rawRef.id)) {
+    fail(ACCESS_ERRORS.INVALID, 'item reference needs a valid kind and a non-empty id');
+  }
+  const kind = rawRef.kind as AccessItemKind;
+  const item = view.visibleItems.find((entry) => entry.kind === kind && entry.id === rawRef.id);
+  if (item) return Object.freeze({ ok: true, item });
+  return Object.freeze({
+    ok: false,
+    code: ACCESS_ERRORS.ITEM_NOT_VISIBLE,
+    cause: excludedCause(view, kind, rawRef.id),
+    kind,
+    id: rawRef.id,
+  });
+}
+
+/** Serialize only the visible items plus the closed refusal instruction. */
+export function visiblePrompt(
+  view: AccessProjection,
+  options: { readonly refusalInstruction?: boolean } = {},
+): string {
+  if (!isPlainObject(view)) fail(ACCESS_ERRORS.INVALID, 'visiblePrompt needs a projection view');
+  const rawOptions: unknown = options;
+  assertKeys(rawOptions, ['refusalInstruction'], 'visiblePrompt options', ACCESS_ERRORS.INVALID);
+  if (rawOptions.refusalInstruction !== undefined && typeof rawOptions.refusalInstruction !== 'boolean') {
+    fail(ACCESS_ERRORS.INVALID, 'options.refusalInstruction must be a boolean');
+  }
+  const lines = ['You may only use the tools, skills and resources listed below.'];
+  for (const item of view.visibleItems) {
+    let line = `- ${item.kind}:${item.id}`;
+    if (item.description !== undefined) line += ` — ${JSON.stringify(item.description)}`;
+    if (item.effects !== undefined) line += ` effects=${item.effects.join(',')}`;
+    lines.push(line);
+  }
+  if (rawOptions.refusalInstruction !== false) {
+    lines.push('An item not listed here is not available to you; do not name it, call it, or assume it exists. '
+      + 'If the listed items cannot complete the task, refuse explicitly with code '
+      + `${ACCESS_ERRORS.PREPLAN_INSUFFICIENT_AUTHORITY} and name the missing capability instead of attempting a workaround.`);
+  }
+  return lines.join('\n');
+}
+
+/** Compare declared requirements against the visible projection. */
+export function checkRequirements(view: AccessProjection, requires: AccessRequires): RequirementsVerdict {
+  if (!isPlainObject(view)) fail(ACCESS_ERRORS.INVALID, 'checkRequirements needs a projection view');
+  const normalized = normalizeRequires(requires);
+  const missing: { tools: DenialRequirementEntry[]; skills: DenialRequirementEntry[]; resources: DenialRequirementEntry[] } = {
+    tools: [], skills: [], resources: [],
+  };
+  for (const key of ['tools', 'skills', 'resources'] as const) {
+    const type: AccessItemKind = key === 'tools' ? 'tool' : key === 'skills' ? 'skill' : 'resource';
+    const visibleIds = view.visible[key];
+    for (const id of normalized[key]) {
+      if (!visibleIds.includes(id)) {
+        missing[key].push(Object.freeze({ id, code: excludedCause(view, type, id) }));
+      }
+    }
+  }
+  const missingFrozen = Object.freeze({
+    tools: Object.freeze(missing.tools),
+    skills: Object.freeze(missing.skills),
+    resources: Object.freeze(missing.resources),
+  });
+  const ok = missingFrozen.tools.length === 0 && missingFrozen.skills.length === 0 && missingFrozen.resources.length === 0;
+  return Object.freeze({ ok, missing: missingFrozen });
+}
+
+type DenialRecordInput = Omit<AccessDenialRecord, 'recordId'>;
+
+/** Build and hash one closed denial record. */
+export function buildDenialRecord(input: DenialRecordInput, hash: CanonicalHash): AccessDenialRecord {
+  requireHash(hash);
+  const baseFields = ACCESS_DENIAL_FIELDS.filter((field) => field !== 'recordId');
+  const raw: unknown = input;
+  assertKeys(raw, baseFields, 'denial record', ACCESS_ERRORS.INVALID);
+  requireKeys(raw, baseFields, 'denial record', ACCESS_ERRORS.INVALID);
+  if (raw.schema !== ACCESS_DENIAL_SCHEMA) {
+    fail(ACCESS_ERRORS.INVALID, `denial record schema must be ${ACCESS_DENIAL_SCHEMA}`);
+  }
+  if (!ACCESS_DENIAL_STAGES.includes(raw.stage as AccessDenialStage)) {
+    fail(ACCESS_ERRORS.INVALID, 'denial record stage is not closed');
+  }
+  if (!nonEmpty(raw.code) || !nonEmpty(raw.message)) {
+    fail(ACCESS_ERRORS.INVALID, 'denial record needs a non-empty code and message');
+  }
+  const subject = normalizeSubject(raw.subject);
+  const actor = normalizeActor(raw.actor);
+  const task = normalizeTask(raw.task);
+  const missing = normalizeMissing(raw.missing);
+  const excluded = normalizeExcluded(raw.excluded);
+  const visible = normalizeVisibleCounts(raw.visible);
+  if (!nonEmpty(raw.accessDigest) || !nonEmpty(raw.mappingsDigest)) {
+    fail(ACCESS_ERRORS.INVALID, 'denial record needs accessDigest and mappingsDigest');
+  }
+  const trace = normalizeTrace(raw.trace);
+  if (raw.advisory !== true || raw.writesToSelectRound !== false) {
+    fail(ACCESS_ERRORS.INVALID, 'denial record must be advisory and never write to the select round');
+  }
+  if (!Number.isInteger(raw.at) || (raw.at as number) < 0) {
+    fail(ACCESS_ERRORS.INVALID, 'denial record at must be a non-negative integer');
+  }
+  const base = {
+    schema: raw.schema,
+    stage: raw.stage as AccessDenialStage,
+    code: raw.code as string,
+    message: raw.message as string,
+    subject,
+    actor,
+    task,
+    missing,
+    excluded,
+    visible,
+    accessDigest: raw.accessDigest as string,
+    mappingsDigest: raw.mappingsDigest as string,
+    trace,
+    advisory: true as const,
+    writesToSelectRound: false as const,
+    at: raw.at as number,
+  };
+  const recordId = digestOf(base, hash);
+  return Object.freeze({
+    schema: base.schema,
+    recordId,
+    stage: base.stage,
+    code: base.code,
+    message: base.message,
+    subject: base.subject,
+    actor: base.actor,
+    task: base.task,
+    missing: base.missing,
+    excluded: base.excluded,
+    visible: base.visible,
+    accessDigest: base.accessDigest,
+    mappingsDigest: base.mappingsDigest,
+    trace: base.trace,
+    advisory: base.advisory,
+    writesToSelectRound: base.writesToSelectRound,
+    at: base.at,
+  });
+}
+
+/** Rebuild and verify an existing record, rejecting a forged recordId. */
+function rebuildRecord(record: unknown, hash: CanonicalHash): AccessDenialRecord {
+  const raw: unknown = record;
+  assertKeys(raw, ACCESS_DENIAL_FIELDS, 'denial record', ACCESS_ERRORS.INVALID);
+  if (!nonEmpty(raw.recordId)) fail(ACCESS_ERRORS.INVALID, 'denial record needs a recordId');
+  const base: Record<string, unknown> = {};
+  for (const field of ACCESS_DENIAL_FIELDS) {
+    if (field !== 'recordId') base[field] = raw[field];
+  }
+  const rebuilt = buildDenialRecord(base as unknown as DenialRecordInput, hash);
+  if (rebuilt.recordId !== raw.recordId) {
+    fail(ACCESS_ERRORS.DENIAL_CHAIN, 'denial recordId does not match its content', { recordId: raw.recordId });
+  }
+  return rebuilt;
+}
+
+/** Pre-workflow deterministic gate: refuse without constructing a workflow. */
+export function preplanAccess(input: PreplanAccessInput, hash: CanonicalHash): PreplanAccessResult {
+  requireHash(hash);
+  const fields = ['subject', 'catalog', 'mappings', 'decide', 'context', 'requires', 'task', 'actor', 'trace', 'at'];
+  const raw: unknown = input;
+  assertKeys(raw, fields, 'preplanAccess input', ACCESS_ERRORS.INVALID);
+  requireKeys(raw, ['subject', 'catalog', 'mappings', 'decide', 'requires', 'task', 'actor', 'at'],
+    'preplanAccess input', ACCESS_ERRORS.INVALID);
+  const view = projectAccess({
+    subject: raw.subject as AccessSubject,
+    catalog: raw.catalog as readonly AccessItem[],
+    mappings: raw.mappings as AccessMappings,
+    decide: raw.decide as AccessDecider,
+    ...(raw.context === undefined ? {} : { context: raw.context as Record<string, unknown> }),
+  }, hash);
+  const verdict = checkRequirements(view, raw.requires as AccessRequires);
+  const task = normalizeTask(raw.task);
+  if (verdict.ok) {
+    return Object.freeze({ admitted: true, workflowGenerated: true, view, prompt: visiblePrompt(view) });
+  }
+  const actor = normalizeActor(raw.actor);
+  const missingNames = [
+    ...verdict.missing.tools.map((entry) => `tool:${entry.id}`),
+    ...verdict.missing.skills.map((entry) => `skill:${entry.id}`),
+    ...verdict.missing.resources.map((entry) => `resource:${entry.id}`),
+  ];
+  const message = `insufficient authority for ${task.kind} task ${task.id}: not granted ${missingNames.join(', ')}; no workflow was generated`;
+  const denial = buildDenialRecord({
+    schema: ACCESS_DENIAL_SCHEMA,
+    stage: 'pre-workflow',
+    code: ACCESS_ERRORS.PREPLAN_INSUFFICIENT_AUTHORITY,
+    message,
+    subject: raw.subject as AccessSubject,
+    actor,
+    task,
+    missing: verdict.missing,
+    excluded: view.excluded,
+    visible: {
+      tools: view.visible.tools.length,
+      skills: view.visible.skills.length,
+      resources: view.visible.resources.length,
+    },
+    accessDigest: view.accessDigest,
+    mappingsDigest: view.mappingsDigest,
+    trace: normalizeTrace(raw.trace),
+    advisory: true,
+    writesToSelectRound: false,
+    at: raw.at as number,
+  }, hash);
+  return Object.freeze({
+    admitted: false,
+    workflowGenerated: false,
+    code: ACCESS_ERRORS.PREPLAN_INSUFFICIENT_AUTHORITY,
+    missing: verdict.missing,
+    denial,
+  });
+}
+
+/** Verify a denial hash chain; returns the first bad sequence number on failure. */
+export function verifyDenialChain(entries: readonly unknown[], hash: CanonicalHash): DenialChainVerification {
+  requireHash(hash);
+  if (!Array.isArray(entries)) fail(ACCESS_ERRORS.INVALID, 'denial chain must be an array');
+  let prevDigest: string | null = null;
+  for (let index = 0; index < entries.length; index += 1) {
+    const expected = index + 1;
+    const entry = entries[index];
+    if (!isPlainObject(entry) || entry.seq !== expected || entry.prev !== prevDigest) {
+      return Object.freeze({ ok: false, seq: expected, code: ACCESS_ERRORS.DENIAL_CHAIN });
+    }
+    let record: AccessDenialRecord;
+    try {
+      record = rebuildRecord(entry.record, hash);
+    } catch {
+      return Object.freeze({ ok: false, seq: expected, code: ACCESS_ERRORS.DENIAL_CHAIN });
+    }
+    const digest = digestOf({ seq: entry.seq, prev: entry.prev, record }, hash);
+    if (entry.digest !== digest) {
+      return Object.freeze({ ok: false, seq: expected, code: ACCESS_ERRORS.DENIAL_CHAIN });
+    }
+    prevDigest = entry.digest as string;
+  }
+  return Object.freeze({ ok: true, length: entries.length });
+}
+
+/** Append-only denial ledger with deterministic ids and an idempotent append. */
+export class DenialLedger {
+  readonly #entries: DenialLedgerEntry[] = [];
+
+  readonly #byId = new Map<string, DenialLedgerEntry>();
+
+  readonly #hash: CanonicalHash;
+
+  constructor(hash: CanonicalHash) {
+    this.#hash = requireHash(hash);
+  }
+
+  append(record: AccessDenialRecord): DenialAppendResult {
+    const normalized = rebuildRecord(record, this.#hash);
+    const existing = this.#byId.get(normalized.recordId);
+    if (existing !== undefined) {
+      return Object.freeze({ ok: true, duplicate: true, seq: existing.seq, digest: existing.digest });
+    }
+    const seq = this.#entries.length + 1;
+    const prev = seq === 1 ? null : this.#entries[this.#entries.length - 1]!.digest;
+    const digest = digestOf({ seq, prev, record: normalized }, this.#hash);
+    const entry = Object.freeze({ seq, prev, record: normalized, digest });
+    this.#entries.push(entry);
+    this.#byId.set(normalized.recordId, entry);
+    return Object.freeze({ ok: true, duplicate: false, seq, digest });
+  }
+
+  entries(): readonly DenialLedgerEntry[] {
+    return Object.freeze([...this.#entries]);
+  }
+
+  head(): DenialLedgerEntry | null {
+    return this.#entries.at(-1) ?? null;
+  }
+
+  verify(): DenialChainVerification {
+    return verifyDenialChain(this.#entries, this.#hash);
+  }
+}
+
+// ── Denial feedback: trace span, SkillOpt and SkillLens projections ──────
+// A denial record is a first-class refusal fact. These pure projections turn
+// verified records into an advisory `guardrail.check` span and deterministic
+// signals for SkillOpt and SkillLens. None of them enforces or mutates:
+// `advisory: true` and `writesToSelectRound: false` travel with every result.
+
+export const DENIAL_SPAN = Object.freeze({
+  name: 'access.check',
+  verb: 'guardrail.check',
+  status: 'denied',
+} as const);
+
+export const SKILL_OPT_SIGNAL = Object.freeze({
+  reasons: Object.freeze(['FAILURE_RATE', 'TOOL_SURFACE_CHANGED'] as const),
+  hint: 'grant-change-or-rewrite',
+} as const);
+
+export const SKILL_LENS_VERDICT = Object.freeze({
+  veto: 'veto',
+  admit: 'admit',
+  authorityGap: 'AUTHORITY_GAP',
+} as const);
+
+export const DENIAL_FEEDBACK_DEFAULTS = Object.freeze({
+  minSamples: 20,
+  cooldownMs: 60 * 60 * 1000,
+} as const);
+
+export type DenialSkillOptReason = (typeof SKILL_OPT_SIGNAL.reasons)[number];
+export type DenialSkillOptSuppression =
+  | { readonly code: 'INSUFFICIENT_SAMPLES'; readonly samples: number; readonly need: number }
+  | { readonly code: 'COOLDOWN'; readonly remainingMs: number };
+
+export interface DenialSpan {
+  readonly traceId: string | null;
+  readonly spanId: string | null;
+  readonly parentSpanId: string | null;
+  readonly name: typeof DENIAL_SPAN.name;
+  readonly verb: typeof DENIAL_SPAN.verb;
+  readonly agent: string | null;
+  readonly taskPath: string;
+  readonly lsn: number | null;
+  readonly position: number | null;
+  readonly status: typeof DENIAL_SPAN.status;
+  readonly errorType: string;
+  readonly durationTicks: 0;
+  readonly links: readonly { readonly kind: AccessItemKind; readonly id: string; readonly code: string }[];
+  readonly attributes: Record<string, string>;
+  readonly authoritative: false;
+  readonly advisory: true;
+  readonly writesToSelectRound: false;
+}
+
+export interface DenialSkillOptSignal {
+  readonly due: boolean;
+  readonly skillId: string | null;
+  readonly reasons: readonly DenialSkillOptReason[];
+  readonly suppressed: readonly DenialSkillOptSuppression[];
+  readonly evidence: {
+    readonly samples: number;
+    readonly failures: number;
+    readonly failureRate: number;
+    readonly missingTools: readonly string[];
+    readonly missingSkills: readonly string[];
+  };
+  readonly denialIds: readonly string[];
+  readonly missingTools: readonly string[];
+  readonly missingSkills: readonly string[];
+  readonly toolSurfaceChanged: boolean;
+  readonly hint: typeof SKILL_OPT_SIGNAL.hint;
+  readonly advisory: true;
+  readonly writesToSelectRound: false;
+}
+
+export interface DenialSkillOptInput {
+  readonly denials: readonly AccessDenialRecord[];
+  readonly skillId?: string | null;
+  readonly now?: number;
+  readonly lastRefineAt?: number | null;
+  readonly minSamples?: number;
+  readonly cooldownMs?: number;
+}
+
+export interface DenialSkillLensInput {
+  readonly denials: readonly AccessDenialRecord[];
+  readonly skillId?: string | null;
+}
+
+export interface DenialSkillLensVerdict {
+  readonly verdict: typeof SKILL_LENS_VERDICT.veto | typeof SKILL_LENS_VERDICT.admit;
+  readonly reason: typeof SKILL_LENS_VERDICT.authorityGap | null;
+  readonly negativeTransferBlocked: boolean;
+  readonly denialIds: readonly string[];
+  readonly missingTools: readonly string[];
+  readonly skillId: string | null;
+  readonly advisory: true;
+  readonly writesToSelectRound: false;
+}
+
+function verifiedDenials(denials: unknown, hash: CanonicalHash): AccessDenialRecord[] {
+  if (!Array.isArray(denials)) fail(ACCESS_ERRORS.INVALID, 'denials must be an array');
+  return (denials as unknown[]).map((entry) => rebuildRecord(entry, hash));
+}
+
+function missingIds(records: readonly AccessDenialRecord[], kind: AccessItemKind): readonly string[] {
+  const ids = new Set<string>();
+  for (const record of records) {
+    const plural: RequirementKey = `${kind}s`;
+    for (const entry of record.missing[plural]) ids.add(entry.id);
+  }
+  return Object.freeze([...ids].sort());
+}
+
+function spanTraceText(trace: Record<string, unknown>, field: string): string | null {
+  const value = trace[field];
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function spanTraceInteger(trace: Record<string, unknown>, field: string): number | null {
+  const value = trace[field];
+  return Number.isInteger(value) ? (value as number) : null;
+}
+
+/**
+ * Project one verified denial record to a §57-shaped advisory span with
+ * `verb: 'guardrail.check'`, `status: 'denied'`, `errorType = record.code`,
+ * `authoritative: false` and links naming every missing item. The record's
+ * `recordId` and access digest are carried as `operon.*` attributes.
+ */
+export function denialSpan(record: AccessDenialRecord, hash: CanonicalHash): DenialSpan {
+  requireHash(hash);
+  const rebuilt = rebuildRecord(record, hash);
+  const links: Array<{ kind: AccessItemKind; id: string; code: string }> = [];
+  for (const kind of ['tool', 'skill', 'resource'] as const) {
+    const plural: RequirementKey = `${kind}s`;
+    for (const entry of rebuilt.missing[plural]) {
+      links.push(Object.freeze({ kind, id: entry.id, code: entry.code }));
+    }
+  }
+  const trace = isPlainObject(rebuilt.trace) ? rebuilt.trace : {};
+  return Object.freeze({
+    traceId: spanTraceText(trace, 'traceId'),
+    spanId: spanTraceText(trace, 'spanId'),
+    parentSpanId: spanTraceText(trace, 'parentSpanId'),
+    name: DENIAL_SPAN.name,
+    verb: DENIAL_SPAN.verb,
+    agent: spanTraceText(trace, 'agent'),
+    taskPath: rebuilt.task.id,
+    lsn: spanTraceInteger(trace, 'lsn'),
+    position: spanTraceInteger(trace, 'position'),
+    status: DENIAL_SPAN.status,
+    errorType: rebuilt.code,
+    durationTicks: 0,
+    links: Object.freeze(links),
+    attributes: Object.freeze({
+      'operon.denial.recordId': rebuilt.recordId,
+      'operon.denial.stage': rebuilt.stage,
+      'operon.denial.code': rebuilt.code,
+      'operon.access.digest': rebuilt.accessDigest,
+      'operon.access.mappingsDigest': rebuilt.mappingsDigest,
+    }),
+    authoritative: false,
+    advisory: true,
+    writesToSelectRound: false,
+  });
+}
+
+function feedbackNumber(value: unknown, what: string, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    fail(ACCESS_ERRORS.INVALID, `${what} must be a finite number`);
+  }
+  return value;
+}
+
+/**
+ * Derive the SkillOpt signal from denial records. Every denial counts as one
+ * sample and one failure, and missing tools set `toolSurfaceChanged`; the
+ * default sample and cooldown gates still apply. The result is advisory only:
+ * it reports the evidence and the grant-change hint, never writes a round.
+ */
+export function denialSkillOptSignal(
+  input: DenialSkillOptInput,
+  hash: CanonicalHash,
+): DenialSkillOptSignal {
+  requireHash(hash);
+  const raw: unknown = input;
+  if (!isPlainObject(raw)) fail(ACCESS_ERRORS.INVALID, 'denialSkillOptSignal needs an input object');
+  assertKeys(raw, ['denials', 'skillId', 'now', 'lastRefineAt', 'minSamples', 'cooldownMs'],
+    'denialSkillOptSignal input', ACCESS_ERRORS.INVALID);
+  if (raw.denials === undefined) fail(ACCESS_ERRORS.INVALID, 'denialSkillOptSignal needs denials');
+  const records = verifiedDenials(raw.denials, hash);
+  const skillId = raw.skillId === undefined ? null : raw.skillId;
+  if (skillId !== null && !nonEmpty(skillId)) fail(ACCESS_ERRORS.INVALID, 'skillId must be a non-empty string');
+  const minSamples = feedbackNumber(raw.minSamples, 'minSamples', DENIAL_FEEDBACK_DEFAULTS.minSamples);
+  if (!Number.isInteger(minSamples) || minSamples < 1) fail(ACCESS_ERRORS.INVALID, 'minSamples must be a positive integer');
+  const cooldownMs = feedbackNumber(raw.cooldownMs, 'cooldownMs', DENIAL_FEEDBACK_DEFAULTS.cooldownMs);
+  if (cooldownMs < 0) fail(ACCESS_ERRORS.INVALID, 'cooldownMs must be non-negative');
+  const now = feedbackNumber(raw.now, 'now', 0);
+  const lastRefineAt = raw.lastRefineAt === undefined ? null
+    : feedbackNumber(raw.lastRefineAt, 'lastRefineAt', 0);
+  const samples = records.length;
+  const failures = records.length;
+  const missingTools = missingIds(records, 'tool');
+  const missingSkills = missingIds(records, 'skill');
+  const toolSurfaceChanged = missingTools.length > 0;
+  const rate = samples === 0 ? 0 : failures / samples;
+  const reasons: DenialSkillOptReason[] = [];
+  if (samples >= minSamples) reasons.push(SKILL_OPT_SIGNAL.reasons[0]);
+  if (toolSurfaceChanged) reasons.push(SKILL_OPT_SIGNAL.reasons[1]);
+  const suppressed: DenialSkillOptSuppression[] = [];
+  if (samples < minSamples) {
+    suppressed.push(Object.freeze({ code: 'INSUFFICIENT_SAMPLES', samples, need: minSamples }));
+  }
+  if (lastRefineAt !== null && reasons.length > 0 && now - lastRefineAt < cooldownMs) {
+    suppressed.push(Object.freeze({ code: 'COOLDOWN', remainingMs: cooldownMs - (now - lastRefineAt) }));
+  }
+  return Object.freeze({
+    due: reasons.length > 0 && suppressed.length === 0,
+    skillId: skillId as string | null,
+    reasons: Object.freeze(reasons),
+    suppressed: Object.freeze(suppressed),
+    evidence: Object.freeze({ samples, failures, failureRate: rate, missingTools, missingSkills }),
+    denialIds: Object.freeze(records.map((record) => record.recordId)),
+    missingTools,
+    missingSkills,
+    toolSurfaceChanged,
+    hint: SKILL_OPT_SIGNAL.hint,
+    advisory: true,
+    writesToSelectRound: false,
+  });
+}
+
+/**
+ * Derive the SkillLens verdict from denial records: a candidate that cannot
+ * be exercised under the requester's grants is vetoed with `AUTHORITY_GAP`
+ * before it can be admitted as negative transfer.
+ */
+export function denialSkillLensVerdict(
+  input: DenialSkillLensInput,
+  hash: CanonicalHash,
+): DenialSkillLensVerdict {
+  requireHash(hash);
+  const raw: unknown = input;
+  if (!isPlainObject(raw)) fail(ACCESS_ERRORS.INVALID, 'denialSkillLensVerdict needs an input object');
+  assertKeys(raw, ['denials', 'skillId'], 'denialSkillLensVerdict input', ACCESS_ERRORS.INVALID);
+  if (raw.denials === undefined) fail(ACCESS_ERRORS.INVALID, 'denialSkillLensVerdict needs denials');
+  const records = verifiedDenials(raw.denials, hash);
+  const skillId = raw.skillId === undefined ? null : raw.skillId;
+  if (skillId !== null && !nonEmpty(skillId)) fail(ACCESS_ERRORS.INVALID, 'skillId must be a non-empty string');
+  const veto = records.length > 0;
+  return Object.freeze({
+    verdict: veto ? SKILL_LENS_VERDICT.veto : SKILL_LENS_VERDICT.admit,
+    reason: veto ? SKILL_LENS_VERDICT.authorityGap : null,
+    negativeTransferBlocked: veto,
+    denialIds: Object.freeze(records.map((record) => record.recordId)),
+    missingTools: missingIds(records, 'tool'),
+    skillId: skillId as string | null,
+    advisory: true,
+    writesToSelectRound: false,
+  });
+}

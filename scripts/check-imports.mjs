@@ -29,7 +29,7 @@ for (const pkg of PACKAGES) {
   // Recursive: a nested module is still a module. The Playground keeps its
   // entries and AG-UI client in subdirectories, and a boundary that only reads
   // the top level would not see an import placed one level down.
-  for (const file of readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('.mjs'))) {
+  for (const file of readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('.mjs') || f.endsWith('.ts'))) {
     const source = readFileSync(join(dir, file), 'utf8');
     const rel = `packages/${pkg}/src/${file}`;
     const specs = [...source.matchAll(importRe)].map((m) => m[1]);
@@ -259,7 +259,9 @@ const required = {
     'SUPPRESS_AFTER', 'decideAcceptance', 'createImproveEntry'],
 };
 for (const [pkg, names] of Object.entries(required)) {
-  const mod = await import(pathToFileURL(join(root, 'packages', pkg, 'src', 'index.mjs')).href);
+  const manifest = manifests.get(pkg);
+  const entry = manifest.exports?.['.']?.default ?? manifest.main;
+  const mod = await import(pathToFileURL(join(root, 'packages', pkg, entry)).href);
   for (const name of names) {
     if (!(name in mod)) failures.push(`packages/${pkg}: missing export ${name}`);
   }

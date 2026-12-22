@@ -12,18 +12,23 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test packages/*/test/*.test.mjs",
-    "coverage": "node scripts/coverage.mjs",
-    "check": "node scripts/check-imports.mjs && node --test packages/*/test/*.test.mjs"
+    "build": "tsc -b",
+    "typecheck": "tsc -b --pretty false && tsc -p packages/specs/tsconfig.test.json",
+    "test": "npm run build && node --test packages/*/test/*.test.mjs packages/specs/test/*.test.ts",
+    "coverage": "npm run build && node scripts/coverage.mjs",
+    "check": "npm run build && node scripts/check-language.mjs && node scripts/check-imports.mjs && node --test packages/*/test/*.test.mjs packages/specs/test/*.test.ts",
+    "prepare": "npm run build"
   },
   "workspaces": [
     "packages/*"
   ],
   "devDependencies": {
-    "axe-core": "4.14.1"
+    "@types/node": "26.6.12",
+    "axe-core": "4.14.1",
+    "typescript": "7.1.2"
   },
   "allowScripts": {
     "@mongodb-js/zstd@7.0.1": true,

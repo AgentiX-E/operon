@@ -16,15 +16,15 @@
     "node": ">=20"
   },
   "description": "Shared contracts, closed vocabularies and pure deterministic validators for Operon. No I/O, no environment access.",
-  "main": "./src/index.mjs",
-  "types": "./src/index.d.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./src/index.d.ts",
-      "default": "./src/index.mjs"
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     }
   },
   "files": [
-    "src"
+    "dist"
   ]
 }
