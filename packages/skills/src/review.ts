@@ -7,11 +7,18 @@
 // review store (for example `ReviewStore` from `@agentix-e/operon-agent`), and
 // skills maps candidate steps to `/steps/N` pointers on top of it.
 
-import { REVIEW_ERRORS, SKILL_ERRORS, SKILL_REVIEW_FILE } from '@agentix-e/operon-specs';
+import {
+  REVIEW_ERRORS, SKILL_ERRORS, SKILL_REVIEW_FILE,
+  SKILL_REVIEW_EVENTS, SKILL_REVIEW_PROVIDER_CONTRACT, SKILL_REVIEW_PROVIDER_ERRORS,
+} from '@agentix-e/operon-specs';
 import { hash, canonical } from './hash.js';
 import { applyEdit } from './refine.js';
 import { isObject } from './apiskill/internal.js';
-import type { Skill, SkillStep } from './types.js';
+import type {
+  Skill, SkillStep, SkillReviewCompletedEvent, SkillReviewDegradedEvent, SkillReviewEvent,
+  SkillReviewFinding, SkillReviewOutcome, SkillReviewOutcomeDegraded, SkillReviewProvider,
+  SkillReviewProviderRequest, SkillReviewRequestedEvent, SkillReviewSkipped,
+} from './types.js';
 
 export { SKILL_REVIEW_FILE };
 export const SKILL_REVIEW_STATES: readonly string[] = Object.freeze(['idle', 'open', 'approved', 'changes-requested', 'commented']);
@@ -159,12 +166,15 @@ interface SkillReviewFlow {
   proposeEdit(options?: ProposeEditOptions): Readonly<ProposalApplied> | Readonly<ProposalRejected>;
   decide(options?: DecideOptions): Readonly<DecisionResult>;
   register(options?: RegisterOptions): Readonly<RegisterRejected> | Readonly<RegisterAccepted>;
+  review(options?: { context?: unknown }): Promise<Readonly<SkillReviewOutcome>>;
   status(): Readonly<ReviewStatus>;
 }
 
 interface CreateSkillReviewOptions {
   store?: unknown;
   reviewId?: string;
+  provider?: unknown;
+  onEvent?: unknown;
 }
 
 const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
@@ -225,19 +235,99 @@ function assertWiki(wiki: unknown): asserts wiki is SkillWikiLike {
   }
 }
 
+function assertProvider(provider: unknown): asserts provider is SkillReviewProvider {
+  if (!isObject(provider) || Array.isArray(provider)) {
+    throw new SkillReviewError(SKILL_REVIEW_PROVIDER_ERRORS.PROVIDER_INVALID,
+      'a skill review provider must be an object with name and review fields');
+  }
+  if (Object.keys(provider).some((key) => key !== 'name' && key !== 'review')
+    || typeof provider.name !== 'string' || provider.name.length === 0
+    || typeof provider.review !== 'function') {
+    throw new SkillReviewError(SKILL_REVIEW_PROVIDER_ERRORS.PROVIDER_INVALID,
+      'a skill review provider needs a non-empty name and a review() function');
+  }
+}
+
+function emptySkipped(): SkillReviewSkipped {
+  return Object.freeze({
+    total: 0,
+    byReason: Object.freeze({ 'anchor-drift': 0, 'empty-body': 0, 'invalid-finding': 0 }),
+  }) as SkillReviewSkipped;
+}
+
+function normalizeFindings(rawFindings: readonly unknown[], steps: readonly SkillStep[]): {
+  findings: readonly SkillReviewFinding[];
+  skipped: SkillReviewSkipped;
+} {
+  const counts: { 'anchor-drift': number; 'empty-body': number; 'invalid-finding': number } = {
+    'anchor-drift': 0, 'empty-body': 0, 'invalid-finding': 0,
+  };
+  const findings: SkillReviewFinding[] = [];
+  for (const raw of rawFindings) {
+    if (!isObject(raw) || Array.isArray(raw)) {
+      counts['invalid-finding'] += 1;
+      continue;
+    }
+    const pointer = raw.pointer;
+    const match = typeof pointer === 'string' ? POINTER.exec(pointer) : null;
+    if (match === null || Number(match[1]) >= steps.length) {
+      counts['anchor-drift'] += 1;
+      continue;
+    }
+    const body = raw.body;
+    if (typeof body !== 'string' || body.trim().length === 0) {
+      counts['empty-body'] += 1;
+      continue;
+    }
+    const severity = raw.severity;
+    const rule = raw.rule;
+    const replacement = raw.replacementStep;
+    if ((severity !== undefined && severity !== null && typeof severity !== 'string')
+      || (rule !== undefined && rule !== null && typeof rule !== 'string')
+      || (replacement !== undefined && replacement !== null
+        && (!isObject(replacement) || Array.isArray(replacement)))) {
+      counts['invalid-finding'] += 1;
+      continue;
+    }
+    findings.push(deepFreeze({
+      pointer: pointer as string,
+      body,
+      severity: typeof severity === 'string' ? severity : null,
+      rule: typeof rule === 'string' ? rule : null,
+      replacementStep: replacement === undefined || replacement === null
+        ? null
+        : deepFreeze(clone(replacement as SkillStep)),
+    }));
+  }
+  const skipped: SkillReviewSkipped = deepFreeze({
+    total: counts['anchor-drift'] + counts['empty-body'] + counts['invalid-finding'],
+    byReason: counts,
+  });
+  return { findings: Object.freeze(findings), skipped };
+}
+
 /**
  * Create a review flow for one skill candidate (and its follow-up revisions).
  * The injected store owns revisions, threads and decisions; this object maps
  * pointers, archives edit proposals and gates registration on an approval.
  */
 export function createSkillReview(
-  { store, reviewId }: CreateSkillReviewOptions = {},
+  { store, reviewId, provider, onEvent }: CreateSkillReviewOptions = {},
 ): Readonly<SkillReviewFlow> {
   assertStore(store);
   const reviewStore: ReviewStoreLike = store;
   if (reviewId !== undefined && !nonEmpty(reviewId)) {
     throw new SkillReviewError(REVIEW_ERRORS.DECISION_INVALID, 'reviewId must be a non-empty string when present');
   }
+  let providerRef: SkillReviewProvider | null = null;
+  if (provider !== undefined) {
+    assertProvider(provider);
+    providerRef = provider;
+  }
+  if (onEvent !== undefined && typeof onEvent !== 'function') {
+    throw new SkillReviewError(REVIEW_ERRORS.DECISION_INVALID, 'review event listener must be a function');
+  }
+  const listener = onEvent as ((event: SkillReviewEvent) => void) | undefined;
   let id: string | null = reviewId ?? null;
   let candidate: Skill | null = null;
   let revision: string | number | null = null;
@@ -368,6 +458,118 @@ export function createSkillReview(
     return Object.freeze({ ok: true, reviewId: id, node });
   }
 
+  function report(event: SkillReviewEvent): void {
+    if (listener !== undefined) listener(deepFreeze(event));
+  }
+
+  function degrade(
+    eventId: string, revisionValue: string | number, activeReviewId: string, digestValue: string | null,
+    code: string, cause: string,
+  ): Readonly<SkillReviewOutcomeDegraded> {
+    const event: SkillReviewDegradedEvent = {
+      event: SKILL_REVIEW_EVENTS.DEGRADED,
+      eventId,
+      contract: SKILL_REVIEW_PROVIDER_CONTRACT,
+      revision: revisionValue,
+      reviewId: activeReviewId,
+      code,
+      cause,
+    };
+    report(event);
+    return Object.freeze({
+      ok: false as const,
+      degraded: true as const,
+      eventId,
+      reviewId: activeReviewId,
+      revision: revisionValue,
+      digest: digestValue,
+      code,
+      cause,
+      findings: Object.freeze([]) as readonly SkillReviewFinding[],
+      skipped: emptySkipped(),
+      summary: null,
+    });
+  }
+
+  async function review({ context }: { context?: unknown } = {}): Promise<Readonly<SkillReviewOutcome>> {
+    const current = requireOpen();
+    const revisionValue = revision as string | number;
+    const activeReviewId = id as string;
+    const digestValue = digest;
+    const eventId = hash({
+      contract: SKILL_REVIEW_PROVIDER_CONTRACT,
+      revision: revisionValue,
+      steps: hash(current.steps),
+    }).slice(0, 24);
+    const requested: SkillReviewRequestedEvent = {
+      event: SKILL_REVIEW_EVENTS.REQUESTED,
+      eventId,
+      contract: SKILL_REVIEW_PROVIDER_CONTRACT,
+      revision: revisionValue,
+      reviewId: activeReviewId,
+      stepCount: current.steps.length,
+    };
+    report(requested);
+    if (providerRef === null) {
+      return degrade(eventId, revisionValue, activeReviewId, digestValue,
+        SKILL_REVIEW_PROVIDER_ERRORS.PROVIDER_ABSENT, 'no review provider is injected');
+    }
+    const activeProvider: SkillReviewProvider = providerRef;
+    const request: SkillReviewProviderRequest = deepFreeze({
+      contract: SKILL_REVIEW_PROVIDER_CONTRACT,
+      skill: clone(current),
+      revision: revisionValue,
+      reviewId: activeReviewId,
+      context: context === undefined ? null : context,
+    });
+    let raw: unknown;
+    try {
+      raw = await activeProvider.review(request);
+    } catch (error) {
+      return degrade(eventId, revisionValue, activeReviewId, digestValue,
+        SKILL_REVIEW_PROVIDER_ERRORS.PROVIDER_FAILED,
+        error instanceof Error ? error.message : String(error));
+    }
+    if (!isObject(raw) || Array.isArray(raw) || !Array.isArray(raw.findings)) {
+      return degrade(eventId, revisionValue, activeReviewId, digestValue,
+        SKILL_REVIEW_PROVIDER_ERRORS.PROVIDER_FAILED,
+        'provider result must be an object with a findings array');
+    }
+    const summaryRaw = raw.summary;
+    if (summaryRaw !== undefined && summaryRaw !== null && typeof summaryRaw !== 'string') {
+      return degrade(eventId, revisionValue, activeReviewId, digestValue,
+        SKILL_REVIEW_PROVIDER_ERRORS.PROVIDER_FAILED,
+        'provider summary must be a string when present');
+    }
+    const summary = typeof summaryRaw === 'string' ? summaryRaw : null;
+    const normalized = normalizeFindings(raw.findings, current.steps);
+    for (const finding of normalized.findings) {
+      annotate({ pointer: finding.pointer, body: finding.body, author: `provider:${activeProvider.name}` });
+    }
+    const completed: SkillReviewCompletedEvent = {
+      event: SKILL_REVIEW_EVENTS.COMPLETED,
+      eventId,
+      contract: SKILL_REVIEW_PROVIDER_CONTRACT,
+      revision: revisionValue,
+      reviewId: activeReviewId,
+      findings: normalized.findings,
+      skipped: normalized.skipped,
+      summary,
+    };
+    report(completed);
+    return Object.freeze({
+      ok: true as const,
+      degraded: false as const,
+      eventId,
+      reviewId: activeReviewId,
+      revision: revisionValue,
+      digest: digestValue,
+      findings: normalized.findings,
+      skipped: normalized.skipped,
+      summary,
+    });
+  }
+
   function status(): Readonly<ReviewStatus> {
     const state = lastDecision === null
       ? (candidate === null ? 'idle' : 'open')
@@ -391,6 +593,7 @@ export function createSkillReview(
     proposeEdit,
     decide,
     register,
+    review,
     status,
   });
 }

@@ -46,6 +46,99 @@ export interface SkillReviewStore {
     unknown;
 }
 
+export interface SkillReviewFinding {
+  pointer: string;
+  body: string;
+  severity: string | null;
+  rule: string | null;
+  replacementStep: SkillStep | null;
+}
+
+export interface SkillReviewSkipped {
+  total: number;
+  byReason: {
+    'anchor-drift': number;
+    'empty-body': number;
+    'invalid-finding': number;
+  };
+}
+
+export interface SkillReviewProviderRequest {
+  contract: 'operon.skills.review-provider';
+  skill: Skill;
+  revision: string | number;
+  reviewId: string;
+  context: unknown;
+}
+
+export interface SkillReviewProvider {
+  name: string;
+  review(request: SkillReviewProviderRequest): unknown;
+}
+
+export interface SkillReviewRequestedEvent {
+  event: 'operon.skills.review.requested';
+  eventId: string;
+  contract: 'operon.skills.review-provider';
+  revision: string | number;
+  reviewId: string;
+  stepCount: number;
+}
+
+export interface SkillReviewCompletedEvent {
+  event: 'operon.skills.review.completed';
+  eventId: string;
+  contract: 'operon.skills.review-provider';
+  revision: string | number;
+  reviewId: string;
+  findings: readonly SkillReviewFinding[];
+  skipped: SkillReviewSkipped;
+  summary: string | null;
+}
+
+export interface SkillReviewDegradedEvent {
+  event: 'operon.skills.review.degraded';
+  eventId: string;
+  contract: 'operon.skills.review-provider';
+  revision: string | number;
+  reviewId: string;
+  code: string;
+  cause: string;
+}
+
+export type SkillReviewEvent =
+  | SkillReviewRequestedEvent
+  | SkillReviewCompletedEvent
+  | SkillReviewDegradedEvent;
+
+export interface SkillReviewOutcomeCompleted {
+  ok: true;
+  degraded: false;
+  eventId: string;
+  reviewId: string;
+  revision: string | number;
+  digest: string | null;
+  findings: readonly SkillReviewFinding[];
+  skipped: SkillReviewSkipped;
+  summary: string | null;
+}
+
+export interface SkillReviewOutcomeDegraded {
+  ok: false;
+  degraded: true;
+  eventId: string;
+  reviewId: string;
+  revision: string | number;
+  digest: string | null;
+  code: string;
+  cause: string;
+  findings: readonly SkillReviewFinding[];
+  skipped: SkillReviewSkipped;
+  summary: null;
+}
+
+export type SkillReviewOutcome = SkillReviewOutcomeCompleted | SkillReviewOutcomeDegraded;
+
 export interface HttpPlanner extends SkillPlanner {
   schema: 'operon.apiskill.planner-http/v1';
   model: string;
