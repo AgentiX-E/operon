@@ -1,12 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  AccessError, DenialLedger, buildDenialRecord, checkRequirements, digestOf,
-  preplanAccess, projectAccess, selectItem, verifyDenialChain, visiblePrompt,
-} from '../src/index.mjs';
-import {
-  ACCESS_DENIAL_FIELDS, ACCESS_DENIAL_SCHEMA, ACCESS_ERRORS, ACCESS_ITEM_KINDS, ACCESS_DENIAL_STAGES,
-} from '@agentix-e/operon-specs';
+import { createHash } from 'node:crypto';
+import * as specs from '../src/index.mjs';
+
+const {
+  AccessError, ACCESS_DENIAL_FIELDS, ACCESS_DENIAL_SCHEMA, ACCESS_ERRORS,
+  ACCESS_ITEM_KINDS, ACCESS_DENIAL_STAGES, selectItem, checkRequirements, visiblePrompt,
+} = specs;
+
+const hash = (canonicalJson) => `sha256:${createHash('sha256').update(canonicalJson).digest('hex')}`;
+const digestOf = (value) => specs.digestOf(value, hash);
+const projectAccess = (input) => specs.projectAccess(input, hash);
+const buildDenialRecord = (input) => specs.buildDenialRecord(input, hash);
+const preplanAccess = (input) => specs.preplanAccess(input, hash);
+const verifyDenialChain = (entries) => specs.verifyDenialChain(entries, hash);
+class DenialLedger extends specs.DenialLedger {
+  constructor() { super(hash); }
+}
 
 const SUBJECT = Object.freeze({
   type: 'user',
@@ -455,4 +465,20 @@ test('DenialLedger append rejects a record with tampered content but original re
   const tampered = { ...record, message: 'edited message' };
   expectCode(() => ledger.append(tampered), ACCESS_ERRORS.DENIAL_CHAIN);
   assert.equal(ledger.entries().length, 0);
+});
+
+test('access helpers require an injected hash function', () => {
+  assert.throws(() => specs.digestOf('x'), (error) => error instanceof TypeError);
+  const base = { subject: SUBJECT, catalog: CATALOG, mappings: MAPPINGS, decide: allowAll };
+  expectCode(() => specs.projectAccess(base), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.buildDenialRecord(BASE_RECORD), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.preplanAccess({
+    ...base,
+    requires: {},
+    task: { id: 't', kind: 'k', requires: {} },
+    actor: { kind: 'user', id: 'alice' },
+    at: 0,
+  }), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.verifyDenialChain([]), ACCESS_ERRORS.INVALID);
+  expectCode(() => new specs.DenialLedger(), ACCESS_ERRORS.INVALID);
 });

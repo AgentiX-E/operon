@@ -1,11 +1,11 @@
 {
-  "name": "@agentix-e/operon-access",
+  "name": "@agentix-e/operon-playground",
   "version": "0.1.0",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AgentiX-E/operon.git",
-    "directory": "packages/access"
+    "directory": "packages/playground"
   },
   "homepage": "https://github.com/AgentiX-E/operon#readme",
   "bugs": {
@@ -15,7 +15,7 @@
   "engines": {
     "node": ">=20"
   },
-  "description": "Operon access adapter: pure visibility projection, selection checks, pre-plan deterministic gate, and denial records over injected host decision ports.",
+  "description": "Operon Playground client: the static, dependency-free client for the four product entries, the gateway session stream and the AG-UI client state machine.",
   "main": "./src/index.mjs",
   "types": "./src/index.d.ts",
   "exports": {
