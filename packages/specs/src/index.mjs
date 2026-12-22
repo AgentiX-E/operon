@@ -205,3 +205,49 @@ export const REVIEW_ERRORS = Object.freeze({
 
 // Positions start at 1 in a replicated log; 0 is the empty cursor.
 export const NO_POSITION = -1;
+
+// ── Access control: closed Operon-domain vocabularies ────────────────────
+// The generic identity/policy contract belongs to @agentix-e/db-node/auth;
+// specs carries only the Operon-domain closed sets. No condition operator or
+// policy grammar is defined here.
+
+export const ACCESS_ITEM_KINDS = Object.freeze(['tool', 'skill', 'resource']);
+
+export const ACCESS_WORKFLOW_KINDS = Object.freeze(['resource2skill', 'skillopt']);
+
+export const ACCESS_MODES = Object.freeze(['enforce', 'observe']);
+
+export const ACCESS_DISCLOSURE_KINDS = Object.freeze([
+  'access-mapping', 'network-prod', 'network-eval', 'tool-effects', 'skill-steps', 'evaluation',
+]);
+
+export const ACCESS_DENIAL_STAGES = Object.freeze(['pre-workflow', 'selection', 'release']);
+
+export const ACCESS_DENIAL_SCHEMA = 'operon.denial/1';
+
+export const ACCESS_DENIAL_FIELDS = Object.freeze([
+  'schema', 'recordId', 'stage', 'code', 'message', 'subject', 'actor', 'task',
+  'missing', 'excluded', 'visible', 'accessDigest', 'mappingsDigest', 'trace',
+  'advisory', 'writesToSelectRound', 'at',
+]);
+
+export const ACCESS_ERRORS = Object.freeze({
+  INVALID: 'E_ACCESS_INVALID',
+  NOT_GRANTED: 'E_ACCESS_NOT_GRANTED',
+  EXPLICITLY_DENIED: 'E_ACCESS_EXPLICITLY_DENIED',
+  MAPPING_INVALID: 'E_ACCESS_MAPPING_INVALID',
+  MAPPING_UNKNOWN_ITEM: 'E_ACCESS_MAPPING_UNKNOWN_ITEM',
+  MAPPING_NOT_AUTHORIZED: 'E_ACCESS_MAPPING_NOT_AUTHORIZED',
+  MAPPING_REQUIRED: 'E_ACCESS_MAPPING_REQUIRED',
+  PREPLAN_INSUFFICIENT_AUTHORITY: 'E_PREPLAN_INSUFFICIENT_AUTHORITY',
+  ITEM_NOT_VISIBLE: 'E_PREPLAN_AUTHZ_ITEM_NOT_VISIBLE',
+  DENIAL_CHAIN: 'E_ACCESS_DENIAL_CHAIN',
+});
+
+export const ACCESS_DISCLOSURE_ERRORS = Object.freeze({
+  MISSING: 'E_DISCLOSURE_MISSING',
+  ITEM_UNKNOWN: 'E_DISCLOSURE_ITEM_UNKNOWN',
+  ANCHOR_INVALID: 'E_DISCLOSURE_ANCHOR_INVALID',
+  QUOTE_MISSING: 'E_DISCLOSURE_QUOTE_MISSING',
+  BODY_EMPTY: 'E_DISCLOSURE_BODY_EMPTY',
+});

@@ -331,3 +331,15 @@ export interface PolicyDecision {
   allow: boolean;
   reason?: string;
 }
+
+export const ACCESS_ITEM_KINDS: readonly ['tool', 'skill', 'resource'];
+export const ACCESS_WORKFLOW_KINDS: readonly ['resource2skill', 'skillopt'];
+export const ACCESS_MODES: readonly ['enforce', 'observe'];
+export const ACCESS_DISCLOSURE_KINDS: readonly [
+  'access-mapping', 'network-prod', 'network-eval', 'tool-effects', 'skill-steps', 'evaluation',
+];
+export const ACCESS_DENIAL_STAGES: readonly ['pre-workflow', 'selection', 'release'];
+export const ACCESS_DENIAL_SCHEMA: 'operon.denial/1';
+export const ACCESS_DENIAL_FIELDS: readonly string[];
+export const ACCESS_ERRORS: Readonly<Record<string, string>>;
+export const ACCESS_DISCLOSURE_ERRORS: Readonly<Record<string, string>>;

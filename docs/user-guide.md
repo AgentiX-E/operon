@@ -10,7 +10,7 @@ The implementation and the reproducible lab live in `AgentiX-E/operon-docs`:
 git clone https://github.com/AgentiX-E/operon-docs.git
 cd operon-docs/operon-lab
 npm ci
-node run.mjs --list     # list the 64 suites
+node run.mjs --list     # list the 66 suites
 node run.mjs            # run all suites; writes evidence/<suite>.json
 ```
 
@@ -18,7 +18,7 @@ Each suite is an acceptance test whose assertions are named and stored in `evide
 
 The lab has no third-party dependency in its core suites: most suites import only the Node standard library. Optional external tools (solvers, a TLA+ checker, host builds) are loaded at run time from the environment.
 
-The package sources for `@agentix-e/operon-specs`, `@agentix-e/operon-workflow`, `@agentix-e/operon-sandbox`, `@agentix-e/operon-gateway`, `@agentix-e/operon-agent`, `@agentix-e/operon-skills`, `@agentix-e/operon-node`, `@agentix-e/operon-cluster`, `@agentix-e/operon-federation` and `@agentix-e/operon-playground` live in `packages/` of this repository with their tests and CI gates:
+The package sources for `@agentix-e/operon-specs`, `@agentix-e/operon-access`, `@agentix-e/operon-workflow`, `@agentix-e/operon-sandbox`, `@agentix-e/operon-gateway`, `@agentix-e/operon-agent`, `@agentix-e/operon-skills`, `@agentix-e/operon-node`, `@agentix-e/operon-cluster`, `@agentix-e/operon-federation` and `@agentix-e/operon-playground` live in `packages/` of this repository with their tests and CI gates:
 
 ```bash
 npm ci
@@ -136,6 +136,16 @@ Operon exposes two planes:
 - **Data plane** — submit a run, append trace spans/provenance, seal a trace, record an attribution or replay, and stream UI events.
 
 The gateway fronts the view and linkage contracts under `/gateway/*` (including action dispatch, event streaming, snapshots and user drafts). A gateway may be given an optional `sessions` port exposing `get(handle)`: when present, every session-addressed route (stream, snapshot, drafts and unknown routes) verifies liveness through it, so a revoked or expired handle is refused with `404 E_GATEWAY_SESSION_UNKNOWN` and its retained window is dropped even if this process opened it earlier. Only stream and snapshot routes adopt a still-live handle from another host process with a fresh local window after a restart; draft and unknown routes check liveness without opening a window. A `LinkageBus` validates that its `capacity` is a positive integer at construction and refuses anything else with `E_GATEWAY_CONFIG_INVALID` instead of accepting a capacity that would hang or drop every event. The browser Playground is a client of those routes only; it never connects directly to the control plane. The authoritative OpenAPI description is shipped in `operon-docs/operon-lab/api/operon.openapi.yaml`.
+
+### Access control
+
+`@agentix-e/operon-access` is a pure adapter over a host-injected decision port; it holds no policy grammar and performs no I/O. The database stack's generic decision engine (`@agentix-e/db-node/auth`, 3.0.0) supplies policy compilation and evaluation; this package owns the Operon domain vocabulary and the gates that use a decision.
+
+- **Vocabulary in `specs`.** `ACCESS_ITEM_KINDS` (`tool`, `skill`, `resource`), `ACCESS_WORKFLOW_KINDS` (`resource2skill`, `skillopt`), `ACCESS_MODES` (`enforce`, `observe`), `ACCESS_DISCLOSURE_KINDS` (six kinds), `ACCESS_DENIAL_STAGES` (`pre-workflow`, `selection`, `release`), `ACCESS_DENIAL_SCHEMA` (`operon.denial/1`), `ACCESS_DENIAL_FIELDS` (17 closed fields), `ACCESS_ERRORS` and `ACCESS_DISCLOSURE_ERRORS` are exported from `@agentix-e/operon-specs`.
+- **Projection.** `projectAccess({ subject, catalog, mappings, decide, context })` checks the catalog and mapping revisions, asks the injected `decide({ subject, action, resource, context })` once per catalog item with action `<kind>:<id>:invoke` and resource `{ type: 'operon.<kind>', id }`, and returns a frozen view whose `visible` list keeps catalog order while `visibleItems` and `excluded` are sorted. Denials caused by explicit policy ids are distinguished from plain not-granted through `E_ACCESS_EXPLICITLY_DENIED` / `E_ACCESS_NOT_GRANTED`; malformed input and stale mappings fail closed with `E_ACCESS_INVALID` and `E_ACCESS_MAPPING_*`.
+- **Visible-only prompt.** `visiblePrompt(view)` serializes only visible items and appends a refusal instruction naming `E_PREPLAN_INSUFFICIENT_AUTHORITY`; excluded items never appear in the text. `selectItem(view, ref)` refuses an invisible item with `E_PREPLAN_AUTHZ_ITEM_NOT_VISIBLE` and its cause.
+- **Pre-plan gate.** `preplanAccess({ subject, catalog, mappings, decide, context, requires, task, actor, at, trace? })` either admits the request and returns the projection and prompt, or refuses with `admitted: false`, `workflowGenerated: false`, the missing items grouped by kind and a sealed denial record whose stage is `pre-workflow`. `workflowGenerated` is literally false on refusal: no workflow is produced from a request the subject cannot perform. `checkRequirements` reports missing items; `buildDenialRecord` produces the deterministic 17-field record with `advisory: true` and `writesToSelectRound: false`.
+- **Denial ledger.** `DenialLedger` appends sealed records with `{ seq, prev, record, digest }`, folds a duplicate `recordId` idempotently without a second write, and `verify()` / `verifyDenialChain(entries)` recompute every link and refuse a broken chain, wrong sequence or forged record with `E_ACCESS_DENIAL_CHAIN`.
 
 ### Playground client
 
