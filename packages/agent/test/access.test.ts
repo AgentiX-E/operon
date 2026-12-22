@@ -2,7 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createPreplanGate, AccessGateError, createAgent, AgentConfigError, BehaviorLog,
-} from '../src/index.mjs';
+} from '../dist/index.js';
+import type { AccessDecider, AccessItem, AccessRequires, DenialMissing, DenialSpan } from '@agentix-e/operon-specs';
+import type { PreplanGateConfig, PreplanPlanInput } from '../dist/index.js';
+
+const field = <T = unknown>(value: unknown, key: string): T =>
+  (value as Record<string, unknown>)[key] as T;
+
+const messageOf = (error: unknown): string =>
+  (error as { message: string }).message;
+
+const asPlanInput = (value: unknown): PreplanPlanInput => value as PreplanPlanInput;
 
 const mappings = Object.freeze({
   id: 'map-1',
@@ -12,7 +22,7 @@ const mappings = Object.freeze({
   assignmentsDigest: 'ad-1',
 });
 
-const catalog = Object.freeze([
+const catalog: readonly AccessItem[] = Object.freeze([
   { id: 'search', kind: 'tool', description: 'Search docs', effects: ['read'] },
   { id: 'delete', kind: 'tool' },
   { id: 'summarize', kind: 'skill' },
@@ -21,22 +31,27 @@ const catalog = Object.freeze([
 
 const subject = Object.freeze({ type: 'user', id: 'alice', roles: ['support'], attributes: { dept: 'cs' } });
 
-const decide = (request) => {
+const decide: AccessDecider = (request) => {
   if (request.action === 'tool:search:invoke' || request.action === 'skill:summarize:invoke') return 'permit';
   if (request.action === 'tool:delete:invoke') return { effect: 'deny', policyId: 'p-delete' };
   return 'indeterminate';
 };
 
-const gateConfig = (extra = {}) => ({ subject, catalog, mappings, decide, ...extra });
+const gateConfig = (extra: Record<string, unknown> = {}): PreplanGateConfig => ({
+  subject, catalog, mappings, decide, ...extra,
+} as unknown as PreplanGateConfig);
 
-const task = (requires, extra = {}) => ({
+const task = (
+  requires: AccessRequires,
+  extra: Record<string, unknown> = {},
+): PreplanPlanInput['task'] => ({
   id: 'task-1', kind: 'conversation', goal: 'summarize docs', requires, ...extra,
-});
+} as unknown as PreplanPlanInput['task']);
 
 const actor = { kind: 'user', id: 'alice' };
 
 test('createPreplanGate validates config fields and mode', () => {
-  assert.throws(() => createPreplanGate(null), (e) => e instanceof AccessGateError && e.code === 'E_AGENT_ACCESS_CONFIG');
+  assert.throws(() => createPreplanGate(null as unknown as PreplanGateConfig), (e) => e instanceof AccessGateError && e.code === 'E_AGENT_ACCESS_CONFIG');
   assert.throws(() => createPreplanGate(gateConfig({ mode: 'allow' })),
     (e) => e instanceof AccessGateError && /mode must be one of/.test(e.message));
   assert.throws(() => createPreplanGate(gateConfig({ decide: null })),
@@ -59,7 +74,7 @@ test('projection is cached, stable, and select rejects a non-visible item with i
   assert.deepEqual(view.visible.tools, ['search']);
   assert.deepEqual(view.visible.skills, ['summarize']);
   assert.deepEqual(view.visible.resources, []);
-  assert.deepEqual(gate.select({ kind: 'tool', id: 'search' }).item.id, 'search');
+  assert.deepEqual(field<{ id: string }>(gate.select({ kind: 'tool', id: 'search' }), 'item').id, 'search');
   const denied = gate.select({ kind: 'tool', id: 'delete' });
   assert.equal(denied.ok, false);
   assert.equal(denied.cause, 'E_ACCESS_EXPLICITLY_DENIED');
@@ -71,12 +86,12 @@ test('projection is cached, stable, and select rejects a non-visible item with i
 test('plan validates its input before running the gate', () => {
   const gate = createPreplanGate(gateConfig());
   const base = { task: task({ tools: ['search'] }), actor, at: 10, planner: () => ({ steps: [] }) };
-  assert.throws(() => gate.plan(null), (e) => e instanceof AccessGateError && /plan input/.test(e.message));
-  assert.throws(() => gate.plan({ ...base, task: null }), (e) => /task object/.test(e.message));
-  assert.throws(() => gate.plan({ ...base, actor: null }), (e) => /actor object/.test(e.message));
-  assert.throws(() => gate.plan({ ...base, planner: 'plan' }), (e) => /planner function/.test(e.message));
-  assert.throws(() => gate.plan({ ...base, at: -1 }), (e) => /non-negative integer at/.test(e.message));
-  assert.throws(() => gate.plan({ ...base, at: 1.5 }), (e) => /non-negative integer at/.test(e.message));
+  assert.throws(() => gate.plan(asPlanInput(null)), (e) => e instanceof AccessGateError && /plan input/.test(e.message));
+  assert.throws(() => gate.plan(asPlanInput({ ...base, task: null })), (e) => /task object/.test(messageOf(e)));
+  assert.throws(() => gate.plan(asPlanInput({ ...base, actor: null })), (e) => /actor object/.test(messageOf(e)));
+  assert.throws(() => gate.plan(asPlanInput({ ...base, planner: 'plan' })), (e) => /planner function/.test(messageOf(e)));
+  assert.throws(() => gate.plan(asPlanInput({ ...base, at: -1 })), (e) => /non-negative integer at/.test(messageOf(e)));
+  assert.throws(() => gate.plan(asPlanInput({ ...base, at: 1.5 })), (e) => /non-negative integer at/.test(messageOf(e)));
 });
 
 test('a pre-plan refusal never calls the planner and records a closed denial', () => {
@@ -95,29 +110,30 @@ test('a pre-plan refusal never calls the planner and records a closed denial', (
   assert.equal(result.workflowGenerated, false);
   assert.equal(result.plannerInvocations, 0);
   assert.equal(result.code, 'E_PREPLAN_INSUFFICIENT_AUTHORITY');
-  assert.deepEqual(result.missing.tools, [{ id: 'delete', code: 'E_ACCESS_EXPLICITLY_DENIED' }]);
+  assert.deepEqual(field<DenialMissing>(result, 'missing').tools, [{ id: 'delete', code: 'E_ACCESS_EXPLICITLY_DENIED' }]);
   assert.equal(result.denial.schema, 'operon.denial/1');
   assert.equal(result.denial.stage, 'pre-workflow');
   assert.equal(result.denial.advisory, true);
   assert.equal(result.denial.writesToSelectRound, false);
   assert.equal(result.denial.at, 42);
   assert.deepEqual(result.denial.trace, { span: 's-1' });
-  assert.equal(result.span.verb, 'guardrail.check');
-  assert.equal(result.span.status, 'denied');
-  assert.equal(result.span.authoritative, false);
-  assert.equal(result.span.writesToSelectRound, false);
-  assert.equal(result.span.errorType, result.code);
-  assert.deepEqual(result.span.links, [{ kind: 'tool', id: 'delete', code: 'E_ACCESS_EXPLICITLY_DENIED' }]);
+  const span = field<DenialSpan>(result, 'span');
+  assert.equal(span.verb, 'guardrail.check');
+  assert.equal(span.status, 'denied');
+  assert.equal(span.authoritative, false);
+  assert.equal(span.writesToSelectRound, false);
+  assert.equal(span.errorType, result.code);
+  assert.deepEqual(span.links, [{ kind: 'tool', id: 'delete', code: 'E_ACCESS_EXPLICITLY_DENIED' }]);
   assert.deepEqual(gate.spanOf(result.denial), result.span);
   assert.match(result.message, /no workflow was generated/);
   assert.equal(gate.ledger.entries().length, 1);
-  assert.equal(gate.ledger.head().seq, 1);
+  assert.equal(gate.ledger.head()!.seq, 1);
   assert.equal(gate.ledger.verify().ok, true);
 });
 
 test('an admitted task sees only the visible projection in the prompt and compiles a clean draft', () => {
   const gate = createPreplanGate(gateConfig());
-  let seenPrompt = null;
+  let seenPrompt: string | null = null;
   const result = gate.plan({
     task: task({ tools: ['search'], skills: ['summarize'] }),
     actor,
@@ -142,10 +158,10 @@ test('an admitted task sees only the visible projection in the prompt and compil
   assert.deepEqual(result.denials, []);
   assert.equal(result.mode, 'enforce');
   assert.equal(seenPrompt, result.prompt);
-  assert.match(seenPrompt, /- tool:search — "Search docs" effects=read/);
-  assert.match(seenPrompt, /- skill:summarize/);
-  assert.doesNotMatch(seenPrompt, /delete|archive/);
-  assert.match(seenPrompt, /E_PREPLAN_INSUFFICIENT_AUTHORITY/);
+  assert.match(seenPrompt!, /- tool:search — "Search docs" effects=read/);
+  assert.match(seenPrompt!, /- skill:summarize/);
+  assert.doesNotMatch(seenPrompt!, /delete|archive/);
+  assert.match(seenPrompt!, /E_PREPLAN_INSUFFICIENT_AUTHORITY/);
   assert.equal(gate.ledger.entries().length, 0);
 
   const loose = gate.plan({
@@ -186,9 +202,10 @@ test('selection-time check refuses a draft naming items outside the projection',
   assert.match(result.message, /skill:ghost/);
   assert.match(result.message, /no workflow was generated/);
   assert.equal(result.denial.at, 50);
-  assert.equal(result.span.verb, 'guardrail.check');
-  assert.equal(result.span.attributes['operon.denial.stage'], 'selection');
-  assert.deepEqual(result.span.links.map((entry) => `${entry.kind}:${entry.id}`), ['tool:archive', 'skill:ghost']);
+  const span = field<DenialSpan>(result, 'span');
+  assert.equal(span.verb, 'guardrail.check');
+  assert.equal(span.attributes['operon.denial.stage'], 'selection');
+  assert.deepEqual(span.links.map((entry) => `${entry.kind}:${entry.id}`), ['tool:archive', 'skill:ghost']);
   assert.equal(gate.ledger.entries().length, 1);
   assert.equal(gate.ledger.verify().ok, true);
 });
@@ -210,8 +227,8 @@ test('observe mode records pre-plan refusals but still plans', () => {
   assert.equal(result.ok, true);
   assert.equal(result.mode, 'observe');
   assert.equal(result.denials.length, 1);
-  assert.equal(result.denials[0].stage, 'pre-workflow');
-  assert.equal(result.denials[0].code, 'E_PREPLAN_INSUFFICIENT_AUTHORITY');
+  assert.equal(result.denials[0]!.stage, 'pre-workflow');
+  assert.equal(result.denials[0]!.code, 'E_PREPLAN_INSUFFICIENT_AUTHORITY');
   assert.equal(gate.ledger.entries().length, 1);
 });
 
@@ -225,9 +242,9 @@ test('observe mode records selection violations without blocking the draft', () 
   });
   assert.equal(result.ok, true);
   assert.equal(result.denials.length, 1);
-  assert.equal(result.denials[0].stage, 'selection');
-  assert.equal(result.denials[0].code, 'E_PREPLAN_AUTHZ_ITEM_NOT_VISIBLE');
-  assert.equal(result.draft.steps[0].tool, 'ghost');
+  assert.equal(result.denials[0]!.stage, 'selection');
+  assert.equal(result.denials[0]!.code, 'E_PREPLAN_AUTHZ_ITEM_NOT_VISIBLE');
+  assert.equal(field<{ steps: readonly { tool: string }[] }>(result, 'draft').steps[0]!.tool, 'ghost');
   assert.equal(gate.ledger.entries().length, 1);
 });
 
@@ -244,8 +261,8 @@ test('repeated refusals form a verifiable hash chain', () => {
   const entries = gate.ledger.entries();
   assert.equal(entries.length, 3);
   assert.deepEqual(entries.map((entry) => entry.seq), [1, 2, 3]);
-  assert.equal(entries[0].prev, null);
-  assert.equal(entries[1].prev, entries[0].digest);
+  assert.equal(entries[0]!.prev, null);
+  assert.equal(entries[1]!.prev, entries[0]!.digest);
   assert.equal(new Set(entries.map((entry) => entry.record.recordId)).size, 3);
   assert.deepEqual(gate.ledger.verify(), { ok: true, length: 3 });
 });
@@ -257,7 +274,7 @@ test('createAgent accepts an optional access gate and exposes planTask', () => {
 
   const plain = createAgent(base);
   assert.equal(plain.access, null);
-  assert.throws(() => plain.planTask({}), (e) => e instanceof AgentConfigError && /no access gate/.test(e.message));
+  assert.throws(() => plain.planTask(asPlanInput({})), (e) => e instanceof AgentConfigError && /no access gate/.test(e.message));
   assert.throws(() => createAgent({ ...base, access: { plan: () => ({}) } }),
     (e) => e instanceof AgentConfigError && /pre-plan gate/.test(e.message));
   assert.throws(() => createAgent({ ...base, access: 'gate' }),

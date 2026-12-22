@@ -14,12 +14,21 @@ import {
   ACCESS_DENIAL_SCHEMA, ACCESS_ERRORS, ACCESS_MODES, DenialLedger,
   buildDenialRecord, denialSpan, preplanAccess, projectAccess, selectItem, visiblePrompt,
 } from '@agentix-e/operon-specs';
+import type {
+  AccessDenialRecord, AccessItemKind, AccessProjection, DenialRequirementEntry,
+} from '@agentix-e/operon-specs';
+import type { PreplanGate, PreplanGateConfig, PreplanPlanInput, PreplanPlanResult } from './types.js';
 
-const canonicalHash = (canonicalJson) => createHash('sha256').update(canonicalJson).digest('hex');
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const canonicalHash = (canonicalJson: string): string => createHash('sha256').update(canonicalJson).digest('hex');
+const isObject = (value: unknown): value is Record<string, unknown> => (
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+);
 
 export class AccessGateError extends Error {
-  constructor(message, details = {}) {
+  code: string;
+  details: Record<string, unknown>;
+
+  constructor(message: string, details: Record<string, unknown> = {}) {
     super(message);
     this.name = 'AccessGateError';
     this.code = 'E_AGENT_ACCESS_CONFIG';
@@ -27,7 +36,7 @@ export class AccessGateError extends Error {
   }
 }
 
-function visibleCounts(view) {
+function visibleCounts(view: AccessProjection): { tools: number; skills: number; resources: number } {
   return {
     tools: view.visible.tools.length,
     skills: view.visible.skills.length,
@@ -35,12 +44,18 @@ function visibleCounts(view) {
   };
 }
 
-function selectionOffenders(view, draft) {
-  const steps = isObject(draft) && Array.isArray(draft.steps) ? draft.steps : [];
-  const offenders = [];
+interface SelectionOffender {
+  kind: AccessItemKind;
+  id: string;
+  cause: string;
+}
+
+function selectionOffenders(view: AccessProjection, draft: unknown): SelectionOffender[] {
+  const steps: readonly unknown[] = isObject(draft) && Array.isArray(draft.steps) ? draft.steps : [];
+  const offenders: SelectionOffender[] = [];
   for (const step of steps) {
     if (!isObject(step)) continue;
-    for (const [kind, field] of [['tool', 'tool'], ['skill', 'use']]) {
+    for (const [kind, field] of [['tool', 'tool'], ['skill', 'use']] as const) {
       const id = step[field];
       if (typeof id !== 'string' || id.length === 0) continue;
       const selected = selectItem(view, { kind, id });
@@ -50,13 +65,22 @@ function selectionOffenders(view, draft) {
   return offenders;
 }
 
+interface SelectionDenialInput {
+  task: PreplanPlanInput['task'];
+  actor: PreplanPlanInput['actor'];
+  trace: Record<string, unknown> | null;
+  at: number;
+  offenders: SelectionOffender[];
+  view: AccessProjection;
+}
+
 /**
  * createPreplanGate({ subject, catalog, mappings, decide, mode? })
  * Required inputs: the subject, the opaque catalog, the mapping revision
  * header and an injected decision port. `mode` is `enforce` (default) or
  * `observe`.
  */
-export function createPreplanGate(config) {
+export function createPreplanGate(config: PreplanGateConfig): PreplanGate {
   if (!isObject(config)) throw new AccessGateError('config must be an object');
   const mode = config.mode ?? 'enforce';
   if (!ACCESS_MODES.includes(mode)) throw new AccessGateError(`mode must be one of ${ACCESS_MODES.join('/')}`, { mode });
@@ -72,14 +96,18 @@ export function createPreplanGate(config) {
     decide: config.decide,
   });
   const ledger = new DenialLedger(canonicalHash);
-  let cached = null;
-  const projection = () => {
+  let cached: AccessProjection | null = null;
+  const projection = (): AccessProjection => {
     if (cached === null) cached = projectAccess(base, canonicalHash);
     return cached;
   };
 
-  function selectionDenial({ task, actor, trace, at, offenders, view }) {
-    const missing = { tools: [], skills: [], resources: [] };
+  function selectionDenial({ task, actor, trace, at, offenders, view }: SelectionDenialInput): AccessDenialRecord {
+    const missing: {
+      tools: DenialRequirementEntry[];
+      skills: DenialRequirementEntry[];
+      resources: DenialRequirementEntry[];
+    } = { tools: [], skills: [], resources: [] };
     for (const entry of offenders) missing[`${entry.kind}s`].push({ id: entry.id, code: entry.cause });
     const named = offenders.map((entry) => `${entry.kind}:${entry.id}`).join(', ');
     return buildDenialRecord({
@@ -102,7 +130,7 @@ export function createPreplanGate(config) {
     }, canonicalHash);
   }
 
-  function plan(input) {
+  function plan(input: PreplanPlanInput): PreplanPlanResult {
     if (!isObject(input)) throw new AccessGateError('plan input must be an object');
     if (!isObject(input.task)) throw new AccessGateError('plan needs a task object');
     if (!isObject(input.actor)) throw new AccessGateError('plan needs an actor object');
@@ -119,12 +147,12 @@ export function createPreplanGate(config) {
       trace,
       at: input.at,
     }, canonicalHash);
-    const denials = [];
+    const denials: AccessDenialRecord[] = [];
     if (!outcome.admitted) {
       ledger.append(outcome.denial);
       denials.push(outcome.denial);
       if (mode === 'enforce') {
-        return Object.freeze({
+        const refused: PreplanPlanResult = {
           ok: false,
           admitted: false,
           code: outcome.code,
@@ -134,7 +162,8 @@ export function createPreplanGate(config) {
           span: denialSpan(outcome.denial, canonicalHash),
           plannerInvocations: 0,
           workflowGenerated: false,
-        });
+        };
+        return Object.freeze(refused);
       }
     }
 
@@ -148,7 +177,7 @@ export function createPreplanGate(config) {
       ledger.append(denial);
       denials.push(denial);
       if (mode === 'enforce') {
-        return Object.freeze({
+        const refused: PreplanPlanResult = {
           ok: false,
           admitted: true,
           code: ACCESS_ERRORS.ITEM_NOT_VISIBLE,
@@ -157,10 +186,11 @@ export function createPreplanGate(config) {
           span: denialSpan(denial, canonicalHash),
           plannerInvocations: 1,
           workflowGenerated: false,
-        });
+        };
+        return Object.freeze(refused);
       }
     }
-    return Object.freeze({
+    const result: PreplanPlanResult = {
       ok: true,
       admitted: true,
       mode,
@@ -169,15 +199,17 @@ export function createPreplanGate(config) {
       draft,
       denials: Object.freeze(denials),
       plannerInvocations: 1,
-    });
+    };
+    return Object.freeze(result);
   }
 
-  return Object.freeze({
+  const gate: PreplanGate = {
     mode,
     ledger,
     projection,
     select: (ref) => selectItem(projection(), ref),
     spanOf: (record) => denialSpan(record, canonicalHash),
     plan,
-  });
+  };
+  return Object.freeze(gate);
 }

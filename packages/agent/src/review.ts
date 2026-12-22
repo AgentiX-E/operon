@@ -8,10 +8,119 @@
 // refused.
 
 import { REVIEW_DECISIONS, REVIEW_ERRORS } from '@agentix-e/operon-specs';
-import { hash } from './hash.mjs';
+import { hash } from './hash.js';
+
+type ReviewDecision = (typeof REVIEW_DECISIONS)[number];
+
+type ReviewStatus = 'open' | 'closed' | 'orphaned';
+
+type ReviewFileInput = {
+  path: unknown;
+  content?: unknown;
+};
+
+type ReviewFile = {
+  path: string;
+  content: string;
+};
+
+type ReviewRevisionRecord = {
+  revision: unknown;
+  digest: string;
+  author: string | null;
+  files: ReviewFile[];
+};
+
+type ReviewThreadAnchor = {
+  file: string;
+  line: number;
+  quote: string;
+};
+
+type ReviewReply = {
+  author: string | null;
+  body: string;
+};
+
+type ReviewThread = {
+  id: string;
+  status: ReviewStatus;
+  anchor: ReviewThreadAnchor;
+  replies: ReviewReply[];
+  revision: unknown;
+  resolvedBy?: string | null;
+};
+
+type ReviewDecisionRecord = {
+  actor: string | null;
+  decision: ReviewDecision;
+  revision: unknown;
+  digest: string;
+};
+
+type OpenReviewInput = {
+  revision?: unknown;
+  files?: readonly ReviewFileInput[] | undefined;
+  author?: string | null | undefined;
+};
+
+type OpenReviewResult = {
+  revision: unknown;
+  digest: string;
+  carried: number;
+  orphaned: number;
+};
+
+type AddThreadInput = {
+  file: string;
+  line: number;
+  quote: string;
+  body: string;
+  author?: string | null | undefined;
+};
+
+type ReplyInput = {
+  threadId: string;
+  author?: string | null | undefined;
+  body: string;
+};
+
+type ReplyResult = {
+  ok: true;
+  replies: number;
+};
+
+type ResolveInput = {
+  threadId: string;
+  actor?: string | null | undefined;
+};
+
+type ResolveResult = {
+  ok: true;
+  status: 'closed';
+};
+
+type DecideInput = {
+  actor?: string | null | undefined;
+  decision: string;
+  expectedRevision?: unknown;
+  expectedDigest?: unknown;
+};
+
+type DecideResult = {
+  ok: true;
+  decision: ReviewDecisionRecord;
+};
+
+const REVIEW_DECISION_LIST: readonly string[] = REVIEW_DECISIONS;
+const isReviewDecision = (value: unknown): value is ReviewDecision =>
+  typeof value === 'string' && REVIEW_DECISION_LIST.includes(value);
 
 export class ReviewError extends Error {
-  constructor(code, message, details = {}) {
+  code: string;
+  details: Record<string, unknown>;
+
+  constructor(code: string, message: string, details: Record<string, unknown> = {}) {
     super(message);
     this.name = 'ReviewError';
     this.code = code;
@@ -19,9 +128,15 @@ export class ReviewError extends Error {
   }
 }
 
-const linesOf = (content) => String(content).split('\n');
+const linesOf = (content: string): string[] => String(content).split('\n');
 
 export class ReviewStore {
+  current: Readonly<ReviewRevisionRecord> | null;
+  revisions: Array<Readonly<ReviewRevisionRecord>>;
+  threads: ReviewThread[];
+  decisions: ReviewDecisionRecord[];
+  _threadSeq: number;
+
   constructor() {
     this.current = null;
     this.revisions = [];
@@ -31,7 +146,7 @@ export class ReviewStore {
   }
 
   /** Open a revision (or return the existing one with the same digest). */
-  open({ revision, files = [], author = null }) {
+  open({ revision, files = [], author = null }: OpenReviewInput): OpenReviewResult {
     if (revision === undefined || revision === null) {
       throw new ReviewError(REVIEW_ERRORS.STALE_DECISION, 'revision is required');
     }
@@ -41,7 +156,9 @@ export class ReviewStore {
     if (this.current && this.current.revision === revision && this.current.digest === digest) {
       return { revision, digest, carried: 0, orphaned: 0 };
     }
-    const byPath = new Map(normalized.map((f) => [f.path, linesOf(f.content)]));
+    const byPath = new Map<string, string[]>(
+      normalized.map((f): [string, string[]] => [f.path, linesOf(f.content)]),
+    );
     let carried = 0;
     let orphaned = 0;
     for (const thread of this.threads) {
@@ -68,19 +185,20 @@ export class ReviewStore {
         orphaned += 1;
       }
     }
-    this.current = Object.freeze({ revision, digest, author, files: normalized });
-    this.revisions.push(this.current);
+    const current = Object.freeze({ revision, digest, author, files: normalized });
+    this.current = current;
+    this.revisions.push(current);
     return { revision, digest, carried, orphaned };
   }
 
-  addThread({ file, line, quote, body, author }) {
+  addThread({ file, line, quote, body, author }: AddThreadInput): ReviewThread {
     if (!this.current) throw new ReviewError(REVIEW_ERRORS.UNKNOWN_THREAD, 'no review revision is open');
     const lines = this.current.files.find((f) => f.path === file);
     if (!lines) throw new ReviewError(REVIEW_ERRORS.ANCHOR_DRIFT, `file not in revision: ${file}`);
     if (!Number.isInteger(line) || line < 1 || line > linesOf(lines.content).length) {
       throw new ReviewError(REVIEW_ERRORS.ANCHOR_DRIFT, `line ${line} is outside ${file}`);
     }
-    const actual = linesOf(lines.content)[line - 1];
+    const actual = linesOf(lines.content)[line - 1]!;
     if (typeof quote !== 'string' || quote.length === 0 || !actual.includes(quote)) {
       throw new ReviewError(REVIEW_ERRORS.ANCHOR_DRIFT, 'quote does not resolve at the anchored line');
     }
@@ -88,7 +206,7 @@ export class ReviewStore {
       throw new ReviewError(REVIEW_ERRORS.DECISION_INVALID, 'comment body must be non-empty');
     }
     this._threadSeq += 1;
-    const thread = {
+    const thread: ReviewThread = {
       id: `th-${this._threadSeq}`,
       status: 'open',
       anchor: { file, line, quote },
@@ -99,7 +217,7 @@ export class ReviewStore {
     return thread;
   }
 
-  reply({ threadId, author, body }) {
+  reply({ threadId, author, body }: ReplyInput): ReplyResult {
     const thread = this.threads.find((t) => t.id === threadId);
     if (!thread) throw new ReviewError(REVIEW_ERRORS.UNKNOWN_THREAD, `unknown thread ${threadId}`);
     if (thread.status === 'closed') {
@@ -112,7 +230,7 @@ export class ReviewStore {
     return { ok: true, replies: thread.replies.length };
   }
 
-  resolve({ threadId, actor }) {
+  resolve({ threadId, actor }: ResolveInput): ResolveResult {
     const thread = this.threads.find((t) => t.id === threadId);
     if (!thread) throw new ReviewError(REVIEW_ERRORS.UNKNOWN_THREAD, `unknown thread ${threadId}`);
     if (thread.status === 'closed') {
@@ -124,8 +242,8 @@ export class ReviewStore {
   }
 
   /** A decision is valid only against the exact revision digest it names. */
-  decide({ actor, decision, expectedRevision, expectedDigest }) {
-    if (!REVIEW_DECISIONS.includes(decision)) {
+  decide({ actor, decision, expectedRevision, expectedDigest }: DecideInput): DecideResult {
+    if (!isReviewDecision(decision)) {
       throw new ReviewError(REVIEW_ERRORS.DECISION_INVALID, `unknown decision ${decision}`);
     }
     if (!this.current) throw new ReviewError(REVIEW_ERRORS.STALE_DECISION, 'no review revision is open');
@@ -135,7 +253,7 @@ export class ReviewStore {
     if (decision === 'approve' && actor === this.current.author) {
       throw new ReviewError(REVIEW_ERRORS.SELF_REVIEW, 'the author cannot approve their own change');
     }
-    const record = {
+    const record: ReviewDecisionRecord = {
       actor: actor ?? null,
       decision,
       revision: this.current.revision,
@@ -145,11 +263,11 @@ export class ReviewStore {
     return { ok: true, decision: record };
   }
 
-  openThreads() {
+  openThreads(): ReviewThread[] {
     return this.threads.filter((t) => t.status === 'open');
   }
 
-  orphanedThreads() {
+  orphanedThreads(): ReviewThread[] {
     return this.threads.filter((t) => t.status === 'orphaned');
   }
 }

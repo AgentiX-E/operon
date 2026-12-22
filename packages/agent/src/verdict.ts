@@ -5,6 +5,7 @@
 // reason, and never lets an irreversible step be accepted on a guess.
 
 import { VERDICT_STATUSES } from '@agentix-e/operon-specs';
+import type { Verdict } from './types.js';
 
 export const VERDICT_ERRORS = Object.freeze({
   NOT_JSON: 'E_VERDICT_NOT_JSON',
@@ -15,26 +16,35 @@ export const VERDICT_ERRORS = Object.freeze({
   BAD_REASON: 'E_VERDICT_BAD_REASON',
 });
 
-const VERDICT_FIELDS = ['status', 'score', 'reason'];
+const VERDICT_FIELDS: readonly string[] = ['status', 'score', 'reason'];
+
+type VerdictStatus = Verdict['status'];
+
+type ParseVerdictResult =
+  | { ok: true; verdict: Readonly<Verdict> }
+  | { ok: false; error: string; field?: string | undefined; status?: unknown; score?: unknown };
 
 // The same closed shape parseVerdict accepts, checked without a text round-trip:
 // a direct caller must not be able to bypass the score gate with a missing,
 // non-finite or out-of-range value.
-const isVerdict = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
-  && Object.keys(value).every((key) => VERDICT_FIELDS.includes(key))
-  && VERDICT_FIELDS.every((field) => value[field] !== undefined)
-  && VERDICT_STATUSES.includes(value.status)
-  && typeof value.score === 'number' && Number.isFinite(value.score) && value.score >= 0 && value.score <= 1
-  && typeof value.reason === 'string' && value.reason.length > 0;
+const isVerdict = (value: unknown): value is Verdict => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return Object.keys(record).every((key) => VERDICT_FIELDS.includes(key))
+    && VERDICT_FIELDS.every((field) => record[field] !== undefined)
+    && VERDICT_STATUSES.some((status) => status === record.status)
+    && typeof record.score === 'number' && Number.isFinite(record.score) && record.score >= 0 && record.score <= 1
+    && typeof record.reason === 'string' && record.reason.length > 0;
+};
 
 /**
  * Parse a verdict from model text. Accepts only a bare JSON object carrying
  * status, score and reason; fences, prose and extra keys are refused rather
  * than guessed at.
  */
-export function parseVerdict(text) {
+export function parseVerdict(text: unknown): ParseVerdictResult {
   if (typeof text !== 'string') return { ok: false, error: VERDICT_ERRORS.NOT_JSON };
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
@@ -43,23 +53,40 @@ export function parseVerdict(text) {
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, error: VERDICT_ERRORS.NOT_JSON };
   }
-  for (const key of Object.keys(parsed)) {
+  const record = parsed as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
     if (!VERDICT_FIELDS.includes(key)) return { ok: false, error: VERDICT_ERRORS.UNKNOWN_FIELD, field: key };
   }
   for (const field of VERDICT_FIELDS) {
-    if (parsed[field] === undefined) return { ok: false, error: VERDICT_ERRORS.MISSING_FIELD, field };
+    if (record[field] === undefined) return { ok: false, error: VERDICT_ERRORS.MISSING_FIELD, field };
   }
-  if (!VERDICT_STATUSES.includes(parsed.status)) {
-    return { ok: false, error: VERDICT_ERRORS.BAD_STATUS, status: parsed.status };
+  const status = VERDICT_STATUSES.find((candidate) => candidate === record.status);
+  if (status === undefined) {
+    return { ok: false, error: VERDICT_ERRORS.BAD_STATUS, status: record.status };
   }
-  if (typeof parsed.score !== 'number' || !Number.isFinite(parsed.score) || parsed.score < 0 || parsed.score > 1) {
-    return { ok: false, error: VERDICT_ERRORS.BAD_SCORE, score: parsed.score };
+  const { score, reason } = record;
+  if (typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 1) {
+    return { ok: false, error: VERDICT_ERRORS.BAD_SCORE, score };
   }
-  if (typeof parsed.reason !== 'string' || parsed.reason.length === 0) {
+  if (typeof reason !== 'string' || reason.length === 0) {
     return { ok: false, error: VERDICT_ERRORS.BAD_REASON };
   }
-  return { ok: true, verdict: Object.freeze({ status: parsed.status, score: parsed.score, reason: parsed.reason }) };
+  return { ok: true, verdict: Object.freeze({ status, score, reason }) };
 }
+
+type DecisionGuardOptions = {
+  minScore?: number;
+  acceptStatuses?: ReadonlyArray<VerdictStatus>;
+};
+
+type DecideOptions = {
+  irreversible?: boolean;
+  requireExplicitForIrreversible?: boolean;
+};
+
+type Decision = 'accept' | 'reject' | 'escalate';
+
+type DecisionResult = Readonly<{ decision: Decision; reason: string }>;
 
 /**
  * DecisionGuard: deterministic acceptance policy.
@@ -71,19 +98,22 @@ export function parseVerdict(text) {
  * Every decision carries a reason so the audit trail can tell why.
  */
 export class DecisionGuard {
-  constructor({ minScore = 0.8, acceptStatuses = ['pass'] } = {}) {
+  minScore: number;
+  acceptStatuses: readonly VerdictStatus[];
+
+  constructor({ minScore = 0.8, acceptStatuses = ['pass'] }: DecisionGuardOptions = {}) {
     if (typeof minScore !== 'number' || !Number.isFinite(minScore) || minScore < 0 || minScore > 1) {
       throw new TypeError('minScore must be a finite number in [0, 1]');
     }
     if (!Array.isArray(acceptStatuses) || acceptStatuses.length === 0
-      || !acceptStatuses.every((status) => VERDICT_STATUSES.includes(status))) {
+      || !acceptStatuses.every((status) => VERDICT_STATUSES.some((known) => known === status))) {
       throw new TypeError('acceptStatuses must be a non-empty array of verdict statuses');
     }
     this.minScore = minScore;
     this.acceptStatuses = Object.freeze([...acceptStatuses]);
   }
 
-  decide(verdict, { irreversible = false, requireExplicitForIrreversible = false } = {}) {
+  decide(verdict: unknown, { irreversible = false, requireExplicitForIrreversible = false }: DecideOptions = {}): DecisionResult {
     if (!isVerdict(verdict)) {
       return Object.freeze({ decision: 'escalate', reason: 'invalid-verdict' });
     }

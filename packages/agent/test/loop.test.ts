@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { interpretStep, runGates, commitBatch, LOOP_ERRORS } from '../src/loop.mjs';
-import { hash } from '../src/hash.mjs';
+import { interpretStep, runGates, commitBatch, LOOP_ERRORS } from '../dist/loop.js';
+import { hash } from '../dist/hash.js';
 
 const baseState = () => ({ pc: 0, values: {}, effects: [], steps: 0, toolCalls: 0, done: false });
+const effectOf = (result: { effect: Record<string, unknown> | null }): Record<string, unknown> => result.effect as Record<string, unknown>;
+const firstOf = (result: { first: { gate: string; code: string; reason: string } | null }): { gate: string; code: string; reason: string } => result.first as { gate: string; code: string; reason: string };
+const field = <T>(value: unknown, key: string): T => (value as Record<string, unknown>)[key] as T;
 
 test('interpretStep interprets all twelve task kinds purely', () => {
   assert.throws(() => interpretStep(null, { kind: 'set' }), TypeError);
@@ -35,31 +38,31 @@ test('interpretStep interprets all twelve task kinds purely', () => {
   }
 
   const setOut = interpretStep(baseState(), { kind: 'set', value: 1 });
-  assert.equal(setOut.effect.id, null);
+  assert.equal(effectOf(setOut).id, null);
   assert.equal(setOut.state.values['v-0'], 1);
 
   const emitData = interpretStep(baseState(), { kind: 'emit', event: 'e', args: { k: 2 } });
-  assert.deepEqual(emitData.effect.data, { k: 2 });
+  assert.deepEqual(effectOf(emitData).data, { k: 2 });
   const emitDefault = interpretStep(baseState(), { kind: 'emit', event: 'e' });
-  assert.equal(emitDefault.effect.data, null);
+  assert.equal(effectOf(emitDefault).data, null);
 
   const raiseDefault = interpretStep(baseState(), { kind: 'raise' });
-  assert.equal(raiseDefault.effect.error, 'E_UNSPECIFIED');
+  assert.equal(effectOf(raiseDefault).error, 'E_UNSPECIFIED');
   const listenAlt = interpretStep(baseState(), { kind: 'listen', to: 'x' });
-  assert.equal(listenAlt.effect.to, 'x');
+  assert.equal(effectOf(listenAlt).to, 'x');
   const runAlt = interpretStep(baseState(), { kind: 'run', tool: 't' });
-  assert.equal(runAlt.effect.ref, 't');
+  assert.equal(effectOf(runAlt).ref, 't');
   const tryDefault = interpretStep(baseState(), { kind: 'try', body: [] });
-  assert.equal(tryDefault.effect.maxAttempts, 1);
+  assert.equal(effectOf(tryDefault).maxAttempts, 1);
   const callDefault = interpretStep(baseState(), { kind: 'call' });
-  assert.deepEqual(callDefault.effect.args, {});
+  assert.deepEqual(effectOf(callDefault).args, {});
 
   const fault = interpretStep(baseState(), { kind: 'unknown-kind' });
   assert.equal(fault.fault, LOOP_ERRORS.E_STEP_UNSUPPORTED);
   assert.equal(fault.effect, null);
   assert.equal(fault.state.steps, 0);
 
-  const program = { instructions: [{}, {}] };
+  const program = { instructions: [{}, {}] } as unknown as Parameters<typeof interpretStep>[2];
   const partial = interpretStep(baseState(), { kind: 'set', value: 1 }, program);
   assert.equal(partial.done, false);
   const final = interpretStep(partial.state, { kind: 'set', value: 2 }, program);
@@ -75,19 +78,19 @@ test('runGates applies four gates in the fixed order and reports all refusals', 
   assert.equal(ok.first, null);
 
   const steps = runGates({ state: { steps: 5, toolCalls: 0 }, effect, limits: { maxSteps: 3 } });
-  assert.equal(steps.first.gate, 'budget');
-  assert.equal(steps.first.reason, 'max-steps');
+  assert.equal(firstOf(steps).gate, 'budget');
+  assert.equal(firstOf(steps).reason, 'max-steps');
 
   const tools = runGates({ state: { steps: 0, toolCalls: 3 }, effect, limits: { maxToolCalls: 3 } });
-  assert.equal(tools.first.reason, 'max-tool-calls');
+  assert.equal(firstOf(tools).reason, 'max-tool-calls');
 
   const denied = runGates({
     state: { steps: 0, toolCalls: 0 },
     effect,
     policy: { allow: () => false },
   });
-  assert.equal(denied.first.gate, 'policy');
-  assert.equal(denied.first.code, 'E_GATE_POLICY');
+  assert.equal(firstOf(denied).gate, 'policy');
+  assert.equal(firstOf(denied).code, 'E_GATE_POLICY');
   const allowed = runGates({
     state: { steps: 0, toolCalls: 0 },
     effect,
@@ -96,15 +99,15 @@ test('runGates applies four gates in the fixed order and reports all refusals', 
   assert.equal(allowed.ok, true);
 
   const approval = runGates({ state: {}, effect: { type: 'tool', requiresApproval: true }, approval: null });
-  assert.equal(approval.first.gate, 'approval');
+  assert.equal(firstOf(approval).gate, 'approval');
   const approved = runGates({ state: {}, effect: { type: 'tool', requiresApproval: true }, approval: { approved: true } });
   assert.equal(approved.ok, true);
 
   const raised = runGates({ state: {}, effect: { type: 'raise' } });
-  assert.equal(raised.first.gate, 'verdict');
-  assert.equal(raised.first.code, 'E_GATE_VERDICT');
+  assert.equal(firstOf(raised).gate, 'verdict');
+  assert.equal(firstOf(raised).code, 'E_GATE_VERDICT');
   const faulty = runGates({ state: { fault: 'E_X' }, effect: { type: 'set' } });
-  assert.equal(faulty.first.gate, 'verdict');
+  assert.equal(firstOf(faulty).gate, 'verdict');
 
   const all = runGates({
     state: { steps: 9, toolCalls: 9 },
@@ -114,7 +117,7 @@ test('runGates applies four gates in the fixed order and reports all refusals', 
     approval: { approved: false },
   });
   assert.deepEqual(all.refusals.map((r) => r.gate), ['budget', 'policy', 'approval']);
-  assert.equal(all.refusals[0].gate, 'budget');
+  assert.equal(all.refusals[0]!.gate, 'budget');
 });
 
 test('commitBatch is CAS, chain-linked, and idempotent by key', () => {
@@ -122,11 +125,11 @@ test('commitBatch is CAS, chain-linked, and idempotent by key', () => {
   const state = { position: 0, digest: 'GENESIS' };
   const conflict = commitBatch({ state, expectedPosition: 1, batch: [{ a: 1 }] });
   assert.equal(conflict.ok, false);
-  assert.equal(conflict.code, LOOP_ERRORS.E_COMMIT_CONFLICT);
+  assert.equal(field<string>(conflict, 'code'), LOOP_ERRORS.E_COMMIT_CONFLICT);
   assert.equal(conflict.position, 0);
 
   const empty = commitBatch({ state, expectedPosition: 0, batch: [] });
-  assert.equal(empty.code, LOOP_ERRORS.E_COMMIT_EMPTY);
+  assert.equal(field<string>(empty, 'code'), LOOP_ERRORS.E_COMMIT_EMPTY);
 
   const seen = new Map();
   const ok = commitBatch({ state, expectedPosition: 0, batch: [{ a: 1 }], idempotencyKey: 'k', seen });
@@ -143,7 +146,7 @@ test('commitBatch is CAS, chain-linked, and idempotent by key', () => {
 
   const next = commitBatch({ state: { position: 1, digest: ok.digest }, expectedPosition: 1, batch: [{ b: 2 }] });
   assert.equal(next.position, 2);
-  assert.notEqual(next.digest, ok.digest);
+  assert.notEqual(field<string>(next, 'digest'), ok.digest);
 
   const noMap = commitBatch({ state, expectedPosition: 0, batch: [{ a: 1 }], idempotencyKey: 'k', seen: null });
   assert.equal(noMap.ok, true);

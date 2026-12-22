@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {
   planToDefinition, diagnose, compileDraft, repairDefinition, resolveCapabilities, replan,
   CompileError,
-} from '../src/compiler.mjs';
-import { hash } from '../src/hash.mjs';
+} from '../dist/compiler.js';
+import { hash } from '../dist/hash.js';
+
+const codeOf = (error: unknown): string | undefined => (error as { code?: string }).code;
 
 test('planToDefinition normalizes a draft and refuses malformed drafts', () => {
   const def = planToDefinition({ goal: 'refund order', steps: [{ tool: 'fetch' }, { id: 'emit', kind: 'emit', event: 'done' }] });
@@ -17,13 +19,13 @@ test('planToDefinition normalizes a draft and refuses malformed drafts', () => {
   const withInput = planToDefinition({ goal: 'g', input: { x: 1 }, steps: [{ kind: 'set', value: 2, use: 'skill-a' }] }, { version: '2' });
   assert.deepEqual(withInput.input, { x: 1 });
   assert.equal(withInput.document.version, '2');
-  assert.equal(withInput.do[0].use, 'skill-a');
+  assert.equal(withInput.do[0]!.use, 'skill-a');
 
   assert.throws(() => planToDefinition(null), (e) => e instanceof CompileError && e.code === 'E_PLAN_SCHEMA');
-  assert.throws(() => planToDefinition({}), (e) => e.code === 'E_PLAN_SCHEMA');
-  assert.throws(() => planToDefinition({ goal: '  ', steps: [] }), (e) => e.code === 'E_PLAN_SCHEMA');
-  assert.throws(() => planToDefinition({ goal: 'g' }), (e) => e.code === 'E_PLAN_SCHEMA');
-  assert.throws(() => planToDefinition({ goal: 'g', steps: [null] }), (e) => e.code === 'E_PLAN_SCHEMA');
+  assert.throws(() => planToDefinition({}), (e) => codeOf(e) === 'E_PLAN_SCHEMA');
+  assert.throws(() => planToDefinition({ goal: '  ', steps: [] }), (e) => codeOf(e) === 'E_PLAN_SCHEMA');
+  assert.throws(() => planToDefinition({ goal: 'g' }), (e) => codeOf(e) === 'E_PLAN_SCHEMA');
+  assert.throws(() => planToDefinition({ goal: 'g', steps: [null] }), (e) => codeOf(e) === 'E_PLAN_SCHEMA');
 });
 
 test('diagnose reports each structural defect with a path and repairability', () => {
@@ -67,12 +69,12 @@ test('compileDraft reports diagnostics on a dirty definition and compiles a clea
   assert.equal(compiled.program.digest, hash(def));
   assert.equal(compiled.program.instructions.length, 2);
   assert.equal(Object.isFrozen(compiled.program.instructions), true);
-  assert.equal(compiled.program.instructions[0].id, 'a');
+  assert.equal(compiled.program.instructions[0]!.id, 'a');
 });
 
 test('repairDefinition fixes every repairable class deterministically within bounds', () => {
-  assert.throws(() => repairDefinition({}, { maxRounds: 0 }), (e) => e.code === 'E_PLAN_SCHEMA');
-  assert.throws(() => repairDefinition({}, { maxEdits: 0 }), (e) => e.code === 'E_PLAN_SCHEMA');
+  assert.throws(() => repairDefinition({}, { maxRounds: 0 }), (e) => codeOf(e) === 'E_PLAN_SCHEMA');
+  assert.throws(() => repairDefinition({}, { maxEdits: 0 }), (e) => codeOf(e) === 'E_PLAN_SCHEMA');
 
   const dirty = {
     document: { dsl: '0.1' },
@@ -95,21 +97,21 @@ test('repairDefinition fixes every repairable class deterministically within bou
   assert.deepEqual(repaired.definition.do.map((s) => s.id), ['step-2', 'dup', 'dup-2', 'ok']);
   assert.equal(Object.isFrozen(dirty), false);
   assert.equal(dirty.do.length, 9, 'input must not be mutated');
-  assert.ok(repaired.rounds[0].applied.some((a) => a.action === 'assign-id'));
-  assert.ok(repaired.rounds[0].applied.some((a) => a.action === 'rename-id'));
-  assert.ok(repaired.rounds[0].applied.some((a) => a.action === 'drop' && a.reason === 'unknown-kind'));
-  assert.ok(repaired.rounds[0].applied.some((a) => a.action === 'drop' && a.reason === 'call-without-tool'));
-  assert.ok(repaired.rounds[0].applied.some((a) => a.action === 'drop' && a.reason === 'emit-without-event'));
-  assert.ok(repaired.rounds[0].applied.some((a) => a.action === 'drop' && a.reason === 'set-without-value'));
+  assert.ok(repaired.rounds[0]!.applied.some((a) => a.action === 'assign-id'));
+  assert.ok(repaired.rounds[0]!.applied.some((a) => a.action === 'rename-id'));
+  assert.ok(repaired.rounds[0]!.applied.some((a) => a.action === 'drop' && a.reason === 'unknown-kind'));
+  assert.ok(repaired.rounds[0]!.applied.some((a) => a.action === 'drop' && a.reason === 'call-without-tool'));
+  assert.ok(repaired.rounds[0]!.applied.some((a) => a.action === 'drop' && a.reason === 'emit-without-event'));
+  assert.ok(repaired.rounds[0]!.applied.some((a) => a.action === 'drop' && a.reason === 'set-without-value'));
   assert.equal(repaired.edits <= 10, true);
 
   const documentless = repairDefinition({ do: [{ id: 'a', kind: 'emit', event: 'x' }] });
   assert.equal(documentless.ok, true);
-  assert.ok(documentless.rounds[0].applied.some((a) => a.action === 'document.defaults'));
+  assert.ok(documentless.rounds[0]!.applied.some((a) => a.action === 'document.defaults'));
 
   const stillEmpty = repairDefinition({ document: { dsl: '1.1.0' }, do: [] });
   assert.equal(stillEmpty.ok, false);
-  assert.equal(stillEmpty.remaining[0].code, 'E_DEF_EMPTY');
+  assert.equal(stillEmpty.remaining[0]!.code, 'E_DEF_EMPTY');
 
   const capped = repairDefinition({
     document: { dsl: '1.1.0' },
@@ -122,7 +124,7 @@ test('repairDefinition fixes every repairable class deterministically within bou
 
   const mixed = repairDefinition({ document: { dsl: '0.1' }, do: [] }, { maxEdits: 1 });
   assert.equal(mixed.ok, false);
-  assert.equal(mixed.remaining[0].code, 'E_DEF_EMPTY');
+  assert.equal(mixed.remaining[0]!.code, 'E_DEF_EMPTY');
   assert.ok(mixed.edits >= 1);
 
   const nonObject = repairDefinition(null);
@@ -153,12 +155,13 @@ test('resolveCapabilities checks tools and skills against a registry', () => {
   assert.equal(missing.resolved, false);
   assert.deepEqual(missing.missing.map((m) => m.code), ['E_STEP_UNKNOWN_TOOL', 'E_STEP_UNKNOWN_SKILL']);
   assert.equal(resolveCapabilities({}).resolved, true);
+  assert.equal(resolveCapabilities(null).resolved, true);
   assert.equal(resolveCapabilities({ do: [{ id: 'x', kind: 'emit', event: 'e' }], tools: undefined }, null).resolved, true);
 });
 
 test('replan increments generations and refuses at the cap', () => {
-  assert.throws(() => replan(0), (e) => e.code === 'E_PLAN_SCHEMA');
-  assert.throws(() => replan(1, { maxGenerations: 0 }), (e) => e.code === 'E_PLAN_SCHEMA');
+  assert.throws(() => replan(0), (e) => codeOf(e) === 'E_PLAN_SCHEMA');
+  assert.throws(() => replan(1, { maxGenerations: 0 }), (e) => codeOf(e) === 'E_PLAN_SCHEMA');
   assert.deepEqual(replan(1, { maxGenerations: 3 }), { ok: true, generation: 2, reason: 'goal-unsatisfied' });
   const capped = replan(3, { maxGenerations: 3, reason: 'x' });
   assert.equal(capped.ok, false);
@@ -174,7 +177,7 @@ test('repair handles empty document fields and deep duplicate id chains', () => 
   });
   assert.equal(emptyField.ok, true);
   assert.equal(emptyField.definition.document.namespace, 'operon.agent');
-  assert.ok(emptyField.rounds[0].applied.some((a) => a.action === 'document.default' && a.path === 'document.namespace'));
+  assert.ok(emptyField.rounds[0]!.applied.some((a) => a.action === 'document.default' && a.path === 'document.namespace'));
 
   const triple = repairDefinition({
     document: { dsl: '1.1.0', namespace: 'n', name: 'n', version: '1' },

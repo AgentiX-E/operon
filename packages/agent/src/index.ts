@@ -12,20 +12,22 @@
 // Review:    ReviewStore
 // Access:    createPreplanGate, AccessGateError
 
-export { createAgent, createWorker, AgentConfigError } from './assembly.mjs';
+export { createAgent, createWorker, AgentConfigError } from './assembly.js';
 export {
   planToDefinition, diagnose, compileDraft, repairDefinition, resolveCapabilities,
   replan, CompileError, COMPILER_ERRORS,
-} from './compiler.mjs';
-export { interpretStep, runGates, commitBatch, LOOP_ERRORS } from './loop.mjs';
-export { parseVerdict, DecisionGuard, VERDICT_ERRORS } from './verdict.mjs';
+} from './compiler.js';
+export { interpretStep, runGates, commitBatch, LOOP_ERRORS } from './loop.js';
+export { parseVerdict, DecisionGuard, VERDICT_ERRORS } from './verdict.js';
 export {
   createAskEnvelope, validateAskEnvelope, answerAsk, AskSession, AskError,
-} from './askuser.mjs';
+} from './askuser.js';
 export { presentationRows, presentationDigest, freeTextProblem } from '@agentix-e/operon-specs';
-export { toEvents, foldAgUiEvents, applyJsonPatch, AguiError, AGUI_ERRORS } from './agui.mjs';
-export { BehaviorLog, redact, redactionComplete } from './history.mjs';
-export { ReviewStore, ReviewError } from './review.mjs';
-export { createOutboxEntry, planOutbox, dispatchOutbox, OUTBOX_ERRORS } from './outbox.mjs';
-export { hash, canonical } from './hash.mjs';
-export { createPreplanGate, AccessGateError } from './access.mjs';
+export { toEvents, foldAgUiEvents, applyJsonPatch, AguiError, AGUI_ERRORS } from './agui.js';
+export { BehaviorLog, redact, redactionComplete } from './history.js';
+export { ReviewStore, ReviewError } from './review.js';
+export { createOutboxEntry, planOutbox, dispatchOutbox, OUTBOX_ERRORS } from './outbox.js';
+export { hash, canonical } from './hash.js';
+export { createPreplanGate, AccessGateError } from './access.js';
+
+export type * from './types.js';
