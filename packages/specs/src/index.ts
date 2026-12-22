@@ -498,6 +498,79 @@ export interface MemoryPort {
   recall(query: string): Promise<Array<Record<string, JsonValue>>>;
 }
 
+// ── Memory runtime: closed, host-neutral provider contract ───────────────
+// Near (device-local) and far (host-controlled) memory are merged by the
+// runtime only through an injected provider. Operon defines the envelope
+// vocabulary below; it defines no storage, tenancy or identity model. Ticket
+// semantics (subject/device/query binding, expiry, single use, signature)
+// belong to the host and are carried as an opaque reference.
+
+export const MEMORY_PROVIDER_CONTRACT = 'operon.memory.provider' as const;
+
+export const MEMORY_SCHEMA_VERSIONS = Object.freeze({
+  ENVELOPE: 'operon.memory.envelope/1',
+  TICKET: 'operon.memory.ticket/1',
+  REQUEST: 'operon.memory.request/1',
+  ANSWER: 'operon.memory.answer/1',
+} as const);
+
+export const MEMORY_ORIGINS = Object.freeze(['local', 'remote'] as const);
+
+export const MEMORY_PROVIDER_REQUIRED_METHODS = Object.freeze(['recall'] as const);
+export const MEMORY_PROVIDER_OPTIONAL_METHODS = Object.freeze([
+  'describe', 'deviceId', 'ownerOf', 'propose',
+] as const);
+export const MEMORY_PROVIDER_FIELDS = Object.freeze([
+  'name', 'recall', 'describe', 'deviceId', 'ownerOf', 'propose',
+] as const);
+
+export const MEMORY_USABLE_STATES = Object.freeze(['active'] as const);
+export const MEMORY_ORIGIN_RANK = Object.freeze({ local: 0, remote: 1 } as const);
+
+export const MEMORY_LIMITS = Object.freeze({
+  maxItems: 16,
+  defaultMaxItems: 8,
+  maxQueryChars: 500,
+  maxTextChars: 2000,
+  maxIdChars: 256,
+  maxTicketChars: 4096,
+} as const);
+
+// Client-asserted identity or client-injected memory in a host API request is
+// refused: the provider's ownerOf()/deviceId() are the only authority.
+export const MEMORY_RESERVED_REQUEST_FIELDS = Object.freeze([
+  'memory', 'memories', 'items', 'owner', 'ownerId', 'subject', 'identity',
+  'userId', 'user', 'tenant', 'tenantId', 'device', 'deviceId',
+] as const);
+
+export const MEMORY_ERRORS = Object.freeze({
+  PROVIDER_INVALID: 'E_MEMORY_PROVIDER_INVALID',
+  PROVIDER_MISSING_METHOD: 'E_MEMORY_PROVIDER_MISSING_METHOD',
+  PROVIDER_FAILED: 'E_MEMORY_PROVIDER_FAILED',
+  REQUEST_INVALID: 'E_MEMORY_REQUEST_INVALID',
+  TICKET_MISSING: 'E_MEMORY_TICKET_MISSING',
+  TICKET_INVALID: 'E_MEMORY_TICKET_INVALID',
+  TICKET_EXPIRED: 'E_MEMORY_TICKET_EXPIRED',
+  TICKET_REPLAYED: 'E_MEMORY_TICKET_REPLAYED',
+  EVENT_INVALID: 'E_MEMORY_EVENT_INVALID',
+  ANSWER_INVALID: 'E_MEMORY_ANSWER_INVALID',
+} as const);
+
+export const MEMORY_TICKET_ERRORS = Object.freeze([
+  'E_MEMORY_TICKET_MISSING', 'E_MEMORY_TICKET_INVALID',
+  'E_MEMORY_TICKET_EXPIRED', 'E_MEMORY_TICKET_REPLAYED',
+] as const);
+
+export const MEMORY_AGUI = Object.freeze({
+  TRIGGER_NAME: 'on_interrupt',
+  ANSWER_TYPE: 'cloud.event',
+} as const);
+
+// Additive-within-major: a `/1` schema may gain optional fields; consumers
+// ignore unknown optional fields and providers accept absent ones. Removing or
+// re-meaning a field requires `/2`.
+export const MEMORY_SCHEMA_POLICY = 'additive-within-major' as const;
+
 export interface PolicyDecision {
   allow: boolean;
   reason?: string;
