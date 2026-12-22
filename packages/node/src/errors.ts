@@ -19,10 +19,13 @@ export const NODE_ERRORS = Object.freeze({
   ROUTE_UNKNOWN: 'E_NODE_ROUTE_UNKNOWN',
   METHOD_NOT_ALLOWED: 'E_NODE_METHOD_NOT_ALLOWED',
   INTERNAL: 'E_NODE_INTERNAL',
-});
+} as const);
 
 export class NodeError extends Error {
-  constructor(code, message, details = {}) {
+  code: string;
+  details: Record<string, unknown>;
+
+  constructor(code: string, message: string, details: Record<string, unknown> = {}) {
     super(message);
     this.name = 'NodeError';
     this.code = code;
@@ -31,7 +34,10 @@ export class NodeError extends Error {
 }
 
 export class StorageError extends Error {
-  constructor(code, message, details = {}) {
+  code: string;
+  details: Record<string, unknown>;
+
+  constructor(code: string, message: string, details: Record<string, unknown> = {}) {
     super(message);
     this.name = 'StorageError';
     this.code = code;

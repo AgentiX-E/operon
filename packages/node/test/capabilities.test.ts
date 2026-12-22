@@ -4,9 +4,10 @@ import {
   CAPABILITY_BITS, PROFILES, PROCESS_ROLES, BASE_BINS, NODE_ERRORS,
   isBit, processesUnder, processCount, resolveCapabilities,
   capabilityEcho, assertEcho, ambiguousBins, allBins,
-} from '../src/index.mjs';
+} from '../dist/index.js';
 
-const isCode = (code) => (err) => Boolean(err) && err.code === code;
+const isCode = (code: string) => (err: unknown): boolean =>
+  Boolean(err) && (err as { code?: unknown }).code === code;
 
 test('capability bits are the closed four, profiles are monotone and processes partition cleanly', () => {
   assert.deepEqual([...CAPABILITY_BITS], ['agent', 'gateway', 'sandbox', 'skills']);
@@ -14,8 +15,8 @@ test('capability bits are the closed four, profiles are monotone and processes p
   assert.equal(isBit('workflow'), false);
   assert.equal(isBit('agentRuns'), false);
   // core subset of memory subset of full
-  for (const bit of PROFILES.core) assert.equal(PROFILES.memory.includes(bit), true);
-  for (const bit of PROFILES.memory) assert.equal(PROFILES.full.includes(bit), true);
+  for (const bit of PROFILES.core!) assert.equal(PROFILES.memory!.includes(bit), true);
+  for (const bit of PROFILES.memory!) assert.equal(PROFILES.full!.includes(bit), true);
   assert.deepEqual(ambiguousBins(), []);
   assert.deepEqual(
     ambiguousBins({ agent: [{ bin: 'bin/x' }], gateway: [{ bin: 'bin/x' }, { bin: 'bin/y' }] }),
@@ -73,15 +74,17 @@ test('capability echo always carries four boolean keys and assertEcho refuses dr
   assert.deepEqual(Object.keys(echo), ['agent', 'gateway', 'sandbox', 'skills']);
   assert.deepEqual(echo, { agent: true, gateway: false, sandbox: false, skills: true });
   assert.deepEqual(assertEcho({ ...echo, gateway: false }), { ...echo, gateway: false });
-  assert.throws(() => assertEcho({ agent: true }), (err) => {
-    assert.equal(err.code, NODE_ERRORS.CAPABILITY_MISSING);
-    assert.deepEqual(err.details.extra, []);
-    assert.deepEqual(err.details.missing, ['gateway', 'sandbox', 'skills']);
+  assert.throws(() => assertEcho({ agent: true }), (err: unknown) => {
+    const e = err as { code?: unknown; details: { extra?: unknown; missing?: unknown } };
+    assert.equal(e.code, NODE_ERRORS.CAPABILITY_MISSING);
+    assert.deepEqual(e.details.extra, []);
+    assert.deepEqual(e.details.missing, ['gateway', 'sandbox', 'skills']);
     return true;
   });
-  assert.throws(() => assertEcho({ ...echo, agentRuns: true }), (err) => {
-    assert.equal(err.code, NODE_ERRORS.CAPABILITY_MISSING);
-    assert.deepEqual(err.details.extra, ['agentRuns']);
+  assert.throws(() => assertEcho({ ...echo, agentRuns: true }), (err: unknown) => {
+    const e = err as { code?: unknown; details: { extra?: unknown } };
+    assert.equal(e.code, NODE_ERRORS.CAPABILITY_MISSING);
+    assert.deepEqual(e.details.extra, ['agentRuns']);
     return true;
   });
   assert.throws(() => assertEcho(null), isCode(NODE_ERRORS.CAPABILITY_MISSING));

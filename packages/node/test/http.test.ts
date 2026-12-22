@@ -2,57 +2,109 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import https from 'node:https';
 import http from 'node:http';
+import type { IncomingMessage } from 'node:http';
+import type { RequestOptions as HttpsRequestOptions } from 'node:https';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Position, StoragePort } from '@agentix-e/operon-specs';
 import {
   NODE_ERRORS, NODE_HTTP_DEFAULTS, NODE_HTTP_ROUTES, createNodeServer, createNodeStorage,
-} from '../src/index.mjs';
+} from '../dist/index.js';
 
 const TLS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'tls');
-const pem = (name) => readFileSync(join(TLS_DIR, name), 'utf8');
+const pem = (name: string): string => readFileSync(join(TLS_DIR, name), 'utf8');
 const SERVER_TLS = Object.freeze({ key: pem('server.key'), cert: pem('server.pem'), ca: pem('ca.pem') });
 const TLS_ONLY = Object.freeze({ key: pem('server.key'), cert: pem('server.pem') });
 
-const request = (url, { method = 'GET', headers = {}, body, ...options } = {}) => new Promise((resolve, reject) => {
-  const transport = url.startsWith('https:') ? https : http;
-  const req = transport.request(url, { method, headers, ...options }, (res) => {
-    const chunks = [];
-    res.on('data', (chunk) => chunks.push(chunk));
-    res.on('end', () => resolve({
-      status: res.statusCode,
-      body: Buffer.concat(chunks).toString('utf8'),
-      json: () => JSON.parse(Buffer.concat(chunks).toString('utf8')),
-    }));
-  });
+interface RequestOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  ca?: string;
+  key?: string;
+  cert?: string;
+}
+
+interface HttpJson {
+  ok: boolean;
+  code: string;
+  message: string;
+  storage: { position: number; committedPosition: number; appliedPosition: number; epoch: number };
+  receipt: { position: number; replayed: boolean };
+}
+
+interface HttpResult {
+  status: number | undefined;
+  body: string;
+  json: () => HttpJson;
+}
+
+const request = (url: string, { method = 'GET', headers = {}, body, ...options }: RequestOptions = {}): Promise<HttpResult> => new Promise<HttpResult>((resolve, reject) => {
+  const chunks: Buffer[] = [];
+  const requestOptions: HttpsRequestOptions = { method, headers, ...options };
+  const onResponse = (res: IncomingMessage): void => {
+    res.on('data', (chunk: Buffer) => chunks.push(chunk));
+    res.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      resolve({
+        status: res.statusCode,
+        body: text,
+        json: () => JSON.parse(text) as unknown as HttpJson,
+      });
+    });
+  };
+  const req = url.startsWith('https:')
+    ? https.request(url, requestOptions, onResponse)
+    : http.request(url, requestOptions, onResponse);
   req.on('error', reject);
   if (body !== undefined) req.write(body);
   req.end();
 });
 
-const listen = async (storage, options = {}) => {
+type ServerStorage = Pick<StoragePort, 'position' | 'append'>;
+interface TlsInput {
+  readonly key?: unknown;
+  readonly cert?: unknown;
+  readonly ca?: unknown;
+}
+interface ListenOptions {
+  readonly host?: string;
+  readonly port?: number;
+  readonly tls?: TlsInput | null;
+  readonly maxBodyBytes?: number;
+}
+
+const asPosition = (value: number): Position => value as unknown as Position;
+
+const listen = async (storage: ServerStorage, options: ListenOptions = {}) => {
   const server = createNodeServer({ storage, ...options });
   const address = await server.listen();
   return { server, address };
 };
+
+const errorCode = (err: unknown): unknown =>
+  (err as { code?: unknown } | null | undefined)?.code;
 
 test('createNodeServer validates the storage port, body limit and TLS material', () => {
   assert.deepEqual(NODE_HTTP_DEFAULTS, { host: '127.0.0.1', port: 0, maxBodyBytes: 1048576 });
   assert.deepEqual(NODE_HTTP_ROUTES, ['GET /node/position', 'POST /node/append']);
   const storage = createNodeStorage();
   assert.throws(() => createNodeServer(), TypeError);
-  assert.throws(() => createNodeServer({ storage: null }), TypeError);
-  assert.throws(() => createNodeServer({ storage: {} }), TypeError);
-  assert.throws(() => createNodeServer({ storage: { position: async () => ({}) } }), TypeError);
-  const configError = (err) => {
-    assert.equal(err?.code, NODE_ERRORS.CONFIG, `expected ${NODE_ERRORS.CONFIG}, got ${err?.code}`);
+  assert.throws(() => createNodeServer({ storage: null } as unknown as Parameters<typeof createNodeServer>[0]), TypeError);
+  assert.throws(() => createNodeServer({ storage: {} } as unknown as Parameters<typeof createNodeServer>[0]), TypeError);
+  assert.throws(() => createNodeServer({ storage: { position: async () => ({}) } } as unknown as Parameters<typeof createNodeServer>[0]), TypeError);
+  const configError = (err: unknown): boolean => {
+    const code = errorCode(err);
+    assert.equal(code, NODE_ERRORS.CONFIG, `expected ${NODE_ERRORS.CONFIG}, got ${String(code)}`);
     return true;
   };
   assert.throws(() => createNodeServer({ storage, maxBodyBytes: 0 }), configError);
   assert.throws(() => createNodeServer({ storage, maxBodyBytes: 1.5 }), configError);
-  for (const tls of ['x', [], { key: '   ', cert: 'c' }, { key: 'k', cert: '' },
-    { key: 'k', cert: 'c', ca: ' ' }, { key: 'k', cert: 'c', ca: 7 }]) {
-    assert.throws(() => createNodeServer({ storage, tls }), configError);
+  const badTls: unknown[] = ['x', [], { key: '   ', cert: 'c' }, { key: 'k', cert: '' },
+    { key: 'k', cert: 'c', ca: ' ' }, { key: 'k', cert: 'c', ca: 7 }];
+  for (const tls of badTls) {
+    assert.throws(() => createNodeServer({ storage, tls } as unknown as Parameters<typeof createNodeServer>[0]), configError);
   }
 });
 
@@ -154,9 +206,14 @@ test('the node listener refuses malformed routes, methods and bodies with named 
 });
 
 test('storage refusals keep their status and unknown failures become an internal refusal', async () => {
-  let next = null;
-  const storage = {
-    position: async () => ({ position: 0, committedPosition: 0, appliedPosition: 0, epoch: 0 }),
+  let next: unknown = null;
+  const storage: ServerStorage = {
+    position: async () => ({
+      position: asPosition(0),
+      committedPosition: asPosition(0),
+      appliedPosition: asPosition(0),
+      epoch: 0,
+    }),
     append: async () => { throw next; },
   };
   const { server, address } = await listen(storage);

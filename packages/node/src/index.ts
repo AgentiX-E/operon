@@ -15,17 +15,19 @@
 export {
   STORAGE_METHODS, STORAGE_ERRORS, STORAGE_IDEMPOTENCY_SCOPES,
 } from '@agentix-e/operon-specs';
-export { NodeError, NODE_ERRORS, StorageError, STORAGE_ERROR_CODES } from './errors.mjs';
-export { canonical, hash } from './hash.mjs';
+export { NodeError, NODE_ERRORS, StorageError, STORAGE_ERROR_CODES } from './errors.js';
+export { canonical, hash } from './hash.js';
 export {
   CAPABILITY_BITS, PROFILES, PROCESS_ROLES, BASE_BINS,
   isBit, processesUnder, processCount, resolveCapabilities,
   capabilityEcho, assertEcho, ambiguousBins, allBins,
-} from './capabilities.mjs';
-export { createNodeStorage } from './storage.mjs';
-export { CLOCKS, SANDBOX_TIERS, validateStoragePort, createAssembly } from './assembly.mjs';
-export { NODE_HTTP_DEFAULTS, NODE_HTTP_ROUTES, createNodeServer } from './http.mjs';
+} from './capabilities.js';
+export { createNodeStorage } from './storage.js';
+export { CLOCKS, SANDBOX_TIERS, validateStoragePort, createAssembly } from './assembly.js';
+export { NODE_HTTP_DEFAULTS, NODE_HTTP_ROUTES, createNodeServer } from './http.js';
 export {
   SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions,
   loadTlsMaterial, startServe,
-} from './serve.mjs';
+} from './serve.js';
+
+export type * from './types.js';
