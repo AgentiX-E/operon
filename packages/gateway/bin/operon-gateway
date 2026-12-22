@@ -19,8 +19,8 @@ import { pathToFileURL } from 'node:url';
 import {
   GATEWAY_ROUTES, LinkageBus, STREAM_ERRORS, ViewRegistry, createGatewayServer,
   loadServeConfig, loadTlsMaterial, parseServeArgs, resolveServeOptions, startServe,
-} from '../src/index.mjs';
-import { createHost } from '../host/index.mjs';
+} from '../dist/index.js';
+import { createHost } from '../dist/host/index.js';
 
 const output = (value, code) => {
   process.stdout.write(`${JSON.stringify(value)}\n`);

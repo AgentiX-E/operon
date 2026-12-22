@@ -1,23 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ViewRegistry, LinkageBus, createGatewayServer } from '../src/index.mjs';
+import { ViewRegistry, LinkageBus, createGatewayServer } from '../dist/index.js';
+import type { Frame, Gateway } from '../dist/index.js';
 import {
   createFileSessionStore, createGrantPdp, createFileDecisionStore, createHost,
   createReviewBoard, REVIEW_BOARD_PENDING_MAX,
   createFileDraftStore, DRAFT_FILE_VERSION, DRAFT_MAX_ENTRIES,
   HOST_ERRORS, PDP_EFFECTS,
-} from '../host/index.mjs';
-import { DRAFT_KEY_MAX, DRAFT_VALUE_MAX, STREAM_ERRORS } from '../src/index.mjs';
+} from '../dist/host/index.js';
+import type { DispatchSummary } from '../dist/host/index.js';
+import { DRAFT_KEY_MAX, DRAFT_VALUE_MAX, STREAM_ERRORS } from '../dist/index.js';
 
-const isCode = (code) => (err) => {
-  assert.equal(err?.code, code, `expected ${code}, got ${err?.code}: ${err?.message}`);
+const errorCode = (err: unknown): unknown => {
+  if (err !== null && typeof err === 'object' && 'code' in err) return (err as { code?: unknown }).code;
+  return undefined;
+};
+const isCode = (code: string) => (err: unknown): boolean => {
+  const actual = errorCode(err);
+  const message = err instanceof Error ? err.message : String(err);
+  assert.equal(actual, code, `expected ${code}, got ${String(actual)}: ${message}`);
   return true;
 };
 
-const withDir = (fn) => {
+const withDir = <T>(fn: (dir: string) => T): T => {
   const dir = mkdtempSync(join(tmpdir(), 'operon-host-'));
   try {
     return fn(dir);
@@ -26,7 +34,24 @@ const withDir = (fn) => {
   }
 };
 
-const snapshot = (dir, name) => readFileSync(join(dir, name), 'utf8');
+const snapshot = (dir: string, name: string) => readFileSync(join(dir, name), 'utf8');
+const streamSnapshotOf = (response: { body: Record<string, unknown> }) => response.body.snapshot as { lsn: number; views?: unknown };
+
+interface DraftFileEntry {
+  rev: number;
+  value: string;
+}
+
+interface DraftFileBucket {
+  seq: number;
+  entries: Record<string, DraftFileEntry>;
+  tombstones: Record<string, number>;
+}
+
+interface DraftFileShape {
+  version: number;
+  users: Record<string, DraftFileBucket>;
+}
 
 test('the file-backed session store issues opaque handles, stores only digests and survives reload', () => {
   withDir((dir) => {
@@ -55,11 +80,11 @@ test('the file-backed session store issues opaque handles, stores only digests a
 
     // A fresh instance on the same file resolves the same handle (restart).
     const reloaded = createFileSessionStore({ file: join(dir, 'sessions.json'), ttlMs: 500, clock: () => at });
-    assert.equal(reloaded.get(issued.handle).sub, 'user-1');
+    assert.equal(reloaded.get(issued.handle)?.sub, 'user-1');
 
     // Expiry is checked against the injected clock: at expiresAt it is gone.
     at = 1_499;
-    assert.equal(reloaded.get(issued.handle).sub, 'user-1');
+    assert.equal(reloaded.get(issued.handle)?.sub, 'user-1');
     at = 1_500;
     assert.equal(reloaded.get(issued.handle), null);
     assert.equal(reloaded.revoke(issued.handle), false);
@@ -79,9 +104,10 @@ test('sessions can be revoked, the revocation persists, and a per-session ttl ov
     assert.equal(store.revoke(first.handle), false);
     const reloaded = createFileSessionStore({ file: join(dir, 's.json'), clock: () => at });
     assert.equal(reloaded.get(first.handle), null);
-    assert.equal(reloaded.get(short.handle).sub, 'u2');
-    assert.deepEqual(Object.keys(reloaded.get(short.handle)), ['sub', 'roles', 'tenant', 'email', 'department']);
-    assert.deepEqual(reloaded.get(short.handle).roles, []);
+    assert.equal(reloaded.get(short.handle)?.sub, 'u2');
+    const resolved = reloaded.get(short.handle);
+    assert.deepEqual(Object.keys(resolved ?? {}), ['sub', 'roles', 'tenant', 'email', 'department']);
+    assert.deepEqual(resolved?.roles, []);
   });
 });
 
@@ -137,6 +163,51 @@ test('the session store refuses malformed subjects, invalid options and corrupt 
         JSON.stringify(subject),
       );
     }
+
+    // The rest of the stored record is validated as a closed shape too:
+    // non-object records and subjects, malformed roles, and non-numeric
+    // timestamps must all be refused before an entry is ever used.
+    const malformedRecords = [
+      { version: 1, sessions: { d: null } },
+      { version: 1, sessions: { d: { subject: [], createdAt: 1, expiresAt: 2, revokedAt: null } } },
+      { version: 1, sessions: { d: { subject: { sub: 'u', roles: 'admin' }, createdAt: 1, expiresAt: 2, revokedAt: null } } },
+      { version: 1, sessions: { d: { subject: { sub: 'u', roles: [''] }, createdAt: 1, expiresAt: 2, revokedAt: null } } },
+      { version: 1, sessions: { d: { subject: { sub: 'u', roles: [] }, createdAt: '1', expiresAt: 2, revokedAt: null } } },
+      { version: 1, sessions: { d: { subject: { sub: 'u', roles: [] }, createdAt: 1, expiresAt: null, revokedAt: null } } },
+    ];
+    for (const payload of malformedRecords) {
+      writeFileSync(corrupt, JSON.stringify(payload));
+      assert.throws(() => createFileSessionStore({ file: corrupt, clock: () => 1 }), isCode(HOST_ERRORS.SESSION_STORE));
+    }
+
+    assert.throws(
+      () => createFileSessionStore({ file, handleSource: 'not-a-function' }),
+      isCode(HOST_ERRORS.INPUT),
+    );
+    const blankSource = createFileSessionStore({
+      file: join(dir, 'blank-handles.json'),
+      clock: () => 1,
+      handleSource: () => '',
+    });
+    assert.throws(() => blankSource.issue({ sub: 'u' }), isCode(HOST_ERRORS.SESSION_STORE));
+  });
+});
+
+test('the session store redraws a handle whose digest is already issued', () => {
+  withDir((dir) => {
+    const drawn = ['repeated', 'repeated', 'fresh'];
+    let index = 0;
+    const store = createFileSessionStore({
+      file: join(dir, 'collision.json'),
+      clock: () => 1,
+      handleSource: () => drawn[Math.min(index++, drawn.length - 1)] as string,
+    });
+    const first = store.issue({ sub: 'u1' });
+    assert.equal(first.handle, 'repeated');
+    // The second draw collides with the first and is redrawn before issuing.
+    const second = store.issue({ sub: 'u2' });
+    assert.equal(second.handle, 'fresh');
+    assert.notEqual(first.handle, second.handle);
   });
 });
 
@@ -200,6 +271,43 @@ test('the reference pdp is total, orderless and deny-overrides', () => {
   assert.equal(open.authorize({ subject: { type: 'user', id: 'u', roles: [] }, action: 'anything', resource: { type: 'x' } }).effect, 'permit');
 });
 
+test('the reference pdp narrows by subject and resource type and keeps policy order deterministic', () => {
+  const pdp = createGrantPdp({ policies: [
+    { id: 'b.rule', effect: 'permit', action: { names: ['ordered'] } },
+    { id: 'agent.write', effect: 'permit', action: { names: ['write'] }, subject: { types: ['agent'] }, resource: { types: ['document'] } },
+    { id: 'any.subject', effect: 'permit', action: { names: ['read'] }, subject: {}, resource: {} },
+    { id: 'a.rule', effect: 'permit', action: { names: ['ordered'] } },
+  ] });
+  // A subject type that matches and a resource type that matches permit.
+  const permitted = pdp.authorize({ subject: { type: 'agent', id: 'a1' }, action: 'write', resource: { type: 'document' } });
+  assert.equal(permitted.effect, 'permit');
+  assert.deepEqual(permitted.policyIds, ['agent.write']);
+  // A subject type outside the policy's list does not match.
+  const wrongSubject = pdp.authorize({ subject: { type: 'user', id: 'u1' }, action: 'write', resource: { type: 'document' } });
+  assert.equal(wrongSubject.effect, 'reject');
+  assert.equal(wrongSubject.reason, 'NO_MATCHING_POLICY');
+  // A resource type outside the policy's list does not match either.
+  const wrongResource = pdp.authorize({ subject: { type: 'agent', id: 'a1' }, action: 'write', resource: { type: 'folder' } });
+  assert.equal(wrongResource.effect, 'reject');
+  assert.equal(wrongResource.reason, 'NO_MATCHING_POLICY');
+  // A subject with no roles and a resource with no types still normalise.
+  const openShape = pdp.authorize({ subject: { type: 'user', id: 'u1' }, action: 'read', resource: { type: 'x' } });
+  assert.equal(openShape.effect, 'permit');
+  assert.deepEqual(openShape.policyIds, ['any.subject']);
+  // Matching policies are listed in id order.
+  const ordered = pdp.authorize({ subject: { type: 'user', id: 'u1' }, action: 'ordered', resource: { type: 'x' } });
+  assert.deepEqual(ordered.policyIds, ['a.rule', 'b.rule']);
+  // When a permit and a reject both match, deny wins over the permit.
+  const contested = createGrantPdp({ policies: [
+    { id: 'z.permit', effect: 'permit', action: { names: ['do'] } },
+    { id: 'a.deny', effect: 'reject', action: { names: ['do'] } },
+  ] });
+  const denied = contested.authorize({ subject: { type: 'user', id: 'u1' }, action: 'do', resource: { type: 'x' } });
+  assert.equal(denied.effect, 'reject');
+  assert.equal(denied.reason, 'DENY_POLICY');
+  assert.deepEqual(denied.policyIds, ['a.deny', 'z.permit']);
+});
+
 test('the reference pdp validates its policy set and its requests as closed shapes', () => {
   const bad = [
     undefined,
@@ -252,7 +360,7 @@ test('the decision authority persists decisions and survives a new instance', ()
     assert.equal(store.get(''), null);
     // Mutating the input after put does not change what was recorded.
     decision.policyIds.push('tampered');
-    assert.deepEqual(store.get('sha256:abc').policyIds, ['select.operator']);
+    assert.deepEqual(store.get('sha256:abc')?.policyIds, ['select.operator']);
     const reloaded = createFileDecisionStore({ file });
     assert.deepEqual(reloaded.get('sha256:abc'), {
       effect: 'permit',
@@ -272,13 +380,35 @@ test('the decision authority persists decisions and survives a new instance', ()
     assert.throws(() => createFileDecisionStore({ file: corrupt }), isCode(HOST_ERRORS.DECISION_STORE));
     writeFileSync(corrupt, JSON.stringify({ version: 1, decisions: { a: { evaluationId: 'b', effect: 'permit' } } }));
     assert.throws(() => createFileDecisionStore({ file: corrupt }), isCode(HOST_ERRORS.DECISION_STORE));
+    for (const shape of [
+      'null',
+      '[]',
+      JSON.stringify({ version: 2, decisions: {} }),
+      JSON.stringify({ version: 1, decisions: [] }),
+    ]) {
+      writeFileSync(corrupt, shape);
+      assert.throws(() => createFileDecisionStore({ file: corrupt }), isCode(HOST_ERRORS.DECISION_STORE));
+    }
+  });
+});
+
+test('a failed atomic decision write removes its temporary file and rethrows the filesystem error', () => {
+  withDir((dir) => {
+    const file = join(dir, 'decisions.json');
+    const store = createFileDecisionStore({ file });
+    mkdirSync(file);
+    assert.throws(
+      () => store.put({ evaluationId: 'e1', effect: 'permit' }),
+      (error: unknown) => error instanceof Error && (error as { code?: string }).code === 'EISDIR',
+    );
+    assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith('.tmp')), []);
   });
 });
 
 test('an assembled host runs the real gateway over real ports: issue, permit, deny, revoke, reload', () => {
   withDir((dir) => {
-    const performed = [];
-    const frames = [];
+    const performed: DispatchSummary[] = [];
+    const frames: Frame[] = [];
     const host = createHost({
       dir,
       policies: [
@@ -362,16 +492,16 @@ test('an assembled host runs the real gateway over real ports: issue, permit, de
       bus: new LinkageBus({ capacity: 8 }),
       dispatch: () => ({ performed: true }),
     });
-    assert.equal(again.sessions.get(operator.handle).sub, 'u1');
+    assert.equal(again.sessions.get(operator.handle)?.sub, 'u1');
     assert.equal(again.sessions.get(viewer.handle), null);
     const reloadedDecision = again.decisions.get(allowed.body.evaluationId);
-    assert.equal(reloadedDecision.action, 'view.select');
+    assert.equal(reloadedDecision?.action, 'view.select');
     // The reloaded dispatcher re-reads that decision and performs the action.
     const redispatch = again.dispatcher.dispatch({
       opId: 'op-1',
       actionId: 'view.select',
       args: null,
-      evaluationId: allowed.body.evaluationId,
+      evaluationId: allowed.body.evaluationId as string,
       actorScope: 'tenant:t1',
     });
     assert.deepEqual(redispatch, { performed: true });
@@ -457,21 +587,21 @@ test('the review board applies thread, batch, reply, resolve and decide actions 
     args: boardArgs({ threadId: 'th-1', body: 'fixed' }),
     actor: 'alice',
   });
-  assert.deepEqual(replied.threads[1].replies, [{ author: 'alice', body: 'fixed' }]);
+  assert.deepEqual(replied.threads[1]?.replies, [{ author: 'alice', body: 'fixed' }]);
 
   const anon = board.apply({
     actionId: 'review.reply',
     args: boardArgs({ threadId: 'th-1', body: 'anonymous note' }),
   });
-  assert.deepEqual(anon.threads[1].replies[1], { author: null, body: 'anonymous note' });
+  assert.deepEqual(anon.threads[1]?.replies[1], { author: null, body: 'anonymous note' });
 
   const resolved = board.apply({
     actionId: 'review.resolve',
     args: boardArgs({ threadId: 'th-1' }),
     actor: 'bob',
   });
-  assert.equal(resolved.threads[1].status, 'closed');
-  assert.equal(resolved.threads[1].resolvedBy, 'bob');
+  assert.equal(resolved.threads[1]?.status, 'closed');
+  assert.equal(resolved.threads[1]?.resolvedBy, 'bob');
   assert.equal(resolved.openCount, 3);
 
   const decided = board.apply({
@@ -508,7 +638,7 @@ test('the review board applies thread, batch, reply, resolve and decide actions 
     actionId: 'review.thread',
     args: boardArgs({ file: 'docs/a.md', line: 10, body: 'x' }),
   });
-  assert.equal(added.threads[1].id, 'th-3');
+  assert.equal(added.threads[1]?.id, 'th-3');
 });
 
 test('the review board validates actions, context and documents and rejects invalid ones loudly', () => {
@@ -578,6 +708,12 @@ test('the review board validates actions, context and documents and rejects inva
   assert.throws(() => board.apply({ actionId: 'review.resolve', args: boardArgs({ threadId: 'missing' }) }), isReviewCode);
   assert.throws(() => board.apply({ actionId: 'review.resolve', args: boardArgs({ threadId: 'th-2' }) }), isReviewCode);
   assert.throws(() => board.apply({ actionId: 'review.decide', args: boardArgs({ decision: 'reject' }) }), isReviewCode);
+  assert.throws(() => createReviewBoard({ review: boardDoc() }).apply({
+    actionId: 'review.decide', args: boardArgs({ decision: 'reject' }),
+  }), isReviewCode);
+  assert.throws(() => createReviewBoard({ review: boardDoc() }).apply({
+    actionId: 'review.decide', args: boardArgs(),
+  }), isReviewCode);
   assert.throws(() => board.apply({ actionId: 'review.submit', args: boardArgs({ comments: 'x' }) }), isReviewCode);
   assert.equal(JSON.stringify(board.snapshot()), before, 'rejected actions leave the snapshot untouched');
 
@@ -600,6 +736,10 @@ test('the review board validates actions, context and documents and rejects inva
   assert.throws(() => createReviewBoard({ review: { ...boardDoc(), files: [{ path: 'a', hunks: [{ oldStart: 0, newStart: 0, lines: [{ kind: 'x', content: '' }] }] }] } }), isCode(HOST_ERRORS.INPUT));
   assert.throws(() => createReviewBoard({ review: { ...boardDoc(), threads: [{ id: '' }] } }), isCode(HOST_ERRORS.INPUT));
   assert.throws(() => createReviewBoard({ review: { ...boardDoc(), threads: [{ id: 'a' }, { id: 'a' }] } }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: { ...boardDoc(), threads: [
+    { id: 'dup', anchor: { file: 'docs/a.md', line: 10, quote: 'same' } },
+    { id: 'dup', anchor: { file: 'docs/a.md', line: 10, quote: 'same' } },
+  ] } }), isCode(HOST_ERRORS.INPUT));
   assert.throws(() => createReviewBoard({ review: { ...boardDoc(), threads: [{ id: 'a', status: 'x', anchor: { file: 'f', line: 1, quote: 'q' } }] } }), isCode(HOST_ERRORS.INPUT));
   assert.throws(() => createReviewBoard({ review: { ...boardDoc(), threads: [{ id: 'a', anchor: { file: '', line: 1, quote: 'q' } }] } }), isCode(HOST_ERRORS.INPUT));
   assert.throws(() => createReviewBoard({ review: { ...boardDoc(), threads: [{ id: 'a', anchor: { file: 'f', line: 1, quote: 'q' }, replies: 'x' }] } }), isCode(HOST_ERRORS.INPUT));
@@ -620,11 +760,11 @@ test('the review board validates actions, context and documents and rejects inva
     },
   });
   const snap = defaults.snapshot();
-  assert.equal(snap.files[0].status, 'modified');
-  assert.deepEqual(snap.files[0].hunks, []);
-  assert.equal(snap.threads[0].status, 'open');
-  assert.deepEqual(snap.threads[0].replies, [{ author: null, body: 'hello' }]);
-  assert.equal(snap.threads[0].resolvedBy, null);
+  assert.equal(snap.files[0]?.status, 'modified');
+  assert.deepEqual(snap.files[0]?.hunks, []);
+  assert.equal(snap.threads[0]?.status, 'open');
+  assert.deepEqual(snap.threads[0]?.replies, [{ author: null, body: 'hello' }]);
+  assert.equal(snap.threads[0]?.resolvedBy, null);
 });
 
 
@@ -664,7 +804,7 @@ test('the file-backed draft store isolates users, persists drafts and enforces i
     // The file keys users by a digest: no handle, sub or tenant is stored in
     // plaintext, while the draft text itself is the value the user wrote.
     const raw = snapshot(dir, 'drafts.json');
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(raw) as DraftFileShape;
     assert.equal(parsed.version, DRAFT_FILE_VERSION);
     assert.equal(parsed.version, 2);
     assert.equal(Object.keys(parsed.users).length, 3);
@@ -673,8 +813,11 @@ test('the file-backed draft store isolates users, persists drafts and enforces i
       assert.deepEqual(Object.keys(bucket).sort(), ['entries', 'seq', 'tombstones']);
     }
     const aliceBucket = Object.values(parsed.users).find((bucket) => bucket.entries[DRAFT_KEY]?.value === 'first');
-    assert.deepEqual(Object.keys(aliceBucket.entries[DRAFT_KEY]).sort(), ['rev', 'value']);
-    assert.equal(aliceBucket.entries[DRAFT_KEY].rev, 1);
+    assert.ok(aliceBucket);
+    const aliceEntry = aliceBucket.entries[DRAFT_KEY];
+    assert.ok(aliceEntry);
+    assert.deepEqual(Object.keys(aliceEntry).sort(), ['rev', 'value']);
+    assert.equal(aliceEntry.rev, 1);
     assert.equal(raw.includes('alice'), false);
     assert.equal(raw.includes('"bob"'), false);
     assert.equal(raw.includes('t1'), false);
@@ -707,14 +850,19 @@ test('the file-backed draft store isolates users, persists drafts and enforces i
       entries: {},
       tombstones: { 'operon.review.pending.v1:rev-1:r2:d-abc': 5, [DRAFT_KEY]: 6 },
     });
-    const remaining = JSON.parse(snapshot(dir, 'drafts.json'));
+    const remaining = JSON.parse(snapshot(dir, 'drafts.json')) as DraftFileShape;
     assert.equal(JSON.stringify(remaining.users).includes('again'), false);
     const afterDeletes = Object.values(remaining.users).find((bucket) => bucket.tombstones[DRAFT_KEY] === 6);
+    assert.ok(afterDeletes);
     assert.deepEqual(afterDeletes.entries, {});
     assert.deepEqual(afterDeletes.tombstones, {
       'operon.review.pending.v1:rev-1:r2:d-abc': 5,
       [DRAFT_KEY]: 6,
     });
+
+    // A subject with no tenant is its own bucket rather than an error.
+    assert.equal(reloaded.set({ sub: 'dave' }, 'k1', 'no tenant'), true);
+    assert.deepEqual(reloaded.list({ sub: 'dave' }), { revision: 1, entries: { k1: 'no tenant' }, tombstones: {} });
 
     // A per-store entry cap refuses a new key but lets an existing key update.
     const tiny = createFileDraftStore({ file: join(dir, 'tiny.json'), maxEntries: 1 });
@@ -768,9 +916,8 @@ test('the file-backed draft store isolates users, persists drafts and enforces i
     // A damaged or over-capacity file is refused, never read as empty (which
     // would let the next write erase every draft).
     const digest = 'a'.repeat(64);
-    const bucket = (fields) => ({ version: 2, users: { [digest]: fields } });
-    const entry = (value, rev = 1) => ({ entries: { k: { rev, value } }, seq: 1, tombstones: {} });
-    const corrupts = [
+    const bucket = (fields: unknown) => ({ version: 2, users: { [digest]: fields } });
+    const corrupts: Array<[string, (number | 'ok')?]> = [
       ['not json'],
       [JSON.stringify({ version: 1, users: {} })],
       [JSON.stringify({ version: 2, users: [] })],
@@ -845,7 +992,7 @@ test('the assembled host wires the draft route to per-user storage across sessio
     assert.notEqual(first.handle, second.handle);
     assert.equal(Object.isFrozen(host.drafts), true);
 
-    const post = (session, body) => host.gateway.handle({
+    const post = (session: string, body: unknown) => host.gateway.handle({
       method: 'POST',
       path: '/gateway/drafts',
       headers: { 'x-operon-session': session },
@@ -914,10 +1061,10 @@ test('the assembled host enforces session liveness on stream and snapshot routes
       bus: new LinkageBus({ capacity: 8 }),
     });
     const host = makeHost();
-    const streamOf = (gateway, handle) => gateway.handle({
+    const streamOf = (gateway: Gateway, handle: string) => gateway.handle({
       method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': handle },
     });
-    const snapOf = (gateway, handle) => gateway.handle({
+    const snapOf = (gateway: Gateway, handle: string) => gateway.handle({
       method: 'GET', path: '/gateway/snapshot/run.account', headers: { 'x-operon-session': handle },
     });
 
@@ -926,7 +1073,7 @@ test('the assembled host enforces session liveness on stream and snapshot routes
     const ok = streamOf(host.gateway, live.handle);
     assert.equal(ok.status, 200);
     assert.equal(ok.body.mode, 'snapshot');
-    assert.equal(ok.body.snapshot.lsn, 1);
+    assert.equal(streamSnapshotOf(ok).lsn, 1);
     assert.equal(snapOf(host.gateway, live.handle).status, 200);
 
     // Revocation is enforced on every session-addressed route and evicts the retained window.
@@ -954,11 +1101,11 @@ test('the assembled host enforces session liveness on stream and snapshot routes
     const adopted = streamOf(restarted.gateway, survivor.handle);
     assert.equal(adopted.status, 200);
     assert.equal(adopted.body.mode, 'snapshot');
-    assert.equal(adopted.body.snapshot.lsn, 0);
+    assert.equal(streamSnapshotOf(adopted).lsn, 0);
     restarted.gateway.push({ sessionId: survivor.handle, viewId: 'run.account', payload: { n: 4 } });
     const afterPush = streamOf(restarted.gateway, survivor.handle);
-    assert.equal(afterPush.body.snapshot.lsn, 1);
-    assert.deepEqual(afterPush.body.snapshot.views, { 'run.account': { n: 4 } });
+    assert.equal(streamSnapshotOf(afterPush).lsn, 1);
+    assert.deepEqual(streamSnapshotOf(afterPush).views, { 'run.account': { n: 4 } });
     // The drafts route uses the same adopted session after a restart.
     const draft = restarted.gateway.handle({
       method: 'POST',
@@ -988,7 +1135,7 @@ test('the gateway HTTP edge refuses a revoked session and serves a live one over
     assert.equal(host.sessions.revoke(doomed.handle), true);
     server = createGatewayServer({ gateway: host.gateway, port: 0 });
     const listening = await server.listen();
-    const get = (path, handle) => fetch(`${listening.url}${path}`, { headers: { 'x-operon-session': handle } });
+    const get = (path: string, handle: string) => fetch(`${listening.url}${path}`, { headers: { 'x-operon-session': handle } });
 
     const ok = await get('/gateway/stream', live.handle);
     assert.equal(ok.status, 200);
@@ -1007,6 +1154,35 @@ test('the gateway HTTP edge refuses a revoked session and serves a live one over
     if (server) await server.closeNow();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('the host refuses a draft request when the session expires between liveness and resolution', () => {
+  withDir((dir) => {
+    let calls = 0;
+    const times = [1_000, 1_049, 1_050];
+    const host = createHost({
+      policies: [],
+      views: new ViewRegistry(),
+      bus: new LinkageBus(),
+      sessions: createFileSessionStore({
+        file: join(dir, 'sessions.json'),
+        ttlMs: 50,
+        clock: () => times[Math.min(calls++, times.length - 1)] as number,
+      }),
+      decisions: createFileDecisionStore({ file: join(dir, 'decisions.json') }),
+      drafts: createFileDraftStore({ file: join(dir, 'drafts.json') }),
+    });
+    const issued = host.openSession({ sub: 'u1', roles: ['operator'], tenant: 't1' });
+    assert.equal(issued.expiresAt, 1_050);
+    const response = host.gateway.handle({
+      method: 'POST',
+      path: '/gateway/drafts',
+      headers: { 'x-operon-session': issued.handle },
+      body: { op: 'list' },
+    });
+    assert.equal(response.status, 404);
+    assert.equal(response.body.code, STREAM_ERRORS.SESSION_UNKNOWN);
+  });
 });
 
 test('the host accepts injected session, decision and draft stores without a directory', () => {
@@ -1038,8 +1214,8 @@ test('the host accepts injected session, decision and draft stores without a dir
     assert.equal(host.drafts, drafts);
 
     const issued = host.openSession({ sub: 'u1', roles: ['operator'], tenant: 't1' });
-    assert.equal(sessions.get(issued.handle).sub, 'u1');
-    const post = (body) => host.gateway.handle({
+    assert.equal(sessions.get(issued.handle)?.sub, 'u1');
+    const post = (body: unknown) => host.gateway.handle({
       method: 'POST',
       path: '/gateway/drafts',
       headers: { 'x-operon-session': issued.handle },
@@ -1055,7 +1231,7 @@ test('the host accepts injected session, decision and draft stores without a dir
     });
     assert.equal(allowed.status, 202);
     assert.equal(performed.length, 1);
-    assert.equal(decisions.get(allowed.body.evaluationId).action, 'view.select');
+    assert.equal(decisions.get(allowed.body.evaluationId)?.action, 'view.select');
 
     // Only the injected files exist: the server keeps no hidden default state directory.
     assert.deepEqual(readdirSync(dir).sort(), ['injected-decisions.json', 'injected-drafts.json', 'injected-sessions.json']);

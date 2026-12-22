@@ -11,14 +11,33 @@ import {
   Gateway, LinkageBus, ViewRegistry,
   SERVE_DEFAULTS, SERVE_SIGNALS, STREAM_ERRORS,
   createGatewayServer, loadServeConfig, loadTlsMaterial, parseServeArgs, resolveServeOptions, startServe,
-} from '../src/index.mjs';
+} from '../dist/index.js';
 
-const isCode = (code) => (err) => {
-  assert.equal(err?.code, code, `expected ${code}, got ${err?.code}: ${err?.message}`);
+interface ServeLine {
+  ok?: boolean;
+  service?: string;
+  event?: string;
+  host?: string;
+  port?: number;
+  url?: string;
+  signal?: string;
+  forced?: boolean;
+  code?: string;
+  [key: string]: unknown;
+}
+
+const errorCode = (err: unknown): unknown => {
+  if (err !== null && typeof err === 'object' && 'code' in err) return (err as { code?: unknown }).code;
+  return undefined;
+};
+const isCode = (code: string) => (err: unknown): boolean => {
+  const actual = errorCode(err);
+  const message = err instanceof Error ? err.message : String(err);
+  assert.equal(actual, code, `expected ${code}, got ${String(actual)}: ${message}`);
   return true;
 };
 
-const withTempDir = async (fn) => {
+const withTempDir = async <T>(fn: (dir: string) => T | Promise<T>): Promise<T> => {
   const dir = mkdtempSync(join(tmpdir(), 'operon-gateway-serve-'));
   try {
     return await fn(dir);
@@ -28,22 +47,25 @@ const withTempDir = async (fn) => {
 };
 
 const capture = () => {
-  const chunks = [];
+  const chunks: string[] = [];
   return {
     chunks,
-    stdout: { write(chunk) { chunks.push(chunk); return true; } },
-    lines: () => chunks.join('').split('\n').filter(Boolean).map((line) => JSON.parse(line)),
+    stdout: { write(chunk: string) { chunks.push(chunk); return true; } },
+    lines: (): ServeLine[] => chunks.join('').split('\n').filter(Boolean).map((line) => JSON.parse(line) as ServeLine),
   };
 };
 
 const ADDRESS = Object.freeze({ host: '127.0.0.1', port: 43124, url: 'http://127.0.0.1:43124' });
-const fakeServer = (overrides = {}) => ({
+const fakeServer = (overrides: { listen?: unknown; close?: unknown; closeNow?: unknown } = {}) => ({
   listen: async () => ADDRESS,
   close: async () => {},
   closeNow: async () => {},
   ...overrides,
 });
 const OPTIONS = Object.freeze({ host: '127.0.0.1', port: 0, shutdownTimeoutMs: 50 });
+const jsonOf = async <T>(response: Response): Promise<T> => await response.json() as T;
+const codeOf = async (response: Response): Promise<string> => (await jsonOf<{ code: string }>(response)).code;
+const lastJsonLine = (text: string): ServeLine => JSON.parse(text.trim().split('\n').at(-1) as string) as ServeLine;
 
 test('parseServeArgs accepts separated and inline flags and separates the config path', () => {
   const parsed = parseServeArgs([
@@ -59,7 +81,7 @@ test('parseServeArgs accepts separated and inline flags and separates the config
 });
 
 test('parseServeArgs refuses malformed argument lists with E_GATEWAY_CONFIG_INVALID', () => {
-  const bad = [
+  const bad: unknown[] = [
     'not-an-array',
     [5],
     ['stray'],
@@ -115,7 +137,7 @@ test('resolveServeOptions layers flags over env over file over defaults', () => 
 });
 
 test('resolveServeOptions refuses invalid option values from every source', () => {
-  const bad = [
+  const bad: unknown[] = [
     'not-an-object',
     null,
     { overrides: 'x' },
@@ -146,7 +168,7 @@ test('startServe refuses an incomplete wiring before listening', async () => {
   const out = capture();
   const signals = new EventEmitter();
   const good = fakeServer();
-  const bad = [
+  const bad: unknown[] = [
     { service: '', server: good, options: OPTIONS, signals, stdout: out.stdout },
     { service: 'gateway', server: null, options: OPTIONS, signals, stdout: out.stdout },
     { service: 'gateway', server: { listen() {} }, options: OPTIONS, signals, stdout: out.stdout },
@@ -156,7 +178,7 @@ test('startServe refuses an incomplete wiring before listening', async () => {
     { service: 'gateway', server: good, options: OPTIONS, signals, stdout: {} },
     { service: 'gateway', server: good, options: OPTIONS, signals, stdout: null },
   ];
-  for (const input of bad) await assert.rejects(startServe(input), isCode(STREAM_ERRORS.CONFIG));
+  for (const input of bad) await assert.rejects(startServe(input as Parameters<typeof startServe>[0]), isCode(STREAM_ERRORS.CONFIG));
   assert.deepEqual(out.chunks, []);
 });
 
@@ -210,8 +232,8 @@ test('startServe forces the connection closed when the drain window elapses', as
   const outcome = await running.stopped;
   assert.deepEqual(outcome, { signal: 'SIGTERM', forced: true });
   assert.equal(closeNowCalls, 1);
-  assert.equal(out.lines().at(-1).forced, true);
-  assert.equal(out.lines().at(-1).event, 'closed');
+  assert.equal(out.lines().at(-1)!.forced, true);
+  assert.equal(out.lines().at(-1)!.event, 'closed');
 });
 
 test('startServe propagates a listen failure without announcing readiness', async () => {
@@ -233,7 +255,7 @@ test('startServe drives a real gateway HTTP adapter over a socket and closes on 
   const out = capture();
   const signals = new EventEmitter();
   const views = new ViewRegistry();
-  views.register({ viewId: 'run.account', project: ({ state, lsn }) => ({ tenant: state.tenant, lsn }) });
+  views.register({ viewId: 'run.account', project: ({ state, lsn }: { state: { tenant: string }; lsn: number }) => ({ tenant: state.tenant, lsn }) });
   const gateway = new Gateway({ views, bus: new LinkageBus({ capacity: 8 }), state: { tenant: 't1' } });
   gateway.openSession('s1');
   const server = createGatewayServer({ gateway });
@@ -246,11 +268,11 @@ test('startServe drives a real gateway HTTP adapter over a socket and closes on 
   });
   const response = await fetch(`${running.address.url}/gateway/nope`);
   assert.equal(response.status, 400);
-  assert.equal((await response.json()).code, STREAM_ERRORS.SESSION);
+  assert.equal(await codeOf(response), STREAM_ERRORS.SESSION);
   signals.emit('SIGINT');
   const outcome = await running.stopped;
   assert.deepEqual(outcome, { signal: 'SIGINT', forced: false });
-  assert.equal(out.lines().at(-1).event, 'closed');
+  assert.equal(out.lines().at(-1)!.event, 'closed');
   await server.closeNow();
 });
 
@@ -258,7 +280,7 @@ const BIN = fileURLToPath(new URL('../bin/operon-gateway', import.meta.url));
 const FIXTURE = fileURLToPath(new URL('./fixtures/gateway-assembly.mjs', import.meta.url));
 const PLAIN = fileURLToPath(new URL('./fixtures/plain-export.mjs', import.meta.url));
 
-function startChild(args) {
+function startChild(args: string[]) {
   const child = spawn(process.execPath, [BIN, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
   let stderr = '';
@@ -266,15 +288,15 @@ function startChild(args) {
   child.stderr.setEncoding('utf8');
   child.stdout.on('data', (chunk) => { stdout += chunk; });
   child.stderr.on('data', (chunk) => { stderr += chunk; });
-  const exited = new Promise((resolve) => {
+  const exited = new Promise<{ code: number | null; signal: string | null }>((resolve) => {
     child.on('exit', (code, signal) => resolve({ code, signal }));
   });
-  const waitForLine = async (predicate) => {
+  const waitForLine = async (predicate: (line: ServeLine) => boolean): Promise<ServeLine> => {
     const deadline = Date.now() + 8000;
     while (Date.now() < deadline) {
       const lines = stdout.split('\n').filter(Boolean);
       for (const line of lines) {
-        const parsed = JSON.parse(line);
+        const parsed = JSON.parse(line) as ServeLine;
         if (predicate(parsed)) return parsed;
       }
       if (child.exitCode !== null) break;
@@ -285,9 +307,9 @@ function startChild(args) {
   return { child, exited, waitForLine, output: () => ({ stdout, stderr }) };
 }
 
-const runSync = (args) => {
+const runSync = (args: string[]) => {
   const result = spawnSync(process.execPath, [BIN, ...args], { encoding: 'utf8', input: '' });
-  return { status: result.status, json: result.stdout ? JSON.parse(result.stdout) : null };
+  return { status: result.status, json: (result.stdout ? JSON.parse(result.stdout) : {}) as ServeLine };
 };
 
 test('the gateway binary serves the file-backed host and shuts down on SIGTERM', async () => {
@@ -301,10 +323,10 @@ test('the gateway binary serves the file-backed host and shuts down on SIGTERM',
       assert.equal(listening.service, 'gateway');
       const stream = await fetch(`${listening.url}/gateway/stream`);
       assert.equal(stream.status, 400);
-      assert.equal((await stream.json()).code, STREAM_ERRORS.SESSION);
+      assert.equal(await codeOf(stream), STREAM_ERRORS.SESSION);
       running.child.kill('SIGTERM');
       assert.equal((await running.exited).code, 0);
-      const closed = JSON.parse(running.output().stdout.trim().split('\n').at(-1));
+      const closed = lastJsonLine(running.output().stdout);
       assert.deepEqual(closed, {
         ok: true, service: 'gateway', event: 'closed', signal: 'SIGTERM', forced: false,
       });
@@ -328,7 +350,7 @@ test('the gateway binary serves an injected assembly with real snapshots', async
         headers: { 'x-operon-session': 'sess-fixed' },
       });
       assert.equal(snapshot.status, 200);
-      const body = await snapshot.json();
+      const body = await jsonOf<{ snapshot: { viewId: string; lsn: number; payload: unknown } }>(snapshot);
       assert.equal(body.snapshot.viewId, 'run.account');
       assert.equal(body.snapshot.lsn, 1);
       assert.deepEqual(body.snapshot.payload, { n: 1 });
@@ -378,11 +400,11 @@ test('the gateway binary still reports its route manifest without arguments', ()
   const manifest = runSync([]);
   assert.equal(manifest.status, 0);
   assert.equal(manifest.json.capability, 'gateway');
-  assert.equal(manifest.json.routes.length, 4);
+  assert.equal((manifest.json.routes as unknown[]).length, 4);
 });
 
 const TLS_DIR = fileURLToPath(new URL('./fixtures/tls/', import.meta.url));
-const pem = (name) => readFileSync(join(TLS_DIR, name), 'utf8');
+const pem = (name: string) => readFileSync(join(TLS_DIR, name), 'utf8');
 
 test('resolveServeOptions resolves TLS paths as one layer and refuses partial layers', () => {
   const flags = resolveServeOptions({ overrides: { tlsKey: 'k.pem', tlsCert: 'c.pem', tlsCa: 'ca.pem' } });
@@ -405,7 +427,7 @@ test('resolveServeOptions resolves TLS paths as one layer and refuses partial la
   });
   assert.deepEqual(flagsWin.tls, { key: 'ok.pem', cert: 'oc.pem', ca: null });
 
-  const bad = [
+  const bad: unknown[] = [
     { overrides: { tlsKey: 'k.pem' } },
     { overrides: { tlsCert: 'c.pem' } },
     { overrides: { tlsCa: 'ca.pem' } },
@@ -437,7 +459,7 @@ test('loadTlsMaterial reads PEM files and refuses missing files and malformed op
     assert.deepEqual(loadTlsMaterial({ key, cert, ca: null }), { key: 'KEY-PEM', cert: 'CERT-PEM', ca: null });
     assert.deepEqual(loadTlsMaterial({ key, cert }), { key: 'KEY-PEM', cert: 'CERT-PEM', ca: null });
 
-    const bad = [
+    const bad: unknown[] = [
       'not-an-object',
       5,
       [],
@@ -452,10 +474,22 @@ test('loadTlsMaterial reads PEM files and refuses missing files and malformed op
   });
 });
 
-const httpsRequest = (url, { headers = {}, ...tls } = {}) => new Promise((resolve, reject) => {
+interface HttpsRequestOptions {
+  headers?: Record<string, string>;
+  key?: string;
+  cert?: string;
+  ca?: string;
+}
+
+interface HttpsResponse {
+  status: number | undefined;
+  body: string;
+}
+
+const httpsRequest = (url: string, { headers = {}, ...tls }: HttpsRequestOptions = {}) => new Promise<HttpsResponse>((resolve, reject) => {
   const req = https.request(url, { method: 'GET', headers, ...tls }, (res) => {
-    const chunks = [];
-    res.on('data', (chunk) => chunks.push(chunk));
+    const chunks: Buffer[] = [];
+    res.on('data', (chunk: Buffer) => chunks.push(chunk));
     res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
   });
   req.on('error', reject);
@@ -479,7 +513,7 @@ test('the gateway binary serves a real mutual-TLS listener from PEM flags and dr
     ]);
     try {
       const listening = await running.waitForLine((line) => line.event === 'listening');
-      assert.match(listening.url, /^https:\/\/127\.0\.0\.1:\d+$/);
+      assert.match(String(listening.url), /^https:\/\/127\.0\.0\.1:\d+$/);
       const ok = await httpsRequest(`${listening.url}/gateway/snapshot/run.account`, {
         headers: { 'x-operon-session': 'sess-fixed' }, ...CLIENT_TLS,
       });
@@ -496,7 +530,7 @@ test('the gateway binary serves a real mutual-TLS listener from PEM flags and dr
 
       running.child.kill('SIGTERM');
       assert.equal((await running.exited).code, 0);
-      const closed = JSON.parse(running.output().stdout.trim().split('\n').at(-1));
+      const closed = lastJsonLine(running.output().stdout);
       assert.equal(closed.event, 'closed');
       assert.equal(closed.forced, false);
     } finally {

@@ -1,0 +1,21 @@
+// Example host wiring for the gateway (not part of the gateway package export
+// surface): file-backed sessions and decisions plus the reference policy
+// decision point.
+
+export { HOST_ERRORS, HostError, fail } from './errors.js';
+export { writeAtomicJson } from './atomic.js';
+export { createFileSessionStore, SESSION_FILE_VERSION, DEFAULT_SESSION_TTL_MS } from './sessions.js';
+export type { SessionSubject, IssuedSession, SessionStore, FileSessionStoreOptions } from './sessions.js';
+export { createGrantPdp, PDP_EFFECTS } from './pdp.js';
+export type { PdpEffect, NormalizedPolicy, AuthorizationDecision, PolicyDecisionPoint } from './pdp.js';
+export { createFileDecisionStore, DECISION_FILE_VERSION } from './decisions.js';
+export type { HostDecision, FileDecisionStore } from './decisions.js';
+export { createFileDraftStore, DRAFT_FILE_VERSION, DRAFT_MAX_ENTRIES } from './drafts.js';
+export type { DraftSubject, DraftRecord, DraftBucket, DraftListState, FileDraftStore, FileDraftStoreOptions } from './drafts.js';
+export { createHost } from './assemble.js';
+export type { DispatchSummary, HostOptions, HostDraftsPort, HostAssembly } from './assemble.js';
+export { createReviewBoard, REVIEW_BOARD_STATUSES, REVIEW_BOARD_PENDING_MAX } from './review.js';
+export type {
+  ReviewBoardStatus, ReviewLine, ReviewHunk, ReviewFile, ReviewReply, ReviewThread, ReviewDocument,
+  ThreadSpec, ReviewBoard,
+} from './review.js';

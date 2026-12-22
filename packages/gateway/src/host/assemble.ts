@@ -1,0 +1,150 @@
+// The example host assembly around the gateway.
+//
+// It wires the gateway to real host ports: a file-backed session store, the
+// reference policy decision point and a file-backed decision authority, plus a
+// dispatcher that performs the side effect. The gateway itself still imports
+// no domain package; everything domain-shaped enters through these ports.
+
+import { join } from 'node:path';
+import { Gateway, createActionPath, createDispatcher } from '../index.js';
+import type { ActionPath, Dispatcher, Frame } from '../index.js';
+import type { LinkageBus } from '../bus.js';
+import type { ViewRegistry } from '../views.js';
+import { HOST_ERRORS, fail } from './errors.js';
+import { createFileSessionStore, DEFAULT_SESSION_TTL_MS } from './sessions.js';
+import type { IssuedSession, SessionStore, SessionSubject } from './sessions.js';
+import { createGrantPdp } from './pdp.js';
+import type { PolicyDecisionPoint } from './pdp.js';
+import { createFileDecisionStore } from './decisions.js';
+import type { FileDecisionStore } from './decisions.js';
+import { createFileDraftStore } from './drafts.js';
+import type { DraftListState, FileDraftStore } from './drafts.js';
+
+export interface DispatchSummary {
+  evaluationId: string;
+  actionId?: string | undefined;
+  args?: unknown;
+}
+
+export interface HostOptions {
+  dir?: unknown;
+  policies?: unknown;
+  sessionTtlMs?: unknown;
+  clock?: unknown;
+  views?: ViewRegistry | null;
+  bus?: LinkageBus | null;
+  dispatch?: ((payload: DispatchSummary) => Record<string, unknown>) | string;
+  state?: unknown;
+  enabled?: boolean;
+  capabilities?: unknown;
+  retain?: number;
+  frames?: Frame[];
+  drafts?: unknown;
+  sessions?: unknown;
+  decisions?: unknown;
+}
+
+export interface HostDraftsPort {
+  list(sessionId: string): DraftListState | null;
+  set(sessionId: string, key: string, value: string): boolean | null;
+  delete(sessionId: string, key: string): boolean | null;
+}
+
+export interface HostAssembly {
+  gateway: Gateway;
+  sessions: SessionStore;
+  pdp: PolicyDecisionPoint;
+  decisions: FileDecisionStore;
+  drafts: FileDraftStore;
+  dispatcher: Dispatcher;
+  actions: ActionPath;
+  frames: Frame[];
+  openSession(subject: unknown, options?: { ttlMs?: unknown }): IssuedSession;
+}
+
+export function createHost(input: HostOptions = {}): HostAssembly {
+  const {
+    dir,
+    policies,
+    sessionTtlMs = DEFAULT_SESSION_TTL_MS,
+    clock = Date.now,
+    views,
+    bus,
+    dispatch,
+    state,
+    enabled,
+    capabilities,
+    retain,
+    frames = [],
+    drafts: providedDrafts = null,
+    sessions: providedSessions = null,
+    decisions: providedDecisions = null,
+  } = input;
+  // A port may be injected by a host that keeps its state in a cluster rather
+  // than on local disk; the remaining ports still need a directory. Requiring
+  // every store together makes a half-wired host a construction error instead
+  // of a mix of backed and in-memory state discovered at the first request.
+  const injected = providedSessions !== null && providedDecisions !== null && providedDrafts !== null;
+  if (!injected && !nonEmpty(dir)) {
+    fail(HOST_ERRORS.INPUT, 'a host needs a state directory unless every store is injected');
+  }
+  if (!views || !bus) fail(HOST_ERRORS.INPUT, 'a host needs a view registry and a linkage bus');
+  if (dispatch !== undefined && typeof dispatch !== 'function') {
+    fail(HOST_ERRORS.INPUT, 'a host dispatcher is a function when present');
+  }
+  if (providedSessions !== null && (typeof providedSessions !== 'object'
+    || typeof (providedSessions as SessionStore).get !== 'function' || typeof (providedSessions as SessionStore).issue !== 'function'
+    || typeof (providedSessions as SessionStore).revoke !== 'function')) {
+    fail(HOST_ERRORS.INPUT, 'a host session store provides get, issue and revoke');
+  }
+  if (providedDecisions !== null && (typeof providedDecisions !== 'object'
+    || typeof (providedDecisions as FileDecisionStore).put !== 'function' || typeof (providedDecisions as FileDecisionStore).get !== 'function')) {
+    fail(HOST_ERRORS.INPUT, 'a host decision store provides put and get');
+  }
+  if (providedDrafts !== null && (typeof providedDrafts !== 'object'
+    || typeof (providedDrafts as FileDraftStore).list !== 'function' || typeof (providedDrafts as FileDraftStore).set !== 'function'
+    || typeof (providedDrafts as FileDraftStore).delete !== 'function')) {
+    fail(HOST_ERRORS.INPUT, 'a host draft store provides list, set and delete');
+  }
+  const sessions: SessionStore = (providedSessions ?? createFileSessionStore({
+    file: join(dir as string, 'sessions.json'), ttlMs: sessionTtlMs, clock,
+  })) as SessionStore;
+  const pdp = createGrantPdp({ policies });
+  const decisions: FileDecisionStore = (providedDecisions ?? createFileDecisionStore({
+    file: join(dir as string, 'decisions.json'),
+  })) as FileDecisionStore;
+  const draftStore: FileDraftStore = (providedDrafts ?? createFileDraftStore({
+    file: join(dir as string, 'drafts.json'),
+  })) as FileDraftStore;
+  const drafts: HostDraftsPort = Object.freeze({
+    list: (sessionId: string): DraftListState | null => resolveSubject(sessions, sessionId, (subject) => draftStore.list(subject)),
+    set: (sessionId: string, key: string, value: string): boolean | null => resolveSubject(sessions, sessionId, (subject) => draftStore.set(subject, key, value)),
+    delete: (sessionId: string, key: string): boolean | null => resolveSubject(sessions, sessionId, (subject) => draftStore.delete(subject, key)),
+  });
+  const dispatcher = createDispatcher({ decisions, run: dispatch, frames });
+  const actions = createActionPath({ sessions, pep: pdp, decisions, dispatcher, frames });
+  // The host session store is the authority for liveness: the gateway never
+  // serves a stream or snapshot for a revoked or expired handle.
+  const gateway = new Gateway({ views, bus, state, enabled, capabilities, retain, actions, drafts, sessions });
+
+  /** Issue a session handle and open its gateway stream session. */
+  function openSession(subject: unknown, options: { ttlMs?: unknown } = {}): IssuedSession {
+    const issued = sessions.issue(subject, options);
+    gateway.openSession(issued.handle);
+    return issued;
+  }
+
+  return Object.freeze({
+    gateway, sessions, pdp, decisions, drafts: draftStore, dispatcher, actions, frames, openSession,
+  });
+}
+
+/** Resolve a session handle to a subject before touching per-user drafts. */
+function resolveSubject<T>(sessions: SessionStore, sessionId: string, action: (subject: Readonly<SessionSubject>) => T): T | null {
+  const subject = sessions.get(sessionId);
+  return subject === null ? null : action(subject);
+}
+
+function nonEmpty(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}

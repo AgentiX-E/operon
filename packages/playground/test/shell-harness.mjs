@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { encodeStream } from '../../gateway/src/index.mjs';
+import { encodeStream } from '../../gateway/dist/index.js';
 
 const repoRoot = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const shellIndex = 'packages/playground/shell/index.html';

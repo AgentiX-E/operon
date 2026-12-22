@@ -9,8 +9,8 @@ import { launchBrowser } from './browser.mjs';
 import { sleep, until, normalizeAx, startShellServer } from './shell-harness.mjs';
 import {
   ViewRegistry, LinkageBus, encodeStream,
-} from '../../gateway/src/index.mjs';
-import { createHost } from '../../gateway/host/index.mjs';
+} from '../../gateway/dist/index.js';
+import { createHost } from '../../gateway/dist/host/index.js';
 
 const repoRoot = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const shellIndex = 'packages/playground/shell/index.html';

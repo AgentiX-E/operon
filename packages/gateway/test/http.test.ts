@@ -7,42 +7,64 @@ import { fileURLToPath } from 'node:url';
 import {
   ViewRegistry, LinkageBus, Gateway, GATEWAY_HTTP_DEFAULTS, createGatewayServer, encodeFrame, encodeStream,
   createActionPath, ACTION_ERRORS, STREAM_ERRORS, VIEW_ERRORS,
-} from '../src/index.mjs';
+} from '../dist/index.js';
+import type { ActionPath, Decision } from '../dist/index.js';
 
 const TLS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'tls');
-const pem = (name) => readFileSync(join(TLS_DIR, name), 'utf8');
+const pem = (name: string) => readFileSync(join(TLS_DIR, name), 'utf8');
 const SERVER_TLS = Object.freeze({ key: pem('server.key'), cert: pem('server.pem'), ca: pem('ca.pem') });
 const TLS_ONLY = Object.freeze({ key: pem('server.key'), cert: pem('server.pem') });
 const CLIENT = Object.freeze({ key: pem('client.key'), cert: pem('client.pem'), ca: pem('ca.pem') });
 const ROGUE = Object.freeze({ key: pem('rogue-client.key'), cert: pem('rogue-client.pem'), ca: pem('ca.pem') });
 
-const httpsRequest = (url, { headers = {}, ...tls } = {}) => new Promise((resolve, reject) => {
+interface HttpsRequestOptions {
+  headers?: Record<string, string>;
+  key?: string;
+  cert?: string;
+  ca?: string;
+}
+
+interface HttpsResponse {
+  status: number | undefined;
+  body: string;
+}
+
+const httpsRequest = (url: string, { headers = {}, ...tls }: HttpsRequestOptions = {}) => new Promise<HttpsResponse>((resolve, reject) => {
   const req = https.request(url, { method: 'GET', headers, ...tls }, (res) => {
-    const chunks = [];
-    res.on('data', (chunk) => chunks.push(chunk));
+    const chunks: Buffer[] = [];
+    res.on('data', (chunk: Buffer) => chunks.push(chunk));
     res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
   });
   req.on('error', reject);
   req.end();
 });
-const isCodeFor = (code) => (err) => {
-  assert.equal(err?.code, code, `expected ${code}, got ${err?.code}: ${err?.message}`);
+const errorCode = (err: unknown): unknown => {
+  if (err !== null && typeof err === 'object' && 'code' in err) return (err as { code?: unknown }).code;
+  return undefined;
+};
+const isCodeFor = (code: string) => (err: unknown): boolean => {
+  const actual = errorCode(err);
+  const message = err instanceof Error ? err.message : String(err);
+  assert.equal(actual, code, `expected ${code}, got ${String(actual)}: ${message}`);
   return true;
 };
 
-const frozen = (value) => {
-  if (value && typeof value === 'object') {
-    for (const v of Object.values(value)) frozen(v);
+const frozen = <T>(value: T): T => {
+  if (value !== null && typeof value === 'object') {
+    for (const v of Object.values(value as Record<string, unknown>)) frozen(v);
     Object.freeze(value);
   }
   return value;
 };
 
-function liveGateway({ actions = null } = {}) {
+const jsonOf = async <T>(response: Response): Promise<T> => await response.json() as T;
+const codeOf = async (response: Response): Promise<string> => (await jsonOf<{ code: string }>(response)).code;
+
+function liveGateway({ actions = null }: { actions?: ActionPath | null } = {}) {
   const views = new ViewRegistry();
   views.register({
     viewId: 'run.account',
-    project: ({ state, lsn }) => ({ tenant: state.tenant, lsn }),
+    project: ({ state, lsn }: { state: { tenant: string }; lsn: number }) => ({ tenant: state.tenant, lsn }),
   });
   const gateway = new Gateway({
     views,
@@ -96,7 +118,7 @@ test('the HTTP adapter serves snapshots, resumable streams and action refusals o
       headers: { 'x-operon-session': 's1' },
     });
     assert.equal(snapshot.status, 200);
-    const snapshotBody = await snapshot.json();
+    const snapshotBody = await jsonOf<{ snapshot: { lsn: number; payload: unknown } }>(snapshot);
     assert.equal(snapshotBody.snapshot.lsn, 3);
     assert.deepEqual(snapshotBody.snapshot.payload, { n: 3 });
 
@@ -131,7 +153,7 @@ test('the HTTP adapter serves snapshots, resumable streams and action refusals o
       headers: { 'x-operon-session': 's1', authorization: 'Bearer host-token' },
     });
     assert.equal(token.status, 401);
-    assert.equal((await token.json()).code, STREAM_ERRORS.TOKEN);
+    assert.equal(await codeOf(token), STREAM_ERRORS.TOKEN);
 
     const forbidden = await fetch(`${url}/gateway/actions`, {
       method: 'POST',
@@ -139,11 +161,11 @@ test('the HTTP adapter serves snapshots, resumable streams and action refusals o
       body: JSON.stringify({ actionId: 'approve', policy: { rules: [] } }),
     });
     assert.equal(forbidden.status, 400);
-    assert.equal((await forbidden.json()).code, STREAM_ERRORS.NOT_AUTHORITY);
+    assert.equal(await codeOf(forbidden), STREAM_ERRORS.NOT_AUTHORITY);
 
     const emptyBody = await fetch(`${url}/gateway/actions`, { method: 'POST', headers: { 'x-operon-session': 's1' } });
     assert.equal(emptyBody.status, 500);
-    assert.equal((await emptyBody.json()).code, ACTION_ERRORS.UNWIRED);
+    assert.equal(await codeOf(emptyBody), ACTION_ERRORS.UNWIRED);
 
     const invalid = await fetch(`${url}/gateway/actions`, {
       method: 'POST',
@@ -151,7 +173,7 @@ test('the HTTP adapter serves snapshots, resumable streams and action refusals o
       body: '{not json',
     });
     assert.equal(invalid.status, 400);
-    assert.equal((await invalid.json()).code, ACTION_ERRORS.INPUT);
+    assert.equal(await codeOf(invalid), ACTION_ERRORS.INPUT);
 
     const head = await fetch(`${url}/gateway/snapshot/run.account`, {
       method: 'HEAD',
@@ -162,16 +184,16 @@ test('the HTTP adapter serves snapshots, resumable streams and action refusals o
 
     const missing = await fetch(`${url}/gateway/snapshot/run.nope`, { headers: { 'x-operon-session': 's1' } });
     assert.equal(missing.status, 404);
-    assert.equal((await missing.json()).code, VIEW_ERRORS.UNKNOWN);
+    assert.equal(await codeOf(missing), VIEW_ERRORS.UNKNOWN);
   } finally {
     await server.close();
   }
 });
 
 test('the HTTP adapter forwards a wired action and normalises failures to JSON', async () => {
-  const decisions = new Map();
+  const decisions = new Map<string | undefined, Decision>();
   const actions = createActionPath({
-    sessions: new Map([['sess-9', { sub: 'u-9', roles: ['ops'] }]]),
+    sessions: new Map<string, Record<string, unknown>>([['sess-9', { sub: 'u-9', roles: ['ops'] }]]),
     pep: { authorize: ({ action }) => ({ effect: 'permit', evaluationId: 'eval-1', actorScope: 'session:u-9', action }) },
     decisions: { put: (d) => decisions.set(d.evaluationId, d) },
     dispatcher: { dispatch: ({ opId }) => ({ opId, performed: true }) },
@@ -186,7 +208,7 @@ test('the HTTP adapter forwards a wired action and normalises failures to JSON',
       body: JSON.stringify({ actionId: 'approve', args: {} }),
     });
     assert.equal(allowed.status, 202);
-    const body = await allowed.json();
+    const body = await jsonOf<{ forwarded: boolean; evaluationId: string }>(allowed);
     assert.equal(body.forwarded, true);
     assert.equal(body.evaluationId, 'eval-1');
   } finally {
@@ -199,7 +221,7 @@ test('the HTTP adapter forwards a wired action and normalises failures to JSON',
   try {
     const response = await fetch(`${off.url}/gateway/stream`);
     assert.equal(response.status, 404);
-    assert.equal((await response.json()).code, STREAM_ERRORS.DISABLED);
+    assert.equal(await codeOf(response), STREAM_ERRORS.DISABLED);
   } finally {
     await offServer.close();
   }
@@ -209,7 +231,7 @@ test('the HTTP adapter forwards a wired action and normalises failures to JSON',
   try {
     const response = await fetch(`${down.url}/gateway/stream`);
     assert.equal(response.status, 500);
-    assert.equal((await response.json()).code, STREAM_ERRORS.INTERNAL);
+    assert.equal(await codeOf(response), STREAM_ERRORS.INTERNAL);
   } finally {
     await broken.close();
   }
@@ -217,7 +239,7 @@ test('the HTTP adapter forwards a wired action and normalises failures to JSON',
 
 test('createGatewayServer refuses malformed TLS material with E_GATEWAY_CONFIG_INVALID', () => {
   const { gateway } = liveGateway();
-  const bad = [
+  const bad: unknown[] = [
     'not-tls',
     [],
     {},
@@ -275,15 +297,16 @@ test('a server-only TLS gateway encrypts without demanding a client certificate'
 
 test('createGatewayServer bounds JSON bodies, refuses oversize requests by name and keeps the exact limit', async () => {
   assert.deepEqual(GATEWAY_HTTP_DEFAULTS, { host: '127.0.0.1', port: 0, maxBodyBytes: 1048576 });
-  const decisions = new Map();
+  const decisions = new Map<string | undefined, Decision>();
   const actions = createActionPath({
-    sessions: new Map([['sess-bound', { sub: 'u-bound', roles: ['ops'] }]]),
+    sessions: new Map<string, Record<string, unknown>>([['sess-bound', { sub: 'u-bound', roles: ['ops'] }]]),
     pep: { authorize: ({ action }) => ({ effect: 'permit', evaluationId: 'eval-bound', actorScope: 'session:u-bound', action }) },
     decisions: { put: (d) => decisions.set(d.evaluationId, d) },
     dispatcher: { dispatch: ({ opId }) => ({ opId, performed: true }) },
   });
   const { gateway } = liveGateway({ actions });
-  for (const maxBodyBytes of [0, -1, 1.5, '64', null]) {
+  const badLimits: unknown[] = [0, -1, 1.5, '64', null];
+  for (const maxBodyBytes of badLimits) {
     assert.throws(() => createGatewayServer({ gateway, maxBodyBytes }), isCodeFor(STREAM_ERRORS.CONFIG));
   }
   const exact = JSON.stringify({ actionId: 'approve', args: {} });
@@ -293,7 +316,7 @@ test('createGatewayServer bounds JSON bodies, refuses oversize requests by name 
     const headers = { 'x-operon-session': 'sess-bound', 'content-type': 'application/json' };
     const ok = await fetch(`${url}/gateway/actions`, { method: 'POST', headers, body: exact });
     assert.equal(ok.status, 202);
-    assert.equal((await ok.json()).forwarded, true);
+    assert.equal((await jsonOf<{ forwarded: boolean }>(ok)).forwarded, true);
 
     const tooLarge = await fetch(`${url}/gateway/actions`, { method: 'POST', headers, body: `${exact} ` });
     assert.equal(tooLarge.status, 400);

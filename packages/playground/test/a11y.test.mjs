@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { launchBrowser } from './browser.mjs';
 import { startShellServer } from './shell-harness.mjs';
 import { injectAxe, runAxe } from './axe.mjs';
-import { ViewRegistry, LinkageBus } from '../../gateway/src/index.mjs';
-import { createHost } from '../../gateway/host/index.mjs';
+import { ViewRegistry, LinkageBus } from '../../gateway/dist/index.js';
+import { createHost } from '../../gateway/dist/host/index.js';
 
 const shellIndex = 'packages/playground/shell/index.html';
 

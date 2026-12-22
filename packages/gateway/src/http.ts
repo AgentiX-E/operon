@@ -10,9 +10,13 @@
 // mutual TLS (client certificates required and verified against the CA).
 
 import { createServer as createHttpServer } from 'node:http';
+import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import { ACTION_ERRORS } from './actions.mjs';
-import { STREAM_ERRORS } from './stream.mjs';
+import type { Server as HttpsServer } from 'node:https';
+import { ACTION_ERRORS } from './actions.js';
+import { STREAM_ERRORS } from './stream.js';
+import type { GatewayRequest, GatewayResponse, StreamSnapshot } from './stream.js';
+import type { BusEvent } from './bus.js';
 
 export const GATEWAY_HTTP_DEFAULTS = Object.freeze({
   host: '127.0.0.1',
@@ -20,26 +24,77 @@ export const GATEWAY_HTTP_DEFAULTS = Object.freeze({
   maxBodyBytes: 1048576,
 });
 
-const failConfig = (message) => Object.assign(new Error(message), { code: STREAM_ERRORS.CONFIG });
-const isPem = (value) => typeof value === 'string' && value.trim().length > 0;
+export interface BoundAddress {
+  host: string;
+  port: number;
+  url: string;
+}
 
-function tlsMaterial(tls) {
+export interface FrameInput {
+  id?: number | undefined;
+  event: string;
+  data: unknown;
+  retry?: number | undefined;
+}
+
+export interface EncodableStream {
+  mode: 'snapshot' | 'resume';
+  sessionId?: string;
+  reason?: string;
+  snapshot?: StreamSnapshot;
+  events: BusEvent[];
+  asOfLsn?: number;
+}
+
+export interface GatewayLike {
+  handle(input?: GatewayRequest): GatewayResponse;
+}
+
+export interface GatewayServerOptions {
+  gateway?: unknown;
+  host?: string;
+  port?: number;
+  tls?: unknown;
+  maxBodyBytes?: unknown;
+}
+
+export interface GatewayServer {
+  server: HttpServer | HttpsServer;
+  listen(): Promise<BoundAddress>;
+  close(): Promise<void>;
+  closeNow(): Promise<void>;
+}
+
+export interface LoadedTls {
+  key: string;
+  cert: string;
+  ca: string | null;
+}
+
+const failConfig = (message: string): Error & { code: string } => Object.assign(new Error(message), { code: STREAM_ERRORS.CONFIG });
+const isPem = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+
+function tlsMaterial(tls: unknown): LoadedTls | null {
   if (tls === null) return null;
   if (typeof tls !== 'object' || Array.isArray(tls)) {
     throw failConfig('tls must be an object with key and cert');
   }
-  if (!isPem(tls.key) || !isPem(tls.cert)) {
+  const candidate = tls as { key?: unknown; cert?: unknown; ca?: unknown };
+  const key = candidate.key;
+  const cert = candidate.cert;
+  if (!isPem(key) || !isPem(cert)) {
     throw failConfig('tls key and cert must be non-empty PEM strings');
   }
-  if (tls.ca !== undefined && tls.ca !== null && !isPem(tls.ca)) {
+  const ca = candidate.ca;
+  if (ca !== undefined && ca !== null && !isPem(ca)) {
     throw failConfig('tls ca must be a non-empty PEM string or null');
   }
-  return Object.freeze({ key: tls.key, cert: tls.cert, ca: tls.ca ?? null });
+  return Object.freeze({ key, cert, ca: ca ?? null });
 }
 
 /** Encode one SSE frame. `id` is present only when the frame belongs to the log. */
-export function encodeFrame({ id, event, data, retry }) {
-  const lines = [];
+export function encodeFrame({ id, event, data, retry }: FrameInput): string {
+  const lines: string[] = [];
   if (retry !== undefined) lines.push(`retry: ${retry}`);
   if (id !== undefined) lines.push(`id: ${id}`);
   lines.push(`event: ${event}`);
@@ -48,9 +103,9 @@ export function encodeFrame({ id, event, data, retry }) {
 }
 
 /** Encode a resolved stream body as a finite SSE payload. */
-export function encodeStream(stream) {
+export function encodeStream(stream: EncodableStream): string {
   if (stream.mode === 'snapshot') {
-    const { snapshot } = stream;
+    const snapshot = stream.snapshot as StreamSnapshot;
     const snapshotFrame = encodeFrame({
       id: snapshot.lsn > 0 ? snapshot.lsn : undefined,
       event: 'state_snapshot',
@@ -64,15 +119,17 @@ export function encodeStream(stream) {
     event: event.type === 'ViewUpdated' ? 'state_delta' : event.type,
     data: event,
   }));
-  const asOfLsn = Number.isInteger(stream.asOfLsn)
-    ? stream.asOfLsn
-    : (stream.events.length ? stream.events[stream.events.length - 1].seq : 0);
+  const lastEvent = stream.events[stream.events.length - 1];
+  const declared = stream.asOfLsn;
+  const asOfLsn = Number.isInteger(declared)
+    ? declared as number
+    : (lastEvent ? lastEvent.seq : 0);
   const end = encodeFrame({ event: 'end', data: { asOfLsn } });
   return `${frames.join('')}${end}`;
 }
 
-async function readBody(req, maxBodyBytes) {
-  const chunks = [];
+async function readBody(req: AsyncIterable<Buffer>, maxBodyBytes: number): Promise<string | null> {
+  const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
@@ -82,26 +139,28 @@ async function readBody(req, maxBodyBytes) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export function createGatewayServer({
-  gateway,
-  host = GATEWAY_HTTP_DEFAULTS.host,
-  port = GATEWAY_HTTP_DEFAULTS.port,
-  tls = null,
-  maxBodyBytes = GATEWAY_HTTP_DEFAULTS.maxBodyBytes,
-} = {}) {
-  if (!gateway || typeof gateway.handle !== 'function') {
+export function createGatewayServer(input: GatewayServerOptions = {}): GatewayServer {
+  const {
+    gateway,
+    host = GATEWAY_HTTP_DEFAULTS.host,
+    port = GATEWAY_HTTP_DEFAULTS.port,
+    tls = null,
+    maxBodyBytes = GATEWAY_HTTP_DEFAULTS.maxBodyBytes,
+  } = input;
+  if (!gateway || typeof gateway !== 'object' || typeof (gateway as GatewayLike).handle !== 'function') {
     throw new TypeError('gateway server requires a gateway with handle()');
   }
-  if (!Number.isInteger(maxBodyBytes) || maxBodyBytes < 1) {
+  if (typeof maxBodyBytes !== 'number' || !Number.isInteger(maxBodyBytes) || maxBodyBytes < 1) {
     throw failConfig('maxBodyBytes must be a positive integer');
   }
+  const handleGateway = gateway as GatewayLike;
   const secure = tlsMaterial(tls);
-  const listener = async (req, res) => {
+  const listener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
-      const path = new URL(req.url, 'http://localhost').pathname;
-      let body = null;
+      const path = new URL(req.url as string, 'http://localhost').pathname;
+      let body: unknown = null;
       if (req.method !== 'GET' && req.method !== 'HEAD') {
-        const raw = await readBody(req, maxBodyBytes);
+        const raw = await readBody(req as AsyncIterable<Buffer>, maxBodyBytes);
         if (raw === null) {
           res.writeHead(400, { 'content-type': 'application/json' });
           res.end(JSON.stringify({ code: ACTION_ERRORS.INPUT, detail: 'request body exceeds the byte limit' }));
@@ -115,14 +174,14 @@ export function createGatewayServer({
           }
         }
       }
-      const result = gateway.handle({ method: req.method, path, headers: req.headers, body });
+      const result = handleGateway.handle({ method: req.method, path, headers: req.headers as Record<string, string | undefined>, body });
       if (result.headers && result.headers['content-type'] === 'text/event-stream') {
         res.writeHead(result.status, {
           'content-type': 'text/event-stream',
           'cache-control': 'no-cache',
           connection: 'keep-alive',
         });
-        res.end(encodeStream(result.body));
+        res.end(encodeStream(result.body as unknown as EncodableStream));
         return;
       }
       res.writeHead(result.status, { 'content-type': 'application/json' });
@@ -133,7 +192,7 @@ export function createGatewayServer({
     }
   };
 
-  const server = secure === null
+  const server: HttpServer | HttpsServer = secure === null
     ? createHttpServer(listener)
     : createHttpsServer({
       key: secure.key,
@@ -147,7 +206,7 @@ export function createGatewayServer({
     listen: () => new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(port, host, () => {
-        const address = server.address();
+        const address = server.address() as { port: number };
         resolve({ host, port: address.port, url: `${protocol}://${host}:${address.port}` });
       });
     }),
