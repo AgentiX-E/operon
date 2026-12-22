@@ -7,7 +7,7 @@
 // result and maps a refusal to a non-zero exit code.
 
 import { readFileSync } from 'node:fs';
-import { evaluateGates, buildIndex, search, induceSkill, ingest } from '../src/index.mjs';
+import { evaluateGates, buildIndex, search, induceSkill, ingest } from '../dist/index.js';
 
 const output = (value, code) => {
   process.stdout.write(`${JSON.stringify(value)}\n`);

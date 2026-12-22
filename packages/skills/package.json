@@ -16,12 +16,12 @@
     "node": ">=20"
   },
   "description": "Operon skills: deterministic SkillWiki retrieval, alias ledger, ingestion, trajectory induction, bounded holdout refinement, quality gates, and lifecycle triggers.",
-  "main": "./src/index.mjs",
-  "types": "./src/index.d.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./src/index.d.ts",
-      "default": "./src/index.mjs"
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     }
   },
   "dependencies": {
@@ -29,7 +29,7 @@
     "@agentix-e/operon-specs": "0.1.0"
   },
   "files": [
-    "src",
+    "dist",
     "bin"
   ],
   "bin": {
