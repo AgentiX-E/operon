@@ -12,6 +12,9 @@
     },
     {
       "path": "./packages/gateway"
+    },
+    {
+      "path": "./packages/skills"
     }
   ]
 }

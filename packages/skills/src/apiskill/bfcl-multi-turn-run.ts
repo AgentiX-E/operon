@@ -1,0 +1,544 @@
+// BFCL v4 multi-turn arm runner for provider-agnostic native tool-call clients.
+//
+// `runBfclMultiTurnArm` drives any client exposing `call({ messages, tools })`
+// and `stats()` through the official multi-turn protocol of the pinned
+// upstream handler (`bfcl_eval/model_handler/base_handler.py` at commit
+// 6ea5797): each turn appends its user messages, queries the model with the
+// entry tools (holdout tools from `missedFunction` become available at their
+// turn, together with the upstream replacement prompt when that turn carries
+// no user message), executes the decoded calls on one persistent `BfclWorld`
+// and feeds the execution results back as `role: 'tool'` messages until the
+// model stops calling tools. Raw model steps are recorded per turn and scored
+// by `evaluateBfclMultiTurn`, which decodes each step with
+// `decodeBfclModelStep` exactly like upstream `convert_to_function_call`.
+//
+// Selection is deterministic (dataset order, optional category filter,
+// optional per-category limit). Client budget exhaustion stops the arm and
+// leaves remaining items as not-run; per-item transport failures become failed
+// items without aborting the run.
+
+import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.js';
+import { BFCL_API_CLASSES, createBfclWorld } from './bfcl-exec.js';
+import { BFCL_MULTI_TURN_CATEGORIES, evaluateBfclMultiTurn } from './bfcl-multi-turn.js';
+import { parsePyJson, pyRepr } from './py-runtime.js';
+import { TOOL_CHOICES, toolCallArgumentText } from './toolcall.js';
+import type {
+  BfclCategoryRunStats, BfclMultiTurnArmReport, BfclMultiTurnCategory,
+  BfclMultiTurnEvaluation, BfclMultiTurnRunItem, ToolCallMessage, ToolCallStats,
+} from '../types.js';
+
+export const BFCL_MULTI_TURN_RUN_SCHEMA = 'operon.apiskill.bfcl-multi-turn-run/v1';
+export const BFCL_MULTI_TURN_MAX_STEPS = 20;
+export const BFCL_MULTI_TURN_MISSED_PROMPT = 'I have updated some more functions you can choose from. What about now?';
+
+const hasOwn = (object: object, key: PropertyKey): boolean => (
+  Object.prototype.hasOwnProperty.call(object, key)
+);
+
+type ToolChoice = 'auto' | 'none' | 'required';
+type RecordedCallEntry = Record<string, string | null>;
+type RecordedStep = string | RecordedCallEntry[];
+
+interface BfclMultiTurnRunClient {
+  call(request: MultiTurnCallRequest): Promise<unknown>;
+  stats(): ToolCallStats;
+}
+
+interface MultiTurnCallRequest {
+  messages: ToolCallMessage[];
+  tools: Array<Record<string, unknown>>;
+  maxTokens?: number;
+  temperature?: number;
+  toolChoice?: ToolChoice;
+}
+
+interface BfclMultiTurnRunConfig {
+  client: BfclMultiTurnRunClient;
+  categories: BfclMultiTurnCategory[] | null;
+  limitPerCategory: number | null;
+  systemPrompt: string | null;
+  maxTokens: number | null;
+  temperature: number | null;
+  toolChoice: ToolChoice | null;
+  maxStepsPerTurn: number;
+}
+
+interface MultiTurnItemResult {
+  valid: boolean;
+  errorType: string | null;
+  errors: readonly string[];
+}
+
+interface NormalizedResponse {
+  calls: unknown[];
+  content: string | null;
+  reasoningContent: string | null;
+}
+
+function isMultiTurnCategory(value: string): value is BfclMultiTurnCategory {
+  return BFCL_MULTI_TURN_CATEGORIES.some((category) => category === value);
+}
+
+function isToolChoice(value: string): value is ToolChoice {
+  return TOOL_CHOICES.some((choice) => choice === value);
+}
+
+function isToolCallClient(value: unknown): value is BfclMultiTurnRunClient {
+  return isObject(value)
+    && typeof value.call === 'function'
+    && typeof value.stats === 'function';
+}
+
+/**
+ * Upstream `convert_to_function_call` for one recorded model step.
+ *
+ * A step is either an array of `{ [name]: arguments }` entries, where
+ * `arguments` is the raw JSON string from the provider or an already parsed
+ * value, or an assistant text string (which upstream rejects, so this decoder
+ * throws). Raw JSON is parsed with the Python value domain (`parsePyJson`) so
+ * `1.0` stays a `PyFloat` and renders as `1.0` in the replayed call string,
+ * matching Python `json.loads` followed by `repr`.
+ */
+export function decodeBfclModelStep(step: unknown): string[] {
+  if (!Array.isArray(step)) throw inputError('BFCL multi-turn model step must be an array of call entries');
+  const entries: unknown[] = step;
+  const callStrings: string[] = [];
+  for (const entry of entries) {
+    if (!isObject(entry)) throw inputError('BFCL multi-turn model step entry must be an object');
+    for (const [name, raw] of Object.entries(entry)) {
+      const args: unknown = typeof raw === 'string' ? parsePyJson(raw) : raw;
+      if (!isObject(args)) throw inputError('BFCL multi-turn call arguments must decode to an object');
+      const pairs = Object.entries(args).map(([key, value]) => `${key}=${pyRepr(value)}`).join(',');
+      callStrings.push(`${name}(${pairs})`);
+    }
+  }
+  return callStrings;
+}
+
+function isFunctionDoc(value: unknown): boolean {
+  return isObject(value) && typeof value.name === 'string' && value.name !== '';
+}
+
+function validateMessages(turn: unknown, label: string): void {
+  if (!Array.isArray(turn)) throw inputError(`${label} must be an array of messages`);
+  const messages: unknown[] = turn;
+  for (const message of messages) {
+    if (!isObject(message)) {
+      throw inputError(`${label} must contain { role, content } string messages`);
+    }
+    const role = message.role;
+    const content = message.content;
+    if (typeof role !== 'string' || role.trim() === '' || typeof content !== 'string') {
+      throw inputError(`${label} must contain { role, content } string messages`);
+    }
+  }
+}
+
+function parseTurnIndex(raw: string, turnCount: number): number | null {
+  if (raw === '' || [...raw].some((ch) => ch < '0' || ch > '9')) return null;
+  const index = Number(raw);
+  return Number.isSafeInteger(index) && index < turnCount ? index : null;
+}
+
+function validateItems(items: unknown): BfclMultiTurnRunItem[] {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw inputError('runBfclMultiTurnArm needs a non-empty items array');
+  }
+  const seen = new Set<string>();
+  const entries: unknown[] = items;
+  return entries.map((item) => {
+    if (!isObject(item)) throw inputError('BFCL multi-turn item must be an object');
+    const id = item.id;
+    if (typeof id !== 'string' || id === '') {
+      throw inputError('BFCL multi-turn item needs a non-empty id');
+    }
+    if (seen.has(id)) throw inputError(`duplicate BFCL multi-turn item id ${id}`);
+    seen.add(id);
+    const rawCategory = item.category;
+    if (typeof rawCategory !== 'string' || !isMultiTurnCategory(rawCategory)) {
+      throw inputError(`unknown BFCL multi-turn category ${String(item.category)}`);
+    }
+    const rawQuestion = item.question;
+    if (!Array.isArray(rawQuestion) || rawQuestion.length === 0) {
+      throw inputError('BFCL multi-turn item needs a non-empty question array');
+    }
+    const question: unknown[] = rawQuestion;
+    question.forEach((turn, index) => validateMessages(turn, `BFCL multi-turn question turn ${index}`));
+    const rawInvolvedClasses = item.involvedClasses;
+    if (!Array.isArray(rawInvolvedClasses) || rawInvolvedClasses.length === 0) {
+      throw inputError('BFCL multi-turn item needs a non-empty involvedClasses array');
+    }
+    const involvedClasses: unknown[] = rawInvolvedClasses;
+    for (const className of involvedClasses) {
+      if (typeof className !== 'string' || !hasOwn(BFCL_API_CLASSES, className)) {
+        throw inputError(`unknown BFCL API class ${String(className)}`);
+      }
+    }
+    const initialConfig = item.initialConfig;
+    if (initialConfig !== undefined && !isObject(initialConfig)) {
+      throw inputError('BFCL multi-turn initialConfig must be an object');
+    }
+    const rawFunctions = item.functions;
+    if (!Array.isArray(rawFunctions) || rawFunctions.length === 0
+      || !rawFunctions.every(isFunctionDoc)) {
+      throw inputError('BFCL multi-turn item needs a non-empty functions array of tool documents');
+    }
+    const rawGroundTruth = item.groundTruth;
+    if (!Array.isArray(rawGroundTruth) || rawGroundTruth.length !== question.length) {
+      throw inputError('BFCL multi-turn groundTruth must hold one call-string array per question turn');
+    }
+    const groundTruth: unknown[] = rawGroundTruth;
+    for (const turn of groundTruth) {
+      if (!Array.isArray(turn) || !turn.every((call: unknown) => typeof call === 'string')) {
+        throw inputError('each BFCL multi-turn groundTruth turn must contain call strings');
+      }
+    }
+    const missedFunction = item.missedFunction;
+    if (missedFunction !== undefined) {
+      if (!isObject(missedFunction)) throw inputError('missedFunction must be an object');
+      for (const [rawTurn, docs] of Object.entries(missedFunction)) {
+        if (parseTurnIndex(rawTurn, question.length) === null) {
+          throw inputError(`missedFunction turn ${rawTurn} is out of range`);
+        }
+        if (!Array.isArray(docs) || docs.length === 0 || !docs.every(isFunctionDoc)) {
+          throw inputError(`missedFunction turn ${rawTurn} needs a non-empty function document array`);
+        }
+      }
+    }
+    return item as unknown as BfclMultiTurnRunItem;
+  });
+}
+
+function validateCategories(raw: unknown): BfclMultiTurnCategory[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw inputError('categories must be a non-empty array');
+  }
+  const entries: unknown[] = raw;
+  const categories: BfclMultiTurnCategory[] = [];
+  for (const category of entries) {
+    if (typeof category !== 'string' || !isMultiTurnCategory(category)) {
+      throw inputError(`unknown BFCL multi-turn category ${String(category)}`);
+    }
+    categories.push(category);
+  }
+  return categories;
+}
+
+function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConfig {
+  const rawClient = options.client;
+  if (!isToolCallClient(rawClient)) {
+    throw inputError('runBfclMultiTurnArm needs a tool-call client with call and stats');
+  }
+  const rawCategories = options.categories === undefined ? null : options.categories;
+  const categories = rawCategories === null ? null : validateCategories(rawCategories);
+  const rawLimitPerCategory = options.limitPerCategory === undefined ? null : options.limitPerCategory;
+  let limitPerCategory: number | null = null;
+  if (rawLimitPerCategory !== null) {
+    if (typeof rawLimitPerCategory !== 'number' || !Number.isInteger(rawLimitPerCategory)
+      || rawLimitPerCategory < 1) {
+      throw inputError('limitPerCategory must be a positive integer');
+    }
+    limitPerCategory = rawLimitPerCategory;
+  }
+  const rawSystemPrompt = options.systemPrompt === undefined ? null : options.systemPrompt;
+  let systemPrompt: string | null = null;
+  if (rawSystemPrompt !== null) {
+    if (typeof rawSystemPrompt !== 'string' || rawSystemPrompt === '') {
+      throw inputError('systemPrompt must be a non-empty string');
+    }
+    systemPrompt = rawSystemPrompt;
+  }
+  const rawMaxTokens = options.maxTokens === undefined ? null : options.maxTokens;
+  let maxTokens: number | null = null;
+  if (rawMaxTokens !== null) {
+    if (typeof rawMaxTokens !== 'number' || !Number.isInteger(rawMaxTokens) || rawMaxTokens < 1) {
+      throw inputError('maxTokens must be a positive integer');
+    }
+    maxTokens = rawMaxTokens;
+  }
+  const rawTemperature = options.temperature === undefined ? null : options.temperature;
+  let temperature: number | null = null;
+  if (rawTemperature !== null) {
+    if (typeof rawTemperature !== 'number' || !Number.isFinite(rawTemperature)
+      || rawTemperature < 0 || rawTemperature > 2) {
+      throw inputError('temperature must be a number in [0, 2]');
+    }
+    temperature = rawTemperature;
+  }
+  const rawToolChoice = options.toolChoice === undefined ? null : options.toolChoice;
+  let toolChoice: ToolChoice | null = null;
+  if (rawToolChoice !== null) {
+    if (typeof rawToolChoice !== 'string' || !isToolChoice(rawToolChoice)) {
+      throw inputError(`toolChoice must be one of ${TOOL_CHOICES.join(', ')}`);
+    }
+    toolChoice = rawToolChoice;
+  }
+  let maxStepsPerTurn = BFCL_MULTI_TURN_MAX_STEPS;
+  if (options.maxStepsPerTurn !== undefined) {
+    const value = options.maxStepsPerTurn;
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+      throw inputError('maxStepsPerTurn must be a positive integer');
+    }
+    maxStepsPerTurn = value;
+  }
+  return {
+    client: rawClient,
+    categories,
+    limitPerCategory,
+    systemPrompt,
+    maxTokens,
+    temperature,
+    toolChoice,
+    maxStepsPerTurn,
+  };
+}
+
+function selectItems(
+  items: BfclMultiTurnRunItem[],
+  categories: readonly BfclMultiTurnCategory[] | null,
+  limitPerCategory: number | null,
+): BfclMultiTurnRunItem[] {
+  const counts = new Map<BfclMultiTurnCategory, number>();
+  const selected: BfclMultiTurnRunItem[] = [];
+  for (const item of items) {
+    if (categories !== null && !categories.includes(item.category)) continue;
+    const count = counts.get(item.category) ?? 0;
+    if (limitPerCategory !== null && count >= limitPerCategory) continue;
+    counts.set(item.category, count + 1);
+    selected.push(item);
+  }
+  return selected;
+}
+
+function failureResult(error: unknown): MultiTurnItemResult {
+  return {
+    valid: false,
+    errorType: error instanceof Error && 'code' in error && typeof error.code === 'string'
+      ? error.code : 'tool_call:request_error',
+    errors: [error instanceof Error ? error.message : String(error)],
+  };
+}
+
+function normalizeResponse(response: unknown): NormalizedResponse {
+  const calls: unknown[] = isObject(response) && Array.isArray(response.calls) ? response.calls : [];
+  const content = isObject(response) && typeof response.content === 'string' ? response.content : null;
+  // Thinking-mode tool callers (DeepSeek V3.2) require the assistant
+  // `reasoning_content` to be replayed verbatim on later tool-enabled turns.
+  // Accept the camelCase field from `createToolCallClient` and the raw wire
+  // snake_case from third-party clients.
+  let reasoningContent: string | null = null;
+  if (isObject(response)) {
+    if (typeof response.reasoningContent === 'string') reasoningContent = response.reasoningContent;
+    else if (typeof response.reasoning_content === 'string') reasoningContent = response.reasoning_content;
+  }
+  return { calls, content, reasoningContent };
+}
+
+function callId(call: unknown, index: number): string {
+  return isObject(call) && typeof call.id === 'string' && call.id !== ''
+    ? call.id : `call_${index + 1}`;
+}
+
+function recordedStep(calls: readonly unknown[], content: string | null): RecordedStep {
+  if (calls.length === 0) return content ?? '';
+  return calls.map((call) => {
+    const name = isObject(call) && typeof call.name === 'string' ? call.name : '';
+    const argumentText = toolCallArgumentText(call);
+    return { [name]: typeof argumentText === 'string' ? argumentText : null };
+  });
+}
+
+function assistantMessage(
+  calls: readonly unknown[],
+  content: string | null,
+  reasoningContent: string | null,
+): ToolCallMessage {
+  const message: ToolCallMessage = calls.length === 0
+    ? { role: 'assistant', content: content ?? '' }
+    : {
+      role: 'assistant',
+      content: content ?? '',
+      tool_calls: calls.map((call, index) => ({
+        id: callId(call, index),
+        type: 'function',
+        function: {
+          name: isObject(call) && typeof call.name === 'string' ? call.name : '',
+          arguments: toolCallArgumentText(call) ?? '{}',
+        },
+      })),
+    };
+  if (reasoningContent !== null) message.reasoning_content = reasoningContent;
+  return message;
+}
+
+async function scoreItem(
+  item: BfclMultiTurnRunItem,
+  config: BfclMultiTurnRunConfig,
+): Promise<BfclMultiTurnEvaluation> {
+  const functions: Array<Record<string, unknown>> = [...item.functions];
+  const world = createBfclWorld({
+    involvedClasses: item.involvedClasses,
+    initialConfig: item.initialConfig ?? {},
+    longContext: item.category.includes('long_context'),
+  });
+  const messages: ToolCallMessage[] = config.systemPrompt === null
+    ? [] : [{ role: 'system', content: config.systemPrompt }];
+  const requestBase: { maxTokens?: number; temperature?: number; toolChoice?: ToolChoice } = {};
+  if (config.maxTokens !== null) requestBase.maxTokens = config.maxTokens;
+  if (config.temperature !== null) requestBase.temperature = config.temperature;
+  if (config.toolChoice !== null) requestBase.toolChoice = config.toolChoice;
+  const modelTurns: RecordedStep[][] = [];
+  let forceQuit = false;
+  for (let turnIndex = 0; turnIndex < item.question.length; turnIndex += 1) {
+    const holdout = item.missedFunction === undefined
+      ? undefined : item.missedFunction[String(turnIndex)];
+    if (holdout !== undefined) functions.push(...holdout);
+    const turnMessages = item.question[turnIndex]!;
+    if (turnMessages.length === 0) {
+      messages.push({ role: 'user', content: BFCL_MULTI_TURN_MISSED_PROMPT });
+    } else {
+      messages.push(...turnMessages);
+    }
+    const steps: RecordedStep[] = [];
+    let count = 0;
+    for (;;) {
+      const { calls, content, reasoningContent } = normalizeResponse(
+        await config.client.call({ ...requestBase, messages: [...messages], tools: functions }),
+      );
+      const step = recordedStep(calls, content);
+      steps.push(step);
+      messages.push(assistantMessage(calls, content, reasoningContent));
+      let callStrings: string[];
+      try {
+        callStrings = decodeBfclModelStep(step);
+      } catch {
+        // Upstream stops the turn when decoding fails. Drop the undecodable
+        // tool calls from the history by answering them with an execution error
+        // so the next turn's request still satisfies the tool-message rule.
+        calls.forEach((call, index) => {
+          messages.push({
+            role: 'tool',
+            tool_call_id: callId(call, index),
+            content: 'Error during execution: invalid function call arguments',
+          });
+        });
+        break;
+      }
+      const results = world.execute(callStrings);
+      for (let at = 0; at < results.length; at += 1) {
+        messages.push({ role: 'tool', tool_call_id: callId(calls[at], at), content: results[at]! });
+      }
+      count += 1;
+      if (count > config.maxStepsPerTurn) {
+        forceQuit = true;
+        break;
+      }
+    }
+    modelTurns.push(steps);
+    if (forceQuit) break;
+  }
+  return evaluateBfclMultiTurn({
+    category: item.category,
+    involvedClasses: item.involvedClasses,
+    initialConfig: item.initialConfig ?? {},
+    groundTruth: item.groundTruth,
+    modelResults: modelTurns,
+    decodeStep: decodeBfclModelStep,
+  });
+}
+
+/**
+ * Run one provider-agnostic BFCL v4 multi-turn arm.
+ *
+ * `options.client` exposes `call(request)` and `stats()`; `options.items` are
+ * `{ id, category, question, involvedClasses, initialConfig?, functions,
+ * groundTruth, missedFunction? }` entries in the shape of the pinned official
+ * datasets with tool documents resolved through
+ * `bfcl_eval/data/multi_turn_func_doc`. Returns a frozen report
+ * `{ schema, status, selected, attempted, passed, failed, notRun, accuracy,
+ * coverage, categories, failures, budgetError, client }`.
+ */
+export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTurnArmReport> {
+  if (!isObject(options)) throw inputError('runBfclMultiTurnArm needs an options object');
+  const config = validateOptions(options);
+  const items = validateItems(options.items);
+  const selected = selectItems(items, config.categories, config.limitPerCategory);
+  if (selected.length === 0) throw inputError('no BFCL multi-turn items match the selected categories');
+
+  const categories = BFCL_MULTI_TURN_CATEGORIES.filter(
+    (category) => selected.some((item) => item.category === category),
+  );
+  const stats: Record<string, BfclCategoryRunStats> = {};
+  for (const category of categories) {
+    stats[category] = {
+      total: 0, attempted: 0, passed: 0, failed: 0, notRun: 0, accuracy: null, errorsByType: {},
+    };
+  }
+  for (const item of selected) stats[item.category]!.total += 1;
+
+  let status: 'completed' | 'budget-exhausted' = 'completed';
+  let budgetError: string | null = null;
+  let aborted = false;
+  let attempted = 0;
+  let passed = 0;
+  let failed = 0;
+  let notRun = 0;
+  const failures: BfclMultiTurnArmReport['failures'] = [];
+
+  for (const item of selected) {
+    const entry = stats[item.category]!;
+    if (aborted) {
+      notRun += 1;
+      entry.notRun += 1;
+      continue;
+    }
+    let result: MultiTurnItemResult;
+    try {
+      result = await scoreItem(item, config);
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && typeof error.code === 'string'
+        && error.code === API_SKILL_ERRORS.BUDGET) {
+        status = 'budget-exhausted';
+        budgetError = error.message;
+        aborted = true;
+        notRun += 1;
+        entry.notRun += 1;
+        continue;
+      }
+      result = failureResult(error);
+    }
+    attempted += 1;
+    entry.attempted += 1;
+    if (result.valid) {
+      passed += 1;
+      entry.passed += 1;
+    } else {
+      failed += 1;
+      entry.failed += 1;
+      const errorType = result.errorType!;
+      entry.errorsByType[errorType] = (entry.errorsByType[errorType] ?? 0) + 1;
+      failures.push({ id: item.id, category: item.category, errorType, errors: result.errors });
+    }
+  }
+
+  for (const category of categories) {
+    const entry = stats[category]!;
+    entry.accuracy = entry.attempted === 0 ? null : entry.passed / entry.attempted;
+  }
+
+  return deepFreeze({
+    schema: BFCL_MULTI_TURN_RUN_SCHEMA,
+    status,
+    selected: selected.length,
+    attempted,
+    passed,
+    failed,
+    notRun,
+    accuracy: attempted === 0 ? null : passed / attempted,
+    coverage: attempted / selected.length,
+    categories: stats,
+    failures,
+    budgetError,
+    client: config.client.stats(),
+  });
+}

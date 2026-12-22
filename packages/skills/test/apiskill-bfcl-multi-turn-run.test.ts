@@ -1,0 +1,664 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import type { ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import {
+  API_SKILL_ERRORS, BFCL_MULTI_TURN_RUN_SCHEMA, BFCL_MULTI_TURN_MAX_STEPS,
+  BFCL_MULTI_TURN_MISSED_PROMPT, PyFloat,
+  createBfclWorld, createToolCallClient, decodeBfclModelStep, pyRepr,
+  runBfclMultiTurnArm, toolCallArgumentText,
+} from '../dist/index.js';
+
+const isInput = (error: unknown): boolean =>
+  (error as { code?: string }).code === API_SKILL_ERRORS.INPUT;
+
+const doc = (name: string, properties: Record<string, unknown> = {}, required: string[] = []) => ({
+  name, description: `${name} doc`, parameters: { type: 'dict', properties, required },
+});
+
+interface MultiTurnItem {
+  id?: unknown;
+  category?: unknown;
+  question?: unknown;
+  involvedClasses?: unknown;
+  initialConfig?: unknown;
+  functions?: unknown;
+  groundTruth?: unknown;
+  missedFunction?: unknown;
+}
+
+interface RawToolCall {
+  id: string;
+  type: string;
+  function: { name: string; arguments?: unknown };
+}
+
+interface ReplyMessage {
+  content?: string | null;
+  reasoning_content?: string;
+  tool_calls?: RawToolCall[];
+}
+
+interface WireMessage {
+  role: string;
+  content?: string | null;
+  reasoning_content?: string;
+  tool_call_id?: string;
+  tool_calls?: RawToolCall[];
+}
+
+interface ToolDoc {
+  type: string;
+  function: {
+    name: string;
+    description: string;
+    parameters: { type: string; properties: Record<string, { type: string }>; required: string[] };
+  };
+}
+
+interface ChatRequest {
+  model: string;
+  max_tokens: number;
+  temperature: number;
+  tool_choice: string;
+  messages: WireMessage[];
+  tools: ToolDoc[];
+}
+
+const filesScenario = {
+  root: {
+    '/': {
+      type: 'directory',
+      contents: {
+        'note.txt': { type: 'file', content: 'hello' },
+        docs: { type: 'directory', contents: {} },
+      },
+    },
+  },
+};
+
+const filesDocs = [
+  doc('mkdir', { dir_name: { type: 'string' } }, ['dir_name']),
+  doc('pwd'),
+];
+const mathDocs = [
+  doc('min_value', { numbers: { type: 'list' } }, ['numbers']),
+  doc('max_value', { numbers: { type: 'list' } }, ['numbers']),
+  doc('sum_values', { numbers: { type: 'list' } }, ['numbers']),
+];
+
+function filesItem(overrides: Record<string, unknown> = {}): MultiTurnItem {
+  return {
+    id: 'multi_turn_base_1',
+    category: 'multi_turn_base',
+    question: [
+      [{ role: 'user', content: 'create a directory named docs2' }],
+      [{ role: 'user', content: 'show the current working directory' }],
+    ],
+    involvedClasses: ['GorillaFileSystem'],
+    initialConfig: { GorillaFileSystem: filesScenario },
+    functions: filesDocs,
+    groundTruth: [["mkdir('docs2')"], ['pwd()']],
+    ...overrides,
+  };
+}
+
+function mathItem(overrides: Record<string, unknown> = {}): MultiTurnItem {
+  return {
+    id: 'multi_turn_base_math',
+    category: 'multi_turn_base',
+    question: [[{ role: 'user', content: 'min of one and two' }]],
+    involvedClasses: ['MathAPI'],
+    initialConfig: {},
+    functions: mathDocs,
+    groundTruth: [['min_value(numbers=[1, 2])']],
+    ...overrides,
+  };
+}
+
+const stubClient = { call: async () => ({ calls: [] }), stats: () => ({}) };
+
+function reply(
+  res: ServerResponse,
+  message: ReplyMessage,
+  usage: Record<string, unknown> = { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 },
+) {
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({
+    choices: [{ message: { role: 'assistant', ...message }, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }],
+    usage,
+  }));
+}
+
+const toolCall = (id: string, name: string, args: unknown): RawToolCall => ({
+  id, type: 'function', function: { name, arguments: args },
+});
+
+async function withServer<T>(
+  handler: (request: ChatRequest, res: ServerResponse, index: number) => void | Promise<void>,
+  body: (context: { baseUrl: string; requests: ChatRequest[] }) => Promise<T> | T,
+): Promise<T> {
+  const requests: ChatRequest[] = [];
+  const server = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const parsed = JSON.parse(raw) as ChatRequest;
+    requests.push(parsed);
+    handler(parsed, res, requests.length - 1);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    return await body({ baseUrl, requests });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+test('runBfclMultiTurnArm validates options, items and the frozen report contract', async () => {
+  for (const options of [undefined, null, 5]) {
+    await assert.rejects(runBfclMultiTurnArm(options), isInput);
+  }
+  for (const client of [undefined, null, {}, { call() {} }, { stats() {} }, { call() {}, stats: 5 }]) {
+    await assert.rejects(runBfclMultiTurnArm({ client, items: [filesItem()] }), /call and stats/);
+  }
+  for (const items of [undefined, 'x', [], [null]]) {
+    await assert.rejects(runBfclMultiTurnArm({ client: stubClient, items }), isInput);
+  }
+  await assert.rejects(runBfclMultiTurnArm({ client: stubClient, items: [filesItem({ id: '' })] }),
+    /non-empty id/);
+  await assert.rejects(runBfclMultiTurnArm({ client: stubClient, items: [filesItem({ id: 5 })] }),
+    /non-empty id/);
+  await assert.rejects(
+    runBfclMultiTurnArm({ client: stubClient, items: [filesItem(), filesItem()] }),
+    /duplicate BFCL multi-turn item id multi_turn_base_1/,
+  );
+  await assert.rejects(runBfclMultiTurnArm({ client: stubClient, items: [filesItem({ category: 'qa' })] }),
+    /unknown BFCL multi-turn category qa/);
+  for (const question of [undefined, 'x', [], [null], [[null]], [[{ role: '', content: 'x' }]], [[{ role: 5, content: 'x' }]], [[{ role: 'user', content: 5 }]]]) {
+    await assert.rejects(runBfclMultiTurnArm({ client: stubClient, items: [filesItem({ question })] }), isInput);
+  }
+  for (const involvedClasses of [undefined, 'x', [], [5], ['Nope']]) {
+    await assert.rejects(
+      runBfclMultiTurnArm({ client: stubClient, items: [filesItem({ involvedClasses })] }),
+      isInput,
+    );
+  }
+  await assert.rejects(
+    runBfclMultiTurnArm({ client: stubClient, items: [filesItem({ initialConfig: 'x' })] }),
+    /initialConfig must be an object/,
+  );
+  for (const functions of [undefined, 'x', [], [null], [{}], [{ name: '' }]]) {
+    await assert.rejects(runBfclMultiTurnArm({ client: stubClient, items: [filesItem({ functions })] }),
+      /functions array/);
+  }
+  for (const groundTruth of [undefined, 'x', [], [['pwd()']], [null], [[1], []], [['pwd()'], [5]]]) {
+    await assert.rejects(
+      runBfclMultiTurnArm({ client: stubClient, items: [filesItem({ groundTruth })] }),
+      /groundTruth/,
+    );
+  }
+  for (const missedFunction of ['x', { x: [doc('pwd')] }, { '': [doc('pwd')] }, { 2: [doc('pwd')] }, { '-1': [doc('pwd')] }, { 999999999999999999999: [doc('pwd')] }, { 0: [] }, { 0: [null] }]) {
+    await assert.rejects(
+      runBfclMultiTurnArm({ client: stubClient, items: [filesItem({ missedFunction })] }),
+      /missedFunction/,
+    );
+  }
+  for (const categories of ['x', [], ['qa']]) {
+    await assert.rejects(
+      runBfclMultiTurnArm({ client: stubClient, items: [filesItem()], categories }),
+      isInput,
+    );
+  }
+  await assert.rejects(
+    runBfclMultiTurnArm({ client: stubClient, items: [filesItem()], categories: ['multi_turn_miss_param'] }),
+    /no BFCL multi-turn items match/,
+  );
+  for (const limitPerCategory of [0, 1.5, '2']) {
+    await assert.rejects(
+      runBfclMultiTurnArm({ client: stubClient, items: [filesItem()], limitPerCategory }),
+      /limitPerCategory/,
+    );
+  }
+  for (const systemPrompt of ['', 5]) {
+    await assert.rejects(
+      runBfclMultiTurnArm({ client: stubClient, items: [filesItem()], systemPrompt }),
+      /systemPrompt/,
+    );
+  }
+  for (const maxTokens of [0, 1.5, -1]) {
+    await assert.rejects(
+      runBfclMultiTurnArm({ client: stubClient, items: [filesItem()], maxTokens }),
+      /maxTokens/,
+    );
+  }
+  for (const temperature of [-1, 3, '0', Number.NaN, Number.POSITIVE_INFINITY]) {
+    await assert.rejects(
+      runBfclMultiTurnArm({ client: stubClient, items: [filesItem()], temperature }),
+      /temperature/,
+    );
+  }
+  await assert.rejects(
+    runBfclMultiTurnArm({ client: stubClient, items: [filesItem()], toolChoice: 'bad' }),
+    /toolChoice/,
+  );
+  for (const maxStepsPerTurn of [0, 1.5, -1]) {
+    await assert.rejects(
+      runBfclMultiTurnArm({ client: stubClient, items: [filesItem()], maxStepsPerTurn }),
+      /maxStepsPerTurn/,
+    );
+  }
+  assert.equal(BFCL_MULTI_TURN_MAX_STEPS, 20);
+  assert.equal(BFCL_MULTI_TURN_MISSED_PROMPT, 'I have updated some more functions you can choose from. What about now?');
+
+  // A client that answers without a calls array records an empty assistant step,
+  // which the upstream checker sees as an empty model turn.
+  const emptyReport = await runBfclMultiTurnArm({ client: stubClient, items: [mathItem({ id: 'm0' })] });
+  assert.equal(emptyReport.attempted, 1);
+  assert.equal(emptyReport.failed, 1);
+  assert.equal(emptyReport.failures[0]!.errorType, 'multi_turn:empty_turn_model_response');
+  assert.equal(emptyReport.categories.multi_turn_base!.errorsByType['multi_turn:empty_turn_model_response'], 1);
+
+  const nullClient = { call: async () => null, stats: () => ({ requests: 1 }) };
+  const nullReport = await runBfclMultiTurnArm({ client: nullClient, items: [mathItem({ id: 'm1' })] });
+  assert.equal(nullReport.failures[0]!.errorType, 'multi_turn:empty_turn_model_response');
+
+  const malformedClient = {
+    call: async () => ({ calls: [null, { name: 5 }], content: 5 }),
+    stats: () => ({ requests: 1 }),
+  };
+  const malformedReport = await runBfclMultiTurnArm({ client: malformedClient, items: [mathItem({ id: 'm2' })] });
+  assert.equal(malformedReport.failures[0]!.errorType, 'multi_turn:empty_turn_model_response');
+});
+
+test('runBfclMultiTurnArm feeds third-party client calls back with fallback ids and argument text', async () => {
+  let step = 0;
+  const seen: WireMessage[][] = [];
+  const client = {
+    call: async (request: ChatRequest) => {
+      step += 1;
+      seen.push(request.messages);
+      if (step === 1) return { calls: [{ name: 'pwd', arguments: {} }], reasoning_content: 'third-party plan' };
+      if (step === 2) return { calls: [{ id: '', name: 'pwd', arguments: {} }] };
+      return { calls: [], content: 'done' };
+    },
+    stats: () => ({ requests: step }),
+  };
+  const report = await runBfclMultiTurnArm({
+    client,
+    items: [filesItem({
+      id: 'custom',
+      question: [[{ role: 'user', content: 'pwd twice' }]],
+      groundTruth: [['pwd()']],
+    })],
+  });
+  assert.equal(report.passed, 1);
+  assert.equal(report.client.requests, 3);
+  assert.equal(seen[1]![1]!.reasoning_content, 'third-party plan');
+  assert.equal(seen[2]![1]!.reasoning_content, 'third-party plan');
+  assert.equal('reasoning_content' in seen[2]![3]!, false);
+
+  // Default initialConfig (none supplied) and per-category caps.
+  const statelessItem = mathItem({ id: 'noconfig' });
+  delete statelessItem.initialConfig;
+  let statelessStep = 0;
+  const statelessClient = {
+    call: async () => {
+      statelessStep += 1;
+      if (statelessStep === 1) {
+        return { calls: [{ name: 'min_value', arguments: { numbers: [1, 2] } }] };
+      }
+      return { calls: [], content: 'done' };
+    },
+    stats: () => ({ requests: statelessStep }),
+  };
+  const capped = await runBfclMultiTurnArm({
+    client: statelessClient,
+    items: [statelessItem, mathItem({ id: 'capped-out' })],
+    limitPerCategory: 1,
+  });
+  assert.equal(capped.selected, 1);
+  assert.equal(capped.passed, 1);
+  assert.equal(capped.attempted, 1);
+});
+
+test('runBfclMultiTurnArm drives a real conversation, executes tools and scores with upstream decoding', async () => {
+  const oracleWorld = createBfclWorld({
+    involvedClasses: ['GorillaFileSystem'],
+    initialConfig: { GorillaFileSystem: filesScenario },
+  });
+  const expectedMkdir = oracleWorld.execute(["mkdir('docs2')"])[0];
+  const expectedPwd = oracleWorld.execute(['pwd()'])[0];
+
+  await withServer((request, res, index) => {
+    if (index === 0) {
+      assert.equal(request.messages.length, 1);
+      assert.equal(request.messages[0]!.role, 'user');
+      assert.equal(request.tools.map((tool) => tool.function.name).join(','), 'mkdir,pwd');
+      assert.equal(request.tools[0]!.function.parameters.properties.dir_name!.type, 'string');
+      reply(res, {
+        content: 'Calling mkdir.',
+        reasoning_content: 'think mkdir',
+        tool_calls: [toolCall('call_mkdir', 'mkdir', '{"dir_name": "docs2"}')],
+      });
+    } else if (index === 1) {
+      assert.equal(request.messages.length, 3);
+      assert.equal(request.messages[1]!.role, 'assistant');
+      assert.equal(request.messages[1]!.content, 'Calling mkdir.');
+      assert.equal(request.messages[1]!.reasoning_content, 'think mkdir');
+      assert.equal(request.messages[1]!.tool_calls![0]!.id, 'call_mkdir');
+      assert.equal(request.messages[1]!.tool_calls![0]!.function.arguments, '{"dir_name": "docs2"}');
+      assert.deepEqual(request.messages[2], {
+        role: 'tool', tool_call_id: 'call_mkdir', content: expectedMkdir,
+      });
+      reply(res, { content: 'Directory created.', reasoning_content: 'mkdir done' });
+    } else if (index === 2) {
+      assert.equal(request.messages.at(-3)!.role, 'tool');
+      assert.equal(request.messages.at(-2)!.content, 'Directory created.');
+      assert.equal(request.messages.at(-2)!.reasoning_content, 'mkdir done');
+      assert.equal(request.messages.at(-1)!.role, 'user');
+      assert.equal(request.messages.at(-1)!.content, 'show the current working directory');
+      reply(res, { tool_calls: [toolCall('call_pwd', 'pwd', '{}')] });
+    } else {
+      const last = request.messages.at(-1)!;
+      assert.equal(last.role, 'tool');
+      assert.equal(last.tool_call_id, 'call_pwd');
+      assert.equal(last.content, expectedPwd);
+      assert.equal('reasoning_content' in request.messages.at(-2)!, false);
+      reply(res, { content: null, tool_calls: [] });
+    }
+  }, async ({ baseUrl, requests }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-multiturn-secret', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    const report = await runBfclMultiTurnArm({
+      client, items: [filesItem(), mathItem({ id: 'ignored', category: 'multi_turn_miss_param' })],
+      categories: ['multi_turn_base'], limitPerCategory: 1,
+    });
+    assert.equal(report.schema, BFCL_MULTI_TURN_RUN_SCHEMA);
+    assert.equal(report.status, 'completed');
+    assert.equal(report.selected, 1);
+    assert.equal(report.attempted, 1);
+    assert.equal(report.passed, 1);
+    assert.equal(report.failed, 0);
+    assert.equal(report.notRun, 0);
+    assert.equal(report.accuracy, 1);
+    assert.equal(report.coverage, 1);
+    assert.equal(report.budgetError, null);
+    assert.deepEqual(report.failures, []);
+    assert.deepEqual(Object.keys(report.categories), ['multi_turn_base']);
+    assert.equal(report.categories.multi_turn_base!.total, 1);
+    assert.equal(report.categories.multi_turn_base!.accuracy, 1);
+    assert.equal(report.client.requests, 4);
+    assert.equal(report.client.totalTokens, 60);
+    assert.equal(requests.length, 4);
+    assert.equal(Object.isFrozen(report), true);
+    assert.equal(JSON.stringify(report).includes('sk-multiturn-secret'), false);
+    assert.equal(requests.every((body) => body.model === 'test-model'), true);
+  });
+});
+
+test('runBfclMultiTurnArm handles holdout functions, multi-step turns and request options', async () => {
+  const item = filesItem({
+    id: 'multi_turn_miss_func_1',
+    category: 'multi_turn_miss_func',
+    question: [
+      [{ role: 'user', content: 'where am I?' }],
+      [],
+    ],
+    functions: [doc('pwd')],
+    missedFunction: { 1: [doc('mkdir', { dir_name: { type: 'string' } }, ['dir_name'])] },
+    groundTruth: [['pwd()'], ["mkdir('extra')"]],
+  });
+  const toolResults: WireMessage[] = [];
+  await withServer((request, res, index) => {
+    if (index === 0) {
+      assert.equal(request.messages.length, 2);
+      assert.deepEqual(request.messages[0], { role: 'system', content: 'You are a filesystem agent.' });
+      assert.equal(request.messages[1]!.content, 'where am I?');
+      assert.equal(request.tools.map((tool) => tool.function.name).join(','), 'pwd');
+      assert.equal(request.max_tokens, 77);
+      assert.equal(request.temperature, 0.1);
+      assert.equal(request.tool_choice, 'required');
+      reply(res, { tool_calls: [toolCall('c1', 'pwd', '{}')] });
+    } else if (index === 1) {
+      toolResults.push(request.messages.at(-1)!);
+      reply(res, { tool_calls: [toolCall('c2', 'pwd', '{}')] });
+    } else if (index === 2) {
+      assert.equal(request.messages.at(-1)!.tool_call_id, 'c2');
+      reply(res, { content: 'turn one complete' });
+    } else if (index === 3) {
+      assert.equal(request.messages.at(-2)!.role, 'assistant');
+      assert.equal(request.messages.at(-2)!.content, 'turn one complete');
+      assert.deepEqual(request.messages.at(-1), {
+        role: 'user', content: BFCL_MULTI_TURN_MISSED_PROMPT,
+      });
+      assert.equal(request.tools.map((tool) => tool.function.name).join(','), 'pwd,mkdir');
+      reply(res, { tool_calls: [toolCall('c3', 'mkdir', '{"dir_name": "extra"}')] });
+    } else {
+      toolResults.push(request.messages.at(-1)!);
+      reply(res, { content: 'done' });
+    }
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-holdout', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    const report = await runBfclMultiTurnArm({
+      client, items: [item], systemPrompt: 'You are a filesystem agent.',
+      maxTokens: 77, temperature: 0.1, toolChoice: 'required',
+    });
+    assert.equal(report.passed, 1);
+    assert.equal(report.accuracy, 1);
+    assert.equal(report.client.requests, 5);
+    assert.equal(toolResults.length, 2);
+    assert.equal(toolResults[0]!.tool_call_id, 'c1');
+    assert.equal(toolResults[1]!.tool_call_id, 'c3');
+    assert.match(toolResults[1]!.content!, /^None$/);
+  });
+});
+
+test('runBfclMultiTurnArm reports upstream checker failures with exact error types', async () => {
+  // instance_state_mismatch: model creates another directory than ground truth.
+  const stateReport = await withServer((request, res) => {
+    if (request.messages.some((message) => message.role === 'tool')) reply(res, { content: 'done' });
+    else reply(res, { tool_calls: [toolCall('c1', 'mkdir', '{"dir_name": "other"}')] });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-fail', timeoutMs: 5000, maxRequests: 5,
+      maxTotalTokens: 1000,
+    });
+    return runBfclMultiTurnArm({
+      client, items: [filesItem({ question: [[{ role: 'user', content: 'mkdir docs2' }]], groundTruth: [["mkdir('docs2')"]] })],
+    });
+  });
+  assert.equal(stateReport.failed, 1);
+  assert.equal(stateReport.failures[0]!.errorType, 'multi_turn:instance_state_mismatch');
+
+  // execution_response_mismatch: stateless MathAPI state matches but the result string differs.
+  const responseReport = await withServer((request, res) => {
+    if (request.messages.some((message) => message.role === 'tool')) reply(res, { content: 'done' });
+    else reply(res, { tool_calls: [toolCall('c1', 'max_value', '{"numbers": [1, 2]}')] });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-fail', timeoutMs: 5000, maxRequests: 5,
+      maxTotalTokens: 1000,
+    });
+    return runBfclMultiTurnArm({ client, items: [mathItem()] });
+  });
+  assert.equal(responseReport.failed, 1);
+  assert.equal(responseReport.failures[0]!.errorType, 'multi_turn:execution_response_mismatch');
+
+  // force_terminated: a runaway turn exceeds maxStepsPerTurn and never reaches turn two.
+  let runawayRequests = 0;
+  const forcedReport = await withServer((_request, res) => {
+    runawayRequests += 1;
+    reply(res, { tool_calls: [toolCall(`c${runawayRequests}`, 'pwd', '{}')] });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-fail', timeoutMs: 5000, maxRequests: 10,
+      maxTotalTokens: 1000,
+    });
+    return runBfclMultiTurnArm({
+      client, items: [filesItem()], maxStepsPerTurn: 1,
+    });
+  });
+  assert.equal(runawayRequests, 2);
+  assert.equal(forcedReport.failed, 1);
+  assert.equal(forcedReport.failures[0]!.errorType, 'multi_turn:force_terminated');
+});
+
+test('runBfclMultiTurnArm skips undecodable steps and keeps tool history valid', async () => {
+  const seen: ChatRequest[] = [];
+  await withServer((request, res, index) => {
+    seen.push(request);
+    if (index === 0) {
+      reply(res, { tool_calls: [toolCall('call_bad', 'pwd', '{not json')] });
+    } else if (index === 1) {
+      reply(res, { tool_calls: [toolCall('call_good', 'pwd', '{}')] });
+    } else {
+      reply(res, { content: 'ok' });
+    }
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-decode', timeoutMs: 5000, maxRequests: 10,
+      maxTotalTokens: 1000,
+    });
+    const report = await runBfclMultiTurnArm({ client, items: [filesItem()] });
+    assert.equal(report.failed, 1);
+    assert.equal(report.failures[0]!.errorType, 'multi_turn:empty_turn_model_response');
+  });
+  assert.equal(seen.length, 3);
+  assert.equal(seen[1]!.messages.length, 4);
+  assert.equal(seen[1]!.messages[1]!.role, 'assistant');
+  assert.equal(seen[1]!.messages[1]!.tool_calls![0]!.id, 'call_bad');
+  assert.deepEqual(seen[1]!.messages[2], {
+    role: 'tool', tool_call_id: 'call_bad',
+    content: 'Error during execution: invalid function call arguments',
+  });
+  assert.equal(seen[1]!.messages[3]!.role, 'user');
+});
+
+test('runBfclMultiTurnArm stops at the client budget, isolates failures and selects categories', async () => {
+  let hits = 0;
+  const budgetReport = await withServer((_request, res) => {
+    hits += 1;
+    reply(res, { tool_calls: [toolCall('c1', 'pwd', '{}')] });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-budget', timeoutMs: 5000, maxRequests: 1,
+      maxTotalTokens: 1000,
+    });
+    return runBfclMultiTurnArm({
+      client, items: [filesItem({ id: 'one' }), filesItem({ id: 'two' })],
+    });
+  });
+  assert.equal(hits, 1);
+  assert.equal(budgetReport.status, 'budget-exhausted');
+  assert.equal(budgetReport.selected, 2);
+  assert.equal(budgetReport.attempted, 0);
+  assert.equal(budgetReport.notRun, 2);
+  assert.equal(budgetReport.accuracy, null);
+  assert.equal(budgetReport.coverage, 0);
+  assert.match(budgetReport.budgetError!, /request budget of 1 is exhausted/);
+  assert.equal(budgetReport.categories.multi_turn_base!.accuracy, null);
+  assert.equal(budgetReport.categories.multi_turn_base!.notRun, 2);
+
+  let calls = 0;
+  const httpReport = await withServer((_request, res) => {
+    calls += 1;
+    res.writeHead(500);
+    res.end('boom');
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-http', timeoutMs: 5000, maxRequests: 5,
+      maxTotalTokens: 1000,
+    });
+    return runBfclMultiTurnArm({
+      client,
+      items: [
+        filesItem({ id: 'a', category: 'multi_turn_base' }),
+        mathItem({ id: 'b', category: 'multi_turn_miss_param' }),
+      ],
+      limitPerCategory: 1,
+    });
+  });
+  assert.equal(calls, 2);
+  assert.equal(httpReport.status, 'completed');
+  assert.equal(httpReport.selected, 2);
+  assert.equal(httpReport.attempted, 2);
+  assert.equal(httpReport.failed, 2);
+  assert.deepEqual(Object.keys(httpReport.categories), ['multi_turn_base', 'multi_turn_miss_param']);
+  assert.equal(httpReport.failures[0]!.errorType, API_SKILL_ERRORS.PLANNER_HTTP);
+  assert.equal(httpReport.failures[0]!.id, 'a');
+  assert.equal(httpReport.failures[1]!.id, 'b');
+  assert.equal(httpReport.categories.multi_turn_miss_param!.errorsByType[API_SKILL_ERRORS.PLANNER_HTTP], 1);
+
+  const thrownCases: Array<[unknown, string]> = [
+    [new Error('plain failure'), 'tool_call:request_error'],
+    ['boom', 'tool_call:request_error'],
+    [Object.assign(new Error('coded'), { code: 'E_CUSTOM' }), 'E_CUSTOM'],
+  ];
+  for (const [thrown, expected] of thrownCases) {
+    const failing = await runBfclMultiTurnArm({
+      client: { call: async () => { throw thrown; }, stats: () => ({ requests: 1 }) },
+      items: [mathItem({ id: 'f1' }), mathItem({ id: 'f2' })],
+    });
+    assert.equal(failing.failed, 2);
+    assert.equal(failing.failures[0]!.errorType, expected);
+    assert.equal(failing.failures[0]!.errors[0], thrown instanceof Error ? thrown.message : thrown);
+    assert.equal(failing.categories.multi_turn_base!.errorsByType[expected], 2);
+  }
+});
+
+test('decodeBfclModelStep mirrors upstream convert_to_function_call value rendering', () => {
+  assert.deepEqual(decodeBfclModelStep([]), []);
+  assert.deepEqual(decodeBfclModelStep([{ pwd: '{}' }]), ['pwd()']);
+  assert.deepEqual(
+    decodeBfclModelStep([{ logarithm: '{"value": 36.0, "base": 6.0, "precision": 4}' }]),
+    ['logarithm(value=36.0,base=6.0,precision=4)'],
+  );
+  assert.deepEqual(
+    decodeBfclModelStep([{ fn: '{"flag": true, "none": null, "items": [1, 2.0], "cfg": {"a": 1}, "s": "O\'Reilly"}' }]),
+    [`fn(flag=True,none=None,items=[1, 2.0],cfg={'a': 1},s=${pyRepr("O'Reilly")})`],
+  );
+  assert.deepEqual(decodeBfclModelStep([{ f: { x: new PyFloat(2) } }]), ['f(x=2.0)']);
+  assert.deepEqual(decodeBfclModelStep([{ a: '{"x": 1}', b: '{"y": 2}' }]), ['a(x=1)', 'b(y=2)']);
+  assert.throws(() => decodeBfclModelStep('assistant text'), isInput);
+  assert.throws(() => decodeBfclModelStep([null]), isInput);
+  assert.throws(() => decodeBfclModelStep(['x']), isInput);
+  assert.throws(() => decodeBfclModelStep([{ f: null }]), /decode to an object/);
+  assert.throws(() => decodeBfclModelStep([{ f: '[]' }]), /decode to an object/);
+  assert.throws(() => decodeBfclModelStep([{ f: '{broken' }]));
+
+  assert.equal(toolCallArgumentText(null), null);
+  assert.equal(toolCallArgumentText({ name: 'f', arguments: null }), null);
+  assert.equal(toolCallArgumentText({ name: 'f', arguments: { x: 1 } }), '{"x":1}');
+});
+
+test('toolCallArgumentText keeps the raw provider JSON alongside the parsed call shape', async () => {
+  await withServer((_request, res, index) => {
+    if (index === 0) {
+      reply(res, {
+        tool_calls: [
+          toolCall('call_float', 'f', '{"x": 1.0}'),
+          toolCall('call_bad', 'g', '{bad'),
+          { id: 'call_broken', type: 'function', function: { name: 'h' } },
+        ],
+      });
+    }
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-raw', timeoutMs: 5000, maxRequests: 3,
+    });
+    const response = await client.call({ messages: [{ role: 'user', content: 'hi' }], tools: [] });
+    const [floatCall, badCall, brokenCall] = response.calls;
+    assert.equal(floatCall!.arguments!.x, 1);
+    assert.equal(toolCallArgumentText(floatCall), '{"x": 1.0}');
+    assert.equal(badCall!.valid, false);
+    assert.equal(toolCallArgumentText(badCall), '{bad');
+    assert.equal(toolCallArgumentText(brokenCall), null);
+  });
+});
