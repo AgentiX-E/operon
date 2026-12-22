@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ACCESS_ERRORS, ACCESS_DENIAL_SCHEMA, buildDenialRecord } from '@agentix-e/operon-specs';
 import {
-  hash, denialSpanOf, skillOptSignalFromDenials, skillLensVerdictFromDenials,
+  hashCanonicalJson, denialSpanOf, skillOptSignalFromDenials, skillLensVerdictFromDenials,
 } from '../src/index.mjs';
 
 const base = {
@@ -28,7 +28,7 @@ const base = {
   at: 6,
 };
 
-const record = buildDenialRecord(base, hash);
+const record = buildDenialRecord(base, hashCanonicalJson);
 
 test('skills access feedback projects verified denials to advisory span and signals', () => {
   const span = denialSpanOf(record);

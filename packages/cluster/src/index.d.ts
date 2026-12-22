@@ -150,6 +150,54 @@ export function createCluster(options?: {
   fence?: ClusterFence;
 }): Cluster;
 
+export interface AccessMappingRevision {
+  id: string;
+  revision: number;
+  mappingsDigest: string;
+  policiesDigest: string;
+  assignmentsDigest: string;
+}
+
+export interface AccessControlContext {
+  params: Record<string, string>;
+  query: Record<string, string>;
+  body: unknown;
+  principal: Principal;
+}
+
+export interface AccessControl {
+  publishMapping(input: AccessMappingRevision, principal?: Principal | null): {
+    duplicate: boolean; mapping: AccessMappingRevision; revisionCount: number;
+  };
+  listMappings(): {
+    mappings: ReadonlyArray<{ id: string; revisionCount: number; latest: AccessMappingRevision }>;
+    count: number;
+  };
+  listRevisions(id: string): { id: string; revisions: ReadonlyArray<AccessMappingRevision> };
+  simulate(input: {
+    subject: unknown; catalog: unknown; mappings?: AccessMappingRevision;
+    mappingId?: string; mappingRevision?: number; context?: Record<string, unknown>;
+  }): {
+    subjectDigest: string; mappingsDigest: string; catalogDigest: string; accessDigest: string;
+    visible: { tools: readonly string[]; skills: readonly string[]; resources: readonly string[] };
+    visibleItems: ReadonlyArray<unknown>;
+    excluded: ReadonlyArray<unknown>;
+  };
+  recordDenial(record: unknown): { recordId: string; duplicate: boolean; seq: number; digest?: string };
+  listDenials(): { count: number; entries: readonly unknown[]; head: unknown | null; verified: boolean };
+  replayDenial(recordId: string, options?: Record<string, unknown> | null): Record<string, unknown>;
+  stats(): { mappings: number; revisions: number; denials: number; cacheEntries: number };
+  ports: Record<string, (context: AccessControlContext) => unknown>;
+}
+
+export function createAccessControl(options: {
+  decide: (request: {
+    subject: unknown; action: string; resource: unknown; context: Record<string, unknown>;
+  }) => unknown;
+  isSuperAdmin?: (principal: Principal | null, operation: string) => boolean;
+  onEvent?: (event: Record<string, unknown>) => void;
+}): AccessControl;
+
 export interface TlsMaterial { key: string; cert: string; ca?: string | null }
 export interface TlsPaths { key: string; cert: string; ca: string | null }
 

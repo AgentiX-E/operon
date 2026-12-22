@@ -26,6 +26,7 @@ export { CLUSTER_ROUTES, resolveRoute, splitTarget } from './routes.mjs';
 export { parseCursor, resumeEvents, encodeSseFrame, encodeSseEvents } from './sse.mjs';
 export { FENCING_TOKEN_HEADER, parseClusterFencingToken, createClusterFence } from './fence.mjs';
 export { createCluster } from './cluster.mjs';
+export { createAccessControl } from './access.mjs';
 export { CLUSTER_HTTP_DEFAULTS, createClusterServer } from './http.mjs';
 export {
   SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions,

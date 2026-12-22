@@ -361,8 +361,16 @@ function normalizeCatalog(catalog, hash) {
   return Object.freeze({ items: Object.freeze(items), digest: digestOf(items, hash) });
 }
 
-function normalizeMappings(mappings) {
-  const fields = ['id', 'revision', 'mappingsDigest', 'policiesDigest', 'assignmentsDigest'];
+export const ACCESS_MAPPING_REVISION_FIELDS = Object.freeze([
+  'id', 'revision', 'mappingsDigest', 'policiesDigest', 'assignmentsDigest',
+]);
+
+/**
+ * Validate a closed mapping revision header. This is the immutable identity a
+ * host publishes for an access mapping; `projectAccess` uses the same shape.
+ */
+export function normalizeAccessMappingRevision(mappings) {
+  const fields = ACCESS_MAPPING_REVISION_FIELDS;
   assertKeys(mappings, fields, 'mappings', ACCESS_ERRORS.MAPPING_INVALID);
   requireKeys(mappings, fields, 'mappings', ACCESS_ERRORS.MAPPING_INVALID);
   if (!nonEmpty(mappings.id)) fail(ACCESS_ERRORS.MAPPING_INVALID, 'mappings.id must be a non-empty string');
@@ -379,6 +387,10 @@ function normalizeMappings(mappings) {
     policiesDigest: mappings.policiesDigest,
     assignmentsDigest: mappings.assignmentsDigest,
   });
+}
+
+function normalizeMappings(mappings) {
+  return normalizeAccessMappingRevision(mappings);
 }
 
 function normalizeContext(context) {

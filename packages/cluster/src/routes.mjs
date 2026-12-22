@@ -104,6 +104,13 @@ export const CLUSTER_ROUTES = Object.freeze([
   route('GET', '/control/agent/ask/ctk', 'control.askCtk', 'read'),
   route('POST', '/control/agent/verdict/dry-run', 'control.verdictDryRun', 'read', { idempotent: false }),
   route('GET', '/control/agent/memory/abstain', 'control.memoryAbstain', 'read'),
+  // §14.x Access-control mappings, projection simulation and denial replay
+  route('GET', '/control/access/mappings', 'access.listMappings', 'read'),
+  route('POST', '/control/access/mappings', 'access.publishMapping', 'admin'),
+  route('GET', '/control/access/mappings/{id}/revisions', 'access.listRevisions', 'read'),
+  route('POST', '/control/access/simulate', 'access.simulate', 'read', { idempotent: false }),
+  route('GET', '/control/access/denials', 'access.listDenials', 'audit'),
+  route('POST', '/control/access/denials/{id}/replay', 'access.replayDenial', 'audit', { idempotent: false }),
   // §14.8 Sandbox user plane
   route('GET', '/sandbox/health', 'sandbox.health', 'read'),
   route('GET', '/sandbox/capabilities', 'sandbox.capabilities', 'read'),

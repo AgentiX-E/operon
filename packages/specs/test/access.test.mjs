@@ -643,3 +643,26 @@ test('denialSkillLensVerdict vetoes candidates with an authority gap', () => {
   assert.deepEqual(admit.denialIds, []);
   assert.deepEqual(admit.missingTools, []);
 });
+
+test('normalizeAccessMappingRevision accepts the closed header and rejects drift', () => {
+  const header = {
+    id: 'map-1', revision: 2,
+    mappingsDigest: 'sha256:m', policiesDigest: 'sha256:p', assignmentsDigest: 'sha256:a',
+  };
+  const normalized = specs.normalizeAccessMappingRevision(header);
+  assert.deepEqual(normalized, header);
+  assert.equal(Object.isFrozen(normalized), true);
+  assert.deepEqual(specs.ACCESS_MAPPING_REVISION_FIELDS,
+    ['id', 'revision', 'mappingsDigest', 'policiesDigest', 'assignmentsDigest']);
+  const bad = [
+    null,
+    { ...header, extra: true },
+    { ...header, id: '' },
+    { ...header, revision: 0 },
+    { ...header, revision: 1.5 },
+    { ...header, mappingsDigest: '' },
+    { ...header, policiesDigest: 7 },
+    { ...header, assignmentsDigest: null },
+  ];
+  for (const input of bad) expectCode(() => specs.normalizeAccessMappingRevision(input), ACCESS_ERRORS.MAPPING_INVALID);
+});
