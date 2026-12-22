@@ -482,3 +482,164 @@ test('access helpers require an injected hash function', () => {
   expectCode(() => specs.verifyDenialChain([]), ACCESS_ERRORS.INVALID);
   expectCode(() => new specs.DenialLedger(), ACCESS_ERRORS.INVALID);
 });
+
+test('denialSpan projects a verified record to an advisory guardrail.check span', () => {
+  const record = buildDenialRecord({
+    ...BASE_RECORD,
+    missing: {
+      tools: [{ id: 'zeta', code: ACCESS_ERRORS.NOT_GRANTED }, { id: 'alpha', code: ACCESS_ERRORS.EXPLICITLY_DENIED }],
+      skills: [{ id: 'sk', code: ACCESS_ERRORS.NOT_GRANTED }],
+      resources: [],
+    },
+    trace: {
+      traceId: 't1', spanId: 's1', parentSpanId: 'p0', agent: 'operon-agent', lsn: 4, position: 3,
+    },
+  });
+  const span = specs.denialSpan(record, hash);
+  assert.equal(span.traceId, 't1');
+  assert.equal(span.spanId, 's1');
+  assert.equal(span.parentSpanId, 'p0');
+  assert.equal(span.name, 'access.check');
+  assert.equal(span.verb, 'guardrail.check');
+  assert.equal(span.agent, 'operon-agent');
+  assert.equal(span.taskPath, 'task-1');
+  assert.equal(span.lsn, 4);
+  assert.equal(span.position, 3);
+  assert.equal(span.status, 'denied');
+  assert.equal(span.errorType, ACCESS_ERRORS.PREPLAN_INSUFFICIENT_AUTHORITY);
+  assert.equal(span.durationTicks, 0);
+  assert.equal(span.authoritative, false);
+  assert.equal(span.advisory, true);
+  assert.equal(span.writesToSelectRound, false);
+  assert.deepEqual(span.links, [
+    { kind: 'tool', id: 'alpha', code: ACCESS_ERRORS.EXPLICITLY_DENIED },
+    { kind: 'tool', id: 'zeta', code: ACCESS_ERRORS.NOT_GRANTED },
+    { kind: 'skill', id: 'sk', code: ACCESS_ERRORS.NOT_GRANTED },
+  ]);
+  assert.deepEqual(span.attributes, {
+    'operon.denial.recordId': record.recordId,
+    'operon.denial.stage': 'pre-workflow',
+    'operon.denial.code': ACCESS_ERRORS.PREPLAN_INSUFFICIENT_AUTHORITY,
+    'operon.access.digest': 'sha256:access',
+    'operon.access.mappingsDigest': 'sha256:map',
+  });
+  assert.ok(Object.isFrozen(span) && Object.isFrozen(span.links) && Object.isFrozen(span.links[0])
+    && Object.isFrozen(span.attributes));
+
+  const bare = specs.denialSpan(buildDenialRecord({ ...BASE_RECORD, trace: null }), hash);
+  assert.equal(bare.traceId, null);
+  assert.equal(bare.spanId, null);
+  assert.equal(bare.parentSpanId, null);
+  assert.equal(bare.agent, null);
+  assert.equal(bare.lsn, null);
+  assert.equal(bare.position, null);
+});
+
+test('denialSpan fails closed on forged records and a missing hash', () => {
+  const record = buildDenialRecord(BASE_RECORD);
+  expectCode(() => specs.denialSpan({ ...record, message: 'edited' }, hash), ACCESS_ERRORS.DENIAL_CHAIN);
+  expectCode(() => specs.denialSpan(BASE_RECORD, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSpan(null, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSpan(record), ACCESS_ERRORS.INVALID);
+});
+
+test('denialSkillOptSignal counts denials as failures and respects sample/cooldown gates', () => {
+  const record = buildDenialRecord(BASE_RECORD);
+  const defaults = specs.denialSkillOptSignal({ denials: [record] }, hash);
+  assert.equal(defaults.due, false);
+  assert.deepEqual(defaults.reasons, ['TOOL_SURFACE_CHANGED']);
+  assert.deepEqual(defaults.suppressed, [{ code: 'INSUFFICIENT_SAMPLES', samples: 1, need: 20 }]);
+  assert.deepEqual(defaults.missingTools, ['pii.export']);
+  assert.deepEqual(defaults.missingSkills, []);
+  assert.equal(defaults.toolSurfaceChanged, true);
+  assert.equal(defaults.hint, 'grant-change-or-rewrite');
+  assert.equal(defaults.advisory, true);
+  assert.equal(defaults.writesToSelectRound, false);
+  assert.equal(defaults.skillId, null);
+  assert.equal(defaults.evidence.samples, 1);
+  assert.equal(defaults.evidence.failures, 1);
+  assert.equal(defaults.evidence.failureRate, 1);
+  assert.deepEqual(defaults.denialIds, [record.recordId]);
+
+  const lowered = specs.denialSkillOptSignal({ denials: [record], minSamples: 1, skillId: 'order-triage' }, hash);
+  assert.equal(lowered.due, true);
+  assert.deepEqual(lowered.reasons, ['FAILURE_RATE', 'TOOL_SURFACE_CHANGED']);
+  assert.deepEqual(lowered.suppressed, []);
+  assert.equal(lowered.skillId, 'order-triage');
+
+  const cooling = specs.denialSkillOptSignal({
+    denials: [record], minSamples: 1, now: 100, lastRefineAt: 50, cooldownMs: 1000,
+  }, hash);
+  assert.equal(cooling.due, false);
+  assert.deepEqual(cooling.suppressed, [{ code: 'COOLDOWN', remainingMs: 950 }]);
+  const expired = specs.denialSkillOptSignal({
+    denials: [record], minSamples: 1, now: 2000, lastRefineAt: 50, cooldownMs: 1000,
+  }, hash);
+  assert.equal(expired.due, true);
+
+  const skillOnly = buildDenialRecord({
+    ...BASE_RECORD,
+    missing: { tools: [], skills: [{ id: 'sk', code: ACCESS_ERRORS.NOT_GRANTED }], resources: [] },
+  });
+  const noTools = specs.denialSkillOptSignal({ denials: [skillOnly], minSamples: 1 }, hash);
+  assert.equal(noTools.due, true);
+  assert.deepEqual(noTools.reasons, ['FAILURE_RATE']);
+  assert.equal(noTools.toolSurfaceChanged, false);
+  assert.deepEqual(noTools.missingTools, []);
+  assert.deepEqual(noTools.missingSkills, ['sk']);
+
+  const empty = specs.denialSkillOptSignal({ denials: [] }, hash);
+  assert.equal(empty.due, false);
+  assert.deepEqual(empty.reasons, []);
+  assert.equal(empty.evidence.failureRate, 0);
+  assert.deepEqual(empty.suppressed, [{ code: 'INSUFFICIENT_SAMPLES', samples: 0, need: 20 }]);
+});
+
+test('denial feedback signals reject malformed inputs', () => {
+  const record = buildDenialRecord(BASE_RECORD);
+  const forged = { ...record, message: 'edited' };
+  expectCode(() => specs.denialSkillOptSignal(null, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: [record], extra: 1 }, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({}, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: {} }, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: [record], skillId: '' }, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: [record], minSamples: 0 }, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: [record], minSamples: 1.5 }, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: [record], minSamples: 'x' }, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: [record], cooldownMs: -1 }, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: [record], now: 'x' }, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: [record], lastRefineAt: 'x' }, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: [record] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillOptSignal({ denials: [forged] }, hash), ACCESS_ERRORS.DENIAL_CHAIN);
+
+  expectCode(() => specs.denialSkillLensVerdict(null, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillLensVerdict({ denials: [record], extra: 1 }, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillLensVerdict({}, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillLensVerdict({ denials: {} }, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillLensVerdict({ denials: [record], skillId: '' }, hash), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillLensVerdict({ denials: [record] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => specs.denialSkillLensVerdict({ denials: [forged] }, hash), ACCESS_ERRORS.DENIAL_CHAIN);
+});
+
+test('denialSkillLensVerdict vetoes candidates with an authority gap', () => {
+  const record = buildDenialRecord(BASE_RECORD);
+  const veto = specs.denialSkillLensVerdict({ denials: [record], skillId: 'order-triage' }, hash);
+  assert.deepEqual(veto, {
+    verdict: 'veto',
+    reason: 'AUTHORITY_GAP',
+    negativeTransferBlocked: true,
+    denialIds: [record.recordId],
+    missingTools: ['pii.export'],
+    skillId: 'order-triage',
+    advisory: true,
+    writesToSelectRound: false,
+  });
+  assert.ok(Object.isFrozen(veto) && Object.isFrozen(veto.denialIds) && Object.isFrozen(veto.missingTools));
+  const admit = specs.denialSkillLensVerdict({ denials: [] }, hash);
+  assert.equal(admit.verdict, 'admit');
+  assert.equal(admit.reason, null);
+  assert.equal(admit.negativeTransferBlocked, false);
+  assert.equal(admit.skillId, null);
+  assert.deepEqual(admit.denialIds, []);
+  assert.deepEqual(admit.missingTools, []);
+});

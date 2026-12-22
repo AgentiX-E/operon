@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto';
 import {
   ACCESS_DENIAL_SCHEMA, ACCESS_ERRORS, ACCESS_MODES, DenialLedger,
-  buildDenialRecord, preplanAccess, projectAccess, selectItem, visiblePrompt,
+  buildDenialRecord, denialSpan, preplanAccess, projectAccess, selectItem, visiblePrompt,
 } from '@agentix-e/operon-specs';
 
 const canonicalHash = (canonicalJson) => createHash('sha256').update(canonicalJson).digest('hex');
@@ -131,6 +131,7 @@ export function createPreplanGate(config) {
           message: outcome.denial.message,
           missing: outcome.missing,
           denial: outcome.denial,
+          span: denialSpan(outcome.denial, canonicalHash),
           plannerInvocations: 0,
           workflowGenerated: false,
         });
@@ -153,6 +154,7 @@ export function createPreplanGate(config) {
           code: ACCESS_ERRORS.ITEM_NOT_VISIBLE,
           message: denial.message,
           denial,
+          span: denialSpan(denial, canonicalHash),
           plannerInvocations: 1,
           workflowGenerated: false,
         });
@@ -175,6 +177,7 @@ export function createPreplanGate(config) {
     ledger,
     projection,
     select: (ref) => selectItem(projection(), ref),
+    spanOf: (record) => denialSpan(record, canonicalHash),
     plan,
   });
 }

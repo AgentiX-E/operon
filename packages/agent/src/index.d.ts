@@ -234,8 +234,8 @@ export interface PreplanPlanInput {
 }
 
 export type PreplanPlanResult =
-  | { ok: false; admitted: false; code: string; message: string; missing: unknown; denial: AccessDenialRecord; plannerInvocations: 0; workflowGenerated: false }
-  | { ok: false; admitted: true; code: 'E_PREPLAN_AUTHZ_ITEM_NOT_VISIBLE'; message: string; denial: AccessDenialRecord; plannerInvocations: 1; workflowGenerated: false }
+  | { ok: false; admitted: false; code: string; message: string; missing: unknown; denial: AccessDenialRecord; span: unknown; plannerInvocations: 0; workflowGenerated: false }
+  | { ok: false; admitted: true; code: 'E_PREPLAN_AUTHZ_ITEM_NOT_VISIBLE'; message: string; denial: AccessDenialRecord; span: unknown; plannerInvocations: 1; workflowGenerated: false }
   | { ok: true; admitted: true; mode: 'enforce' | 'observe'; view: AccessProjection; prompt: string; draft: unknown; denials: readonly AccessDenialRecord[]; plannerInvocations: 1 };
 
 export class AccessGateError extends Error {
@@ -250,6 +250,7 @@ export interface PreplanGate {
   select(ref: { kind: AccessItemKind; id: string }):
     | { ok: true; item: AccessItem }
     | { ok: false; code: string; cause: string; kind: AccessItemKind; id: string };
+  spanOf(record: AccessDenialRecord): unknown;
   plan(input: PreplanPlanInput): PreplanPlanResult;
 }
 

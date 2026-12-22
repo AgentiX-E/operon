@@ -9,6 +9,9 @@ export {
   resolveLifecycleConfig, admitTraces, dueDistill, refineSignal, LIFECYCLE_DEFAULTS,
 } from './lifecycle.mjs';
 export {
+  denialSpanOf, skillOptSignalFromDenials, skillLensVerdictFromDenials,
+} from './access-feedback.mjs';
+export {
   SKILL_REVIEW_FILE, SKILL_REVIEW_STATES, SkillReviewError, skillReviewFiles, createSkillReview,
 } from './review.mjs';
 export { hash, canonical } from './hash.mjs';
@@ -43,7 +46,7 @@ export {
   ACCESS_MAPPING_SCHEMA, ACCESS_MAPPING_PURPOSE, ACCESS_MAPPING_TASK_KIND, ACCESS_MAPPING_EFFECTS,
   requestMappingTask, mappingAnswerValidator, submitMappingAnswer,
   ACCESS_DISCLOSURE_SCHEMA, ACCESS_RELEASE_PURPOSE, AccessDisclosureError,
-  buildAccessDisclosure, assertAccessDisclosure, validateDisclosureAnnotations,
+  normalizeAccessMapping, buildAccessDisclosure, assertAccessDisclosure, validateDisclosureAnnotations,
   requestAccessReleaseTask, accessReleaseValidator,
   HITL_TASK_KINDS, HITL_TASK_STATUSES, HITL_HUB_DEFAULTS, HITL_DECISION_RULES, createHitlHub,
   ASK_DECISION_SCHEMA, buildAskTask, openAskTask, askDecisionValidator, askTaskView,

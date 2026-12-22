@@ -1710,6 +1710,7 @@ export interface BuildDisclosureInput {
   evaluation?: Record<string, unknown>;
 }
 
+export function normalizeAccessMapping(mapping: RecordedMappingRef): RecordedMappingRef;
 export function buildAccessDisclosure(input: BuildDisclosureInput): AccessDisclosure;
 export function assertAccessDisclosure(disclosure: AccessDisclosure): void;
 export function validateDisclosureAnnotations(disclosure: AccessDisclosure, annotations: readonly DisclosureAnnotationInput[]):
@@ -1727,3 +1728,20 @@ export function accessReleaseValidator():
     | null
     | { ok: false; askCode: string; message: string }
     | { ok: true; answer: { mappingDigest: string; disclosureDigest: string } });
+
+
+// ── Access denial feedback ───────────────────────────────────────────────
+
+export function denialSpanOf(record: Record<string, unknown>): Record<string, unknown>;
+export function skillOptSignalFromDenials(input: {
+  denials: readonly Record<string, unknown>[];
+  skillId?: string | null;
+  now?: number;
+  lastRefineAt?: number | null;
+  minSamples?: number;
+  cooldownMs?: number;
+}): Record<string, unknown>;
+export function skillLensVerdictFromDenials(input: {
+  denials: readonly Record<string, unknown>[];
+  skillId?: string | null;
+}): Record<string, unknown>;

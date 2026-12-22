@@ -60,7 +60,8 @@ function disclosureDigestOf(items) {
   });
 }
 
-function normalizeMappingForDisclosure(mapping) {
+/** Validate and normalize a recorded mapping reference for disclosure and release binding. */
+export function normalizeAccessMapping(mapping) {
   if (mapping === undefined || mapping === null) {
     throw new AccessDisclosureError(ACCESS_ERRORS.MAPPING_REQUIRED,
       'a recorded access mapping answer is required');
@@ -170,7 +171,7 @@ function renderItem(kind, payload) {
  */
 export function buildAccessDisclosure(input) {
   if (!isObject(input)) throw inputError('buildAccessDisclosure needs an options object');
-  const mapping = normalizeMappingForDisclosure(input.mapping);
+  const mapping = normalizeAccessMapping(input.mapping);
   const { skill, catalog } = input;
   const payloads = {
     'access-mapping': mapping,
@@ -305,7 +306,7 @@ export function requestAccessReleaseTask(hub, input) {
   const { changeSet, mapping, disclosure } = input;
   if (!verifyChangeSetDigest(changeSet)) throw inputError('release change set digest does not verify');
   assertAccessDisclosure(disclosure);
-  const normalized = normalizeMappingForDisclosure(mapping);
+  const normalized = normalizeAccessMapping(mapping);
   return hub.open({
     kind: 'release',
     subjectDigest: changeSet.manifestDigest,

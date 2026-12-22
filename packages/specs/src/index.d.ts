@@ -468,3 +468,71 @@ export class DenialLedger {
   head(): unknown | null;
   verify(): { ok: boolean; length?: number; seq?: number; code?: string };
 }
+
+// ── Denial feedback: guardrail span, SkillOpt and SkillLens signals ──────
+
+export const DENIAL_SPAN: { name: 'access.check'; verb: 'guardrail.check'; status: 'denied' };
+export const SKILL_OPT_SIGNAL: { reasons: readonly ['FAILURE_RATE', 'TOOL_SURFACE_CHANGED']; hint: 'grant-change-or-rewrite' };
+export const SKILL_LENS_VERDICT: { veto: 'veto'; admit: 'admit'; authorityGap: 'AUTHORITY_GAP' };
+export const DENIAL_FEEDBACK_DEFAULTS: { minSamples: 20; cooldownMs: 3600000 };
+
+export interface DenialSpan {
+  traceId: string | null;
+  spanId: string | null;
+  parentSpanId: string | null;
+  name: 'access.check';
+  verb: 'guardrail.check';
+  agent: string | null;
+  taskPath: string;
+  lsn: number | null;
+  position: number | null;
+  status: 'denied';
+  errorType: string;
+  durationTicks: 0;
+  links: ReadonlyArray<{ kind: AccessItemKind; id: string; code: string }>;
+  attributes: Record<string, string>;
+  authoritative: false;
+  advisory: true;
+  writesToSelectRound: false;
+}
+
+export interface DenialSkillOptSignal {
+  due: boolean;
+  skillId: string | null;
+  reasons: ReadonlyArray<'FAILURE_RATE' | 'TOOL_SURFACE_CHANGED'>;
+  suppressed: ReadonlyArray<{ code: 'INSUFFICIENT_SAMPLES'; samples: number; need: number }
+    | { code: 'COOLDOWN'; remainingMs: number }>;
+  evidence: { samples: number; failures: number; failureRate: number; missingTools: readonly string[]; missingSkills: readonly string[] };
+  denialIds: readonly string[];
+  missingTools: readonly string[];
+  missingSkills: readonly string[];
+  toolSurfaceChanged: boolean;
+  hint: 'grant-change-or-rewrite';
+  advisory: true;
+  writesToSelectRound: false;
+}
+
+export interface DenialSkillLensVerdict {
+  verdict: 'veto' | 'admit';
+  reason: 'AUTHORITY_GAP' | null;
+  negativeTransferBlocked: boolean;
+  denialIds: readonly string[];
+  missingTools: readonly string[];
+  skillId: string | null;
+  advisory: true;
+  writesToSelectRound: false;
+}
+
+export function denialSpan(record: AccessDenialRecord, hash: CanonicalHash): DenialSpan;
+export function denialSkillOptSignal(input: {
+  denials: readonly AccessDenialRecord[];
+  skillId?: string | null;
+  now?: number;
+  lastRefineAt?: number | null;
+  minSamples?: number;
+  cooldownMs?: number;
+}, hash: CanonicalHash): DenialSkillOptSignal;
+export function denialSkillLensVerdict(input: {
+  denials: readonly AccessDenialRecord[];
+  skillId?: string | null;
+}, hash: CanonicalHash): DenialSkillLensVerdict;
