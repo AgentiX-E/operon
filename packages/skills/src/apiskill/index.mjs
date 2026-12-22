@@ -59,6 +59,10 @@ export {
   HITL_TASK_KINDS, HITL_TASK_STATUSES, HITL_HUB_DEFAULTS, HITL_DECISION_RULES, createHitlHub,
 } from './hitl-hub.mjs';
 export {
+  ACCESS_MAPPING_SCHEMA, ACCESS_MAPPING_PURPOSE, ACCESS_MAPPING_TASK_KIND, ACCESS_MAPPING_EFFECTS,
+  requestMappingTask, mappingAnswerValidator, submitMappingAnswer,
+} from './access-mapping.mjs';
+export {
   ASK_DECISION_SCHEMA, buildAskTask, openAskTask, askDecisionValidator, askTaskView,
 } from './ask-contract.mjs';
 export {

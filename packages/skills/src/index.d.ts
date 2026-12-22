@@ -940,10 +940,10 @@ export function createHitlHttpClient(options: {
   timeoutMs?: number;
   maxEventBytes?: number;
 }): HitlHttpClient;
-export const HITL_TASK_KINDS: readonly ['release', 'ask'];
+export const HITL_TASK_KINDS: readonly ['release', 'ask', 'authorization'];
 export const HITL_TASK_STATUSES: readonly ['open', 'answered', 'cancelled', 'expired'];
 export const HITL_HUB_DEFAULTS: Readonly<{ maxTasks: number }>;
-export const HITL_DECISION_RULES: Readonly<Record<'release' | 'ask', Readonly<{
+export const HITL_DECISION_RULES: Readonly<Record<'release' | 'ask' | 'authorization', Readonly<{
   allowed: readonly string[];
   reasonRequiredFor: readonly string[];
 }>>>;
@@ -966,7 +966,7 @@ export interface HitlCancelReason {
 }
 export interface HitlTask {
   id: string;
-  kind: 'release' | 'ask';
+  kind: 'release' | 'ask' | 'authorization';
   title: string;
   status: 'open' | 'answered' | 'cancelled' | 'expired';
   revision: number;
@@ -996,7 +996,7 @@ export type HitlEventsOutcome =
   | { ok: false; code: string; message: string };
 export interface HitlHub {
   open(task: {
-    kind: 'release' | 'ask';
+    kind: 'release' | 'ask' | 'authorization';
     subjectDigest: string;
     title?: string;
     revision?: number;
@@ -1608,3 +1608,40 @@ export function pyMul(a: unknown, b: unknown): unknown;
 export function pyDiv(a: unknown, b: unknown): PyFloat;
 export function pyRound(value: unknown, decimals?: number): unknown;
 export function copyPyValue(value: unknown): unknown;
+
+// ── HITL access-mapping intake ──────────────────────────────────────────
+
+export const ACCESS_MAPPING_SCHEMA: 'operon.access-mapping/1';
+export const ACCESS_MAPPING_PURPOSE: 'access-mapping';
+export const ACCESS_MAPPING_TASK_KIND: 'authorization';
+export const ACCESS_MAPPING_EFFECTS: readonly ['permit', 'deny'];
+
+export interface MappingCatalogItem { kind: 'tool' | 'skill' | 'resource'; id: string }
+export interface MappingEntry extends MappingCatalogItem { effect: 'permit' | 'deny' }
+
+export interface RequestMappingTaskInput {
+  workflowKind: 'resource2skill' | 'skillopt';
+  catalog: readonly MappingCatalogItem[];
+  subjectDigest: string;
+  coverage?: readonly string[];
+  title?: string;
+  requestedBy?: string;
+  expiresAt?: number;
+  revision?: number;
+}
+
+export function requestMappingTask(hub: HitlHub, input: RequestMappingTaskInput): HitlTask;
+
+export interface MappingAnswerValidatorOptions {
+  isPermissionManager: (actorId: string) => boolean;
+}
+
+export function mappingAnswerValidator(options: MappingAnswerValidatorOptions):
+  ((task: HitlTask, input: Record<string, unknown>) =>
+    | null
+    | { ok: false; askCode: string; message: string; details?: Record<string, unknown> }
+    | { ok: true; answer: { mappingDigest?: string; mapping?: MappingEntry[] } });
+
+export function submitMappingAnswer(hub: HitlHub, taskId: string, input: Record<string, unknown>):
+  | { ok: true; duplicate: boolean; task: HitlTask }
+  | { ok: false; code: string; message?: string; details?: Record<string, unknown> };

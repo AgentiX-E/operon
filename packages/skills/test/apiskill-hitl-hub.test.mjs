@@ -65,12 +65,14 @@ function httpStream(url, headers = {}) {
 }
 
 test('HITL_HUB validates configuration and refuses malformed tasks', () => {
-  assert.deepEqual(HITL_TASK_KINDS, ['release', 'ask']);
+  assert.deepEqual(HITL_TASK_KINDS, ['release', 'ask', 'authorization']);
   assert.equal(Object.isFrozen(HITL_TASK_KINDS), true);
   assert.deepEqual(HITL_TASK_STATUSES, ['open', 'answered', 'cancelled', 'expired']);
   assert.equal(HITL_HUB_DEFAULTS.maxTasks, 512);
   assert.deepEqual(HITL_DECISION_RULES.release.allowed, ['approve', 'reject']);
   assert.deepEqual(HITL_DECISION_RULES.ask.reasonRequiredFor, ['answer', 'reject']);
+  assert.deepEqual(HITL_DECISION_RULES.authorization.allowed, ['approve', 'reject']);
+  assert.deepEqual(HITL_DECISION_RULES.authorization.reasonRequiredFor, ['reject']);
 
   for (const options of [null, [], 'x']) {
     assert.throws(() => createHitlHub(options), isCode(INPUT));

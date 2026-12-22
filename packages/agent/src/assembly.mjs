@@ -38,6 +38,12 @@ export function createAgent(config) {
   if (!validHistory(config.history)) missing.push('history');
   if (missing.length > 0) throw new AgentConfigError(`missing required ports: ${missing.join(', ')}`, { missing });
 
+  const access = config.access ?? null;
+  if (access !== null && (typeof access !== 'object' || typeof access.plan !== 'function'
+    || typeof access.projection !== 'function')) {
+    throw new AgentConfigError('access must be a pre-plan gate with plan and projection');
+  }
+
   const guard = config.guard instanceof DecisionGuard ? config.guard : new DecisionGuard(config.guard ?? {});
   const limits = Object.freeze({
     maxReplan: config.limits?.maxReplan ?? 3,
@@ -51,8 +57,13 @@ export function createAgent(config) {
     history: config.history,
     skillIndex: config.skillIndex ?? null,
     memory: config.memory ?? null,
+    access,
     limits,
     plan: planToDefinition,
+    planTask(input) {
+      if (access === null) throw new AgentConfigError('agent has no access gate');
+      return access.plan(input);
+    },
     compile: compileDraft,
     diagnose,
     repair: repairDefinition,

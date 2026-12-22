@@ -17,7 +17,7 @@ import { ASK_ANSWER_FIELDS } from '@agentix-e/operon-specs';
 import { hash } from '../hash.mjs';
 import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.mjs';
 
-export const HITL_TASK_KINDS = Object.freeze(['release', 'ask']);
+export const HITL_TASK_KINDS = Object.freeze(['release', 'ask', 'authorization']);
 export const HITL_TASK_STATUSES = Object.freeze(['open', 'answered', 'cancelled', 'expired']);
 export const HITL_HUB_DEFAULTS = Object.freeze({ maxTasks: 512 });
 export const HITL_DECISION_RULES = Object.freeze({
@@ -28,6 +28,10 @@ export const HITL_DECISION_RULES = Object.freeze({
   ask: Object.freeze({
     allowed: Object.freeze(['answer', 'reject']),
     reasonRequiredFor: Object.freeze(['answer', 'reject']),
+  }),
+  authorization: Object.freeze({
+    allowed: Object.freeze(['approve', 'reject']),
+    reasonRequiredFor: Object.freeze(['reject']),
   }),
 });
 
