@@ -6,13 +6,14 @@
 
 import { createHash } from 'node:crypto';
 
-export function canonical(value) {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+export function canonical(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)!;
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  const keys = Object.keys(value).sort();
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(',')}}`;
 }
 
-export function hash(value) {
+export function hash(value: unknown): string {
   return createHash('sha256').update(canonical(value)).digest('hex');
 }

@@ -2,17 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FEDERATION_ERRORS, createCausalClock, createFederation, createSite, createSiteFence,
-} from '../src/index.mjs';
+} from '../dist/index.js';
+import type {
+  CarriageStamp, CausalClockOptions, FederationOptions, SiteFenceOptions, StampCoordinates,
+} from '../dist/index.js';
 
-const isCode = (code) => (err) => err.code === code;
+const asValue = <T>(value: unknown): T => value as unknown as T;
+const codeOf = (err: unknown): unknown => (err as { code?: unknown } | null | undefined)?.code;
+const detailsOf = (err: unknown): Record<string, unknown> => (err as { details?: Record<string, unknown> } | null | undefined)?.details ?? {};
+const isCode = (code: string) => (err: unknown) => codeOf(err) === code;
 
 test('createSiteFence validates its home and epoch', () => {
-  assert.throws(() => createSiteFence(null), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createSiteFence({}), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createSiteFence({ home: '', epoch: 1 }), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createSiteFence({ home: 7, epoch: 1 }), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createSiteFence({ home: 'home', epoch: 1.5 }), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createSiteFence({ home: 'home', epoch: -1 }), isCode(FEDERATION_ERRORS.SCHEMA));
+  const bad = [null, {}, { home: '', epoch: 1 }, { home: 7, epoch: 1 }, { home: 'home', epoch: 1.5 }, { home: 'home', epoch: -1 }];
+  for (const options of bad) {
+    assert.throws(() => createSiteFence(asValue<SiteFenceOptions>(options)), isCode(FEDERATION_ERRORS.SCHEMA));
+  }
 });
 
 test('the fence admits only the current home at the current epoch', () => {
@@ -21,20 +25,20 @@ test('the fence admits only the current home at the current epoch', () => {
   assert.deepEqual(fence.admit({ home: 'home-a', epoch: 2 }), { home: 'home-a', epoch: 2 });
   for (const bad of [undefined, null, [], {}, { home: '', epoch: 2 }, { home: 5, epoch: 2 },
     { home: 'home-a', epoch: -1 }, { home: 'home-a', epoch: 1.5 }]) {
-    assert.throws(() => fence.admit(bad), isCode(FEDERATION_ERRORS.SCHEMA));
+    assert.throws(() => fence.admit(asValue<StampCoordinates>(bad)), isCode(FEDERATION_ERRORS.SCHEMA));
   }
   assert.throws(() => fence.admit({ home: 'home-b', epoch: 2 }),
-    (err) => err.code === FEDERATION_ERRORS.NOT_HOME && err.details.expected === 'home-a');
+    (err: unknown) => codeOf(err) === FEDERATION_ERRORS.NOT_HOME && detailsOf(err).expected === 'home-a');
   assert.throws(() => fence.admit({ home: 'home-a', epoch: 1 }),
-    (err) => err.code === FEDERATION_ERRORS.EPOCH_FENCED && err.details.cause === 'E_CARRIAGE_EPOCH_STALE');
+    (err: unknown) => codeOf(err) === FEDERATION_ERRORS.EPOCH_FENCED && detailsOf(err).cause === 'E_CARRIAGE_EPOCH_STALE');
   assert.throws(() => fence.admit({ home: 'home-a', epoch: 3 }),
-    (err) => err.code === FEDERATION_ERRORS.EPOCH_FENCED && err.details.cause === 'E_CARRIAGE_EPOCH_UNLEASED');
+    (err: unknown) => codeOf(err) === FEDERATION_ERRORS.EPOCH_FENCED && detailsOf(err).cause === 'E_CARRIAGE_EPOCH_UNLEASED');
 });
 
 test('promotion moves the fence home at a strictly higher epoch', () => {
   const fence = createSiteFence({ home: 'home-a', epoch: 2 });
   assert.throws(() => fence.promote('home-a', 3),
-    (err) => err.code === FEDERATION_ERRORS.PROMOTION && err.details.home === 'home-a');
+    (err: unknown) => codeOf(err) === FEDERATION_ERRORS.PROMOTION && detailsOf(err).home === 'home-a');
   assert.throws(() => fence.promote('home-b', 2), isCode(FEDERATION_ERRORS.PROMOTION));
   assert.throws(() => fence.promote('home-b', 1), isCode(FEDERATION_ERRORS.PROMOTION));
   assert.throws(() => fence.promote('', 3), isCode(FEDERATION_ERRORS.SCHEMA));
@@ -46,13 +50,13 @@ test('promotion moves the fence home at a strictly higher epoch', () => {
 });
 
 test('createCausalClock validates its coordinates', () => {
-  assert.throws(() => createCausalClock(null), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createCausalClock({ nodeId: '' }), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createCausalClock({ nodeId: 5 }), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createCausalClock({ initialWall: '1' }), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createCausalClock({ initialWall: -1n }), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createCausalClock({ initialLogical: -1 }), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createCausalClock({ initialLogical: 1.5 }), isCode(FEDERATION_ERRORS.SCHEMA));
+  const bad = [
+    null, { nodeId: '' }, { nodeId: 5 }, { initialWall: '1' }, { initialWall: -1n },
+    { initialLogical: -1 }, { initialLogical: 1.5 },
+  ];
+  for (const options of bad) {
+    assert.throws(() => createCausalClock(asValue<CausalClockOptions>(options)), isCode(FEDERATION_ERRORS.SCHEMA));
+  }
 });
 
 test('ticks are strictly monotonic, comparable and serialized in canonical keys', () => {
@@ -76,18 +80,19 @@ test('ticks are strictly monotonic, comparable and serialized in canonical keys'
   for (const bad of [undefined, null, [], {}, { wallTime: 1 }, { wallTime: 1n, logical: -1, nodeId: 'x' },
     { wallTime: 1n, logical: 1.5, nodeId: 'x' }, { wallTime: 1n, logical: 0, nodeId: '' },
     { wallTime: 1n, logical: 0, nodeId: 5 }]) {
-    assert.throws(() => clock.observe(bad), isCode(FEDERATION_ERRORS.SCHEMA));
-    assert.throws(() => clock.compare(bad, after), isCode(FEDERATION_ERRORS.SCHEMA));
+    assert.throws(() => clock.observe(asValue<CarriageStamp>(bad)), isCode(FEDERATION_ERRORS.SCHEMA));
+    assert.throws(() => clock.compare(asValue<CarriageStamp>(bad), after), isCode(FEDERATION_ERRORS.SCHEMA));
   }
 });
 
 test('createFederation validates and uses injected clocks across writes, replication and promotion', () => {
   const home = createSite({ epoch: 1 });
   const mirror = createSite({ epoch: 1, role: 'mirror' });
-  assert.throws(() => createFederation({ home, mirror, clock: 'bad' }), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createFederation({ home, mirror, clock: {} }), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createFederation({ home, mirror, clock: { tick() {} } }), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createFederation({ home, mirror, clock: { tick() {}, observe() {} } }), isCode(FEDERATION_ERRORS.SCHEMA));
+  const withClock = (clock: unknown): FederationOptions => asValue<FederationOptions>({ home, mirror, clock });
+  assert.throws(() => createFederation(withClock('bad')), isCode(FEDERATION_ERRORS.SCHEMA));
+  assert.throws(() => createFederation(withClock({})), isCode(FEDERATION_ERRORS.SCHEMA));
+  assert.throws(() => createFederation(withClock({ tick() {} })), isCode(FEDERATION_ERRORS.SCHEMA));
+  assert.throws(() => createFederation(withClock({ tick() {}, observe() {} })), isCode(FEDERATION_ERRORS.SCHEMA));
   assert.throws(() => createFederation({ home, mirror, nodeId: '' }), isCode(FEDERATION_ERRORS.SCHEMA));
 
   const clock = createCausalClock({ nodeId: 'dc-a', initialWall: 4_000_000_000_000n, initialLogical: 0 });
@@ -132,5 +137,5 @@ test('createFederation validates and uses injected clocks across writes, replica
   const observed = edge.observe({ wallTime: 6_000_000_000_000n, logical: 3, nodeId: 'dc-b' });
   assert.equal(observed.home, 'mirror');
   assert.ok(observed.wallTime >= 6_000_000_000_000n);
-  assert.throws(() => edge.observe({ wallTime: 1n }), isCode(FEDERATION_ERRORS.SCHEMA));
+  assert.throws(() => edge.observe(asValue<CarriageStamp>({ wallTime: 1n })), isCode(FEDERATION_ERRORS.SCHEMA));
 });

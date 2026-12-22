@@ -9,9 +9,14 @@
 // listener into mutual TLS (client certificates required and verified).
 
 import { createServer as createHttpServer } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import { FederationError, FEDERATION_ERRORS } from './errors.mjs';
-import { SITE_CONTRACT } from './site.mjs';
+import type { AddressInfo } from 'node:net';
+import { FederationError, FEDERATION_ERRORS } from './errors.js';
+import { SITE_CONTRACT } from './site.js';
+import type {
+  BoundAddress, FederationHttpServer, FederationServerOptions, FederationSite, FederationTlsMaterial,
+} from './types.js';
 
 export const FEDERATION_HTTP_DEFAULTS = Object.freeze({
   host: '127.0.0.1',
@@ -28,7 +33,7 @@ export const FEDERATION_HTTP_ROUTES = Object.freeze([
   'POST /federation/mirror',
 ]);
 
-const METHODS = Object.freeze({
+const METHODS: Readonly<Record<string, string>> = Object.freeze({
   '/federation/site': 'GET',
   '/federation/entries': 'GET',
   '/federation/append': 'POST',
@@ -37,11 +42,11 @@ const METHODS = Object.freeze({
   '/federation/mirror': 'POST',
 });
 
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const isPem = (value) => typeof value === 'string' && value.trim().length > 0;
-const configError = (message) => new FederationError(FEDERATION_ERRORS.CONFIG, message);
+const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isPem = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+const configError = (message: string): FederationError => new FederationError(FEDERATION_ERRORS.CONFIG, message);
 
-const STATUS = Object.freeze({
+const STATUS: Readonly<Record<string, number>> = Object.freeze({
   [FEDERATION_ERRORS.SCHEMA]: 400,
   [FEDERATION_ERRORS.REFERENCE_INVALID]: 400,
   [FEDERATION_ERRORS.JOB_INVALID]: 400,
@@ -55,33 +60,37 @@ const STATUS = Object.freeze({
   [FEDERATION_ERRORS.PARITY]: 409,
 });
 
-function tlsMaterial(tls) {
+function tlsMaterial(tls: unknown): FederationTlsMaterial | null {
   if (tls === null) return null;
   if (!isObject(tls)) throw configError('tls must be an object with key and cert');
-  if (!isPem(tls.key) || !isPem(tls.cert)) {
+  const { key, cert, ca } = tls;
+  if (!isPem(key) || !isPem(cert)) {
     throw configError('tls key and cert must be non-empty PEM strings');
   }
-  if (tls.ca !== undefined && tls.ca !== null && !isPem(tls.ca)) {
-    throw configError('tls ca must be a non-empty PEM string or null');
+  let caValue: string | null = null;
+  if (ca !== undefined && ca !== null) {
+    if (!isPem(ca)) throw configError('tls ca must be a non-empty PEM string or null');
+    caValue = ca;
   }
-  return Object.freeze({ key: tls.key, cert: tls.cert, ca: tls.ca ?? null });
+  return Object.freeze({ key, cert, ca: caValue });
 }
 
-async function readJsonObject(req, maxBodyBytes) {
-  const chunks = [];
+async function readJsonObject(req: IncomingMessage, maxBodyBytes: number): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
-    size += chunk.length;
+    const buffer = chunk as Buffer;
+    size += buffer.length;
     if (size > maxBodyBytes) {
       throw new FederationError(FEDERATION_ERRORS.REQUEST_INVALID, 'request body exceeds the byte limit', { maxBodyBytes });
     }
-    chunks.push(chunk);
+    chunks.push(buffer);
   }
   const raw = Buffer.concat(chunks).toString('utf8');
   if (raw.length === 0) {
     throw new FederationError(FEDERATION_ERRORS.REQUEST_INVALID, 'request needs a JSON object body');
   }
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
@@ -93,29 +102,32 @@ async function readJsonObject(req, maxBodyBytes) {
   return parsed;
 }
 
-function send(res, status, payload) {
+function send(res: ServerResponse, status: number, payload: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json' });
   res.end(JSON.stringify(payload));
 }
 
-function refuse(res, status, code, message) {
+function refuse(res: ServerResponse, status: number, code: string, message: string): void {
   send(res, status, { ok: false, code, message });
 }
 
-export function createFederationServer({
-  site, host = FEDERATION_HTTP_DEFAULTS.host, port = FEDERATION_HTTP_DEFAULTS.port, tls = null,
-  maxBodyBytes = FEDERATION_HTTP_DEFAULTS.maxBodyBytes,
-} = {}) {
-  if (!isObject(site) || !SITE_CONTRACT.every((method) => typeof site[method] === 'function')) {
+export function createFederationServer(options: FederationServerOptions = {}): FederationHttpServer {
+  const {
+    site, host = FEDERATION_HTTP_DEFAULTS.host, port = FEDERATION_HTTP_DEFAULTS.port, tls = null,
+    maxBodyBytes = FEDERATION_HTTP_DEFAULTS.maxBodyBytes,
+  } = options;
+  const rawSite: unknown = site;
+  if (!isObject(rawSite) || !SITE_CONTRACT.every((method) => typeof rawSite[method] === 'function')) {
     throw new TypeError('federation server requires a site implementing the site contract');
   }
   if (!Number.isInteger(maxBodyBytes) || maxBodyBytes < 1) {
     throw configError('maxBodyBytes must be a positive integer');
   }
+  const federationSite = rawSite as unknown as FederationSite;
   const secure = tlsMaterial(tls);
-  const listener = async (req, res) => {
+  const listener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
-      const path = req.url.split('?')[0];
+      const path = req.url!.split('?')[0]!;
       const method = METHODS[path];
       if (method === undefined) {
         refuse(res, 404, FEDERATION_ERRORS.ROUTE_UNKNOWN, `unknown route ${req.method} ${path}`);
@@ -126,25 +138,27 @@ export function createFederationServer({
         return;
       }
       if (method === 'GET') {
-        if (path === '/federation/site') send(res, 200, { ok: true, site: site.read() });
-        else send(res, 200, { ok: true, entries: site.entries() });
+        if (path === '/federation/site') send(res, 200, { ok: true, site: federationSite.read() });
+        else send(res, 200, { ok: true, entries: federationSite.entries() });
         return;
       }
       const body = await readJsonObject(req, maxBodyBytes);
       let payload;
       if (path === '/federation/append') {
-        payload = { ok: true, reference: site.append(body.content) };
+        payload = { ok: true, reference: federationSite.append(body.content) };
       } else if (path === '/federation/accept') {
-        payload = { ok: true, result: site.accept(body.reference, body.content) };
+        payload = { ok: true, result: federationSite.accept(body.reference, body.content) };
       } else if (path === '/federation/promote') {
-        payload = { ok: true, result: site.assumeHome(body.epoch) };
+        payload = { ok: true, result: federationSite.assumeHome(body.epoch as number) };
       } else {
-        payload = { ok: true, result: site.assumeMirror(body.maxEpoch) };
+        payload = { ok: true, result: federationSite.assumeMirror(body.maxEpoch as number) };
       }
       send(res, 200, payload);
     } catch (err) {
-      const code = typeof err?.code === 'string' ? err.code : FEDERATION_ERRORS.INTERNAL;
-      refuse(res, STATUS[code] ?? 500, code, typeof err?.message === 'string' ? err.message : 'internal error');
+      const failure = err as { code?: unknown; message?: unknown } | null | undefined;
+      const code = typeof failure?.code === 'string' ? failure.code : FEDERATION_ERRORS.INTERNAL;
+      const message = typeof failure?.message === 'string' ? failure.message : 'internal error';
+      refuse(res, STATUS[code] ?? 500, code, message);
     }
   };
 
@@ -159,17 +173,17 @@ export function createFederationServer({
 
   return {
     server,
-    listen: () => new Promise((resolve, reject) => {
+    listen: (): Promise<BoundAddress> => new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(port, host, () => {
-        const address = server.address();
+        const address = server.address() as AddressInfo;
         resolve({ host, port: address.port, url: `${protocol}://${host}:${address.port}` });
       });
     }),
-    close: () => new Promise((resolve) => {
+    close: (): Promise<void> => new Promise((resolve) => {
       server.close(() => resolve());
     }),
-    closeNow: () => new Promise((resolve) => {
+    closeNow: (): Promise<void> => new Promise((resolve) => {
       server.closeAllConnections();
       server.close(() => resolve());
     }),

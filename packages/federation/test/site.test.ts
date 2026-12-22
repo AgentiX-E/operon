@@ -2,15 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FEDERATION_ERRORS, createReference, createSite,
-} from '../src/index.mjs';
+} from '../dist/index.js';
+import type { SiteOptions } from '../dist/index.js';
 
-const isCode = (code) => (err) => err.code === code;
+const asValue = <T>(value: unknown): T => value as unknown as T;
+const codeOf = (err: unknown): unknown => (err as { code?: unknown } | null | undefined)?.code;
+const detailsOf = (err: unknown): Record<string, unknown> => (err as { details?: Record<string, unknown> } | null | undefined)?.details ?? {};
+const isCode = (code: string) => (err: unknown) => codeOf(err) === code;
 
 test('a site rejects malformed options and starts with an empty log', () => {
-  assert.throws(() => createSite(null), isCode(FEDERATION_ERRORS.SCHEMA));
+  assert.throws(() => createSite(asValue<SiteOptions>(null)), isCode(FEDERATION_ERRORS.SCHEMA));
   assert.throws(() => createSite({ epoch: 0 }), isCode(FEDERATION_ERRORS.SCHEMA));
   assert.throws(() => createSite({ epoch: 1.5 }), isCode(FEDERATION_ERRORS.SCHEMA));
-  assert.throws(() => createSite({ role: 'leader' }), isCode(FEDERATION_ERRORS.SCHEMA));
+  assert.throws(() => createSite(asValue<SiteOptions>({ role: 'leader' })), isCode(FEDERATION_ERRORS.SCHEMA));
   const site = createSite();
   assert.deepEqual(site.read(), { role: 'home', epoch: 1, maxEpoch: 1, lsn: 0 });
   assert.equal(Object.isFrozen(site.read()), true);
@@ -30,7 +34,7 @@ test('the home appends sequential immutable references and exposes a frozen entr
   assert.equal(Object.isFrozen(entries), true);
   assert.equal(Object.isFrozen(entries[0]), true);
   assert.deepEqual(entries.map((entry) => entry.reference.lsn), [1, 2]);
-  assert.deepEqual(entries[1].content, { step: 2 });
+  assert.deepEqual(entries[1]!.content, { step: 2 });
   assert.throws(() => home.append(undefined), isCode(FEDERATION_ERRORS.REFERENCE_INVALID));
 });
 
@@ -63,13 +67,13 @@ test('a mirror refuses a gap and a reference carried by a fenced epoch', () => {
   const first = home.append('one');
   const second = home.append('two');
   assert.throws(() => mirror.accept(second, 'two'),
-    (err) => err.code === FEDERATION_ERRORS.SEQUENCE && err.details.expected === 1 && err.details.actual === 2);
+    (err: unknown) => codeOf(err) === FEDERATION_ERRORS.SEQUENCE && detailsOf(err).expected === 1 && detailsOf(err).actual === 2);
   assert.deepEqual(mirror.accept(first, 'one').applied, true);
 
   mirror.assumeMirror(3);
   const stale = createReference({ epoch: 2, lsn: 2, content: 'two' });
   assert.throws(() => mirror.accept(stale, 'two'),
-    (err) => err.code === FEDERATION_ERRORS.EPOCH_FENCED && err.details.maxEpoch === 3);
+    (err: unknown) => codeOf(err) === FEDERATION_ERRORS.EPOCH_FENCED && detailsOf(err).maxEpoch === 3);
   const current = createReference({ epoch: 3, lsn: 2, content: 'two' });
   assert.equal(mirror.accept(current, 'two').applied, true);
   assert.equal(mirror.read().epoch, 3);
@@ -83,12 +87,12 @@ test('role handover follows epoch order and fences the demoted home', () => {
   assert.equal(home.assumeHome(1).epoch, 1);
 
   assert.throws(() => mirror.assumeMirror(0), isCode(FEDERATION_ERRORS.PROMOTION));
-  assert.throws(() => mirror.assumeMirror('2'), isCode(FEDERATION_ERRORS.PROMOTION));
+  assert.throws(() => mirror.assumeMirror(asValue<number>('2')), isCode(FEDERATION_ERRORS.PROMOTION));
 
   home.assumeMirror(4);
   assert.deepEqual(home.read(), { role: 'mirror', epoch: 1, maxEpoch: 4, lsn: 0 });
   assert.throws(() => home.append('late'),
-    (err) => err.code === FEDERATION_ERRORS.EPOCH_FENCED && err.details.maxEpoch === 4);
+    (err: unknown) => codeOf(err) === FEDERATION_ERRORS.EPOCH_FENCED && detailsOf(err).maxEpoch === 4);
 
   const fresh = createSite({ role: 'mirror' });
   assert.deepEqual(fresh.assumeHome(2), { role: 'home', epoch: 2, maxEpoch: 2, lsn: 0 });

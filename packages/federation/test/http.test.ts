@@ -8,21 +8,65 @@ import { fileURLToPath } from 'node:url';
 import {
   FEDERATION_ERRORS, FEDERATION_HTTP_DEFAULTS, FEDERATION_HTTP_ROUTES,
   createFederationServer, createReference, createSite,
-} from '../src/index.mjs';
+} from '../dist/index.js';
+import type {
+  BoundAddress, FederationHttpServer, FederationServerOptions, FederationSite,
+} from '../dist/index.js';
 
+const asValue = <T>(value: unknown): T => value as unknown as T;
 const TLS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'tls');
-const pem = (name) => readFileSync(join(TLS_DIR, name), 'utf8');
+const pem = (name: string): string => readFileSync(join(TLS_DIR, name), 'utf8');
 const SERVER_TLS = Object.freeze({ key: pem('server.key'), cert: pem('server.pem'), ca: pem('ca.pem') });
 const TLS_ONLY = Object.freeze({ key: pem('server.key'), cert: pem('server.pem') });
 
-const request = (url, { method = 'GET', headers = {}, body, ...options } = {}) => new Promise((resolve, reject) => {
+interface RequestOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string | Buffer;
+  ca?: string;
+  key?: string;
+  cert?: string;
+}
+
+interface ReferenceBody {
+  epoch: number;
+  lsn: number;
+}
+
+interface ResultBody {
+  epoch?: number;
+  role?: string;
+  maxEpoch?: number;
+  applied?: boolean;
+  duplicate?: boolean;
+  lsn?: number;
+  watermark?: number;
+}
+
+interface TestBody {
+  ok?: boolean;
+  code?: unknown;
+  message?: string;
+  site?: Record<string, unknown>;
+  entries?: Array<{ content?: unknown; reference?: ReferenceBody }>;
+  reference?: ReferenceBody;
+  result?: ResultBody;
+}
+
+interface TestResponse {
+  status: number | undefined;
+  body: string;
+  json: () => TestBody;
+}
+
+const request = (url: string, { method = 'GET', headers = {}, body, ...options }: RequestOptions = {}): Promise<TestResponse> => new Promise((resolve, reject) => {
   const transport = url.startsWith('https:') ? https : http;
   const req = transport.request(url, { method, headers, ...options }, (res) => {
-    const chunks = [];
-    res.on('data', (chunk) => chunks.push(chunk));
+    const chunks: Buffer[] = [];
+    res.on('data', (chunk: Buffer) => chunks.push(chunk));
     res.on('end', () => {
       const text = Buffer.concat(chunks).toString('utf8');
-      resolve({ status: res.statusCode, body: text, json: () => JSON.parse(text) });
+      resolve({ status: res.statusCode, body: text, json: () => asValue<TestBody>(JSON.parse(text)) });
     });
   });
   req.on('error', reject);
@@ -30,7 +74,11 @@ const request = (url, { method = 'GET', headers = {}, body, ...options } = {}) =
   req.end();
 });
 
-const listen = async (site, options = {}) => {
+const serverOf = (options: unknown): FederationHttpServer => createFederationServer(asValue<FederationServerOptions>(options));
+
+const listen = async (
+  site: FederationSite, options: Partial<FederationServerOptions> = {},
+): Promise<{ server: FederationHttpServer; address: BoundAddress }> => {
   const server = createFederationServer({ site, ...options });
   const address = await server.listen();
   return { server, address };
@@ -44,18 +92,19 @@ test('createFederationServer validates the site contract, body limit and TLS mat
   ]);
   const site = createSite();
   assert.throws(() => createFederationServer(), TypeError);
-  assert.throws(() => createFederationServer({ site: null }), TypeError);
-  assert.throws(() => createFederationServer({ site: {} }), TypeError);
-  assert.throws(() => createFederationServer({ site: { read: () => ({}) } }), TypeError);
-  const configError = (err) => {
-    assert.equal(err?.code, FEDERATION_ERRORS.CONFIG, `expected ${FEDERATION_ERRORS.CONFIG}, got ${err?.code}`);
+  assert.throws(() => serverOf({ site: null }), TypeError);
+  assert.throws(() => serverOf({ site: {} }), TypeError);
+  assert.throws(() => serverOf({ site: { read: () => ({}) } }), TypeError);
+  const configError = (err: unknown): boolean => {
+    const failure = err as { code?: unknown };
+    assert.equal(failure?.code, FEDERATION_ERRORS.CONFIG, `expected ${FEDERATION_ERRORS.CONFIG}, got ${String(failure?.code)}`);
     return true;
   };
   assert.throws(() => createFederationServer({ site, maxBodyBytes: 0 }), configError);
   assert.throws(() => createFederationServer({ site, maxBodyBytes: 2.5 }), configError);
   for (const tls of ['x', [], { key: ' ', cert: 'c' }, { key: 'k', cert: '' },
     { key: 'k', cert: 'c', ca: ' ' }, { key: 'k', cert: 'c', ca: 9 }]) {
-    assert.throws(() => createFederationServer({ site, tls }), configError);
+    assert.throws(() => serverOf({ site, tls }), configError);
   }
 });
 
@@ -73,14 +122,14 @@ test('a home site serves append, snapshot, entries, promote and mirror transitio
       method: 'POST', body: JSON.stringify({ content: { order: 1 } }),
     });
     assert.equal(first.status, 200);
-    const reference = first.json().reference;
+    const reference = first.json().reference!;
     assert.equal(reference.epoch, 1);
     assert.equal(reference.lsn, 1);
 
     const second = await request(`${address.url}/federation/append`, {
       method: 'POST', body: JSON.stringify({ content: { order: 2 } }),
     });
-    assert.equal(second.json().reference.lsn, 2);
+    assert.equal(second.json().reference!.lsn, 2);
 
     const homeAccept = await request(`${address.url}/federation/accept`, {
       method: 'POST',
@@ -93,21 +142,21 @@ test('a home site serves append, snapshot, entries, promote and mirror transitio
 
     const entries = await request(`${address.url}/federation/entries`);
     assert.equal(entries.status, 200);
-    assert.equal(entries.json().entries.length, 2);
-    assert.deepEqual(entries.json().entries[0].content, { order: 1 });
+    assert.equal(entries.json().entries!.length, 2);
+    assert.deepEqual(entries.json().entries![0]!.content, { order: 1 });
 
     const promoted = await request(`${address.url}/federation/promote`, {
       method: 'POST', body: JSON.stringify({ epoch: 3 }),
     });
     assert.equal(promoted.status, 200);
-    assert.equal(promoted.json().result.epoch, 3);
+    assert.equal(promoted.json().result!.epoch, 3);
 
     const mirrored = await request(`${address.url}/federation/mirror`, {
       method: 'POST', body: JSON.stringify({ maxEpoch: 4 }),
     });
     assert.equal(mirrored.status, 200);
-    assert.equal(mirrored.json().result.role, 'mirror');
-    assert.equal(mirrored.json().result.maxEpoch, 4);
+    assert.equal(mirrored.json().result!.role, 'mirror');
+    assert.equal(mirrored.json().result!.maxEpoch, 4);
 
     // The demoted site keeps its old epoch, so the fence refuses the write first.
     const fenced = await request(`${address.url}/federation/append`, {
@@ -216,8 +265,8 @@ test('the federation listener refuses malformed routes, methods and bodies with 
 });
 
 test('site refusals keep their status and unknown failures become an internal refusal', async () => {
-  let next = null;
-  const site = {
+  let next: unknown = null;
+  const site: FederationSite = {
     read: () => ({ role: 'home', epoch: 1, maxEpoch: 1, lsn: 0 }),
     entries: () => [],
     append: () => { throw next; },
@@ -227,7 +276,7 @@ test('site refusals keep their status and unknown failures become an internal re
   };
   const { server, address } = await listen(site);
   try {
-    const cases = [
+    const cases: Array<[unknown, number, string, string]> = [
       [{ code: FEDERATION_ERRORS.SCHEMA, message: 'schema' }, 400, FEDERATION_ERRORS.SCHEMA, 'schema'],
       [{ code: FEDERATION_ERRORS.EPOCH_FENCED, message: 'fenced' }, 409, FEDERATION_ERRORS.EPOCH_FENCED, 'fenced'],
       [{ code: FEDERATION_ERRORS.SEQUENCE, message: 'sequence' }, 409, FEDERATION_ERRORS.SEQUENCE, 'sequence'],

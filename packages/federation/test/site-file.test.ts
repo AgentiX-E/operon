@@ -7,14 +7,17 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   FEDERATION_ERRORS, createReference, createSite,
-} from '../src/index.mjs';
+} from '../dist/index.js';
+import type { SiteOptions } from '../dist/index.js';
 
-const isCode = (code) => (err) => {
-  assert.equal(err?.code, code, `expected ${code}, got ${err?.code}: ${err?.message}`);
+const asValue = <T>(value: unknown): T => value as unknown as T;
+const isCode = (code: string) => (err: unknown) => {
+  const failure = err as { code?: unknown; message?: string } | null | undefined;
+  assert.equal(failure?.code, code, `expected ${code}, got ${String(failure?.code)}: ${String(failure?.message)}`);
   return true;
 };
 
-const withTempDir = async (fn) => {
+const withTempDir = async <T>(fn: (dir: string) => T | Promise<T>): Promise<T> => {
   const dir = mkdtempSync(join(tmpdir(), 'operon-federation-site-'));
   try {
     return await fn(dir);
@@ -23,7 +26,7 @@ const withTempDir = async (fn) => {
   }
 };
 
-const writeLedger = (file, value) => {
+const writeLedger = (file: string, value: unknown) => {
   writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
 };
 
@@ -90,7 +93,7 @@ test('a file-backed site refuses malformed file options and non-JSON content', a
   await withTempDir((dir) => {
     const file = join(dir, 'site.json');
     for (const bad of ['', 7, false, {}]) {
-      assert.throws(() => createSite({ file: bad }), isCode(FEDERATION_ERRORS.SCHEMA));
+      assert.throws(() => createSite(asValue<SiteOptions>({ file: bad })), isCode(FEDERATION_ERRORS.SCHEMA));
     }
     const site = createSite({ file });
     assert.throws(() => site.append({ toJSON: () => 1 }), isCode(FEDERATION_ERRORS.REFERENCE_INVALID));
@@ -108,7 +111,7 @@ test('a file-backed site refuses malformed file options and non-JSON content', a
 test('a file-backed site refuses every malformed ledger shape', async () => {
   await withTempDir((dir) => {
     const base = { version: 1, role: 'home', epoch: 1, maxEpoch: 1, entries: [] };
-    const check = (name, value) => {
+    const check = (name: string, value: unknown) => {
       const file = join(dir, `${name}.json`);
       writeLedger(file, value);
       assert.throws(() => createSite({ file }), isCode(FEDERATION_ERRORS.SCHEMA), name);
@@ -150,7 +153,7 @@ test('a file-backed site fails closed and rolls back when persistence fails', as
     assert.throws(() => createSite({ file: join(blocker, 'site.json') }),
       isCode(FEDERATION_ERRORS.CONFIG));
 
-    const breakDir = (file) => {
+    const breakDir = (file: string) => {
       rmSync(dirname(file), { recursive: true, force: true });
       writeFileSync(dirname(file), 'blocked');
     };

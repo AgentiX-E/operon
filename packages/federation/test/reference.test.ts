@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FEDERATION_ERRORS, assertParity, createReference, decisionDigest, verifyReference,
-} from '../src/index.mjs';
+} from '../dist/index.js';
+import type { ReferenceInput } from '../dist/index.js';
 
-const isCode = (code) => (err) => err.code === code;
+const asValue = <T>(value: unknown): T => value as unknown as T;
+const codeOf = (err: unknown): unknown => (err as { code?: unknown } | null | undefined)?.code;
+const isCode = (code: string) => (err: unknown) => codeOf(err) === code;
 
 test('a reference is a frozen immutable value with a content and field digest', () => {
   const ref = createReference({ epoch: 1, lsn: 3, content: { b: 1, a: [2, 3] } });
@@ -32,7 +35,7 @@ test('malformed reference inputs are refused with one named code', () => {
     { epoch: 1, lsn: 1 },
   ];
   for (const input of bad) {
-    assert.throws(() => createReference(input), isCode(FEDERATION_ERRORS.REFERENCE_INVALID));
+    assert.throws(() => createReference(asValue<ReferenceInput>(input)), isCode(FEDERATION_ERRORS.REFERENCE_INVALID));
   }
 });
 
@@ -68,7 +71,10 @@ test('decision digests are canonical and parity refusals name both sides', () =>
 
   assert.throws(
     () => assertParity(left, { ...right, decision: 'deny' }),
-    (err) => err.code === FEDERATION_ERRORS.PARITY && err.details.left === decisionDigest(left)
-      && err.details.right !== err.details.left,
+    (err: unknown) => {
+      const failure = err as { code?: unknown; details?: { left?: unknown; right?: unknown } };
+      return failure.code === FEDERATION_ERRORS.PARITY && failure.details?.left === decisionDigest(left)
+        && failure.details?.right !== failure.details?.left;
+    },
   );
 });

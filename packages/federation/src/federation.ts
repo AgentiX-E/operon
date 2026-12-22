@@ -6,43 +6,55 @@
 // Promotion swaps roles only when the mirror has applied the committed prefix,
 // and raises the epoch fence on the demoted home in the same step.
 
-import { FederationError, FEDERATION_ERRORS } from './errors.mjs';
-import { SITE_CONTRACT } from './site.mjs';
-import { createSiteFence } from './fence.mjs';
-import { createCausalClock } from './causal.mjs';
+import { FederationError, FEDERATION_ERRORS } from './errors.js';
+import { SITE_CONTRACT } from './site.js';
+import { createSiteFence } from './fence.js';
+import { createCausalClock } from './causal.js';
+import type {
+  CarriageStamp, CausalClock, CausalState, EdgeProjection, FederationEdge, FederationOptions, HlcStamp,
+  FederationReference, FederationSite, PartitionProjection, PromotionResult, ReplicationSummary, SiteProjection,
+} from './types.js';
 
-const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const fail = (code, message, details = {}) => new FederationError(code, message, details);
-const isSite = (value) => value !== null && typeof value === 'object'
-  && SITE_CONTRACT.every((method) => typeof value[method] === 'function');
+const isPlainObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const fail = (code: string, message: string, details: Record<string, unknown> = {}): FederationError => new FederationError(code, message, details);
+const isSite = (value: unknown): value is FederationSite => value !== null && typeof value === 'object'
+  && SITE_CONTRACT.every((method) => typeof (value as Record<string, unknown>)[method] === 'function');
 
-export function createFederation(options = {}) {
-  if (!isPlainObject(options)) throw fail(FEDERATION_ERRORS.SCHEMA, 'federation options must be an object');
-  const { home, mirror, clock = null } = options;
-  if (!isSite(home)) throw fail(FEDERATION_ERRORS.SCHEMA, 'home site is missing the site contract', { site: 'home' });
-  if (!isSite(mirror)) throw fail(FEDERATION_ERRORS.SCHEMA, 'mirror site is missing the site contract', { site: 'mirror' });
+export function createFederation(options: FederationOptions): FederationEdge {
+  const rawOptions: unknown = options;
+  if (!isPlainObject(rawOptions)) throw fail(FEDERATION_ERRORS.SCHEMA, 'federation options must be an object');
+  const homeOption = rawOptions.home;
+  const mirrorOption = rawOptions.mirror;
+  const clockOption = rawOptions.clock === undefined ? null : rawOptions.clock;
+  if (!isSite(homeOption)) throw fail(FEDERATION_ERRORS.SCHEMA, 'home site is missing the site contract', { site: 'home' });
+  if (!isSite(mirrorOption)) throw fail(FEDERATION_ERRORS.SCHEMA, 'mirror site is missing the site contract', { site: 'mirror' });
+  const home = homeOption;
+  const mirror = mirrorOption;
   if (home.read().role !== 'home' || mirror.read().role !== 'mirror') {
     throw fail(FEDERATION_ERRORS.SCHEMA, 'federation requires a home site and a mirror site', {
       home: home.read().role,
       mirror: mirror.read().role,
     });
   }
-  if (clock !== null && (typeof clock !== 'object' || typeof clock.tick !== 'function'
-    || typeof clock.observe !== 'function' || typeof clock.compare !== 'function')) {
+  if (clockOption !== null && (typeof clockOption !== 'object' || typeof (clockOption as CausalClock).tick !== 'function'
+    || typeof (clockOption as CausalClock).observe !== 'function'
+    || typeof (clockOption as CausalClock).compare !== 'function')) {
     throw fail(FEDERATION_ERRORS.SCHEMA, 'clock must implement tick/observe/compare');
   }
-  let primary = home;
-  let secondary = mirror;
+  let primary: FederationSite = home;
+  let secondary: FederationSite = mirror;
   let primaryId = 'home';
   let secondaryId = 'mirror';
-  const causal = clock ?? createCausalClock({ nodeId: options.nodeId ?? 'federation-edge' });
-  let stamp = causal.tick();
+  const clock = clockOption === null ? null : clockOption as CausalClock;
+  const nodeId = rawOptions.nodeId === undefined ? 'federation-edge' : rawOptions.nodeId;
+  const causal: CausalClock = clock ?? createCausalClock({ nodeId: nodeId as string });
+  let stamp: Readonly<CarriageStamp> = causal.tick();
   const fence = createSiteFence({ home: primaryId, epoch: primary.read().epoch });
   let partitioned = false;
 
-  const read = () => {
-    const local = secondary.read();
-    const leader = primary.read();
+  const read = (): Readonly<EdgeProjection> => {
+    const local: Readonly<SiteProjection> = secondary.read();
+    const leader: Readonly<SiteProjection> = primary.read();
     return Object.freeze({
       role: local.role,
       epoch: leader.epoch,
@@ -56,7 +68,7 @@ export function createFederation(options = {}) {
     });
   };
 
-  const causalState = () => Object.freeze({
+  const causalState = (): Readonly<CausalState> => Object.freeze({
     wallTime: stamp.wallTime,
     logical: stamp.logical,
     nodeId: stamp.nodeId,
@@ -66,14 +78,14 @@ export function createFederation(options = {}) {
   });
 
   return Object.freeze({
-    write(content) {
+    write(content: unknown): Readonly<FederationReference> {
       fence.admit({ home: primaryId, epoch: primary.read().epoch });
       const reference = primary.append(content);
       stamp = causal.tick();
       return reference;
     },
 
-    replicate() {
+    replicate(): Readonly<ReplicationSummary> {
       const mirrorRead = secondary.read();
       if (partitioned) {
         return Object.freeze({
@@ -98,13 +110,13 @@ export function createFederation(options = {}) {
       });
     },
 
-    setPartition(value) {
+    setPartition(value: boolean): Readonly<PartitionProjection> {
       if (typeof value !== 'boolean') throw fail(FEDERATION_ERRORS.SCHEMA, 'partition flag must be a boolean', { value });
       partitioned = value;
       return Object.freeze({ partitioned });
     },
 
-    promote(nextEpoch) {
+    promote(nextEpoch: number): Readonly<PromotionResult> {
       const currentHome = primary.read();
       const currentMirror = secondary.read();
       if (!Number.isInteger(nextEpoch) || nextEpoch <= currentHome.epoch) {
@@ -133,7 +145,7 @@ export function createFederation(options = {}) {
 
     causal: causalState,
 
-    observe(remote) {
+    observe(remote: HlcStamp): Readonly<CausalState> {
       stamp = causal.observe(remote);
       return causalState();
     },

@@ -9,32 +9,35 @@
 import {
   CarriageFence, CarriageNotHomeError,
 } from '@agentix-e/db-federation';
-import { FederationError, FEDERATION_ERRORS } from './errors.mjs';
+import { FederationError, FEDERATION_ERRORS } from './errors.js';
+import type { SiteFence, SiteFenceOptions, SiteFenceState, StampCoordinates } from './types.js';
 
-const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const schema = (message, details = {}) => new FederationError(FEDERATION_ERRORS.SCHEMA, message, details);
+const isPlainObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isNonNegativeInteger = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
+const schema = (message: string, details: Record<string, unknown> = {}): FederationError => new FederationError(FEDERATION_ERRORS.SCHEMA, message, details);
 
-function stampOf(input, label) {
+function stampOf(input: unknown, label: string): StampCoordinates {
   if (!isPlainObject(input)
     || typeof input.home !== 'string' || input.home.length === 0
-    || !Number.isInteger(input.epoch) || input.epoch < 0) {
+    || !isNonNegativeInteger(input.epoch)) {
     throw schema(`${label} needs a non-empty home and a non-negative integer epoch`, { stamp: input });
   }
   return { home: input.home, epoch: input.epoch };
 }
 
 /** Create a home/epoch fence whose decisions come from db-federation. */
-export function createSiteFence(options = {}) {
-  if (!isPlainObject(options)) throw schema('site fence options must be an object');
-  const { home, epoch } = options;
-  if (typeof home !== 'string' || home.length === 0 || !Number.isInteger(epoch) || epoch < 0) {
+export function createSiteFence(options: SiteFenceOptions): SiteFence {
+  const rawOptions: unknown = options;
+  if (!isPlainObject(rawOptions)) throw schema('site fence options must be an object');
+  const { home, epoch } = rawOptions;
+  if (typeof home !== 'string' || home.length === 0 || !isNonNegativeInteger(epoch)) {
     throw schema('site fence needs a non-empty home and a non-negative integer epoch', { home, epoch });
   }
   const carriage = new CarriageFence(home, epoch);
-  const state = () => Object.freeze(carriage.state());
+  const state = (): Readonly<SiteFenceState> => Object.freeze(carriage.state());
 
   return Object.freeze({
-    admit(input) {
+    admit(input: StampCoordinates): Readonly<StampCoordinates> {
       const stamp = stampOf(input, 'carriage stamp');
       try {
         carriage.admits(stamp);
@@ -52,13 +55,13 @@ export function createSiteFence(options = {}) {
           `stamp epoch ${stamp.epoch} does not match the fence epoch ${carriage.epoch}`, {
             epoch: stamp.epoch,
             maxEpoch: carriage.epoch,
-            cause: error.code,
+            cause: (error as { code?: unknown }).code,
           });
       }
       return Object.freeze({ home: stamp.home, epoch: stamp.epoch });
     },
 
-    promote(nextHome, nextEpoch) {
+    promote(nextHome: string, nextEpoch: number): Readonly<SiteFenceState> {
       const stamp = stampOf({ home: nextHome, epoch: nextEpoch }, 'promotion');
       if (stamp.home === carriage.home) {
         throw new FederationError(FEDERATION_ERRORS.PROMOTION, 'promotion needs a different home', {
@@ -69,7 +72,7 @@ export function createSiteFence(options = {}) {
       try {
         carriage.promote(stamp.home, stamp.epoch);
       } catch (error) {
-        throw new FederationError(FEDERATION_ERRORS.PROMOTION, error.message, {
+        throw new FederationError(FEDERATION_ERRORS.PROMOTION, (error as Error).message, {
           home: stamp.home,
           epoch: stamp.epoch,
           currentHome: carriage.home,

@@ -11,19 +11,20 @@
 //             loadTlsMaterial, startServe
 // Errors:     FederationError, FEDERATION_ERRORS
 
-export { FederationError, FEDERATION_ERRORS } from './errors.mjs';
-export { canonical, hash } from './hash.mjs';
+export { FederationError, FEDERATION_ERRORS } from './errors.js';
+export { canonical, hash } from './hash.js';
 export {
   createReference, verifyReference, decisionDigest, assertParity,
-} from './reference.mjs';
-export { createSite, SITE_ROLES, SITE_CONTRACT } from './site.mjs';
-export { createSiteFence } from './fence.mjs';
-export { createCausalClock } from './causal.mjs';
-export { createFederation } from './federation.mjs';
+} from './reference.js';
+export { createSite, SITE_ROLES, SITE_CONTRACT } from './site.js';
+export { createSiteFence } from './fence.js';
+export { createCausalClock } from './causal.js';
+export { createFederation } from './federation.js';
 export {
   FEDERATION_HTTP_DEFAULTS, FEDERATION_HTTP_ROUTES, createFederationServer,
-} from './http.mjs';
+} from './http.js';
 export {
   SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions,
   loadTlsMaterial, startServe,
-} from './serve.mjs';
+} from './serve.js';
+export type * from './types.js';
