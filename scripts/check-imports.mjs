@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
 
-const PACKAGES = ['specs', 'agent', 'skills', 'workflow', 'sandbox', 'gateway', 'node', 'cluster', 'federation', 'playgroud'];
+const PACKAGES = ['specs', 'access', 'agent', 'skills', 'workflow', 'sandbox', 'gateway', 'node', 'cluster', 'federation', 'playgroud'];
 const importRe = /(?:from\s+|import\s*\()\s*['"]([^'"]+)['"]/g;
 const manifests = new Map(PACKAGES.map((pkg) => [
   pkg,
@@ -71,6 +71,7 @@ for (const pkg of PACKAGES) {
 
 const expectedDeps = {
   specs: [],
+  access: ['@agentix-e/operon-specs'],
   workflow: ['@agentix-e/operon-specs'],
   sandbox: ['@agentix-e/operon-specs'],
   skills: ['@agentix-e/operon-sandbox', '@agentix-e/operon-specs'],
@@ -143,9 +144,13 @@ for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'node', 
 
 const required = {
   specs: ['STORAGE_METHODS', 'ASK_FIELDS', 'ASK_ERRORS', 'ASK_ANSWER_FIELDS', 'ASK_FREE_TEXT',
+    'ACCESS_ITEM_KINDS', 'ACCESS_DISCLOSURE_KINDS', 'ACCESS_DENIAL_FIELDS', 'ACCESS_ERRORS',
+    'ACCESS_DENIAL_SCHEMA', 'ACCESS_DENIAL_STAGES', 'ACCESS_WORKFLOW_KINDS',
     'OTHER_VALUE', 'OTHER_ROW', 'freeTextProblem', 'presentationRows', 'presentationDigest', 'canonicalAskJson',
     'BEHAVIOR_FORBIDDEN_FIELDS', 'SKILL_GATE_ORDER',
     'JUDGE_AUDIT_GATE', 'SKILL_RELEASE_GATE_ORDER', 'JUDGE_ERRORS', 'NO_POSITION', 'SKILL_REVIEW_FILE'],
+  access: ['AccessError', 'DenialLedger', 'digestOf', 'projectAccess', 'selectItem', 'visiblePrompt',
+    'checkRequirements', 'buildDenialRecord', 'preplanAccess', 'verifyDenialChain'],
   agent: ['createAgent', 'createWorker', 'planToDefinition', 'compileDraft', 'repairDefinition', 'resolveCapabilities',
     'interpretStep', 'runGates', 'commitBatch', 'parseVerdict', 'DecisionGuard', 'createAskEnvelope', 'answerAsk',
     'AskSession', 'presentationRows', 'presentationDigest', 'toEvents', 'foldAgUiEvents', 'applyJsonPatch', 'BehaviorLog', 'ReviewStore',

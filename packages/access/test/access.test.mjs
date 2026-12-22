@@ -1,0 +1,458 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  AccessError, DenialLedger, buildDenialRecord, checkRequirements, digestOf,
+  preplanAccess, projectAccess, selectItem, verifyDenialChain, visiblePrompt,
+} from '../src/index.mjs';
+import {
+  ACCESS_DENIAL_FIELDS, ACCESS_DENIAL_SCHEMA, ACCESS_ERRORS, ACCESS_ITEM_KINDS, ACCESS_DENIAL_STAGES,
+} from '@agentix-e/operon-specs';
+
+const SUBJECT = Object.freeze({
+  type: 'user',
+  id: 'alice',
+  roles: ['support', 'support', 'authenticated'],
+  attributes: { tenant: 'acme', department: 'cs', clearance: 2 },
+  tenant: 'acme',
+});
+const MAPPINGS = Object.freeze({
+  id: 'mapping-1',
+  revision: 3,
+  mappingsDigest: 'sha256:map',
+  policiesDigest: 'sha256:pol',
+  assignmentsDigest: 'sha256:asg',
+});
+const CATALOG = Object.freeze([
+  { id: 'orders.read', kind: 'tool', description: 'Read orders', effects: ['read'] },
+  { id: 'pii.export', kind: 'tool', description: 'Export PII', effects: ['export', 'read'] },
+  { id: 'order-triage', kind: 'skill', description: 'Triage orders' },
+  { id: 'table:customers', kind: 'resource', description: 'Customers' },
+  { id: 'table:orders', kind: 'resource', effects: ['read'] },
+]);
+
+function expectCode(fn, code) {
+  assert.throws(fn, (error) => {
+    assert.ok(error instanceof AccessError);
+    assert.equal(error.code, code);
+    return true;
+  });
+}
+
+const allowAll = () => ({ effect: 'permit' });
+
+function standardDecide({ action }) {
+  if (action === 'tool:orders.read:invoke') return { effect: 'permit' };
+  if (action === 'tool:pii.export:invoke') return { effect: 'deny', policyId: 'support-no-pii', policyIds: ['support-no-pii', 'support-no-pii'] };
+  if (action === 'resource:table:customers:invoke') return { effect: 'deny' };
+  if (action === 'resource:table:orders:invoke') return { effect: 'permit' };
+  if (action === 'skill:order-triage:invoke') return 'permit';
+  return 'indeterminate';
+}
+
+test('digestOf is canonical and case-stable across key order and arrays', () => {
+  const a = digestOf({ b: 1, a: [2, { y: true, x: null }] });
+  const b = digestOf({ a: [2, { x: null, y: true }], b: 1 });
+  assert.match(a, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(a, b);
+  assert.notEqual(digestOf([1, 2]), digestOf([2, 1]));
+  assert.equal(digestOf('x'), `sha256:ba2df4903a2c14e86dc3bcca58911b44ac1d2514b7227bf6eb08cfb978f55a1b`);
+});
+
+test('vocabularies are closed and re-exported', () => {
+  assert.deepEqual([...ACCESS_ITEM_KINDS], ['tool', 'skill', 'resource']);
+  assert.equal(ACCESS_DENIAL_SCHEMA, 'operon.denial/1');
+  assert.ok(ACCESS_DENIAL_FIELDS.includes('recordId'));
+  assert.deepEqual([...ACCESS_DENIAL_STAGES], ['pre-workflow', 'selection', 'release']);
+});
+
+test('projectAccess separates visible, explicitly denied and not-granted items', () => {
+  const view = projectAccess({ subject: SUBJECT, catalog: CATALOG, mappings: MAPPINGS, decide: standardDecide, context: { channel: 'web' } });
+  assert.deepEqual(view.visible, { tools: ['orders.read'], skills: ['order-triage'], resources: ['table:orders'] });
+  assert.deepEqual(view.visibleItems.map((item) => `${item.kind}:${item.id}`), [
+    'resource:table:orders', 'skill:order-triage', 'tool:orders.read',
+  ]);
+  assert.deepEqual(view.excluded, [
+    { type: 'resource', id: 'table:customers', code: ACCESS_ERRORS.NOT_GRANTED, policyIds: [] },
+    { type: 'tool', id: 'pii.export', code: ACCESS_ERRORS.EXPLICITLY_DENIED, policyIds: ['support-no-pii'] },
+  ]);
+  assert.equal(view.mappingsDigest, 'sha256:map');
+  assert.match(view.subjectDigest, /^sha256:/);
+  assert.match(view.catalogDigest, /^sha256:/);
+  assert.match(view.accessDigest, /^sha256:/);
+  assert.ok(Object.isFrozen(view) && Object.isFrozen(view.visible) && Object.isFrozen(view.excluded));
+  assert.deepEqual(view.visible, projectAccess({ subject: SUBJECT, catalog: CATALOG, mappings: MAPPINGS, decide: standardDecide, context: { channel: 'web' } }).visible);
+});
+
+test('projectAccess normalizes minimal subjects and string verdicts', () => {
+  const view = projectAccess({
+    subject: { type: 'user', id: 'bob' },
+    catalog: [{ id: 'ok', kind: 'tool' }],
+    mappings: MAPPINGS,
+    decide: () => 'permit',
+  });
+  assert.deepEqual(view.visible, { tools: ['ok'], skills: [], resources: [] });
+  assert.equal(view.excluded.length, 0);
+});
+
+test('projectAccess is permutation-invariant over catalog order and gives equal digests', () => {
+  const first = projectAccess({ subject: SUBJECT, catalog: CATALOG, mappings: MAPPINGS, decide: standardDecide });
+  const reversed = [...CATALOG].reverse();
+  const second = projectAccess({ subject: SUBJECT, catalog: reversed, mappings: MAPPINGS, decide: standardDecide });
+  assert.equal(first.accessDigest, second.accessDigest);
+  assert.equal(first.catalogDigest, second.catalogDigest);
+});
+
+test('projectAccess passes the dotted request shape to the injected port', () => {
+  const seen = [];
+  const view = projectAccess({
+    subject: { type: 'user', id: 'alice', roles: ['support'], attributes: { tenant: 'acme' }, tenant: 'acme' },
+    catalog: [{ id: 'x', kind: 'skill', description: 'd', effects: ['read'] }],
+    mappings: MAPPINGS,
+    context: { mode: 'test' },
+    decide: (request) => {
+      seen.push(request);
+      return { effect: 'permit', policyId: 'p1' };
+    },
+  });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].action, 'skill:x:invoke');
+  assert.deepEqual(seen[0].resource, { type: 'operon.skill', id: 'x', attributes: { effects: ['read'] } });
+  assert.deepEqual(seen[0].context, { mode: 'test' });
+  assert.equal(view.visible.skills[0], 'x');
+});
+
+test('projectAccess rejects malformed inputs and closed shapes', () => {
+  const base = { subject: SUBJECT, catalog: CATALOG, mappings: MAPPINGS, decide: allowAll };
+  expectCode(() => projectAccess(null), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ ...base, extra: true }), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ subject: SUBJECT, catalog: CATALOG, mappings: MAPPINGS }), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ ...base, decide: 'no' }), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ ...base, subject: { type: 'user', id: 'a', extra: 1 } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ ...base, subject: { type: 'user' } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ ...base, subject: { type: 'u', id: 'a', roles: ['ok', ''] } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ ...base, subject: { type: 'u', id: 'a', attributes: [] } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ ...base, subject: { type: 'u', id: 'a', tenant: '' } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ ...base, catalog: 'no' }), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ ...base, catalog: [{ id: '', kind: 'tool' }] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ ...base, catalog: [{ id: 'x', kind: 'bad' }] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ ...base, catalog: [{ id: 'x', kind: 'tool' }, { id: 'x', kind: 'tool' }] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ ...base, catalog: [{ id: 'x', kind: 'tool', description: 1 }] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ ...base, catalog: [{ id: 'x', kind: 'tool', effects: [1] }] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ ...base, catalog: [{ id: 'x', kind: 'tool', extra: 1 }] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => projectAccess({ ...base, context: null }), ACCESS_ERRORS.INVALID);
+});
+
+test('projectAccess rejects malformed mapping revisions', () => {
+  const base = { subject: SUBJECT, catalog: CATALOG, decide: allowAll };
+  expectCode(() => projectAccess({ ...base, mappings: null }), ACCESS_ERRORS.MAPPING_INVALID);
+  expectCode(() => projectAccess({ ...base, mappings: { ...MAPPINGS, extra: 1 } }), ACCESS_ERRORS.MAPPING_INVALID);
+  expectCode(() => projectAccess({ ...base, mappings: { id: 'x' } }), ACCESS_ERRORS.MAPPING_INVALID);
+  expectCode(() => projectAccess({ ...base, mappings: { ...MAPPINGS, id: '' } }), ACCESS_ERRORS.MAPPING_INVALID);
+  expectCode(() => projectAccess({ ...base, mappings: { ...MAPPINGS, revision: 0 } }), ACCESS_ERRORS.MAPPING_INVALID);
+  expectCode(() => projectAccess({ ...base, mappings: { ...MAPPINGS, mappingsDigest: '' } }), ACCESS_ERRORS.MAPPING_INVALID);
+  expectCode(() => projectAccess({ ...base, mappings: { ...MAPPINGS, policiesDigest: '' } }), ACCESS_ERRORS.MAPPING_INVALID);
+  expectCode(() => projectAccess({ ...base, mappings: { ...MAPPINGS, assignmentsDigest: '' } }), ACCESS_ERRORS.MAPPING_INVALID);
+});
+
+test('projectAccess treats malformed decision verdicts as a mapping failure', () => {
+  const base = { subject: SUBJECT, catalog: [{ id: 'x', kind: 'tool' }], mappings: MAPPINGS };
+  expectCode(() => projectAccess({ ...base, decide: () => 1 }), ACCESS_ERRORS.MAPPING_INVALID);
+  expectCode(() => projectAccess({ ...base, decide: () => ({ effect: 'permit', extra: 1 }) }), ACCESS_ERRORS.MAPPING_INVALID);
+  expectCode(() => projectAccess({ ...base, decide: () => ({}) }), ACCESS_ERRORS.MAPPING_INVALID);
+  expectCode(() => projectAccess({ ...base, decide: () => ({ effect: 'permit', policyId: '' }) }), ACCESS_ERRORS.MAPPING_INVALID);
+  expectCode(() => projectAccess({ ...base, decide: () => ({ effect: 'permit', policyIds: [1] }) }), ACCESS_ERRORS.MAPPING_INVALID);
+  expectCode(() => projectAccess({ ...base, decide: () => ({ effect: 'maybe' }) }), ACCESS_ERRORS.MAPPING_INVALID);
+  expectCode(() => projectAccess({ ...base, decide: () => 'maybe' }), ACCESS_ERRORS.MAPPING_INVALID);
+});
+
+test('projectAccess policyId and policyIds are merged and deduplicated', () => {
+  const view = projectAccess({
+    ...{ subject: SUBJECT, catalog: [{ id: 'x', kind: 'tool' }], mappings: MAPPINGS },
+    decide: () => ({ effect: 'deny', policyId: 'p2', policyIds: ['p1', 'p2'] }),
+  });
+  assert.deepEqual(view.excluded[0].policyIds, ['p1', 'p2']);
+  assert.equal(view.excluded[0].code, ACCESS_ERRORS.EXPLICITLY_DENIED);
+});
+
+test('selectItem returns visible items and typed refusals', () => {
+  const view = projectAccess({ subject: SUBJECT, catalog: CATALOG, mappings: MAPPINGS, decide: standardDecide });
+  assert.deepEqual(selectItem(view, { kind: 'tool', id: 'orders.read' }).ok, true);
+  const denied = selectItem(view, { kind: 'tool', id: 'pii.export' });
+  assert.deepEqual(denied, {
+    ok: false, code: ACCESS_ERRORS.ITEM_NOT_VISIBLE, cause: ACCESS_ERRORS.EXPLICITLY_DENIED,
+    kind: 'tool', id: 'pii.export',
+  });
+  const notGranted = selectItem(view, { kind: 'resource', id: 'table:customers' });
+  assert.equal(notGranted.cause, ACCESS_ERRORS.NOT_GRANTED);
+  const unknown = selectItem(view, { kind: 'skill', id: 'missing' });
+  assert.equal(unknown.code, ACCESS_ERRORS.ITEM_NOT_VISIBLE);
+  assert.equal(unknown.cause, ACCESS_ERRORS.NOT_GRANTED);
+});
+
+test('selectItem validates its view and reference', () => {
+  const view = projectAccess({ subject: SUBJECT, catalog: CATALOG, mappings: MAPPINGS, decide: standardDecide });
+  expectCode(() => selectItem(null, { kind: 'tool', id: 'orders.read' }), ACCESS_ERRORS.INVALID);
+  expectCode(() => selectItem(view, { kind: 'tool', id: 'orders.read', extra: 1 }), ACCESS_ERRORS.INVALID);
+  expectCode(() => selectItem(view, { kind: 'bad', id: 'orders.read' }), ACCESS_ERRORS.INVALID);
+  expectCode(() => selectItem(view, { kind: 'tool', id: '' }), ACCESS_ERRORS.INVALID);
+});
+
+test('visiblePrompt serializes visible items and never names excluded ones', () => {
+  const view = projectAccess({ subject: SUBJECT, catalog: CATALOG, mappings: MAPPINGS, decide: standardDecide });
+  const prompt = visiblePrompt(view);
+  assert.match(prompt, /You may only use the tools/);
+  assert.match(prompt, /- skill:order-triage — "Triage orders"/);
+  assert.match(prompt, /- tool:orders\.read — "Read orders" effects=read/);
+  assert.match(prompt, /- resource:table:orders effects=read/);
+  assert.match(prompt, /E_PREPLAN_INSUFFICIENT_AUTHORITY/);
+  assert.equal(prompt.includes('pii.export'), false);
+  assert.equal(prompt.includes('table:customers'), false);
+  const bare = visiblePrompt(view, { refusalInstruction: false });
+  assert.equal(bare.includes('E_PREPLAN_INSUFFICIENT_AUTHORITY'), false);
+  expectCode(() => visiblePrompt(null), ACCESS_ERRORS.INVALID);
+  expectCode(() => visiblePrompt(view, { extra: true }), ACCESS_ERRORS.INVALID);
+  expectCode(() => visiblePrompt(view, { refusalInstruction: 'yes' }), ACCESS_ERRORS.INVALID);
+});
+
+test('checkRequirements reports missing items with the exclusion cause', () => {
+  const view = projectAccess({ subject: SUBJECT, catalog: CATALOG, mappings: MAPPINGS, decide: standardDecide });
+  const ok = checkRequirements(view, { tools: ['orders.read'], skills: ['order-triage'] });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.missing, { tools: [], skills: [], resources: [] });
+  const bad = checkRequirements(view, {
+    tools: ['orders.read', 'pii.export', 'unlisted'],
+    skills: ['missing-skill'],
+    resources: ['table:customers', 'table:unknown'],
+  });
+  assert.equal(bad.ok, false);
+  assert.deepEqual(bad.missing.tools, [
+    { id: 'pii.export', code: ACCESS_ERRORS.EXPLICITLY_DENIED },
+    { id: 'unlisted', code: ACCESS_ERRORS.NOT_GRANTED },
+  ]);
+  assert.deepEqual(bad.missing.skills, [{ id: 'missing-skill', code: ACCESS_ERRORS.NOT_GRANTED }]);
+  assert.deepEqual(bad.missing.resources, [
+    { id: 'table:customers', code: ACCESS_ERRORS.NOT_GRANTED },
+    { id: 'table:unknown', code: ACCESS_ERRORS.NOT_GRANTED },
+  ]);
+});
+
+test('checkRequirements validates closed requirement shapes', () => {
+  const view = projectAccess({ subject: SUBJECT, catalog: CATALOG, mappings: MAPPINGS, decide: standardDecide });
+  expectCode(() => checkRequirements(null, {}), ACCESS_ERRORS.INVALID);
+  expectCode(() => checkRequirements(view, { unknown: [] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => checkRequirements(view, { tools: '' }), ACCESS_ERRORS.INVALID);
+  expectCode(() => checkRequirements(view, { tools: [1] }), ACCESS_ERRORS.INVALID);
+});
+
+const BASE_RECORD = Object.freeze({
+  schema: ACCESS_DENIAL_SCHEMA,
+  stage: 'pre-workflow',
+  code: ACCESS_ERRORS.PREPLAN_INSUFFICIENT_AUTHORITY,
+  message: 'insufficient authority for conversation task task-1: not granted tool:pii.export; no workflow was generated',
+  subject: { type: 'user', id: 'alice', roles: ['support'], attributes: { tenant: 'acme' }, tenant: 'acme' },
+  actor: { kind: 'user', id: 'alice' },
+  task: { id: 'task-1', kind: 'conversation', goal: 'export', requires: { tools: ['pii.export'] } },
+  missing: {
+    tools: [{ id: 'pii.export', code: ACCESS_ERRORS.EXPLICITLY_DENIED }, { id: 'pii.export', code: ACCESS_ERRORS.NOT_GRANTED }],
+    skills: [],
+    resources: [{ id: 'table:customers', code: ACCESS_ERRORS.NOT_GRANTED }],
+  },
+  excluded: [
+    { type: 'resource', id: 'table:customers', code: ACCESS_ERRORS.NOT_GRANTED, policyIds: [] },
+    { type: 'tool', id: 'pii.export', code: ACCESS_ERRORS.EXPLICITLY_DENIED, policyIds: ['support-no-pii', 'support-no-pii'] },
+  ],
+  visible: { tools: 1, skills: 0, resources: 0 },
+  accessDigest: 'sha256:access',
+  mappingsDigest: 'sha256:map',
+  trace: { traceId: 't1', spanId: 's1', at: 6 },
+  advisory: true,
+  writesToSelectRound: false,
+  at: 6,
+});
+
+test('buildDenialRecord sorts missing and excluded entries deterministically', () => {
+  const record = buildDenialRecord({
+    ...BASE_RECORD,
+    missing: {
+      tools: [{ id: 'zeta', code: ACCESS_ERRORS.NOT_GRANTED }, { id: 'alpha', code: ACCESS_ERRORS.NOT_GRANTED }, { id: 'mid', code: ACCESS_ERRORS.NOT_GRANTED }],
+      skills: [{ id: 'beta', code: ACCESS_ERRORS.NOT_GRANTED }, { id: 'beta', code: ACCESS_ERRORS.NOT_GRANTED }],
+      resources: [{ id: 'table:b', code: ACCESS_ERRORS.NOT_GRANTED }, { id: 'table:a', code: ACCESS_ERRORS.NOT_GRANTED }],
+    },
+    excluded: [
+      { type: 'tool', id: 'zeta', code: ACCESS_ERRORS.NOT_GRANTED, policyIds: [] },
+      { type: 'resource', id: 'table:a', code: ACCESS_ERRORS.NOT_GRANTED, policyIds: [] },
+      { type: 'tool', id: 'alpha', code: ACCESS_ERRORS.NOT_GRANTED, policyIds: [] },
+      { type: 'tool', id: 'alpha', code: ACCESS_ERRORS.NOT_GRANTED, policyIds: [] },
+    ],
+  });
+  assert.deepEqual(record.missing.tools.map((entry) => entry.id), ['alpha', 'mid', 'zeta']);
+  assert.deepEqual(record.missing.skills.map((entry) => entry.id), ['beta', 'beta']);
+  assert.deepEqual(record.missing.resources.map((entry) => entry.id), ['table:a', 'table:b']);
+  assert.deepEqual(record.excluded.map((entry) => `${entry.type}:${entry.id}`), ['resource:table:a', 'tool:alpha', 'tool:alpha', 'tool:zeta']);
+});
+
+test('buildDenialRecord returns a closed deterministic record', () => {
+  const record = buildDenialRecord(BASE_RECORD);
+  assert.equal(record.schema, ACCESS_DENIAL_SCHEMA);
+  assert.match(record.recordId, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(record.advisory, true);
+  assert.equal(record.writesToSelectRound, false);
+  assert.deepEqual(record.excluded, [
+    { type: 'resource', id: 'table:customers', code: ACCESS_ERRORS.NOT_GRANTED, policyIds: [] },
+    { type: 'tool', id: 'pii.export', code: ACCESS_ERRORS.EXPLICITLY_DENIED, policyIds: ['support-no-pii'] },
+  ]);
+  assert.deepEqual(record.missing.tools.map((entry) => entry.id), ['pii.export', 'pii.export']);
+  assert.equal(buildDenialRecord(BASE_RECORD).recordId, record.recordId);
+  assert.ok(Object.isFrozen(record));
+});
+
+test('buildDenialRecord accepts null trace and rejects malformed shapes', () => {
+  const noTrace = buildDenialRecord({ ...BASE_RECORD, trace: null });
+  assert.equal(noTrace.trace, null);
+  const base = BASE_RECORD;
+  expectCode(() => buildDenialRecord(null), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, extra: true }), ACCESS_ERRORS.INVALID);
+  const missingField = { ...base };
+  delete missingField.message;
+  expectCode(() => buildDenialRecord(missingField), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, schema: 'wrong' }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, stage: 'nowhere' }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, code: '' }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, message: '' }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, accessDigest: '' }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, mappingsDigest: '' }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, trace: 1 }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, advisory: false }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, writesToSelectRound: true }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, at: -1 }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, missing: { tools: {}, skills: [], resources: [] } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, missing: { tools: [{ id: 'x' }], skills: [], resources: [] } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, missing: { tools: [{ id: 'x', code: 'c', extra: 1 }], skills: [], resources: [] } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, missing: { tools: [], skills: [], resources: [] }, extra: 1 }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, excluded: {} }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, excluded: [{ type: 'bad', id: 'x', code: 'c', policyIds: [] }] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, excluded: [{ type: 'tool', id: '', code: 'c', policyIds: [] }] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, excluded: [{ type: 'tool', id: 'x', code: 'c', policyIds: [1] }] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, excluded: [{ type: 'tool', id: 'x', code: 'c', policyIds: [], extra: 1 }] }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, visible: { tools: -1, skills: 0, resources: 0 } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, visible: { tools: 0, skills: 0, resources: 0, extra: 1 } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, actor: { kind: 'user' } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, actor: { kind: 'user', id: 'a', extra: 1 } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, actor: { kind: 'schedule', id: 's', owner: '' } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, task: { id: 't', kind: 'k' } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, task: { id: '', kind: 'k', requires: {} } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, task: { id: 't', kind: '', requires: {} } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, task: { id: 't', kind: 'k', goal: 1, requires: {} } }), ACCESS_ERRORS.INVALID);
+  expectCode(() => buildDenialRecord({ ...base, task: { id: 't', kind: 'k', requires: { extra: [] } } }), ACCESS_ERRORS.INVALID);
+});
+
+
+test('preplanAccess admits a complete requirement set with a visible-only prompt', () => {
+  const result = preplanAccess({
+    subject: SUBJECT,
+    catalog: CATALOG,
+    mappings: MAPPINGS,
+    decide: standardDecide,
+    requires: { tools: ['orders.read'], skills: ['order-triage'], resources: ['table:orders'] },
+    task: { id: 'task-1', kind: 'conversation', goal: 'inspect orders', requires: { tools: ['orders.read'] } },
+    actor: { kind: 'user', id: 'alice' },
+    trace: { traceId: 't1' },
+    at: 10,
+  });
+  assert.equal(result.admitted, true);
+  assert.equal(result.workflowGenerated, true);
+  assert.match(result.prompt, /tool:orders\.read/);
+  assert.equal(result.prompt.includes('pii.export'), false);
+});
+
+test('preplanAccess refuses before workflow generation and records the denial', () => {
+  const result = preplanAccess({
+    subject: SUBJECT,
+    catalog: CATALOG,
+    mappings: MAPPINGS,
+    decide: standardDecide,
+    requires: { tools: ['orders.read', 'pii.export'], skills: ['missing'], resources: ['table:customers'] },
+    task: { id: 'task-1', kind: 'conversation', requires: {} },
+    actor: { kind: 'schedule', id: 'sched-1', owner: 'alice' },
+    at: 6,
+  });
+  assert.equal(result.admitted, false);
+  assert.equal(result.workflowGenerated, false);
+  assert.equal(result.code, ACCESS_ERRORS.PREPLAN_INSUFFICIENT_AUTHORITY);
+  assert.deepEqual(result.missing.tools, [{ id: 'pii.export', code: ACCESS_ERRORS.EXPLICITLY_DENIED }]);
+  assert.match(result.denial.message, /insufficient authority for conversation task task-1/);
+  assert.match(result.denial.message, /skill:missing/);
+  assert.match(result.denial.message, /resource:table:customers/);
+  assert.equal(result.denial.actor.owner, 'alice');
+  assert.equal(result.denial.trace, null);
+  assert.equal(result.denial.advisory, true);
+  assert.equal(result.denial.writesToSelectRound, false);
+  assert.equal(result.denial.visible.tools, 1);
+  assert.match(result.denial.recordId, /^sha256:/);
+});
+
+test('preplanAccess validates its closed input', () => {
+  const valid = {
+    subject: SUBJECT,
+    catalog: CATALOG,
+    mappings: MAPPINGS,
+    decide: standardDecide,
+    requires: {},
+    task: { id: 't', kind: 'k', requires: {} },
+    actor: { kind: 'user', id: 'alice' },
+    at: 0,
+  };
+  expectCode(() => preplanAccess(null), ACCESS_ERRORS.INVALID);
+  expectCode(() => preplanAccess({ ...valid, extra: 1 }), ACCESS_ERRORS.INVALID);
+  const missing = { ...valid };
+  delete missing.at;
+  expectCode(() => preplanAccess(missing), ACCESS_ERRORS.INVALID);
+});
+
+test('DenialLedger chains records, folds duplicates and verifies tamper', () => {
+  const ledger = new DenialLedger();
+  assert.equal(ledger.head(), null);
+  assert.deepEqual(ledger.verify(), { ok: true, length: 0 });
+  const record = buildDenialRecord(BASE_RECORD);
+  const first = ledger.append(record);
+  assert.deepEqual(first.ok, true);
+  assert.equal(first.duplicate, false);
+  assert.equal(first.seq, 1);
+  const duplicate = ledger.append(record);
+  assert.deepEqual(duplicate, { ok: true, duplicate: true, seq: 1, digest: first.digest });
+  assert.equal(ledger.entries().length, 1);
+  assert.equal(ledger.head().seq, 1);
+  assert.deepEqual(ledger.verify(), { ok: true, length: 1 });
+
+  const secondRecord = buildDenialRecord({ ...BASE_RECORD, message: 'second refusal', at: 7 });
+  const second = ledger.append(secondRecord);
+  assert.equal(second.seq, 2);
+  const entries = ledger.entries();
+  assert.equal(entries[1].prev, entries[0].digest);
+  assert.deepEqual(verifyDenialChain(entries), { ok: true, length: 2 });
+
+  const brokenSeq = [{ ...entries[0], seq: 2 }];
+  assert.equal(verifyDenialChain(brokenSeq).ok, false);
+  const brokenPrev = [entries[0], { ...entries[1], prev: 'wrong' }];
+  assert.equal(verifyDenialChain(brokenPrev).seq, 2);
+  const forgedRecord = [{ ...entries[0], record: { ...record, message: 'edited' } }];
+  assert.equal(verifyDenialChain(forgedRecord).ok, false);
+  const forgedDigest = [{ ...entries[0], digest: 'sha256:bad' }];
+  assert.equal(verifyDenialChain(forgedDigest).ok, false);
+  const notEntry = [42];
+  assert.equal(verifyDenialChain(notEntry).ok, false);
+  expectCode(() => verifyDenialChain(null), ACCESS_ERRORS.INVALID);
+
+  expectCode(() => ledger.append(null), ACCESS_ERRORS.INVALID);
+  expectCode(() => ledger.append({ ...record, recordId: '' }), ACCESS_ERRORS.INVALID);
+  expectCode(() => ledger.append({ ...record, recordId: 'sha256:forged' }), ACCESS_ERRORS.DENIAL_CHAIN);
+  expectCode(() => ledger.append({ ...record, extra: 1 }), ACCESS_ERRORS.INVALID);
+});
+
+test('DenialLedger append rejects a record with tampered content but original recordId', () => {
+  const record = buildDenialRecord(BASE_RECORD);
+  const ledger = new DenialLedger();
+  const tampered = { ...record, message: 'edited message' };
+  expectCode(() => ledger.append(tampered), ACCESS_ERRORS.DENIAL_CHAIN);
+  assert.equal(ledger.entries().length, 0);
+});
