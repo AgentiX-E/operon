@@ -9,32 +9,34 @@
 import {
   FencingTokenGuard, mintFencingToken, parseFencingToken,
 } from '@agentix-e/db-cluster';
-import { ClusterError, CLUSTER_ERRORS } from './errors.mjs';
+import { ClusterError, CLUSTER_ERRORS } from './errors.js';
+import type { ClusterFence, ClusterFenceOptions, FencingToken } from './types.js';
 
 export const FENCING_TOKEN_HEADER = 'x-operon-fencing-token';
 
-const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
 
-function tokenFrom(value, code, label) {
+function tokenFrom(value: unknown, code: string, label: string): FencingToken {
   if (typeof value === 'string') {
     try {
       return parseFencingToken(value);
     } catch (error) {
-      throw new ClusterError(code, `${label}: ${error.message}`, { token: value });
+      throw new ClusterError(code, `${label}: ${(error as Error).message}`, { token: value });
     }
   }
   if (isPlainObject(value) && Object.keys(value).length === 2 && 'term' in value && 'index' in value) {
     try {
-      return mintFencingToken(value.term, value.index);
+      return mintFencingToken(value.term as number, value.index as number);
     } catch (error) {
-      throw new ClusterError(code, `${label}: ${error.message}`, { token: value });
+      throw new ClusterError(code, `${label}: ${(error as Error).message}`, { token: value });
     }
   }
   throw new ClusterError(code, `${label} must be a "term/index" token`, { token: value });
 }
 
 /** Validate and freeze a fencing token presented on the request path. */
-export function parseClusterFencingToken(value) {
+export function parseClusterFencingToken(value: unknown): FencingToken {
   return tokenFrom(value, CLUSTER_ERRORS.REQUEST_INVALID, 'fencing token');
 }
 
@@ -43,7 +45,7 @@ export function parseClusterFencingToken(value) {
  * (a "term/index" string or `{ term, index }`); `requireToken` defaults to true
  * so a write without a token is refused unless a host opts out explicitly.
  */
-export function createClusterFence(options = {}) {
+export function createClusterFence(options: ClusterFenceOptions = {}): ClusterFence {
   if (!isPlainObject(options)) {
     throw new ClusterError(CLUSTER_ERRORS.CONFIG, 'fence options must be an object');
   }
@@ -54,10 +56,10 @@ export function createClusterFence(options = {}) {
   const seed = initial === null || initial === undefined
     ? null
     : tokenFrom(initial, CLUSTER_ERRORS.CONFIG, 'initial fencing token');
-  const guard = new FencingTokenGuard({ initial: seed ?? undefined, requireToken });
+  const guard = new FencingTokenGuard({ initial: seed, requireToken });
 
   return Object.freeze({
-    admit(raw, context = 'write') {
+    admit(raw: unknown, context = 'write') {
       const presented = raw === undefined || raw === null || raw === ''
         ? null
         : tokenFrom(raw, CLUSTER_ERRORS.REQUEST_INVALID, 'fencing token');

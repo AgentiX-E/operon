@@ -5,18 +5,30 @@
 // conflict, and a key still in flight refuses a duplicate until it settles.
 // Entries expire on the injected logical clock, never on wall time.
 
-import { ClusterError, CLUSTER_ERRORS } from './errors.mjs';
+import { ClusterError, CLUSTER_ERRORS } from './errors.js';
+import type {
+  IdempotencyDecision, IdempotencyEntryInput, IdempotencyStore, IdempotencyStoreOptions,
+  StoredReply,
+} from './types.js';
 
-export function createIdempotencyStore({ ttl = 300, now = () => 0 } = {}) {
+interface IdempotencyEntry {
+  key: string;
+  digest: string;
+  state: 'pending' | 'complete';
+  response: StoredReply | null;
+  expiresAt: number;
+}
+
+export function createIdempotencyStore({ ttl = 300, now = () => 0 }: IdempotencyStoreOptions = {}): IdempotencyStore {
   if (!Number.isInteger(ttl) || ttl <= 0) {
     throw new ClusterError(CLUSTER_ERRORS.CONFIG, 'ttl must be a positive integer');
   }
   if (typeof now !== 'function') {
     throw new ClusterError(CLUSTER_ERRORS.CONFIG, 'now must be a function');
   }
-  const entries = new Map();
+  const entries = new Map<string, IdempotencyEntry>();
 
-  const live = (key) => {
+  const live = (key: string): IdempotencyEntry | null => {
     const entry = entries.get(key);
     if (entry === undefined) return null;
     if (now() >= entry.expiresAt) {
@@ -26,7 +38,7 @@ export function createIdempotencyStore({ ttl = 300, now = () => 0 } = {}) {
     return entry;
   };
 
-  function enter({ key, digest }) {
+  function enter({ key, digest }: IdempotencyEntryInput): IdempotencyDecision {
     if (typeof key !== 'string' || key.length === 0) {
       throw new ClusterError(CLUSTER_ERRORS.IDEMPOTENCY_REQUIRED, 'Idempotency-Key header is required');
     }
@@ -49,7 +61,7 @@ export function createIdempotencyStore({ ttl = 300, now = () => 0 } = {}) {
     return Object.freeze({ replay: null, entered: true });
   }
 
-  function complete(key, response) {
+  function complete(key: string, response: StoredReply): StoredReply {
     const entry = entries.get(key);
     if (entry === undefined || entry.state !== 'pending') {
       throw new ClusterError(CLUSTER_ERRORS.CONFIG, 'complete requires a pending entry', { key });
@@ -60,7 +72,7 @@ export function createIdempotencyStore({ ttl = 300, now = () => 0 } = {}) {
     return response;
   }
 
-  function abort(key) {
+  function abort(key: string): boolean {
     const entry = entries.get(key);
     if (entry !== undefined && entry.state === 'pending') {
       entries.delete(key);

@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CLUSTER_ERRORS, parseCursor, resumeEvents, encodeSseFrame, encodeSseEvents,
-} from '../src/index.mjs';
+} from '../dist/index.js';
+
+const codeOf = (err: unknown): unknown => (err as { code?: unknown }).code;
 
 const events = [
   { seq: 1, type: 'run.step', data: { id: 's1' } },
@@ -15,21 +17,21 @@ test('parseCursor accepts absent or decimal Last-Event-ID and refuses anything e
   assert.equal(parseCursor({ 'Last-Event-ID': '0' }), 0);
   assert.equal(parseCursor({ 'last-event-id': '17' }), 17);
   assert.equal(parseCursor({ 'last-event-id': ['3', '4'] }), 3);
-  assert.throws(() => parseCursor({ 'last-event-id': '' }), (err) => err.code === CLUSTER_ERRORS.CURSOR_INVALID);
-  assert.throws(() => parseCursor({ 'last-event-id': '-1' }), (err) => err.code === CLUSTER_ERRORS.CURSOR_INVALID);
-  assert.throws(() => parseCursor({ 'last-event-id': 'abc' }), (err) => err.code === CLUSTER_ERRORS.CURSOR_INVALID);
+  assert.throws(() => parseCursor({ 'last-event-id': '' }), (err) => codeOf(err) === CLUSTER_ERRORS.CURSOR_INVALID);
+  assert.throws(() => parseCursor({ 'last-event-id': '-1' }), (err) => codeOf(err) === CLUSTER_ERRORS.CURSOR_INVALID);
+  assert.throws(() => parseCursor({ 'last-event-id': 'abc' }), (err) => codeOf(err) === CLUSTER_ERRORS.CURSOR_INVALID);
 });
 
 test('resumeEvents filters strictly after the cursor and validates ordering', () => {
   assert.equal(resumeEvents(events, null).length, 3);
   assert.deepEqual(resumeEvents(events, 1).map((e) => e.seq), [2, 4]);
   assert.deepEqual(resumeEvents(events, 4).map((e) => e.seq), []);
-  assert.throws(() => resumeEvents('nope', 0), (err) => err.code === CLUSTER_ERRORS.STREAM_EVENTS);
-  assert.throws(() => resumeEvents([null], 0), (err) => err.code === CLUSTER_ERRORS.STREAM_EVENTS);
-  assert.throws(() => resumeEvents([{ seq: -1, type: 'x' }], 0), (err) => err.code === CLUSTER_ERRORS.STREAM_EVENTS);
-  assert.throws(() => resumeEvents([{ seq: 1, type: '' }], 0), (err) => err.code === CLUSTER_ERRORS.STREAM_EVENTS);
+  assert.throws(() => resumeEvents('nope', 0), (err) => codeOf(err) === CLUSTER_ERRORS.STREAM_EVENTS);
+  assert.throws(() => resumeEvents([null], 0), (err) => codeOf(err) === CLUSTER_ERRORS.STREAM_EVENTS);
+  assert.throws(() => resumeEvents([{ seq: -1, type: 'x' }], 0), (err) => codeOf(err) === CLUSTER_ERRORS.STREAM_EVENTS);
+  assert.throws(() => resumeEvents([{ seq: 1, type: '' }], 0), (err) => codeOf(err) === CLUSTER_ERRORS.STREAM_EVENTS);
   assert.throws(() => resumeEvents([{ seq: 2, type: 'a' }, { seq: 2, type: 'b' }], 0),
-    (err) => err.code === CLUSTER_ERRORS.STREAM_EVENTS);
+    (err) => codeOf(err) === CLUSTER_ERRORS.STREAM_EVENTS);
 });
 
 test('SSE frames carry the sequence as id and serialize data', () => {

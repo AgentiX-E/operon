@@ -4,6 +4,8 @@
 // authorization, idempotency, the expected-LSN format check and envelope
 // translation. Every refusal it can produce has one stable code here.
 
+import type { ProblemDocument } from './types.js';
+
 export const CLUSTER_ERRORS = Object.freeze({
   JOB_INVALID: 'E_CLUSTER_JOB_INVALID',
   CONFIG: 'E_CLUSTER_CONFIG',
@@ -29,7 +31,7 @@ export const CLUSTER_ERRORS = Object.freeze({
 
 export const PROBLEM_CONTENT_TYPE = 'application/problem+json';
 
-const CLUSTER_STATUS = Object.freeze({
+const CLUSTER_STATUS: Readonly<Record<string, number>> = Object.freeze({
   [CLUSTER_ERRORS.JOB_INVALID]: 400,
   [CLUSTER_ERRORS.CONFIG]: 500,
   [CLUSTER_ERRORS.REQUEST_INVALID]: 400,
@@ -53,7 +55,7 @@ const CLUSTER_STATUS = Object.freeze({
 });
 
 // Domain refusals the transport translates without knowing their meaning.
-const DOMAIN_STATUS = Object.freeze({
+const DOMAIN_STATUS: Readonly<Record<string, number>> = Object.freeze({
   E_WORKFLOW_CAS_CONFLICT: 409,
   E_WORKFLOW_DUPLICATE_FIRE: 409,
   E_WORKFLOW_EPOCH_FENCED: 409,
@@ -79,10 +81,13 @@ const DOMAIN_STATUS = Object.freeze({
 
 export const PROBLEM_STATUS = CLUSTER_STATUS;
 
-export const RETRYABLE_CODES = Object.freeze(new Set([CLUSTER_ERRORS.IDEMPOTENCY_INFLIGHT]));
+export const RETRYABLE_CODES: ReadonlySet<string> = Object.freeze(new Set([CLUSTER_ERRORS.IDEMPOTENCY_INFLIGHT]));
 
 export class ClusterError extends Error {
-  constructor(code, message, details = {}) {
+  code: string;
+  details: Record<string, unknown>;
+
+  constructor(code: string, message: string, details: Record<string, unknown> = {}) {
     super(message);
     this.name = 'ClusterError';
     this.code = code;
@@ -91,14 +96,17 @@ export class ClusterError extends Error {
 }
 
 /** Translate any refusal into the six-key `application/problem+json` body. */
-export function problemOf(input) {
-  const raw = input !== null && typeof input === 'object' && typeof input.code === 'string' && input.code.length > 0
-    ? input.code
+export function problemOf(input: unknown): ProblemDocument {
+  const candidate = input !== null && typeof input === 'object'
+    ? (input as { code?: unknown }).code
+    : undefined;
+  const raw = typeof candidate === 'string' && candidate.length > 0
+    ? candidate
     : CLUSTER_ERRORS.INTERNAL;
   const code = CLUSTER_STATUS[raw] !== undefined
     ? raw
     : (DOMAIN_STATUS[raw] !== undefined ? raw : CLUSTER_ERRORS.INTERNAL);
-  const status = CLUSTER_STATUS[code] ?? DOMAIN_STATUS[code];
+  const status: number = CLUSTER_STATUS[code] ?? DOMAIN_STATUS[code]!;
   return Object.freeze({
     type: 'about:blank',
     title: code,

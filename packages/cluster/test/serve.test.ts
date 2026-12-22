@@ -7,18 +7,21 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { BoundAddress, ResolveServeOptionsInput, ServeServer } from '../dist/index.js';
 import {
   CLUSTER_ERRORS, SERVE_DEFAULTS, SERVE_SIGNALS,
   createCluster, createClusterServer, loadServeConfig, loadTlsMaterial, parseServeArgs,
   resolveServeOptions, startServe,
-} from '../src/index.mjs';
+} from '../dist/index.js';
 
-const isCode = (code) => (err) => {
-  assert.equal(err?.code, code, `expected ${code}, got ${err?.code}: ${err?.message}`);
+const asValue = <T>(value: unknown): T => value as unknown as T;
+const isCode = (code: string) => (err: unknown) => {
+  const failure = err as { code?: unknown; message?: string } | null | undefined;
+  assert.equal(failure?.code, code, `expected ${code}, got ${String(failure?.code)}: ${String(failure?.message)}`);
   return true;
 };
 
-const withTempDir = async (fn) => {
+const withTempDir = async <T>(fn: (dir: string) => T | Promise<T>): Promise<T> => {
   const dir = mkdtempSync(join(tmpdir(), 'operon-cluster-serve-'));
   try {
     return await fn(dir);
@@ -27,17 +30,30 @@ const withTempDir = async (fn) => {
   }
 };
 
+interface ServeLine {
+  ok?: boolean;
+  service?: string;
+  event?: string;
+  host?: string;
+  port?: number;
+  url?: string;
+  signal?: string;
+  forced?: boolean;
+  code?: unknown;
+}
+
 const capture = () => {
-  const chunks = [];
+  const chunks: string[] = [];
   return {
     chunks,
-    stdout: { write(chunk) { chunks.push(chunk); return true; } },
-    lines: () => chunks.join('').split('\n').filter(Boolean).map((line) => JSON.parse(line)),
+    stdout: { write(chunk: string) { chunks.push(chunk); return true; } },
+    lines: (): ServeLine[] => chunks.join('').split('\n').filter(Boolean)
+      .map((line) => asValue<ServeLine>(JSON.parse(line))),
   };
 };
 
-const ADDRESS = Object.freeze({ host: '127.0.0.1', port: 43123, url: 'http://127.0.0.1:43123' });
-const fakeServer = (overrides = {}) => ({
+const ADDRESS: BoundAddress = Object.freeze({ host: '127.0.0.1', port: 43123, url: 'http://127.0.0.1:43123' });
+const fakeServer = (overrides: Partial<ServeServer> = {}): ServeServer => ({
   listen: async () => ADDRESS,
   close: async () => {},
   closeNow: async () => {},
@@ -90,7 +106,7 @@ test('loadServeConfig reads a JSON object and refuses missing, malformed and non
     writeFileSync(empty, 'null');
     assert.throws(() => loadServeConfig(empty), isCode(CLUSTER_ERRORS.CONFIG));
     assert.throws(() => loadServeConfig(''), isCode(CLUSTER_ERRORS.CONFIG));
-    assert.throws(() => loadServeConfig(null), isCode(CLUSTER_ERRORS.CONFIG));
+    assert.throws(() => loadServeConfig(asValue<string>(null)), isCode(CLUSTER_ERRORS.CONFIG));
   });
 });
 
@@ -139,7 +155,7 @@ test('resolveServeOptions refuses invalid option values from every source', () =
     { file: { shutdownTimeoutMs: -5 } },
     { overrides: { shutdownTimeoutMs: '2147483648' } },
   ];
-  for (const input of bad) assert.throws(() => resolveServeOptions(input), isCode(CLUSTER_ERRORS.CONFIG));
+  for (const input of bad) assert.throws(() => resolveServeOptions(asValue<ResolveServeOptionsInput>(input)), isCode(CLUSTER_ERRORS.CONFIG));
 });
 
 test('startServe refuses an incomplete wiring before listening', async () => {
@@ -210,8 +226,8 @@ test('startServe forces the connection closed when the drain window elapses', as
   const outcome = await running.stopped;
   assert.deepEqual(outcome, { signal: 'SIGTERM', forced: true });
   assert.equal(closeNowCalls, 1);
-  assert.equal(out.lines().at(-1).forced, true);
-  assert.equal(out.lines().at(-1).event, 'closed');
+  assert.equal(out.lines().at(-1)!.forced, true);
+  assert.equal(out.lines().at(-1)!.event, 'closed');
 });
 
 test('startServe propagates a listen failure without announcing readiness', async () => {
@@ -249,11 +265,11 @@ test('startServe drives a real cluster HTTP adapter over a socket and closes on 
     headers: { authorization: 'Bearer ok' },
   });
   assert.equal(response.status, 200);
-  assert.deepEqual((await response.json()).results, [{ state: 'running' }]);
+  assert.deepEqual(asValue<{ results?: unknown }>(await response.json()).results, [{ state: 'running' }]);
   signals.emit('SIGTERM');
   const outcome = await running.stopped;
   assert.equal(outcome.forced, false);
-  assert.equal(out.lines().at(-1).event, 'closed');
+  assert.equal(out.lines().at(-1)!.event, 'closed');
   // Forced close after a graceful close is still a resolved promise.
   await server.closeNow();
 });
@@ -263,23 +279,28 @@ const FIXTURE = fileURLToPath(new URL('./fixtures/cluster-assembly.mjs', import.
 const PLAIN = fileURLToPath(new URL('./fixtures/plain-export.mjs', import.meta.url));
 const NO_HANDLE = fileURLToPath(new URL('./fixtures/no-handle.mjs', import.meta.url));
 
-function startChild(args) {
+interface ChildExit {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+}
+
+function startChild(args: readonly string[]) {
   const child = spawn(process.execPath, [BIN, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
   let stderr = '';
   child.stdout.setEncoding('utf8');
   child.stderr.setEncoding('utf8');
-  child.stdout.on('data', (chunk) => { stdout += chunk; });
-  child.stderr.on('data', (chunk) => { stderr += chunk; });
-  const exited = new Promise((resolve) => {
+  child.stdout.on('data', (chunk: string) => { stdout += chunk; });
+  child.stderr.on('data', (chunk: string) => { stderr += chunk; });
+  const exited = new Promise<ChildExit>((resolve) => {
     child.on('exit', (code, signal) => resolve({ code, signal }));
   });
-  const waitForLine = async (predicate) => {
+  const waitForLine = async (predicate: (line: ServeLine) => boolean): Promise<ServeLine> => {
     const deadline = Date.now() + 8000;
     while (Date.now() < deadline) {
       const lines = stdout.split('\n').filter(Boolean);
       for (const line of lines) {
-        const parsed = JSON.parse(line);
+        const parsed = asValue<ServeLine>(JSON.parse(line));
         if (predicate(parsed)) return parsed;
       }
       if (child.exitCode !== null) break;
@@ -290,9 +311,12 @@ function startChild(args) {
   return { child, exited, waitForLine, output: () => ({ stdout, stderr }) };
 }
 
-const runSync = (args) => {
+const runSync = (args: readonly string[]) => {
   const result = spawnSync(process.execPath, [BIN, ...args], { encoding: 'utf8', input: '' });
-  return { status: result.status, json: result.stdout ? JSON.parse(result.stdout) : null };
+  return {
+    status: result.status,
+    json: result.stdout ? asValue<ServeLine>(JSON.parse(result.stdout)) : null,
+  };
 };
 
 test('the cluster binary serves a wired assembly over real HTTP and exits cleanly on SIGTERM', async () => {
@@ -306,14 +330,14 @@ test('the cluster binary serves a wired assembly over real HTTP and exits cleanl
       headers: { authorization: 'Bearer ok' },
     });
     assert.equal(ok.status, 200);
-    assert.deepEqual((await ok.json()).results, [{ runId: 'r-7', state: 'running' }]);
+    assert.deepEqual(asValue<{ results?: unknown }>(await ok.json()).results, [{ runId: 'r-7', state: 'running' }]);
     const denied = await fetch(`${listening.url}/workflows/runs/r-7`);
     assert.equal(denied.status, 401);
-    assert.equal((await denied.json()).code, CLUSTER_ERRORS.UNAUTHENTICATED);
+    assert.equal(asValue<ServeLine>(await denied.json()).code, CLUSTER_ERRORS.UNAUTHENTICATED);
     running.child.kill('SIGTERM');
     const result = await running.exited;
     assert.equal(result.code, 0);
-    const closed = JSON.parse(running.output().stdout.trim().split('\n').at(-1));
+    const closed = asValue<ServeLine>(JSON.parse(running.output().stdout.trim().split('\n').at(-1)!));
     assert.deepEqual(closed, {
       ok: true, service: 'cluster', event: 'closed', signal: 'SIGTERM', forced: false,
     });
@@ -334,10 +358,10 @@ test('the cluster binary reads serve options and the assembly path from a config
       const ok = await fetch(`${listening.url}/workflows/runs/x1`, {
         headers: { authorization: 'Bearer ok' },
       });
-      assert.deepEqual((await ok.json()).results, [{ runId: 'cfg-x1', state: 'running' }]);
+      assert.deepEqual(asValue<{ results?: unknown }>(await ok.json()).results, [{ runId: 'cfg-x1', state: 'running' }]);
       running.child.kill('SIGINT');
       assert.equal((await running.exited).code, 0);
-      const closed = JSON.parse(running.output().stdout.trim().split('\n').at(-1));
+      const closed = asValue<ServeLine>(JSON.parse(running.output().stdout.trim().split('\n').at(-1)!));
       assert.equal(closed.signal, 'SIGINT');
     } finally {
       if (running.child.exitCode === null) running.child.kill('SIGKILL');
@@ -348,43 +372,43 @@ test('the cluster binary reads serve options and the assembly path from a config
 test('the cluster binary refuses malformed serve invocations and stray arguments', () => {
   const noAssembly = runSync(['--serve']);
   assert.equal(noAssembly.status, 2);
-  assert.equal(noAssembly.json.code, CLUSTER_ERRORS.CONFIG);
+  assert.equal(noAssembly.json!.code, CLUSTER_ERRORS.CONFIG);
 
   const badFlag = runSync(['--serve', '--bogus', '1']);
   assert.equal(badFlag.status, 2);
-  assert.equal(badFlag.json.code, CLUSTER_ERRORS.CONFIG);
+  assert.equal(badFlag.json!.code, CLUSTER_ERRORS.CONFIG);
 
   const stray = runSync(['--other']);
   assert.equal(stray.status, 2);
-  assert.equal(stray.json.code, CLUSTER_ERRORS.JOB_INVALID);
+  assert.equal(stray.json!.code, CLUSTER_ERRORS.JOB_INVALID);
 
   const badModule = runSync(['--serve', '--assembly', PLAIN]);
   assert.equal(badModule.status, 2);
-  assert.equal(badModule.json.code, CLUSTER_ERRORS.CONFIG);
+  assert.equal(badModule.json!.code, CLUSTER_ERRORS.CONFIG);
 
   const badReturn = runSync(['--serve', '--assembly', NO_HANDLE]);
   assert.equal(badReturn.status, 2);
-  assert.equal(badReturn.json.code, CLUSTER_ERRORS.CONFIG);
+  assert.equal(badReturn.json!.code, CLUSTER_ERRORS.CONFIG);
 
   const badPort = runSync(['--serve', '--port', '70000', '--assembly', FIXTURE]);
   assert.equal(badPort.status, 2);
-  assert.equal(badPort.json.code, CLUSTER_ERRORS.CONFIG);
+  assert.equal(badPort.json!.code, CLUSTER_ERRORS.CONFIG);
 
   const missingConfig = runSync(['--serve', '--config', '/definitely/not/here.json']);
   assert.equal(missingConfig.status, 2);
-  assert.equal(missingConfig.json.code, CLUSTER_ERRORS.CONFIG);
+  assert.equal(missingConfig.json!.code, CLUSTER_ERRORS.CONFIG);
 
   const badAssemblyFlag = runSync(['--serve', '--assembly']);
   assert.equal(badAssemblyFlag.status, 2);
-  assert.equal(badAssemblyFlag.json.code, CLUSTER_ERRORS.CONFIG);
+  assert.equal(badAssemblyFlag.json!.code, CLUSTER_ERRORS.CONFIG);
 
   const missingModule = runSync(['--serve', '--assembly', '/definitely/not/a/module.mjs']);
   assert.equal(missingModule.status, 2);
-  assert.equal(missingModule.json.code, CLUSTER_ERRORS.CONFIG);
+  assert.equal(missingModule.json!.code, CLUSTER_ERRORS.CONFIG);
 });
 
 const TLS_DIR = fileURLToPath(new URL('./fixtures/tls/', import.meta.url));
-const pem = (name) => readFileSync(join(TLS_DIR, name), 'utf8');
+const pem = (name: string): string => readFileSync(join(TLS_DIR, name), 'utf8');
 
 test('resolveServeOptions resolves TLS paths as one layer and refuses partial layers', () => {
   const flags = resolveServeOptions({
@@ -424,7 +448,7 @@ test('resolveServeOptions resolves TLS paths as one layer and refuses partial la
     { file: { tls: { key: 'k.pem', cert: 'c.pem', ca: '' } } },
     { file: { tls: { key: 'k.pem', cert: 'c.pem', ca: 5 } } },
   ];
-  for (const input of bad) assert.throws(() => resolveServeOptions(input), isCode(CLUSTER_ERRORS.CONFIG));
+  for (const input of bad) assert.throws(() => resolveServeOptions(asValue<ResolveServeOptionsInput>(input)), isCode(CLUSTER_ERRORS.CONFIG));
 });
 
 test('loadTlsMaterial reads PEM files and refuses missing files and malformed options', async () => {
@@ -458,15 +482,30 @@ test('loadTlsMaterial reads PEM files and refuses missing files and malformed op
   });
 });
 
-const httpsRequest = (url, { headers = {}, ...tls } = {}) => new Promise((resolve, reject) => {
-  const req = https.request(url, { method: 'GET', headers, ...tls }, (res) => {
-    const chunks = [];
-    res.on('data', (chunk) => chunks.push(chunk));
-    res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+interface HttpsRequestOptions {
+  headers?: Record<string, string>;
+  key?: string;
+  cert?: string;
+  ca?: string;
+}
+
+interface HttpsResult {
+  status: number | undefined;
+  body: string;
+}
+
+const httpsRequest = (url: string, options: HttpsRequestOptions = {}): Promise<HttpsResult> => {
+  const { headers = {}, ...tls } = options;
+  return new Promise((resolve, reject) => {
+    const req = https.request(url, { method: 'GET', headers, ...tls }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    req.end();
   });
-  req.on('error', reject);
-  req.end();
-});
+};
 const CLIENT_TLS = Object.freeze({
   key: pem('client.key'), cert: pem('client.pem'), ca: pem('ca.pem'),
 });
@@ -485,12 +524,12 @@ test('the cluster binary serves a real mutual-TLS listener from PEM flags and dr
     ]);
     try {
       const listening = await running.waitForLine((line) => line.event === 'listening');
-      assert.match(listening.url, /^https:\/\/127\.0\.0\.1:\d+$/);
+      assert.match(listening.url!, /^https:\/\/127\.0\.0\.1:\d+$/);
       const ok = await httpsRequest(`${listening.url}/workflows/runs/r-7`, {
         headers: { authorization: 'Bearer ok' }, ...CLIENT_TLS,
       });
       assert.equal(ok.status, 200);
-      assert.deepEqual(JSON.parse(ok.body).results, [{ runId: 'r-7', state: 'running' }]);
+      assert.deepEqual(asValue<{ results?: unknown }>(JSON.parse(ok.body)).results, [{ runId: 'r-7', state: 'running' }]);
 
       await assert.rejects(httpsRequest(`${listening.url}/workflows/runs/r-7`, {
         headers: { authorization: 'Bearer ok' }, ca: CLIENT_TLS.ca,
@@ -502,7 +541,7 @@ test('the cluster binary serves a real mutual-TLS listener from PEM flags and dr
 
       running.child.kill('SIGTERM');
       assert.equal((await running.exited).code, 0);
-      const closed = JSON.parse(running.output().stdout.trim().split('\n').at(-1));
+      const closed = asValue<ServeLine>(JSON.parse(running.output().stdout.trim().split('\n').at(-1)!));
       assert.equal(closed.event, 'closed');
       assert.equal(closed.forced, false);
     } finally {
@@ -515,17 +554,17 @@ test('the cluster binary refuses incomplete or unreadable TLS configuration with
   await withTempDir((dir) => {
     const missingKey = runSync(['--serve', '--assembly', FIXTURE, '--tls-key', join(dir, 'no.key'), '--tls-cert', FIXTURE]);
     assert.equal(missingKey.status, 2);
-    assert.equal(missingKey.json.code, CLUSTER_ERRORS.CONFIG);
+    assert.equal(missingKey.json!.code, CLUSTER_ERRORS.CONFIG);
 
     const incomplete = runSync(['--serve', '--assembly', FIXTURE, '--tls-key', FIXTURE]);
     assert.equal(incomplete.status, 2);
-    assert.equal(incomplete.json.code, CLUSTER_ERRORS.CONFIG);
+    assert.equal(incomplete.json!.code, CLUSTER_ERRORS.CONFIG);
 
     const missingCa = runSync([
       '--serve', '--assembly', FIXTURE, '--tls-key', FIXTURE, '--tls-cert', FIXTURE,
       '--tls-ca', join(dir, 'no-ca.pem'),
     ]);
     assert.equal(missingCa.status, 2);
-    assert.equal(missingCa.json.code, CLUSTER_ERRORS.CONFIG);
+    assert.equal(missingCa.json!.code, CLUSTER_ERRORS.CONFIG);
   });
 });

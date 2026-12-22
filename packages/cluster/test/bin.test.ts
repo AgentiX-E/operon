@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const BIN = fileURLToPath(new URL('../bin/operon-cluster', import.meta.url));
 
-const runBin = (job) => {
+const runBin = (job: unknown) => {
   const result = spawnSync(process.execPath, [BIN], {
     input: typeof job === 'string' ? job : JSON.stringify(job),
     encoding: 'utf8',

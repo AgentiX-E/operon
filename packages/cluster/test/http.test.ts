@@ -1,24 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import https from 'node:https';
+import type { IncomingHttpHeaders } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CLUSTER_ERRORS, CLUSTER_HTTP_DEFAULTS, PROBLEM_CONTENT_TYPE, createCluster, createClusterServer,
-} from '../src/index.mjs';
+} from '../dist/index.js';
+import type { Cluster, ClusterServerOptions } from '../dist/index.js';
 
+interface ResponseBody {
+  results?: unknown;
+  applied?: unknown;
+  code?: unknown;
+  checks?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+interface RequestOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string | Buffer;
+  ca?: string;
+  key?: string;
+  cert?: string;
+}
+interface RequestResult {
+  status: number | undefined;
+  headers: IncomingHttpHeaders;
+  body: string;
+}
+const asValue = <T>(value: unknown): T => value as unknown as T;
+const jsonOf = async (response: Response): Promise<ResponseBody> => (await response.json()) as ResponseBody;
 const TLS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'tls');
-const pem = (name) => readFileSync(join(TLS_DIR, name), 'utf8');
+const pem = (name: string): string => readFileSync(join(TLS_DIR, name), 'utf8');
 const SERVER_TLS = Object.freeze({ key: pem('server.key'), cert: pem('server.pem'), ca: pem('ca.pem') });
 const TLS_ONLY = Object.freeze({ key: pem('server.key'), cert: pem('server.pem') });
 const CLIENT = Object.freeze({ key: pem('client.key'), cert: pem('client.pem'), ca: pem('ca.pem') });
 const ROGUE = Object.freeze({ key: pem('rogue-client.key'), cert: pem('rogue-client.pem'), ca: pem('ca.pem') });
 
-const request = (url, { method = 'GET', headers = {}, body, ...tls } = {}) => new Promise((resolve, reject) => {
+const request = (
+  url: string, { method = 'GET', headers = {}, body, ...tls }: RequestOptions = {},
+): Promise<RequestResult> => new Promise((resolve, reject) => {
   const req = https.request(url, { method, headers, ...tls }, (res) => {
-    const chunks = [];
-    res.on('data', (chunk) => chunks.push(chunk));
+    const chunks: Buffer[] = [];
+    res.on('data', (chunk) => chunks.push(chunk as Buffer));
     res.on('end', () => resolve({
       status: res.statusCode,
       headers: res.headers,
@@ -30,14 +56,15 @@ const request = (url, { method = 'GET', headers = {}, body, ...tls } = {}) => ne
   req.end();
 });
 
-const isCodeFor = (code) => (err) => {
-  assert.equal(err?.code, code, `expected ${code}, got ${err?.code}: ${err?.message}`);
+const isCodeFor = (code: string) => (err: unknown): boolean => {
+  const failure = err as { code?: unknown; message?: string };
+  assert.equal(failure?.code, code, `expected ${code}, got ${failure?.code}: ${failure?.message}`);
   return true;
 };
 const token = { authorization: 'Bearer ok' };
 const verify = async () => ({ sub: 'u1', tenant: 'acme', scopes: ['read', 'admin'] });
 
-const listen = async (cluster) => {
+const listen = async (cluster: Cluster) => {
   const server = createClusterServer({ cluster });
   const address = await server.listen();
   return { server, address };
@@ -73,7 +100,7 @@ test('real HTTP requests round-trip envelopes, problems and SSE frames', async (
     const read = await fetch(`${address.url}/workflows/runs/r-9`, { headers: token });
     assert.equal(read.status, 200);
     assert.equal(read.headers.get('content-type'), 'application/json');
-    const readBody = await read.json();
+    const readBody = await jsonOf(read);
     assert.deepEqual(readBody.results, [{ state: 'running' }]);
     assert.equal(readBody.applied, 33);
 
@@ -83,27 +110,27 @@ test('real HTTP requests round-trip envelopes, problems and SSE frames', async (
       body: JSON.stringify({ expectedLsn: 1 }),
     });
     assert.equal(write.status, 200);
-    assert.deepEqual((await write.json()).results, [{ runId: 'r-1' }]);
+    assert.deepEqual((await jsonOf(write)).results, [{ runId: 'r-1' }]);
     const replay = await fetch(`${address.url}/workflows/ns/name/ref/runs`, {
       method: 'POST',
       headers: { ...token, 'content-type': 'application/json', 'idempotency-key': 'k-http' },
       body: JSON.stringify({ expectedLsn: 1 }),
     });
-    assert.equal((await replay.json()).checks.idempotentDuplicate, true);
+    assert.equal((await jsonOf(replay)).checks!.idempotentDuplicate, true);
     assert.equal(calls, 1);
 
     const emptyBody = await fetch(`${address.url}/workflows/ns/name/ref/runs`, {
       method: 'POST', headers: { ...token },
     });
     assert.equal(emptyBody.status, 400);
-    assert.equal((await emptyBody.json()).code, CLUSTER_ERRORS.IDEMPOTENCY_REQUIRED);
+    assert.equal((await jsonOf(emptyBody)).code, CLUSTER_ERRORS.IDEMPOTENCY_REQUIRED);
 
     const badJson = await fetch(`${address.url}/workflows/ns/name/ref/runs`, {
       method: 'POST', headers: token, body: '{not json',
     });
     assert.equal(badJson.status, 400);
     assert.equal(badJson.headers.get('content-type'), PROBLEM_CONTENT_TYPE);
-    assert.equal((await badJson.json()).code, CLUSTER_ERRORS.BODY_INVALID);
+    assert.equal((await jsonOf(badJson)).code, CLUSTER_ERRORS.BODY_INVALID);
 
     const stream = await fetch(`${address.url}/sandbox/stream`, {
       headers: { ...token, 'Last-Event-ID': '1' },
@@ -119,29 +146,29 @@ test('real HTTP requests round-trip envelopes, problems and SSE frames', async (
 
     const unknown = await fetch(`${address.url}/no-such-route`, { headers: token });
     assert.equal(unknown.status, 404);
-    assert.equal((await unknown.json()).code, CLUSTER_ERRORS.ROUTE_UNKNOWN);
+    assert.equal((await jsonOf(unknown)).code, CLUSTER_ERRORS.ROUTE_UNKNOWN);
   } finally {
     await server.close();
   }
 });
 
 test('an unexpected exception in handle becomes an internal problem document', async () => {
-  const broken = { handle: async () => { throw new Error('socket exploded'); } };
+  const broken: Pick<Cluster, 'handle'> = { handle: async () => { throw new Error('socket exploded'); } };
   const server = createClusterServer({ cluster: broken, port: 0 });
   const address = await server.listen();
   try {
     const response = await fetch(`${address.url}/anything`);
     assert.equal(response.status, 500);
     assert.equal(response.headers.get('content-type'), PROBLEM_CONTENT_TYPE);
-    assert.equal((await response.json()).code, CLUSTER_ERRORS.INTERNAL);
+    assert.equal((await jsonOf(response)).code, CLUSTER_ERRORS.INTERNAL);
   } finally {
     await server.close();
   }
 });
 
 test('createClusterServer refuses malformed TLS material with E_CLUSTER_CONFIG', () => {
-  const cluster = { handle: async () => ({ status: 200, headers: {}, body: {} }) };
-  const bad = [
+  const cluster: Pick<Cluster, 'handle'> = { handle: async () => ({ status: 200, headers: {}, body: {} }) };
+  const bad: unknown[] = [
     'not-tls',
     [],
     {},
@@ -170,7 +197,7 @@ test('a TLS cluster listener requires a client certificate signed by the configu
       headers: { authorization: 'Bearer ok' }, ...CLIENT,
     });
     assert.equal(ok.status, 200);
-    assert.deepEqual(JSON.parse(ok.body).results, [{ state: 'running' }]);
+    assert.deepEqual(asValue<ResponseBody>(JSON.parse(ok.body)).results, [{ state: 'running' }]);
 
     await assert.rejects(request(`${address.url}/workflows/runs/r-1`, {
       headers: { authorization: 'Bearer ok' }, ca: CLIENT.ca,
@@ -201,7 +228,7 @@ test('a server-only TLS cluster listener encrypts without demanding a client cer
       headers: { authorization: 'Bearer ok' }, ca: CLIENT.ca,
     });
     assert.equal(response.status, 200);
-    assert.deepEqual(JSON.parse(response.body).results, [{ state: 'idle' }]);
+    assert.deepEqual(asValue<ResponseBody>(JSON.parse(response.body)).results, [{ state: 'idle' }]);
   } finally {
     await server.close();
   }
@@ -215,7 +242,7 @@ test('createClusterServer bounds JSON bodies, refuses oversize requests by name 
     ports: { workflows: { createRun: () => ({ runId: 'bounded' }) } },
   });
   for (const maxBodyBytes of [0, -1, 1.5, '64', null]) {
-    assert.throws(() => createClusterServer({ cluster, maxBodyBytes }), isCodeFor(CLUSTER_ERRORS.CONFIG));
+    assert.throws(() => createClusterServer(asValue<ClusterServerOptions>({ cluster, maxBodyBytes })), isCodeFor(CLUSTER_ERRORS.CONFIG));
   }
   const exact = JSON.stringify({ expectedLsn: 1 });
   const server = createClusterServer({ cluster, maxBodyBytes: Buffer.byteLength(exact) });
@@ -225,14 +252,14 @@ test('createClusterServer bounds JSON bodies, refuses oversize requests by name 
     const headers = { ...token, 'content-type': 'application/json', 'idempotency-key': 'k-bound' };
     const ok = await fetch(path, { method: 'POST', headers, body: exact });
     assert.equal(ok.status, 200);
-    assert.deepEqual((await ok.json()).results, [{ runId: 'bounded' }]);
+    assert.deepEqual((await jsonOf(ok)).results, [{ runId: 'bounded' }]);
 
     const tooLarge = await fetch(path, {
       method: 'POST', headers: { ...headers, 'idempotency-key': 'k-over' }, body: `${exact} `,
     });
     assert.equal(tooLarge.status, 400);
     assert.equal(tooLarge.headers.get('content-type'), PROBLEM_CONTENT_TYPE);
-    assert.deepEqual(await tooLarge.json(), {
+    assert.deepEqual(await jsonOf(tooLarge), {
       type: 'about:blank',
       title: CLUSTER_ERRORS.REQUEST_INVALID,
       status: 400,

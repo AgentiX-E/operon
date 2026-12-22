@@ -13,9 +13,9 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const packagesRoot = join(root, 'packages');
-const MIGRATED = new Set(['specs', 'workflow', 'sandbox', 'gateway', 'skills', 'agent', 'node']);
+const MIGRATED = new Set(['specs', 'workflow', 'sandbox', 'gateway', 'skills', 'agent', 'node', 'cluster']);
 const PENDING = new Set([
-  'cluster', 'federation', 'playground',
+  'federation', 'playground',
 ]);
 const SUPPRESSIONS = /@ts-(?:nocheck|ignore|expect-error)\b/;
 

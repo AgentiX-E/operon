@@ -2,16 +2,31 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CLUSTER_ERRORS, PROBLEM_CONTENT_TYPE, createCluster, createIdempotencyStore,
-} from '../src/index.mjs';
+} from '../dist/index.js';
+import type {
+  ClusterOptions, ClusterRequest, ClusterResponse, PortContext, PortHandler,
+} from '../dist/index.js';
 
+interface ResponseBody {
+  results?: unknown;
+  code?: unknown;
+  status?: unknown;
+  retryable?: unknown;
+  checks?: Record<string, unknown>;
+  explain?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+const asValue = <T>(value: unknown): T => value as unknown as T;
+const codeOf = (err: unknown): unknown => (err as { code?: unknown }).code;
+const bodyOf = (response: ClusterResponse): ResponseBody => response.body as ResponseBody;
 const token = { 'authorization': 'Bearer ok' };
-const verify = async (value) => {
+const verify = async (value: string) => {
   if (value !== 'ok') throw new Error('bad token');
   return { sub: 'u1', tenant: 'acme', scopes: ['read', 'admin'] };
 };
-const headerOf = (response) => response.headers['content-type'];
+const headerOf = (response: ClusterResponse): unknown => response.headers['content-type'];
 
-const portOf = (capture, handler = (ctx) => ({ seen: ctx })) => ({
+const portOf = (_capture: unknown, handler: PortHandler = (ctx) => ({ seen: ctx })) => ({
   workflows: {
     getRun: handler,
     createRun: handler,
@@ -22,18 +37,18 @@ const portOf = (capture, handler = (ctx) => ({ seen: ctx })) => ({
 });
 
 test('createCluster validates the assembly options', () => {
-  assert.throws(() => createCluster(null), (err) => err.code === CLUSTER_ERRORS.CONFIG);
-  assert.throws(() => createCluster({ verify }), (err) => err.code === CLUSTER_ERRORS.CONFIG);
-  assert.throws(() => createCluster({ ports: {}, verify: 'no' }), (err) => err.code === CLUSTER_ERRORS.CONFIG);
-  assert.throws(() => createCluster({ ports: {}, verify, position: 7 }), (err) => err.code === CLUSTER_ERRORS.CONFIG);
-  assert.throws(() => createCluster({ ports: {}, verify, multiTenant: 'yes' }), (err) => err.code === CLUSTER_ERRORS.CONFIG);
-  assert.throws(() => createCluster({ ports: {}, verify, idempotency: {} }), (err) => err.code === CLUSTER_ERRORS.CONFIG);
+  assert.throws(() => createCluster(asValue<ClusterOptions>(null)), (err) => codeOf(err) === CLUSTER_ERRORS.CONFIG);
+  assert.throws(() => createCluster(asValue<ClusterOptions>({ verify })), (err) => codeOf(err) === CLUSTER_ERRORS.CONFIG);
+  assert.throws(() => createCluster(asValue<ClusterOptions>({ ports: {}, verify: 'no' })), (err) => codeOf(err) === CLUSTER_ERRORS.CONFIG);
+  assert.throws(() => createCluster(asValue<ClusterOptions>({ ports: {}, verify, position: 7 })), (err) => codeOf(err) === CLUSTER_ERRORS.CONFIG);
+  assert.throws(() => createCluster(asValue<ClusterOptions>({ ports: {}, verify, multiTenant: 'yes' })), (err) => codeOf(err) === CLUSTER_ERRORS.CONFIG);
+  assert.throws(() => createCluster(asValue<ClusterOptions>({ ports: {}, verify, idempotency: {} })), (err) => codeOf(err) === CLUSTER_ERRORS.CONFIG);
   const cluster = createCluster({ ports: {}, verify, position: async () => 4 });
   assert.equal(typeof cluster.handle, 'function');
 });
 
 test('a read dispatches with authenticated principal, params, query and wraps a plain result in the envelope', async () => {
-  let captured = null;
+  let captured: PortContext = asValue(null);
   const cluster = createCluster({
     ports: portOf(null, (ctx) => { captured = ctx; return { state: 'running' }; }),
     verify,
@@ -83,12 +98,12 @@ test('a shaped port result keeps all five envelope fields and refuses extra keys
   });
   const empty = createCluster({ ports: portOf(null, () => null), verify });
   const emptyResponse = await empty.handle({ method: 'GET', path: '/workflows/runs/r-1', headers: token });
-  assert.deepEqual(emptyResponse.body.results, [null]);
-  assert.equal(emptyResponse.body.applied, 0);
+  assert.deepEqual(bodyOf(emptyResponse).results, [null]);
+  assert.equal(bodyOf(emptyResponse).applied, 0);
   const extra = createCluster({ ports: portOf(null, () => ({ results: [], applied: 0, degraded: false, checks: {}, explain: {}, extra: 1 })), verify });
   const extraResponse = await extra.handle({ method: 'GET', path: '/workflows/runs/r-1', headers: token });
   assert.equal(extraResponse.status, 500);
-  assert.equal(extraResponse.body.code, CLUSTER_ERRORS.ENVELOPE_INVALID);
+  assert.equal(bodyOf(extraResponse).code, CLUSTER_ERRORS.ENVELOPE_INVALID);
 });
 
 test('writes require an idempotency key, replay identical bodies, refuse different ones and abort on failure', async () => {
@@ -103,7 +118,7 @@ test('writes require an idempotency key, replay identical bodies, refuse differe
     verify,
     position: () => 20,
   });
-  const write = (body, key = 'k-1') => cluster.handle({
+  const write = (body: unknown, key = 'k-1') => cluster.handle({
     method: 'POST',
     path: '/workflows/ns/name/ref/runs',
     headers: { ...token, 'Idempotency-Key': key },
@@ -114,38 +129,38 @@ test('writes require an idempotency key, replay identical bodies, refuse differe
     method: 'POST', path: '/workflows/ns/name/ref/runs', headers: token, body: { expectedLsn: 1 },
   });
   assert.equal(noKey.status, 400);
-  assert.equal(noKey.body.code, CLUSTER_ERRORS.IDEMPOTENCY_REQUIRED);
+  assert.equal(bodyOf(noKey).code, CLUSTER_ERRORS.IDEMPOTENCY_REQUIRED);
   assert.equal(headerOf(noKey), PROBLEM_CONTENT_TYPE);
 
   const cas = await write({ expectedLsn: 19 });
   assert.equal(cas.status, 409);
-  assert.equal(cas.body.code, 'E_WORKFLOW_CAS_CONFLICT');
+  assert.equal(bodyOf(cas).code, 'E_WORKFLOW_CAS_CONFLICT');
   assert.equal(calls, 1);
   fail = false;
   const ok = await write({ expectedLsn: 19 });
   assert.equal(ok.status, 200);
-  assert.deepEqual(ok.body.results, [{ runId: 'run-1', seenLsn: 19 }]);
+  assert.deepEqual(bodyOf(ok).results, [{ runId: 'run-1', seenLsn: 19 }]);
   assert.equal(calls, 2);
   const replay = await write({ expectedLsn: 19 });
   assert.equal(replay.status, 200);
-  assert.deepEqual(replay.body.results, ok.body.results);
-  assert.equal(replay.body.checks.idempotentDuplicate, true);
+  assert.deepEqual(bodyOf(replay).results, bodyOf(ok).results);
+  assert.equal(bodyOf(replay).checks!.idempotentDuplicate, true);
   assert.equal(replay.headers['idempotent-replayed'], 'true');
   assert.equal(calls, 2);
   const conflict = await write({ expectedLsn: 20 });
   assert.equal(conflict.status, 422);
-  assert.equal(conflict.body.code, CLUSTER_ERRORS.IDEMPOTENCY_CONFLICT);
+  assert.equal(bodyOf(conflict).code, CLUSTER_ERRORS.IDEMPOTENCY_CONFLICT);
   assert.equal(calls, 2);
 
   const badLsn = await write({ expectedLsn: 'later' }, 'k-2');
   assert.equal(badLsn.status, 400);
-  assert.equal(badLsn.body.code, CLUSTER_ERRORS.CAS_FORMAT);
+  assert.equal(bodyOf(badLsn).code, CLUSTER_ERRORS.CAS_FORMAT);
   assert.equal(calls, 2);
 });
 
 test('in-flight duplicate and handler refusals map to problem responses', async () => {
-  let release;
-  const gate = new Promise((resolve) => { release = resolve; });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
   const cluster = createCluster({
     ports: portOf(null, async () => { await gate; return 'done'; }),
     verify,
@@ -161,45 +176,45 @@ test('in-flight duplicate and handler refusals map to problem responses', async 
   await new Promise((resolve) => setImmediate(resolve));
   const second = await request();
   assert.equal(second.status, 409);
-  assert.equal(second.body.code, CLUSTER_ERRORS.IDEMPOTENCY_INFLIGHT);
-  assert.equal(second.body.retryable, true);
+  assert.equal(bodyOf(second).code, CLUSTER_ERRORS.IDEMPOTENCY_INFLIGHT);
+  assert.equal(bodyOf(second).retryable, true);
   release();
   assert.equal((await first).status, 200);
 
   const missingGroup = createCluster({ ports: {}, verify });
   const noGroup = await missingGroup.handle({ method: 'GET', path: '/workflows/runs/r-1', headers: token });
   assert.equal(noGroup.status, 500);
-  assert.equal(noGroup.body.code, CLUSTER_ERRORS.NOT_WIRED);
+  assert.equal(bodyOf(noGroup).code, CLUSTER_ERRORS.NOT_WIRED);
   const missingHandler = createCluster({ ports: { workflows: {} }, verify });
   const noHandler = await missingHandler.handle({ method: 'GET', path: '/workflows/runs/r-1', headers: token });
   assert.equal(noHandler.status, 500);
-  assert.equal(noHandler.body.code, CLUSTER_ERRORS.NOT_WIRED);
-  const wrongType = createCluster({ ports: { workflows: { getRun: 7 } }, verify });
+  assert.equal(bodyOf(noHandler).code, CLUSTER_ERRORS.NOT_WIRED);
+  const wrongType = createCluster(asValue<ClusterOptions>({ ports: { workflows: { getRun: 7 } }, verify }));
   assert.equal((await wrongType.handle({ method: 'GET', path: '/workflows/runs/r-1', headers: token })).status, 500);
 });
 
 test('malformed requests, routing refusals, authentication refusals and tenant scope refusals are problems', async () => {
   const cluster = createCluster({ ports: portOf(null), verify, position: () => 3 });
-  const invalid = await cluster.handle(null);
+  const invalid = await cluster.handle(asValue<ClusterRequest>(null));
   assert.equal(invalid.status, 400);
-  assert.equal(invalid.body.code, CLUSTER_ERRORS.REQUEST_INVALID);
-  assert.equal((await cluster.handle({ method: '', path: '/x' })).body.code, CLUSTER_ERRORS.REQUEST_INVALID);
-  assert.equal((await cluster.handle({ method: 'GET', path: 7 })).body.code, CLUSTER_ERRORS.REQUEST_INVALID);
-  assert.equal((await cluster.handle({ method: 'GET', path: 'nope' })).body.code, CLUSTER_ERRORS.ROUTE_UNKNOWN);
+  assert.equal(bodyOf(invalid).code, CLUSTER_ERRORS.REQUEST_INVALID);
+  assert.equal(bodyOf(await cluster.handle({ method: '', path: '/x' })).code, CLUSTER_ERRORS.REQUEST_INVALID);
+  assert.equal(bodyOf(await cluster.handle(asValue<ClusterRequest>({ method: 'GET', path: 7 }))).code, CLUSTER_ERRORS.REQUEST_INVALID);
+  assert.equal(bodyOf(await cluster.handle({ method: 'GET', path: 'nope' })).code, CLUSTER_ERRORS.ROUTE_UNKNOWN);
   assert.equal((await cluster.handle({ method: 'PATCH', path: '/workflows/ns/name/ref' })).status, 405);
   const unauth = await cluster.handle({ method: 'GET', path: '/workflows/runs/r-1' });
   assert.equal(unauth.status, 401);
-  assert.equal(unauth.body.code, CLUSTER_ERRORS.UNAUTHENTICATED);
+  assert.equal(bodyOf(unauth).code, CLUSTER_ERRORS.UNAUTHENTICATED);
   const badToken = await cluster.handle({
     method: 'GET', path: '/workflows/runs/r-1', headers: { authorization: 'Bearer bad' },
   });
   assert.equal(badToken.status, 401);
-  assert.equal(badToken.body.code, CLUSTER_ERRORS.TOKEN_INVALID);
+  assert.equal(bodyOf(badToken).code, CLUSTER_ERRORS.TOKEN_INVALID);
 
   const tenant = createCluster({ ports: portOf(null), verify, multiTenant: true, position: () => 3 });
   const noHeader = await tenant.handle({ method: 'GET', path: '/control/config', headers: token });
   assert.equal(noHeader.status, 403);
-  assert.equal(noHeader.body.code, CLUSTER_ERRORS.TENANT_SCOPE);
+  assert.equal(bodyOf(noHeader).code, CLUSTER_ERRORS.TENANT_SCOPE);
   const scoped = await tenant.handle({
     method: 'GET', path: '/control/config', headers: { ...token, 'X-Tenant-Id': 'acme' },
   });
@@ -221,22 +236,22 @@ test('an SSE port result is serialized as frames after the Last-Event-ID cursor'
   const all = await cluster.handle({ method: 'GET', path: '/sandbox/stream', headers: token });
   assert.equal(all.status, 200);
   assert.equal(all.headers['content-type'], 'text/event-stream');
-  assert.match(all.body, /^id: 1\nevent: run\.step/);
+  assert.match(all.body as string, /^id: 1\nevent: run\.step/);
   const resumed = await cluster.handle({
     method: 'GET', path: '/sandbox/stream', headers: { ...token, 'Last-Event-ID': '1' },
   });
-  assert.equal(resumed.body.includes('id: 1'), false);
-  assert.match(resumed.body, /id: 3\nevent: run\.finished/);
+  assert.equal((resumed.body as string).includes('id: 1'), false);
+  assert.match(resumed.body as string, /id: 3\nevent: run\.finished/);
   const bad = await cluster.handle({
     method: 'GET', path: '/sandbox/stream', headers: { ...token, 'Last-Event-ID': 'x' },
   });
   assert.equal(bad.status, 400);
-  assert.equal(bad.body.code, CLUSTER_ERRORS.CURSOR_INVALID);
+  assert.equal(bodyOf(bad).code, CLUSTER_ERRORS.CURSOR_INVALID);
 });
 
 test('idempotency keys are scoped to the authenticated caller', async () => {
   let calls = 0;
-  const verifyTwo = async (value) => (value === 'bob'
+  const verifyTwo = async (value: string) => (value === 'bob'
     ? { sub: 'u2', tenant: 'other', scopes: ['admin'] }
     : { sub: 'u1', tenant: 'acme', scopes: ['admin'] });
   const cluster = createCluster({
@@ -244,7 +259,7 @@ test('idempotency keys are scoped to the authenticated caller', async () => {
     verify: verifyTwo,
     position: () => 1,
   });
-  const request = (tokenValue) => cluster.handle({
+  const request = (tokenValue: string) => cluster.handle({
     method: 'POST',
     path: '/workflows/ns/name/ref/runs',
     headers: { authorization: `Bearer ${tokenValue}`, 'Idempotency-Key': 'shared-key' },
@@ -252,10 +267,10 @@ test('idempotency keys are scoped to the authenticated caller', async () => {
   });
   const alice = await request('alice');
   const bob = await request('bob');
-  assert.deepEqual(alice.body.results, [{ by: 'u1' }]);
-  assert.deepEqual(bob.body.results, [{ by: 'u2' }]);
+  assert.deepEqual(bodyOf(alice).results, [{ by: 'u1' }]);
+  assert.deepEqual(bodyOf(bob).results, [{ by: 'u2' }]);
   assert.equal(calls, 2);
-  assert.equal(bob.body.checks.idempotentDuplicate, undefined);
+  assert.equal(bodyOf(bob).checks!.idempotentDuplicate, undefined);
 
   const tenantless = createCluster({
     ports: portOf(null, () => ({ root: true })),

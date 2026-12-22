@@ -2,20 +2,26 @@
 // CAS format check -> idempotency -> injected port -> five-key envelope or
 // problem document. Every refusal is returned as a response, never thrown.
 
-import { ClusterError, CLUSTER_ERRORS, PROBLEM_CONTENT_TYPE, problemOf } from './errors.mjs';
-import { digestOf } from './hash.mjs';
-import { createEnvelope } from './envelope.mjs';
-import { authenticate, authorize, readHeader } from './auth.mjs';
-import { readExpectedLsn } from './cas.mjs';
-import { createIdempotencyStore } from './idempotency.mjs';
-import { createClusterFence, FENCING_TOKEN_HEADER } from './fence.mjs';
-import { resolveRoute, splitTarget } from './routes.mjs';
-import { parseCursor, resumeEvents, encodeSseEvents } from './sse.mjs';
+import { ClusterError, CLUSTER_ERRORS, PROBLEM_CONTENT_TYPE, problemOf } from './errors.js';
+import { digestOf } from './hash.js';
+import { createEnvelope } from './envelope.js';
+import { authenticate, authorize, readHeader } from './auth.js';
+import { readExpectedLsn } from './cas.js';
+import { createIdempotencyStore } from './idempotency.js';
+import { createClusterFence, FENCING_TOKEN_HEADER } from './fence.js';
+import { resolveRoute, splitTarget } from './routes.js';
+import { parseCursor, resumeEvents, encodeSseEvents } from './sse.js';
+import type {
+  Cluster, ClusterOptions, ClusterRequest, ClusterResponse, Envelope, IdempotencyStore, PortContext,
+  ClusterFence, PortHandler, StoredReply, StreamEvent,
+} from './types.js';
 
-const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const fail = (code, message, details) => new ClusterError(code, message, details);
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const fail = (code: string, message: string, details?: Record<string, unknown>): ClusterError =>
+  new ClusterError(code, message, details);
 
-function problemResponse(error) {
+function problemResponse(error: unknown): ClusterResponse {
   const problem = problemOf(error);
   return {
     status: problem.status,
@@ -24,25 +30,28 @@ function problemResponse(error) {
   };
 }
 
-async function callPort(ports, operation, context) {
-  const [group, name] = operation.split('.');
-  const groupPorts = ports[group];
-  const handler = isPlainObject(groupPorts) ? groupPorts[name] : undefined;
+async function callPort(
+  ports: Readonly<Record<string, Readonly<Record<string, PortHandler>>>>, operation: string, context: PortContext,
+): Promise<unknown> {
+  const parts = operation.split('.');
+  const groupPorts = ports[parts[0]!];
+  const handler = isPlainObject(groupPorts) ? groupPorts[parts[1]!] : undefined;
   if (typeof handler !== 'function') {
     throw fail(CLUSTER_ERRORS.NOT_WIRED, `port ${operation} is not wired`);
   }
   return handler(context);
 }
 
-function toEnvelope(result, appliedDefault) {
+function toEnvelope(result: unknown, appliedDefault: number): Envelope<unknown> {
   const shaped = isPlainObject(result) && Array.isArray(result.results)
     ? { applied: appliedDefault, degraded: false, checks: {}, explain: {}, ...result }
     : { results: [result ?? null], applied: appliedDefault, degraded: false, checks: {}, explain: {} };
   return createEnvelope(shaped);
 }
 
-export function createCluster(options = {}) {
-  if (!isPlainObject(options)) throw fail(CLUSTER_ERRORS.CONFIG, 'cluster options must be an object');
+export function createCluster(options: ClusterOptions = {}): Cluster {
+  const rawOptions: unknown = options;
+  if (!isPlainObject(rawOptions)) throw fail(CLUSTER_ERRORS.CONFIG, 'cluster options must be an object');
   const {
     ports, verify, position = () => 0, multiTenant = false, idempotency, fence,
   } = options;
@@ -51,41 +60,46 @@ export function createCluster(options = {}) {
   if (typeof position !== 'function') throw fail(CLUSTER_ERRORS.CONFIG, 'position must be a function');
   if (typeof multiTenant !== 'boolean') throw fail(CLUSTER_ERRORS.CONFIG, 'multiTenant must be a boolean');
   const store = idempotency === undefined ? createIdempotencyStore() : idempotency;
-  if (!isPlainObject(store) || typeof store.enter !== 'function'
-    || typeof store.complete !== 'function' || typeof store.abort !== 'function') {
+  const rawStore: unknown = store;
+  if (!isPlainObject(rawStore) || typeof rawStore.enter !== 'function'
+    || typeof rawStore.complete !== 'function' || typeof rawStore.abort !== 'function') {
     throw fail(CLUSTER_ERRORS.CONFIG, 'idempotency must implement enter/complete/abort');
   }
+  const idempotencyStore = store as IdempotencyStore;
   // Every cluster has a fencing guard over writes. The default admits requests
   // that carry no token so existing callers keep working, while a token that is
   // behind one already accepted is refused as E_NOT_LEADER; a host that wants
   // fail-closed writes passes a fence built with requireToken: true.
   const writeFence = fence === undefined ? createClusterFence({ requireToken: false }) : fence;
-  if (writeFence === null || typeof writeFence !== 'object' || typeof writeFence.admit !== 'function') {
+  const rawFence: unknown = writeFence;
+  if (!isPlainObject(rawFence) || typeof rawFence.admit !== 'function') {
     throw fail(CLUSTER_ERRORS.CONFIG, 'fence must implement admit()');
   }
+  const fenceGuard = writeFence as ClusterFence;
+  const portTable = ports as Readonly<Record<string, Readonly<Record<string, PortHandler>>>>;
 
-  async function dispatch(request) {
+  async function dispatch(request: ClusterRequest): Promise<ClusterResponse> {
     if (!isPlainObject(request) || typeof request.method !== 'string' || request.method.length === 0
       || typeof request.path !== 'string') {
       throw fail(CLUSTER_ERRORS.REQUEST_INVALID, 'request needs method and path');
     }
     const { pathname, query, queryString } = splitTarget(request.path);
     const { route, params } = resolveRoute(request.method, pathname);
-    const headers = isPlainObject(request.headers) ? request.headers : {};
+    const headers: Record<string, unknown> = isPlainObject(request.headers) ? request.headers : {};
     const body = request.body === undefined ? null : request.body;
     const principal = await authenticate(headers, { verify });
     authorize(principal, route, { headers, params, multiTenant });
     const expectedLsn = readExpectedLsn(body);
     if (route.write) {
       const presented = readHeader(headers, FENCING_TOKEN_HEADER);
-      writeFence.admit(presented === undefined ? null : presented, `${route.method} ${pathname}`);
+      fenceGuard.admit(presented === undefined ? null : presented, `${route.method} ${pathname}`);
     }
 
-    let idempotencyKey = null;
-    let scopedKey = null;
+    let idempotencyKey: string | null = null;
+    let scopedKey = '';
     let entered = false;
     if (route.idempotent) {
-      idempotencyKey = readHeader(headers, 'idempotency-key');
+      idempotencyKey = readHeader(headers, 'idempotency-key') ?? null;
       // Keys are scoped to the authenticated caller: a client-chosen string is
       // never a global handle, or one tenant's retry could replay another's
       // response. The digest covers the request shape, never the credential.
@@ -93,7 +107,7 @@ export function createCluster(options = {}) {
         ? `${principal.tenant ?? '-'}:${principal.sub}:${idempotencyKey}`
         : '';
       const digest = digestOf({ method: route.method, path: pathname, queryString, body, expectedLsn });
-      const decision = store.enter({ key: scopedKey, digest });
+      const decision = idempotencyStore.enter({ key: scopedKey, digest });
       if (decision.replay !== null) {
         const { status, body: stored } = decision.replay;
         return {
@@ -108,9 +122,9 @@ export function createCluster(options = {}) {
       entered = decision.entered;
     }
 
-    let result;
+    let result: unknown;
     try {
-      result = await callPort(ports, route.operation, {
+      result = await callPort(portTable, route.operation, {
         route,
         params,
         query,
@@ -121,18 +135,18 @@ export function createCluster(options = {}) {
         idempotencyKey,
       });
     } catch (error) {
-      if (entered) store.abort(scopedKey);
+      if (entered) idempotencyStore.abort(scopedKey);
       throw error;
     }
 
-    let reply;
+    let reply: StoredReply;
     if (isPlainObject(result) && Array.isArray(result.sse)) {
       const cursor = parseCursor(headers);
-      const frames = encodeSseEvents(resumeEvents(result.sse, cursor));
+      const frames = encodeSseEvents(resumeEvents(result.sse as StreamEvent[], cursor));
       reply = {
         status: 200,
         headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
-        body: frames,
+        body: frames as unknown as Envelope<unknown>,
       };
     } else {
       const applied = await position();
@@ -142,12 +156,12 @@ export function createCluster(options = {}) {
         body: toEnvelope(result, applied),
       };
     }
-    if (entered) store.complete(scopedKey, reply);
+    if (entered) idempotencyStore.complete(scopedKey, reply);
     return reply;
   }
 
   return Object.freeze({
-    handle: async (request) => {
+    handle: async (request: ClusterRequest): Promise<ClusterResponse> => {
       try {
         return await dispatch(request);
       } catch (error) {

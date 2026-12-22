@@ -4,12 +4,14 @@
 // reconnect resumes strictly after the cursor; a cursor that is not a decimal
 // integer is refused rather than silently treated as absent.
 
-import { ClusterError, CLUSTER_ERRORS } from './errors.mjs';
-import { readHeader } from './auth.mjs';
+import { ClusterError, CLUSTER_ERRORS } from './errors.js';
+import { readHeader } from './auth.js';
+import type { StreamEvent } from './types.js';
 
-const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
 
-export function parseCursor(headers) {
+export function parseCursor(headers: unknown): number | null {
   const raw = readHeader(headers, 'last-event-id');
   if (raw === undefined) return null;
   if (!/^\d+$/.test(raw)) {
@@ -18,31 +20,32 @@ export function parseCursor(headers) {
   return Number(raw);
 }
 
-export function resumeEvents(events, cursor) {
+export function resumeEvents(events: unknown, cursor: number | null): readonly StreamEvent[] {
   if (!Array.isArray(events)) {
     throw new ClusterError(CLUSTER_ERRORS.STREAM_EVENTS, 'events must be an array');
   }
-  const out = [];
+  const out: StreamEvent[] = [];
   let previous = -1;
-  for (const event of events) {
-    if (!isPlainObject(event) || !Number.isInteger(event.seq) || event.seq < 0
+  for (const event of events as unknown[]) {
+    if (!isPlainObject(event) || !Number.isInteger(event.seq) || (event.seq as number) < 0
       || typeof event.type !== 'string' || event.type.length === 0) {
       throw new ClusterError(CLUSTER_ERRORS.STREAM_EVENTS, 'event needs seq and type');
     }
-    if (event.seq <= previous) {
+    const seq = event.seq as number;
+    if (seq <= previous) {
       throw new ClusterError(CLUSTER_ERRORS.STREAM_EVENTS, 'event seq must be strictly increasing');
     }
-    previous = event.seq;
-    if (cursor === null || event.seq > cursor) out.push(event);
+    previous = seq;
+    if (cursor === null || seq > cursor) out.push(event as unknown as StreamEvent);
   }
   return out;
 }
 
-export function encodeSseFrame(event) {
+export function encodeSseFrame(event: StreamEvent): string {
   const [item] = resumeEvents([event], null);
-  return `id: ${item.seq}\nevent: ${item.type}\ndata: ${JSON.stringify(item.data ?? null)}\n\n`;
+  return `id: ${item!.seq}\nevent: ${item!.type}\ndata: ${JSON.stringify(item!.data ?? null)}\n\n`;
 }
 
-export function encodeSseEvents(events) {
+export function encodeSseEvents(events: ReadonlyArray<StreamEvent>): string {
   return events.map((event) => encodeSseFrame(event)).join('');
 }

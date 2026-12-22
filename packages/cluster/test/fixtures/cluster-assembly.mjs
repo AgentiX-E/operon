@@ -4,7 +4,7 @@
 // config was given) and returns an object with `handle()`, which the binary
 // wraps in the cluster HTTP adapter.
 
-import { createCluster } from '../../src/index.mjs';
+import { createCluster } from '../../dist/index.js';
 
 export default async function createAssembly(config = {}) {
   const prefix = config.prefix ?? '';
