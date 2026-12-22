@@ -1645,3 +1645,85 @@ export function mappingAnswerValidator(options: MappingAnswerValidatorOptions):
 export function submitMappingAnswer(hub: HitlHub, taskId: string, input: Record<string, unknown>):
   | { ok: true; duplicate: boolean; task: HitlTask }
   | { ok: false; code: string; message?: string; details?: Record<string, unknown> };
+
+// ── Release disclosure with per-item inline comments ────────────────────
+
+export const ACCESS_DISCLOSURE_SCHEMA: 'operon.access-disclosure/1';
+export const ACCESS_RELEASE_PURPOSE: 'access-release';
+
+export class AccessDisclosureError extends ApiSkillError {
+  code: string;
+  details: Record<string, unknown>;
+}
+
+export type DisclosureKind =
+  | 'access-mapping' | 'network-prod' | 'network-eval' | 'tool-effects' | 'skill-steps' | 'evaluation';
+
+export interface DisclosureItem {
+  readonly itemId: DisclosureKind;
+  readonly kind: DisclosureKind;
+  readonly title: string;
+  readonly path: string;
+  readonly content: string;
+  readonly lines: number;
+  readonly anchor: { readonly startLine: 1; readonly endLine: number };
+  readonly commentable: true;
+  readonly digest: string;
+}
+
+export interface AccessDisclosure {
+  readonly schema: 'operon.access-disclosure/1';
+  readonly items: readonly DisclosureItem[];
+  readonly digest: string;
+}
+
+export interface DisclosureAnnotationInput {
+  itemId: DisclosureKind;
+  startLine: number;
+  endLine: number;
+  quote: string;
+  body: string;
+  suggestion?: string;
+}
+
+export interface DisclosureAnnotation {
+  readonly itemId: DisclosureKind;
+  readonly startLine: number;
+  readonly endLine: number;
+  readonly quote: string;
+  readonly body: string;
+  readonly suggestion: string | null;
+}
+
+export interface RecordedMappingRef {
+  mappingDigest: string;
+  entries: readonly MappingEntry[];
+  taskId?: string;
+  answerId?: string;
+  by?: string;
+}
+
+export interface BuildDisclosureInput {
+  skill: Record<string, unknown>;
+  catalog: Record<string, unknown>;
+  mapping: RecordedMappingRef;
+  evaluation?: Record<string, unknown>;
+}
+
+export function buildAccessDisclosure(input: BuildDisclosureInput): AccessDisclosure;
+export function assertAccessDisclosure(disclosure: AccessDisclosure): void;
+export function validateDisclosureAnnotations(disclosure: AccessDisclosure, annotations: readonly DisclosureAnnotationInput[]):
+  | { ok: true; annotations: readonly DisclosureAnnotation[] }
+  | { ok: false; code: string; message: string };
+
+export function requestAccessReleaseTask(hub: HitlHub, input: {
+  changeSet: Record<string, unknown>;
+  mapping: RecordedMappingRef;
+  disclosure: AccessDisclosure;
+}): HitlTask;
+
+export function accessReleaseValidator():
+  ((task: HitlTask, input: Record<string, unknown>) =>
+    | null
+    | { ok: false; askCode: string; message: string }
+    | { ok: true; answer: { mappingDigest: string; disclosureDigest: string } });
