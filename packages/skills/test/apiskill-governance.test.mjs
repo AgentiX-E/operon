@@ -8,7 +8,7 @@ import {
 } from '../src/index.mjs';
 import {
   createMemoryWhitelistStore, createEgressPolicy, SandboxError,
-} from '../../sandbox/src/index.mjs';
+} from '../../sandbox/dist/index.js';
 
 const isCode = (code) => (err) => err.code === code;
 

@@ -1,0 +1,46 @@
+// @agentix-e/operon-workflow -- public export surface.
+//
+// Expression: evaluate, evaluateArg, evaluationOrLiteral
+// Definition: validateDefinition, compileDefinition, collectCalls, entryOf
+// Execution:  initialState, stepOnce, runProgram
+// Positions:  toPosition, comparePositions, NO_POSITION
+// Durability: createJournal, createRuntime, createProjection
+// Workers:    createWorker, createLeaseRegistry
+// Client:     createWorkflowClient
+// Triggers:   createTriggers, TRIGGER_KINDS
+// Projection: projectRuns
+
+export { WorkflowError, WORKFLOW_ERRORS } from './errors.js';
+export { hash, canonical } from './hash.js';
+export { toPosition, comparePositions, NO_POSITION } from './position.js';
+export type { Position } from './position.js';
+export { evaluate, evaluateArg, evaluationOrLiteral } from './expr.js';
+export {
+  validateDefinition, compileDefinition, collectCalls, entryOf,
+} from './definition.js';
+export type { TaskKind } from './definition.js';
+export { initialState, stepOnce, runProgram } from './interpret.js';
+export { createJournal } from './journal.js';
+export type { Journal, JournalAppend, JournalEntry, JournalVerification } from './journal.js';
+export { createRuntime } from './runtime.js';
+export type {
+  CommitEvent, CommitSpec, CommitResult, FenceResult, CheckpointResult, PositionReport, DurableRuntime,
+} from './runtime.js';
+export { createWorker, createLeaseRegistry } from './worker.js';
+export type {
+  LeaseHandle, LeaseRegistry, Worker, WorkerOptions, WorkerRun, WorkerSnapshot,
+} from './worker.js';
+export { createWorkflowClient } from './client.js';
+export type {
+  StartOptions, ClientHandle, SignalOptions, DriveOptions, InspectReport, SignalReceipt,
+  IWorkflowClient, WorkflowClientOptions,
+} from './client.js';
+export { createTriggers, TRIGGER_KINDS } from './triggers.js';
+export type { TriggerKind, TriggerOptions, TriggerSurface } from './triggers.js';
+export { projectRuns } from './projection.js';
+export type { ProjectionEntry, ProjectedRun, RunProjection } from './projection.js';
+export type {
+  GlobalFunction, FunctionRegistry, ValidationError, CompiledInstruction, CompiledProgram,
+  CompiledDefinition, OutboxRecord, RunState, Interrupt, WaitingState, Fault, Effect,
+  StepResult, StepArgs, RunProgramResult,
+} from './types.js';

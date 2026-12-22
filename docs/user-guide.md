@@ -25,7 +25,7 @@ npm ci
 npm run typecheck
 node scripts/check-language.mjs
 node scripts/check-imports.mjs
-node --test packages/*/test/*.test.mjs packages/specs/test/*.test.ts
+node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts
 node scripts/coverage.mjs
 ```
 

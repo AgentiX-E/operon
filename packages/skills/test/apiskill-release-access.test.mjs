@@ -6,7 +6,7 @@ import {
   evaluateSkill, buildReleaseChangeSet, createReleaseHub, requestRelease, decideRelease,
   buildAccessDisclosure, AccessDisclosureError, ACCESS_RELEASE_PURPOSE,
 } from '../src/index.mjs';
-import { createMemoryWhitelistStore } from '../../sandbox/src/index.mjs';
+import { createMemoryWhitelistStore } from '../../sandbox/dist/index.js';
 
 const isInput = (error) => error?.code === API_SKILL_ERRORS.INPUT;
 const isDisclosure = (code) => (error) => error instanceof AccessDisclosureError && error.code === code;

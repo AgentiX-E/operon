@@ -9,7 +9,7 @@ import {
 } from '../src/index.mjs';
 import {
   createMemoryWhitelistStore, createEgressPolicy, createEgressRule,
-} from '../../sandbox/src/index.mjs';
+} from '../../sandbox/dist/index.js';
 
 const isCode = (code) => (err) => err instanceof Error && err.code === code;
 

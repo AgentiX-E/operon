@@ -5,8 +5,8 @@
 // use the library for runs that call external functions.
 
 import { readFileSync } from 'node:fs';
-import { compileDefinition } from '../src/definition.mjs';
-import { runProgram } from '../src/interpret.mjs';
+import { compileDefinition } from '../dist/definition.js';
+import { runProgram } from '../dist/interpret.js';
 
 const raw = readFileSync(0, 'utf8');
 const job = JSON.parse(raw);

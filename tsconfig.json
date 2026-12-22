@@ -1,6 +1,14 @@
 {
   "files": [],
   "references": [
-    { "path": "./packages/specs" }
+    {
+      "path": "./packages/specs"
+    },
+    {
+      "path": "./packages/workflow"
+    },
+    {
+      "path": "./packages/sandbox"
+    }
   ]
 }

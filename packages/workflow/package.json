@@ -16,22 +16,22 @@
     "node": ">=20"
   },
   "description": "Operon workflow: definition validation and compilation, pure step interpretation, digest-chained journal, CAS runtime, workers and leases, triggers and read-only projection.",
-  "main": "./src/index.mjs",
-  "types": "./src/index.d.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "bin": {
     "operon-worker": "./bin/operon-worker"
   },
   "exports": {
     ".": {
-      "types": "./src/index.d.ts",
-      "default": "./src/index.mjs"
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     }
   },
   "dependencies": {
     "@agentix-e/operon-specs": "0.1.0"
   },
   "files": [
-    "src",
+    "dist",
     "bin"
   ]
 }

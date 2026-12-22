@@ -16,10 +16,10 @@
   },
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc -b --pretty false && tsc -p packages/specs/tsconfig.test.json",
-    "test": "npm run build && node --test packages/*/test/*.test.mjs packages/specs/test/*.test.ts",
+    "typecheck": "tsc -b --pretty false && tsc -p packages/specs/tsconfig.test.json && tsc -p packages/workflow/tsconfig.test.json && tsc -p packages/sandbox/tsconfig.test.json",
+    "test": "npm run build && node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts",
     "coverage": "npm run build && node scripts/coverage.mjs",
-    "check": "npm run build && node scripts/check-language.mjs && node scripts/check-imports.mjs && node --test packages/*/test/*.test.mjs packages/specs/test/*.test.ts",
+    "check": "npm run build && node scripts/check-language.mjs && node scripts/check-imports.mjs && node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts",
     "prepare": "npm run build"
   },
   "workspaces": [
