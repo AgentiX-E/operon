@@ -40,6 +40,8 @@ export {
   API_SKILL_PROXY_DEFAULTS, STAFF_PROXY_RETRY_DEFAULTS,
   fingerprintCredential, createCredentialGate, createStaffProxy, createStaffProxyClient,
   HITL_HTTP_DEFAULTS, createHitlHttpClient,
+  ACCESS_MAPPING_SCHEMA, ACCESS_MAPPING_PURPOSE, ACCESS_MAPPING_TASK_KIND, ACCESS_MAPPING_EFFECTS,
+  requestMappingTask, mappingAnswerValidator, submitMappingAnswer,
   HITL_TASK_KINDS, HITL_TASK_STATUSES, HITL_HUB_DEFAULTS, HITL_DECISION_RULES, createHitlHub,
   ASK_DECISION_SCHEMA, buildAskTask, openAskTask, askDecisionValidator, askTaskView,
   HITL_SERVER_DEFAULTS, encodeHitlEvent, createHitlHttpServer,

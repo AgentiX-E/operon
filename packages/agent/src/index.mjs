@@ -10,6 +10,7 @@
 // AG-UI:     toEvents, foldAgUiEvents, applyJsonPatch
 // History:   BehaviorLog, redact, redactionComplete
 // Review:    ReviewStore
+// Access:    createPreplanGate, AccessGateError
 
 export { createAgent, createWorker, AgentConfigError } from './assembly.mjs';
 export {
@@ -27,3 +28,4 @@ export { BehaviorLog, redact, redactionComplete } from './history.mjs';
 export { ReviewStore, ReviewError } from './review.mjs';
 export { createOutboxEntry, planOutbox, dispatchOutbox, OUTBOX_ERRORS } from './outbox.mjs';
 export { hash, canonical } from './hash.mjs';
+export { createPreplanGate, AccessGateError } from './access.mjs';

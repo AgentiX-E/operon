@@ -1,6 +1,8 @@
 // @agentix-e/operon-agent -- type declarations.
 import type {
-  AgentConfig, AskError as _AskError, BehaviorLog as BehaviorLogPort, JsonValue, Position,
+  AgentConfig, AccessDecider, AccessDenialRecord, AccessItem, AccessItemKind, AccessMappings,
+  AccessProjection, AccessRequires, AccessSubject, AskError as _AskError, BehaviorLog as BehaviorLogPort,
+  DenialLedger, JsonValue, Position,
 } from '@agentix-e/operon-specs';
 
 export interface CompiledProgram {
@@ -147,7 +149,7 @@ export class ReviewStore {
   orphanedThreads(): Array<Record<string, unknown>>;
 }
 
-export function createAgent(config: AgentConfig & { guard?: unknown }): FrozenAgent;
+export function createAgent(config: AgentConfig & { guard?: unknown; access?: PreplanGate }): FrozenAgent;
 export function createWorker(input: { agent: FrozenAgent; id?: string; leaseTicks?: number }): {
   id: string;
   lease(tick?: number): { workerId: string; acquiredAtTick: number; expiresAtTick: number };
@@ -160,8 +162,10 @@ export interface FrozenAgent {
   history: AgentConfig['history'];
   skillIndex: AgentConfig['skillIndex'] | null;
   memory: AgentConfig['memory'] | null;
+  access: PreplanGate | null;
   limits: { maxReplan: number; maxSteps: number; maxToolCalls: number };
   plan: typeof planToDefinition;
+  planTask(input: PreplanPlanInput): PreplanPlanResult;
   compile: typeof compileDraft;
   diagnose: typeof diagnose;
   repair: typeof repairDefinition;
@@ -210,3 +214,43 @@ export function dispatchOutbox(entries: ReadonlyArray<unknown>, options: {
   exhausted: boolean;
   code: string | null;
 }>;
+
+// ── Pre-plan access gate ─────────────────────────────────────────────────
+
+export interface PreplanGateConfig {
+  subject: AccessSubject;
+  catalog: readonly AccessItem[];
+  mappings: AccessMappings;
+  decide: AccessDecider;
+  mode?: 'enforce' | 'observe';
+}
+
+export interface PreplanPlanInput {
+  task: { id: string; kind: string; goal?: string; requires: AccessRequires };
+  actor: { kind: string; id: string; owner?: string };
+  trace?: Record<string, unknown> | null;
+  at: number;
+  planner: (prompt: string) => { goal?: string; steps?: ReadonlyArray<Record<string, unknown>> } | unknown;
+}
+
+export type PreplanPlanResult =
+  | { ok: false; admitted: false; code: string; message: string; missing: unknown; denial: AccessDenialRecord; plannerInvocations: 0; workflowGenerated: false }
+  | { ok: false; admitted: true; code: 'E_PREPLAN_AUTHZ_ITEM_NOT_VISIBLE'; message: string; denial: AccessDenialRecord; plannerInvocations: 1; workflowGenerated: false }
+  | { ok: true; admitted: true; mode: 'enforce' | 'observe'; view: AccessProjection; prompt: string; draft: unknown; denials: readonly AccessDenialRecord[]; plannerInvocations: 1 };
+
+export class AccessGateError extends Error {
+  code: 'E_AGENT_ACCESS_CONFIG';
+  details: Record<string, unknown>;
+}
+
+export interface PreplanGate {
+  readonly mode: 'enforce' | 'observe';
+  readonly ledger: DenialLedger;
+  projection(): AccessProjection;
+  select(ref: { kind: AccessItemKind; id: string }):
+    | { ok: true; item: AccessItem }
+    | { ok: false; code: string; cause: string; kind: AccessItemKind; id: string };
+  plan(input: PreplanPlanInput): PreplanPlanResult;
+}
+
+export function createPreplanGate(config: PreplanGateConfig): PreplanGate;
