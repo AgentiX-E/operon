@@ -687,7 +687,10 @@ test('normalizeAccessMappingRevision accepts the closed header and rejects drift
   assert.deepEqual(normalized, header);
   assert.equal(Object.isFrozen(normalized), true);
   assert.deepEqual(specs.ACCESS_MAPPING_REVISION_FIELDS,
-    ['id', 'revision', 'mappingsDigest', 'policiesDigest', 'assignmentsDigest']);
+    ['id', 'revision', 'mappingsDigest', 'policiesDigest', 'assignmentsDigest', 'tenant']);
+  const scoped = specs.normalizeAccessMappingRevision({ ...header, tenant: 'acme' });
+  assert.deepEqual(scoped, { ...header, tenant: 'acme' });
+  assert.equal(Object.isFrozen(scoped), true);
   const bad: unknown[] = [
     null,
     { ...header, extra: true },
@@ -697,6 +700,110 @@ test('normalizeAccessMappingRevision accepts the closed header and rejects drift
     { ...header, mappingsDigest: '' },
     { ...header, policiesDigest: 7 },
     { ...header, assignmentsDigest: null },
+    { ...header, tenant: '' },
+    { ...header, tenant: 12 },
   ];
   for (const input of bad) expectCode(() => specs.normalizeAccessMappingRevision(input as specs.AccessMappings), ACCESS_ERRORS.MAPPING_INVALID);
+});
+
+test('projectAccess refuses mappings scoped to another tenant and keeps tenant in the digest', () => {
+  const scoped = { ...MAPPINGS, id: 'mapping-acme', tenant: 'acme' };
+  const same = projectAccess({ subject: SUBJECT, catalog: CATALOG, mappings: scoped, decide: standardDecide });
+  assert.equal(same.visible.tools[0], 'orders.read');
+  const global = projectAccess({ subject: SUBJECT, catalog: CATALOG, mappings: MAPPINGS, decide: standardDecide });
+  assert.notEqual(same.accessDigest, global.accessDigest);
+
+  const crossTenant = { ...SUBJECT, id: 'mallory', tenant: 'globex' };
+  expectCode(() => projectAccess({ subject: crossTenant, catalog: CATALOG, mappings: scoped, decide: standardDecide }),
+    ACCESS_ERRORS.MAPPING_INVALID);
+  const unscopedSubject = { type: 'user', id: 'alice' };
+  expectCode(() => projectAccess({ subject: unscopedSubject, catalog: CATALOG, mappings: scoped, decide: standardDecide }),
+    ACCESS_ERRORS.MAPPING_INVALID);
+});
+
+test('denial records redact credential-bearing subject attributes without mutating the input', () => {
+  const rawSubject = {
+    type: 'user', id: 'alice', tenant: 'acme',
+    attributes: {
+      department: 'cs',
+      password: 'hunter2',
+      nested: { apiKey: 'secret-value', region: 'eu' },
+      header: 'Bearer abcdef123456',
+      tags: ['safe', 'ghp_exampletokenvalue'],
+    },
+  };
+  const record = buildDenialRecord({ ...BASE_RECORD, subject: rawSubject });
+  const attrs = record.subject.attributes ?? {};
+  assert.equal(attrs.department, 'cs');
+  assert.equal(attrs.password, '<redacted:credential>');
+  assert.deepEqual(attrs.nested, { apiKey: '<redacted:credential>', region: 'eu' });
+  assert.equal(attrs.header, '<redacted:credential>');
+  assert.deepEqual(attrs.tags, ['safe', '<redacted:credential>']);
+  assert.equal(record.subject.tenant, 'acme');
+  assert.equal(rawSubject.attributes.password, 'hunter2');
+  assert.deepEqual(buildDenialRecord({ ...BASE_RECORD, subject: rawSubject }), record);
+  const noTenant = buildDenialRecord({ ...BASE_RECORD, subject: { type: 'user', id: 'bob' } });
+  assert.equal('tenant' in noTenant.subject, false);
+  assert.deepEqual(noTenant.subject.attributes, {});
+});
+
+test('projectAccess matches an independent set evaluator on generated catalogs', () => {
+  let seed = 0x9e3779b9;
+  const next = (): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed;
+  };
+  const kinds: readonly specs.AccessItemKind[] = ['tool', 'skill', 'resource'];
+  const effects: readonly specs.AccessEffect[] = ['permit', 'deny', 'indeterminate'];
+  for (let round = 0; round < 200; round += 1) {
+    const count = 1 + (next() % 8);
+    const catalog: Array<{ id: string; kind: specs.AccessItemKind; description: string }> = [];
+    const truth = new Map<string, specs.AccessEffect>();
+    for (let i = 0; i < count; i += 1) {
+      const kind = kinds[next() % kinds.length]!;
+      const id = `item-${round}-${i}`;
+      catalog.push({ id, kind, description: `generated ${id}` });
+      truth.set(`${kind}:${id}`, effects[next() % effects.length]!);
+    }
+    const subject: specs.AccessSubject = {
+      type: 'user', id: `u-${round}`, roles: ['generated'], attributes: { round }, tenant: 'acme',
+    };
+    const decide = (request: specs.AccessDecisionRequest): specs.AccessEffect => (
+      truth.get(`${request.resource.type.slice('operon.'.length)}:${request.resource.id}`) ?? 'indeterminate'
+    );
+    const view = projectAccess({ subject, catalog, mappings: { ...MAPPINGS, tenant: 'acme' }, decide });
+    const permitted = catalog.filter((item) => truth.get(`${item.kind}:${item.id}`) === 'permit');
+    const expectedVisible = {
+      tools: permitted.filter((item) => item.kind === 'tool').map((item) => item.id).sort(),
+      skills: permitted.filter((item) => item.kind === 'skill').map((item) => item.id).sort(),
+      resources: permitted.filter((item) => item.kind === 'resource').map((item) => item.id).sort(),
+    };
+    assert.deepEqual(view.visible, expectedVisible, `round ${round}`);
+    const expectedExcluded = catalog.filter((item) => truth.get(`${item.kind}:${item.id}`) !== 'permit');
+    assert.deepEqual(
+      view.excluded.map((entry) => `${entry.type}:${entry.id}`).sort(),
+      expectedExcluded.map((item) => `${item.kind}:${item.id}`).sort(),
+    );
+    const requires = {
+      tools: expectedVisible.tools.slice(0, 1),
+      skills: expectedVisible.skills.slice(0, 1),
+      resources: expectedVisible.resources.slice(0, 1),
+    };
+    assert.equal(checkRequirements(view, requires).ok, true);
+    const shuffled = [...catalog].sort(() => (next() % 3) - 1);
+    const again = projectAccess({ subject, catalog: shuffled, mappings: { ...MAPPINGS, tenant: 'acme' }, decide });
+    assert.equal(again.accessDigest, view.accessDigest);
+    for (const item of catalog) {
+      const selected = selectItem(view, { kind: item.kind, id: item.id });
+      assert.equal(selected.ok, truth.get(`${item.kind}:${item.id}`) === 'permit');
+      if (!selected.ok) assert.equal(selected.code, ACCESS_ERRORS.ITEM_NOT_VISIBLE);
+    }
+    const prompt = visiblePrompt(view);
+    for (const excluded of expectedExcluded) {
+      assert.equal(prompt.includes(`- ${excluded.kind}:${excluded.id}`), false);
+    }
+    for (const visible of permitted) {
+      assert.equal(prompt.includes(`- ${visible.kind}:${visible.id}`), true);
+    }
+  }
 });
