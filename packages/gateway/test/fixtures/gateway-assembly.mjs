@@ -3,7 +3,7 @@
 // The default export receives the parsed config file and returns a gateway
 // with one registered view and one pre-opened session.
 
-import { Gateway, LinkageBus, ViewRegistry } from '../../src/index.mjs';
+import { Gateway, LinkageBus, ViewRegistry } from '../../dist/index.js';
 
 export default function createAssembly(config = {}) {
   const views = new ViewRegistry();

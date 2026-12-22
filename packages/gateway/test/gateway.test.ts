@@ -10,21 +10,24 @@ import {
   subjectFromSession, createActionPath, createDispatcher, ACTION_ERRORS, redactHeaders,
   Gateway, foldEvents, STREAM_ERRORS, GATEWAY_ROUTES,
   DRAFT_ERRORS, DRAFT_KEY_MAX, DRAFT_VALUE_MAX,
-} from '../src/index.mjs';
+} from '../dist/index.js';
+import type { Decision, Frame, GatewayOptions, GatewayResponse } from '../dist/index.js';
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src');
-const isCode = (code) => (err) => Boolean(err) && err.code === code;
-const frozen = (value) => {
-  if (value && typeof value === 'object') {
-    for (const v of Object.values(value)) frozen(v);
+const isCode = (code: string) => (err: unknown): boolean => Boolean(err) && (err as { code?: string }).code === code;
+const frozen = <T>(value: T): T => {
+  if (value !== null && typeof value === 'object') {
+    for (const v of Object.values(value as Record<string, unknown>)) frozen(v);
     Object.freeze(value);
   }
   return value;
 };
+const snapshotOf = (response: GatewayResponse): { lsn: number } => response.body.snapshot as { lsn: number };
 
 test('canonical serialisation is order-independent and digests content only', () => {
   assert.equal(canonical({ b: 1, a: [true, null, { d: 4, c: 3 }] }), '{"a":[true,null,{"c":3,"d":4}],"b":1}');
   assert.equal(canonical(undefined), 'null');
+  assert.equal(canonical(() => {}), 'null');
   assert.equal(canonical('x'), '"x"');
   assert.equal(canonical(7), '7');
   assert.equal(digestOf({ b: 1, a: 2 }), digestOf({ a: 2, b: 1 }));
@@ -48,25 +51,32 @@ test('view registry refuses malformed descriptors at registration', () => {
   assert.equal(views.size, 1);
 });
 
+interface RunState {
+  tenant: string;
+  steps: Array<{ id: string; kind: string }>;
+  diagnostics: Array<{ instancePath: string }>;
+  credentials: { token: string };
+}
+
 test('views dispatch by applicability predicate and project purely without mutating state', () => {
   const views = new ViewRegistry();
   views.register({
     viewId: 'run.tree',
     kind: 'tree',
-    applicable: (s) => Array.isArray(s.steps) && s.steps.length > 0,
-    project: ({ state }) => ({ steps: state.steps.map((s) => ({ id: s.id, kind: s.kind })) }),
+    applicable: (s: RunState) => Array.isArray(s.steps) && s.steps.length > 0,
+    project: ({ state }: { state: RunState; lsn: number }) => ({ steps: state.steps.map((s) => ({ id: s.id, kind: s.kind })) }),
   });
   views.register({
     viewId: 'run.diagnostics',
     kind: 'table',
-    applicable: (s) => Array.isArray(s.diagnostics) && s.diagnostics.length > 0,
-    project: ({ state, lsn }) => ({ rows: state.diagnostics.map((d) => d.instancePath), lsn }),
+    applicable: (s: RunState) => Array.isArray(s.diagnostics) && s.diagnostics.length > 0,
+    project: ({ state, lsn }: { state: RunState; lsn: number }) => ({ rows: state.diagnostics.map((d) => d.instancePath), lsn }),
   });
   views.register({
     viewId: 'run.account',
     kind: 'card',
     applicable: () => true,
-    project: ({ state }) => ({ tenant: state.tenant, token: state.credentials.token, nested: { secret: 'x' } }),
+    project: ({ state }: { state: RunState; lsn: number }) => ({ tenant: state.tenant, token: state.credentials.token, nested: { secret: 'x' } }),
     redact: ['token', 'nested.secret'],
   });
   views.register({
@@ -100,7 +110,7 @@ test('views dispatch by applicability predicate and project purely without mutat
   assert.equal(state.credentials.token, 'sec_live_1');
   const diagnostics = views.snapshot({ viewId: 'run.diagnostics', state, lsn: 2 });
   assert.deepEqual(diagnostics.payload, { rows: [], lsn: 2 });
-  assert.equal(views.snapshot({ viewId: 'run.defaulted', state, lsn: 1 }).payload.plain, 1);
+  assert.equal((views.snapshot({ viewId: 'run.defaulted', state, lsn: 1 }).payload as { plain: number }).plain, 1);
 
   const account = views.snapshot({ viewId: 'run.account', state, lsn: 3 });
   assert.deepEqual(account.payload, { tenant: 't1', nested: {} });
@@ -177,7 +187,7 @@ test('renderer arbitration ranks deterministically and tells the loser', () => {
     viewId: 'v',
   });
   assert.equal(tie.owner, 'same');
-  assert.equal(tie.losers[0].capability, 'patch-available-but-not-owner');
+  assert.equal(tie.losers[0]?.capability, 'patch-available-but-not-owner');
 
   assert.throws(
     () => arbitrate({ renderers, viewId: 'run.tree', strict: true }),
@@ -245,8 +255,8 @@ test('linkage bus bounds slow subscribers and coalesces them into one snapshot',
   const slowDrain = bus.drain(defaults.id);
   assert.ok(slowDrain.events.length <= 2);
   const marker = slowDrain.events[slowDrain.events.length - 1];
-  assert.equal(marker.type, 'STATE_SNAPSHOT');
-  assert.equal(marker.coalesced, slowDrain.dropped);
+  assert.equal(marker?.type, 'STATE_SNAPSHOT');
+  assert.equal(marker?.coalesced, slowDrain.dropped);
   assert.ok(slowDrain.dropped > 0);
   assert.equal(bus.drain(defaults.id).dropped, 0);
 
@@ -260,7 +270,7 @@ test('linkage bus bounds slow subscribers and coalesces them into one snapshot',
   tight.publish({ sessionId: 's', event: { type: 'ViewUpdated', payload: 3 } });
   const tightDrain = tight.drain(slow.id);
   assert.equal(tightDrain.events.length, 1);
-  assert.equal(tightDrain.events[0].type, 'STATE_SNAPSHOT');
+  assert.equal(tightDrain.events[0]?.type, 'STATE_SNAPSHOT');
   assert.equal(tight.subscriberCount, 1);
   assert.equal(tight.unsubscribe(slow.id), true);
   assert.equal(tight.subscriberCount, 0);
@@ -274,7 +284,7 @@ test('linkage bus bounds slow subscribers and coalesces them into one snapshot',
   assert.throws(() => bus.publish({ sessionId: 'sess-1', event: {} }), isCode(BUS_ERRORS.CLOSED));
   assert.equal(bus.sessions().length, 0);
 
-  const source = readFileSync(resolve(SRC, 'bus.mjs'), 'utf8');
+  const source = readFileSync(resolve(SRC, 'bus.ts'), 'utf8');
   assert.equal(/commitCAS|DurableRuntime|\/journal\/|journal\.mjs/.test(source), false);
 });
 
@@ -297,7 +307,7 @@ test('subjectFromSession isolates the user identity and drops credentials', () =
   assert.deepEqual(minimal.roles, ['authenticated']);
   assert.deepEqual(minimal.attrs, { tenant: null, email: null, department: null });
   assert.deepEqual(minimal.actingFor, ['u-1']);
-  assert.equal(minimal.agent.id, 'custom-agent');
+  assert.equal(minimal.agent?.id, 'custom-agent');
 });
 
 test('redactHeaders removes named and credential-shaped values', () => {
@@ -322,9 +332,13 @@ test('redactHeaders removes named and credential-shaped values', () => {
   assert.equal(redactHeaders({ 'x-operon-session': 'sess-9' })['x-operon-session'], 'sess-9');
 });
 
-function sampleActions({ permit = true, decisionExtras = {}, session = { sub: 'u-9', roles: ['ops'], tenant: 't1', credential: 'sec_live_1' } } = {}) {
-  const store = new Map();
-  const frames = [];
+function sampleActions({
+  permit = true,
+  decisionExtras = {},
+  session = { sub: 'u-9', roles: ['ops'], tenant: 't1', credential: 'sec_live_1' },
+}: { permit?: boolean; decisionExtras?: Record<string, unknown>; session?: Record<string, unknown> } = {}) {
+  const store = new Map<string, Decision>();
+  const frames: Frame[] = [];
   const actionPath = createActionPath({
     sessions: new Map([['sess-9', session]]),
     frames,
@@ -336,7 +350,7 @@ function sampleActions({ permit = true, decisionExtras = {}, session = { sub: 'u
         return { effect: 'permit', evaluationId: 'eval-1', actorScope: 'session:u-9', action, ...decisionExtras };
       },
     },
-    decisions: { put: (d) => store.set(d.evaluationId, d) },
+    decisions: { put: (d) => store.set(d.evaluationId as string, d) },
     dispatcher: { dispatch: ({ opId }) => ({ opId, performed: true }) },
   });
   return { actionPath, store, frames };
@@ -344,7 +358,7 @@ function sampleActions({ permit = true, decisionExtras = {}, session = { sub: 'u
 
 test('action path validates the caller and refuses a graph it cannot resolve', () => {
   assert.throws(() => createActionPath({}), isCode(ACTION_ERRORS.UNWIRED));
-  assert.throws(() => createActionPath({ pep: {}, decisions: {} }), isCode(ACTION_ERRORS.UNWIRED));
+  assert.throws(() => createActionPath({ pep: {}, decisions: {} } as never), isCode(ACTION_ERRORS.UNWIRED));
   const { actionPath, frames } = sampleActions();
 
   assert.deepEqual(actionPath.post(), { status: 400, body: { code: ACTION_ERRORS.SESSION } });
@@ -383,11 +397,13 @@ test('action path validates the caller and refuses a graph it cannot resolve', (
   assert.equal(viaName.status, 202);
 
   assert.equal(
-    frames.some((f) => f.hop === 'browser→gateway' && f.payload.headers.cookie === '<redacted:credential>'),
+    frames.some((f) => f.hop === 'browser→gateway'
+      && (f.payload as { headers: Record<string, unknown> }).headers.cookie === '<redacted:credential>'),
     true,
   );
   assert.equal(
-    frames.some((f) => f.hop === 'browser→gateway' && f.payload.headers.authorization === '<redacted:credential>'),
+    frames.some((f) => f.hop === 'browser→gateway'
+      && (f.payload as { headers: Record<string, unknown> }).headers.authorization === '<redacted:credential>'),
     true,
   );
   assert.equal(JSON.stringify(frames).includes('sid=1'), false);
@@ -421,8 +437,8 @@ test('action path validates the caller and refuses a graph it cannot resolve', (
 
 test('dispatcher reloads the decision and checks all four reference facts', () => {
   assert.throws(() => createDispatcher({}), isCode(ACTION_ERRORS.UNWIRED));
-  const decisions = new Map();
-  const frames = [];
+  const decisions = new Map<string, Decision>();
+  const frames: Frame[] = [];
   const dispatcher = createDispatcher({
     decisions: { get: (id) => decisions.get(id) ?? null },
     frames,
@@ -454,11 +470,11 @@ test('dispatcher reloads the decision and checks all four reference facts', () =
   assert.equal(frames.some((f) => f.hop === 'dispatcher→effect'), true);
 });
 
-function sampleGateway(options = {}) {
+function sampleGateway(options: GatewayOptions = {}) {
   const views = new ViewRegistry();
   views.register({
     viewId: 'run.account',
-    project: ({ state, lsn }) => ({ tenant: state.tenant, lsn }),
+    project: ({ state, lsn }: { state: { tenant: string }; lsn: number }) => ({ tenant: state.tenant, lsn }),
     redact: [],
   });
   const bus = new LinkageBus({ capacity: 8 });
@@ -510,22 +526,22 @@ test('gateway configuration validates ports, retain and the capability echo', ()
 
 test('a sessions port makes stream and snapshot verify liveness and adopt live sessions lazily', () => {
   let live = true;
-  const checked = [];
-  const sessions = { get(handle) { checked.push(handle); return live ? { sub: 'u1' } : null; } };
+  const checked: string[] = [];
+  const sessions = { get(handle: string) { checked.push(handle); return live ? { sub: 'u1' } : null; } };
   const { gateway, bus } = sampleGateway({ sessions });
 
   // A live session is adopted without an earlier openSession call.
   const adopted = gateway.handle({ method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': 's1' } });
   assert.equal(adopted.status, 200);
   assert.equal(adopted.body.mode, 'snapshot');
-  assert.equal(adopted.body.snapshot.lsn, 0);
+  assert.equal(snapshotOf(adopted).lsn, 0);
   assert.deepEqual(bus.sessions(), ['s1']);
   gateway.push({ sessionId: 's1', viewId: 'run.account', payload: { n: 1 } });
   const snap = gateway.handle({
     method: 'GET', path: '/gateway/snapshot/run.account', headers: { 'x-operon-session': 's1' },
   });
   assert.equal(snap.status, 200);
-  assert.equal(snap.body.snapshot.lsn, 1);
+  assert.equal(snapshotOf(snap).lsn, 1);
 
   // A port that stops resolving evicts the retained window and refuses.
   live = false;
@@ -545,7 +561,7 @@ test('a sessions port makes stream and snapshot verify liveness and adopt live s
   gateway.push({ sessionId: 's2', viewId: 'run.account', payload: { n: 2 } });
   const kept = gateway.handle({ method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': 's2' } });
   assert.equal(kept.status, 200);
-  assert.equal(kept.body.snapshot.lsn, 1);
+  assert.equal(snapshotOf(kept).lsn, 1);
   assert.ok(checked.length >= 5 && checked.includes('s1') && checked.includes('s2')
     && checked.every((handle) => handle === 's1' || handle === 's2'));
   // A null port keeps the local window as the only authority.
@@ -715,19 +731,19 @@ test('gateway router refuses tokens, missing sessions, unknown routes and unwire
   gateway.push({ sessionId: 's1', viewId: 'run.account', payload: { n: 1 } });
   const stream = gateway.handle({ method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': 's1' } });
   assert.equal(stream.status, 200);
-  assert.equal(stream.headers['content-type'], 'text/event-stream');
+  assert.equal(stream.headers?.['content-type'], 'text/event-stream');
   assert.equal(stream.body.mode, 'snapshot');
   const resumed = gateway.handle({
     method: 'GET', path: '/gateway/stream', headers: { 'x-operon-session': 's1', 'last-event-id': '0' },
   });
   assert.equal(resumed.body.mode, 'resume');
-  assert.equal(resumed.body.events.length, 1);
+  assert.equal((resumed.body.events as unknown[]).length, 1);
 
   const snapshot = gateway.handle({
     method: 'GET', path: '/gateway/snapshot/run.account', headers: { 'x-operon-session': 's1' },
   });
   assert.equal(snapshot.status, 200);
-  assert.equal(snapshot.body.snapshot.lsn, 1);
+  assert.equal(snapshotOf(snapshot).lsn, 1);
   const unknownView = gateway.handle({
     method: 'GET', path: '/gateway/snapshot/run.missing', headers: { 'x-operon-session': 's1' },
   });
@@ -747,7 +763,7 @@ test('gateway router refuses tokens, missing sessions, unknown routes and unwire
   );
 
   // Actions are refused for forbidden bodies before any action path is required.
-  const post = (body) => gateway.handle({ method: 'POST', path: '/gateway/actions', headers: {}, body });
+  const post = (body: unknown) => gateway.handle({ method: 'POST', path: '/gateway/actions', headers: {}, body });
   assert.equal(post({ policy: {} }).status, 400);
   assert.equal(post({ policy: {} }).body.code, STREAM_ERRORS.NOT_AUTHORITY);
   assert.equal(post({ decision: { effect: 'permit' } }).status, 400);
@@ -780,17 +796,23 @@ test('gateway router forwards a wired action path without requiring an open stre
 });
 
 
-function sampleDrafts({ capacity = Infinity } = {}) {
-  const users = new Map([['s1', {
+interface SampleDraftBucket {
+  revision: number;
+  entries: Map<string, string>;
+  tombstones: Map<string, number>;
+}
+
+function sampleDrafts({ capacity = Infinity }: { capacity?: number } = {}) {
+  const users = new Map<string, SampleDraftBucket>([['s1', {
     revision: 1,
     entries: new Map([['operon.review.draft.v1:r:1:d', 'kept']]),
     tombstones: new Map(),
   }]]);
-  const calls = [];
+  const calls: unknown[][] = [];
   return {
     calls,
     users,
-    list(sessionId) {
+    list(sessionId: string) {
       calls.push(['list', sessionId]);
       const bucket = users.get(sessionId);
       return bucket === undefined ? null : {
@@ -799,7 +821,7 @@ function sampleDrafts({ capacity = Infinity } = {}) {
         tombstones: Object.fromEntries(bucket.tombstones),
       };
     },
-    set(sessionId, key, value) {
+    set(sessionId: string, key: string, value: string) {
       calls.push(['set', sessionId, key, value]);
       const bucket = users.get(sessionId);
       if (bucket === undefined) return null;
@@ -809,7 +831,7 @@ function sampleDrafts({ capacity = Infinity } = {}) {
       bucket.entries.set(key, value);
       return true;
     },
-    delete(sessionId, key) {
+    delete(sessionId: string, key: string) {
       calls.push(['delete', sessionId, key]);
       const bucket = users.get(sessionId);
       if (bucket === undefined) return null;
@@ -827,7 +849,7 @@ test('the drafts route requires an open session, validates its body and maps por
   const { gateway } = sampleGateway({ drafts });
   gateway.openSession('s1');
 
-  const post = (body, session = 's1') => gateway.handle({
+  const post = (body: unknown, session: string | null = 's1') => gateway.handle({
     method: 'POST',
     path: '/gateway/drafts',
     headers: session === null ? {} : { 'x-operon-session': session },
@@ -890,8 +912,8 @@ test('the drafts route requires an open session, validates its body and maps por
   assert.equal(stored.status, 200);
   assert.deepEqual(stored.body, { stored: true, key: 'operon.review.pending.v1:r:1:d' });
   assert.deepEqual(drafts.calls.at(-1), ['set', 's1', 'operon.review.pending.v1:r:1:d', '[]']);
-  assert.equal(post({ op: 'list' }).body.revision, 2);
-  assert.equal(post({ op: 'list' }).body.entries['operon.review.pending.v1:r:1:d'], '[]');
+  assert.equal((post({ op: 'list' }).body as { revision: number }).revision, 2);
+  assert.equal((post({ op: 'list' }).body as { entries: Record<string, string> }).entries['operon.review.pending.v1:r:1:d'], '[]');
   const full = sampleGateway({ drafts: sampleDrafts({ capacity: 1 }) }).gateway;
   full.openSession('s1');
   const capped = full.handle({
@@ -913,8 +935,8 @@ test('the drafts route requires an open session, validates its body and maps por
   assert.deepEqual(post({ op: 'delete', key: 'operon.review.draft.v1:r:1:d' }).body, {
     deleted: true, key: 'operon.review.draft.v1:r:1:d',
   });
-  assert.equal(post({ op: 'list' }).body.revision, 3);
-  assert.equal(post({ op: 'list' }).body.entries['operon.review.draft.v1:r:1:d'], undefined);
+  assert.equal((post({ op: 'list' }).body as { revision: number }).revision, 3);
+  assert.equal((post({ op: 'list' }).body as { entries: Record<string, string> }).entries['operon.review.draft.v1:r:1:d'], undefined);
   assert.deepEqual(post({ op: 'list' }).body.tombstones, { 'operon.review.draft.v1:r:1:d': 3 });
 
   // A session open in the gateway whose user the host no longer resolves is 404,
@@ -941,6 +963,6 @@ test('redactHeaders keeps a hostile __proto__ header as own data and leaves the 
   assert.equal(Object.hasOwn(out, '__proto__'), true);
   assert.equal(out['x-api-key'], undefined);
   assert.equal(out['x-safe'], 'ok');
-  assert.deepEqual(Object.getOwnPropertyDescriptor(out, '__proto__').value, { 'x-api-key': 'sec_live_hidden' });
+  assert.deepEqual(Object.getOwnPropertyDescriptor(out, '__proto__')?.value, { 'x-api-key': 'sec_live_hidden' });
   assert.deepEqual(Object.keys(out), ['__proto__', 'x-safe']);
 });

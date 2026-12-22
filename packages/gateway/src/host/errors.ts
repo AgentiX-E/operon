@@ -10,10 +10,13 @@ export const HOST_ERRORS = Object.freeze({
   DECISION_STORE: 'E_HOST_DECISION_STORE',
   REVIEW: 'E_HOST_REVIEW',
   DRAFT_STORE: 'E_HOST_DRAFT_STORE',
-});
+} as const);
 
 export class HostError extends Error {
-  constructor(code, message, details = {}) {
+  readonly code: string;
+  readonly details: Record<string, unknown>;
+
+  constructor(code: string, message: string, details: Record<string, unknown> = {}) {
     super(message);
     this.name = 'HostError';
     this.code = code;
@@ -21,6 +24,6 @@ export class HostError extends Error {
   }
 }
 
-export const fail = (code, message, details = {}) => {
+export function fail(code: string, message: string, details: Record<string, unknown> = {}): never {
   throw new HostError(code, message, details);
-};
+}

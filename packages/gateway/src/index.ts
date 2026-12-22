@@ -1,0 +1,44 @@
+// @agentix-e/operon-gateway -- private export surface.
+//
+// Views:    ViewRegistry, VIEW_ERRORS
+// Renderer: arbitrate, ARBITER_ERRORS, RENDER_CAPABILITIES
+// Bus:      LinkageBus, BUS_ERRORS
+// Actions:  createActionPath, createDispatcher, ACTION_ERRORS, redactHeaders, subjectFromSession
+// Stream:   Gateway, foldEvents, STREAM_ERRORS, GATEWAY_ROUTES, DRAFT_ERRORS,
+//           DRAFT_KEY_MAX, DRAFT_VALUE_MAX
+// HTTP:     GATEWAY_HTTP_DEFAULTS, createGatewayServer, encodeFrame, encodeStream
+// Serve:    SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig,
+//           resolveServeOptions, loadTlsMaterial, startServe
+// Content:  canonical, digestOf
+
+export { canonical, digestOf } from './hash.js';
+export { ViewRegistry, VIEW_ERRORS } from './views.js';
+export type { ViewDescriptor, ViewRegistration, ViewSnapshot, SnapshotInput, ProjectInput } from './views.js';
+export { LinkageBus, BUS_ERRORS } from './bus.js';
+export type { BusEvent, SubscribeInput, PublishInput } from './bus.js';
+export { arbitrate, ARBITER_ERRORS, RENDER_CAPABILITIES } from './arbitrate.js';
+export type { Renderer, ArbitrateInput, ArbitrationResult, LosingRenderer } from './arbitrate.js';
+export { subjectFromSession } from './subject.js';
+export type { Subject } from './subject.js';
+export { createActionPath, createDispatcher, ACTION_ERRORS, redactHeaders } from './actions.js';
+export type {
+  Frame, Decision, ActionRequest, ActionResponse, ActionPostInput, ActionPath, PepPort,
+  DecisionSink, DecisionSource, DecisionStore, DispatchPayload, DispatchInput, DispatcherPort, Dispatcher, SessionLookup,
+  ActionPathOptions, DispatcherOptions,
+} from './actions.js';
+export {
+  Gateway, foldEvents, STREAM_ERRORS, GATEWAY_ROUTES, DRAFT_ERRORS, DRAFT_KEY_MAX, DRAFT_VALUE_MAX,
+} from './stream.js';
+export type {
+  DraftState, DraftsPort, SessionsPort, Capabilities, StreamSnapshot, SnapshotStream, ResumeStream,
+  GatewayStream, GatewayRequest, GatewayResponse, GatewayOptions, OpenStreamInput, FoldableEvent,
+} from './stream.js';
+export { GATEWAY_HTTP_DEFAULTS, createGatewayServer, encodeFrame, encodeStream } from './http.js';
+export type { BoundAddress, FrameInput, EncodableStream, GatewayLike, GatewayServerOptions, GatewayServer, LoadedTls } from './http.js';
+export {
+  SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions,
+  loadTlsMaterial, startServe,
+} from './serve.js';
+export type {
+  ParsedServeArgs, TlsPaths, ServeOptions, ServeServer, ServeSignals, ServeStdout, StartServeInput, ServeRunning,
+} from './serve.js';
