@@ -16,18 +16,18 @@
     "node": ">=20"
   },
   "description": "Operon Playground client: the static, dependency-free client for the four product entries, the gateway session stream and the AG-UI client state machine.",
-  "main": "./src/index.mjs",
-  "types": "./src/index.d.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./src/index.d.ts",
-      "default": "./src/index.mjs"
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     }
   },
   "dependencies": {
     "@agentix-e/operon-specs": "0.1.0"
   },
   "files": [
-    "src"
+    "dist"
   ]
 }
