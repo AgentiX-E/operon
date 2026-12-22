@@ -92,10 +92,16 @@ export interface OutboxEntry {
   digest: string;
 }
 
+/** Host-injected mapping store: supplies the current mapping revision header. */
+export interface PreplanMappingStore {
+  load(): unknown;
+}
+
 export interface PreplanGateConfig {
   subject: AccessSubject;
   catalog: readonly AccessItem[];
-  mappings: AccessMappings;
+  mappings?: AccessMappings;
+  mappingStore?: PreplanMappingStore;
   decide: AccessDecider;
   mode?: 'enforce' | 'observe';
 }

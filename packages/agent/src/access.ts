@@ -11,13 +11,17 @@
 
 import { createHash } from 'node:crypto';
 import {
-  ACCESS_DENIAL_SCHEMA, ACCESS_ERRORS, ACCESS_MODES, DenialLedger,
-  buildDenialRecord, denialSpan, preplanAccess, projectAccess, selectItem, visiblePrompt,
+  ACCESS_DENIAL_SCHEMA, ACCESS_ERRORS, ACCESS_MODES, AccessError, DenialLedger,
+  buildDenialRecord, denialSpan, normalizeAccessMappingRevision, preplanAccess, projectAccess,
+  selectItem, visiblePrompt,
 } from '@agentix-e/operon-specs';
 import type {
-  AccessDenialRecord, AccessItemKind, AccessProjection, DenialRequirementEntry,
+  AccessDenialRecord, AccessItemKind, AccessMappings, AccessProjection, DenialRequirementEntry,
 } from '@agentix-e/operon-specs';
-import type { PreplanGate, PreplanGateConfig, PreplanPlanInput, PreplanPlanResult } from './types.js';
+import { canonical } from './hash.js';
+import type {
+  PreplanGate, PreplanGateConfig, PreplanMappingStore, PreplanPlanInput, PreplanPlanResult,
+} from './types.js';
 
 const canonicalHash = (canonicalJson: string): string => createHash('sha256').update(canonicalJson).digest('hex');
 const isObject = (value: unknown): value is Record<string, unknown> => (
@@ -85,22 +89,63 @@ export function createPreplanGate(config: PreplanGateConfig): PreplanGate {
   const mode = config.mode ?? 'enforce';
   if (!ACCESS_MODES.includes(mode)) throw new AccessGateError(`mode must be one of ${ACCESS_MODES.join('/')}`, { mode });
   if (typeof config.decide !== 'function') throw new AccessGateError('decide must be a function');
-  if (!isObject(config.mappings)) throw new AccessGateError('mappings must be an object');
+  const hasMappings = config.mappings !== undefined;
+  const hasStore = config.mappingStore !== undefined;
+  if (!hasMappings && !hasStore) throw new AccessGateError('config needs mappings or a mapping store');
+  if (hasMappings && hasStore) throw new AccessGateError('config accepts mappings or a mapping store, not both');
+  if (hasMappings && !isObject(config.mappings)) throw new AccessGateError('mappings must be an object');
+  let mappingStore: PreplanMappingStore | null = null;
+  if (hasStore) {
+    const candidate: unknown = config.mappingStore;
+    if (!isObject(candidate)) throw new AccessGateError('mapping store must be an object');
+    for (const key of Object.keys(candidate)) {
+      if (key !== 'load') throw new AccessGateError(`mapping store carries unknown field ${key}`, { field: key });
+    }
+    if (typeof candidate.load !== 'function') throw new AccessGateError('mapping store needs a load function');
+    mappingStore = candidate as unknown as PreplanMappingStore;
+  }
   if (!Array.isArray(config.catalog)) throw new AccessGateError('catalog must be an array');
   if (!isObject(config.subject)) throw new AccessGateError('subject must be an object');
 
   const base = Object.freeze({
     subject: config.subject,
     catalog: config.catalog,
-    mappings: config.mappings,
     decide: config.decide,
   });
+  const staticMappings = hasMappings ? config.mappings as AccessMappings : null;
   const ledger = new DenialLedger(canonicalHash);
   let cached: AccessProjection | null = null;
-  const projection = (): AccessProjection => {
-    if (cached === null) cached = projectAccess(base, canonicalHash);
+  let cachedHeader: string | null = null;
+
+  function currentMappings(): AccessMappings {
+    if (mappingStore === null) return staticMappings as AccessMappings;
+    let loaded: unknown;
+    try {
+      loaded = mappingStore.load();
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      throw new AccessError(ACCESS_ERRORS.MAPPING_INVALID,
+        `mapping store is unavailable: ${cause}`, { cause });
+    }
+    return normalizeAccessMappingRevision(loaded as AccessMappings);
+  }
+
+  function projectionOf(mappings: AccessMappings): AccessProjection {
+    if (mappingStore === null) {
+      if (cached === null) cached = projectAccess({ ...base, mappings }, canonicalHash);
+      return cached;
+    }
+    const header = [
+      mappings.id, mappings.revision, mappings.mappingsDigest, mappings.policiesDigest,
+      mappings.assignmentsDigest, mappings.tenant ?? '',
+    ].join('\u0000');
+    if (cached !== null && cachedHeader === header) return cached;
+    cached = projectAccess({ ...base, mappings }, canonicalHash);
+    cachedHeader = header;
     return cached;
-  };
+  }
+
+  const projection = (): AccessProjection => projectionOf(currentMappings());
 
   function selectionDenial({ task, actor, trace, at, offenders, view }: SelectionDenialInput): AccessDenialRecord {
     const missing: {
@@ -130,6 +175,43 @@ export function createPreplanGate(config: PreplanGateConfig): PreplanGate {
     }, canonicalHash);
   }
 
+  function mappingRefusal(
+    input: PreplanPlanInput, trace: Record<string, unknown> | null, cause: string,
+  ): PreplanPlanResult {
+    const code = ACCESS_ERRORS.MAPPING_INVALID;
+    const digest = canonicalHash(canonical({ schema: 'operon.access.failure/1', code }));
+    const denial = buildDenialRecord({
+      schema: ACCESS_DENIAL_SCHEMA,
+      stage: 'pre-workflow',
+      code,
+      message: `access mappings are unavailable or malformed: ${cause}; no workflow was generated`,
+      subject: base.subject,
+      actor: input.actor,
+      task: input.task,
+      missing: { tools: [], skills: [], resources: [] },
+      excluded: [],
+      visible: { tools: 0, skills: 0, resources: 0 },
+      accessDigest: digest,
+      mappingsDigest: digest,
+      trace,
+      advisory: true,
+      writesToSelectRound: false,
+      at: input.at,
+    }, canonicalHash);
+    ledger.append(denial);
+    return Object.freeze({
+      ok: false,
+      admitted: false,
+      code,
+      message: denial.message,
+      missing: denial.missing,
+      denial,
+      span: denialSpan(denial, canonicalHash),
+      plannerInvocations: 0,
+      workflowGenerated: false,
+    });
+  }
+
   function plan(input: PreplanPlanInput): PreplanPlanResult {
     if (!isObject(input)) throw new AccessGateError('plan input must be an object');
     if (!isObject(input.task)) throw new AccessGateError('plan needs a task object');
@@ -138,15 +220,26 @@ export function createPreplanGate(config: PreplanGateConfig): PreplanGate {
     if (!Number.isInteger(input.at) || input.at < 0) throw new AccessGateError('plan needs a non-negative integer at');
 
     const trace = input.trace ?? null;
-    const view = projection();
-    const outcome = preplanAccess({
-      ...base,
-      requires: input.task.requires,
-      task: input.task,
-      actor: input.actor,
-      trace,
-      at: input.at,
-    }, canonicalHash);
+    let view: AccessProjection;
+    let outcome: ReturnType<typeof preplanAccess>;
+    try {
+      const mappings = currentMappings();
+      view = projectionOf(mappings);
+      outcome = preplanAccess({
+        ...base,
+        mappings,
+        requires: input.task.requires,
+        task: input.task,
+        actor: input.actor,
+        trace,
+        at: input.at,
+      }, canonicalHash);
+    } catch (error) {
+      if (error instanceof AccessError && error.code === ACCESS_ERRORS.MAPPING_INVALID) {
+        return mappingRefusal(input, trace, error.message);
+      }
+      throw error;
+    }
     const denials: AccessDenialRecord[] = [];
     if (!outcome.admitted) {
       ledger.append(outcome.denial);
