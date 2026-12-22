@@ -3,14 +3,21 @@ import assert from 'node:assert/strict';
 import {
   CLUSTER_ERRORS, FENCING_TOKEN_HEADER, createCluster, createClusterFence,
   parseClusterFencingToken,
-} from '../src/index.mjs';
+} from '../dist/index.js';
+import type { ClusterOptions, ClusterResponse } from '../dist/index.js';
 
+const asValue = <T>(value: unknown): T => value as unknown as T;
+const codeOf = (err: unknown): unknown => (err as { code?: unknown }).code;
+const detailsOf = (err: unknown): Record<string, unknown> =>
+  (err as { details?: Record<string, unknown> }).details ?? {};
+const bodyOf = (response: ClusterResponse): Record<string, unknown> =>
+  response.body as Record<string, unknown>;
 const token = { authorization: 'Bearer ok' };
-const verify = async (value) => {
+const verify = async (value: string) => {
   if (value !== 'ok') throw new Error('bad token');
   return { sub: 'u1', tenant: 'acme', scopes: ['read', 'admin'] };
 };
-const isCode = (code) => (err) => err.code === code;
+const isCode = (code: string) => (err: unknown): boolean => codeOf(err) === code;
 
 test('draft tokens parse from canonical strings and {term,index} objects', () => {
   assert.deepEqual(parseClusterFencingToken('3/10'), { term: 3, index: 10 });
@@ -24,11 +31,11 @@ test('draft tokens parse from canonical strings and {term,index} objects', () =>
 });
 
 test('createClusterFence validates options and seeds the highest accepted token', () => {
-  assert.throws(() => createClusterFence(null), isCode(CLUSTER_ERRORS.CONFIG));
-  assert.throws(() => createClusterFence({ requireToken: 'yes' }), isCode(CLUSTER_ERRORS.CONFIG));
+  assert.throws(() => createClusterFence(asValue(null)), isCode(CLUSTER_ERRORS.CONFIG));
+  assert.throws(() => createClusterFence(asValue({ requireToken: 'yes' })), isCode(CLUSTER_ERRORS.CONFIG));
   assert.throws(() => createClusterFence({ initial: 'bad' }), isCode(CLUSTER_ERRORS.CONFIG));
   assert.throws(() => createClusterFence({ initial: { term: -1, index: 0 } }), isCode(CLUSTER_ERRORS.CONFIG));
-  assert.throws(() => createClusterFence({ initial: {} }), isCode(CLUSTER_ERRORS.CONFIG));
+  assert.throws(() => createClusterFence(asValue({ initial: {} })), isCode(CLUSTER_ERRORS.CONFIG));
   assert.equal(createClusterFence({ initial: undefined }).highest(), null);
   assert.deepEqual(createClusterFence({ initial: '2/5' }).highest(), { term: 2, index: 5 });
   assert.deepEqual(createClusterFence({ initial: { term: 4, index: 1 } }).highest(), { term: 4, index: 1 });
@@ -36,8 +43,8 @@ test('createClusterFence validates options and seeds the highest accepted token'
 
 test('the fence is fail-closed on missing tokens, admits retries and refuses stale tokens', () => {
   const strict = createClusterFence();
-  assert.throws(() => strict.admit(undefined, 'ctx'), (err) => err.code === 'E_NOT_LEADER'
-    && err.details.reason === 'missing-token' && err.details.highest === null);
+  assert.throws(() => strict.admit(undefined, 'ctx'), (err) => codeOf(err) === 'E_NOT_LEADER'
+    && detailsOf(err).reason === 'missing-token' && detailsOf(err).highest === null);
   assert.throws(() => strict.admit('', 'ctx'), isCode('E_NOT_LEADER'));
   assert.throws(() => strict.admit(null, 'ctx'), isCode('E_NOT_LEADER'));
 
@@ -47,8 +54,9 @@ test('the fence is fail-closed on missing tokens, admits retries and refuses sta
     admitted: true, token: { term: 2, index: 3 }, highest: { term: 2, index: 3 },
   });
   assert.deepEqual(seeded.admit({ term: 3, index: 0 }, 'ctx').highest, { term: 3, index: 0 });
-  assert.throws(() => seeded.admit('2/99', 'ctx'), (err) => err.code === 'E_NOT_LEADER'
-    && err.details.reason === 'stale-token' && err.details.highest.term === 3);
+  assert.throws(() => seeded.admit('2/99', 'ctx'), (err) => codeOf(err) === 'E_NOT_LEADER'
+    && detailsOf(err).reason === 'stale-token'
+    && (detailsOf(err).highest as { term: number }).term === 3);
   assert.throws(() => seeded.admit('nope', 'ctx'), isCode(CLUSTER_ERRORS.REQUEST_INVALID));
   assert.throws(() => seeded.admit({ term: 1 }, 'ctx'), isCode(CLUSTER_ERRORS.REQUEST_INVALID));
 
@@ -61,8 +69,8 @@ test('the fence is fail-closed on missing tokens, admits retries and refuses sta
 });
 
 test('createCluster validates the fence option and guards writes only', async () => {
-  assert.throws(() => createCluster({ ports: {}, verify, fence: null }), isCode(CLUSTER_ERRORS.CONFIG));
-  assert.throws(() => createCluster({ ports: {}, verify, fence: {} }), isCode(CLUSTER_ERRORS.CONFIG));
+  assert.throws(() => createCluster(asValue<ClusterOptions>({ ports: {}, verify, fence: null })), isCode(CLUSTER_ERRORS.CONFIG));
+  assert.throws(() => createCluster(asValue<ClusterOptions>({ ports: {}, verify, fence: {} })), isCode(CLUSTER_ERRORS.CONFIG));
   let calls = 0;
   const cluster = createCluster({
     ports: {
@@ -70,7 +78,7 @@ test('createCluster validates the fence option and guards writes only', async ()
     },
     verify,
   });
-  const write = (header) => cluster.handle({
+  const write = (header?: string) => cluster.handle({
     method: 'POST',
     path: '/workflows/ns/name/ref/runs',
     headers: { ...token, 'Idempotency-Key': `k-${calls}-${header ?? ''}`, ...(header === undefined ? {} : { [FENCING_TOKEN_HEADER]: header }) },
@@ -79,12 +87,12 @@ test('createCluster validates the fence option and guards writes only', async ()
   assert.equal((await write('1/0')).status, 200);
   const stale = await write('0/9');
   assert.equal(stale.status, 409);
-  assert.equal(stale.body.code, 'E_NOT_LEADER');
-  assert.equal(stale.body.retryable, false);
+  assert.equal(bodyOf(stale).code, 'E_NOT_LEADER');
+  assert.equal(bodyOf(stale).retryable, false);
   assert.equal(calls, 1);
   const malformed = await write('bad');
   assert.equal(malformed.status, 400);
-  assert.equal(malformed.body.code, CLUSTER_ERRORS.REQUEST_INVALID);
+  assert.equal(bodyOf(malformed).code, CLUSTER_ERRORS.REQUEST_INVALID);
   const read = await cluster.handle({
     method: 'GET',
     path: '/workflows/runs/r-1',
@@ -108,7 +116,7 @@ test('a strict fence refuses tokenless writes before idempotency or the port run
     body: {},
   });
   assert.equal(response.status, 409);
-  assert.equal(response.body.code, 'E_NOT_LEADER');
+  assert.equal(bodyOf(response).code, 'E_NOT_LEADER');
   assert.equal(calls, 0);
   const admitted = await cluster.handle({
     method: 'POST',

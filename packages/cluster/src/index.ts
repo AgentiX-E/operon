@@ -16,19 +16,20 @@
 
 export {
   ClusterError, CLUSTER_ERRORS, PROBLEM_STATUS, PROBLEM_CONTENT_TYPE, RETRYABLE_CODES, problemOf,
-} from './errors.mjs';
-export { canonical, digestOf } from './hash.mjs';
-export { ENVELOPE_KEYS, createEnvelope, isEnvelope } from './envelope.mjs';
-export { SCOPES, readHeader, authenticate, authorize } from './auth.mjs';
-export { readExpectedLsn } from './cas.mjs';
-export { createIdempotencyStore } from './idempotency.mjs';
-export { CLUSTER_ROUTES, resolveRoute, splitTarget } from './routes.mjs';
-export { parseCursor, resumeEvents, encodeSseFrame, encodeSseEvents } from './sse.mjs';
-export { FENCING_TOKEN_HEADER, parseClusterFencingToken, createClusterFence } from './fence.mjs';
-export { createCluster } from './cluster.mjs';
-export { createAccessControl } from './access.mjs';
-export { CLUSTER_HTTP_DEFAULTS, createClusterServer } from './http.mjs';
+} from './errors.js';
+export { canonical, digestOf } from './hash.js';
+export { ENVELOPE_KEYS, createEnvelope, isEnvelope } from './envelope.js';
+export { SCOPES, readHeader, authenticate, authorize } from './auth.js';
+export { readExpectedLsn } from './cas.js';
+export { createIdempotencyStore } from './idempotency.js';
+export { CLUSTER_ROUTES, resolveRoute, splitTarget } from './routes.js';
+export { parseCursor, resumeEvents, encodeSseFrame, encodeSseEvents } from './sse.js';
+export { FENCING_TOKEN_HEADER, parseClusterFencingToken, createClusterFence } from './fence.js';
+export { createCluster } from './cluster.js';
+export { createAccessControl } from './access.js';
+export { CLUSTER_HTTP_DEFAULTS, createClusterServer } from './http.js';
 export {
   SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions,
   loadTlsMaterial, startServe,
-} from './serve.mjs';
+} from './serve.js';
+export type * from './types.js';

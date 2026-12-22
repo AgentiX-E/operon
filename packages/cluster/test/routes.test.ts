@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CLUSTER_ERRORS, CLUSTER_ROUTES, resolveRoute, splitTarget } from '../src/index.mjs';
+import { CLUSTER_ERRORS, CLUSTER_ROUTES, resolveRoute, splitTarget } from '../dist/index.js';
+import type { SplitTarget } from '../dist/index.js';
 
-const samplePath = (path) => path.replace(/\{[A-Za-z]+\}/g, 'sample');
+const codeOf = (err: unknown): unknown => (err as { code?: unknown }).code;
+
+const samplePath = (path: string): string => path.replace(/\{[A-Za-z]+\}/g, 'sample');
 
 test('the route table is frozen and every declared route resolves to itself', () => {
   assert.equal(Object.isFrozen(CLUSTER_ROUTES), true);
   assert.ok(CLUSTER_ROUTES.length >= 90);
-  const seen = new Set();
+  const seen = new Set<string>();
   for (const route of CLUSTER_ROUTES) {
     const key = `${route.method} ${route.operation}`;
     assert.equal(seen.has(key), false, `duplicate operation ${key}`);
@@ -39,12 +42,13 @@ test('static segments outrank parameters and methods share one path group', () =
 });
 
 test('unknown paths and unsupported methods are named refusals', () => {
-  assert.throws(() => resolveRoute('GET', '/nope'), (err) => err.code === CLUSTER_ERRORS.ROUTE_UNKNOWN);
+  assert.throws(() => resolveRoute('GET', '/nope'), (err) => codeOf(err) === CLUSTER_ERRORS.ROUTE_UNKNOWN);
   assert.throws(() => resolveRoute('PATCH', '/workflows/ns/name/ref'), (err) => {
-    return err.code === CLUSTER_ERRORS.METHOD_NOT_ALLOWED && err.details.allow.join(',') === 'GET,POST';
+    const failure = err as { code?: unknown; details: { allow: string[] } };
+    return failure.code === CLUSTER_ERRORS.METHOD_NOT_ALLOWED && failure.details.allow.join(',') === 'GET,POST';
   });
-  assert.throws(() => resolveRoute('GET', '/skills/%ZZ'), (err) => err.code === CLUSTER_ERRORS.ROUTE_UNKNOWN);
-  assert.throws(() => resolveRoute(null, '/skills/wiki'), (err) => err.code === CLUSTER_ERRORS.METHOD_NOT_ALLOWED);
+  assert.throws(() => resolveRoute('GET', '/skills/%ZZ'), (err) => codeOf(err) === CLUSTER_ERRORS.ROUTE_UNKNOWN);
+  assert.throws(() => resolveRoute(null, '/skills/wiki'), (err) => codeOf(err) === CLUSTER_ERRORS.METHOD_NOT_ALLOWED);
 });
 
 test('splitTarget separates path and query string without decoding values twice', () => {
@@ -53,16 +57,16 @@ test('splitTarget separates path and query string without decoding values twice'
   assert.equal(split.pathname, '/skills/wiki');
   assert.deepEqual(split.query, { path: 'a b', q: 'last' });
   assert.equal(split.queryString, 'path=a%20b&q=two&q=last');
-  assert.throws(() => splitTarget('relative'), (err) => err.code === CLUSTER_ERRORS.ROUTE_UNKNOWN);
-  assert.throws(() => splitTarget(null), (err) => err.code === CLUSTER_ERRORS.ROUTE_UNKNOWN);
+  assert.throws(() => splitTarget('relative'), (err) => codeOf(err) === CLUSTER_ERRORS.ROUTE_UNKNOWN);
+  assert.throws(() => splitTarget(null), (err) => codeOf(err) === CLUSTER_ERRORS.ROUTE_UNKNOWN);
 });
 
 test('splitTarget keeps reserved query names as own data instead of prototype members', () => {
-  const split = splitTarget('/skills/wiki?__proto__=kept&toString=ts&constructor=ctor');
+  const split: SplitTarget = splitTarget('/skills/wiki?__proto__=kept&toString=ts&constructor=ctor');
   assert.equal(Object.getPrototypeOf(split.query), Object.prototype);
   assert.equal(Object.hasOwn(split.query, '__proto__'), true);
-  assert.equal(split.query.__proto__, 'kept');
-  assert.equal(split.query.toString, 'ts');
-  assert.equal(split.query.constructor, 'ctor');
+  assert.equal(Object.getOwnPropertyDescriptor(split.query, '__proto__')?.value, 'kept');
+  assert.equal(Object.getOwnPropertyDescriptor(split.query, 'toString')?.value, 'ts');
+  assert.equal(Object.getOwnPropertyDescriptor(split.query, 'constructor')?.value, 'ctor');
   assert.deepEqual(Object.keys(split.query).sort(), ['__proto__', 'constructor', 'toString'].sort());
 });

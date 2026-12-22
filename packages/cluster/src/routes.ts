@@ -7,9 +7,17 @@
 // (answerId, entryId, messageId, steeringId, a derived key, ...) set
 // `idempotent: false` instead.
 
-import { ClusterError, CLUSTER_ERRORS } from './errors.mjs';
+import { ClusterError, CLUSTER_ERRORS } from './errors.js';
+import type { ClusterRoute, RouteMatch, SplitTarget } from './types.js';
 
-const route = (method, path, operation, scope, extra = {}) => Object.freeze({
+interface RouteExtra {
+  readonly idempotent?: boolean;
+  readonly tenantScoped?: boolean;
+}
+
+const route = (
+  method: string, path: string, operation: string, scope: string, extra: RouteExtra = {},
+): ClusterRoute => Object.freeze({
   method,
   path,
   operation,
@@ -19,7 +27,7 @@ const route = (method, path, operation, scope, extra = {}) => Object.freeze({
   tenantScoped: extra.tenantScoped !== false,
 });
 
-export const CLUSTER_ROUTES = Object.freeze([
+export const CLUSTER_ROUTES: readonly ClusterRoute[] = Object.freeze([
   // §14.1 Workflow definitions and runs
   route('POST', '/workflows/{ns}/{name}/{ref}/runs', 'workflows.createRun', 'admin'),
   route('GET', '/workflows/{ns}/{name}/{ref}', 'workflows.getDefinition', 'read'),
@@ -137,13 +145,21 @@ export const CLUSTER_ROUTES = Object.freeze([
   route('GET', '/control/tenants/{tenant}', 'tenants.get', 'platform', { tenantScoped: false }),
 ]);
 
-const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-function compile(path) {
-  const names = [];
+interface CompiledRoute {
+  route: ClusterRoute | null;
+  regex: RegExp;
+  names: string[];
+  literalSegments: number;
+  literalLength: number;
+}
+
+function compile(path: string): CompiledRoute {
+  const names: string[] = [];
   let literalSegments = 0;
   let literalLength = 0;
-  const parts = [];
+  const parts: string[] = [];
   for (const segment of path.split('/').slice(1)) {
     if (!segment.includes('{')) {
       literalSegments += 1;
@@ -154,13 +170,13 @@ function compile(path) {
     let rendered = '';
     let last = 0;
     const re = /\{([A-Za-z]+)\}/g;
-    let match;
+    let match: RegExpExecArray | null;
     while ((match = re.exec(segment)) !== null) {
       const literal = segment.slice(last, match.index);
       rendered += escapeRegex(literal);
       literalLength += literal.length;
       rendered += '([^/]+)';
-      names.push(match[1]);
+      names.push(match[1]!);
       last = match.index + match[0].length;
     }
     const tail = segment.slice(last);
@@ -177,13 +193,13 @@ function compile(path) {
   };
 }
 
-const COMPILED = CLUSTER_ROUTES.map((entry) => {
+const COMPILED: readonly CompiledRoute[] = CLUSTER_ROUTES.map((entry) => {
   const compiled = compile(entry.path);
   compiled.route = entry;
   return compiled;
 });
 
-function decodeParam(value, name) {
+function decodeParam(value: string, name: string): string {
   try {
     return decodeURIComponent(value);
   } catch {
@@ -191,9 +207,9 @@ function decodeParam(value, name) {
   }
 }
 
-export function resolveRoute(method, pathname) {
+export function resolveRoute(method: unknown, pathname: string): RouteMatch {
   const upper = typeof method === 'string' ? method.toUpperCase() : '';
-  const candidates = [];
+  const candidates: Array<{ compiled: CompiledRoute; match: RegExpExecArray }> = [];
   for (const compiled of COMPILED) {
     const match = compiled.regex.exec(pathname);
     if (match !== null) candidates.push({ compiled, match });
@@ -203,30 +219,31 @@ export function resolveRoute(method, pathname) {
   }
   candidates.sort((a, b) => (b.compiled.literalSegments - a.compiled.literalSegments)
     || (b.compiled.literalLength - a.compiled.literalLength));
+  const lead = candidates[0]!;
   const best = candidates.filter((candidate) => candidate.compiled.literalSegments
-    === candidates[0].compiled.literalSegments
-    && candidate.compiled.literalLength === candidates[0].compiled.literalLength);
-  const match = best.find((candidate) => candidate.compiled.route.method === upper);
+    === lead.compiled.literalSegments
+    && candidate.compiled.literalLength === lead.compiled.literalLength);
+  const match = best.find((candidate) => candidate.compiled.route!.method === upper);
   if (match === undefined) {
-    const allow = [...new Set(best.map((candidate) => candidate.compiled.route.method))].sort();
+    const allow = [...new Set(best.map((candidate) => candidate.compiled.route!.method))].sort();
     throw new ClusterError(CLUSTER_ERRORS.METHOD_NOT_ALLOWED,
       `method ${upper || '(missing)'} is not allowed here`, { allow });
   }
-  const params = {};
+  const params: Record<string, string> = {};
   match.compiled.names.forEach((name, index) => {
-    params[name] = decodeParam(match.match[index + 1], name);
+    params[name] = decodeParam(match.match[index + 1]!, name);
   });
-  return { route: match.compiled.route, params };
+  return { route: match.compiled.route!, params };
 }
 
-export function splitTarget(target) {
+export function splitTarget(target: unknown): SplitTarget {
   if (typeof target !== 'string' || !target.startsWith('/')) {
     throw new ClusterError(CLUSTER_ERRORS.ROUTE_UNKNOWN, 'request target must be an absolute path');
   }
   const mark = target.indexOf('?');
   const pathname = mark === -1 ? target : target.slice(0, mark);
   const queryString = mark === -1 ? '' : target.slice(mark + 1);
-  const query = {};
+  const query: Record<string, string> = {};
   if (mark !== -1) {
     for (const [key, value] of new URLSearchParams(queryString)) {
       // Query names are untrusted: assigning `__proto__` through the setter

@@ -21,6 +21,9 @@
     },
     {
       "path": "./packages/node"
+    },
+    {
+      "path": "./packages/cluster"
     }
   ]
 }

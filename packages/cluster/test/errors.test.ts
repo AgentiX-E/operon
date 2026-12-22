@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   ClusterError, CLUSTER_ERRORS, PROBLEM_STATUS, PROBLEM_CONTENT_TYPE, RETRYABLE_CODES, problemOf,
   ENVELOPE_KEYS, createEnvelope, isEnvelope, canonical, digestOf,
-} from '../src/index.mjs';
+} from '../dist/index.js';
+
+const codeOf = (err: unknown): unknown => (err as { code?: unknown }).code;
 
 test('problem documents use the RFC 9457 shape with a closed status table', () => {
   const err = new ClusterError(CLUSTER_ERRORS.CAS_FORMAT, 'bad lsn', { value: -1 });
@@ -55,17 +57,17 @@ test('the envelope has exactly five keys and refuses anything else', () => {
   assert.equal(isEnvelope({ results: [] }), false);
 
   const base = { results: [], applied: -1, degraded: false, checks: {}, explain: {} };
-  assert.throws(() => createEnvelope(null), (err) => err.code === CLUSTER_ERRORS.ENVELOPE_INVALID);
-  assert.throws(() => createEnvelope([]), (err) => err.code === CLUSTER_ERRORS.ENVELOPE_INVALID);
-  assert.throws(() => createEnvelope({ ...base, extra: 1 }), (err) => err.code === CLUSTER_ERRORS.ENVELOPE_INVALID);
+  assert.throws(() => createEnvelope(null), (err) => codeOf(err) === CLUSTER_ERRORS.ENVELOPE_INVALID);
+  assert.throws(() => createEnvelope([]), (err) => codeOf(err) === CLUSTER_ERRORS.ENVELOPE_INVALID);
+  assert.throws(() => createEnvelope({ ...base, extra: 1 }), (err) => codeOf(err) === CLUSTER_ERRORS.ENVELOPE_INVALID);
   const { checks: _checks, ...missing } = base;
-  assert.throws(() => createEnvelope(missing), (err) => err.code === CLUSTER_ERRORS.ENVELOPE_INVALID);
-  assert.throws(() => createEnvelope({ ...base, results: 'no' }), (err) => err.code === CLUSTER_ERRORS.ENVELOPE_INVALID);
-  assert.throws(() => createEnvelope({ ...base, applied: 1.5 }), (err) => err.code === CLUSTER_ERRORS.ENVELOPE_INVALID);
-  assert.throws(() => createEnvelope({ ...base, applied: -2 }), (err) => err.code === CLUSTER_ERRORS.ENVELOPE_INVALID);
-  assert.throws(() => createEnvelope({ ...base, degraded: 'no' }), (err) => err.code === CLUSTER_ERRORS.ENVELOPE_INVALID);
-  assert.throws(() => createEnvelope({ ...base, checks: [] }), (err) => err.code === CLUSTER_ERRORS.ENVELOPE_INVALID);
-  assert.throws(() => createEnvelope({ ...base, explain: 'no' }), (err) => err.code === CLUSTER_ERRORS.ENVELOPE_INVALID);
+  assert.throws(() => createEnvelope(missing), (err) => codeOf(err) === CLUSTER_ERRORS.ENVELOPE_INVALID);
+  assert.throws(() => createEnvelope({ ...base, results: 'no' }), (err) => codeOf(err) === CLUSTER_ERRORS.ENVELOPE_INVALID);
+  assert.throws(() => createEnvelope({ ...base, applied: 1.5 }), (err) => codeOf(err) === CLUSTER_ERRORS.ENVELOPE_INVALID);
+  assert.throws(() => createEnvelope({ ...base, applied: -2 }), (err) => codeOf(err) === CLUSTER_ERRORS.ENVELOPE_INVALID);
+  assert.throws(() => createEnvelope({ ...base, degraded: 'no' }), (err) => codeOf(err) === CLUSTER_ERRORS.ENVELOPE_INVALID);
+  assert.throws(() => createEnvelope({ ...base, checks: [] }), (err) => codeOf(err) === CLUSTER_ERRORS.ENVELOPE_INVALID);
+  assert.throws(() => createEnvelope({ ...base, explain: 'no' }), (err) => codeOf(err) === CLUSTER_ERRORS.ENVELOPE_INVALID);
 });
 
 test('canonical JSON sorts keys at every level and digestOf is stable', () => {

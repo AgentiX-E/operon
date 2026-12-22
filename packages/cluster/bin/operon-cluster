@@ -25,7 +25,7 @@ import {
   CLUSTER_ERRORS, CLUSTER_ROUTES, ClusterError, createClusterServer, createEnvelope,
   loadServeConfig, loadTlsMaterial, parseServeArgs, problemOf, resolveRoute, resolveServeOptions,
   splitTarget, startServe,
-} from '../src/index.mjs';
+} from '../dist/index.js';
 
 const output = (value, code) => {
   process.stdout.write(`${JSON.stringify(value)}\n`);

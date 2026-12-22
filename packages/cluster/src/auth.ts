@@ -5,23 +5,25 @@
 // and tenant agreement. It never reads claims for authorization itself and
 // never echoes a token in an error.
 
-import { ClusterError, CLUSTER_ERRORS } from './errors.mjs';
+import { ClusterError, CLUSTER_ERRORS } from './errors.js';
+import type { ClusterRoute, Principal, Verify } from './types.js';
 
-export const SCOPES = Object.freeze(['read', 'admin', 'audit', 'platform']);
+export const SCOPES = Object.freeze(['read', 'admin', 'audit', 'platform'] as const);
 
-const IMPLIED = Object.freeze({
+const IMPLIED: Readonly<Record<string, readonly string[]>> = Object.freeze({
   read: Object.freeze([]),
   admin: Object.freeze(['read']),
   audit: Object.freeze([]),
   platform: Object.freeze(['read', 'admin', 'audit']),
 });
 
-const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
 
-export function readHeader(headers, name) {
+export function readHeader(headers: unknown, name: string): string | undefined {
   if (!isPlainObject(headers)) return undefined;
   const target = name.toLowerCase();
-  for (const [key, value] of Object.entries(headers)) {
+  for (const [key, value] of Object.entries(headers as Record<string, unknown>)) {
     if (key.toLowerCase() !== target) continue;
     if (Array.isArray(value)) return value[0];
     return typeof value === 'string' ? value : undefined;
@@ -29,7 +31,13 @@ export function readHeader(headers, name) {
   return undefined;
 }
 
-export async function authenticate(headers, { verify } = {}) {
+export interface AuthenticateOptions {
+  readonly verify?: Verify | undefined;
+}
+
+export async function authenticate(
+  headers: unknown, { verify }: AuthenticateOptions = {},
+): Promise<Principal> {
   const raw = readHeader(headers, 'authorization');
   if (raw === undefined) {
     throw new ClusterError(CLUSTER_ERRORS.UNAUTHENTICATED, 'authorization header is required');
@@ -41,16 +49,17 @@ export async function authenticate(headers, { verify } = {}) {
   if (typeof verify !== 'function') {
     throw new ClusterError(CLUSTER_ERRORS.NOT_WIRED, 'no token verifier is wired');
   }
-  let principal;
+  let principal: unknown;
   try {
-    principal = await verify(match[1]);
+    principal = await verify(match[1]!);
   } catch {
     throw new ClusterError(CLUSTER_ERRORS.TOKEN_INVALID, 'token verification failed');
   }
   if (!isPlainObject(principal) || typeof principal.sub !== 'string' || principal.sub.length === 0) {
     throw new ClusterError(CLUSTER_ERRORS.TOKEN_INVALID, 'principal must carry a subject');
   }
-  if (!Array.isArray(principal.scopes) || principal.scopes.some((scope) => !SCOPES.includes(scope))) {
+  if (!Array.isArray(principal.scopes)
+    || principal.scopes.some((scope: unknown) => !(SCOPES as readonly unknown[]).includes(scope))) {
     throw new ClusterError(CLUSTER_ERRORS.TOKEN_INVALID, 'principal carries an unknown scope');
   }
   const tenant = principal.tenant ?? null;
@@ -60,14 +69,20 @@ export async function authenticate(headers, { verify } = {}) {
   return Object.freeze({
     sub: principal.sub,
     tenant,
-    scopes: Object.freeze([...new Set(principal.scopes)]),
+    scopes: Object.freeze([...new Set(principal.scopes as string[])]),
   });
 }
 
-export function authorize(principal, route, { headers, params, multiTenant }) {
+export interface AuthorizeContext {
+  readonly headers: unknown;
+  readonly params: Record<string, string>;
+  readonly multiTenant: boolean;
+}
+
+export function authorize(principal: Principal, route: ClusterRoute, { headers, params, multiTenant }: AuthorizeContext): Principal {
   const effective = new Set(principal.scopes);
   for (const scope of principal.scopes) {
-    for (const implied of IMPLIED[scope]) effective.add(implied);
+    for (const implied of IMPLIED[scope]!) effective.add(implied);
   }
   if (!effective.has(route.scope)) {
     throw new ClusterError(CLUSTER_ERRORS.FORBIDDEN, `scope ${route.scope} is required`, { scope: route.scope });
