@@ -1,0 +1,276 @@
+// Egress policy: five ordered checks and four human verdicts.
+//
+//   1. parse URL + scheme        (never becomes a human question)
+//   2. whitelist hit, unexpired  (a standing grant costs no attention)
+//   3. allow-once hit            (a redirect chain costs one decision)
+//   4. run already denied host   (a retry storm costs one decision)
+//   5. ask a human; no channel refuses
+//
+// allow-once is bound to the method the human saw; deny is remembered for the
+// run; allow-forever and allow-until are written through the single update().
+
+import { isIP } from 'node:net';
+import { SandboxError, SANDBOX_ERRORS } from './errors.js';
+import {
+  normalizeHost, normalizeWhitelistMethods,
+  type EgressRule, type WhitelistState, type WhitelistStore,
+} from './whitelist.js';
+
+export { normalizeHost };
+
+export const EGRESS_DECISIONS = Object.freeze(['allow-once', 'deny', 'allow-forever', 'allow-until'] as const);
+
+export type EgressDecisionKind = (typeof EGRESS_DECISIONS)[number];
+
+export interface NormalizedUrl {
+  host: string;
+  port: number | null;
+  effectivePort: number;
+  explicitPort: boolean;
+  url: string;
+}
+
+export interface EgressAuthorizeArgs {
+  runId?: unknown;
+  url?: unknown;
+  method?: unknown;
+  tenant?: unknown;
+}
+
+export interface EgressAuthorizeResult {
+  allowed: boolean;
+  via: string;
+  host: string;
+  port: number;
+  method: string;
+  rule?: { expiresAt: string | null; grantedBy: string };
+}
+
+export interface EgressPolicy {
+  authorize(args?: EgressAuthorizeArgs): EgressAuthorizeResult;
+  isAllowOnceActive(key: string): boolean;
+  deniedHosts(runId: string, tenant?: string | null): string[];
+}
+
+export type EgressAsk = (request: Record<string, unknown>) => unknown;
+
+export interface EgressPolicyOptions {
+  store?: WhitelistStore;
+  ask?: EgressAsk | null;
+  now?: () => number;
+}
+
+const bad = (code: string, message: string, details: Record<string, unknown> = {}): SandboxError => (
+  new SandboxError(code, message, details)
+);
+
+// Special-use IPv4 ranges that must never be reachable from a tool call.
+const V4_BLOCKS: ReadonlyArray<readonly [string, number]> = Object.freeze([
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
+  ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
+  ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
+]);
+
+const v4ToInt = (ip: string): number => ip.split('.').reduce((acc, part) => (((acc << 8) >>> 0) + Number(part)) >>> 0, 0);
+
+/** True for any address that must not be dialled; non-IP input fails closed. */
+export function isPrivateAddress(ip: unknown): boolean {
+  if (typeof ip !== 'string') return true;
+  const family = isIP(ip);
+  if (family === 4) {
+    const value = v4ToInt(ip);
+    return V4_BLOCKS.some(([base, bits]) => {
+      const mask = (0xffffffff << (32 - bits)) >>> 0;
+      return ((value & mask) >>> 0) === ((v4ToInt(base) & mask) >>> 0);
+    });
+  }
+  if (family === 6) {
+    const lower = ip.toLowerCase();
+    if (lower === '::' || lower === '::1') return true;
+    if (/^f[cd][0-9a-f]{2}:/.test(lower) || /^fe[89ab][0-9a-f]:/.test(lower)) return true;
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
+    if (mapped) return isPrivateAddress(mapped[1]);
+    return false;
+  }
+  return true;
+}
+
+export function isPrivateHost(host: string): boolean {
+  const bare = host.replace(/^\[|\]$/g, '');
+  if (bare === 'localhost') return true;
+  if (isIP(bare) === 0) return false;
+  return isPrivateAddress(bare);
+}
+
+export function normalizeUrl(raw: unknown): NormalizedUrl {
+  if (typeof raw !== 'string' || raw === '') throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'url must be a non-empty string');
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, `invalid url ${raw}`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw bad(SANDBOX_ERRORS.EGRESS_BAD_SCHEME, `scheme ${url.protocol} is not allowed`, { scheme: url.protocol });
+  }
+  const hostname = url.hostname;
+  const host = hostname.startsWith('[') ? hostname.toLowerCase() : normalizeHost(hostname);
+  const explicit = url.port === '' ? null : Number(url.port);
+  const effectivePort = explicit ?? (url.protocol === 'https:' ? 443 : 80);
+  return { host, port: explicit, effectivePort, explicitPort: explicit !== null, url: url.href };
+}
+
+export function createEgressRule(rule: unknown, nowMs: number): Readonly<EgressRule> {
+  if (rule === null || typeof rule !== 'object' || Array.isArray(rule)) {
+    throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress rule must be an object');
+  }
+  const record = rule as Record<string, unknown>;
+  const host = normalizeHost(record.host);
+  const port = (record.port as number | null | undefined) ?? null;
+  if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+    throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress rule port must be 1..65535 or null');
+  }
+  const expiresAt = (record.expiresAt as string | null | undefined) ?? null;
+  if (expiresAt !== null) {
+    const at = Date.parse(expiresAt);
+    if (Number.isNaN(at)) throw bad(SANDBOX_ERRORS.EGRESS_BAD_DEADLINE, 'expiresAt must be an ISO time');
+    if (at <= nowMs) throw bad(SANDBOX_ERRORS.EGRESS_BAD_DEADLINE, 'expiresAt must be in the future');
+  }
+  const methods = normalizeWhitelistMethods(record.methods);
+  let tenant: string | null = null;
+  if (record.tenant !== undefined && record.tenant !== null) {
+    if (typeof record.tenant !== 'string' || record.tenant.trim() === '') {
+      throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress rule tenant must be a non-empty string');
+    }
+    tenant = record.tenant.trim();
+  }
+  const entry: EgressRule = {
+    host,
+    port,
+    expiresAt,
+    grantedBy: (record.grantedBy as string | undefined) ?? 'human',
+    note: (record.note as string | null | undefined) ?? null,
+  };
+  if (tenant !== null) entry.tenant = tenant;
+  return Object.freeze(methods === null ? entry : { ...entry, methods });
+}
+
+export function createEgressPolicy({ store, ask = null, now = () => Date.now() }: EgressPolicyOptions = {}): EgressPolicy {
+  if (!store) throw new TypeError('egress policy requires a whitelist store');
+  const whitelist = store;
+  const allowOnce = new Map<string, boolean>();
+  const denied = new Map<string, Set<string>>();
+
+  const matchWhitelist = (state: WhitelistState, target: NormalizedUrl & { tenant: string | null }, verb: string, nowMs: number): Record<string, unknown> | undefined => {
+    const entries = state.entries as unknown[];
+    const match = entries.find((raw) => {
+      if (raw === null || typeof raw !== 'object') return false;
+      const rule = raw as Record<string, unknown>;
+      if (rule.host !== target.host) return false;
+      if (rule.port === null ? target.explicitPort : rule.port !== target.effectivePort) return false;
+      const ruleTenant = typeof rule.tenant === 'string' && rule.tenant.trim() !== '' ? rule.tenant.trim() : null;
+      if (rule.tenant !== undefined && rule.tenant !== null && ruleTenant === null) return false;
+      if (ruleTenant !== null && ruleTenant !== target.tenant) return false;
+      // A method-scoped grant covers exactly the methods it names; an entry
+      // without `methods` keeps the host-wide meaning.
+      if (Array.isArray(rule.methods) && rule.methods.length > 0 && !(rule.methods as unknown[]).includes(verb)) return false;
+      return rule.expiresAt === null || Date.parse(rule.expiresAt as string) > nowMs;
+    });
+    return match as Record<string, unknown> | undefined;
+  };
+
+  function authorize(args: EgressAuthorizeArgs = {}): EgressAuthorizeResult {
+    const { runId, url, method = 'GET', tenant } = args;
+    if (typeof runId !== 'string' || runId === '') throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'runId is required');
+    let tenantKey: string | null = null;
+    if (tenant !== undefined && tenant !== null) {
+      if (typeof tenant !== 'string' || tenant.trim() === '') {
+        throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'tenant must be a non-empty string');
+      }
+      tenantKey = tenant.trim();
+    }
+    const target = { ...normalizeUrl(url), tenant: tenantKey };
+    const verb = typeof method === 'string' ? method.toUpperCase() : '';
+    if (verb === '') throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'method is required');
+    if (isPrivateHost(target.host)) {
+      throw bad(SANDBOX_ERRORS.EGRESS_PRIVATE_ADDRESS, `${target.host} is a private address`, { host: target.host });
+    }
+    const nowMs = now();
+    const matched = matchWhitelist(whitelist.read(), target, verb, nowMs);
+    if (matched !== undefined) {
+      return {
+        allowed: true,
+        via: 'whitelist',
+        host: target.host,
+        port: target.effectivePort,
+        method: verb,
+        rule: {
+          expiresAt: (matched.expiresAt as string | null | undefined) ?? null,
+          grantedBy: (matched.grantedBy as string | undefined) ?? 'human',
+        },
+      };
+    }
+    const scope = tenantKey === null ? runId : `${runId}|${tenantKey}`;
+    const onceKey = `${scope}|${target.host}|${target.effectivePort}|${verb}`;
+    if (allowOnce.has(onceKey)) {
+      return { allowed: true, via: 'allow-once', host: target.host, port: target.effectivePort, method: verb };
+    }
+    const deniedHosts = denied.get(scope);
+    if (deniedHosts !== undefined && deniedHosts.has(target.host)) {
+      throw bad(SANDBOX_ERRORS.EGRESS_NOT_WHITELISTED, `${target.host} was denied for run ${runId}`, { host: target.host });
+    }
+    if (ask === null) {
+      throw bad(SANDBOX_ERRORS.EGRESS_ASK_UNAVAILABLE, 'no human channel available for an egress decision', { host: target.host });
+    }
+    const request: Record<string, unknown> = { runId, host: target.host, port: target.effectivePort, method: verb, url: target.url };
+    if (tenantKey !== null) request.tenant = tenantKey;
+    const decision = ask(request) as Record<string, unknown> | null | undefined;
+    const kind = decision && decision.decision;
+    if (!(EGRESS_DECISIONS as readonly unknown[]).includes(kind)) {
+      throw bad(SANDBOX_ERRORS.EGRESS_BAD_DECISION, `unknown egress decision ${String(kind)}`);
+    }
+    if (kind === 'allow-once') {
+      allowOnce.set(onceKey, true);
+      return { allowed: true, via: 'ask', host: target.host, port: target.effectivePort, method: verb };
+    }
+    if (kind === 'deny') {
+      const hosts = deniedHosts ?? new Set<string>();
+      hosts.add(target.host);
+      denied.set(scope, hosts);
+      throw bad(SANDBOX_ERRORS.EGRESS_NOT_WHITELISTED, `${target.host} was denied for run ${runId}`, { host: target.host });
+    }
+    const chosen = decision as Record<string, unknown>;
+    let expiresAt: string | null = null;
+    if (kind === 'allow-until') {
+      if (typeof chosen.deadline !== 'string') throw bad(SANDBOX_ERRORS.EGRESS_BAD_DEADLINE, 'allow-until requires a deadline');
+      expiresAt = chosen.deadline;
+    }
+    const ruleInput: Record<string, unknown> = {
+      host: target.host,
+      port: target.port,
+      expiresAt,
+      grantedBy: 'human',
+      note: chosen.note ?? null,
+    };
+    if (tenantKey !== null) ruleInput.tenant = tenantKey;
+    const rule = createEgressRule(ruleInput, nowMs);
+    whitelist.update((draft) => ({ ...draft, entries: [...draft.entries, rule] }));
+    return {
+      allowed: true,
+      via: kind === 'allow-until' ? 'allow-until' : 'allow-forever',
+      host: target.host,
+      port: target.effectivePort,
+      method: verb,
+    };
+  }
+
+  return {
+    authorize,
+    isAllowOnceActive: (key) => allowOnce.has(key),
+    deniedHosts: (runId, tenant) => {
+      const key = tenant === undefined || tenant === null || tenant === '' ? runId : `${runId}|${tenant}`;
+      return [...(denied.get(key) ?? [])];
+    },
+  };
+}

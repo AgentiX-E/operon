@@ -7,7 +7,7 @@ import {
   evaluatedFact, releaseRequestedFact, releaseApprovedFact,
   materializeApiSkillWhitelist,
 } from '../src/index.mjs';
-import { createMemoryWhitelistStore } from '../../sandbox/src/index.mjs';
+import { createMemoryWhitelistStore } from '../../sandbox/dist/index.js';
 
 const isCode = (code) => (err) => err.code === code;
 

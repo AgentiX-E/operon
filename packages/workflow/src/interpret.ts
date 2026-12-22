@@ -1,0 +1,295 @@
+// Pure step interpreter for a compiled workflow program.
+//
+// `stepOnce` reads no clock, no random source and no I/O other than the
+// injected function registry. It returns the next pc, the next state, the
+// observable effect (which the runtime journals) and at most one fault. That
+// makes replay byte-identical instead of merely similar.
+
+import { WorkflowError, WORKFLOW_ERRORS } from './errors.js';
+import { evaluate, evaluationOrLiteral } from './expr.js';
+import { hash } from './hash.js';
+import { setOwn } from './own.js';
+import type {
+  CompiledDefinition, CompiledInstruction, CompiledProgram, Effect, Fault, FunctionRegistry,
+  OutboxRecord, RunProgramResult, RunState, StepArgs, StepResult, WaitingState,
+} from './types.js';
+
+export function initialState(input: unknown = null): RunState {
+  return { input, vars: {}, output: null, outbox: [] };
+}
+
+function faultOf(err: unknown, instruction: CompiledInstruction): Fault {
+  const source = err as {
+    type?: unknown; code?: unknown; message?: string; status?: unknown; retryable?: unknown;
+  };
+  const type = typeof source.type === 'string'
+    ? source.type
+    : typeof source.code === 'string' ? source.code : WORKFLOW_ERRORS.RUNTIME;
+  const fault: Fault = {
+    type,
+    title: source.message as string,
+    status: typeof source.status === 'number' ? source.status : null,
+    retryable: source.retryable === true,
+  };
+  if (instruction.handler !== undefined) fault.handler = instruction.handler;
+  return fault;
+}
+
+interface LoopIterator {
+  items: unknown[];
+  index: number;
+  each: string;
+}
+
+interface ChildResult {
+  status?: string;
+  output?: unknown;
+  childRunId?: string;
+  title?: string;
+  cached?: boolean;
+}
+
+export function stepOnce({ program, pc, state, functions = {}, interrupt = null }: StepArgs): StepResult {
+  const instruction = program.code[pc];
+  if (instruction === undefined) return { pc, state, done: true, effect: null, fault: null };
+  const vars = state.vars;
+
+  try {
+    switch (instruction.op) {
+      case 'set': {
+        const bindings = instruction.bindings as Record<string, unknown>;
+        const next: Record<string, unknown> = { ...vars };
+        for (const [key, expr] of Object.entries(bindings)) {
+          if (expr !== null && typeof expr === 'object' && 'start' in expr && 'each' in expr) {
+            const spec = expr as { start: unknown; each: unknown };
+            const list = evaluate(spec.start, { input: state.input, vars, output: state.output });
+            if (!Array.isArray(list)) {
+              throw new WorkflowError(WORKFLOW_ERRORS.EXPRESSION_FAILED, `${key} did not resolve to an array`);
+            }
+            setOwn(next, key, { items: list, index: 0, each: spec.each });
+          } else {
+            setOwn(next, key, evaluate(expr, { input: state.input, vars, output: state.output }));
+          }
+        }
+        return {
+          pc: pc + 1,
+          done: false,
+          state: { ...state, vars: next },
+          effect: { kind: 'set', keys: Object.keys(bindings) },
+          fault: null,
+        };
+      }
+      case 'call': {
+        const name = instruction.name as string;
+        const fn = functions[name];
+        if (typeof fn !== 'function') {
+          throw new WorkflowError(WORKFLOW_ERRORS.TOOL_UNRESOLVED, `unknown function ${name}`);
+        }
+        const args: Record<string, unknown> = {};
+        for (const [key, expr] of Object.entries(instruction.with as Record<string, unknown>)) {
+          setOwn(args, key, evaluate(expr, { input: state.input, vars, output: state.output }));
+        }
+        const result = fn(args, { input: state.input, vars, output: state.output });
+        const out = instruction.out ?? null;
+        const next = instruction.out ? { ...vars, [instruction.out]: result } : vars;
+        return {
+          pc: pc + 1,
+          done: false,
+          state: { ...state, vars: next, output: instruction.out ? result : state.output },
+          effect: { kind: 'call', name, out, resultDigest: hash(result) },
+          fault: null,
+        };
+      }
+      case 'jmpIfNot': {
+        const ctx = { input: state.input, vars, output: state.output };
+        const target = instruction.target as string;
+        if (evaluate(instruction.when, ctx)) {
+          return { pc: pc + 1, done: false, state, effect: { kind: 'branch', taken: false }, fault: null };
+        }
+        return {
+          pc: program.labels[target] as number,
+          done: false, state, effect: { kind: 'jump', target }, fault: null,
+        };
+      }
+      case 'jmp': {
+        const target = instruction.target as string;
+        return { pc: program.labels[target] as number, done: false, state, effect: { kind: 'jump', target }, fault: null };
+      }
+      case 'forCheck': {
+        const iterKey = instruction.iter as string;
+        const iter = vars[iterKey] as LoopIterator | undefined;
+        const target = instruction.target as string;
+        if (!iter || iter.index >= iter.items.length) {
+          return {
+            pc: program.labels[target] as number,
+            done: false, state, effect: { kind: 'jump', target }, fault: null,
+          };
+        }
+        const bound = { ...vars, [iter.each]: iter.items[iter.index] };
+        return { pc: pc + 1, done: false, state: { ...state, vars: bound }, effect: { kind: 'iterate', index: iter.index }, fault: null };
+      }
+      case 'forNext': {
+        const iterKey = instruction.iter as string;
+        const iter = vars[iterKey] as LoopIterator;
+        return {
+          pc: pc + 1,
+          done: false,
+          state: { ...state, vars: { ...vars, [iterKey]: { ...iter, index: iter.index + 1 } } },
+          effect: { kind: 'forNext', index: iter.index + 1 },
+          fault: null,
+        };
+      }
+      case 'raise': {
+        const err = new WorkflowError(WORKFLOW_ERRORS.RAISED, instruction.title as string, { type: instruction.type });
+        err.type = instruction.type;
+        err.status = instruction.status;
+        err.retryable = false;
+        throw err;
+      }
+      case 'wait': {
+        const key = instruction.key as string;
+        if (interrupt && interrupt.key === key) {
+          return {
+            pc: pc + 1,
+            done: false,
+            state: { ...state, vars: { ...vars, [key]: interrupt.payload ?? null } },
+            effect: { kind: 'resume', key },
+            fault: null,
+          };
+        }
+        const waiting: WaitingState = {
+          key,
+          kind: instruction.listen ? 'listen' : 'wait',
+          on: instruction.on ?? null,
+          until: instruction.until ?? null,
+        };
+        return {
+          pc,
+          done: false,
+          state,
+          waiting,
+          effect: { kind: instruction.listen ? 'listen' : 'wait', key },
+          fault: null,
+        };
+      }
+      case 'emit': {
+        const ctx = { input: state.input, vars, output: state.output };
+        const event = instruction.event as Record<string, unknown>;
+        const seq = state.outbox.length;
+        const record: OutboxRecord = {
+          eventId: hash({ name: instruction.name, event, seq }).slice(0, 16),
+          type: event.type as string,
+          source: (event.source ?? 'operon://workflow') as string,
+          data: evaluationOrLiteral(event.data ?? null, ctx),
+          seq,
+        };
+        return {
+          pc: pc + 1,
+          done: false,
+          state: { ...state, outbox: [...state.outbox, record] },
+          effect: { kind: 'emit', type: record.type, eventId: record.eventId },
+          fault: null,
+        };
+      }
+      case 'runChild': {
+        const child = instruction.child as { namespace: string; name: string; version: string };
+        const key = `run:${child.namespace}/${child.name}@${child.version}`;
+        const fn = functions[key];
+        if (typeof fn !== 'function') {
+          throw new WorkflowError(WORKFLOW_ERRORS.RUNTIME_UNDECLARED, `undeclared child workflow ${key}`);
+        }
+        const ctx = { input: state.input, vars, output: state.output };
+        const args: Record<string, unknown> = {};
+        for (const [k, expr] of Object.entries(instruction.input as Record<string, unknown>)) {
+          setOwn(args, k, evaluate(expr, ctx));
+        }
+        const result = fn({ ...args, taskPath: instruction.name, timeoutTicks: instruction.timeoutTicks }, ctx) as
+          ChildResult | null | undefined;
+        if (result && result.status === 'pending') {
+          const childRunId = result.childRunId as string;
+          return {
+            pc,
+            done: false,
+            state,
+            waiting: { key: `child:${childRunId}`, kind: 'child', childRunId, childKey: key },
+            effect: { kind: 'childSpawn', key, childRunId },
+            fault: null,
+          };
+        }
+        if (!result || result.status !== 'completed') {
+          const status = result?.status;
+          const code = status === 'cancelled' ? WORKFLOW_ERRORS.CHILD_CANCELLED
+            : status === 'timedOut' ? WORKFLOW_ERRORS.CHILD_TIMEOUT
+              : WORKFLOW_ERRORS.CHILD_FAILED;
+          const err = new WorkflowError(code, result?.title ?? `child run failed: ${key}`, { childRunId: result?.childRunId ?? null });
+          err.type = code;
+          err.status = code === WORKFLOW_ERRORS.CHILD_CANCELLED ? 499
+            : code === WORKFLOW_ERRORS.CHILD_TIMEOUT ? 504 : 502;
+          err.retryable = code === WORKFLOW_ERRORS.CHILD_FAILED;
+          throw err;
+        }
+        const next = instruction.out ? { ...vars, [instruction.out]: result.output } : vars;
+        return {
+          pc: pc + 1,
+          done: false,
+          state: { ...state, vars: next, output: result.output ?? state.output },
+          effect: { kind: 'childRun', key, childRunId: result.childRunId ?? null, cached: Boolean(result.cached) },
+          fault: null,
+        };
+      }
+      case 'runIsolated':
+        throw new WorkflowError(WORKFLOW_ERRORS.SANDBOX_DISABLED, 'sandbox-bound run requires an injected sandbox provider');
+      case 'end':
+        return { pc, done: true, state, effect: null, fault: null };
+      default:
+        throw new WorkflowError(WORKFLOW_ERRORS.DEFINITION_INVALID, `unknown instruction op ${String(instruction.op)}`);
+    }
+  } catch (err) {
+    const fault = faultOf(err, instruction);
+    if (fault.handler !== undefined) {
+      const nextVars = {
+        ...vars,
+        __fault: { type: fault.type, title: fault.title, status: fault.status, retryable: fault.retryable },
+      };
+      return {
+        pc: program.labels[fault.handler] as number,
+        done: false,
+        state: { ...state, vars: nextVars },
+        effect: { kind: 'catch', at: fault.handler },
+        fault: null,
+      };
+    }
+    return { pc, done: false, state, effect: null, fault };
+  }
+}
+
+/** Drive a compiled program to completion, a wait, or a fault. */
+export function runProgram(
+  compiled: CompiledDefinition,
+  input: unknown,
+  functions: FunctionRegistry = {},
+  { maxSteps = 10000 }: { maxSteps?: number } = {},
+): RunProgramResult {
+  const program: CompiledProgram = compiled.program;
+  let state = initialState(input);
+  let pc = 0;
+  const trace: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < maxSteps; i += 1) {
+    const step = stepOnce({ program, pc, state, functions });
+    const effect: Effect | null = step.effect;
+    trace.push({ pc, ...(effect ?? {}) });
+    state = step.state;
+    if (step.done) return { status: 'completed', state, trace, pc, fault: null };
+    if (step.fault) return { status: 'failed', state, trace, pc, fault: step.fault };
+    if (step.waiting) return { status: 'waiting', state, trace, pc, waiting: step.waiting, fault: null };
+    pc = step.pc;
+  }
+  return {
+    status: 'failed',
+    state,
+    trace,
+    pc,
+    waiting: null,
+    fault: { type: WORKFLOW_ERRORS.STEP_LIMIT, title: 'step limit exceeded', status: null, retryable: false },
+  };
+}

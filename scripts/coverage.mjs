@@ -8,7 +8,7 @@
 // is mocked and nothing is excluded.
 
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,13 +48,15 @@ for (const file of readdirSync(rawDir).filter((f) => f.endsWith('.json'))) {
     const pathname = decodeURIComponent(new URL(script.url).pathname);
     if (!pathname.startsWith(srcRoot)) continue;
     const rel = pathname.slice(root.length + 1);
-    const sourceEntry = /^packages\/[^/]+\/src\/.+\.mjs$/.test(rel)
-      || /^packages\/specs\/dist\/index\.js$/.test(rel);
+    const distMatch = /^(packages\/[^/]+)\/dist\/(.+)\.js$/.exec(rel);
+    const tsSource = distMatch ? join(root, distMatch[1], 'src', `${distMatch[2]}.ts`) : null;
+    const isTsModule = tsSource !== null && existsSync(tsSource);
+    const sourceEntry = /^packages\/[^/]+\/src\/.+\.mjs$/.test(rel) || isTsModule;
     if (!sourceEntry) continue;
-    // Compiled TypeScript packages are measured on the exact artifact Node
-    // executes (dist/index.js); the row is labelled with its single TypeScript
-    // source so the source-file census stays one entry per module.
-    const display = rel === 'packages/specs/dist/index.js' ? 'packages/specs/src/index.ts' : rel;
+    // Compiled TypeScript packages are measured on the exact artifacts Node
+    // executes (dist/*.js); each row is labelled with its TypeScript source so
+    // the source-file census stays one entry per module.
+    const display = isTsModule ? `${distMatch[1]}/src/${distMatch[2]}.ts` : rel;
     if (!files.has(display)) files.set(display, { path: rel, spans: [], runs: [], functions: new Map(), blocks: new Map() });
     const executed = (script.functions ?? []).some((fn) => (fn.ranges ?? []).some((r) => r.count > 0));
     if (!executed) continue; // a process that merely parsed the module observes nothing
