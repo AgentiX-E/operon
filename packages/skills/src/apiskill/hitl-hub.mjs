@@ -16,6 +16,7 @@
 import { ASK_ANSWER_FIELDS } from '@agentix-e/operon-specs';
 import { hash } from '../hash.mjs';
 import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.mjs';
+import { assertAccessDisclosure, validateDisclosureAnnotations } from './access-disclosure.mjs';
 
 export const HITL_TASK_KINDS = Object.freeze(['release', 'ask', 'authorization']);
 export const HITL_TASK_STATUSES = Object.freeze(['open', 'answered', 'cancelled', 'expired']);
@@ -132,6 +133,9 @@ export function createHitlHub(options = {}) {
     if (!isText(task.subjectDigest)) throw inputError('HITL task needs a subjectDigest');
     if (task.prompt !== undefined && !isObject(task.prompt)) throw inputError('HITL prompt must be an object');
     if (task.binding !== undefined && !isObject(task.binding)) throw inputError('HITL binding must be an object');
+    if (isObject(task.prompt) && task.prompt.disclosure !== undefined) {
+      assertAccessDisclosure(task.prompt.disclosure);
+    }
     const title = task.title === undefined ? task.kind : task.title;
     if (!isText(title)) throw inputError('HITL title must be a non-empty string');
     const requestedBy = task.requestedBy === undefined ? null : task.requestedBy;
@@ -226,7 +230,7 @@ export function createHitlHub(options = {}) {
       if (field !== 'answerId' && input[field] !== undefined) askPayload[field] = input[field];
     }
     const replayKey = `${task.id}\u0000${input.answerId}`;
-    const digest = hash({ ...normalized, ask: askPayload });
+    const digest = hash({ ...normalized, ask: askPayload, annotations: input.annotations ?? null });
     const prior = replays.get(replayKey);
     if (prior !== undefined) {
       if (prior !== digest) {
@@ -263,6 +267,14 @@ export function createHitlHub(options = {}) {
       return refuse(API_SKILL_ERRORS.HITL_ANSWER_INVALID, 'by is required');
     }
 
+    let normalizedAnnotations = null;
+    if (isObject(task.prompt) && task.prompt.disclosure !== undefined) {
+      const validated = validateDisclosureAnnotations(task.prompt.disclosure,
+        input.annotations === undefined ? [] : input.annotations);
+      if (validated.ok !== true) return refuse(validated.code, validated.message);
+      normalizedAnnotations = validated.annotations;
+    }
+
     let extraAnswer = {};
     if (onDecision !== undefined) {
       const decision = onDecision(snapshot(task), input);
@@ -279,6 +291,7 @@ export function createHitlHub(options = {}) {
       }
     }
 
+    if (normalizedAnnotations !== null) extraAnswer = { ...extraAnswer, annotations: normalizedAnnotations };
     const recorded = {
       answerId: input.answerId,
       revision: normalized.revision,

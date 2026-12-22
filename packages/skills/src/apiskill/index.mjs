@@ -63,6 +63,11 @@ export {
   requestMappingTask, mappingAnswerValidator, submitMappingAnswer,
 } from './access-mapping.mjs';
 export {
+  ACCESS_DISCLOSURE_SCHEMA, ACCESS_RELEASE_PURPOSE, AccessDisclosureError,
+  buildAccessDisclosure, assertAccessDisclosure, validateDisclosureAnnotations,
+  requestAccessReleaseTask, accessReleaseValidator,
+} from './access-disclosure.mjs';
+export {
   ASK_DECISION_SCHEMA, buildAskTask, openAskTask, askDecisionValidator, askTaskView,
 } from './ask-contract.mjs';
 export {
