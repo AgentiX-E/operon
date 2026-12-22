@@ -10,9 +10,13 @@
 // certificates required and verified against the CA).
 
 import { createServer as createHttpServer } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
 import { STORAGE_ERRORS } from '@agentix-e/operon-specs';
-import { NODE_ERRORS, NodeError } from './errors.mjs';
+import type { Position, StorageIdempotency, StoragePort, StorageRequest } from '@agentix-e/operon-specs';
+import { NODE_ERRORS, NodeError } from './errors.js';
+import type { NodeHttpServer, NodeTlsMaterial } from './types.js';
 
 export const NODE_HTTP_DEFAULTS = Object.freeze({
   host: '127.0.0.1',
@@ -22,11 +26,31 @@ export const NODE_HTTP_DEFAULTS = Object.freeze({
 
 export const NODE_HTTP_ROUTES = Object.freeze(['GET /node/position', 'POST /node/append']);
 
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const isPem = (value) => typeof value === 'string' && value.trim().length > 0;
-const configError = (message) => new NodeError(NODE_ERRORS.CONFIG, message);
+type ServerStorage = Pick<StoragePort, 'position' | 'append'>;
 
-const STATUS = Object.freeze({
+interface TlsInput {
+  readonly key?: unknown;
+  readonly cert?: unknown;
+  readonly ca?: unknown;
+}
+
+interface NodeServerOptions {
+  readonly storage?: ServerStorage;
+  readonly host?: string;
+  readonly port?: number;
+  readonly tls?: TlsInput | null;
+  readonly maxBodyBytes?: number;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const isPem = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim().length > 0;
+const isStorage = (value: unknown): value is ServerStorage =>
+  isObject(value) && typeof value.position === 'function' && typeof value.append === 'function';
+const configError = (message: string): NodeError => new NodeError(NODE_ERRORS.CONFIG, message);
+
+const STATUS: Readonly<Record<string, number>> = Object.freeze({
   [NODE_ERRORS.REQUEST_INVALID]: 400,
   [NODE_ERRORS.JOB_INVALID]: 400,
   [STORAGE_ERRORS.SCHEMA]: 400,
@@ -38,54 +62,56 @@ const STATUS = Object.freeze({
   [STORAGE_ERRORS.UNSUPPORTED]: 409,
 });
 
-function tlsMaterial(tls) {
+function tlsMaterial(tls: unknown): NodeTlsMaterial | null {
   if (tls === null) return null;
   if (!isObject(tls)) throw configError('tls must be an object with key and cert');
-  if (!isPem(tls.key) || !isPem(tls.cert)) {
+  const { key, cert, ca } = tls;
+  if (!isPem(key) || !isPem(cert)) {
     throw configError('tls key and cert must be non-empty PEM strings');
   }
-  if (tls.ca !== undefined && tls.ca !== null && !isPem(tls.ca)) {
+  if (ca !== undefined && ca !== null && !isPem(ca)) {
     throw configError('tls ca must be a non-empty PEM string or null');
   }
-  return Object.freeze({ key: tls.key, cert: tls.cert, ca: tls.ca ?? null });
+  return Object.freeze({ key, cert, ca: ca ?? null });
 }
 
-async function readBody(req, maxBodyBytes) {
-  const chunks = [];
+async function readBody(req: IncomingMessage, maxBodyBytes: number): Promise<string> {
+  const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
-    size += chunk.length;
+    const buffer = chunk as Buffer;
+    size += buffer.length;
     if (size > maxBodyBytes) {
       throw new NodeError(NODE_ERRORS.REQUEST_INVALID, 'request body exceeds the byte limit', { maxBodyBytes });
     }
-    chunks.push(chunk);
+    chunks.push(buffer);
   }
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function send(res, status, payload) {
+function send(res: ServerResponse, status: number, payload: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json' });
   res.end(JSON.stringify(payload));
 }
 
-function refuse(res, status, code, message) {
+function refuse(res: ServerResponse, status: number, code: string, message: string): void {
   send(res, status, { ok: false, code, message });
 }
 
 export function createNodeServer({
   storage, host = NODE_HTTP_DEFAULTS.host, port = NODE_HTTP_DEFAULTS.port, tls = null,
   maxBodyBytes = NODE_HTTP_DEFAULTS.maxBodyBytes,
-} = {}) {
-  if (!isObject(storage) || typeof storage.position !== 'function' || typeof storage.append !== 'function') {
+}: NodeServerOptions = {}): NodeHttpServer {
+  if (!isStorage(storage)) {
     throw new TypeError('node server requires a storage with position() and append()');
   }
   if (!Number.isInteger(maxBodyBytes) || maxBodyBytes < 1) {
     throw configError('maxBodyBytes must be a positive integer');
   }
   const secure = tlsMaterial(tls);
-  const listener = async (req, res) => {
+  const listener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
-      const path = req.url.split('?')[0];
+      const path = req.url!.split('?')[0];
       if (path === '/node/position') {
         if (req.method !== 'GET') {
           refuse(res, 405, NODE_ERRORS.METHOD_NOT_ALLOWED, 'position only accepts GET');
@@ -104,7 +130,7 @@ export function createNodeServer({
           refuse(res, 400, NODE_ERRORS.REQUEST_INVALID, 'append needs a JSON object body');
           return;
         }
-        let body;
+        let body: unknown;
         try {
           body = JSON.parse(raw);
         } catch {
@@ -115,19 +141,21 @@ export function createNodeServer({
           refuse(res, 400, NODE_ERRORS.REQUEST_INVALID, 'append body must be a JSON object');
           return;
         }
-        const request = {
-          epoch: body.epoch ?? 0,
-          expectedPosition: body.expectedPosition === undefined ? null : body.expectedPosition,
+        const request: StorageRequest<unknown> = {
+          epoch: (body.epoch ?? 0) as number,
+          expectedPosition: (body.expectedPosition === undefined ? null : body.expectedPosition) as Position | null,
           body: body.body,
         };
-        if (body.idempotency !== undefined) request.idempotency = body.idempotency;
+        if (body.idempotency !== undefined) request.idempotency = body.idempotency as StorageIdempotency;
         send(res, 200, { ok: true, receipt: await storage.append(request) });
         return;
       }
       refuse(res, 404, NODE_ERRORS.ROUTE_UNKNOWN, `unknown route ${req.method} ${path}`);
     } catch (err) {
-      const code = typeof err?.code === 'string' ? err.code : NODE_ERRORS.INTERNAL;
-      refuse(res, STATUS[code] ?? 500, code, typeof err?.message === 'string' ? err.message : 'internal error');
+      const details = err as { code?: unknown; message?: unknown } | null | undefined;
+      const code = typeof details?.code === 'string' ? details.code : NODE_ERRORS.INTERNAL;
+      const message = typeof details?.message === 'string' ? details.message : 'internal error';
+      refuse(res, STATUS[code] ?? 500, code, message);
     }
   };
 
@@ -145,7 +173,7 @@ export function createNodeServer({
     listen: () => new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(port, host, () => {
-        const address = server.address();
+        const address = server.address() as AddressInfo;
         resolve({ host, port: address.port, url: `${protocol}://${host}:${address.port}` });
       });
     }),

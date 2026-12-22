@@ -21,14 +21,14 @@
 // Malformed jobs or serve configuration exit 2; named refusals exit 1; success 0.
 
 import { readFileSync } from 'node:fs';
-import { NODE_ERRORS } from '../src/errors.mjs';
-import { resolveCapabilities, capabilityEcho } from '../src/capabilities.mjs';
-import { createNodeStorage } from '../src/storage.mjs';
-import { createAssembly } from '../src/assembly.mjs';
-import { createNodeServer } from '../src/http.mjs';
+import { NODE_ERRORS } from '../dist/errors.js';
+import { resolveCapabilities, capabilityEcho } from '../dist/capabilities.js';
+import { createNodeStorage } from '../dist/storage.js';
+import { createAssembly } from '../dist/assembly.js';
+import { createNodeServer } from '../dist/http.js';
 import {
   loadServeConfig, loadTlsMaterial, parseServeArgs, resolveServeOptions, startServe,
-} from '../src/serve.mjs';
+} from '../dist/serve.js';
 
 const output = (value, code) => {
   process.stdout.write(`${JSON.stringify(value)}\n`);

@@ -6,49 +6,66 @@
 // and gateway packages are wired by the host, not by this module.
 
 import { STORAGE_METHODS } from '@agentix-e/operon-specs';
-import { NodeError, NODE_ERRORS } from './errors.mjs';
+import type { StoragePort } from '@agentix-e/operon-specs';
+import { NodeError, NODE_ERRORS } from './errors.js';
 import {
   CAPABILITY_BITS, capabilityEcho, assertEcho, resolveCapabilities,
-} from './capabilities.mjs';
+} from './capabilities.js';
+import type { AssemblyOptions, CapabilityBit, OperonAssembly } from './types.js';
 
-export const CLOCKS = Object.freeze(['logical', 'injected']);
-export const SANDBOX_TIERS = Object.freeze(['S0', 'S1', 'S2', 'S3', 'S4']);
+export const CLOCKS = Object.freeze(['logical', 'injected'] as const);
+export const SANDBOX_TIERS = Object.freeze(['S0', 'S1', 'S2', 'S3', 'S4'] as const);
 
-const fail = (code, message, details = {}) => new NodeError(code, message, details);
-const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+type Clock = (typeof CLOCKS)[number];
+type SandboxTier = (typeof SANDBOX_TIERS)[number];
 
-export function validateStoragePort(storage) {
+const fail = (code: string, message: string, details: Record<string, unknown> = {}): NodeError =>
+  new NodeError(code, message, details);
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const isClock = (value: unknown): value is Clock =>
+  typeof value === 'string' && (CLOCKS as readonly string[]).includes(value);
+
+const isSandboxTier = (value: unknown): value is SandboxTier =>
+  typeof value === 'string' && (SANDBOX_TIERS as readonly string[]).includes(value);
+
+export function validateStoragePort(storage: unknown): StoragePort {
   if (storage === null || typeof storage !== 'object') {
     throw fail(NODE_ERRORS.STORAGE_PORT, 'storage must be an object implementing StoragePort');
   }
-  const missing = STORAGE_METHODS.filter((method) => typeof storage[method] !== 'function');
+  const record = storage as Record<string, unknown>;
+  const missing = STORAGE_METHODS.filter((method) => typeof record[method] !== 'function');
   if (missing.length > 0) {
     throw fail(NODE_ERRORS.STORAGE_PORT, `storage is missing ${missing.join(', ')}`, { missing });
   }
-  return storage;
+  return storage as StoragePort;
 }
 
-export function createAssembly(options = {}) {
+export function createAssembly(options: unknown = {}): OperonAssembly {
   if (!isPlainObject(options)) throw fail(NODE_ERRORS.ASSEMBLY_SCHEMA, 'assembly options must be an object');
   const {
     capabilities,
     storage,
     clock = 'logical',
     sandboxTier = 'S0',
-    onReady = async () => {},
-    onClose = async () => {},
+    onReady = async (): Promise<void> => {},
+    onClose = async (): Promise<void> => {},
   } = options;
   const deployment = resolveCapabilities(capabilities);
   const port = validateStoragePort(storage);
-  if (!CLOCKS.includes(clock)) throw fail(NODE_ERRORS.ASSEMBLY_SCHEMA, `clock must be one of ${CLOCKS.join(', ')}`, { clock });
-  if (!SANDBOX_TIERS.includes(sandboxTier)) {
+  if (!isClock(clock)) throw fail(NODE_ERRORS.ASSEMBLY_SCHEMA, `clock must be one of ${CLOCKS.join(', ')}`, { clock });
+  if (!isSandboxTier(sandboxTier)) {
     throw fail(NODE_ERRORS.ASSEMBLY_SCHEMA, `sandboxTier must be one of ${SANDBOX_TIERS.join(', ')}`, { sandboxTier });
   }
   if (typeof onReady !== 'function') throw fail(NODE_ERRORS.ASSEMBLY_SCHEMA, 'onReady must be a function');
   if (typeof onClose !== 'function') throw fail(NODE_ERRORS.ASSEMBLY_SCHEMA, 'onClose must be a function');
+  const readyHook = onReady as NonNullable<AssemblyOptions['onReady']>;
+  const closeHook = onClose as NonNullable<AssemblyOptions['onClose']>;
 
   const echo = capabilityEcho(deployment.bits);
-  let lifecycle = 'created';
+  let lifecycle: 'created' | 'ready' | 'closed' = 'created';
 
   return Object.freeze({
     capabilities: echo,
@@ -60,24 +77,24 @@ export function createAssembly(options = {}) {
     storage: port,
     clock,
     sandboxTier,
-    get state() {
+    get state(): 'created' | 'ready' | 'closed' {
       return lifecycle;
     },
-    async ready() {
+    async ready(): Promise<Readonly<Record<CapabilityBit, boolean>>> {
       if (lifecycle === 'closed') throw fail(NODE_ERRORS.STOPPED, 'assembly is closed');
       if (lifecycle === 'created') {
-        await onReady({ capabilities: echo, clock, sandboxTier });
+        await readyHook({ capabilities: echo, clock, sandboxTier });
         lifecycle = 'ready';
       }
       return echo;
     },
-    async close() {
+    async close(): Promise<boolean> {
       if (lifecycle === 'closed') return false;
-      await onClose();
+      await closeHook();
       lifecycle = 'closed';
       return true;
     },
-    assertEcho(provided) {
+    assertEcho(provided: unknown): Readonly<Record<CapabilityBit, boolean>> {
       const validated = assertEcho(provided);
       for (const bit of CAPABILITY_BITS) {
         if (validated[bit] !== echo[bit]) {

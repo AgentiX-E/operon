@@ -8,7 +8,8 @@
 // the configured window elapses.
 
 import { readFileSync } from 'node:fs';
-import { NodeError, NODE_ERRORS } from './errors.mjs';
+import { NodeError, NODE_ERRORS } from './errors.js';
+import type { NodeHttpServer, NodeTlsMaterial, ServeArgs, ServeOptions } from './types.js';
 
 export const SERVE_DEFAULTS = Object.freeze({
   host: '127.0.0.1',
@@ -40,19 +41,82 @@ const FLAGS = new Map([
   ['--tls-ca', 'tlsCa'],
 ]);
 
-const configError = (message) => new NodeError(NODE_ERRORS.CONFIG, message);
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const nonEmpty = (value) => typeof value === 'string' && value.length > 0;
+interface TlsSourceInput {
+  readonly key?: unknown;
+  readonly cert?: unknown;
+  readonly ca?: unknown;
+}
+
+interface TlsOptionsInput {
+  readonly key?: unknown;
+  readonly cert?: unknown;
+  readonly ca?: unknown;
+}
+
+interface IntegerOptionSpec {
+  readonly name: string;
+  readonly source: string;
+  readonly min: number;
+  readonly max: number;
+}
+
+interface ResolveServeInput {
+  readonly overrides?: Readonly<Record<string, unknown>> | undefined;
+  readonly env?: Readonly<Record<string, unknown>> | undefined;
+  readonly file?: Readonly<Record<string, unknown>> | null | undefined;
+}
+
+interface ServeSignalSource {
+  on(signal: string, handler: () => void): unknown;
+  off(signal: string, handler: () => void): unknown;
+}
+
+interface ServeStdout {
+  write(chunk: string): unknown;
+}
+
+interface StartServeInput {
+  readonly service?: string;
+  readonly server?: Pick<NodeHttpServer, 'listen' | 'close' | 'closeNow'>;
+  readonly options?: ServeOptions;
+  readonly signals?: ServeSignalSource | undefined;
+  readonly stdout?: ServeStdout | undefined;
+}
+
+interface StoppedResult {
+  readonly signal: string;
+  readonly forced: boolean;
+}
+
+interface ServeAddress {
+  readonly host: string;
+  readonly port: number;
+  readonly url: string;
+}
+
+interface ServedProcess {
+  readonly service: string;
+  readonly address: ServeAddress;
+  readonly stopped: Promise<StoppedResult>;
+}
+
+const configError = (message: string): NodeError => new NodeError(NODE_ERRORS.CONFIG, message);
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+const isServer = (value: unknown): value is Pick<NodeHttpServer, 'listen' | 'close' | 'closeNow'> =>
+  isObject(value) && typeof value.listen === 'function'
+  && typeof value.close === 'function' && typeof value.closeNow === 'function';
 
 /**
  * Parse CLI arguments. `--flag value` and `--flag=value` are both accepted;
  * unknown flags, stray positionals and missing values are refused instead of
  * ignored. Numeric and host values are validated by `resolveServeOptions`.
  */
-export function parseServeArgs(argv = []) {
+export function parseServeArgs(argv: readonly string[] = []): ServeArgs {
   if (!Array.isArray(argv)) throw configError('argv must be an array');
-  let config = null;
-  const overrides = {};
+  let config: string | null = null;
+  const overrides: Record<string, string> = {};
   for (let index = 0; index < argv.length; index += 1) {
     const raw = argv[index];
     if (typeof raw !== 'string') throw configError('each argument must be a string');
@@ -60,14 +124,17 @@ export function parseServeArgs(argv = []) {
     const flag = equals === -1 ? raw : raw.slice(0, equals);
     const key = FLAGS.get(flag);
     if (key === undefined) throw configError(`unknown argument ${raw}`);
-    let value;
+    let value: string | undefined;
     if (equals !== -1) {
       value = raw.slice(equals + 1);
     } else {
-      value = argv[index + 1];
-      if (typeof value === 'string') {
-        if (value.startsWith('--')) value = undefined;
-        else index += 1;
+      const candidate = argv[index + 1];
+      if (typeof candidate === 'string') {
+        if (candidate.startsWith('--')) value = undefined;
+        else {
+          value = candidate;
+          index += 1;
+        }
       }
     }
     if (typeof value !== 'string' || value === '') throw configError(`argument ${flag} needs a value`);
@@ -78,30 +145,32 @@ export function parseServeArgs(argv = []) {
 }
 
 /** Read a JSON config file for serve options. The file must hold one object. */
-export function loadServeConfig(path) {
+export function loadServeConfig(path: string): Record<string, unknown> {
   if (!nonEmpty(path)) throw configError('config path must be a non-empty string');
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(path, 'utf8'));
   } catch (error) {
-    throw configError(`cannot read config ${path}: ${error.message}`);
+    const message = (error as Error).message;
+    throw configError(`cannot read config ${path}: ${message}`);
   }
   if (!isObject(parsed)) throw configError(`config ${path} must be a JSON object`);
   return parsed;
 }
 
-function tlsSource(raw, source) {
+function tlsSource(raw: TlsSourceInput, source: string): NodeTlsMaterial | undefined {
   if (raw.key === undefined && raw.cert === undefined && raw.ca === undefined) return undefined;
-  if (!nonEmpty(raw.key) || !nonEmpty(raw.cert)) {
+  const { key, cert, ca } = raw;
+  if (!nonEmpty(key) || !nonEmpty(cert)) {
     throw configError(`tls from ${source} needs non-empty key and cert`);
   }
-  if (raw.ca !== undefined && !nonEmpty(raw.ca)) {
+  if (ca !== undefined && !nonEmpty(ca)) {
     throw configError(`tls ca from ${source} must be a non-empty string`);
   }
-  return Object.freeze({ key: raw.key, cert: raw.cert, ca: raw.ca ?? null });
+  return Object.freeze({ key, cert, ca: ca ?? null });
 }
 
-function fileTls(file) {
+function fileTls(file: Readonly<Record<string, unknown>> | null): NodeTlsMaterial | undefined {
   if (file === null || file.tls === undefined) return undefined;
   if (!isObject(file.tls)) throw configError('tls in config file must be an object');
   return tlsSource(file.tls, 'config file');
@@ -111,31 +180,36 @@ function fileTls(file) {
  * Read PEM files named by resolved TLS options. A non-null `ca` in the returned
  * material makes the listener require and verify client certificates.
  */
-export function loadTlsMaterial(tls = null) {
+export function loadTlsMaterial(tls: TlsOptionsInput | null = null): NodeTlsMaterial | null {
   if (tls === null) return null;
   if (!isObject(tls)) throw configError('tls options must be an object or null');
-  if (!nonEmpty(tls.key) || !nonEmpty(tls.cert)) {
+  const { key, cert, ca } = tls;
+  if (!nonEmpty(key) || !nonEmpty(cert)) {
     throw configError('tls options need non-empty key and cert paths');
   }
-  if (tls.ca !== undefined && tls.ca !== null && !nonEmpty(tls.ca)) {
-    throw configError('tls ca path must be a non-empty string or null');
+  let caPath: string | null = null;
+  if (ca !== undefined && ca !== null) {
+    if (!nonEmpty(ca)) {
+      throw configError('tls ca path must be a non-empty string or null');
+    }
+    caPath = ca;
   }
-  const read = (filePath, role) => {
+  const read = (filePath: string, role: string): string => {
     try {
       return readFileSync(filePath, 'utf8');
     } catch (error) {
-      throw configError(`cannot read tls ${role} ${filePath}: ${error.message}`);
+      const message = (error as Error).message;
+      throw configError(`cannot read tls ${role} ${filePath}: ${message}`);
     }
   };
-  const ca = tls.ca ?? null;
   return Object.freeze({
-    key: read(tls.key, 'key'),
-    cert: read(tls.cert, 'cert'),
-    ca: ca === null ? null : read(ca, 'ca'),
+    key: read(key, 'key'),
+    cert: read(cert, 'cert'),
+    ca: caPath === null ? null : read(caPath, 'ca'),
   });
 }
 
-function hostOption(value, source) {
+function hostOption(value: unknown, source: string): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'string' || value.length === 0 || /\s/.test(value)) {
     throw configError(`host from ${source} must be a non-empty string without whitespace`);
@@ -143,15 +217,15 @@ function hostOption(value, source) {
   return value;
 }
 
-function fileOption(value, source) {
+function fileOption(value: unknown, source: string): string | undefined {
   if (value === undefined) return undefined;
   if (!nonEmpty(value)) throw configError(`file from ${source} must be a non-empty string`);
   return value;
 }
 
-function integerOption(value, { name, source, min, max }) {
+function integerOption(value: unknown, { name, source, min, max }: IntegerOptionSpec): number | undefined {
   if (value === undefined) return undefined;
-  let parsed;
+  let parsed: number;
   if (typeof value === 'number') parsed = value;
   else if (typeof value === 'string' && /^\d+$/.test(value)) parsed = Number(value);
   else throw configError(`${name} from ${source} must be an integer`);
@@ -167,8 +241,9 @@ function integerOption(value, { name, source, min, max }) {
  * the merge so an invalid lower layer is a refusal rather than silently
  * shadowed.
  */
-export function resolveServeOptions(input = {}) {
-  if (!isObject(input)) throw configError('serve options input must be an object');
+export function resolveServeOptions(input: ResolveServeInput = {}): ServeOptions {
+  const rawInput: unknown = input;
+  if (!isObject(rawInput)) throw configError('serve options input must be an object');
   const { overrides = {}, env = {}, file = null } = input;
   if (!isObject(overrides)) throw configError('overrides must be an object');
   if (!isObject(env)) throw configError('env must be an object');
@@ -213,12 +288,11 @@ export function resolveServeOptions(input = {}) {
  */
 export async function startServe({
   service, server, options, signals = process, stdout = process.stdout,
-} = {}) {
+}: StartServeInput = {}): Promise<ServedProcess> {
   if (!nonEmpty(service)) {
     throw configError('serve needs a non-empty service name');
   }
-  if (!isObject(server) || typeof server.listen !== 'function'
-    || typeof server.close !== 'function' || typeof server.closeNow !== 'function') {
+  if (!isServer(server)) {
     throw configError('serve needs a server with listen, close and closeNow');
   }
   if (!isObject(options)) throw configError('serve needs resolved options');
@@ -227,30 +301,30 @@ export async function startServe({
   }
   if (!stdout || typeof stdout.write !== 'function') throw configError('stdout must be writable');
 
-  const emit = (event) => {
+  const emit = (event: Record<string, unknown>): void => {
     stdout.write(`${JSON.stringify({ ok: true, service, ...event })}\n`);
   };
   const address = await server.listen();
   emit({ event: 'listening', host: address.host, port: address.port, url: address.url });
 
-  let resolveStopped;
-  const stopped = new Promise((resolve) => { resolveStopped = resolve; });
-  const handlers = new Map();
+  let resolveStopped: (value: StoppedResult) => void = () => {};
+  const stopped = new Promise<StoppedResult>((resolve) => { resolveStopped = resolve; });
+  const handlers = new Map<string, () => void>();
   let closing = false;
 
-  const shutdown = (signal) => {
+  const shutdown = (signal: string): void => {
     if (closing) return;
     closing = true;
     emit({ event: 'shutdown', signal });
-    let timer = null;
-    const timeout = new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeout = new Promise<string>((resolve) => {
       timer = setTimeout(() => resolve('timeout'), options.shutdownTimeoutMs);
     });
     const graceful = Promise.resolve()
       .then(() => server.close())
       .then(() => 'closed');
     void Promise.race([graceful, timeout]).then(async (outcome) => {
-      clearTimeout(timer);
+      if (timer !== null) clearTimeout(timer);
       const forced = outcome === 'timeout';
       if (forced) await server.closeNow();
       for (const [name, handler] of handlers) signals.off(name, handler);

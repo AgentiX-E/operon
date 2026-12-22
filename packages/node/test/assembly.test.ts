@@ -3,16 +3,18 @@ import assert from 'node:assert/strict';
 import {
   CLOCKS, SANDBOX_TIERS, NODE_ERRORS,
   createAssembly, validateStoragePort, createNodeStorage,
-} from '../src/index.mjs';
+} from '../dist/index.js';
 
-const isCode = (code) => (err) => Boolean(err) && err.code === code;
+const isCode = (code: string) => (err: unknown): boolean =>
+  Boolean(err) && (err as { code?: unknown }).code === code;
 
 test('the assembly root echoes the four capability bits and runs its lifecycle hooks once', async () => {
   const storage = createNodeStorage();
-  const calls = [];
+  const calls: Array<[string, ...unknown[]]> = [];
   const assembly = createAssembly({
     storage,
-    onReady: async (info) => calls.push(['ready', info]),
+    onReady: async (info: { capabilities: Readonly<Record<string, boolean>>; clock: string; sandboxTier: string }) =>
+      calls.push(['ready', info]),
     onClose: async () => calls.push(['close']),
   });
   assert.equal(Object.isFrozen(assembly), true);
@@ -28,7 +30,7 @@ test('the assembly root echoes the four capability bits and runs its lifecycle h
   assert.equal(ready, assembly.capabilities);
   assert.equal(assembly.state, 'ready');
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0][1], {
+  assert.deepEqual(calls[0]![1], {
     capabilities: assembly.capabilities,
     clock: 'logical',
     sandboxTier: 'S0',
@@ -37,7 +39,7 @@ test('the assembly root echoes the four capability bits and runs its lifecycle h
   assert.equal(calls.length, 1);
   assert.equal(await assembly.close(), true);
   assert.equal(assembly.state, 'closed');
-  assert.equal(calls.at(-1)[0], 'close');
+  assert.equal(calls.at(-1)![0], 'close');
   assert.equal(await assembly.close(), false);
   await assert.rejects(assembly.ready(), isCode(NODE_ERRORS.STOPPED));
 });
@@ -66,11 +68,12 @@ test('the assembly root refuses an echo that drifts from its own deployment', ()
   assert.deepEqual(assembly.assertEcho({ ...assembly.capabilities }), assembly.capabilities);
   assert.throws(
     () => assembly.assertEcho({ ...assembly.capabilities, skills: true }),
-    (err) => {
-      assert.equal(err.code, NODE_ERRORS.CAPABILITY_MISSING);
-      assert.equal(err.details.bit, 'skills');
-      assert.equal(err.details.expected, false);
-      assert.equal(err.details.actual, true);
+    (err: unknown) => {
+      const e = err as { code?: unknown; details: { bit?: unknown; expected?: unknown; actual?: unknown } };
+      assert.equal(e.code, NODE_ERRORS.CAPABILITY_MISSING);
+      assert.equal(e.details.bit, 'skills');
+      assert.equal(e.details.expected, false);
+      assert.equal(e.details.actual, true);
       return true;
     },
   );
@@ -83,9 +86,10 @@ test('the assembly root validates the storage port and every assembly field', ()
   assert.throws(() => createAssembly(null), isCode(NODE_ERRORS.ASSEMBLY_SCHEMA));
   assert.throws(() => createAssembly({ capabilities: 'core' }), isCode(NODE_ERRORS.STORAGE_PORT));
   assert.throws(() => validateStoragePort(null), isCode(NODE_ERRORS.STORAGE_PORT));
-  assert.throws(() => validateStoragePort({}), (err) => {
-    assert.equal(err.code, NODE_ERRORS.STORAGE_PORT);
-    assert.equal(err.details.missing.length, 9);
+  assert.throws(() => validateStoragePort({}), (err: unknown) => {
+    const e = err as { code?: unknown; details: { missing: unknown[] } };
+    assert.equal(e.code, NODE_ERRORS.STORAGE_PORT);
+    assert.equal(e.details.missing.length, 9);
     return true;
   });
   assert.throws(() => validateStoragePort('port'), isCode(NODE_ERRORS.STORAGE_PORT));

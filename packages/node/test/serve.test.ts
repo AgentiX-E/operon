@@ -2,23 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import https from 'node:https';
+import type { IncomingMessage } from 'node:http';
+import type { RequestOptions as HttpsRequestOptions } from 'node:https';
 import net from 'node:net';
+import type { Socket } from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { NodeHttpServer, ServeOptions } from '../dist/index.js';
 import {
   NODE_ERRORS, STORAGE_ERRORS, SERVE_DEFAULTS, SERVE_SIGNALS, createNodeServer, createNodeStorage,
   loadServeConfig, loadTlsMaterial, parseServeArgs, resolveServeOptions, startServe,
-} from '../src/index.mjs';
+} from '../dist/index.js';
 
-const isCode = (code) => (err) => {
-  assert.equal(err?.code, code, `expected ${code}, got ${err?.code}: ${err?.message}`);
+const isCode = (code: string) => (err: unknown): boolean => {
+  const e = err as { code?: unknown; message?: unknown } | null | undefined;
+  assert.equal(e?.code, code, `expected ${code}, got ${String(e?.code)}: ${String(e?.message)}`);
   return true;
 };
 
-const withTempDir = async (fn) => {
+const withTempDir = async <T>(fn: (dir: string) => T | Promise<T>): Promise<T> => {
   const dir = mkdtempSync(join(tmpdir(), 'operon-node-serve-'));
   try {
     return await fn(dir);
@@ -27,23 +32,45 @@ const withTempDir = async (fn) => {
   }
 };
 
+interface LogLine {
+  readonly ok: boolean;
+  readonly service: string;
+  readonly event: string;
+  readonly host: string;
+  readonly port: number;
+  readonly url: string;
+  readonly signal: string;
+  readonly forced: boolean;
+  readonly code: string;
+}
+
+interface NodeJson {
+  ok: boolean;
+  receipt: { position: number; replayed: boolean };
+  storage: { position: number; committedPosition: number; appliedPosition: number; epoch: number };
+}
+
+const parseJson = <T>(text: string): T => JSON.parse(text) as unknown as T;
+const parseLogLine = (text: string): LogLine => parseJson<LogLine>(text);
+
 const capture = () => {
-  const chunks = [];
+  const chunks: string[] = [];
   return {
     chunks,
-    stdout: { write(chunk) { chunks.push(chunk); return true; } },
-    lines: () => chunks.join('').split('\n').filter(Boolean).map((line) => JSON.parse(line)),
+    stdout: { write(chunk: string): boolean { chunks.push(chunk); return true; } },
+    lines: (): LogLine[] => chunks.join('').split('\n').filter(Boolean).map(parseLogLine),
   };
 };
 
 const ADDRESS = Object.freeze({ host: '127.0.0.1', port: 43124, url: 'http://127.0.0.1:43124' });
-const fakeServer = (overrides = {}) => ({
+type FakeServer = Pick<NodeHttpServer, 'listen' | 'close' | 'closeNow'>;
+const fakeServer = (overrides: Partial<FakeServer> = {}): FakeServer => ({
   listen: async () => ADDRESS,
   close: async () => {},
   closeNow: async () => {},
   ...overrides,
 });
-const OPTIONS = Object.freeze({ host: '127.0.0.1', port: 0, shutdownTimeoutMs: 50, file: null, tls: null });
+const OPTIONS: ServeOptions = Object.freeze({ host: '127.0.0.1', port: 0, shutdownTimeoutMs: 50, file: null, tls: null });
 
 test('parseServeArgs accepts separated and inline flags, config and file', () => {
   const parsed = parseServeArgs([
@@ -60,7 +87,7 @@ test('parseServeArgs accepts separated and inline flags, config and file', () =>
 });
 
 test('parseServeArgs refuses malformed argument lists with E_NODE_CONFIG', () => {
-  const bad = [
+  const bad: unknown[] = [
     'not-an-array',
     [5],
     ['stray'],
@@ -74,7 +101,12 @@ test('parseServeArgs refuses malformed argument lists with E_NODE_CONFIG', () =>
     ['--config', ''],
     ['--config='],
   ];
-  for (const argv of bad) assert.throws(() => parseServeArgs(argv), isCode(NODE_ERRORS.CONFIG));
+  for (const argv of bad) {
+    assert.throws(
+      () => parseServeArgs(argv as unknown as Parameters<typeof parseServeArgs>[0]),
+      isCode(NODE_ERRORS.CONFIG),
+    );
+  }
 });
 
 test('loadServeConfig reads a JSON object and refuses missing, malformed and non-object files', async () => {
@@ -93,7 +125,10 @@ test('loadServeConfig reads a JSON object and refuses missing, malformed and non
     writeFileSync(empty, 'null');
     assert.throws(() => loadServeConfig(empty), isCode(NODE_ERRORS.CONFIG));
     assert.throws(() => loadServeConfig(''), isCode(NODE_ERRORS.CONFIG));
-    assert.throws(() => loadServeConfig(null), isCode(NODE_ERRORS.CONFIG));
+    assert.throws(
+      () => loadServeConfig(null as unknown as Parameters<typeof loadServeConfig>[0]),
+      isCode(NODE_ERRORS.CONFIG),
+    );
   });
 });
 
@@ -126,7 +161,7 @@ test('resolveServeOptions layers flags over env over file over defaults', () => 
 });
 
 test('resolveServeOptions refuses invalid option values from every source', () => {
-  const bad = [
+  const bad: unknown[] = [
     'not-an-object',
     null,
     { overrides: 'x' },
@@ -154,14 +189,19 @@ test('resolveServeOptions refuses invalid option values from every source', () =
     { file: { file: '' } },
     { file: { file: null } },
   ];
-  for (const input of bad) assert.throws(() => resolveServeOptions(input), isCode(NODE_ERRORS.CONFIG));
+  for (const input of bad) {
+    assert.throws(
+      () => resolveServeOptions(input as unknown as Parameters<typeof resolveServeOptions>[0]),
+      isCode(NODE_ERRORS.CONFIG),
+    );
+  }
 });
 
 test('startServe refuses an incomplete wiring before listening', async () => {
   const out = capture();
   const signals = new EventEmitter();
   const good = fakeServer();
-  const bad = [
+  const bad: unknown[] = [
     { service: '', server: good, options: OPTIONS, signals, stdout: out.stdout },
     { service: 'node', server: null, options: OPTIONS, signals, stdout: out.stdout },
     { service: 'node', server: { listen() {} }, options: OPTIONS, signals, stdout: out.stdout },
@@ -171,7 +211,12 @@ test('startServe refuses an incomplete wiring before listening', async () => {
     { service: 'node', server: good, options: OPTIONS, signals, stdout: {} },
     { service: 'node', server: good, options: OPTIONS, signals, stdout: null },
   ];
-  for (const input of bad) await assert.rejects(startServe(input), isCode(NODE_ERRORS.CONFIG));
+  for (const input of bad) {
+    await assert.rejects(
+      startServe(input as unknown as Parameters<typeof startServe>[0]),
+      isCode(NODE_ERRORS.CONFIG),
+    );
+  }
   assert.deepEqual(out.chunks, []);
 });
 
@@ -182,7 +227,7 @@ test('startServe announces listening and drains gracefully on the first terminat
   const running = await startServe({
     service: 'node',
     server: fakeServer({ close: async () => { closed += 1; } }),
-    options: { host: '127.0.0.1', port: 0, shutdownTimeoutMs: 500 },
+    options: { host: '127.0.0.1', port: 0, shutdownTimeoutMs: 500 } as unknown as ServeOptions,
     signals,
     stdout: out.stdout,
   });
@@ -217,7 +262,7 @@ test('startServe forces the connection closed when the drain window elapses', as
       close: () => new Promise(() => {}),
       closeNow: async () => { closeNowCalls += 1; },
     }),
-    options: { host: '127.0.0.1', port: 0, shutdownTimeoutMs: 10 },
+    options: { host: '127.0.0.1', port: 0, shutdownTimeoutMs: 10 } as unknown as ServeOptions,
     signals,
     stdout: out.stdout,
   });
@@ -225,8 +270,8 @@ test('startServe forces the connection closed when the drain window elapses', as
   const outcome = await running.stopped;
   assert.deepEqual(outcome, { signal: 'SIGTERM', forced: true });
   assert.equal(closeNowCalls, 1);
-  assert.equal(out.lines().at(-1).forced, true);
-  assert.equal(out.lines().at(-1).event, 'closed');
+  assert.equal(out.lines().at(-1)!.forced, true);
+  assert.equal(out.lines().at(-1)!.event, 'closed');
 });
 
 test('startServe propagates a listen failure without announcing readiness', async () => {
@@ -239,7 +284,7 @@ test('startServe propagates a listen failure without announcing readiness', asyn
     options: OPTIONS,
     signals,
     stdout: out.stdout,
-  }), (err) => err === failure);
+  }), (err: unknown) => err === failure);
   assert.deepEqual(out.chunks, []);
   assert.equal(signals.listenerCount('SIGTERM'), 0);
 });
@@ -252,7 +297,7 @@ test('startServe drives a real node HTTP adapter over a socket and closes on sig
   const running = await startServe({
     service: 'node',
     server,
-    options: { host: '127.0.0.1', port: 0, shutdownTimeoutMs: 500 },
+    options: { host: '127.0.0.1', port: 0, shutdownTimeoutMs: 500 } as unknown as ServeOptions,
     signals,
     stdout: out.stdout,
   });
@@ -260,16 +305,17 @@ test('startServe drives a real node HTTP adapter over a socket and closes on sig
     method: 'POST', body: JSON.stringify({ body: { step: 1 } }),
   });
   assert.equal(appended.status, 200);
-  assert.equal((await appended.json()).receipt.position, 1);
+  const responseJson = async (res: Response): Promise<NodeJson> => (await res.json()) as unknown as NodeJson;
+  assert.equal((await responseJson(appended)).receipt.position, 1);
   signals.emit('SIGTERM');
   const outcome = await running.stopped;
   assert.equal(outcome.forced, false);
-  assert.equal(out.lines().at(-1).event, 'closed');
+  assert.equal(out.lines().at(-1)!.event, 'closed');
   await server.closeNow();
 });
 
 const TLS_DIR = fileURLToPath(new URL('./fixtures/tls/', import.meta.url));
-const pem = (name) => readFileSync(join(TLS_DIR, name), 'utf8');
+const pem = (name: string): string => readFileSync(join(TLS_DIR, name), 'utf8');
 
 test('resolveServeOptions resolves TLS paths as one layer and refuses partial layers', () => {
   const flags = resolveServeOptions({
@@ -294,7 +340,7 @@ test('resolveServeOptions resolves TLS paths as one layer and refuses partial la
   });
   assert.deepEqual(flagsWin.tls, { key: 'ok.pem', cert: 'oc.pem', ca: null });
 
-  const bad = [
+  const bad: unknown[] = [
     { overrides: { tlsKey: 'k.pem' } },
     { overrides: { tlsCert: 'c.pem' } },
     { overrides: { tlsCa: 'ca.pem' } },
@@ -307,7 +353,12 @@ test('resolveServeOptions resolves TLS paths as one layer and refuses partial la
     { file: { tls: { key: 'k.pem', cert: 'c.pem', ca: '' } } },
     { file: { tls: { key: 'k.pem', cert: 'c.pem', ca: 5 } } },
   ];
-  for (const input of bad) assert.throws(() => resolveServeOptions(input), isCode(NODE_ERRORS.CONFIG));
+  for (const input of bad) {
+    assert.throws(
+      () => resolveServeOptions(input as unknown as Parameters<typeof resolveServeOptions>[0]),
+      isCode(NODE_ERRORS.CONFIG),
+    );
+  }
 });
 
 test('loadTlsMaterial reads PEM files and refuses missing files and malformed options', async () => {
@@ -326,7 +377,7 @@ test('loadTlsMaterial reads PEM files and refuses missing files and malformed op
     assert.deepEqual(loadTlsMaterial({ key, cert, ca: null }), { key: 'KEY-PEM', cert: 'CERT-PEM', ca: null });
     assert.deepEqual(loadTlsMaterial({ key, cert }), { key: 'KEY-PEM', cert: 'CERT-PEM', ca: null });
 
-    const bad = [
+    const bad: unknown[] = [
       'not-an-object',
       5,
       [],
@@ -337,16 +388,35 @@ test('loadTlsMaterial reads PEM files and refuses missing files and malformed op
       { key, cert: join(dir, 'missing.pem') },
       { key, cert, ca: join(dir, 'missing-ca.pem') },
     ];
-    for (const tls of bad) assert.throws(() => loadTlsMaterial(tls), isCode(NODE_ERRORS.CONFIG));
+    for (const tls of bad) {
+      assert.throws(
+        () => loadTlsMaterial(tls as unknown as Parameters<typeof loadTlsMaterial>[0]),
+        isCode(NODE_ERRORS.CONFIG),
+      );
+    }
   });
 });
 
-const httpsRequest = (url, { method = 'GET', headers = {}, body, ...tls } = {}) => new Promise((resolve, reject) => {
-  const req = https.request(url, { method, headers, ...tls }, (res) => {
-    const chunks = [];
-    res.on('data', (chunk) => chunks.push(chunk));
+interface ClientRequestOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  ca?: string;
+  key?: string;
+  cert?: string;
+}
+interface HttpsResult {
+  status: number | undefined;
+  body: string;
+}
+const httpsRequest = (url: string, { method = 'GET', headers = {}, body, ...tls }: ClientRequestOptions = {}): Promise<HttpsResult> => new Promise<HttpsResult>((resolve, reject) => {
+  const chunks: Buffer[] = [];
+  const requestOptions: HttpsRequestOptions = { method, headers, ...tls };
+  const onResponse = (res: IncomingMessage): void => {
+    res.on('data', (chunk: Buffer) => chunks.push(chunk));
     res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
-  });
+  };
+  const req = https.request(url, requestOptions, onResponse);
   req.on('error', reject);
   if (body !== undefined) req.write(body);
   req.end();
@@ -357,7 +427,7 @@ const CLIENT_TLS = Object.freeze({
 
 const BIN = fileURLToPath(new URL('../bin/operon-node', import.meta.url));
 
-function startChild(args, env = {}) {
+function startChild(args: readonly string[], env: Record<string, string | undefined> = {}) {
   const child = spawn(process.execPath, [BIN, ...args], {
     stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env },
   });
@@ -365,17 +435,17 @@ function startChild(args, env = {}) {
   let stderr = '';
   child.stdout.setEncoding('utf8');
   child.stderr.setEncoding('utf8');
-  child.stdout.on('data', (chunk) => { stdout += chunk; });
-  child.stderr.on('data', (chunk) => { stderr += chunk; });
-  const exited = new Promise((resolve) => {
+  child.stdout.on('data', (chunk: string) => { stdout += chunk; });
+  child.stderr.on('data', (chunk: string) => { stderr += chunk; });
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
     child.on('exit', (code, signal) => resolve({ code, signal }));
   });
-  const waitForLine = async (predicate) => {
+  const waitForLine = async (predicate: (line: LogLine) => boolean): Promise<LogLine> => {
     const deadline = Date.now() + 8000;
     while (Date.now() < deadline) {
       const lines = stdout.split('\n').filter(Boolean);
       for (const line of lines) {
-        const parsed = JSON.parse(line);
+        const parsed = parseLogLine(line);
         if (predicate(parsed)) return parsed;
       }
       if (child.exitCode !== null) break;
@@ -386,12 +456,15 @@ function startChild(args, env = {}) {
   return { child, exited, waitForLine, output: () => ({ stdout, stderr }) };
 }
 
-const runSync = (args, env = {}) => {
+const runSync = (args: readonly string[], env: Record<string, string | undefined> = {}) => {
   const result = spawnSync(process.execPath, [BIN, ...args], {
     encoding: 'utf8', input: '', env: { ...process.env, ...env },
   });
-  return { status: result.status, json: result.stdout ? JSON.parse(result.stdout) : null };
+  return { status: result.status, json: result.stdout ? parseJson<LogLine>(result.stdout) : null as LogLine | null };
 };
+
+const responseJson = async (res: Response): Promise<NodeJson> =>
+  (await res.json()) as unknown as NodeJson;
 
 test('the node binary serves the durable journal over real HTTP and exits cleanly on SIGTERM', async () => {
   await withTempDir(async (dir) => {
@@ -406,15 +479,15 @@ test('the node binary serves the durable journal over real HTTP and exits cleanl
         method: 'POST', body: JSON.stringify({ body: { task: 'a' } }),
       });
       assert.equal(appended.status, 200);
-      assert.equal((await appended.json()).receipt.position, 1);
+      assert.equal((await responseJson(appended)).receipt.position, 1);
       const position = await fetch(`${listening.url}/node/position`);
-      assert.deepEqual((await position.json()).storage, {
+      assert.deepEqual((await responseJson(position)).storage, {
         position: 1, committedPosition: 1, appliedPosition: 1, epoch: 0,
       });
       running.child.kill('SIGTERM');
       const result = await running.exited;
       assert.equal(result.code, 0);
-      const closed = JSON.parse(running.output().stdout.trim().split('\n').at(-1));
+      const closed = parseLogLine(running.output().stdout.trim().split('\n').at(-1)!);
       assert.deepEqual(closed, {
         ok: true, service: 'node', event: 'closed', signal: 'SIGTERM', forced: false,
       });
@@ -437,10 +510,10 @@ test('the node binary reads serve options and the journal path from a config fil
       const appended = await fetch(`${listening.url}/node/append`, {
         method: 'POST', body: JSON.stringify({ body: { n: 7 } }),
       });
-      assert.equal((await appended.json()).receipt.position, 1);
+      assert.equal((await responseJson(appended)).receipt.position, 1);
       running.child.kill('SIGINT');
       assert.equal((await running.exited).code, 0);
-      const closed = JSON.parse(running.output().stdout.trim().split('\n').at(-1));
+      const closed = parseLogLine(running.output().stdout.trim().split('\n').at(-1)!);
       assert.equal(closed.signal, 'SIGINT');
     } finally {
       if (running.child.exitCode === null) running.child.kill('SIGKILL');
@@ -468,7 +541,7 @@ test('the node binary serves a real mutual-TLS listener from PEM flags', async (
         body: JSON.stringify({ body: { tls: true } }), ...CLIENT_TLS,
       });
       assert.equal(ok.status, 200);
-      assert.equal(JSON.parse(ok.body).receipt.position, 1);
+      assert.equal(parseJson<NodeJson>(ok.body).receipt.position, 1);
 
       await assert.rejects(httpsRequest(`${listening.url}/node/position`, { ca: pem('ca.pem') }));
       await assert.rejects(httpsRequest(`${listening.url}/node/position`, {
@@ -485,21 +558,22 @@ test('the node binary serves a real mutual-TLS listener from PEM flags', async (
 
 test('the node binary forces shutdown and exits 1 when a drain exceeds the window', async () => {
   const running = startChild(['--serve', '--host', '127.0.0.1', '--port', '0', '--shutdown-timeout-ms', '60']);
-  let socket;
+  let socket: Socket | undefined;
   try {
     const listening = await running.waitForLine((line) => line.event === 'listening');
     // A half-sent request keeps the connection active past the drain window.
-    socket = net.connect(listening.port, '127.0.0.1');
-    await new Promise((resolve, reject) => {
-      socket.once('connect', resolve);
-      socket.once('error', reject);
+    const client = net.connect(listening.port, '127.0.0.1');
+    socket = client;
+    await new Promise<void>((resolve, reject) => {
+      client.once('connect', resolve);
+      client.once('error', reject);
     });
-    socket.write('POST /node/append HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\n\r\n{');
+    client.write('POST /node/append HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\n\r\n{');
     await new Promise((resolve) => setTimeout(resolve, 50));
     running.child.kill('SIGTERM');
     const result = await running.exited;
     assert.equal(result.code, 1);
-    const closed = JSON.parse(running.output().stdout.trim().split('\n').at(-1));
+    const closed = parseLogLine(running.output().stdout.trim().split('\n').at(-1)!);
     assert.equal(closed.event, 'closed');
     assert.equal(closed.forced, true);
   } finally {
@@ -512,47 +586,47 @@ test('the node binary refuses malformed serve invocations, bad TLS and unreadabl
   await withTempDir((dir) => {
     const badFlag = runSync(['--serve', '--bogus', '1']);
     assert.equal(badFlag.status, 2);
-    assert.equal(badFlag.json.code, NODE_ERRORS.CONFIG);
+    assert.equal(badFlag.json!.code, NODE_ERRORS.CONFIG);
 
     const stray = runSync(['--other']);
     assert.equal(stray.status, 2);
-    assert.equal(stray.json.code, NODE_ERRORS.JOB_INVALID);
+    assert.equal(stray.json!.code, NODE_ERRORS.JOB_INVALID);
 
     const badPort = runSync(['--serve', '--port', '70000']);
     assert.equal(badPort.status, 2);
-    assert.equal(badPort.json.code, NODE_ERRORS.CONFIG);
+    assert.equal(badPort.json!.code, NODE_ERRORS.CONFIG);
 
     const missingConfig = runSync(['--serve', '--config', join(dir, 'absent.json')]);
     assert.equal(missingConfig.status, 2);
-    assert.equal(missingConfig.json.code, NODE_ERRORS.CONFIG);
+    assert.equal(missingConfig.json!.code, NODE_ERRORS.CONFIG);
 
     const incomplete = runSync(['--serve', '--tls-key', join(TLS_DIR, 'server.key')]);
     assert.equal(incomplete.status, 2);
-    assert.equal(incomplete.json.code, NODE_ERRORS.CONFIG);
+    assert.equal(incomplete.json!.code, NODE_ERRORS.CONFIG);
 
     const missingKey = runSync([
       '--serve', '--tls-key', join(dir, 'no.key'), '--tls-cert', join(TLS_DIR, 'server.pem'),
     ]);
     assert.equal(missingKey.status, 2);
-    assert.equal(missingKey.json.code, NODE_ERRORS.CONFIG);
+    assert.equal(missingKey.json!.code, NODE_ERRORS.CONFIG);
 
     const missingCa = runSync([
       '--serve', '--tls-key', join(TLS_DIR, 'server.key'), '--tls-cert', join(TLS_DIR, 'server.pem'),
       '--tls-ca', join(dir, 'no-ca.pem'),
     ]);
     assert.equal(missingCa.status, 2);
-    assert.equal(missingCa.json.code, NODE_ERRORS.CONFIG);
+    assert.equal(missingCa.json!.code, NODE_ERRORS.CONFIG);
 
     // A corrupt journal fails in the serve phase with exit 1, not as a config error.
     const corrupt = join(dir, 'corrupt.json');
     writeFileSync(corrupt, '{not json');
     const badJournal = runSync(['--serve', '--file', corrupt]);
     assert.equal(badJournal.status, 1);
-    assert.equal(badJournal.json.code, STORAGE_ERRORS.SCHEMA);
+    assert.equal(badJournal.json!.code, STORAGE_ERRORS.SCHEMA);
 
     // Environment variables configure the listener as well.
     const envPort = runSync(['--serve', '--port', 'bad'], { OPERON_SERVE_PORT: '0' });
     assert.equal(envPort.status, 2);
-    assert.equal(envPort.json.code, NODE_ERRORS.CONFIG);
+    assert.equal(envPort.json!.code, NODE_ERRORS.CONFIG);
   });
 });
