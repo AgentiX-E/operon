@@ -1,0 +1,575 @@
+// Public types for @agentix-e/operon-playground.
+//
+// The runtime source is the single source of truth: every descriptor the
+// client returns is described here, and `index.ts` re-exports this module with
+// `export type *` so the package declaration surface cannot drift from the
+// implementation.
+
+import type { PLAYGROUND_VIEW_KINDS, REVIEW_DECISIONS } from '@agentix-e/operon-specs';
+
+export type PlaygroundViewKind = (typeof PLAYGROUND_VIEW_KINDS)[number];
+export type ReviewDecision = (typeof REVIEW_DECISIONS)[number];
+
+// ── HTTP edge ──────────────────────────────────────────────────────────────
+
+export interface OwnedEnvelope {
+  readonly results: readonly unknown[];
+  readonly applied: number;
+  readonly degraded: boolean;
+  readonly checks: Readonly<Record<string, unknown>>;
+  readonly explain: Readonly<Record<string, unknown>>;
+}
+
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
+
+export interface TransportOptions {
+  baseUrl: string;
+  fetchImpl?: typeof fetch;
+  session?: string | null;
+  headers?: Record<string, string>;
+  maxResponseBytes?: number;
+}
+
+export interface TransportRequest {
+  method?: HttpMethod;
+  path: string;
+  body?: Record<string, unknown> | null;
+  session?: string | null;
+  idempotencyKey?: string | null;
+}
+
+export interface StreamRequest {
+  path: string;
+  session?: string | null;
+  lastEventId?: string | null;
+}
+
+export interface Transport {
+  readonly baseUrl: string;
+  request(req?: TransportRequest): Promise<unknown>;
+  requestEnvelope(req?: TransportRequest): Promise<OwnedEnvelope>;
+  stream(req: StreamRequest): Promise<Response>;
+}
+
+// ── SSE ────────────────────────────────────────────────────────────────────
+
+export interface SseFrame {
+  readonly id: string;
+  readonly event: string;
+  readonly data: string;
+}
+
+export interface SseDecodeResult {
+  count: number;
+  lastEventId: string;
+  retry: number | null;
+}
+
+// ── AG-UI client model ─────────────────────────────────────────────────────
+
+export interface AguiModel {
+  readonly hasSnapshot: boolean;
+  readonly state: unknown;
+  readonly messages: readonly Record<string, unknown>[];
+  readonly interrupts: Readonly<Record<string, Record<string, unknown>>>;
+  readonly answered: Readonly<Record<string, string>>;
+  readonly needsSnapshot: string | null;
+}
+
+export type AguiEventType =
+  | 'STATE_SNAPSHOT'
+  | 'STATE_DELTA'
+  | 'MESSAGES_SNAPSHOT'
+  | 'MESSAGES_DELTA'
+  | 'CUSTOM';
+
+export interface AguiEvent {
+  type: AguiEventType;
+  snapshot?: unknown;
+  delta?: unknown;
+  messages?: readonly Record<string, unknown>[];
+  message?: Record<string, unknown>;
+  name?: string;
+  value?: Record<string, unknown>;
+}
+
+export type AguiApplyStatus = 'applied' | 'resync' | 'ignored';
+
+export interface AguiApplyResult {
+  model: AguiModel;
+  status: AguiApplyStatus;
+  reason?: string;
+}
+
+export interface OpenInterrupt {
+  interruptId: string;
+  question: Record<string, unknown>;
+}
+
+export interface AnswerInput {
+  interruptId: string;
+  optionValue?: unknown;
+  value?: unknown;
+  freeText?: string;
+}
+
+export interface AnswerBody {
+  answerId: string;
+  questionId: unknown;
+  questionHash: unknown;
+  generation: unknown;
+  optionValue?: unknown;
+  freeText?: string;
+  value?: unknown;
+}
+
+export interface AnswerResult {
+  folded: boolean;
+  answerId: string;
+  body: AnswerBody | null;
+  event: AguiEvent | null;
+}
+
+// ── Session stream ─────────────────────────────────────────────────────────
+
+export interface StreamSyncOptions {
+  lastEventId?: string | null;
+  onEvent?: ((event: Record<string, unknown>) => void) | null;
+}
+
+export interface StreamSyncResult {
+  readonly resync: boolean;
+  readonly reason: string | null;
+  readonly views: Record<string, unknown>;
+  readonly lsn: number;
+  readonly cursor: string | null;
+  readonly ended: boolean;
+  readonly applied: number;
+}
+
+export interface ViewSnapshot {
+  readonly viewId: string;
+  readonly lsn: number;
+  readonly payload: unknown;
+  readonly digest?: string;
+  readonly [key: string]: unknown;
+}
+
+export interface ActionRequest {
+  actionId: string;
+  runId?: string | null;
+  resource?: unknown;
+  args?: unknown;
+}
+
+export interface AnswerRequest {
+  runId: string;
+  interruptId: string;
+  body: Record<string, unknown>;
+}
+
+export interface SessionStream {
+  sync(opts?: StreamSyncOptions): Promise<StreamSyncResult>;
+  fetchView(view: { viewId: string }): Promise<ViewSnapshot>;
+  postAction(action: ActionRequest): Promise<unknown>;
+  answerInterrupt(input: AnswerRequest): Promise<unknown>;
+}
+
+// ── Views ──────────────────────────────────────────────────────────────────
+
+export interface ViewAction {
+  readonly id: string;
+  readonly labelKey: string;
+  readonly requires: string | null;
+}
+
+export interface EnabledViewAction extends ViewAction {
+  readonly enabled: boolean;
+}
+
+export interface ViewRegion {
+  readonly id: string;
+  readonly role: 'region' | 'toolbar' | 'note';
+  readonly labelKey: string;
+  readonly actions?: readonly EnabledViewAction[];
+  readonly params?: Readonly<Record<string, unknown>>;
+}
+
+export interface ViewPayload {
+  kind: string;
+  lsn: number;
+  data: unknown;
+  actions?: ViewAction[];
+  redacted?: string[];
+}
+
+export interface ValidatedView {
+  readonly viewId: string;
+  readonly kind: PlaygroundViewKind;
+  readonly lsn: number;
+  readonly data: unknown;
+  readonly actions: readonly ViewAction[];
+  readonly redacted: readonly string[];
+}
+
+export interface PlanTreeNode {
+  readonly id: string;
+  readonly role: 'treeitem';
+  readonly level: number;
+  readonly posInSet: number;
+  readonly setSize: number;
+  readonly parentId: string | null;
+  readonly labelKey: string;
+  readonly params: Readonly<{ path: string; kind: string }>;
+  readonly tabIndex: 0 | -1;
+}
+
+export interface PlanTree {
+  readonly role: 'tree';
+  readonly nodes: readonly PlanTreeNode[];
+}
+
+export interface CandidateLine {
+  readonly pointer: string;
+  readonly line: number;
+  readonly content: string;
+}
+
+export interface CandidateModel {
+  readonly file: 'skill.steps';
+  readonly count: number;
+  readonly lines: readonly CandidateLine[];
+}
+
+export interface ViewModel {
+  readonly viewId: string;
+  readonly kind: PlaygroundViewKind;
+  readonly lsn: number;
+  readonly locale: string;
+  readonly direction: 'ltr' | 'rtl';
+  readonly data: unknown;
+  readonly titleKey: string;
+  readonly regions: readonly ViewRegion[];
+  readonly tree: PlanTree | null;
+  readonly candidate: CandidateModel | null;
+  readonly review: ReviewDocument | null;
+}
+
+// ── Render tree ────────────────────────────────────────────────────────────
+
+export interface RenderText {
+  readonly kind: 'text';
+  readonly text: string;
+}
+
+export interface RenderElement {
+  readonly kind: 'element';
+  readonly tag: string;
+  readonly attrs: Readonly<Record<string, string>>;
+  readonly children: readonly RenderNode[];
+}
+
+export type RenderNode = RenderText | RenderElement;
+
+export interface TreeOptions {
+  collapsed?: readonly string[] | null;
+}
+
+export interface TypeAheadOptions extends TreeOptions {
+  labels?: Record<string, unknown> | null;
+}
+
+export interface RenderOptions extends TreeOptions {
+  focusId?: string | null;
+  review?: ReviewLayoutOptions;
+}
+
+// ── Panels ─────────────────────────────────────────────────────────────────
+
+export interface PanelView {
+  readonly viewId: string;
+  readonly kind: string;
+  readonly lsn: number;
+}
+
+export interface Panel {
+  readonly viewId: string;
+  readonly kind: string;
+  readonly lsn: number;
+  readonly tabId: string;
+  readonly panelId: string;
+  readonly active: boolean;
+  readonly tabIndex: 0 | -1;
+}
+
+export interface PanelLayout {
+  readonly activeViewId: string | null;
+  readonly panels: readonly Panel[];
+  readonly overflow: readonly string[];
+}
+
+// ── Review ─────────────────────────────────────────────────────────────────
+
+export interface ReviewLine {
+  readonly kind: 'context' | 'add' | 'delete';
+  readonly content: string;
+}
+
+export interface ReviewHunk {
+  readonly oldStart: number;
+  readonly newStart: number;
+  readonly lines: readonly ReviewLine[];
+}
+
+export interface ReviewFile {
+  readonly path: string;
+  readonly status: string;
+  readonly hunks: readonly ReviewHunk[];
+}
+
+export interface ReviewReply {
+  readonly author: string | null;
+  readonly body: string;
+}
+
+export interface ReviewAnchor {
+  readonly file: string;
+  readonly line: number;
+  readonly quote: string;
+}
+
+export interface ReviewThread {
+  readonly id: string;
+  readonly status: 'open' | 'closed' | 'orphaned';
+  readonly anchor: ReviewAnchor;
+  readonly replies: readonly ReviewReply[];
+  readonly resolvedBy: string | null;
+}
+
+export interface ReviewDocument {
+  readonly reviewId: string;
+  readonly revision: string | number;
+  readonly digest: string;
+  readonly status: string;
+  readonly agentAlive: boolean;
+  readonly openCount: number;
+  readonly files: readonly ReviewFile[];
+  readonly threads: readonly ReviewThread[];
+}
+
+export interface ReviewComposer {
+  readonly file: string;
+  readonly line: number;
+  readonly draft: string;
+}
+
+export interface ReviewPendingItem {
+  readonly file: string;
+  readonly line: number;
+  readonly body: string;
+}
+
+export interface ReviewLayoutOptions {
+  activeFile?: string | null;
+  draft?: string;
+  replies?: Record<string, unknown>;
+  composer?: unknown;
+  pending?: unknown;
+}
+
+export interface ReviewFileLayout {
+  readonly path: string;
+  readonly status: string;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly threads: number;
+  readonly openThreads: number;
+  readonly active: boolean;
+}
+
+export interface ReviewRow {
+  readonly id: string;
+  readonly hunkIndex: number;
+  readonly kind: 'context' | 'add' | 'delete';
+  readonly oldLine: number | null;
+  readonly newLine: number | null;
+  readonly marker: string;
+  readonly content: string;
+  readonly commentable: boolean;
+  readonly threadIds: readonly string[];
+}
+
+export interface ReviewLayoutThread {
+  readonly id: string;
+  readonly file: string;
+  readonly line: number;
+  readonly quote: string;
+  readonly status: 'open' | 'closed' | 'orphaned';
+  readonly replies: readonly ReviewReply[];
+  readonly replyCount: number;
+  readonly resolvedBy: string | null;
+  readonly replyDraft: string;
+}
+
+export interface ReviewLayout {
+  readonly reviewId: string;
+  readonly revision: string | number;
+  readonly digest: string;
+  readonly status: string;
+  readonly agentAlive: boolean;
+  readonly openCount: number;
+  readonly activeFile: string | null;
+  readonly files: readonly ReviewFileLayout[];
+  readonly rows: readonly ReviewRow[];
+  readonly threads: readonly ReviewLayoutThread[];
+  readonly counts: Readonly<{ files: number; threads: number; open: number; closed: number; orphaned: number }>;
+  readonly draft: string;
+  readonly composer: ReviewComposer | null;
+  readonly pending: readonly ReviewPendingItem[];
+}
+
+export interface ReviewDraftRef {
+  reviewId: string;
+  revision: string | number;
+  digest: string;
+}
+
+export interface DraftStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export interface ReviewDrafts {
+  save(input: ReviewDraftRef & { draft: string }): void;
+  load(ref: ReviewDraftRef): string | null;
+  discard(ref: ReviewDraftRef): void;
+  saveReply(input: ReviewDraftRef & { threadId: string; draft: string }): void;
+  loadReply(ref: ReviewDraftRef, threadId: string): string | null;
+  discardReply(ref: ReviewDraftRef, threadId: string): void;
+  saveThread(input: ReviewDraftRef & { file: string; line: number; draft: string }): void;
+  loadThread(ref: ReviewDraftRef, file: string, line: number): string | null;
+  discardThread(ref: ReviewDraftRef, file: string, line: number): void;
+  savePending(input: ReviewDraftRef & { items: readonly ReviewPendingItem[] }): void;
+  loadPending(ref: ReviewDraftRef): readonly ReviewPendingItem[];
+  discardPending(ref: ReviewDraftRef): void;
+}
+
+export interface SyncedReviewDrafts extends ReviewDrafts {
+  pull(): Promise<number>;
+  idle(): Promise<void>;
+}
+
+export interface SyncedReviewDraftsOptions {
+  storage: DraftStorage;
+  transport: Pick<Transport, 'request'>;
+  onError?: ((error: unknown) => void) | null;
+  journal?: DraftStorage | null;
+}
+
+// ── Linkage bus ────────────────────────────────────────────────────────────
+
+export interface SelectionReceipt {
+  readonly viewId: string;
+  readonly selection: Readonly<Record<string, unknown>>;
+  readonly digest: string;
+  readonly response: unknown;
+}
+
+export interface SelectionClient {
+  select(input: { viewId: string; selection: Record<string, unknown> }): Promise<SelectionReceipt>;
+  currentSelection(viewId: string): SelectionReceipt | null;
+}
+
+// ── Product entries ────────────────────────────────────────────────────────
+
+export interface BuildState {
+  readonly phase: string;
+  readonly runId: string | null;
+  readonly usedTokens: number;
+  readonly generation: number;
+  readonly definitionDigest: string | null;
+  readonly diagnostics: readonly unknown[];
+  readonly repairRounds: number;
+  readonly steps: readonly unknown[];
+}
+
+export interface BuildEntry {
+  getState(): BuildState;
+  submit(goal: string): Promise<BuildState>;
+  inspect(runId?: string | null): Promise<BuildState>;
+  planDiff(input: { runId?: string | null; from: number; to: number }): Promise<{ from: number; to: number; changes: readonly unknown[] }>;
+  trigger(input?: { runId?: string | null; definitionDigest?: string | null }): Promise<Record<string, unknown>>;
+  replan(input: { runId?: string | null; reason: string }): Promise<Record<string, unknown>>;
+}
+
+export interface LearnState {
+  readonly phase: string;
+  readonly runs: readonly { runId: string; lsn: number; outcome: string | null }[];
+  readonly selected: readonly string[];
+  readonly candidate: LearnCandidate | null;
+  readonly verdict: string;
+  readonly refusal: string | null;
+  readonly registeredDigest: string | null;
+}
+
+export interface LearnCandidate {
+  readonly digest: string;
+  readonly steps: readonly unknown[];
+  readonly holdout: { readonly with: number; readonly without: number };
+  readonly lift: number;
+  readonly refusals: readonly unknown[];
+  readonly contexts: readonly unknown[];
+}
+
+export interface LearnEntry {
+  getState(): LearnState;
+  listHistory(opts?: { afterLsn?: number }): Promise<readonly { runId: string; lsn: number; outcome: string | null }[]>;
+  select(runIds: readonly string[]): readonly string[];
+  induce(opts?: { context?: Record<string, unknown> | null }): Promise<Record<string, unknown>>;
+  register(input: { reviewToken: string; evidence: Record<string, unknown> }): Promise<Record<string, unknown>>;
+}
+
+export interface ExtractorState {
+  readonly status: 'pending' | 'running' | 'done' | 'failed';
+  readonly produced: number;
+}
+
+export interface ImportItem {
+  readonly path: string;
+  readonly gates: readonly { readonly gate: string; readonly passed: boolean; readonly code: string | null }[];
+  readonly sandbox: { readonly tier: string; readonly exitCode: number; readonly stdoutDigest: string } | null;
+  readonly accepted: boolean;
+  readonly refusal: string | null;
+}
+
+export interface ImportState {
+  readonly phase: string;
+  readonly uri: string | null;
+  readonly kind: string | null;
+  readonly extractors: Readonly<Record<string, ExtractorState>> | null;
+  readonly progress: Readonly<Record<string, number>> | null;
+  readonly items: readonly ImportItem[];
+}
+
+export interface ImportEntry {
+  getState(): ImportState;
+  ingest(input: { uri: string; kind: string }): Promise<ImportState>;
+  viewWiki(input: { path: string }): Promise<readonly { path: string; digest: string; sources: readonly unknown[]; aliases: readonly unknown[] }[]>;
+}
+
+export interface ImproveState {
+  readonly phase: string;
+  readonly digest: string | null;
+  readonly editId: string | null;
+  readonly proposal: unknown;
+  readonly evaluation: unknown;
+  readonly rejectedCount: number;
+  readonly suppressed: boolean;
+}
+
+export interface ImproveEntry {
+  getState(): ImproveState;
+  propose(input: { digest: string; failureRunIds: readonly string[] }): Promise<Record<string, unknown>>;
+  evaluate(opts?: { digest?: string | null; editId?: string | null; trials?: number }): Promise<Record<string, unknown>>;
+}
