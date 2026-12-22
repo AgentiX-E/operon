@@ -1442,6 +1442,19 @@ test('VALIDATE enforces structure, operations, bindings and cycles with typed co
   assert.equal(validateSkill(nested, catalog).ok, true);
   nested.steps[1]!.inputs.body.items[0]!.id = '{{input.nope}}';
   assert.throws(() => validateSkill(nested, catalog), errorOf(API_SKILL_ERRORS.UNRESOLVED_BINDING));
+
+  // Template scanning accepts non-matches (empty content, unclosed, a single
+  // brace, no opening) and repeated bindings, while overlapping prefixes are
+  // still read as a binding.
+  const literals = JSON.parse(JSON.stringify(two));
+  literals.steps[1]!.inputs.body = {
+    empty: '{{}}', unclosed: '{{oops', single: '{{x}y}}', none: 'plain text',
+    repeated: '{{steps.a.outputs.id}} and {{steps.a.outputs.id}}',
+  };
+  assert.equal(validateSkill(literals, catalog).ok, true);
+  const overlapping = JSON.parse(JSON.stringify(two));
+  overlapping.steps[1]!.inputs.body.link = '{{{steps.a.outputs.id}}';
+  assert.throws(() => validateSkill(overlapping, catalog), errorOf(API_SKILL_ERRORS.UNRESOLVED_BINDING));
 });
 
 test('VALIDATE rejects inline code and credential-shaped literals', () => {

@@ -98,11 +98,26 @@ function checkBindings(
   order: Map<string, number>,
 ): void {
   if (typeof value === 'string') {
-    const pattern = /\{\{([^}]+)\}\}/g;
-    let match = pattern.exec(value);
-    while (match !== null) {
-      checkExpression(match[1]!.trim(), stepIndex, skill, order);
-      match = pattern.exec(value);
+    // Scan linearly instead of /\{\{([^}]+)\}\}/g: a string with many '{{'
+    // prefixes and no closing '}}' backtracks quadratically in the regex engine
+    // (CodeQL js/polynomial-redos). Semantics match the regex: '{{', one or more
+    // non-'}' characters, then '}}'; a failed candidate advances one character
+    // so overlapping '{{' prefixes are still considered.
+    let cursor = 0;
+    let close = -1;
+    while (cursor < value.length) {
+      const open = value.indexOf('{{', cursor);
+      if (open === -1) break;
+      const contentStart = open + 2;
+      if (close < contentStart) close = value.indexOf('}', contentStart);
+      if (close === -1) break;
+      if (close === contentStart || value[close + 1] !== '}') {
+        cursor = open + 1;
+        continue;
+      }
+      checkExpression(value.slice(contentStart, close).trim(), stepIndex, skill, order);
+      cursor = close + 2;
+      close = -1;
     }
     return;
   }
