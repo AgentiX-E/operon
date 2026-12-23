@@ -128,6 +128,7 @@ export interface GatewayOptions {
   actions?: ActionPath | null | undefined;
   drafts?: unknown;
   sessions?: unknown;
+  settle?: unknown;
 }
 
 export interface OpenStreamInput {
@@ -191,11 +192,12 @@ export class Gateway {
   #actions: ActionPath | null;
   #drafts: DraftsPort | null;
   #sessionsPort: SessionsPort | null;
+  #settle: (() => Promise<void> | void) | null;
 
   constructor(options: GatewayOptions = {}) {
     const {
       views, bus, state = null, enabled, capabilities = null, retain = 64,
-      actions = null, drafts = null, sessions = null,
+      actions = null, drafts = null, sessions = null, settle = null,
     } = options;
     if (!views) throw fail(STREAM_ERRORS.CONFIG, 'a gateway needs a view registry', {});
     if (!bus) throw fail(STREAM_ERRORS.CONFIG, 'a gateway needs a linkage bus', {});
@@ -207,6 +209,9 @@ export class Gateway {
     if (sessions !== null && (typeof sessions !== 'object' || Array.isArray(sessions) || typeof (sessions as SessionsPort).get !== 'function')) {
       throw fail(STREAM_ERRORS.CONFIG, 'a sessions port provides get(handle)', {});
     }
+    if (settle !== null && typeof settle !== 'function') {
+      throw fail(STREAM_ERRORS.CONFIG, 'a gateway settle hook is a function when present', {});
+    }
     const active = capabilities === null ? (enabled ?? true) : gatewayEnabledFrom(capabilities);
     this.views = views;
     this.bus = bus;
@@ -216,6 +221,16 @@ export class Gateway {
     this.#actions = actions;
     this.#drafts = drafts === null ? null : (drafts as DraftsPort);
     this.#sessionsPort = sessions === null ? null : (sessions as SessionsPort);
+    this.#settle = settle === null ? null : (settle as () => Promise<void> | void);
+  }
+
+  /**
+   * The host's commit barrier. A host whose stores write through an
+   * asynchronous port injects `settle` here so the HTTP edge can await it
+   * before answering a POST; without one this resolves immediately.
+   */
+  async settle(): Promise<void> {
+    if (this.#settle !== null) await this.#settle();
   }
 
   openSession(sessionId: string): { sessionId: string } {

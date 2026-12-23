@@ -70,8 +70,9 @@ const KEY_CHARS = /^[A-Za-z0-9._:%~!*'()-]+$/;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
-const validKey = (key: unknown): key is string => typeof key === 'string'
+export const isValidDraftKey = (key: unknown): key is string => typeof key === 'string'
   && key.length >= 1 && key.length <= DRAFT_KEY_MAX && KEY_CHARS.test(key);
+const validKey = isValidDraftKey;
 const closed = (object: Record<string, unknown>, keys: string[]): boolean => Object.keys(object).length === keys.length
   && keys.every((key) => Object.hasOwn(object, key));
 const define = <T>(object: Record<string, T>, key: string, value: T): void => {
@@ -80,11 +81,11 @@ const define = <T>(object: Record<string, T>, key: string, value: T): void => {
   });
 };
 
-const digestOf = (subject: DraftSubject): string => createHash('sha256')
+const digestOfNormalized = (subject: DraftSubject): string => createHash('sha256')
   .update(`${subject.sub}\u0000${subject.tenant ?? ''}`)
   .digest('hex');
 
-function normalizeSubject(subject: unknown): DraftSubject {
+export function normalizeDraftSubject(subject: unknown): DraftSubject {
   if (!isPlainObject(subject) || !nonEmpty(subject.sub)) {
     fail(HOST_ERRORS.INPUT, 'a draft subject carries a non-empty sub');
   }
@@ -92,6 +93,11 @@ function normalizeSubject(subject: unknown): DraftSubject {
     fail(HOST_ERRORS.INPUT, 'a draft subject tenant is a string when present');
   }
   return subject as DraftSubject;
+}
+
+/** The per-user bucket key: SHA-256 over sub and tenant, never either plaintext. */
+export function draftBucketDigest(subject: unknown): string {
+  return digestOfNormalized(normalizeDraftSubject(subject));
 }
 
 const emptyData = (): DraftFile => ({ version: DRAFT_FILE_VERSION, users: Object.create(null) as Record<string, DraftBucket> });
@@ -180,7 +186,7 @@ export function createFileDraftStore(options: FileDraftStoreOptions = {}): FileD
 
   /** The user's revision, live entries and tombstones, all frozen copies. */
   function list(subject: unknown): DraftListState {
-    const digest = digestOf(normalizeSubject(subject));
+    const digest = digestOfNormalized(normalizeDraftSubject(subject));
     const bucket = data.users[digest];
     if (!bucket) {
       return Object.freeze({
@@ -198,7 +204,7 @@ export function createFileDraftStore(options: FileDraftStoreOptions = {}): FileD
 
   /** Store a bounded draft string. False when the user is at the entry cap. */
   function set(subject: unknown, key: unknown, value: unknown): boolean {
-    const digest = digestOf(normalizeSubject(subject));
+    const digest = digestOfNormalized(normalizeDraftSubject(subject));
     if (!validKey(key)) fail(HOST_ERRORS.INPUT, "a draft key is 1.." + DRAFT_KEY_MAX + " characters of [A-Za-z0-9._:%~!*'()-]");
     if (typeof value !== 'string') fail(HOST_ERRORS.INPUT, 'a draft value is a string');
     if (value.length > DRAFT_VALUE_MAX) fail(HOST_ERRORS.INPUT, 'a draft value holds at most ' + DRAFT_VALUE_MAX + ' characters');
@@ -216,7 +222,7 @@ export function createFileDraftStore(options: FileDraftStoreOptions = {}): FileD
 
   /** Delete one live draft, leaving a tombstone; true only when it existed. */
   function del(subject: unknown, key: unknown): boolean {
-    const digest = digestOf(normalizeSubject(subject));
+    const digest = digestOfNormalized(normalizeDraftSubject(subject));
     if (!validKey(key)) fail(HOST_ERRORS.INPUT, "a draft key is 1.." + DRAFT_KEY_MAX + " characters of [A-Za-z0-9._:%~!*'()-]");
     const bucket = data.users[digest];
     if (!bucket || !Object.hasOwn(bucket.entries, key)) return false;

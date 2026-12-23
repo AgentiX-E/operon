@@ -65,7 +65,7 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => valu
 const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 const handleDigest = (handle: string): string => createHash('sha256').update(handle).digest('hex');
 
-function normalizeSubject(subject: unknown): Readonly<SessionSubject> {
+export function normalizeSubject(subject: unknown): Readonly<SessionSubject> {
   if (!isPlainObject(subject) || !nonEmpty(subject.sub)) {
     fail(HOST_ERRORS.INPUT, 'a session subject carries a non-empty sub');
   }
