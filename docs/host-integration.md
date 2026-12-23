@@ -1,0 +1,209 @@
+# Host integration guide
+
+This guide shows how a host service embeds the public Operon packages without
+copying package internals or depending on any one storage, model or review
+backend. Every snippet imports only from built package output and has been run
+against the repository build.
+
+## 1. Async host driver for workflow calls
+
+`stepOnce` is deliberately synchronous: it reads no clock, random source or I/O
+and returns the next program counter, state, effect and at most one fault. When
+a host capability must be awaited (database, remote engine, approval service),
+keep `stepOnce` authoritative and resolve only `call` instructions first:
+compute the call arguments with `evaluate`, await the host handler, then feed
+the resolved value back to `stepOnce` through a one-entry registry so the step
+still records the canonical `{ kind: 'call', name, out, resultDigest }` effect.
+
+```js
+import {
+  compileDefinition, evaluate, initialState, stepOnce,
+} from '@agentix-e/operon-workflow';
+
+async function runProgramAsync(program, functions, input = null) {
+  let pc = 0;
+  let state = initialState(input);
+  let resolved = null;
+  for (;;) {
+    const instruction = program.code[pc];
+    if (instruction?.op === 'call' && resolved === null) {
+      const env = { input: state.input, vars: state.vars, output: state.output };
+      const args = {};
+      for (const [key, expr] of Object.entries(instruction.with ?? {})) {
+        args[key] = evaluate(expr, env);
+      }
+      resolved = { name: instruction.name, value: await functions[instruction.name](args) };
+    }
+    const registry = resolved === null ? functions : { [resolved.name]: () => resolved.value };
+    const step = stepOnce({ program, pc, state, functions: registry });
+    if (step.fault) throw Object.assign(new Error(step.fault.title), { code: step.fault.type });
+    if (resolved !== null) resolved = null;
+    if (step.done) return step.state;
+    pc = step.pc;
+    state = step.state;
+  }
+}
+
+const compiled = compileDefinition({
+  document: { dsl: '1.1.0', namespace: 'demo', name: 'async-host-demo', version: '1.0.0' },
+  do: [
+    { set: { city: 'Paris' } },
+    { call: 'lookupWeather', with: { city: '${ .vars.city }' }, output: 'weather' },
+  ],
+});
+const finalState = await runProgramAsync(compiled.program, {
+  lookupWeather: async ({ city }) => `${city}: 18C`,
+});
+// finalState.vars -> { city: 'Paris', weather: 'Paris: 18C' }
+```
+
+For durable runs, the same effect stream is what `createRuntime` journals:
+resolve `call` effects in the host, commit the step, and resume from the
+committed position after a crash. Do not re-run a resolved call on replay.
+
+## 2. Host-owned contract injection
+
+Operon packages never import host code. A host defines its own closed contract
+set and injects implementations as functions or adapters at construction time
+(for example `functions` for workflow calls, `store` for reviews, `provider`
+for sandbox runs). Two rules keep injection honest:
+
+- **Missing capability degrades explicitly.** Return a typed outcome
+  `{ available: false, degraded: true, code }` (or the feature's typed result
+  shape) instead of throwing an untyped error or silently skipping the step.
+- **The package owns provenance.** Injected identities appear in the recorded
+  event/details (provider name, digest, step count); calls and decisions are
+  journaled with the injected implementation's identity rather than trusted
+  from caller text.
+
+`createSkillReview` follows this pattern: with no review provider injected,
+`review.review()` resolves to a degraded outcome carrying
+`E_HITL_PROVIDER_ABSENT` instead of pretending the candidate passed.
+
+## 3. Review flow integration
+
+A host combines the agent's `ReviewStore` with the skills package's
+`createSkillReview` flow. The store owns revisions, threads and decisions; the
+flow maps `/steps/<index>` pointers, archives proposals and gates registration
+on an approval from an actor other than the author.
+
+```js
+import { ReviewStore } from '@agentix-e/operon-agent';
+import { createSkillReview } from '@agentix-e/operon-skills';
+
+const store = new ReviewStore();
+const review = createSkillReview({
+  store,
+  onEvent: (event) => { /* stream review events to the UI */ },
+});
+
+const skill = {
+  path: ['refund', 'policy'],
+  name: 'refund.policy',
+  steps: [
+    { op: 'fetch', tool: 'orders.get' },
+    { op: 'verify', guard: 'amount <= limit' },
+    { op: 'post', tool: 'refunds.create' },
+  ],
+};
+
+const submitted = review.submit(skill, { revision: 'r1', author: 'alice' });
+// submitted -> { reviewId, revision: 'r1', digest, steps: 3, carried: 0, orphaned: 0 }
+
+const annotated = review.annotate({ pointer: '/steps/1', body: 'check limit source', author: 'bob' });
+const thread = review.status().threads[0];
+review.resolve({ threadId: thread.id, actor: 'bob' });
+
+const decided = review.decide({
+  decision: 'approve',
+  actor: 'bob',
+  expectedRevision: 'r1',
+  expectedDigest: review.status().digest,
+});
+// decided.ok === true; a different actor from the author is required
+// (self-approval is refused with E_REVIEW_SELF_REVIEW)
+
+const hostWiki = { put(node) { return { stored: node }; } };
+const registered = review.register({ wiki: hostWiki });
+// registered.ok === true; without an approval it refuses with E_SKILL_REVIEW_REQUIRED
+```
+
+## 4. Sandbox gateway guide
+
+Providers are registered before the registry is frozen; a late registration is
+refused with `E_REGISTRY_FROZEN` instead of changing isolation after boot.
+
+```js
+import {
+  createProviderRegistry, createSandboxGateway, resolveAdmission,
+  scriptedChannel, queuedChannel,
+} from '@agentix-e/operon-sandbox';
+
+const registry = createProviderRegistry();
+registry.register('host-tool', {
+  run: async (request) => ({ exitCode: 0, stdout: request.command.join(' '), artifacts: [] }),
+});
+registry.freeze(); // ['host-tool']
+
+const gateway = createSandboxGateway({
+  registry,
+  providerId: 'host-tool',
+  declaredTier: 'J+D',
+  available: ['J+D'],
+  profile: 'production',
+});
+const result = await gateway.run({ opId: 'op-1', command: ['/bin/echo', 'hi'] });
+// result: exitCode 0, stdoutBytes, checks { effectiveTier: 'J+D', degraded: false, providerId }
+```
+
+Contracts checked by the gateway:
+
+- `validateRunRequest` accepts a closed 11-field request
+  (`opId`, `skillDigest`, `runtime`, `intent`, `capabilities`, `command`,
+  `stdinBytes`, `mounts`, `limits`, `network`, `closureEpoch`) and refuses
+  unknown fields with `E_SANDBOX_REQUEST_INVALID`.
+- `resolveAdmission({ declared, available, profile })` picks the declared tier
+  when available and otherwise falls back only to a lower tier. Production
+  refuses tier `J` both at assembly and at resolve time with
+  `E_SANDBOX_TIER_NOT_PRODUCTION`; `degraded` is true when the effective tier
+  differs from the declared one.
+- Human-in-the-loop channels: `scriptedChannel(['approve'])` returns scripted
+  answers synchronously and refuses an exhausted queue with `E_HITL_EXHAUSTED`.
+  `queuedChannel({ timeoutMs })` returns a pending promise per `ask()`, accepts
+  answers with `answer(id, decision)`, exposes `pending()` and rejects pending
+  asks with `E_HITL_TIMEOUT` or `E_HITL_CLOSED` on `close()`.
+
+## 5. Deterministic evidence
+
+Strip wall-clock and other run-local fields before hashing, then serialize with
+the canonical JSON encoder and hash its UTF-8 bytes. Two runs with the same
+logical outcome then produce the same digest.
+
+```js
+import { createHash } from 'node:crypto';
+import { canonical, hash } from '@agentix-e/operon-workflow';
+
+function evidenceDigest(record) {
+  const { startedAt, finishedAt, durationMs, ...stable } = record;
+  const text = canonical(stable); // key-sorted, deterministic JSON
+  return { digest: hash(stable), sha256: createHash('sha256').update(text).digest('hex') };
+}
+```
+
+## 6. Error-code namespaces
+
+Each package exports its stable codes as a frozen constants object; branch on
+`error.code` (never on message text). The main vocabularies are:
+
+| Package | Constants object | Prefix / examples |
+|---|---|---|
+| `@agentix-e/operon-specs` | `SKILL_ERRORS`, `STORAGE_ERRORS`, `REVIEW_ERRORS` | `E_SKILL_*`, `E_STORAGE_*`, `E_REVIEW_*` (e.g. `E_SKILL_REVIEW_REQUIRED`, `E_REVIEW_SELF_REVIEW`) |
+| `@agentix-e/operon-workflow` | `WORKFLOW_ERRORS` | `E_WORKFLOW_*`, `E_FUNCTION_DESCRIPTOR_INVALID`, `E_TOOL_UNRESOLVED`, `E_STEP_LIMIT` |
+| `@agentix-e/operon-sandbox` | `SANDBOX_ERRORS` | `E_SANDBOX_*`, `E_EGRESS_*`, `E_APPROVAL_*`, `E_HITL_*`, `E_REGISTRY_FROZEN` |
+| `@agentix-e/operon-skills` | `SkillReviewError` / `SKILL_REVIEW_PROVIDER_ERRORS` | review-flow refusals plus provider codes `E_HITL_PROVIDER_*` |
+| `@agentix-e/operon-agent` | `COMPILER_ERRORS`, `LOOP_ERRORS`, `VERDICT_ERRORS`, `AGUI_ERRORS`, `OUTBOX_ERRORS` | review/plan/loop refusal families |
+| `@agentix-e/operon-cluster` | `CLUSTER_ERRORS` | `E_CLUSTER_*` plus HTTP status mapping via `PROBLEM_STATUS` |
+| `@agentix-e/operon-federation` | `FEDERATION_ERRORS` | `E_FEDERATION_*` |
+| `@agentix-e/operon-node` | `NODE_ERRORS`, `STORAGE_ERROR_CODES` | storage and node port refusals |
+| `@agentix-e/operon-playground` | `PLAYGROUND_ERRORS` | `E_PLAYGROUND_*` |
+| `@agentix-e/operon-skills` (API skill layer) | `API_SKILL_ERRORS` | `E_APISKILL_*` and planner/HTTP codes |

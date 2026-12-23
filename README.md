@@ -12,6 +12,7 @@ This repository contains the **external documentation** (English) and the import
 |---|---|---|
 | [`docs/architecture.md`](docs/architecture.md) | architects, reviewers, operators | the compilation pipeline, package coordinates and dependency layers, execution model, three distinct resume channels, storage topologies, the planning/decision boundary, observability and evidence, the root-cause attribution layer, and the formal layer |
 | [`docs/user-guide.md`](docs/user-guide.md) | users, workflow authors, integrators | core concepts, getting started, authoring and compiling definitions, running and resuming, generations, skills and sandboxes, configuration, APIs, failures, deployment topologies and limits |
+| [`docs/host-integration.md`](docs/host-integration.md) | host integrators | async workflow driver pattern, host-owned contract injection, review-flow integration, sandbox gateway and HITL channels, deterministic evidence, error-code namespaces |
 | [`docs/verification.md`](docs/verification.md) | evaluators | where the evidence lives and how each public claim is reproduced |
 
 ## Repository separation
