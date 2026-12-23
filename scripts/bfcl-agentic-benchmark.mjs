@@ -27,11 +27,26 @@ const option = (name, fallback = null) => {
 };
 
 const SCENARIOS = ['student', 'customer', 'healthcare', 'finance', 'notetaker'];
-const CATEGORY = 'memory_rec_sum';
 const MEMORY_ROWS = 155;
 const ANSWER_ROWS = 155;
-const FUNC_DOCS = 5;
-const FUNC_NAMES = ['memory_append', 'memory_update', 'memory_clear', 'memory_replace', 'memory_retrieve'];
+const BACKENDS = {
+  memory_rec_sum: {
+    className: 'MemoryAPI_rec_sum',
+    docFile: 'memory_rec_sum.json',
+    funcNames: ['memory_append', 'memory_update', 'memory_clear', 'memory_replace', 'memory_retrieve'],
+  },
+  memory_kv: {
+    className: 'MemoryAPI_kv',
+    docFile: 'memory_kv.json',
+    funcNames: [
+      'archival_memory_add', 'archival_memory_clear', 'archival_memory_key_search',
+      'archival_memory_list_keys', 'archival_memory_remove', 'archival_memory_replace',
+      'archival_memory_retrieve', 'core_memory_add', 'core_memory_clear', 'core_memory_key_search',
+      'core_memory_list_keys', 'core_memory_remove', 'core_memory_replace', 'core_memory_retrieve',
+      'core_memory_retrieve_all',
+    ],
+  },
+};
 
 function positiveInt(name, raw) {
   const value = Number(raw);
@@ -77,6 +92,15 @@ function readScenarioRows(file, scenario, expectedTurns) {
   return rows;
 }
 
+const backendName = option('--backend', process.env.BFCL_MEMORY_BACKEND ?? 'memory_rec_sum').trim();
+const backend = BACKENDS[backendName];
+if (backend === undefined) {
+  throw new Error(`unknown BFCL memory backend ${backendName}`);
+}
+const CATEGORY = backendName;
+const CLASS_NAME = backend.className;
+const FUNC_DOCS = backend.funcNames.length;
+const FUNC_NAMES = backend.funcNames;
 const datasetRoot = option('--dataset', process.env.BFCL_ROOT ?? '/tmp/bfcl-agentic-data');
 const outFile = option('--out', null);
 const rawScenarios = option('--scenarios', process.env.BFCL_SCENARIOS ?? SCENARIOS.join(','));
@@ -89,13 +113,13 @@ const limitPerScenario = positiveInt(
   'limitPerScenario', option('--limit-per-scenario', process.env.BFCL_LIMIT_PER_SCENARIO ?? '5'),
 );
 
-const docRows = readJsonLines(path.join(datasetRoot, 'multi_turn_func_doc', 'memory_rec_sum.json'));
+const docRows = readJsonLines(path.join(datasetRoot, 'multi_turn_func_doc', backend.docFile));
 if (docRows.length !== FUNC_DOCS) {
-  throw new Error(`memory_rec_sum.json: expected ${FUNC_DOCS} function docs, got ${docRows.length}`);
+  throw new Error(`${backend.docFile}: expected ${FUNC_DOCS} function docs, got ${docRows.length}`);
 }
 for (const doc of docRows) {
   if (typeof doc.name !== 'string' || !FUNC_NAMES.includes(doc.name)) {
-    throw new Error(`memory_rec_sum.json: unexpected function doc ${String(doc.name)}`);
+    throw new Error(`${backend.docFile}: unexpected function doc ${String(doc.name)}`);
   }
 }
 
@@ -130,7 +154,7 @@ for (const scenario of scenarios) {
       scenario,
       isPrereq: true,
       question: row.question,
-      involvedClasses: ['MemoryAPI_rec_sum'],
+      involvedClasses: [CLASS_NAME],
       functions: docRows,
       possibleAnswers: [],
     });
@@ -164,7 +188,7 @@ for (const scenario of scenarios) {
       scenario,
       isPrereq: false,
       question: row.question,
-      involvedClasses: ['MemoryAPI_rec_sum'],
+      involvedClasses: [CLASS_NAME],
       functions: docRows,
       possibleAnswers: groundTruth,
     });
@@ -216,6 +240,8 @@ const apiKey = process.env.DEEPSEEK_API_KEY ?? '';
 
 const config = {
   dataset: datasetRoot,
+  backend: backendName,
+  category: CATEGORY,
   scenarios,
   limitPerScenario,
   model,

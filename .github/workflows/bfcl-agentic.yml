@@ -16,6 +16,11 @@ name: bfcl-agentic
 on:
   workflow_dispatch:
     inputs:
+      backend:
+        description: 'Memory backend: memory_rec_sum or memory_kv'
+        required: false
+        default: 'memory_rec_sum'
+        type: string
       scenarios:
         description: 'Comma-separated memory scenarios (student, customer, healthcare, finance, notetaker)'
         required: false
@@ -101,6 +106,7 @@ jobs:
             curl -fsSL --retry 3 -o "$dir/possible_answer/$file" "$base/possible_answer/$file"
           done
           curl -fsSL --retry 3 -o "$dir/multi_turn_func_doc/memory_rec_sum.json" "$base/multi_turn_func_doc/memory_rec_sum.json"
+          curl -fsSL --retry 3 -o "$dir/multi_turn_func_doc/memory_kv.json" "$base/multi_turn_func_doc/memory_kv.json"
           for scenario in student customer healthcare finance notetaker; do
             curl -fsSL --retry 3 -o "$dir/memory_prereq_conversation/memory_$scenario.json" "$base/memory_prereq_conversation/memory_$scenario.json"
           done
@@ -108,6 +114,7 @@ jobs:
           40fc21d4528af53c6b44204def89e81515d0101654229e2c2e82bbf5f047b14f  BFCL_v4_memory.json
           2355cf8d842f94af6bcb7bfa6ad2f9e472bc6d825d6ecd45702cfc41e27d7e5d  possible_answer/BFCL_v4_memory.json
           4ceff946df00983c7f0b95d1b70ae402247f3312fb898bac9ecfa1de52f5a783  multi_turn_func_doc/memory_rec_sum.json
+          96480cd9cbd3d4a34cd8f78879bc6622731768a26e080f7a34782e36e3402287  multi_turn_func_doc/memory_kv.json
           806ac91e558e3d933e526ecc0c286e417657f76a3c9b9073eef830a532eb4eb2  memory_prereq_conversation/memory_customer.json
           3cef1f235667f479b8f45c7082247454b2129ee88fe4fbcdbc53fd2cdf495b75  memory_prereq_conversation/memory_finance.json
           56e7bd7b2e7c01efe81f1e0be85149ea3886bb2d9cb59f90e9d9e27b91f4604d  memory_prereq_conversation/memory_healthcare.json
@@ -119,6 +126,7 @@ jobs:
       - name: Run budgeted BFCL agentic memory arm
         env:
           BFCL_ROOT: ${{ runner.temp }}/bfcl-agentic
+          BFCL_MEMORY_BACKEND: ${{ inputs.backend }}
           BFCL_SCENARIOS: ${{ inputs.scenarios }}
           BFCL_LIMIT_PER_SCENARIO: ${{ inputs.limit_per_scenario }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
@@ -160,6 +168,14 @@ jobs:
               lines.push('', '| scenario | prereq total | completed | failed | notRun | snapshot SHA-256 |', '|---|---|---|---|---|---|');
               for (const [name, sc] of Object.entries(arm.prereq.scenarios)) {
                 lines.push(`| ${name} | ${sc.total} | ${sc.completed} | ${sc.failed} | ${sc.notRun} | ${sc.snapshotDigest ?? 'n/a'} |`);
+              }
+              if (arm.scenarios) {
+                lines.push('', '| scenario | total | attempted | passed | failed | notRun | accuracy | error types |',
+                  '|---|---|---|---|---|---|---|---|');
+                for (const [name, sc] of Object.entries(arm.scenarios)) {
+                  const errors = Object.entries(sc.errorsByType).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
+                  lines.push(`| ${name} | ${sc.total} | ${sc.attempted} | ${sc.passed} | ${sc.failed} | ${sc.notRun} | ${sc.accuracy === null ? 'n/a' : sc.accuracy.toFixed(4)} | ${errors} |`);
+                }
               }
               lines.push('');
             }

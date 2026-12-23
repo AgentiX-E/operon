@@ -30,20 +30,21 @@
 import { createHash } from 'node:crypto';
 import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.js';
 import { createBfclWorld } from './bfcl-exec.js';
+import { dumpBfclKvCoreMemory } from './bfcl-exec-kv.js';
 import { evaluateBfclAgentic } from './bfcl-agentic.js';
 import { decodeBfclModelStep } from './bfcl-multi-turn-run.js';
 import { toolCallArgumentText, TOOL_CHOICES } from './toolcall.js';
 import type {
   BfclAgenticArmReport, BfclAgenticEntryEvaluation, BfclAgenticFailure,
   BfclAgenticPrereqStats, BfclAgenticRunItem, BfclAgenticScenarioPrereqStats,
-  BfclAgenticScenarioStats, BfclCategoryRunStats, BfclMemoryScenario, BfclToolChoice,
-  ToolCallMessage, ToolCallStats,
+  BfclAgenticScenarioStats, BfclCategoryRunStats, BfclMemoryBackend, BfclMemoryKvState,
+  BfclMemoryScenario, BfclToolChoice, ToolCallMessage, ToolCallStats,
 } from '../types.js';
 
 export const BFCL_AGENTIC_RUN_SCHEMA = 'operon.apiskill.bfcl-agentic-run/v1';
 export const BFCL_AGENTIC_MAX_STEPS = 20;
 export const BFCL_AGENTIC_CATEGORY = 'memory_rec_sum';
-export const BFCL_AGENTIC_CATEGORIES = [BFCL_AGENTIC_CATEGORY] as const;
+export const BFCL_AGENTIC_CATEGORIES = [BFCL_AGENTIC_CATEGORY, 'memory_kv'] as const;
 export const BFCL_MEMORY_SCENARIOS = [
   'student', 'customer', 'healthcare', 'finance', 'notetaker',
 ] as const;
@@ -72,6 +73,17 @@ export const BFCL_MEMORY_INSTRUCTION_UNIFIED = '{scenario_setting}\n\n'
   + 'Here is the content of your memory system from previous interactions:\n{memory_content}\n';
 
 export const BFCL_MEMORY_NO_CONTENT_MESSAGE = 'There is no content in the memory at this point.';
+
+/** Upstream `MEMORY_BACKEND_INSTRUCTION_CORE_ARCHIVAL` for the key-value backends. */
+export const BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL = '{scenario_setting}\n\n'
+  + 'You have access to an advanced memory system, consisting of two memory types '
+  + "'Core Memory' and 'Archival Memory'. Both type of memory is persistent across multiple "
+  + 'conversations with the user, and can be accessed in a later interactions. You should actively '
+  + 'manage your memory data to keep track of important information, ensure that it is up-to-date and '
+  + 'easy to retrieve to provide personalized responses to the user later.\n\n'
+  + 'The Core memory is limited in size, but always visible to you in context. The Archival Memory '
+  + 'has a much larger capacity, but will be held outside of your immediate context due to its size.\n\n'
+  + 'Here is the content of your Core Memory from previous interactions:\n{memory_content}\n';
 
 export const BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT = 'For your final answer to the user, you must respond in this format: '
   + "{'answer': A short and precise answer to the question, 'context': A brief explanation of how "
@@ -123,7 +135,7 @@ interface NormalizedResponse {
 
 interface EpisodeOutcome {
   steps: RecordedStep[][];
-  memory: string;
+  state: MemoryState;
 }
 
 interface Selection {
@@ -134,6 +146,76 @@ interface Selection {
 
 function isScenario(value: unknown): value is BfclMemoryScenario {
   return typeof value === 'string' && SCENARIO_SET.has(value);
+}
+
+type MemoryState = string | BfclMemoryKvState;
+
+const BACKEND_SET: ReadonlySet<string> = new Set(BFCL_AGENTIC_CATEGORIES);
+
+function isBackend(value: unknown): value is BfclMemoryBackend {
+  return typeof value === 'string' && BACKEND_SET.has(value);
+}
+
+function backendClassName(category: BfclMemoryBackend): string {
+  return category === 'memory_rec_sum' ? 'MemoryAPI_rec_sum' : 'MemoryAPI_kv';
+}
+
+function isKvState(value: unknown): value is BfclMemoryKvState {
+  return isObject(value) && isObject(value.core_memory) && isObject(value.archival_memory);
+}
+
+function copyKvState(state: BfclMemoryKvState): BfclMemoryKvState {
+  const copyMap = (map: Record<string, string>): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (const [key, value] of Object.entries(map)) out[key] = String(value);
+    return out;
+  };
+  return {
+    core_memory: copyMap(state.core_memory),
+    archival_memory: copyMap(state.archival_memory),
+  };
+}
+
+/** Deterministic JSON form of a key-value memory state for snapshot digests. */
+function canonicalKvState(state: BfclMemoryKvState): string {
+  const ordered = (map: Record<string, string>): Array<[string, string]> => (
+    Object.keys(map).sort().map((key) => [key, map[key]!])
+  );
+  return JSON.stringify({
+    archival_memory: ordered(state.archival_memory),
+    core_memory: ordered(state.core_memory),
+  });
+}
+
+function initialMemoryState(category: BfclMemoryBackend): MemoryState {
+  return category === 'memory_rec_sum'
+    ? ''
+    : { core_memory: {}, archival_memory: {} };
+}
+
+function worldMemoryState(category: BfclMemoryBackend, state: MemoryState): Record<string, unknown> {
+  return category === 'memory_rec_sum'
+    ? { memory: state }
+    : { ...copyKvState(state as BfclMemoryKvState) };
+}
+
+function readWorldMemoryState(category: BfclMemoryBackend, world: ReturnType<typeof createBfclWorld>): MemoryState {
+  const state = world.state()[backendClassName(category)]!;
+  return category === 'memory_rec_sum'
+    ? (state as { memory: string }).memory
+    : copyKvState(state as unknown as BfclMemoryKvState);
+}
+
+function snapshotDigest(category: BfclMemoryBackend, state: MemoryState): string {
+  return category === 'memory_rec_sum'
+    ? sha256(state as string)
+    : sha256(canonicalKvState(state as BfclMemoryKvState));
+}
+
+function memoryPromptContent(category: BfclMemoryBackend, state: MemoryState): string {
+  return category === 'memory_rec_sum'
+    ? (state === '' ? BFCL_MEMORY_NO_CONTENT_MESSAGE : state as string)
+    : dumpBfclKvCoreMemory((state as BfclMemoryKvState).core_memory);
 }
 
 function isToolChoice(value: string): value is BfclToolChoice {
@@ -162,6 +244,36 @@ function validateMessages(turn: unknown, label: string): void {
   if (messages.length === 0) throw inputError(`${label} must contain at least one message`);
 }
 
+function sha256(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+/**
+ * Upstream `add_memory_instruction_system_prompt` for one backend and state:
+ * `MEMORY_BACKEND_INSTRUCTION_UNIFIED` for `memory_rec_sum` (empty string maps
+ * to the no-content hint) and `MEMORY_BACKEND_INSTRUCTION_CORE_ARCHIVAL` with
+ * the upstream indented core-memory dump for `memory_kv`.
+ */
+export function buildBfclMemorySystemPromptFor(
+  category: unknown,
+  scenario: unknown,
+  state: unknown,
+): string {
+  if (!isBackend(category)) throw inputError(`unknown BFCL memory backend ${String(category)}`);
+  if (!isScenario(scenario)) throw inputError(`unknown BFCL memory scenario ${String(scenario)}`);
+  if (category === 'memory_rec_sum') {
+    if (typeof state !== 'string') throw inputError('memoryContent must be a string');
+  } else if (!isKvState(state)) {
+    throw inputError('memory_kv state must declare core_memory and archival_memory maps');
+  }
+  const template = category === 'memory_rec_sum'
+    ? BFCL_MEMORY_INSTRUCTION_UNIFIED
+    : BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL;
+  return template
+    .replace('{scenario_setting}', BFCL_MEMORY_AGENT_SETTINGS[scenario])
+    .replace('{memory_content}', memoryPromptContent(category, state as MemoryState));
+}
+
 /**
  * Upstream `MEMORY_BACKEND_INSTRUCTION_UNIFIED.format(...)` with the upstream
  * `_dump_core_memory_to_context()` fallback for an empty memory string.
@@ -169,26 +281,18 @@ function validateMessages(turn: unknown, label: string): void {
 export function buildBfclMemorySystemPrompt(scenario: unknown, memoryContent: unknown): string {
   if (!isScenario(scenario)) throw inputError(`unknown BFCL memory scenario ${String(scenario)}`);
   if (typeof memoryContent !== 'string') throw inputError('memoryContent must be a string');
-  const content = memoryContent === '' ? BFCL_MEMORY_NO_CONTENT_MESSAGE : memoryContent;
-  return BFCL_MEMORY_INSTRUCTION_UNIFIED
-    .replace('{scenario_setting}', BFCL_MEMORY_AGENT_SETTINGS[scenario])
-    .replace('{memory_content}', content);
-}
-
-function sha256(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
+  return buildBfclMemorySystemPromptFor('memory_rec_sum', scenario, memoryContent);
 }
 
 function prepareQuestion(
   item: BfclAgenticRunItem,
-  memoryContent: string,
+  memoryPrompt: string,
   extraSystemPrompt: string | null,
 ): Array<Array<{ role: string; content: string }>> {
   const turns = item.question.map((turn) => turn.map((message) => ({ ...message })));
   if (!item.isPrereq) {
     turns[0]!.unshift({ role: 'system', content: BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT });
   }
-  const memoryPrompt = buildBfclMemorySystemPrompt(item.scenario, memoryContent);
   const systemPrompt = extraSystemPrompt === null
     ? memoryPrompt : `${extraSystemPrompt}\n\n${memoryPrompt}`;
   const first = turns[0]![0]!;
@@ -358,6 +462,7 @@ function validateItems(items: unknown): BfclAgenticRunItem[] {
     throw inputError('runBfclAgenticArm needs a non-empty items array');
   }
   const seen = new Set<string>();
+  let category: BfclMemoryBackend | null = null;
   const entries: unknown[] = items;
   return entries.map((item) => {
     if (!isObject(item)) throw inputError('BFCL agentic item must be an object');
@@ -367,8 +472,12 @@ function validateItems(items: unknown): BfclAgenticRunItem[] {
     }
     if (seen.has(id)) throw inputError(`duplicate BFCL agentic item id ${id}`);
     seen.add(id);
-    if (item.category !== BFCL_AGENTIC_CATEGORY) {
+    if (!isBackend(item.category)) {
       throw inputError(`unknown BFCL agentic category ${String(item.category)}`);
+    }
+    if (category === null) category = item.category;
+    else if (category !== item.category) {
+      throw inputError('runBfclAgenticArm items must share one memory backend');
     }
     if (!isScenario(item.scenario)) {
       throw inputError(`unknown BFCL memory scenario ${String(item.scenario)}`);
@@ -390,9 +499,10 @@ function validateItems(items: unknown): BfclAgenticRunItem[] {
       throw inputError('BFCL agentic scored item must have exactly one question turn');
     }
     const rawInvolved = item.involvedClasses;
+    const className = backendClassName(item.category);
     if (!Array.isArray(rawInvolved) || rawInvolved.length !== 1
-      || rawInvolved[0] !== 'MemoryAPI_rec_sum') {
-      throw inputError('BFCL memory_rec_sum item must involve MemoryAPI_rec_sum');
+      || rawInvolved[0] !== className) {
+      throw inputError(`BFCL ${item.category} item must involve ${className}`);
     }
     const initialConfig = item.initialConfig;
     if (initialConfig !== undefined && !isObject(initialConfig)) {
@@ -510,18 +620,20 @@ function assistantMessage(
 async function runEpisode(
   item: BfclAgenticRunItem,
   config: AgenticRunConfig,
-  memorySnapshot: string,
+  state: MemoryState,
+  category: BfclMemoryBackend,
 ): Promise<EpisodeOutcome> {
   const functions: Array<Record<string, unknown>> = [...item.functions];
   const world = createBfclWorld({
     involvedClasses: item.involvedClasses,
     initialConfig: {
       ...(item.initialConfig ?? {}),
-      MemoryAPI_rec_sum: { memory: memorySnapshot },
+      [backendClassName(category)]: worldMemoryState(category, state),
     },
     longContext: false,
   });
-  const turns = prepareQuestion(item, memorySnapshot, config.systemPrompt);
+  const prompt = buildBfclMemorySystemPromptFor(category, item.scenario, state);
+  const turns = prepareQuestion(item, prompt, config.systemPrompt);
   const messages: ToolCallMessage[] = [];
   const requestBase: { maxTokens?: number; temperature?: number; toolChoice?: BfclToolChoice } = {};
   if (config.maxTokens !== null) requestBase.maxTokens = config.maxTokens;
@@ -566,8 +678,7 @@ async function runEpisode(
     stepsByTurn.push(steps);
     if (forceQuit) break;
   }
-  const state = world.state().MemoryAPI_rec_sum as { memory: string };
-  return { steps: stepsByTurn, memory: state.memory };
+  return { steps: stepsByTurn, state: readWorldMemoryState(category, world) };
 }
 
 /**
@@ -587,11 +698,13 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
   if (!isObject(options)) throw inputError('runBfclAgenticArm needs an options object');
   const config = validateOptions(options);
   const items = validateItems(options.items);
+  const category = items[0]!.category;
+  const emptyState = initialMemoryState(category);
   const selection = selectItems(items, config.scenarios, config.limitPerScenario);
   const tests = selection.tests;
   const prereqs = selection.prereqs;
 
-  const snapshots = new Map<BfclMemoryScenario, string>();
+  const snapshots = new Map<BfclMemoryScenario, MemoryState>();
   const unusable = new Set<BfclMemoryScenario>();
   const prereqStats: BfclAgenticPrereqStats = {
     total: prereqs.length,
@@ -608,7 +721,7 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
       completed: 0,
       failed: 0,
       notRun: 0,
-      snapshotDigest: sha256(''),
+      snapshotDigest: snapshotDigest(category, emptyState),
     };
     prereqStats.scenarios[scenario] = scenarioStats;
   }
@@ -629,10 +742,11 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
       scenarioStats.notRun += 1;
       continue;
     }
-    const initialMemory = item.id.endsWith('-0') ? '' : (snapshots.get(item.scenario) ?? '');
+    const initialMemory = item.id.endsWith('-0')
+      ? emptyState : (snapshots.get(item.scenario) ?? emptyState);
     try {
-      const outcome = await runEpisode(item, config, initialMemory);
-      snapshots.set(item.scenario, outcome.memory);
+      const outcome = await runEpisode(item, config, initialMemory, category);
+      snapshots.set(item.scenario, outcome.state);
       prereqStats.attempted += 1;
       prereqStats.completed += 1;
       scenarioStats.completed += 1;
@@ -659,11 +773,12 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
     }
   }
   for (const scenario of selection.scenarios) {
-    prereqStats.scenarios[scenario]!.snapshotDigest = sha256(snapshots.get(scenario) ?? '');
+    prereqStats.scenarios[scenario]!.snapshotDigest =
+      snapshotDigest(category, snapshots.get(scenario) ?? emptyState);
   }
 
   const categoryStats: Record<string, BfclCategoryRunStats> = {
-    [BFCL_AGENTIC_CATEGORY]: {
+    [category]: {
       total: tests.length,
       attempted: 0,
       passed: 0,
@@ -673,7 +788,7 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
       errorsByType: {},
     },
   };
-  const stats = categoryStats[BFCL_AGENTIC_CATEGORY]!;
+  const stats = categoryStats[category]!;
   let attempted = 0;
   let passed = 0;
   let failed = 0;
@@ -701,7 +816,9 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
     }
     let result: BfclAgenticEntryEvaluation;
     try {
-      const outcome = await runEpisode(item, config, snapshots.get(item.scenario) ?? '');
+      const outcome = await runEpisode(
+        item, config, snapshots.get(item.scenario) ?? emptyState, category,
+      );
       result = evaluateBfclAgenticEntry({
         modelResultList: [outcome.steps[0]!],
         possibleAnswers: item.possibleAnswers,
