@@ -616,3 +616,49 @@ test('runBfclAgenticArm accepts snake_case reasoning content', async () => {
   assert.equal(report.passed, 1);
   assert.equal(requests.length, 1);
 });
+
+test('runBfclAgenticArm reports per-scenario stats and answer failure details', async () => {
+  const student = scored({
+    id: 'memory_rec_sum_1-student-0', scenario: 'student', possibleAnswers: ['Michael'],
+  });
+  const { client } = clientFrom([
+    toolCall('memory_append', { text: 'Name: Michael.' }),
+    contentOnly('saved'),
+    contentOnly('Michael'),
+    contentOnly('I do not know'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client,
+    items: [prereq(), scored(), student],
+  });
+  assert.deepEqual(report.scenarios.customer, {
+    total: 1, attempted: 1, passed: 1, failed: 0, notRun: 0, accuracy: 1, errorsByType: {},
+  });
+  assert.deepEqual(report.scenarios.student, {
+    total: 1, attempted: 1, passed: 0, failed: 1, notRun: 0, accuracy: 0,
+    errorsByType: { 'agentic:answer_not_found': 1 },
+  });
+  assert.deepEqual(report.scenarios.healthcare, undefined);
+  const failure = report.failures.find((entry) => entry.id === 'memory_rec_sum_1-student-0')!;
+  assert.equal(failure.scenario, 'student');
+  assert.equal(failure.details!.modelResponse, 'I do not know');
+  assert.deepEqual(failure.details!.possibleAnswers, ['Michael']);
+});
+
+test('runBfclAgenticArm counts not-run entries per scenario and leaves details undefined', async () => {
+  const financePrereq = prereq({
+    id: 'memory_rec_sum_prereq_0-finance-0', scenario: 'finance',
+  });
+  const financeScored = scored({
+    id: 'memory_rec_sum_2-finance-0', scenario: 'finance', possibleAnswers: ['Michael'],
+  });
+  const { client } = clientFrom([
+    () => { throw codedError('E_FAKE', 'down'); },
+  ]);
+  const report = await runBfclAgenticArm({ client, items: [financePrereq, financeScored] });
+  assert.deepEqual(report.scenarios.finance, {
+    total: 1, attempted: 0, passed: 0, failed: 0, notRun: 1, accuracy: null, errorsByType: {},
+  });
+  assert.equal(report.failures[0]!.scenario, 'finance');
+  assert.equal(report.failures[0]!.details, undefined);
+});

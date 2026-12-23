@@ -343,6 +343,25 @@ export interface BfclAgenticPrereqStats {
   scenarios: Record<string, BfclAgenticScenarioPrereqStats>;
 }
 
+export interface BfclAgenticScenarioStats {
+  total: number;
+  attempted: number;
+  passed: number;
+  failed: number;
+  notRun: number;
+  accuracy: number | null;
+  errorsByType: Record<string, number>;
+}
+
+export interface BfclAgenticFailure {
+  id: string;
+  category: 'memory_rec_sum';
+  scenario: BfclMemoryScenario;
+  errorType: string;
+  errors: readonly string[];
+  details: Record<string, unknown> | undefined;
+}
+
 export interface BfclAgenticArmReport {
   schema: 'operon.apiskill.bfcl-agentic-run/v1';
   status: 'completed' | 'budget-exhausted';
@@ -354,8 +373,9 @@ export interface BfclAgenticArmReport {
   accuracy: number | null;
   coverage: number;
   categories: Record<string, BfclCategoryRunStats>;
+  scenarios: Record<string, BfclAgenticScenarioStats>;
   prereq: BfclAgenticPrereqStats;
-  failures: Array<{ id: string; category: 'memory_rec_sum'; errorType: string; errors: readonly string[] }>;
+  failures: readonly BfclAgenticFailure[];
   budgetError: string | null;
   systemPromptHash: string | null;
   toolChoice: BfclToolChoice | null;

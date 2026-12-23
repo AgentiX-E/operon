@@ -14,6 +14,7 @@ import { parseBfclCallString } from './bfcl-call-string.js';
 import { copyPyValue } from './py-runtime.js';
 import { GorillaFileSystem } from './bfcl-exec-file-system.js';
 import { MathAPI } from './bfcl-exec-math.js';
+import { MemoryAPI_kv } from './bfcl-exec-kv.js';
 import { MemoryAPI_rec_sum } from './bfcl-exec-memory.js';
 import { MessageAPI } from './bfcl-exec-message.js';
 import { TicketAPI } from './bfcl-exec-ticket.js';
@@ -51,6 +52,7 @@ interface ValidatedSpec {
 export const BFCL_API_CLASSES: Readonly<Record<string, BfclApiClassCtor>> = Object.freeze({
   GorillaFileSystem,
   MathAPI,
+  MemoryAPI_kv,
   MemoryAPI_rec_sum,
   MessageAPI,
   TicketAPI,
