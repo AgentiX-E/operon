@@ -877,9 +877,10 @@ test('BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT is pinned', () => {
   assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.startsWith('Memory protocol for the vector memory backend (follow strictly):\n1.'));
   assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('Archival Memory holds at most 50 entries'));
   assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('300 characters'));
-  assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('one running Archival entry for the current conversation'));
+  assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('at most 2 running entries for the current conversation'));
+  assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('Extract exhaustively'));
   assert.equal(sha256(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT),
-    'cf397dee2d2a759a402ddafa145bea29b093a3f29fe2a27c0e9619e1c9bcb323');
+    '7db8cb423a153480964bb60589ef896a06d8e05432cef2dbfacc7ba39195f162');
 });
 
 test('resolveBfclSystemPrompt maps preset tokens and passes other prompts through', () => {
