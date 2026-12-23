@@ -232,6 +232,16 @@ function snapshotDigest(category: BfclMemoryBackend, state: MemoryState): string
     : sha256(canonicalKvState(state as BfclMemoryKvState));
 }
 
+function memoryCharacters(category: BfclMemoryBackend, state: MemoryState): number {
+  if (category === 'memory_rec_sum') return [...(state as string)].length;
+  const kv = state as BfclMemoryKvState;
+  let total = 0;
+  for (const map of [kv.core_memory, kv.archival_memory]) {
+    for (const [key, value] of Object.entries(map)) total += [...key].length + [...value].length;
+  }
+  return total;
+}
+
 function memoryPromptContent(category: BfclMemoryBackend, state: MemoryState): string {
   return category === 'memory_rec_sum'
     ? (state === '' ? BFCL_MEMORY_NO_CONTENT_MESSAGE : state as string)
@@ -746,6 +756,7 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
       failed: 0,
       notRun: 0,
       snapshotDigest: snapshotDigest(category, emptyState),
+      memoryCharacters: 0,
     };
     prereqStats.scenarios[scenario] = scenarioStats;
   }
@@ -797,8 +808,9 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
     }
   }
   for (const scenario of selection.scenarios) {
-    prereqStats.scenarios[scenario]!.snapshotDigest =
-      snapshotDigest(category, snapshots.get(scenario) ?? emptyState);
+    const snapshot = snapshots.get(scenario) ?? emptyState;
+    prereqStats.scenarios[scenario]!.snapshotDigest = snapshotDigest(category, snapshot);
+    prereqStats.scenarios[scenario]!.memoryCharacters = memoryCharacters(category, snapshot);
   }
 
   const categoryStats: Record<string, BfclCategoryRunStats> = {

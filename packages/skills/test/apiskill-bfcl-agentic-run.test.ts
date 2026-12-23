@@ -324,7 +324,7 @@ test('runBfclAgenticArm replays prerequisites, snapshots and scored entries', as
   assert.deepEqual(report.prereq.errorsByType, {});
   assert.deepEqual(report.prereq.scenarios.customer, {
     total: 2, completed: 2, failed: 0, notRun: 0,
-    snapshotDigest: sha256('Name: Michael. Lives in Seattle.'),
+    snapshotDigest: sha256('Name: Michael. Lives in Seattle.'), memoryCharacters: 32,
   });
   assert.deepEqual(report.failures, []);
   assert.equal(report.budgetError, null);
@@ -467,10 +467,10 @@ test('runBfclAgenticArm marks a scenario unusable after a failed prerequisite', 
   assert.equal(report.prereq.completed, 0);
   assert.deepEqual(report.prereq.errorsByType, { E_FAKE: 2 });
   assert.deepEqual(report.prereq.scenarios.customer, {
-    total: 2, completed: 0, failed: 2, notRun: 0, snapshotDigest: sha256(''),
+    total: 2, completed: 0, failed: 2, notRun: 0, snapshotDigest: sha256(''), memoryCharacters: 0,
   });
   assert.deepEqual(report.prereq.scenarios.student, {
-    total: 0, completed: 0, failed: 0, notRun: 0, snapshotDigest: sha256(''),
+    total: 0, completed: 0, failed: 0, notRun: 0, snapshotDigest: sha256(''), memoryCharacters: 0,
   });
   assert.equal(report.attempted, 1);
   assert.equal(report.passed, 1);
@@ -534,7 +534,7 @@ test('runBfclAgenticArm aborts on budget exhaustion during prerequisites', async
   assert.equal(report.prereq.failed, 0);
   assert.equal(report.prereq.notRun, 2);
   assert.deepEqual(report.prereq.scenarios.customer, {
-    total: 3, completed: 1, failed: 0, notRun: 2, snapshotDigest: sha256('Name: Michael.'),
+    total: 3, completed: 1, failed: 0, notRun: 2, snapshotDigest: sha256('Name: Michael.'), memoryCharacters: 14,
   });
   assert.deepEqual(report.failures, []);
 });
@@ -590,7 +590,7 @@ test('runBfclAgenticArm applies scenario filters and per-scenario limits', async
   assert.equal(report.prereq.total, 1);
   assert.equal(report.prereq.completed, 1);
   assert.deepEqual(report.prereq.scenarios.student, {
-    total: 1, completed: 1, failed: 0, notRun: 0, snapshotDigest: sha256('student remembered'),
+    total: 1, completed: 1, failed: 0, notRun: 0, snapshotDigest: sha256('student remembered'), memoryCharacters: 18,
   });
   assert.equal(report.prereq.scenarios.customer, undefined);
 });
@@ -728,6 +728,7 @@ test('runBfclAgenticArm drives the memory_kv backend end to end', async () => {
   assert.equal(report.categories.memory_rec_sum, undefined);
   assert.equal(report.prereq.scenarios.customer!.snapshotDigest,
     sha256('{"archival_memory":[["old_note","x"]],"core_memory":[["user_name","Michael"]]}'));
+  assert.equal(report.prereq.scenarios.customer!.memoryCharacters, 25);
   const first = requests[0]!;
   assert.ok(first.messages[0]!.content!.includes(
     'Here is the content of your Core Memory from previous interactions:'
