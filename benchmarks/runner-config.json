@@ -1,9 +1,15 @@
 {
   "schema": "operon.runner-config/v1",
-  "description": "Single source of truth for the GitHub Runner benchmark configuration. scripts/check-runner-config.mjs checks every workflow_dispatch default and retry environment wiring against this file on each CI run, and checks the deterministic RESTBench baseline against the floors below.",
+  "description": "Single source of truth for the GitHub Runner benchmark configuration: every workflow_dispatch default, the fixed retry environment each workflow job exports, and the deterministic RESTBench floors. scripts/check-runner-config.mjs fails on any drift, on any retry env that is rewired to a dispatch input, and on more than 25 dispatch inputs in a workflow (GitHub rejects such workflows).",
   "retry": {
     "llm": { "maxRetries": 4, "baseDelayMs": 250, "maxDelayMs": 8000 },
     "embed": { "maxRetries": 4, "baseDelayMs": 250, "maxDelayMs": 8000 }
+  },
+  "retryEnv": {
+    "benchmark.yml": ["llm", "embed"],
+    "bfcl.yml": ["llm"],
+    "bfcl-multi-turn.yml": ["llm"],
+    "judge-paired.yml": ["llm"]
   },
   "workflows": {
     "benchmark.yml": {
@@ -19,16 +25,18 @@
       "llm_timeout_ms": "45000",
       "llm_max_repair_rounds": "2",
       "judge_prefilter": "0",
-      "llm_max_retries": "4",
-      "llm_base_delay_ms": "250",
-      "llm_max_delay_ms": "8000",
       "run_embed": "true",
       "embed_datasets": "all",
       "embed_model": "embedding-3",
       "embed_max_total_tokens": "300000",
-      "embed_max_retries": "4",
-      "embed_base_delay_ms": "250",
-      "embed_max_delay_ms": "8000"
+      "run_answer": "true",
+      "answer_datasets": "all",
+      "answer_limit": "5",
+      "answer_max_steps": "6",
+      "answer_max_requests": "35",
+      "answer_max_total_tokens": "120000",
+      "answer_base_url": "",
+      "answer_query_param": ""
     },
     "bfcl.yml": {
       "categories": "live_simple,live_multiple,live_parallel,live_parallel_multiple,live_relevance,live_irrelevance",
@@ -38,10 +46,7 @@
       "model": "deepseek-chat",
       "temperature": "0",
       "max_tokens_per_call": "512",
-      "timeout_ms": "30000",
-      "llm_max_retries": "4",
-      "llm_base_delay_ms": "250",
-      "llm_max_delay_ms": "8000"
+      "timeout_ms": "30000"
     },
     "bfcl-multi-turn.yml": {
       "categories": "multi_turn_base,multi_turn_long_context,multi_turn_miss_func,multi_turn_miss_param",
@@ -51,16 +56,9 @@
       "model": "deepseek-chat",
       "temperature": "0",
       "max_tokens_per_call": "512",
-      "timeout_ms": "45000",
-      "llm_max_retries": "4",
-      "llm_base_delay_ms": "250",
-      "llm_max_delay_ms": "8000"
+      "timeout_ms": "45000"
     },
-    "judge-paired.yml": {
-      "llm_max_retries": "4",
-      "llm_base_delay_ms": "250",
-      "llm_max_delay_ms": "8000"
-    }
+    "judge-paired.yml": {}
   },
   "floors": {
     "restbench": {

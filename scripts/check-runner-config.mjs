@@ -3,11 +3,12 @@
 //
 // `benchmarks/runner-config.json` is the single source of truth for the
 // measured benchmark configuration: the workflow_dispatch defaults that drive
-// the model arms, the rate-limit retry policy every client must receive, and
+// the model arms, the fixed retry environment each workflow job exports, and
 // the deterministic RESTBench floors that do not depend on a provider key.
 // This script fails when a workflow default drifts from the pinned value, when
-// a retry input is not wired into the step environment, or (with
-// `--restbench-report`) when the deterministic baseline falls below its floor.
+// a job retry env is missing or rewired to a dispatch input, when a workflow
+// exceeds GitHub's 25 dispatch inputs, or (with `--restbench-report`) when the
+// deterministic baseline falls below its floor.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,6 +17,13 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const CONFIG_PATH = path.join(ROOT, 'benchmarks', 'runner-config.json');
+const WORKFLOW_DIR = path.join(ROOT, '.github', 'workflows');
+const MAX_DISPATCH_INPUTS = 25;
+const RETRY_ENV_FIELDS = [
+  ['MAX_RETRIES', 'maxRetries'],
+  ['BASE_DELAY_MS', 'baseDelayMs'],
+  ['MAX_DELAY_MS', 'maxDelayMs'],
+];
 const failures = [];
 const fail = (message) => failures.push(message);
 
@@ -42,6 +50,21 @@ function loadConfig() {
       }
     }
   }
+  if (typeof config?.retryEnv !== 'object' || config.retryEnv === null) {
+    fail('runner-config.json must declare retryEnv');
+  } else {
+    for (const [workflowName, providers] of Object.entries(config.retryEnv)) {
+      if (!Array.isArray(providers) || providers.length === 0) {
+        fail(`retryEnv.${workflowName} must be a non-empty array of providers`);
+        continue;
+      }
+      for (const provider of providers) {
+        if (config?.retry?.[provider] === undefined) {
+          fail(`retryEnv.${workflowName} references unknown retry policy '${String(provider)}'`);
+        }
+      }
+    }
+  }
   if (typeof config?.workflows !== 'object' || config.workflows === null) {
     fail('runner-config.json must declare workflows');
   }
@@ -51,9 +74,14 @@ function loadConfig() {
   return config;
 }
 
-/** Parse `workflow_dispatch.inputs.<name>.default` values from a workflow file. */
-function parseInputDefaults(text) {
+/**
+ * Parse the `workflow_dispatch` input keys and their `default` values from a
+ * workflow file. Returns `{ count, defaults }` where `count` includes inputs
+ * without a default, matching GitHub's 25-input limit.
+ */
+function parseDispatchInputs(text) {
   const defaults = new Map();
+  let count = 0;
   let inInputs = false;
   let current = null;
   for (const line of text.split('\n')) {
@@ -67,8 +95,9 @@ function parseInputDefaults(text) {
       continue;
     }
     if (!inInputs) continue;
-    const key = /^ {6}([a-z_]+):\s*$/.exec(line);
+    const key = /^ {6}([A-Za-z0-9_-]+):\s*$/.exec(line);
     if (key) {
+      count += 1;
       current = key[1];
       continue;
     }
@@ -78,37 +107,68 @@ function parseInputDefaults(text) {
       current = null;
     }
   }
-  return defaults;
+  return { count, defaults };
 }
 
-function expectedRetryInputs(config, workflowName) {
-  const expected = new Map();
-  const pins = config.workflows[workflowName] ?? {};
-  for (const [input, value] of Object.entries(pins)) {
-    if (!input.startsWith('llm_') && !input.startsWith('embed_')) continue;
-    if (input === 'llm_model' || input === 'llm_response_format' || input === 'llm_temperature'
-      || input === 'llm_max_tokens_per_call' || input === 'llm_timeout_ms' || input === 'llm_max_repair_rounds'
-      || input === 'embed_model' || input === 'embed_datasets' || input === 'embed_max_total_tokens') continue;
-    const prefix = input.startsWith('embed_') ? 'embed' : 'llm';
-    const retry = config.retry?.[prefix];
-    if (retry === undefined) continue;
-    const field = input === `${prefix}_max_retries` ? 'maxRetries'
-      : input === `${prefix}_base_delay_ms` ? 'baseDelayMs'
-        : input === `${prefix}_max_delay_ms` ? 'maxDelayMs' : null;
-    if (field !== null) expected.set(input, String(retry[field]));
+function parseInputDefaults(text) {
+  return parseDispatchInputs(text).defaults;
+}
+
+function checkDispatchInputLimits() {
+  for (const name of fs.readdirSync(WORKFLOW_DIR).filter((file) => file.endsWith('.yml')).sort()) {
+    const text = fs.readFileSync(path.join(WORKFLOW_DIR, name), 'utf8');
+    const { count } = parseDispatchInputs(text);
+    if (count > MAX_DISPATCH_INPUTS) {
+      fail(`${name}: ${count} workflow_dispatch inputs exceed GitHub's limit of ${MAX_DISPATCH_INPUTS}`);
+    }
   }
-  return expected;
+}
+
+function checkRetryEnv(config, workflowName, providers, text) {
+  for (const provider of providers) {
+    const policy = config.retry?.[provider];
+    if (policy === undefined) continue;
+    const prefix = provider.toUpperCase();
+    for (const [suffix, field] of RETRY_ENV_FIELDS) {
+      const envName = `OPERON_${prefix}_${suffix}`;
+      const value = String(policy[field]);
+      const literal = new RegExp(`^\\s+${envName}:\\s*'${value}'\\s*$`, 'm');
+      if (!literal.test(text)) {
+        fail(`${workflowName}: ${envName} must be pinned to '${value}' from retry.${provider}.${field}`);
+      }
+      const dynamic = new RegExp(`^\\s*${envName}:\\s*\\$\\{\\{`, 'm');
+      if (dynamic.test(text)) {
+        fail(`${workflowName}: ${envName} must not be wired to an expression`);
+      }
+    }
+    const retryInputNames = [
+      `${provider}_max_retries`,
+      `${provider}_base_delay_ms`,
+      `${provider}_max_delay_ms`,
+    ];
+    for (const input of retryInputNames) {
+      if (new RegExp(`\\binputs\\.${input}\\b`).test(text)) {
+        fail(`${workflowName}: retry input '${input}' is no longer allowed; use the pinned retry env`);
+      }
+    }
+  }
 }
 
 function checkWorkflows(config) {
+  checkDispatchInputLimits();
   for (const [workflowName, pins] of Object.entries(config.workflows ?? {})) {
-    const file = path.join(ROOT, '.github', 'workflows', workflowName);
+    const file = path.join(WORKFLOW_DIR, workflowName);
     if (!fs.existsSync(file)) {
       fail(`${workflowName}: workflow file is missing`);
       continue;
     }
     const text = fs.readFileSync(file, 'utf8');
     const defaults = parseInputDefaults(text);
+    for (const input of Object.keys(pins)) {
+      if (/^(llm|embed)_(max_retries|base_delay_ms|max_delay_ms)$/.test(input)) {
+        fail(`${workflowName}: retry policy '${input}' must stay in retry.retryEnv, not workflow inputs`);
+      }
+    }
     for (const [input, pinned] of Object.entries(pins)) {
       if (!defaults.has(input)) {
         fail(`${workflowName}: input ${input} has no workflow_dispatch default`);
@@ -118,17 +178,11 @@ function checkWorkflows(config) {
         fail(`${workflowName}: input ${input} default '${defaults.get(input)}' != pinned '${pinned}'`);
       }
     }
-    for (const [input, pinned] of expectedRetryInputs(config, workflowName)) {
-      if (defaults.get(input) !== pinned) {
-        fail(`${workflowName}: retry input ${input} must equal pinned retry policy (${pinned})`);
-      }
-      const envName = input.startsWith('embed_')
-        ? `OPERON_EMBED_${input.slice('embed_'.length).toUpperCase()}`
-        : `OPERON_LLM_${input.slice('llm_'.length).toUpperCase()}`;
-      const wiring = `${envName}: \${{ inputs.${input} }}`;
-      if (!text.includes(wiring)) {
-        fail(`${workflowName}: retry input ${input} is not wired into the step env (${wiring})`);
-      }
+    checkRetryEnv(config, workflowName, config.retryEnv?.[workflowName] ?? [], text);
+  }
+  for (const workflowName of Object.keys(config.retryEnv ?? {})) {
+    if (config.workflows?.[workflowName] === undefined) {
+      fail(`retryEnv.${workflowName} is not listed under workflows`);
     }
   }
 }
@@ -172,4 +226,4 @@ if (failures.length > 0) {
   for (const message of failures) console.error(`runner-config: ${message}`);
   process.exit(1);
 }
-console.log('runner-config: pinned workflow defaults, retry wiring and floors are consistent');
+console.log('runner-config: pinned workflow defaults, fixed retry env and floors are consistent');

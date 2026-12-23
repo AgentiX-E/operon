@@ -11,22 +11,6 @@ name: judge-paired
 
 on:
   workflow_dispatch:
-    inputs:
-      llm_max_retries:
-        description: 'Rate-limit/5xx retries per chat request (429 respects Retry-After)'
-        required: false
-        default: '4'
-        type: string
-      llm_base_delay_ms:
-        description: 'Exponential backoff base delay in milliseconds'
-        required: false
-        default: '250'
-        type: string
-      llm_max_delay_ms:
-        description: 'Exponential backoff ceiling in milliseconds'
-        required: false
-        default: '8000'
-        type: string
 
 permissions:
   contents: read
@@ -36,6 +20,11 @@ jobs:
     name: paired seed vs declarative evaluator on RESTBench paths
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # Rate-limit retry policy is pinned in benchmarks/runner-config.json.
+      OPERON_LLM_MAX_RETRIES: '4'
+      OPERON_LLM_BASE_DELAY_MS: '250'
+      OPERON_LLM_MAX_DELAY_MS: '8000'
     steps:
       - uses: actions/checkout@v4
 
@@ -69,9 +58,6 @@ jobs:
           RESTBENCH_ROOT: ${{ runner.temp }}/restbench
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           OPERON_LLM_BASE_URL: https://api.deepseek.com/v1
-          OPERON_LLM_MAX_RETRIES: ${{ inputs.llm_max_retries }}
-          OPERON_LLM_BASE_DELAY_MS: ${{ inputs.llm_base_delay_ms }}
-          OPERON_LLM_MAX_DELAY_MS: ${{ inputs.llm_max_delay_ms }}
         run: node benchmarks/judge-paired/run.mjs --out "$RUNNER_TEMP/judge-paired-report.json"
 
       - name: Publish experiment summary
