@@ -4,8 +4,8 @@ import { createHash } from 'node:crypto';
 import {
   API_SKILL_ERRORS, BFCL_AGENTIC_CATEGORIES, BFCL_AGENTIC_INFERENCE_ERROR,
   BFCL_AGENTIC_MAX_STEPS, BFCL_AGENTIC_NO_LAST_MESSAGE, BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT,
-  BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_UNIFIED,
-  BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, buildBfclMemorySystemPrompt,
+  BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL, BFCL_MEMORY_INSTRUCTION_UNIFIED,
+  BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor,
   evaluateBfclAgenticEntry, runBfclAgenticArm,
 } from '../dist/index.js';
 
@@ -103,7 +103,7 @@ test('buildBfclMemorySystemPrompt mirrors the upstream template and fallbacks', 
   assert.deepEqual([...BFCL_MEMORY_SCENARIOS], ['student', 'customer', 'healthcare', 'finance', 'notetaker']);
   assert.deepEqual(Object.keys(BFCL_MEMORY_AGENT_SETTINGS).sort(),
     ['customer', 'finance', 'healthcare', 'notetaker', 'student']);
-  assert.deepEqual([...BFCL_AGENTIC_CATEGORIES], ['memory_rec_sum']);
+  assert.deepEqual([...BFCL_AGENTIC_CATEGORIES], ['memory_rec_sum', 'memory_kv']);
   assert.equal(BFCL_AGENTIC_MAX_STEPS, 20);
   assert.equal(BFCL_AGENTIC_RUN_SCHEMA, 'operon.apiskill.bfcl-agentic-run/v1');
   assert.ok(BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT.endsWith('.\n'));
@@ -661,4 +661,94 @@ test('runBfclAgenticArm counts not-run entries per scenario and leaves details u
   });
   assert.equal(report.failures[0]!.scenario, 'finance');
   assert.equal(report.failures[0]!.details, undefined);
+});
+
+
+function kvScored(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 'memory_kv_0-customer-0',
+    category: 'memory_kv',
+    scenario: 'customer',
+    isPrereq: false,
+    question: userTurn('What is my name?'),
+    involvedClasses: ['MemoryAPI_kv'],
+    functions: [doc('core_memory_retrieve')],
+    possibleAnswers: ['Michael'],
+    ...overrides,
+  };
+}
+
+test('buildBfclMemorySystemPromptFor renders the key-value core/archival template', () => {
+  assert.ok(BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL.startsWith(
+    "{scenario_setting}\n\nYou have access to an advanced memory system, consisting of two memory types 'Core Memory' and 'Archival Memory'."));
+  const empty = buildBfclMemorySystemPromptFor('memory_kv', 'customer', {
+    core_memory: {}, archival_memory: {},
+  });
+  assert.ok(empty.includes('Here is the content of your Core Memory from previous interactions:\n'
+    + 'There is no content in the core memory at this point.\n'));
+  const filled = buildBfclMemorySystemPromptFor('memory_kv', 'student', {
+    core_memory: { user_name: 'Michael', note: 'a "b"' }, archival_memory: { old: 'x' },
+  });
+  assert.ok(filled.includes('{\n    "user_name": "Michael",\n    "note": "a \\"b\\""\n}'));
+  assert.ok(filled.includes(BFCL_MEMORY_AGENT_SETTINGS.student));
+  assert.throws(() => buildBfclMemorySystemPromptFor('memory_unknown', 'customer', ''), isInput);
+  assert.throws(() => buildBfclMemorySystemPromptFor('memory_kv', 'unknown', { core_memory: {}, archival_memory: {} }), isInput);
+  assert.throws(() => buildBfclMemorySystemPromptFor('memory_rec_sum', 'customer', 5), isInput);
+  assert.throws(() => buildBfclMemorySystemPromptFor('memory_kv', 'customer', 'text'), isInput);
+  assert.throws(() => buildBfclMemorySystemPromptFor('memory_kv', 'customer', { core_memory: {} }), isInput);
+});
+
+test('runBfclAgenticArm drives the memory_kv backend end to end', async () => {
+  const prereqKv = prereq({
+    id: 'memory_kv_prereq_0-customer-0',
+    category: 'memory_kv',
+    involvedClasses: ['MemoryAPI_kv'],
+    functions: [doc('core_memory_add')],
+  });
+  const { client, requests } = clientFrom([
+    {
+      calls: [
+        { name: 'core_memory_add', arguments: { key: 'user_name', value: 'Michael' } },
+        { name: 'archival_memory_add', arguments: { key: 'old_note', value: 'x' } },
+      ],
+    },
+    contentOnly('saved'),
+    toolCall('core_memory_retrieve', { key: 'user_name' }),
+    contentOnly('Michael'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client, items: [prereqKv, kvScored()], limitPerScenario: 1,
+  });
+  assert.equal(report.prereq.completed, 1);
+  assert.equal(report.passed, 1);
+  assert.equal(report.accuracy, 1);
+  assert.deepEqual(report.categories.memory_kv, {
+    total: 1, attempted: 1, passed: 1, failed: 0, notRun: 0, accuracy: 1, errorsByType: {},
+  });
+  assert.equal(report.categories.memory_rec_sum, undefined);
+  assert.equal(report.prereq.scenarios.customer!.snapshotDigest,
+    sha256('{"archival_memory":[["old_note","x"]],"core_memory":[["user_name","Michael"]]}'));
+  const first = requests[0]!;
+  assert.ok(first.messages[0]!.content!.includes(
+    'Here is the content of your Core Memory from previous interactions:'
+    + '\nThere is no content in the core memory at this point.\n'));
+  const scoredRequest = requests[2]!;
+  assert.ok(scoredRequest.messages[0]!.content!.includes('{\n    "user_name": "Michael"\n}'));
+  assert.ok(scoredRequest.messages[0]!.content!.includes(BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT));
+  const toolResult = requests[3]!.messages.at(-1)!;
+  assert.equal(toolResult.role, 'tool');
+  assert.equal(toolResult.content, '{"value": "Michael"}');
+});
+
+test('runBfclAgenticArm rejects mixed memory backends and class mismatches', async () => {
+  const mixed = [
+    scored(),
+    kvScored(),
+  ];
+  await assert.rejects(runBfclAgenticArm({ client: stubClient, items: mixed }), isInput);
+  const wrongClass = kvScored({ involvedClasses: ['MemoryAPI_rec_sum'] });
+  await assert.rejects(runBfclAgenticArm({ client: stubClient, items: [wrongClass] }), isInput);
+  await assert.rejects(
+    runBfclAgenticArm({ client: stubClient, items: [scored({ category: 'memory_vector' })] }), isInput,
+  );
 });

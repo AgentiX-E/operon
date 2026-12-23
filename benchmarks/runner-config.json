@@ -90,6 +90,7 @@
     },
     "judge-paired.yml": {},
     "bfcl-agentic.yml": {
+      "backend": "memory_rec_sum",
       "scenarios": "student,customer,healthcare,finance,notetaker",
       "limit_per_scenario": "5",
       "max_requests": "1500",

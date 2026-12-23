@@ -305,6 +305,11 @@ export interface BfclMultiTurnArmReport {
 }
 
 export type BfclMemoryScenario = 'student' | 'customer' | 'healthcare' | 'finance' | 'notetaker';
+export type BfclMemoryBackend = 'memory_rec_sum' | 'memory_kv';
+export interface BfclMemoryKvState {
+  core_memory: Record<string, string>;
+  archival_memory: Record<string, string>;
+}
 
 export interface BfclAgenticEntryEvaluation {
   valid: boolean;
@@ -315,7 +320,7 @@ export interface BfclAgenticEntryEvaluation {
 
 export interface BfclAgenticRunItem {
   id: string;
-  category: 'memory_rec_sum';
+  category: BfclMemoryBackend;
   scenario: BfclMemoryScenario;
   isPrereq: boolean;
   question: Array<Array<{ role: string; content: string }>>;
@@ -355,7 +360,7 @@ export interface BfclAgenticScenarioStats {
 
 export interface BfclAgenticFailure {
   id: string;
-  category: 'memory_rec_sum';
+  category: BfclMemoryBackend;
   scenario: BfclMemoryScenario;
   errorType: string;
   errors: readonly string[];
