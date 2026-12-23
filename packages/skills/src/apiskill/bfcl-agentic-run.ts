@@ -114,30 +114,39 @@ export const BFCL_MEMORY_PROTOCOL_PROMPT = 'Memory protocol (follow strictly):\n
   + '5. When the user asks about something discussed earlier, answer directly with the recorded '
   + 'value.\n';
 
-/** Harness-authored protocol for the two-store `memory_vector` backend (core + archival). */
+/**
+ * Harness-authored protocol for the two-store `memory_vector` backend (core
+ * + archival). One running archival entry per conversation keeps the 50-entry
+ * archival store from filling while preserving verbatim facts; retrieval is
+ * deferred to question time so storing never pays for duplicate checks.
+ */
 export const BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT = 'Memory protocol for the vector memory backend (follow strictly):\n'
   + '1. Two stores exist. Core Memory holds at most 7 entries of at most 300 characters each and is '
   + 'printed in full in this prompt. Archival Memory holds at most 50 entries of up to 2000 '
-  + 'characters each and is NOT printed; read it only with archival_memory_retrieve.\n'
-  + '2. Store new facts in Archival Memory by default. Whenever the user reveals personal details, '
-  + 'preferences, plans, schedules, relationships, health facts, numbers, dates, events or '
-  + 'decisions, call archival_memory_add before ending the turn. Several adds per turn are allowed; '
-  + 'split a long turn into several focused entries instead of compressing it into one.\n'
-  + '3. Each entry must be self-contained and literal: name the subject and keep exact values '
-  + '(names, numbers, dates, times, places, quantities, labels) verbatim. Never drop specifics, '
-  + 'and keep every entry well under 1800 characters.\n'
-  + '4. Use Core Memory only for a few durable profile facts such as name, age, occupation or close '
-  + 'relationships: call core_memory_add only while the core memory printed above lists fewer than '
-  + '7 entries and only with text of at most 300 characters. If a call returns an error, never '
-  + 'repeat it; store that content in Archival Memory instead.\n'
-  + '5. Avoid duplicates: reuse the entry id returned by an earlier add or retrieval to refresh an '
-  + 'entry with archival_memory_update or core_memory_update when a fact changes, or add a new '
-  + 'entry that states the current value.\n'
-  + '6. Before answering any question about the user, call archival_memory_retrieve with the '
-  + 'question or its key nouns as the query. If the results do not contain the answer, retrieve '
-  + 'again with different keywords; if still unsure, call archival_memory_retrieve_all once and '
-  + 'scan every entry. Say "I do not know" only after those searches.\n'
-  + '7. Answer with the exact recorded value (number, date, name or phrase). Core entries printed '
+  + 'characters each and is NOT printed; read it only with archival_memory_retrieve. Archival '
+  + 'Memory is your primary memory.\n'
+  + '2. Keep one running Archival entry for the current conversation. On the first user turn that '
+  + 'reveals personal details, preferences, plans, schedules, relationships, health facts, '
+  + 'numbers, dates, events or decisions, call archival_memory_add(text=...). On every later turn '
+  + 'of the same conversation that adds new facts, call archival_memory_update with the vec_id '
+  + 'returned by that add or by the previous update and with new_text set to the full updated '
+  + 'entry: repeat the earlier facts and append the new facts. Only if the entry would exceed '
+  + '1900 characters, call archival_memory_add for the overflow facts and keep that id as a '
+  + 'second running entry.\n'
+  + '3. Every entry text must be a self-contained, literal record: name the person and the topic, '
+  + 'and keep exact values (names, numbers, dates, times, places, quantities, labels) verbatim. '
+  + 'Never summarize away specifics. Keep every text at most 1900 characters.\n'
+  + '4. Do not call any retrieval tool while storing facts; the running entry replaces duplicate '
+  + 'checks. Call core_memory_add only while the core memory printed above lists fewer than 3 '
+  + 'entries and only with text of at most 300 characters (short identity facts such as name, age '
+  + 'or occupation). If a write returns an error, do not repeat the same call: shorten the text '
+  + 'or put the facts in Archival Memory instead.\n'
+  + '5. Before answering any question about the user, call archival_memory_retrieve with the '
+  + 'question or its key nouns as the query and top_k=10. If the returned entries do not contain '
+  + 'the answer, call archival_memory_retrieve once more with different keywords; only if both '
+  + 'searches fail, call archival_memory_retrieve_all once and scan every entry. Say "I do not '
+  + 'know" only after those searches.\n'
+  + '6. Answer with the exact recorded value (number, date, name or phrase). Core entries printed '
   + 'in this prompt are valid evidence too.\n';
 
 /**
