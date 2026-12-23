@@ -44,6 +44,7 @@ const DRAFT_PREFIX = 'operon.review.draft.v1';
 const REPLY_DRAFT_PREFIX = 'operon.review.reply.v1';
 const THREAD_DRAFT_PREFIX = 'operon.review.thread.v1';
 const PENDING_DRAFT_PREFIX = 'operon.review.pending.v1';
+const NOTE_DRAFT_PREFIX = 'operon.review.note.v1';
 const LINE_KINDS = Object.freeze(['context', 'add', 'delete'] as const);
 const MARKERS: Readonly<Record<LineKind, string>> = Object.freeze({ context: ' ', add: '+', delete: '-' });
 
@@ -311,13 +312,14 @@ export function buildReviewLayout(
   const rawOptions: unknown = options;
   if (!isPlainObject(rawOptions)) fail(PLAYGROUND_ERRORS.VIEW, 'review layout options are an object');
   const {
-    activeFile = null, draft = '', replies = {}, composer: composerInput = null, pending: pendingInput = [],
+    activeFile = null, draft = '', note = '', replies = {}, composer: composerInput = null, pending: pendingInput = [],
   } = rawOptions;
   if (activeFile !== null && !isNonEmptyString(activeFile)) {
     fail(PLAYGROUND_ERRORS.VIEW, 'activeFile is a non-empty string or null');
   }
   const activeFileValue = activeFile as string | null;
   if (typeof draft !== 'string') fail(PLAYGROUND_ERRORS.VIEW, 'a review draft is a string');
+  if (typeof note !== 'string') fail(PLAYGROUND_ERRORS.VIEW, 'a review decision note is a string');
   if (!isPlainObject(replies)) fail(PLAYGROUND_ERRORS.VIEW, 'review reply drafts are an object');
   for (const [threadId, value] of Object.entries(replies)) {
     if (typeof value !== 'string') {
@@ -477,6 +479,7 @@ export function buildReviewLayout(
       orphaned: counts.orphaned,
     }),
     draft,
+    note,
     composer,
     pending,
   });
@@ -489,6 +492,7 @@ function assertLayout(layout: unknown): asserts layout is ReviewLayout {
     fail(PLAYGROUND_ERRORS.VIEW, 'a review layout carries files, rows and threads');
   }
   if (typeof layout.draft !== 'string') fail(PLAYGROUND_ERRORS.VIEW, 'a review layout carries a draft string');
+  if (typeof layout.note !== 'string') fail(PLAYGROUND_ERRORS.VIEW, 'a review layout carries a decision note string');
   if (typeof layout.agentAlive !== 'boolean') fail(PLAYGROUND_ERRORS.VIEW, 'a review layout carries agentAlive');
   if (!isInteger(layout.openCount) || layout.openCount < 0) {
     fail(PLAYGROUND_ERRORS.VIEW, 'a review layout carries an openCount >= 0');
@@ -637,11 +641,18 @@ export function buildReviewTree(layout: ReviewLayout, labels: Record<string, unk
       text(': '),
       element('span', { 'data-review-status': rawLayout.status }, [text(label(`review.status.${rawLayout.status}`))]),
     ]),
-    element('div', { role: 'group', 'aria-label': label('review.decisions') }, REVIEW_DECISIONS.map((decision) => {
-      const attrs: Record<string, string> = { type: 'button', 'data-review-decide': decision };
-      if (!rawLayout.agentAlive || rawLayout.status !== 'open') attrs.disabled = '';
-      return element('button', attrs, [text(label(`review.decide.${decision}`))]);
-    })),
+    element('div', { role: 'group', 'aria-label': label('review.decisions') }, [
+      element('textarea', {
+        'data-review-note': '',
+        'aria-label': label('review.note'),
+      }, [text(rawLayout.note)]),
+      ...REVIEW_DECISIONS.map((decision) => {
+        const attrs: Record<string, string> = { type: 'button', 'data-review-decide': decision };
+        if (!rawLayout.agentAlive || rawLayout.status !== 'open'
+          || (decision !== 'approve' && rawLayout.note.trim().length === 0)) attrs.disabled = '';
+        return element('button', attrs, [text(label(`review.decide.${decision}`))]);
+      }),
+    ]),
   ];
   if (!rawLayout.agentAlive) {
     asideChildren.push(element('p', { role: 'note' }, [text(label('review.agentGone'))]));
@@ -770,6 +781,13 @@ export function pendingDraftKey(ref: ReviewDraftRef): string {
   return `${PENDING_DRAFT_PREFIX}:${encodeURIComponent(raw.reviewId)}:${encodeURIComponent(String(raw.revision))}:${encodeURIComponent(raw.digest)}`;
 }
 
+/** A decision note is its own content-addressed draft beside the summary. */
+export function noteDraftKey(ref: ReviewDraftRef): string {
+  const raw: unknown = ref;
+  checkRef(raw, 'note draft');
+  return `${NOTE_DRAFT_PREFIX}:${encodeURIComponent(raw.reviewId)}:${encodeURIComponent(String(raw.revision))}:${encodeURIComponent(raw.digest)}`;
+}
+
 /** A draft store over an injected synchronous storage (getItem/setItem/removeItem). */
 export function createReviewDrafts(options: { storage: DraftStorage }): ReviewDrafts {
   const rawOptions: unknown = options;
@@ -841,6 +859,24 @@ export function createReviewDrafts(options: { storage: DraftStorage }): ReviewDr
 
   function discard(ref: ReviewDraftRef): void {
     remove(draftKey(ref));
+  }
+
+  function loadNote(ref: ReviewDraftRef): string | null {
+    const key = noteDraftKey(ref);
+    const fields = refFields(ref);
+    return read(key, (parsed) => parsed.reviewId === fields.reviewId
+      && parsed.revision === fields.revision
+      && parsed.digest === fields.digest);
+  }
+
+  function saveNote(input: ReviewDraftRef & { draft: string }): void {
+    if (!isPlainObject(input)) fail(PLAYGROUND_ERRORS.VIEW, 'a note draft write is an object');
+    const key = noteDraftKey(input);
+    write(key, refFields(input), input.draft);
+  }
+
+  function discardNote(ref: ReviewDraftRef): void {
+    remove(noteDraftKey(ref));
   }
 
   function loadReply(ref: ReviewDraftRef, threadId: string): string | null {
@@ -933,7 +969,8 @@ export function createReviewDrafts(options: { storage: DraftStorage }): ReviewDr
   }
 
   return Object.freeze({
-    save, load, discard, saveReply, loadReply, discardReply, saveThread, loadThread, discardThread,
+    save, load, discard, saveNote, loadNote, discardNote,
+    saveReply, loadReply, discardReply, saveThread, loadThread, discardThread,
     loadPending, savePending, discardPending,
   });
 }

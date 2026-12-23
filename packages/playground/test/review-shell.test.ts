@@ -405,8 +405,8 @@ test('the review surface replies to and resolves threads and submits decisions t
     assert.equal(initial.group, 'Review decision');
     assert.deepEqual(initial.decisions, [
       ['approve', 'Approve', false],
-      ['request-changes', 'Request changes', false],
-      ['comment', 'Comment', false],
+      ['request-changes', 'Request changes', true],
+      ['comment', 'Comment', true],
     ]);
     assert.equal(initial.replyLabel, 'Reply to th-1');
     assert.equal(initial.replyDisabled, true);
@@ -471,7 +471,7 @@ test('the review surface replies to and resolves threads and submits decisions t
     await until(() => forwarded.length === 3);
     assert.equal(forwarded[2]!.actionId, 'review.decide');
     assert.deepEqual(forwarded[2]!.args, {
-      viewId: 'run.review', reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', decision: 'approve',
+      viewId: 'run.review', reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', decision: 'approve', note: '',
     });
     assert.equal(typeof forwarded[2]!.evaluationId, 'string');
     assert.equal(frames.filter((f) => f.hop === 'pep→gateway' && (f.payload as Record<string, unknown>).effect === 'permit').length >= 3, true);
@@ -935,7 +935,7 @@ test('the review surface batches pending comments, restores them after reload an
     await until(() => forwarded.length === 2);
     assert.equal(forwarded[1]!.actionId, 'review.decide');
     assert.deepEqual(forwarded[1]!.args, {
-      viewId: 'run.review', reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', decision: 'approve',
+      viewId: 'run.review', reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', decision: 'approve', note: '',
     });
     await browser.waitFor("document.querySelector('[data-lsn=\\\"3\\\"]') !== null");
     const decided = await browser.evaluate(`(() => ({
@@ -1271,6 +1271,166 @@ test('a skill candidate review annotates steps inline, keeps drafts and decides 
     const ax = normalizeAx(await browser.axTree());
     assert.ok(ax.some((n) => n.role === 'columnheader' && n.name === 'Comment'));
     assert.ok(ax.some((n) => n.role === 'button' && n.name === 'Comment on skill.steps:2'));
+  } finally {
+    if (browser) await browser.close();
+    await server.close();
+  }
+});
+
+test('a skill review decision note drives request-changes through the host flow and clears its draft', { timeout: 90000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-candidate-note-'));
+  const steps = [
+    { op: 'fetch', tool: 'orders.get' },
+    { guard: 'amount <= limit', op: 'verify' },
+  ];
+  const store = new ReviewStore();
+  const flow = createSkillReview({ store, reviewId: 'rev-skill' });
+  const wiki = new SkillWiki();
+  const board = createSkillReviewHost({
+    flow,
+    wiki,
+    skill: { path: ['refund', 'policy'], name: 'refund.policy', steps },
+    revision: 'r1',
+    author: 'alice',
+  });
+  const digest = board.snapshot().digest;
+  const forwarded: { actionId?: string | undefined; args?: unknown; evaluationId?: string | undefined }[] = [];
+  const frames: Frame[] = [];
+  let lsn = 1;
+  let handle = '';
+  let gatewayRef: ReturnType<typeof createHost>['gateway'] | null = null;
+  const payload = () => ({
+    kind: 'skill.candidate',
+    lsn,
+    data: { name: 'refund.policy', steps, review: board.snapshot() },
+  });
+  const host = createHost({
+    dir,
+    policies: [
+      {
+        id: 'select.operator',
+        effect: 'permit',
+        subject: { roles: ['operator'] },
+        action: { names: ['view.select'] },
+        resource: { types: ['view'] },
+      },
+      {
+        id: 'review.decide.operator',
+        effect: 'permit',
+        subject: { roles: ['operator'] },
+        action: { names: ['review.decide'] },
+        resource: { types: ['review'] },
+      },
+    ],
+    views: new ViewRegistry(),
+    bus: new LinkageBus({ capacity: 8 }),
+    frames,
+    dispatch: ({ actionId, args, evaluationId }) => {
+      forwarded.push({ actionId, args, evaluationId });
+      board.apply({ actionId, args, actor: 'user-1' });
+      lsn += 1;
+      gatewayRef!.push({ sessionId: handle, viewId: 'skill.candidate', payload: payload() });
+      return { performed: true };
+    },
+  });
+  const boot = host.openSession({ sub: 'user-1', roles: ['operator'], tenant: 't1' });
+  handle = boot.handle;
+  gatewayRef = host.gateway;
+  gatewayRef.push({ sessionId: handle, viewId: 'skill.candidate', payload: payload() });
+  const server = await startShellServer({ gateway: gatewayRef, bootSession: handle });
+  let browser: Browser | null = null;
+  try {
+    browser = await launchBrowser();
+    await browser.navigate(`${server.url}/${shellIndex}`);
+    await browser.waitFor("document.querySelector('[data-review-panel]') !== null");
+    const initial = await browser.evaluate(`(() => {
+      const note = document.querySelector('[data-review-note]');
+      return {
+        tag: note.tagName,
+        label: note.getAttribute('aria-label'),
+        value: note.value,
+        decisions: [...document.querySelectorAll('[data-review-decide]')].map((b) => [
+          b.getAttribute('data-review-decide'), b.disabled,
+        ]),
+      };
+    })()`);
+    assert.deepEqual(initial, {
+      tag: 'TEXTAREA',
+      label: 'Decision note',
+      value: '',
+      decisions: [['approve', false], ['request-changes', true], ['comment', true]],
+    });
+
+    // A disabled non-approval decision ignores the click entirely.
+    await browser.evaluate("document.querySelector('[data-review-decide=\\\"request-changes\\\"]').click()");
+    assert.equal(forwarded.length, 0);
+
+    // Typing a reason stores it under the note draft key and enables the
+    // non-approval decisions; a reload restores both.
+    await browser.evaluate("document.querySelector('[data-review-note]').focus()");
+    const noteText = 'tighten the guard';
+    await browser.send('Input.insertText', { text: noteText });
+    await browser.waitFor(`document.querySelector('[data-review-note]').value === ${JSON.stringify(noteText)}`);
+    const noteKey = `operon.review.note.v1:rev-skill:r1:${digest}`;
+    const typed = await browser.evaluate(`(() => ({
+      keys: Object.keys(localStorage),
+      stored: JSON.parse(localStorage.getItem(${JSON.stringify(noteKey)})),
+      disabled: [...document.querySelectorAll('[data-review-decide]')].map((b) => b.disabled),
+    }))()`);
+    assert.deepEqual(typed.keys, [noteKey]);
+    assert.deepEqual(typed.stored, {
+      version: 1, reviewId: 'rev-skill', revision: 'r1', digest, draft: noteText,
+    });
+    assert.deepEqual(typed.disabled, [false, false, false]);
+
+    await browser.navigate(`${server.url}/${shellIndex}`);
+    await browser.waitFor(`document.querySelector('[data-review-note]')?.value === ${JSON.stringify(noteText)}`);
+    const restored = await browser.evaluate(`(() => ({
+      disabled: [...document.querySelectorAll('[data-review-decide]')].map((b) => b.disabled),
+    }))()`);
+    assert.deepEqual(restored.disabled, [false, false, false]);
+    const ax = normalizeAx(await browser.axTree());
+    assert.equal(ax.find((n) => n.role === 'textbox' && n.name === 'Decision note')?.props.disabled, undefined);
+
+    // Enter on Request changes posts the decision with its note; the host
+    // applies it to the real skill review flow and pushes changes-requested.
+    await browser.evaluate("document.querySelector('[data-review-decide=\\\"request-changes\\\"]').focus()");
+    await pressEnter(browser);
+    await until(() => forwarded.length === 1);
+    assert.equal(forwarded[0]!.actionId, 'review.decide');
+    assert.deepEqual(forwarded[0]!.args, {
+      viewId: 'skill.candidate',
+      reviewId: 'rev-skill',
+      revision: 'r1',
+      digest,
+      decision: 'request-changes',
+      note: noteText,
+    });
+    assert.equal(frames.some((f) => f.hop === 'pep→gateway' && (f.payload as Record<string, unknown>).effect === 'permit'), true);
+    await browser.waitFor("document.querySelector('[data-lsn=\\\"2\\\"]') !== null");
+    await browser.waitFor("document.querySelector('[data-review-status]').textContent === 'Changes requested'");
+    const decided = await browser.evaluate(`(() => ({
+      status: document.querySelector('[data-review-status]').getAttribute('data-review-status'),
+      note: document.querySelector('[data-review-note]').value,
+      disabled: [...document.querySelectorAll('[data-review-decide]')].map((b) => b.disabled),
+      keys: Object.keys(localStorage),
+      alert: document.querySelector('[role="alert"]')?.getAttribute('data-error') ?? null,
+    }))()`);
+    assert.deepEqual(decided, {
+      status: 'changes-requested', note: '', disabled: [true, true, true], keys: [], alert: null,
+    });
+    const snapshot = board.snapshot();
+    assert.equal(snapshot.status, 'changes-requested');
+    assert.equal(flow.status().state, 'changes-requested');
+    assert.deepEqual(flow.status().lastDecision, {
+      actor: 'user-1', decision: 'request-changes', note: noteText, revision: 'r1', digest,
+    });
+    assert.throws(
+      () => board.apply({ actionId: 'review.decide', actor: 'user-1', args: {
+        viewId: 'skill.candidate', reviewId: 'rev-skill', revision: 'r1', digest, decision: 'approve',
+      } }),
+      (error: unknown) => (error as { code?: unknown } | null)?.code === 'E_HOST_REVIEW',
+    );
   } finally {
     if (browser) await browser.close();
     await server.close();

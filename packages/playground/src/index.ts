@@ -10,7 +10,7 @@
 //   Render:     buildRenderTree, moveTreeFocus, RENDER_TAGS, RENDER_ATTRS
 //   Panels:     buildPanels, movePanelFocus, buildPanelBar, PANEL_LIMIT, PANEL_KEYS, PANEL_ORDER
 //   Review:     normalizeReview, buildReviewLayout, buildReviewTree, createReviewDrafts, draftKey,
-//               replyDraftKey, threadDraftKey, pendingDraftKey, createSyncedReviewDrafts,
+//               replyDraftKey, threadDraftKey, pendingDraftKey, noteDraftKey, createSyncedReviewDrafts,
 //               REVIEW_DECISIONS, REVIEW_PENDING_MAX
 //   Bus:        createSelectionClient, SELECTION_ACTION
 //   Entries:    createBuildEntry, createLearnEntry, createImportEntry, createImproveEntry
@@ -44,7 +44,7 @@ export {
 export {
   REVIEW_STATUSES, REVIEW_THREAD_STATUSES, REVIEW_FILE_STATUSES, REVIEW_DRAFT_MAX, REVIEW_PENDING_MAX,
   DRAFT_VERSION, REVIEW_DECISIONS, normalizeReview, buildReviewLayout, buildReviewTree, draftKey,
-  replyDraftKey, threadDraftKey, pendingDraftKey, createReviewDrafts,
+  replyDraftKey, threadDraftKey, pendingDraftKey, noteDraftKey, createReviewDrafts,
 } from './review.js';
 export {
   DRAFT_SYNC_PATH, DRAFT_SYNC_KEY_MAX, DRAFT_SYNC_VALUE_MAX, createSyncedReviewDrafts,

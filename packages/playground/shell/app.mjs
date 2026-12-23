@@ -155,6 +155,7 @@ async function start() {
       digest: review.digest,
       activeFile: null,
       draft: saved ?? '',
+      note: drafts.loadNote(ref) ?? '',
       replies,
       composer: null,
       threadDraft: '',
@@ -199,8 +200,8 @@ async function start() {
     'data-review-comment', 'data-review-comment-file', 'data-review-reply', 'data-review-reply-send',
     'data-review-resolve', 'data-review-decide', 'data-review-file', 'data-review-pending-remove',
     'data-review-pending-file', 'data-review-pending-submit', 'data-review-pending-add',
-    'data-review-draft', 'data-review-send', 'data-review-thread-draft', 'data-review-thread-send',
-    'data-review-thread-cancel',
+    'data-review-draft', 'data-review-note', 'data-review-send', 'data-review-thread-draft',
+    'data-review-thread-send', 'data-review-thread-cancel',
   ];
 
   function captureFocus(container) {
@@ -229,6 +230,7 @@ async function start() {
       reviewOptions = {
         activeFile: state.activeFile,
         draft: state.draft,
+        note: state.note,
         replies: state.replies,
         composer: state.composer === null
           ? null
@@ -622,13 +624,18 @@ async function start() {
     const review = entry?.model.review;
     if (!review || !review.agentAlive || review.status !== 'open') return;
     const state = reviewState(viewId, review);
+    if (decision !== 'approve' && state.note.trim().length === 0) return;
     const ref = { reviewId: state.reviewId, revision: state.revision, digest: state.digest };
     try {
       await stream.postAction({
         actionId: 'review.decide',
         resource: { type: 'review', id: review.reviewId },
-        args: { viewId, ...ref, decision },
+        args: { viewId, ...ref, decision, note: state.note },
       });
+      // A decision consumes its reason: the note draft is discarded only
+      // after the action is accepted, and a refused action keeps it.
+      if (state.note.length > 0) drafts.discardNote(ref);
+      state.note = '';
       clearAlert();
       renderView(viewId);
       const container = containers.get(viewId);
@@ -645,6 +652,29 @@ async function start() {
   root.addEventListener('input', (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
+    const noteArea = target.closest('[data-review-note]');
+    if (noteArea) {
+      const mount = noteArea.closest('[data-view-mount]');
+      const viewId = mount ? mount.getAttribute('data-view-mount') : null;
+      const entry = viewId ? views.get(viewId) : null;
+      const review = entry?.model.review;
+      if (!review) return;
+      const state = reviewState(viewId, review);
+      state.note = noteArea.value;
+      const ref = { reviewId: state.reviewId, revision: state.revision, digest: state.digest };
+      try {
+        if (state.note.length === 0) drafts.discardNote(ref);
+        else drafts.saveNote({ ...ref, draft: state.note });
+      } catch (error) {
+        renderAlert(error?.code ?? 'E_PLAYGROUND_VIEW', error?.message ?? 'decision note could not be saved');
+      }
+      const blank = state.note.trim().length === 0;
+      for (const button of mount.querySelectorAll('[data-review-decide]')) {
+        button.disabled = !review.agentAlive || review.status !== 'open'
+          || (button.getAttribute('data-review-decide') !== 'approve' && blank);
+      }
+      return;
+    }
     const area = target.closest('[data-review-draft]');
     if (!area) {
       const threadArea = target.closest('[data-review-thread-draft]');

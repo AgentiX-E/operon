@@ -268,6 +268,7 @@ test('skill.candidate renders pointer-addressable step lines and links open step
     'review.thread.send': 'Add comment',
     'review.pending.add': 'Add to pending review',
     'review.thread.cancel': 'Cancel',
+    'review.note': 'Decision note',
   };
   const tree = buildRenderTree(model, catalog);
   const table = findEl(tree, (n) => n.tag === 'table' && n.attrs['aria-label'] === 'Candidate steps table');
@@ -332,6 +333,17 @@ test('skill.candidate renders pointer-addressable step lines and links open step
   assert.equal((send.attrs as Record<string, string | undefined>).disabled, undefined);
   const pendingAdd = findEl(composer, (n) => n.attrs['data-review-pending-add'] !== undefined);
   assert.equal((pendingAdd.attrs as Record<string, string | undefined>).disabled, undefined);
+
+  // The decision note is rendered beside the decision buttons; with a blank
+  // note the non-approval decisions stay disabled.
+  const note = findEl(tree, (n) => n.attrs['data-review-note'] !== undefined);
+  assert.equal(note.tag, 'textarea');
+  assert.deepEqual(note.attrs, { 'data-review-note': '', 'aria-label': 'Decision note' });
+  assert.deepEqual(note.children, [{ kind: 'text', text: '' }]);
+  assert.equal(
+    (findEl(tree, (n) => n.attrs['data-review-decide'] === 'request-changes').attrs as Record<string, string | undefined>).disabled,
+    '',
+  );
 
   // A closed agent session disables every candidate comment control while
   // the composer text stays editable so the draft is not lost.

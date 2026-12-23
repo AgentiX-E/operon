@@ -18,6 +18,7 @@ import {
   replyDraftKey,
   threadDraftKey,
   pendingDraftKey,
+  noteDraftKey,
   createReviewDrafts as createReviewDraftsRaw,
   buildViewModel,
   buildRenderTree,
@@ -80,6 +81,7 @@ const LABELS = Object.freeze({
   'review.status.approved': 'Approved',
   'review.status.rejected': 'Rejected',
   'review.decisions': 'Review decision',
+  'review.note': 'Decision note',
   'review.decide.approve': 'Approve',
   'review.decide.request-changes': 'Request changes',
   'review.decide.comment': 'Comment',
@@ -308,6 +310,7 @@ test('buildReviewLayout derives line numbers, markers, anchors and counts per fi
   assert.equal(layout.openCount, 1);
   assert.equal(layout.activeFile, 'docs/a.md');
   assert.equal(layout.draft, '');
+  assert.equal(layout.note, '');
   assert.equal(layout.composer, null);
   assert.equal(Object.isFrozen(layout), true);
   assert.deepEqual(
@@ -338,8 +341,10 @@ test('buildReviewLayout derives line numbers, markers, anchors and counts per fi
   assert.deepEqual(layout.threads.map((t) => t.replyCount), [1, 1, 0]);
   assert.deepEqual(layout.counts, { files: 2, threads: 3, open: 1, closed: 1, orphaned: 1 });
 
-  const second = buildReviewLayout(doc(), { activeFile: 'src/b.mjs', draft: 'please fix' });
+  const second = buildReviewLayout(doc(), { activeFile: 'src/b.mjs', draft: 'please fix', note: 'see line 11' });
   assert.equal(second.activeFile, 'src/b.mjs');
+  assert.equal(second.note, 'see line 11');
+  assert.equal(second.draft, 'please fix');
   assert.deepEqual(second.files.map((f) => f.active), [false, true]);
   assert.deepEqual(
     second.rows.map((r) => [r.kind, r.oldLine, r.newLine, r.marker, r.content]),
@@ -361,6 +366,8 @@ test('buildReviewLayout derives line numbers, markers, anchors and counts per fi
   v(() => buildReviewLayout(doc(), { activeFile: '' }));
   v(() => buildReviewLayout(doc(), raw({ activeFile: 5 })));
   v(() => buildReviewLayout(doc(), raw({ draft: 5 })));
+  v(() => buildReviewLayout(doc(), raw({ note: 5 })));
+  v(() => buildReviewLayout(doc(), raw({ note: null })));
   v(() => buildReviewLayout(doc(), raw({ replies: null })));
   v(() => buildReviewLayout(doc(), raw({ replies: [] })));
   v(() => buildReviewLayout(doc(), raw({ replies: { 'th-1': 5 } })));
@@ -548,11 +555,17 @@ test('buildReviewTree renders landmarks, a read-only diff table, threads and a d
 
   const decisions = find(tree, (n) => n.attrs.role === 'group');
   assert.equal(decisions.attrs['aria-label'], 'Review decision');
+  const noteArea = find(decisions, (n) => n.tag === 'textarea');
+  assert.equal(noteArea.attrs['data-review-note'], '');
+  assert.equal(noteArea.attrs['aria-label'], 'Decision note');
+  assert.deepEqual(texts(noteArea, []), ['']);
   const decisionButtons = findAll(decisions, (n) => n.tag === 'button');
   assert.deepEqual(REVIEW_DECISIONS, ['approve', 'request-changes', 'comment']);
   assert.deepEqual(decisionButtons.map((b) => b.attrs['data-review-decide']), ['approve', 'request-changes', 'comment']);
   assert.deepEqual(decisionButtons.map((b) => texts(b, []).join('')), ['Approve', 'Request changes', 'Comment']);
-  assert.equal(decisionButtons.every((b) => !('disabled' in b.attrs)), true);
+  // A blank note disables the non-approval decisions: the domain flow needs
+  // a reason for anything but an approval.
+  assert.deepEqual(decisionButtons.map((b) => 'disabled' in b.attrs), [false, true, true]);
 
   const threadItems = findAll(tree, (n) => n.tag === 'li' && 'data-thread-id' in n.attrs);
   assert.deepEqual(threadItems.map((li) => li.attrs['data-thread-id']), ['th-1', 'th-2', 'th-3']);
@@ -583,7 +596,8 @@ test('buildReviewTree renders landmarks, a read-only diff table, threads and a d
   assert.ok(texts(threadItems[1], []).includes('Resolved by: bob'));
   assert.equal(texts(threadItems[2], []).some((t) => t.startsWith('Resolved by')), false);
 
-  const draft = find(tree, (n) => n.tag === 'textarea');
+  const draft = find(tree, (n) => n.attrs['data-review-draft'] !== undefined);
+  assert.equal(draft.tag, 'textarea');
   assert.equal(draft.attrs['data-review-draft'], '');
   assert.equal(draft.attrs['aria-label'], 'Review draft');
   assert.deepEqual(texts(draft, []), ['']);
@@ -626,13 +640,24 @@ test('buildReviewTree covers empty states, active file, draft state and an ended
   const activeButtons = findAll(activeTree, (n) => n.tag === 'button' && 'data-review-file' in n.attrs);
   assert.equal(activeButtons[0].attrs['aria-current'], undefined);
   assert.equal(activeButtons[1].attrs['aria-current'], 'true');
-  assert.deepEqual(texts(find(activeTree, (n) => n.tag === 'textarea'), []), ['   ']);
+  assert.deepEqual(texts(find(activeTree, (n) => n.attrs['data-review-draft'] !== undefined), []), ['   ']);
   assert.equal(find(activeTree, (n) => n.attrs['data-review-send'] !== undefined).attrs.disabled, '');
 
   const ready = buildReviewLayout(doc(), { draft: 'needs work' });
   const readyTree = buildReviewTree(ready, labels);
   const send = find(readyTree, (n) => n.attrs['data-review-send'] !== undefined);
   assert.equal('disabled' in send.attrs, false);
+
+  // A non-blank note enables the change-requesting and comment decisions;
+  // whitespace alone still leaves them disabled.
+  const noted = buildReviewTree(buildReviewLayout(doc(), { note: 'rename the binding' }), labels);
+  const notedArea = find(noted, (n) => n.attrs['data-review-note'] !== undefined);
+  assert.deepEqual(texts(notedArea, []), ['rename the binding']);
+  assert.deepEqual(findAll(noted, (n) => n.tag === 'button' && 'data-review-decide' in n.attrs)
+    .map((b) => 'disabled' in b.attrs), [false, false, false]);
+  const spacedNote = buildReviewTree(buildReviewLayout(doc(), { note: '   ' }), labels);
+  assert.deepEqual(findAll(spacedNote, (n) => n.tag === 'button' && 'data-review-decide' in n.attrs)
+    .map((b) => 'disabled' in b.attrs), [false, true, true]);
 
   const readyReply = buildReviewLayout(doc(), { replies: { 'th-1': 'looks good' } });
   const readyReplyTree = buildReviewTree(readyReply, labels);
@@ -652,7 +677,9 @@ test('buildReviewTree covers empty states, active file, draft state and an ended
   const note = find(goneTree, (n) => n.tag === 'p' && n.attrs.role === 'note');
   assert.deepEqual(texts(note, []), ['Agent session ended; draft is kept']);
   assert.equal(find(goneTree, (n) => n.attrs['data-review-send'] !== undefined).attrs.disabled, '');
-  assert.deepEqual(texts(find(goneTree, (n) => n.tag === 'textarea'), []), ['kept']);
+  assert.deepEqual(texts(find(goneTree, (n) => n.attrs['data-review-draft'] !== undefined), []), ['kept']);
+  assert.deepEqual(texts(find(goneTree, (n) => n.attrs['data-review-note'] !== undefined), []), ['']);
+  assert.equal('disabled' in find(goneTree, (n) => n.attrs['data-review-note'] !== undefined).attrs, false);
   assert.equal(findAll(goneTree, (n) => n.tag === 'button' && 'data-review-decide' in n.attrs)
     .every((b) => b.attrs.disabled === ''), true);
   assert.equal(find(goneTree, (n) => n.attrs['data-review-reply-send'] === 'th-1').attrs.disabled, '');
@@ -685,6 +712,8 @@ test('buildReviewTree falls back to label keys and refuses malformed layouts and
   v(() => buildReviewTree(raw({ ...layout, rows: null }), LABELS));
   v(() => buildReviewTree(raw({ ...layout, threads: {} }), LABELS));
   v(() => buildReviewTree(raw({ ...layout, draft: 5 }), LABELS));
+  v(() => buildReviewTree(raw({ ...layout, note: 5 }), LABELS));
+  v(() => buildReviewTree(raw({ ...layout, note: null }), LABELS));
   v(() => buildReviewTree(raw({ ...layout, agentAlive: 'yes' }), LABELS));
   v(() => buildReviewTree(raw({ ...layout, openCount: -1 }), LABELS));
   v(() => buildReviewTree(raw({ ...layout, activeFile: '' }), LABELS));
@@ -754,6 +783,25 @@ test('review drafts persist by content-addressed key and survive across store in
   v(() => replyDraftKey(raw(null), 't'));
   v(() => replyDraftKey(ref, ''));
   v(() => replyDraftKey(ref, raw(5)));
+
+  // The decision note is a separate content-addressed draft beside the
+  // summary, reply, thread and pending drafts.
+  assert.equal(noteDraftKey(ref), 'operon.review.note.v1:rev%2F1:2:d-1');
+  assert.equal(reopened.loadNote(ref), null);
+  reopened.saveNote({ ...ref, draft: 'needs a guard' });
+  assert.equal(reopened.loadNote(ref), 'needs a guard');
+  assert.equal(reopened.load(ref), max);
+  assert.equal(reopened.loadNote(otherRevision), null);
+  assert.equal(reopened.loadNote({ ...ref, digest: 'd-2' }), null);
+  assert.deepEqual(JSON.parse(storage.map.get(noteDraftKey(ref))!), {
+    version: DRAFT_VERSION, reviewId: 'rev/1', revision: 2, digest: 'd-1', draft: 'needs a guard',
+  });
+  reopened.saveNote({ ...otherRevision, draft: 'next note' });
+  assert.equal(reopened.loadNote(ref), 'needs a guard');
+  assert.equal(reopened.loadNote(otherRevision), 'next note');
+  reopened.discardNote(ref);
+  assert.equal(reopened.loadNote(ref), null);
+  assert.equal(reopened.loadNote(otherRevision), 'next note');
 });
 
 test('review drafts treat unreadable stored entries as absent and refuse bad input or writes loudly', () => {
@@ -809,6 +857,22 @@ test('review drafts treat unreadable stored entries as absent and refuse bad inp
   v(() => createReviewDrafts({ storage: { getItem() {}, removeItem() {} } }));
   v(() => createReviewDrafts({ storage: { setItem() {}, removeItem() {} } }));
 
+  const noteKey = noteDraftKey(ref);
+  storage.setItem(noteKey, 'not json');
+  assert.equal(drafts.loadNote(ref), null);
+  storage.setItem(noteKey, JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r1', digest: 'd-1', draft: 5 }));
+  assert.equal(drafts.loadNote(ref), null);
+  storage.setItem(noteKey, JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r2', digest: 'd-1', draft: 'x' }));
+  assert.equal(drafts.loadNote(ref), null);
+  storage.setItem(noteKey, JSON.stringify({ version: 1, reviewId: 'rev-1', revision: 'r1', digest: 'd-1', draft: 'ok' }));
+  assert.equal(drafts.loadNote(ref), 'ok');
+
+  v(() => noteDraftKey({ reviewId: '', revision: 1, digest: 'd' }));
+  v(() => drafts.saveNote(raw(null)));
+  v(() => drafts.saveNote(raw({ ...ref, draft: 5 })));
+  v(() => drafts.loadNote(raw(null)));
+  v(() => drafts.discardNote(raw(null)));
+
   const denied = {
     getItem() { throw new Error('denied'); },
     setItem() { throw new Error('quota'); },
@@ -816,10 +880,13 @@ test('review drafts treat unreadable stored entries as absent and refuse bad inp
   };
   const hostile = createReviewDrafts({ storage: denied });
   assert.equal(hostile.load(ref), null, 'an unreadable storage cannot break rendering');
+  assert.equal(hostile.loadNote(ref), null);
   v(() => hostile.save({ ...ref, draft: 'x' }));
   v(() => hostile.discard(ref));
   v(() => hostile.saveReply({ ...ref, threadId: 'th-1', draft: 'x' }));
   v(() => hostile.discardReply(ref, 'th-1'));
+  v(() => hostile.saveNote({ ...ref, draft: 'x' }));
+  v(() => hostile.discardNote(ref));
 });
 
 test('a view carrying a review projects it into the model and render tree without repeating the raw data', () => {
@@ -838,12 +905,12 @@ test('a view carrying a review projects it into the model and render tree withou
   const dts = findAll(tree, (n) => n.tag === 'dt').map((n) => txt(n.children[0]));
   assert.deepEqual(dts, ['runId'], 'the review document is not echoed as generic run data');
   assert.equal(find(tree, (n) => n.attrs['data-review-panel'] === 'rev-1') !== null, true);
-  assert.deepEqual(texts(find(tree, (n) => n.tag === 'textarea'), []), ['draft text']);
+  assert.deepEqual(texts(find(tree, (n) => n.attrs['data-review-draft'] !== undefined), []), ['draft text']);
   const activeButton = find(tree, (n) => n.attrs['data-review-file'] === 'src/b.mjs');
   assert.equal(activeButton.attrs['aria-current'], 'true');
 
   const defaults = buildRenderTree(model, labels);
-  assert.deepEqual(texts(find(defaults, (n) => n.tag === 'textarea'), []), ['']);
+  assert.deepEqual(texts(find(defaults, (n) => n.attrs['data-review-draft'] !== undefined), []), ['']);
   assert.equal(find(defaults, (n) => n.attrs['data-review-file'] === 'docs/a.md').attrs['aria-current'], 'true');
 
   const reviewOnly = buildViewModel('v-run', {
