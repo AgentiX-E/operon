@@ -80,7 +80,7 @@ test('vocabularies are closed and re-exported', () => {
   assert.deepEqual([...ACCESS_ITEM_KINDS], ['tool', 'skill', 'resource']);
   assert.equal(ACCESS_DENIAL_SCHEMA, 'operon.denial/1');
   assert.ok(ACCESS_DENIAL_FIELDS.includes('recordId'));
-  assert.deepEqual([...ACCESS_DENIAL_STAGES], ['pre-workflow', 'selection', 'release']);
+  assert.deepEqual([...ACCESS_DENIAL_STAGES], ['pre-workflow', 'selection', 'invocation', 'release']);
 });
 
 test('projectAccess separates visible, explicitly denied and not-granted items', () => {

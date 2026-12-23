@@ -12,15 +12,17 @@
 import { createHash } from 'node:crypto';
 import {
   ACCESS_DENIAL_SCHEMA, ACCESS_ERRORS, ACCESS_MODES, AccessError, DenialLedger,
-  buildDenialRecord, denialSpan, normalizeAccessMappingRevision, preplanAccess, projectAccess,
-  selectItem, visiblePrompt,
+  buildDenialRecord, checkParameterProvenance, denialSpan, normalizeAccessMappingRevision,
+  preplanAccess, projectAccess, selectItem, visiblePrompt,
 } from '@agentix-e/operon-specs';
 import type {
   AccessDenialRecord, AccessItemKind, AccessMappings, AccessProjection, DenialRequirementEntry,
+  ParameterProvenanceFailure,
 } from '@agentix-e/operon-specs';
 import { canonical } from './hash.js';
 import type {
-  PreplanGate, PreplanGateConfig, PreplanMappingStore, PreplanPlanInput, PreplanPlanResult,
+  PreplanCallInput, PreplanCallResult, PreplanGate, PreplanGateConfig, PreplanMappingStore,
+  PreplanPlanInput, PreplanPlanResult,
 } from './types.js';
 
 const canonicalHash = (canonicalJson: string): string => createHash('sha256').update(canonicalJson).digest('hex');
@@ -296,6 +298,170 @@ export function createPreplanGate(config: PreplanGateConfig): PreplanGate {
     return Object.freeze(result);
   }
 
+  function emptyMissing(): {
+    tools: DenialRequirementEntry[];
+    skills: DenialRequirementEntry[];
+    resources: DenialRequirementEntry[];
+  } {
+    return { tools: [], skills: [], resources: [] };
+  }
+
+  function invocationDenial(
+    input: PreplanCallInput,
+    view: AccessProjection | null,
+    trace: Record<string, unknown> | null,
+    code: string,
+    message: string,
+    missing: {
+      tools: DenialRequirementEntry[];
+      skills: DenialRequirementEntry[];
+      resources: DenialRequirementEntry[];
+    },
+  ): AccessDenialRecord {
+    const digest = view === null
+      ? canonicalHash(canonical({ schema: 'operon.access.failure/1', code }))
+      : null;
+    return buildDenialRecord({
+      schema: ACCESS_DENIAL_SCHEMA,
+      stage: 'invocation',
+      code,
+      message,
+      subject: base.subject,
+      actor: input.actor,
+      task: input.task,
+      missing,
+      excluded: view === null ? [] : view.excluded,
+      visible: view === null ? { tools: 0, skills: 0, resources: 0 } : visibleCounts(view),
+      accessDigest: view === null ? digest as string : view.accessDigest,
+      mappingsDigest: view === null ? digest as string : view.mappingsDigest,
+      trace,
+      advisory: true,
+      writesToSelectRound: false,
+      at: input.at,
+    }, canonicalHash);
+  }
+
+  function authorizeCall(input: PreplanCallInput): PreplanCallResult {
+    if (!isObject(input)) throw new AccessGateError('call input must be an object');
+    if (typeof input.tool !== 'string' || input.tool.length === 0) {
+      throw new AccessGateError('call input needs a non-empty tool');
+    }
+    if (!isObject(input.args)) throw new AccessGateError('call args must be an object');
+    if (input.evidence !== undefined && !isObject(input.evidence)) {
+      throw new AccessGateError('call evidence must be an object');
+    }
+    if (!isObject(input.actor)) throw new AccessGateError('call input needs an actor object');
+    if (!isObject(input.task)) throw new AccessGateError('call input needs a task object');
+    if (!Number.isInteger(input.at) || input.at < 0) {
+      throw new AccessGateError('call input needs a non-negative integer at');
+    }
+    const trace = input.trace ?? null;
+    let view: AccessProjection;
+    try {
+      const mappings = currentMappings();
+      view = projectionOf(mappings);
+    } catch (error) {
+      if (error instanceof AccessError && error.code === ACCESS_ERRORS.MAPPING_INVALID) {
+        const denial = invocationDenial(input, null, trace, ACCESS_ERRORS.MAPPING_INVALID,
+          `access mappings are unavailable or malformed: ${error.message}; invocation refused`, emptyMissing());
+        ledger.append(denial);
+        return Object.freeze({
+          ok: false,
+          allowed: false,
+          mode,
+          tool: input.tool,
+          code: ACCESS_ERRORS.MAPPING_INVALID,
+          message: denial.message,
+          denial,
+          span: denialSpan(denial, canonicalHash),
+          checked: 0,
+          sensitiveChecked: 0,
+          failures: Object.freeze([]),
+        });
+      }
+      throw error;
+    }
+    const selected = selectItem(view, { kind: 'tool', id: input.tool });
+    if (!selected.ok) {
+      const message = `tool ${input.tool} is not visible to the subject (${selected.cause}); invocation refused`;
+      const missing = emptyMissing();
+      missing.tools.push({ id: input.tool, code: selected.cause });
+      const denial = invocationDenial(input, view, trace, ACCESS_ERRORS.ITEM_NOT_VISIBLE, message, missing);
+      ledger.append(denial);
+      if (mode === 'enforce') {
+        return Object.freeze({
+          ok: false,
+          allowed: false,
+          mode,
+          tool: input.tool,
+          code: ACCESS_ERRORS.ITEM_NOT_VISIBLE,
+          message,
+          denial,
+          span: denialSpan(denial, canonicalHash),
+          checked: 0,
+          sensitiveChecked: 0,
+          failures: Object.freeze([]),
+        });
+      }
+      return Object.freeze({
+        ok: true,
+        allowed: true,
+        mode,
+        tool: input.tool,
+        checked: 0,
+        sensitiveChecked: 0,
+        denials: Object.freeze([denial]),
+      });
+    }
+    const verdict = checkParameterProvenance(selected.item, input.args, input.evidence ?? {});
+    if (!verdict.ok) {
+      const code = verdict.failures.some((entry) => entry.reason === 'unknown_parameter')
+        ? ACCESS_ERRORS.PROVENANCE_UNKNOWN_PARAMETER
+        : ACCESS_ERRORS.PROVENANCE_MISMATCH;
+      const message = `tool ${input.tool} parameter provenance failed: `
+        + `${verdict.failures.map((entry) => `${entry.parameter}:${entry.reason}`).join(', ')}; invocation refused`;
+      const missing = emptyMissing();
+      missing.tools.push(...verdict.failures.map((entry) => ({
+        id: `${input.tool}#${entry.parameter}`, code,
+      })));
+      const denial = invocationDenial(input, view, trace, code, message, missing);
+      ledger.append(denial);
+      if (mode === 'enforce') {
+        return Object.freeze({
+          ok: false,
+          allowed: false,
+          mode,
+          tool: input.tool,
+          code,
+          message,
+          denial,
+          span: denialSpan(denial, canonicalHash),
+          checked: verdict.checked,
+          sensitiveChecked: verdict.sensitiveChecked,
+          failures: verdict.failures as readonly ParameterProvenanceFailure[],
+        });
+      }
+      return Object.freeze({
+        ok: true,
+        allowed: true,
+        mode,
+        tool: input.tool,
+        checked: verdict.checked,
+        sensitiveChecked: verdict.sensitiveChecked,
+        denials: Object.freeze([denial]),
+      });
+    }
+    return Object.freeze({
+      ok: true,
+      allowed: true,
+      mode,
+      tool: input.tool,
+      checked: verdict.checked,
+      sensitiveChecked: verdict.sensitiveChecked,
+      denials: Object.freeze([]),
+    });
+  }
+
   const gate: PreplanGate = {
     mode,
     ledger,
@@ -303,6 +469,7 @@ export function createPreplanGate(config: PreplanGateConfig): PreplanGate {
     select: (ref) => selectItem(projection(), ref),
     spanOf: (record) => denialSpan(record, canonicalHash),
     plan,
+    authorizeCall,
   };
   return Object.freeze(gate);
 }

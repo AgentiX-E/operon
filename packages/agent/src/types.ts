@@ -4,6 +4,7 @@
 import type {
   AgentConfig, AccessDecider, AccessDenialRecord, AccessItem, AccessItemKind, AccessMappings,
   AccessProjection, AccessRequires, AccessSubject, DenialLedger, JsonValue,
+  ParameterProvenanceEvidence, ParameterProvenanceFailure,
 } from '@agentix-e/operon-specs';
 import type {
   planToDefinition, compileDraft, diagnose, repairDefinition, resolveCapabilities, replan,
@@ -114,6 +115,27 @@ export interface PreplanPlanInput {
   planner: (prompt: string) => { goal?: string; steps?: ReadonlyArray<Record<string, unknown>> } | unknown;
 }
 
+export interface PreplanCallInput {
+  tool: string;
+  args: Record<string, unknown>;
+  evidence?: ParameterProvenanceEvidence;
+  actor: PreplanPlanInput['actor'];
+  task: PreplanPlanInput['task'];
+  trace?: Record<string, unknown> | null;
+  at: number;
+}
+
+export type PreplanCallResult =
+  | {
+    ok: true; allowed: true; mode: 'enforce' | 'observe'; tool: string;
+    checked: number; sensitiveChecked: number; denials: readonly AccessDenialRecord[];
+  }
+  | {
+    ok: false; allowed: false; mode: 'enforce' | 'observe'; tool: string; code: string; message: string;
+    denial: AccessDenialRecord; span: unknown; checked: number; sensitiveChecked: number;
+    failures: readonly ParameterProvenanceFailure[];
+  };
+
 export type PreplanPlanResult =
   | { ok: false; admitted: false; code: string; message: string; missing: unknown; denial: AccessDenialRecord; span: unknown; plannerInvocations: 0; workflowGenerated: false }
   | { ok: false; admitted: true; code: 'E_PREPLAN_AUTHZ_ITEM_NOT_VISIBLE'; message: string; denial: AccessDenialRecord; span: unknown; plannerInvocations: 1; workflowGenerated: false }
@@ -128,4 +150,5 @@ export interface PreplanGate {
     | { ok: false; code: string; cause: string; kind: AccessItemKind; id: string };
   spanOf(record: AccessDenialRecord): unknown;
   plan(input: PreplanPlanInput): PreplanPlanResult;
+  authorizeCall(input: PreplanCallInput): PreplanCallResult;
 }
