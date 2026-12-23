@@ -116,41 +116,39 @@ export const BFCL_MEMORY_PROTOCOL_PROMPT = 'Memory protocol (follow strictly):\n
 
 /**
  * Harness-authored protocol for the two-store `memory_vector` backend (core
- * + archival). Core holds up to seven durable profile entries; archival keeps
- * at most two running bullet entries per conversation so the 50-entry store
- * cannot fill. Bullets carry exact wording for every specific value, and
- * retrieval is deferred to question time so storing never pays for duplicate
- * checks.
+ * + archival). Core holds short profile facts; archival keeps one running
+ * entry per conversation that transcribes the user's messages verbatim
+ * (never summarized) and splits past 1900 characters, so every specific
+ * value survives in the model's own wording while the 50-entry store holds
+ * the whole prerequisite transcript. Retrieval is deferred to question time.
  */
 export const BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT = 'Memory protocol for the vector memory backend (follow strictly):\n'
   + '1. Two stores exist. Core Memory holds at most 7 entries of at most 300 characters each and is '
   + 'printed in full in this prompt. Archival Memory holds at most 50 entries of up to 2000 '
-  + 'characters each and is NOT printed; read it only with archival_memory_retrieve. Write to both.\n'
-  + '2. Core Memory: keep up to 7 durable profile entries, one topic each (identity and name, '
-  + 'education or work, family and relationships, health, home, goals, recurring habits). While the '
-  + 'core memory printed above lists fewer than 7 entries, call core_memory_add for a missing topic '
-  + 'with at most 300 characters and exact values.\n'
-  + '3. Archival Memory: keep at most 2 running entries for the current conversation. On the first '
-  + 'user turn that reveals details, call archival_memory_add(text=...). On every later turn of the '
-  + 'same conversation, call archival_memory_update with the vec_id returned by that add or by the '
-  + 'previous update and with new_text set to the full updated text (earlier bullets plus the new '
-  + 'bullets). If the text would exceed 1900 characters, call archival_memory_add once for a second '
-  + 'running entry and update that id on later turns; never create a third entry for one '
-  + 'conversation.\n'
-  + '4. Extract exhaustively. Every entry is a compact bullet list of "<topic>: <fact>" lines. '
-  + 'Record every personal detail, preference, plan, schedule, event, relationship, health fact, '
-  + 'number, percentage, amount, date, time, duration, deadline, place, product, company, book, '
-  + 'tool or decision the user mentions. Quote exact wording for each specific value (for example '
-  + '"entire semester", "17 percent", "10 hours a week"); never round, paraphrase or drop a '
-  + 'detail.\n'
-  + '5. Do not call any retrieval tool while storing facts. If a write returns an error, do not '
-  + 'repeat the same call: shorten the text or move the content to the other store.\n'
-  + '6. Before answering any question about the user, call archival_memory_retrieve with the '
-  + 'question or its key nouns as the query and top_k=10; if the returned entries do not contain '
-  + 'the answer, retrieve once more with different keywords; only if both searches fail, call '
-  + 'archival_memory_retrieve_all once and scan every entry. Say "I do not know" only after those '
-  + 'searches.\n'
-  + '7. Answer with the exact recorded value (number, date, name or phrase). Core entries printed '
+  + 'characters each and is NOT printed; read it only with archival_memory_retrieve. Archival '
+  + 'Memory is your primary memory.\n'
+  + '2. Transcribe the user verbatim. Never summarize, extract or paraphrase the user\'s messages: '
+  + 'copy the user\'s own words exactly, keeping every name, number, date, time, amount, place, '
+  + 'label, list item, example and spelling unchanged. If a single message is longer than 1800 '
+  + 'characters, split it at a sentence boundary and store the parts in consecutive entries.\n'
+  + '3. Keep one running Archival entry for the current conversation. On its first user turn call '
+  + 'archival_memory_add with text set to the user\'s message copied verbatim. On every later turn '
+  + 'of the same conversation call archival_memory_update with the vec_id returned by that add or '
+  + 'by the previous update, and with new_text set to the exact previous text, a newline, and the '
+  + 'user\'s new message copied verbatim. Keep every new_text at most 1900 characters: when '
+  + 'appending the new message would exceed 1900 characters, call archival_memory_add with the new '
+  + 'message alone and use the returned vec_id as the running entry from then on.\n'
+  + '4. Do not call any retrieval tool while transcribing. Call core_memory_add only while the core '
+  + 'memory printed above lists fewer than 3 entries, with at most 300 characters of short identity '
+  + 'facts (name, age, occupation). If a write returns an error, do not repeat the identical call: '
+  + 'when the text is too long, split it into two shorter entries; when the store is full, stop '
+  + 'storing for this conversation and continue.\n'
+  + '5. Before answering any question about the user, call archival_memory_retrieve with the '
+  + 'question or its key nouns as the query and top_k=10. If the returned entries do not contain '
+  + 'the answer, call archival_memory_retrieve once more with different keywords; only if both '
+  + 'searches fail, call archival_memory_retrieve_all once and scan every entry. Say "I do not '
+  + 'know" only after those searches.\n'
+  + '6. Answer with the exact recorded value (number, date, name or phrase). Core entries printed '
   + 'in this prompt are valid evidence too.\n';
 
 /**
@@ -211,6 +209,42 @@ interface NormalizedResponse {
 interface EpisodeOutcome {
   steps: RecordedStep[][];
   state: MemoryState;
+  toolCalls: Record<string, number>;
+  toolErrors: Record<string, number>;
+}
+
+const TOOL_ERROR_PREFIX = 'Error during execution';
+const TOOL_ERROR_JSON_PREFIX = '{"error":';
+
+function toolName(call: unknown): string {
+  return isObject(call) && typeof call.name === 'string' ? call.name : '(unnamed)';
+}
+
+/**
+ * Tally one executed tool step: every call counts once under its tool name
+ * and results that start with the upstream `Error during execution` prefix
+ * also count as a tool error for that name.
+ */
+function tallyToolCalls(
+  calls: readonly unknown[],
+  results: readonly string[],
+  toolCalls: Record<string, number>,
+  toolErrors: Record<string, number>,
+): void {
+  for (let at = 0; at < calls.length; at += 1) {
+    const name = toolName(calls[at]);
+    toolCalls[name] = (toolCalls[name] ?? 0) + 1;
+    const result = results[at]!;
+    if (result.startsWith(TOOL_ERROR_PREFIX) || result.startsWith(TOOL_ERROR_JSON_PREFIX)) {
+      toolErrors[name] = (toolErrors[name] ?? 0) + 1;
+    }
+  }
+}
+
+function addCounts(target: Record<string, number>, source: Record<string, number>): void {
+  for (const [name, count] of Object.entries(source)) {
+    target[name] = (target[name] ?? 0) + count;
+  }
 }
 
 interface Selection {
@@ -827,6 +861,8 @@ async function runEpisode(
   if (config.temperature !== null) requestBase.temperature = config.temperature;
   if (config.toolChoice !== null) requestBase.toolChoice = config.toolChoice;
   const stepsByTurn: RecordedStep[][] = [];
+  const toolCalls: Record<string, number> = {};
+  const toolErrors: Record<string, number> = {};
   let forceQuit = false;
   for (const turnMessages of turns) {
     messages.push(...turnMessages as ToolCallMessage[]);
@@ -853,6 +889,7 @@ async function runEpisode(
         break;
       }
       const results = await world.executeAsync(callStrings);
+      tallyToolCalls(calls, results, toolCalls, toolErrors);
       for (let at = 0; at < results.length; at += 1) {
         messages.push({ role: 'tool', tool_call_id: callId(calls[at], at), content: results[at]! });
       }
@@ -865,7 +902,7 @@ async function runEpisode(
     stepsByTurn.push(steps);
     if (forceQuit) break;
   }
-  return { steps: stepsByTurn, state: readWorldMemoryState(category, world) };
+  return { steps: stepsByTurn, state: readWorldMemoryState(category, world), toolCalls, toolErrors };
 }
 
 /**
@@ -911,6 +948,8 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
       snapshotDigest: snapshotDigest(category, emptyState),
       memoryCharacters: 0,
       memoryEntries: null,
+      toolCalls: {},
+      toolErrors: {},
     };
     prereqStats.scenarios[scenario] = scenarioStats;
   }
@@ -936,6 +975,8 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
     try {
       const outcome = await runEpisode(item, config, initialMemory, category);
       snapshots.set(item.scenario, outcome.state);
+      addCounts(scenarioStats.toolCalls, outcome.toolCalls);
+      addCounts(scenarioStats.toolErrors, outcome.toolErrors);
       prereqStats.attempted += 1;
       prereqStats.completed += 1;
       scenarioStats.completed += 1;

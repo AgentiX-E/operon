@@ -325,6 +325,7 @@ test('runBfclAgenticArm replays prerequisites, snapshots and scored entries', as
   assert.deepEqual(report.prereq.scenarios.customer, {
     total: 2, completed: 2, failed: 0, notRun: 0,
     snapshotDigest: sha256('Name: Michael. Lives in Seattle.'), memoryCharacters: 32, memoryEntries: null,
+    toolCalls: { memory_append: 2 }, toolErrors: {},
   });
   assert.deepEqual(report.failures, []);
   assert.equal(report.budgetError, null);
@@ -468,9 +469,11 @@ test('runBfclAgenticArm marks a scenario unusable after a failed prerequisite', 
   assert.deepEqual(report.prereq.errorsByType, { E_FAKE: 2 });
   assert.deepEqual(report.prereq.scenarios.customer, {
     total: 2, completed: 0, failed: 2, notRun: 0, snapshotDigest: sha256(''), memoryCharacters: 0, memoryEntries: null,
+    toolCalls: {}, toolErrors: {},
   });
   assert.deepEqual(report.prereq.scenarios.student, {
     total: 0, completed: 0, failed: 0, notRun: 0, snapshotDigest: sha256(''), memoryCharacters: 0, memoryEntries: null,
+    toolCalls: {}, toolErrors: {},
   });
   assert.equal(report.attempted, 1);
   assert.equal(report.passed, 1);
@@ -535,6 +538,7 @@ test('runBfclAgenticArm aborts on budget exhaustion during prerequisites', async
   assert.equal(report.prereq.notRun, 2);
   assert.deepEqual(report.prereq.scenarios.customer, {
     total: 3, completed: 1, failed: 0, notRun: 2, snapshotDigest: sha256('Name: Michael.'), memoryCharacters: 14, memoryEntries: null,
+    toolCalls: { memory_append: 1 }, toolErrors: {},
   });
   assert.deepEqual(report.failures, []);
 });
@@ -591,6 +595,7 @@ test('runBfclAgenticArm applies scenario filters and per-scenario limits', async
   assert.equal(report.prereq.completed, 1);
   assert.deepEqual(report.prereq.scenarios.student, {
     total: 1, completed: 1, failed: 0, notRun: 0, snapshotDigest: sha256('student remembered'), memoryCharacters: 18, memoryEntries: null,
+    toolCalls: { memory_append: 1 }, toolErrors: {},
   });
   assert.equal(report.prereq.scenarios.customer, undefined);
 });
@@ -778,6 +783,36 @@ test('runBfclAgenticArm drives the memory_vector backend end to end', async () =
     '{"result": [{"id": 0, "text": "Michael"}, {"id": 1, "text": "Seattle"}]}');
 });
 
+test('runBfclAgenticArm tallies prerequisite tool calls and errors per scenario', async () => {
+  const prereqVector = prereq({
+    id: 'memory_vector_prereq_0-customer-0',
+    category: 'memory_vector',
+    involvedClasses: ['MemoryAPI_vector'],
+    functions: [doc('core_memory_add'), doc('archival_memory_add')],
+  });
+  const { client } = clientFrom([
+    {
+      calls: [
+        { name: 'core_memory_add', arguments: { text: 'x'.repeat(301) } },
+        { name: 'core_memory_add', arguments: { wrong: 'y' } },
+        { name: 'core_memory_add', arguments: { text: 'Michael' } },
+      ],
+    },
+    { calls: [{ name: 'archival_memory_add', arguments: { text: 'likes tea' } }] },
+    contentOnly('saved'),
+    toolCall('core_memory_retrieve_all', {}),
+    contentOnly('Michael'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client, items: [prereqVector, vectorScored()], limitPerScenario: 1, embed: deterministicEmbed,
+  });
+  assert.equal(report.prereq.completed, 1);
+  assert.deepEqual(report.prereq.scenarios.customer!.toolCalls, {
+    core_memory_add: 3, archival_memory_add: 1,
+  });
+  assert.deepEqual(report.prereq.scenarios.customer!.toolErrors, { core_memory_add: 2 });
+});
+
 test('runBfclAgenticArm validates the memory_vector embed option and class', async () => {
   const wrongClass = vectorScored({ involvedClasses: ['MemoryAPI_kv'] });
   await assert.rejects(runBfclAgenticArm({ client: stubClient, items: [wrongClass] }), isInput);
@@ -877,10 +912,10 @@ test('BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT is pinned', () => {
   assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.startsWith('Memory protocol for the vector memory backend (follow strictly):\n1.'));
   assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('Archival Memory holds at most 50 entries'));
   assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('300 characters'));
-  assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('at most 2 running entries for the current conversation'));
-  assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('Extract exhaustively'));
+  assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('Transcribe the user verbatim'));
+  assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('Keep one running Archival entry for the current conversation'));
   assert.equal(sha256(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT),
-    '7db8cb423a153480964bb60589ef896a06d8e05432cef2dbfacc7ba39195f162');
+    '1768ab3ec07e225386fe6370d67cbec12bd3b10d6a3a794a4eab8b7284806e16');
 });
 
 test('resolveBfclSystemPrompt maps preset tokens and passes other prompts through', () => {

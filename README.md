@@ -1,4 +1,4 @@
-# Operon
+The `@memory_vector_protocol` preset (`BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT`, resolved together with the other prompt presets by `resolveBfclSystemPrompt`) is a backend-aware variant for the two-store vector backend whose current revision transcribes the user verbatim rather than extracting facts: each conversation keeps one running archival entry (first `archival_memory_add` with the user's exact message, later `archival_memory_update` with the returned `vec_id` and the previous text plus the new message, splitting past 1900 characters so the 50x2000-character store holds the whole prerequisite transcript), core is limited to fewer than 3 short entries of at most 300 characters, retrieval happens only at question time via `archival_memory_retrieve(top_k=10)` (with `archival_memory_retrieve_all` as the last resort). Earlier revisions and their slice readings: v3 exhausted its budget with archival at the 50-entry cap, v4 (one running entry, fact bullets) scored 41/50 = 0.82 on the first-10-per-scenario slice (7 gained / 5 lost vs the 39/50 baseline, p=0.774), v5 (two-entry cap, exhaustive bullets) scored 36/50 = 0.72 (7 gained / 10 lost, p=0.629); repeated no-protocol full vector arms scored 103/155 and 94/155 (pooled 197/310 = 0.6355). Prerequisite statistics also carry per-scenario `toolCalls` and `toolErrors` maps (tool results counted as errors when they start with `Error during execution` or a JSON `{"error":` object), and the workflow summary prints them. The preset stays optional and default-off.# Operon
 
 **Operon compiles natural language into executable, freezable, provable workflows and runs multiple agents on top of them.**
 
@@ -57,7 +57,7 @@ npm ci                                   # links the workspace packages and buil
 npm run typecheck                        # tsc -b strict build and TypeScript test type-check
 node scripts/check-language.mjs          # TypeScript migration ledger: no .mjs or explicit any in migrated packages
 node scripts/check-imports.mjs           # dependency boundaries, export surface, private/bin shape
-node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts   # 979 tests
+node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts   # 980 tests
 node scripts/coverage.mjs                # v8 coverage per file: bytes, lines, branches, functions
 node scripts/pack-smoke.mjs              # pack, extract and import every package tarball offline
 node scripts/resilience-benchmark.mjs    # real HTTP fault injection: 429/5xx/timeout recovery metrics
