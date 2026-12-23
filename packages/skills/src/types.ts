@@ -996,6 +996,14 @@ export interface BfclMultiTurnEvaluation {
   details?: Record<string, unknown>;
 }
 
+export interface BfclAgenticEvaluation {
+  schema: 'operon.apiskill.bfcl-agentic/v1';
+  valid: boolean;
+  errorType: string | null;
+  errors: readonly string[];
+  details?: Record<string, unknown>;
+}
+
 export interface BfclWorldSpec {
   involvedClasses: string[];
   initialConfig?: Record<string, unknown>;

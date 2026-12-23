@@ -130,6 +130,10 @@ export {
 export {
   BFCL_API_CLASSES, BFCL_STATELESS_CLASSES, BfclWorld, createBfclWorld,
 } from './bfcl-exec.js';
+export {
+  BFCL_AGENTIC_SCHEMA, BFCL_AGENTIC_ANSWER_NOT_FOUND, standardizeAgenticText, evaluateBfclAgentic,
+} from './bfcl-agentic.js';
+export { BFCL_MEMORY_REC_SUM_MAX_ENTRY_LENGTH, MemoryAPI_rec_sum } from './bfcl-exec-memory.js';
 export { BfclApiClass } from './bfcl-exec-base.js';
 export { parseBfclCallString } from './bfcl-call-string.js';
 export {

@@ -25,7 +25,7 @@ test('createBfclWorld validates its specification and rejects unknown classes', 
   assert.equal(world.longContext, false);
   assert.deepEqual(world.state(), { MathAPI: {} });
   assert.deepEqual(BFCL_STATELESS_CLASSES, ['MathAPI']);
-  assert.equal(Object.keys(BFCL_API_CLASSES).length, 8);
+  assert.equal(Object.keys(BFCL_API_CLASSES).length, 9);
 });
 
 test('BfclWorld executes calls, isolates instances and guards blocked names', () => {
