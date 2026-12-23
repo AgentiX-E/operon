@@ -9,7 +9,7 @@ const isInput = (error: unknown): boolean =>
   (error as { code?: string }).code === API_SKILL_ERRORS.INPUT;
 const asValue = <T>(value: unknown): T => value as T;
 
-test('createBfclWorld validates its specification and rejects unknown classes', () => {
+test('createBfclWorld validates its specification and rejects unknown classes', async () => {
   for (const spec of [undefined, null, 'x', 5, []]) {
     assert.throws(() => createBfclWorld(spec), isInput);
   }
@@ -28,7 +28,7 @@ test('createBfclWorld validates its specification and rejects unknown classes', 
   assert.equal(Object.keys(BFCL_API_CLASSES).length, 11);
 });
 
-test('BfclWorld executes calls, isolates instances and guards blocked names', () => {
+test('BfclWorld executes calls, isolates instances and guards blocked names', async () => {
   const scenario = {
     root: {
       '/': {
@@ -58,20 +58,20 @@ test('BfclWorld executes calls, isolates instances and guards blocked names', ()
     '{}',
     '{"current_working_directory": "//"}',
   ]);
-  assert.equal(world.executeOne("echo('line')"), '{"terminal_output": "line"}');
+  assert.equal(await world.executeOne("echo('line')"), '{"terminal_output": "line"}');
   for (const blocked of ['kill(1)', 'os.kill(1)', 'popen(1)', 'Popen(1)', 'run(1)', 'exit(1)', 'quit(1)', 'remove(1)', 'unlink(1)', 'mod.os.kill(1)']) {
     const name = blocked.replace(/^.*\./, '').replace(/\(.*$/, '');
-    assert.equal(world.executeOne(blocked), `Error during execution: Function call ${name} is not allowed.`);
+    assert.equal(await world.executeOne(blocked), `Error during execution: Function call ${name} is not allowed.`);
   }
-  assert.equal(world.executeOne('  kill(1)'), "Error during execution: name 'kill' is not defined");
-  assert.equal(world.executeOne('nosuch(1)'), "Error during execution: name 'nosuch' is not defined");
-  assert.match(world.executeOne('NoSuchAPI.do(1)'), /^Error during execution: /);
-  assert.match(world.executeOne('not a call !!!'), /^Error during execution: /);
+  assert.equal(await world.executeOne('  kill(1)'), "Error during execution: name 'kill' is not defined");
+  assert.equal(await world.executeOne('nosuch(1)'), "Error during execution: name 'nosuch' is not defined");
+  assert.match(await world.executeOne('NoSuchAPI.do(1)'), /^Error during execution: /);
+  assert.match(await world.executeOne('not a call !!!'), /^Error during execution: /);
   assert.throws(() => world.execute('pwd()'), isInput);
   assert.throws(() => world.execute(null), isInput);
 });
 
-test('BfclApiClass.bindArguments mirrors CPython argument error messages', () => {
+test('BfclApiClass.bindArguments mirrors CPython argument error messages', async () => {
   const math = new (BFCL_API_CLASSES.MathAPI!)();
   assert.equal(math.invoke('add', [1, 2]), '{"result": 3}');
   assert.equal(math.invoke('add', [], { a: 1, b: 2 }), '{"result": 3}');
@@ -112,7 +112,7 @@ test('BfclApiClass.bindArguments mirrors CPython argument error messages', () =>
   assert.equal(new PlainThrow().invoke('explode', []), 'Error during execution: plain failure');
 });
 
-test('BfclLongContext and default state data expose upstream extensions and fresh copies', () => {
+test('BfclLongContext and default state data expose upstream extensions and fresh copies', async () => {
   assert.equal(Object.keys(BFCL_LONG_CONTEXT).length, 16);
   assert.ok(BFCL_LONG_CONTEXT.CREDIT_CARD_EXTENSION instanceof Map);
   assert.equal(BFCL_LONG_CONTEXT.CREDIT_CARD_EXTENSION.size, 22);
@@ -133,7 +133,7 @@ test('BfclLongContext and default state data expose upstream extensions and fres
 });
 
 
-test('BfclWorld defaults and zero-argument binding follow CPython messages', () => {
+test('BfclWorld defaults and zero-argument binding follow CPython messages', async () => {
   const world = createBfclWorld({ involvedClasses: ['GorillaFileSystem'] });
   assert.equal(world.longContext, false);
   assert.equal(asValue<{ GorillaFileSystem: { root: { type: string } } }>(world.state())
@@ -157,14 +157,14 @@ test('BfclWorld defaults and zero-argument binding follow CPython messages', () 
       },
     },
   });
-  const invalidClass = travelWorld.executeOne(
+  const invalidClass = await travelWorld.executeOne(
     "book_flight('TOKEN','C1','2024-08-15','RMS','SBK','vip')",
   );
   assert.match(invalidClass, /Invalid travel class\. Must be one of \{/);
   for (const name of ['economy', 'business', 'first']) assert.ok(invalidClass.includes(name));
 });
 
-test('MathAPI Python container and type-name semantics reject non-JSON values', () => {
+test('MathAPI Python container and type-name semantics reject non-JSON values', async () => {
   const math = new (BFCL_API_CLASSES.MathAPI!)();
   assert.equal(math.invoke('mean', [new Set([1, 2, 3])]), '{"result": 2.0}');
   assert.equal(math.invoke('mean', [new Map([[1, 'a'], [3, 'b']])]), '{"result": 2.0}');
@@ -183,7 +183,7 @@ test('MathAPI Python container and type-name semantics reject non-JSON values', 
     '{"error": "int() argument must be a string, a bytes-like object or a real number, not \'NoneType\'"}');
 });
 
-test('GorillaFileSystem find treats a slash-only path like the root', () => {
+test('GorillaFileSystem find treats a slash-only path like the root', async () => {
   const scenario = {
     root: {
       '/': {
@@ -197,15 +197,15 @@ test('GorillaFileSystem find treats a slash-only path like the root', () => {
   const world = createBfclWorld({
     involvedClasses: ['GorillaFileSystem'], initialConfig: { GorillaFileSystem: scenario },
   });
-  const rootFind = world.executeOne("find('/')");
+  const rootFind = await world.executeOne("find('/')");
   assert.equal(rootFind, '{"matches": ["/docs", "/docs/a.txt", "/note.txt"]}');
-  assert.equal(world.executeOne("find('//')"), rootFind);
-  const docsFind = world.executeOne("find('/docs')");
+  assert.equal(await world.executeOne("find('//')"), rootFind);
+  const docsFind = await world.executeOne("find('/docs')");
   assert.equal(docsFind, '{"matches": ["/docs/a.txt"]}');
-  assert.equal(world.executeOne("find('/docs/')"), docsFind);
+  assert.equal(await world.executeOne("find('/docs/')"), docsFind);
 });
 
-test('MessageAPI covers default and colliding generated ids', () => {
+test('MessageAPI covers default and colliding generated ids', async () => {
   const fresh = createBfclWorld({
     involvedClasses: ['MessageAPI'], initialConfig: { MessageAPI: {} },
   });
@@ -227,16 +227,16 @@ test('MessageAPI covers default and colliding generated ids', () => {
     .MessageAPI.generated_ids, [41772, 67410]);
 });
 
-test('TradingBot covers missing balance, invalid amounts and malformed transaction timestamps', () => {
+test('TradingBot covers missing balance, invalid amounts and malformed transaction timestamps', async () => {
   const missing = createBfclWorld({
     involvedClasses: ['TradingBot'],
     initialConfig: { TradingBot: { authenticated: true, market_status: 'Open', account_info: {} } },
   });
-  assert.equal(missing.executeOne("place_order('buy', 'AAPL', 10, 1)"),
+  assert.equal(await missing.executeOne("place_order('buy', 'AAPL', 10, 1)"),
     '{"error": "Insufficient funds: required $10.00 but only $0.00 available."}');
-  assert.equal(missing.executeOne('withdraw_funds(0)'),
+  assert.equal(await missing.executeOne('withdraw_funds(0)'),
     '{"error": "Transaction amount must be positive."}');
-  assert.equal(missing.executeOne('withdraw_funds(10)'),
+  assert.equal(await missing.executeOne('withdraw_funds(10)'),
     '{"error": "Insufficient funds for withdrawal."}');
   assert.equal(asValue<{ TradingBot: { account_info: { balance?: unknown } } }>(missing.state())
     .TradingBot.account_info.balance, undefined);
@@ -254,18 +254,18 @@ test('TradingBot covers missing balance, invalid amounts and malformed transacti
       },
     },
   });
-  assert.equal(history.executeOne('get_transaction_history()'),
+  assert.equal(await history.executeOne('get_transaction_history()'),
     "Error during execution: time data 'bad-time' does not match format '%Y-%m-%d %H:%M:%S'");
 
   const lowBalance = createBfclWorld({
     involvedClasses: ['TradingBot'],
     initialConfig: { TradingBot: { authenticated: true, market_status: 'Open', account_info: { balance: 100 } } },
   });
-  assert.equal(lowBalance.executeOne('withdraw_funds(1000)'),
+  assert.equal(await lowBalance.executeOne('withdraw_funds(1000)'),
     '{"error": "Insufficient funds for withdrawal."}');
 });
 
-test('VehicleControlAPI locking skips doors that are already locked', () => {
+test('VehicleControlAPI locking skips doors that are already locked', async () => {
   const world = createBfclWorld({
     involvedClasses: ['VehicleControlAPI'],
     initialConfig: {
@@ -274,6 +274,6 @@ test('VehicleControlAPI locking skips doors that are already locked', () => {
       },
     },
   });
-  assert.equal(world.executeOne("lockDoors(False, ['driver', 'passenger'])"),
+  assert.equal(await world.executeOne("lockDoors(False, ['driver', 'passenger'])"),
     '{"lockStatus": "locked", "remainingUnlockedDoors": 2}');
 });

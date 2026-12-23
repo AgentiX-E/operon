@@ -48,12 +48,12 @@ function stepDigest(result: unknown, memory: string): string {
     .digest('hex');
 }
 
-test('MemoryAPI_rec_sum replays the pinned upstream oracle step for step', () => {
+test('MemoryAPI_rec_sum replays the pinned upstream oracle step for step', async () => {
   let stepsChecked = 0;
   for (const [index, sequence] of fixture.memory.entries()) {
     const world = createBfclWorld({ involvedClasses: ['MemoryAPI_rec_sum'] });
     for (const [step, call] of sequence.calls.entries()) {
-      const output: unknown = JSON.parse(world.executeOne(call));
+      const output: unknown = JSON.parse(await world.executeOne(call));
       const state = world.state().MemoryAPI_rec_sum as { memory: string };
       assert.equal(
         stepDigest(output, state.memory),
@@ -67,7 +67,7 @@ test('MemoryAPI_rec_sum replays the pinned upstream oracle step for step', () =>
   assert.ok(stepsChecked >= 320, `expected 320 replayed steps, got ${stepsChecked}`);
 });
 
-test('evaluateBfclAgentic matches the pinned upstream oracle answer by answer', () => {
+test('evaluateBfclAgentic matches the pinned upstream oracle answer by answer', async () => {
   let validCount = 0;
   for (const [index, item] of fixture.agentic.entries()) {
     const outcome = evaluateBfclAgentic({
