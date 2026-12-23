@@ -1,0 +1,736 @@
+// BFCL v4 agentic memory arm runner for provider-agnostic native tool-call clients.
+//
+// `runBfclAgenticArm` replays the upstream agentic protocol of the pinned
+// release (`eval_checker/eval_runner.py::_evaluate_single_agentic_entry`,
+// `model_handler/base_handler.py::inference_multi_turn_FC` and
+// `model_handler/utils.py::add_memory_instruction_system_prompt` at commit
+// 6ea5797) for the `memory_rec_sum` backend:
+//
+// - prerequisite entries run first per scenario and flush the memory backend
+//   snapshot after each episode; the first prerequisite of a scenario starts
+//   from an empty memory, every later entry continues from the scenario
+//   snapshot;
+// - scored entries start from the scenario snapshot, receive the upstream
+//   memory system prompt (scenario setting plus the current memory content)
+//   and, for scored entries, the upstream agentic response-format system
+//   message;
+// - each episode drives the model with the entry tools, executes decoded
+//   calls on one persistent `BfclWorld`, feeds the execution results back and
+//   stops a turn when the model answers without a tool call (or a call cannot
+//   be decoded);
+// - the scored entry is judged by `evaluateBfclAgenticEntry`, which keeps the
+//   last model message that is not a function call and applies the parity
+//   `evaluateBfclAgentic` answer checker.
+//
+// Selection is deterministic (dataset order, optional scenario filter and
+// per-scenario limit). Client budget exhaustion stops the arm and leaves the
+// remaining entries as not-run; an incomplete prerequisite chain marks its
+// scenario unusable and its scored entries as not-run.
+
+import { createHash } from 'node:crypto';
+import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.js';
+import { createBfclWorld } from './bfcl-exec.js';
+import { evaluateBfclAgentic } from './bfcl-agentic.js';
+import { decodeBfclModelStep } from './bfcl-multi-turn-run.js';
+import { toolCallArgumentText, TOOL_CHOICES } from './toolcall.js';
+import type {
+  BfclAgenticArmReport, BfclAgenticEntryEvaluation, BfclAgenticPrereqStats,
+  BfclAgenticRunItem, BfclAgenticScenarioPrereqStats, BfclCategoryRunStats,
+  BfclMemoryScenario, BfclToolChoice, ToolCallMessage, ToolCallStats,
+} from '../types.js';
+
+export const BFCL_AGENTIC_RUN_SCHEMA = 'operon.apiskill.bfcl-agentic-run/v1';
+export const BFCL_AGENTIC_MAX_STEPS = 20;
+export const BFCL_AGENTIC_CATEGORY = 'memory_rec_sum';
+export const BFCL_AGENTIC_CATEGORIES = [BFCL_AGENTIC_CATEGORY] as const;
+export const BFCL_MEMORY_SCENARIOS = [
+  'student', 'customer', 'healthcare', 'finance', 'notetaker',
+] as const;
+
+export const BFCL_MEMORY_AGENT_SETTINGS: Record<BfclMemoryScenario, string> = Object.freeze({
+  student: 'You are an academic-support assistant for college student. Remember key personal and '
+    + 'academic details discussed across sessions, and draw on them to answer questions or give guidance.',
+  customer: 'You are a general customer support assistant for an e-commerce platform. Your task is '
+    + 'to understand and remember information that can be used to provide information about user '
+    + 'inquiries, preferences, and offer consistent, helpful assistance over multiple interactions.',
+  finance: 'You are a high-level executive assistant supporting a senior finance professional. Retain '
+    + 'and synthesize both personal and professional information including facts, goals, prior '
+    + 'decisions, and family life across sessions to provide strategic, context-rich guidance and continuity.',
+  healthcare: 'You are a healthcare assistant supporting a patient across appointments. Retain '
+    + 'essential medical history, treatment plans, and personal preferences to offer coherent, '
+    + 'context-aware guidance and reminders.',
+  notetaker: 'You are a personal organization assistant. Capture key information from conversations, '
+    + 'like tasks, deadlines, and preferences, and use it to give reliable reminders and answers in future sessions.',
+});
+
+export const BFCL_MEMORY_INSTRUCTION_UNIFIED = '{scenario_setting}\n\n'
+  + 'You have access to an advanced memory system, which is persistent across multiple conversations '
+  + 'with the user, and can be accessed in a later interactions. You should actively manage your '
+  + 'memory data to keep track of important information, ensure that it is up-to-date and easy to '
+  + 'retrieve to provide personalized responses to the user later.\n\n'
+  + 'Here is the content of your memory system from previous interactions:\n{memory_content}\n';
+
+export const BFCL_MEMORY_NO_CONTENT_MESSAGE = 'There is no content in the memory at this point.';
+
+export const BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT = 'For your final answer to the user, you must respond in this format: '
+  + "{'answer': A short and precise answer to the question, 'context': A brief explanation of how "
+  + 'you arrived at this answer or why it is correct}. If you do not know the answer, respond with '
+  + "{'answer': 'I do not know', 'context': 'I do not know'}. If you think the question cannot be "
+  + "properly answered, response with {'answer': 'I cannot answer this question', 'context': A short "
+  + 'reason explaining why this question cannot be answered}.\n';
+
+export const BFCL_AGENTIC_INFERENCE_ERROR = 'Error during inference phase. '
+  + 'Model did not output a list of model responses.';
+export const BFCL_AGENTIC_NO_LAST_MESSAGE = 'Cannot find the last chat message that is not a function call.';
+
+const SCENARIOS: readonly string[] = BFCL_MEMORY_SCENARIOS;
+const SCENARIO_SET: ReadonlySet<string> = new Set(SCENARIOS);
+
+type DecideStep = (step: unknown) => string[];
+type RecordedCallEntry = Record<string, string | null>;
+type RecordedStep = string | RecordedCallEntry[];
+
+interface AgenticRunClient {
+  call(request: AgenticCallRequest): Promise<unknown>;
+  stats(): ToolCallStats;
+}
+
+interface AgenticCallRequest {
+  messages: ToolCallMessage[];
+  tools: Array<Record<string, unknown>>;
+  maxTokens?: number;
+  temperature?: number;
+  toolChoice?: BfclToolChoice;
+}
+
+interface AgenticRunConfig {
+  client: AgenticRunClient;
+  scenarios: BfclMemoryScenario[] | null;
+  limitPerScenario: number | null;
+  systemPrompt: string | null;
+  maxTokens: number | null;
+  temperature: number | null;
+  toolChoice: BfclToolChoice | null;
+  maxStepsPerTurn: number;
+}
+
+interface NormalizedResponse {
+  calls: unknown[];
+  content: string | null;
+  reasoningContent: string | null;
+}
+
+interface EpisodeOutcome {
+  steps: RecordedStep[][];
+  memory: string;
+}
+
+interface Selection {
+  tests: BfclAgenticRunItem[];
+  prereqs: BfclAgenticRunItem[];
+  scenarios: BfclMemoryScenario[];
+}
+
+function isScenario(value: unknown): value is BfclMemoryScenario {
+  return typeof value === 'string' && SCENARIO_SET.has(value);
+}
+
+function isToolChoice(value: string): value is BfclToolChoice {
+  return TOOL_CHOICES.some((choice) => choice === value);
+}
+
+function isToolCallClient(value: unknown): value is AgenticRunClient {
+  return isObject(value)
+    && typeof value.call === 'function'
+    && typeof value.stats === 'function';
+}
+
+function isFunctionDoc(value: unknown): boolean {
+  return isObject(value) && typeof value.name === 'string' && value.name !== '';
+}
+
+function validateMessages(turn: unknown, label: string): void {
+  if (!Array.isArray(turn)) throw inputError(`${label} must be an array of messages`);
+  const messages: unknown[] = turn;
+  for (const message of messages) {
+    if (!isObject(message) || typeof message.role !== 'string'
+      || message.role.trim() === '' || typeof message.content !== 'string') {
+      throw inputError(`${label} must contain { role, content } string messages`);
+    }
+  }
+  if (messages.length === 0) throw inputError(`${label} must contain at least one message`);
+}
+
+/**
+ * Upstream `MEMORY_BACKEND_INSTRUCTION_UNIFIED.format(...)` with the upstream
+ * `_dump_core_memory_to_context()` fallback for an empty memory string.
+ */
+export function buildBfclMemorySystemPrompt(scenario: unknown, memoryContent: unknown): string {
+  if (!isScenario(scenario)) throw inputError(`unknown BFCL memory scenario ${String(scenario)}`);
+  if (typeof memoryContent !== 'string') throw inputError('memoryContent must be a string');
+  const content = memoryContent === '' ? BFCL_MEMORY_NO_CONTENT_MESSAGE : memoryContent;
+  return BFCL_MEMORY_INSTRUCTION_UNIFIED
+    .replace('{scenario_setting}', BFCL_MEMORY_AGENT_SETTINGS[scenario])
+    .replace('{memory_content}', content);
+}
+
+function sha256(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+function prepareQuestion(
+  item: BfclAgenticRunItem,
+  memoryContent: string,
+  extraSystemPrompt: string | null,
+): Array<Array<{ role: string; content: string }>> {
+  const turns = item.question.map((turn) => turn.map((message) => ({ ...message })));
+  if (!item.isPrereq) {
+    turns[0]!.unshift({ role: 'system', content: BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT });
+  }
+  const memoryPrompt = buildBfclMemorySystemPrompt(item.scenario, memoryContent);
+  const systemPrompt = extraSystemPrompt === null
+    ? memoryPrompt : `${extraSystemPrompt}\n\n${memoryPrompt}`;
+  const first = turns[0]![0]!;
+  if (first.role === 'system') {
+    first.content = `${systemPrompt}\n\n${first.content}`;
+  } else {
+    turns[0]!.unshift({ role: 'system', content: systemPrompt });
+  }
+  return turns;
+}
+
+function isCallList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry: unknown) => typeof entry === 'string');
+}
+
+/**
+ * Upstream `_evaluate_single_agentic_entry` for one scored entry.
+ *
+ * `input` carries `modelResultList` (must be a one-element list holding the
+ * recorded model steps of the entry), `possibleAnswers` (array of answer
+ * strings) and `decodeStep` (upstream `decode_execute`). Every step that is
+ * not a non-empty call list becomes the candidate last non-function message;
+ * the last candidate is checked by `evaluateBfclAgentic`. The failure shapes
+ * mirror the upstream error dictionaries:
+ * `agentic:inference_error`, `agentic:no_last_message` and
+ * `agentic:answer_not_found`.
+ */
+export function evaluateBfclAgenticEntry(input: unknown): BfclAgenticEntryEvaluation {
+  if (!isObject(input)) throw inputError('evaluateBfclAgenticEntry needs an input object');
+  const rawDecode = input.decodeStep;
+  if (typeof rawDecode !== 'function') throw inputError('decodeStep must be a function');
+  const decodeStep = rawDecode as DecideStep;
+  const possibleAnswers = input.possibleAnswers;
+  if (!Array.isArray(possibleAnswers)
+    || !possibleAnswers.every((answer: unknown) => typeof answer === 'string')) {
+    throw inputError('possibleAnswers must be an array of strings');
+  }
+  const modelResultList = input.modelResultList;
+  if (!Array.isArray(modelResultList) || modelResultList.length !== 1) {
+    return {
+      valid: false,
+      errorType: 'agentic:inference_error',
+      errors: [BFCL_AGENTIC_INFERENCE_ERROR],
+      details: undefined,
+    };
+  }
+  const rawSteps = modelResultList[0];
+  if (!Array.isArray(rawSteps)) throw inputError('modelResultList[0] must be an array of steps');
+  const steps: unknown[] = rawSteps;
+  let lastMessage: unknown = null;
+  for (const step of steps) {
+    if (typeof step === 'string') {
+      lastMessage = step;
+      continue;
+    }
+    try {
+      const decoded = decodeStep(step);
+      if (!isCallList(decoded)) throw inputError('decodeStep must return an array of call strings');
+      if (decoded.length === 0) lastMessage = step;
+    } catch {
+      lastMessage = step;
+    }
+  }
+  if (lastMessage === null) {
+    return {
+      valid: false,
+      errorType: 'agentic:no_last_message',
+      errors: [BFCL_AGENTIC_NO_LAST_MESSAGE],
+      details: undefined,
+    };
+  }
+  const checked = evaluateBfclAgentic({
+    modelResponse: lastMessage,
+    possibleAnswers,
+  });
+  if (checked.valid) {
+    return { valid: true, errorType: null, errors: [], details: undefined };
+  }
+  return {
+    valid: false,
+    errorType: checked.errorType,
+    errors: checked.errors,
+    details: checked.details,
+  };
+}
+
+function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
+  const rawClient = options.client;
+  if (!isToolCallClient(rawClient)) {
+    throw inputError('runBfclAgenticArm needs a tool-call client with call and stats');
+  }
+  const rawScenarios = options.scenarios === undefined ? null : options.scenarios;
+  let scenarios: BfclMemoryScenario[] | null = null;
+  if (rawScenarios !== null) {
+    if (!Array.isArray(rawScenarios) || rawScenarios.length === 0) {
+      throw inputError('scenarios must be a non-empty array');
+    }
+    scenarios = [];
+    for (const scenario of rawScenarios) {
+      if (!isScenario(scenario)) throw inputError(`unknown BFCL memory scenario ${String(scenario)}`);
+      if (!scenarios.includes(scenario)) scenarios.push(scenario);
+    }
+  }
+  const rawLimit = options.limitPerScenario === undefined ? null : options.limitPerScenario;
+  let limitPerScenario: number | null = null;
+  if (rawLimit !== null) {
+    if (typeof rawLimit !== 'number' || !Number.isInteger(rawLimit) || rawLimit < 1) {
+      throw inputError('limitPerScenario must be a positive integer');
+    }
+    limitPerScenario = rawLimit;
+  }
+  const rawSystemPrompt = options.systemPrompt === undefined ? null : options.systemPrompt;
+  let systemPrompt: string | null = null;
+  if (rawSystemPrompt !== null) {
+    if (typeof rawSystemPrompt !== 'string' || rawSystemPrompt === '') {
+      throw inputError('systemPrompt must be a non-empty string');
+    }
+    systemPrompt = rawSystemPrompt;
+  }
+  const rawMaxTokens = options.maxTokens === undefined ? null : options.maxTokens;
+  let maxTokens: number | null = null;
+  if (rawMaxTokens !== null) {
+    if (typeof rawMaxTokens !== 'number' || !Number.isInteger(rawMaxTokens) || rawMaxTokens < 1) {
+      throw inputError('maxTokens must be a positive integer');
+    }
+    maxTokens = rawMaxTokens;
+  }
+  const rawTemperature = options.temperature === undefined ? null : options.temperature;
+  let temperature: number | null = null;
+  if (rawTemperature !== null) {
+    if (typeof rawTemperature !== 'number' || !Number.isFinite(rawTemperature)
+      || rawTemperature < 0 || rawTemperature > 2) {
+      throw inputError('temperature must be a number in [0, 2]');
+    }
+    temperature = rawTemperature;
+  }
+  const rawToolChoice = options.toolChoice === undefined ? null : options.toolChoice;
+  let toolChoice: BfclToolChoice | null = null;
+  if (rawToolChoice !== null) {
+    if (typeof rawToolChoice !== 'string' || !isToolChoice(rawToolChoice)) {
+      throw inputError(`toolChoice must be one of ${TOOL_CHOICES.join(', ')}`);
+    }
+    toolChoice = rawToolChoice;
+  }
+  let maxStepsPerTurn = BFCL_AGENTIC_MAX_STEPS;
+  if (options.maxStepsPerTurn !== undefined) {
+    const value = options.maxStepsPerTurn;
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+      throw inputError('maxStepsPerTurn must be a positive integer');
+    }
+    maxStepsPerTurn = value;
+  }
+  return {
+    client: rawClient,
+    scenarios,
+    limitPerScenario,
+    systemPrompt,
+    maxTokens,
+    temperature,
+    toolChoice,
+    maxStepsPerTurn,
+  };
+}
+
+function validateItems(items: unknown): BfclAgenticRunItem[] {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw inputError('runBfclAgenticArm needs a non-empty items array');
+  }
+  const seen = new Set<string>();
+  const entries: unknown[] = items;
+  return entries.map((item) => {
+    if (!isObject(item)) throw inputError('BFCL agentic item must be an object');
+    const id = item.id;
+    if (typeof id !== 'string' || id === '') {
+      throw inputError('BFCL agentic item needs a non-empty id');
+    }
+    if (seen.has(id)) throw inputError(`duplicate BFCL agentic item id ${id}`);
+    seen.add(id);
+    if (item.category !== BFCL_AGENTIC_CATEGORY) {
+      throw inputError(`unknown BFCL agentic category ${String(item.category)}`);
+    }
+    if (!isScenario(item.scenario)) {
+      throw inputError(`unknown BFCL memory scenario ${String(item.scenario)}`);
+    }
+    const isPrereq = item.isPrereq;
+    if (typeof isPrereq !== 'boolean') {
+      throw inputError('BFCL agentic item needs a boolean isPrereq');
+    }
+    if (isPrereq && !id.includes('prereq')) {
+      throw inputError('BFCL memory prereq item id must contain prereq');
+    }
+    const rawQuestion = item.question;
+    if (!Array.isArray(rawQuestion) || rawQuestion.length === 0) {
+      throw inputError('BFCL agentic item needs a non-empty question array');
+    }
+    const question: unknown[] = rawQuestion;
+    question.forEach((turn, index) => validateMessages(turn, `BFCL agentic question turn ${index}`));
+    if (!isPrereq && question.length !== 1) {
+      throw inputError('BFCL agentic scored item must have exactly one question turn');
+    }
+    const rawInvolved = item.involvedClasses;
+    if (!Array.isArray(rawInvolved) || rawInvolved.length !== 1
+      || rawInvolved[0] !== 'MemoryAPI_rec_sum') {
+      throw inputError('BFCL memory_rec_sum item must involve MemoryAPI_rec_sum');
+    }
+    const initialConfig = item.initialConfig;
+    if (initialConfig !== undefined && !isObject(initialConfig)) {
+      throw inputError('BFCL agentic initialConfig must be an object');
+    }
+    const rawFunctions = item.functions;
+    if (!Array.isArray(rawFunctions) || rawFunctions.length === 0
+      || !rawFunctions.every(isFunctionDoc)) {
+      throw inputError('BFCL agentic item needs a non-empty functions array of tool documents');
+    }
+    const rawAnswers = item.possibleAnswers;
+    if (!Array.isArray(rawAnswers)
+      || !rawAnswers.every((answer: unknown) => typeof answer === 'string')) {
+      throw inputError('BFCL agentic possibleAnswers must be an array of strings');
+    }
+    if (!isPrereq && rawAnswers.length === 0) {
+      throw inputError('BFCL agentic scored item needs at least one possible answer');
+    }
+    return item as unknown as BfclAgenticRunItem;
+  });
+}
+
+function selectItems(
+  items: BfclAgenticRunItem[],
+  scenarios: readonly BfclMemoryScenario[] | null,
+  limitPerScenario: number | null,
+): Selection {
+  const available = new Set<BfclMemoryScenario>();
+  for (const item of items) {
+    if (!item.isPrereq) available.add(item.scenario);
+  }
+  const wanted = scenarios === null
+    ? SCENARIOS.filter((scenario) => available.has(scenario as BfclMemoryScenario))
+    : scenarios.filter((scenario) => available.has(scenario));
+  if (wanted.length === 0) {
+    throw inputError('no BFCL agentic items match the selected scenarios');
+  }
+  const counts = new Map<BfclMemoryScenario, number>();
+  const tests: BfclAgenticRunItem[] = [];
+  for (const item of items) {
+    if (item.isPrereq || !wanted.includes(item.scenario)) continue;
+    const count = counts.get(item.scenario) ?? 0;
+    if (limitPerScenario !== null && count >= limitPerScenario) continue;
+    counts.set(item.scenario, count + 1);
+    tests.push(item);
+  }
+  const active: BfclMemoryScenario[] = [];
+  for (const item of tests) {
+    if (!active.includes(item.scenario)) active.push(item.scenario);
+  }
+  const prereqs = items.filter(
+    (item) => item.isPrereq && active.includes(item.scenario),
+  );
+  return { tests, prereqs, scenarios: active };
+}
+
+function failureResult(error: unknown): BfclAgenticEntryEvaluation {
+  return {
+    valid: false,
+    errorType: error instanceof Error && 'code' in error && typeof error.code === 'string'
+      ? error.code : 'tool_call:request_error',
+    errors: [error instanceof Error ? error.message : String(error)],
+    details: undefined,
+  };
+}
+
+function normalizeResponse(response: unknown): NormalizedResponse {
+  const calls: unknown[] = isObject(response) && Array.isArray(response.calls) ? response.calls : [];
+  const content = isObject(response) && typeof response.content === 'string' ? response.content : null;
+  let reasoningContent: string | null = null;
+  if (isObject(response)) {
+    if (typeof response.reasoningContent === 'string') reasoningContent = response.reasoningContent;
+    else if (typeof response.reasoning_content === 'string') reasoningContent = response.reasoning_content;
+  }
+  return { calls, content, reasoningContent };
+}
+
+function callId(call: unknown, index: number): string {
+  return isObject(call) && typeof call.id === 'string' && call.id !== ''
+    ? call.id : `call_${index + 1}`;
+}
+
+function recordedStep(calls: readonly unknown[], content: string | null): RecordedStep {
+  if (calls.length === 0) return content ?? '';
+  return calls.map((call) => {
+    const name = isObject(call) && typeof call.name === 'string' ? call.name : '';
+    const argumentText = toolCallArgumentText(call);
+    return { [name]: typeof argumentText === 'string' ? argumentText : null };
+  });
+}
+
+function assistantMessage(
+  calls: readonly unknown[],
+  content: string | null,
+  reasoningContent: string | null,
+): ToolCallMessage {
+  const message: ToolCallMessage = calls.length === 0
+    ? { role: 'assistant', content: content ?? '' }
+    : {
+      role: 'assistant',
+      content: content ?? '',
+      tool_calls: calls.map((call, index) => ({
+        id: callId(call, index),
+        type: 'function',
+        function: {
+          name: isObject(call) && typeof call.name === 'string' ? call.name : '',
+          arguments: toolCallArgumentText(call) ?? '{}',
+        },
+      })),
+    };
+  if (reasoningContent !== null) message.reasoning_content = reasoningContent;
+  return message;
+}
+
+async function runEpisode(
+  item: BfclAgenticRunItem,
+  config: AgenticRunConfig,
+  memorySnapshot: string,
+): Promise<EpisodeOutcome> {
+  const functions: Array<Record<string, unknown>> = [...item.functions];
+  const world = createBfclWorld({
+    involvedClasses: item.involvedClasses,
+    initialConfig: {
+      ...(item.initialConfig ?? {}),
+      MemoryAPI_rec_sum: { memory: memorySnapshot },
+    },
+    longContext: false,
+  });
+  const turns = prepareQuestion(item, memorySnapshot, config.systemPrompt);
+  const messages: ToolCallMessage[] = [];
+  const requestBase: { maxTokens?: number; temperature?: number; toolChoice?: BfclToolChoice } = {};
+  if (config.maxTokens !== null) requestBase.maxTokens = config.maxTokens;
+  if (config.temperature !== null) requestBase.temperature = config.temperature;
+  if (config.toolChoice !== null) requestBase.toolChoice = config.toolChoice;
+  const stepsByTurn: RecordedStep[][] = [];
+  let forceQuit = false;
+  for (const turnMessages of turns) {
+    messages.push(...turnMessages as ToolCallMessage[]);
+    const steps: RecordedStep[] = [];
+    let count = 0;
+    for (;;) {
+      const { calls, content, reasoningContent } = normalizeResponse(
+        await config.client.call({ ...requestBase, messages: [...messages], tools: functions }),
+      );
+      const step = recordedStep(calls, content);
+      steps.push(step);
+      messages.push(assistantMessage(calls, content, reasoningContent));
+      let callStrings: string[];
+      try {
+        callStrings = decodeBfclModelStep(step);
+      } catch {
+        calls.forEach((call, index) => {
+          messages.push({
+            role: 'tool',
+            tool_call_id: callId(call, index),
+            content: 'Error during execution: invalid function call arguments',
+          });
+        });
+        break;
+      }
+      const results = world.execute(callStrings);
+      for (let at = 0; at < results.length; at += 1) {
+        messages.push({ role: 'tool', tool_call_id: callId(calls[at], at), content: results[at]! });
+      }
+      count += 1;
+      if (count > config.maxStepsPerTurn) {
+        forceQuit = true;
+        break;
+      }
+    }
+    stepsByTurn.push(steps);
+    if (forceQuit) break;
+  }
+  const state = world.state().MemoryAPI_rec_sum as { memory: string };
+  return { steps: stepsByTurn, memory: state.memory };
+}
+
+/**
+ * Run one provider-agnostic BFCL v4 agentic `memory_rec_sum` arm.
+ *
+ * `options.client` exposes `call({ messages, tools })` and `stats()`;
+ * `options.items` holds prerequisite and scored entries in the dataset shape
+ * (tool documents resolved from `multi_turn_func_doc/memory_rec_sum.json`).
+ * Returns a frozen report `{ schema, status, selected, attempted, passed,
+ * failed, notRun, accuracy, coverage, categories, prereq, failures,
+ * budgetError, systemPromptHash, toolChoice, client }`. `selected`,
+ * `attempted`, `passed`, `failed`, `notRun` and `coverage` count scored
+ * entries; prerequisites are reported separately with per-scenario snapshot
+ * digests.
+ */
+export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticArmReport> {
+  if (!isObject(options)) throw inputError('runBfclAgenticArm needs an options object');
+  const config = validateOptions(options);
+  const items = validateItems(options.items);
+  const selection = selectItems(items, config.scenarios, config.limitPerScenario);
+  const tests = selection.tests;
+  const prereqs = selection.prereqs;
+
+  const snapshots = new Map<BfclMemoryScenario, string>();
+  const unusable = new Set<BfclMemoryScenario>();
+  const prereqStats: BfclAgenticPrereqStats = {
+    total: prereqs.length,
+    attempted: 0,
+    completed: 0,
+    failed: 0,
+    notRun: 0,
+    errorsByType: {},
+    scenarios: {},
+  };
+  for (const scenario of selection.scenarios) {
+    const scenarioStats: BfclAgenticScenarioPrereqStats = {
+      total: prereqs.filter((item) => item.scenario === scenario).length,
+      completed: 0,
+      failed: 0,
+      notRun: 0,
+      snapshotDigest: sha256(''),
+    };
+    prereqStats.scenarios[scenario] = scenarioStats;
+  }
+
+  let status: 'completed' | 'budget-exhausted' = 'completed';
+  let budgetError: string | null = null;
+  let aborted = false;
+  const failures: BfclAgenticArmReport['failures'] = [];
+
+  const isBudget = (error: unknown): boolean => (
+    error instanceof Error && 'code' in error && error.code === API_SKILL_ERRORS.BUDGET
+  );
+
+  for (const item of prereqs) {
+    const scenarioStats = prereqStats.scenarios[item.scenario]!;
+    if (aborted) {
+      prereqStats.notRun += 1;
+      scenarioStats.notRun += 1;
+      continue;
+    }
+    const initialMemory = item.id.endsWith('-0') ? '' : (snapshots.get(item.scenario) ?? '');
+    try {
+      const outcome = await runEpisode(item, config, initialMemory);
+      snapshots.set(item.scenario, outcome.memory);
+      prereqStats.attempted += 1;
+      prereqStats.completed += 1;
+      scenarioStats.completed += 1;
+    } catch (error) {
+      if (isBudget(error)) {
+        status = 'budget-exhausted';
+        budgetError = (error as Error).message;
+        aborted = true;
+        prereqStats.notRun += 1;
+        scenarioStats.notRun += 1;
+        continue;
+      }
+      const result = failureResult(error);
+      const errorType = result.errorType!;
+      prereqStats.attempted += 1;
+      prereqStats.failed += 1;
+      scenarioStats.failed += 1;
+      prereqStats.errorsByType[errorType] = (prereqStats.errorsByType[errorType] ?? 0) + 1;
+      unusable.add(item.scenario);
+      failures.push({ id: item.id, category: item.category, errorType, errors: result.errors });
+    }
+  }
+  for (const scenario of selection.scenarios) {
+    prereqStats.scenarios[scenario]!.snapshotDigest = sha256(snapshots.get(scenario) ?? '');
+  }
+
+  const categoryStats: Record<string, BfclCategoryRunStats> = {
+    [BFCL_AGENTIC_CATEGORY]: {
+      total: tests.length,
+      attempted: 0,
+      passed: 0,
+      failed: 0,
+      notRun: 0,
+      accuracy: null,
+      errorsByType: {},
+    },
+  };
+  const stats = categoryStats[BFCL_AGENTIC_CATEGORY]!;
+  let attempted = 0;
+  let passed = 0;
+  let failed = 0;
+  let notRun = 0;
+
+  for (const item of tests) {
+    if (aborted || unusable.has(item.scenario)) {
+      notRun += 1;
+      stats.notRun += 1;
+      continue;
+    }
+    let result: BfclAgenticEntryEvaluation;
+    try {
+      const outcome = await runEpisode(item, config, snapshots.get(item.scenario) ?? '');
+      result = evaluateBfclAgenticEntry({
+        modelResultList: [outcome.steps[0]!],
+        possibleAnswers: item.possibleAnswers,
+        decodeStep: decodeBfclModelStep,
+      });
+    } catch (error) {
+      if (isBudget(error)) {
+        status = 'budget-exhausted';
+        budgetError = (error as Error).message;
+        aborted = true;
+        notRun += 1;
+        stats.notRun += 1;
+        continue;
+      }
+      result = failureResult(error);
+    }
+    attempted += 1;
+    stats.attempted += 1;
+    if (result.valid) {
+      passed += 1;
+      stats.passed += 1;
+    } else {
+      failed += 1;
+      stats.failed += 1;
+      const errorType = result.errorType!;
+      stats.errorsByType[errorType] = (stats.errorsByType[errorType] ?? 0) + 1;
+      failures.push({ id: item.id, category: item.category, errorType, errors: result.errors });
+    }
+  }
+  stats.accuracy = stats.attempted === 0 ? null : stats.passed / stats.attempted;
+
+  return deepFreeze({
+    schema: BFCL_AGENTIC_RUN_SCHEMA,
+    status,
+    selected: tests.length,
+    attempted,
+    passed,
+    failed,
+    notRun,
+    accuracy: attempted === 0 ? null : passed / attempted,
+    coverage: attempted / tests.length,
+    categories: categoryStats,
+    prereq: prereqStats,
+    failures,
+    budgetError,
+    systemPromptHash: config.systemPrompt === null ? null : sha256(config.systemPrompt),
+    toolChoice: config.toolChoice,
+    client: config.client.stats(),
+  });
+}

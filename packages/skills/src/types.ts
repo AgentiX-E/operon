@@ -304,6 +304,64 @@ export interface BfclMultiTurnArmReport {
   client: ToolCallStats;
 }
 
+export type BfclMemoryScenario = 'student' | 'customer' | 'healthcare' | 'finance' | 'notetaker';
+
+export interface BfclAgenticEntryEvaluation {
+  valid: boolean;
+  errorType: string | null;
+  errors: readonly string[];
+  details: Record<string, unknown> | undefined;
+}
+
+export interface BfclAgenticRunItem {
+  id: string;
+  category: 'memory_rec_sum';
+  scenario: BfclMemoryScenario;
+  isPrereq: boolean;
+  question: Array<Array<{ role: string; content: string }>>;
+  involvedClasses: string[];
+  initialConfig?: Record<string, unknown>;
+  functions: Array<Record<string, unknown>>;
+  possibleAnswers: string[];
+}
+
+export interface BfclAgenticScenarioPrereqStats {
+  total: number;
+  completed: number;
+  failed: number;
+  notRun: number;
+  snapshotDigest: string | null;
+}
+
+export interface BfclAgenticPrereqStats {
+  total: number;
+  attempted: number;
+  completed: number;
+  failed: number;
+  notRun: number;
+  errorsByType: Record<string, number>;
+  scenarios: Record<string, BfclAgenticScenarioPrereqStats>;
+}
+
+export interface BfclAgenticArmReport {
+  schema: 'operon.apiskill.bfcl-agentic-run/v1';
+  status: 'completed' | 'budget-exhausted';
+  selected: number;
+  attempted: number;
+  passed: number;
+  failed: number;
+  notRun: number;
+  accuracy: number | null;
+  coverage: number;
+  categories: Record<string, BfclCategoryRunStats>;
+  prereq: BfclAgenticPrereqStats;
+  failures: Array<{ id: string; category: 'memory_rec_sum'; errorType: string; errors: readonly string[] }>;
+  budgetError: string | null;
+  systemPromptHash: string | null;
+  toolChoice: BfclToolChoice | null;
+  client: ToolCallStats;
+}
+
 export interface ApiOperationSemantics {
   schema: 'operon.apiskill.semantics/v1';
   entity: string;

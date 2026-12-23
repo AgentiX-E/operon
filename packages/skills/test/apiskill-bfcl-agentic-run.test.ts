@@ -1,0 +1,618 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import {
+  API_SKILL_ERRORS, BFCL_AGENTIC_CATEGORIES, BFCL_AGENTIC_INFERENCE_ERROR,
+  BFCL_AGENTIC_MAX_STEPS, BFCL_AGENTIC_NO_LAST_MESSAGE, BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT,
+  BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_UNIFIED,
+  BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, buildBfclMemorySystemPrompt,
+  evaluateBfclAgenticEntry, runBfclAgenticArm,
+} from '../dist/index.js';
+
+const isInput = (error: unknown): boolean =>
+  (error as { code?: string }).code === API_SKILL_ERRORS.INPUT;
+
+const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+const budgetError = (): Error => Object.assign(new Error('budget exhausted'), { code: API_SKILL_ERRORS.BUDGET });
+const codedError = (code: string, message: string): Error => Object.assign(new Error(message), { code });
+
+const doc = (name: string) => ({
+  name,
+  description: `${name} doc`,
+  parameters: { type: 'dict', properties: {}, required: [] },
+});
+const DOCS = [
+  doc('memory_append'), doc('memory_update'), doc('memory_clear'),
+  doc('memory_replace'), doc('memory_retrieve'),
+];
+
+const userTurn = (content = 'hello') => [[{ role: 'user', content }]];
+
+function prereq(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 'memory_rec_sum_prereq_0-customer-0',
+    category: 'memory_rec_sum',
+    scenario: 'customer',
+    isPrereq: true,
+    question: userTurn('Remember my name is Michael.'),
+    involvedClasses: ['MemoryAPI_rec_sum'],
+    functions: DOCS,
+    possibleAnswers: [],
+    ...overrides,
+  };
+}
+
+function scored(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 'memory_rec_sum_0-customer-0',
+    category: 'memory_rec_sum',
+    scenario: 'customer',
+    isPrereq: false,
+    question: userTurn('What is my name?'),
+    involvedClasses: ['MemoryAPI_rec_sum'],
+    functions: DOCS,
+    possibleAnswers: ['Michael'],
+    ...overrides,
+  };
+}
+
+interface ChatMessageLike {
+  role: string;
+  content?: string;
+  reasoning_content?: string;
+  tool_calls?: unknown[];
+  tool_call_id?: string;
+}
+
+interface CapturedRequest {
+  messages: ChatMessageLike[];
+  tools: Array<Record<string, unknown>>;
+  maxTokens?: number;
+  temperature?: number;
+  toolChoice?: string;
+}
+
+type Script = unknown | ((request: CapturedRequest) => unknown);
+
+function clientFrom(scripts: Script[], stats: Record<string, unknown> = { requests: 0 }) {
+  const requests: CapturedRequest[] = [];
+  let index = 0;
+  const client = {
+    call: async (request: CapturedRequest): Promise<unknown> => {
+      requests.push(request);
+      const script = scripts[index];
+      index += 1;
+      if (script === undefined) throw new Error(`no scripted response at ${index}`);
+      return typeof script === 'function' ? (script as (req: CapturedRequest) => unknown)(request) : script;
+    },
+    stats: () => ({ ...stats, requests: index }),
+  };
+  return { client, requests };
+}
+
+const toolCall = (name: string, args: Record<string, unknown>, id?: string): Record<string, unknown> => ({
+  calls: [{ ...(id === undefined ? {} : { id }), name, arguments: args }],
+});
+const contentOnly = (content: string): Record<string, unknown> => ({ calls: [], content });
+const stubClient = { call: async () => ({ calls: [] }), stats: () => ({}) };
+
+test('buildBfclMemorySystemPrompt mirrors the upstream template and fallbacks', () => {
+  assert.throws(() => buildBfclMemorySystemPrompt(5, ''), isInput);
+  assert.throws(() => buildBfclMemorySystemPrompt('unknown', ''), isInput);
+  assert.throws(() => buildBfclMemorySystemPrompt('customer', 5), isInput);
+  assert.deepEqual([...BFCL_MEMORY_SCENARIOS], ['student', 'customer', 'healthcare', 'finance', 'notetaker']);
+  assert.deepEqual(Object.keys(BFCL_MEMORY_AGENT_SETTINGS).sort(),
+    ['customer', 'finance', 'healthcare', 'notetaker', 'student']);
+  assert.deepEqual([...BFCL_AGENTIC_CATEGORIES], ['memory_rec_sum']);
+  assert.equal(BFCL_AGENTIC_MAX_STEPS, 20);
+  assert.equal(BFCL_AGENTIC_RUN_SCHEMA, 'operon.apiskill.bfcl-agentic-run/v1');
+  assert.ok(BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT.endsWith('.\n'));
+  assert.ok(BFCL_MEMORY_INSTRUCTION_UNIFIED.startsWith('{scenario_setting}\n\n'));
+  assert.equal(BFCL_AGENTIC_INFERENCE_ERROR,
+    'Error during inference phase. Model did not output a list of model responses.');
+  assert.equal(BFCL_AGENTIC_NO_LAST_MESSAGE,
+    'Cannot find the last chat message that is not a function call.');
+  const empty = buildBfclMemorySystemPrompt('customer', '');
+  assert.ok(empty.startsWith(`${BFCL_MEMORY_AGENT_SETTINGS.customer}\n\nYou have access to an advanced memory system`));
+  assert.ok(empty.endsWith(`\n\nHere is the content of your memory system from previous interactions:\n${BFCL_MEMORY_NO_CONTENT_MESSAGE}\n`));
+  const filled = buildBfclMemorySystemPrompt('student', 'Name: Michael.');
+  assert.ok(filled.startsWith(`${BFCL_MEMORY_AGENT_SETTINGS.student}\n\n`));
+  assert.ok(filled.endsWith('\n\nHere is the content of your memory system from previous interactions:\nName: Michael.\n'));
+  assert.notEqual(BFCL_MEMORY_AGENT_SETTINGS.finance, BFCL_MEMORY_AGENT_SETTINGS.healthcare);
+  assert.notEqual(BFCL_MEMORY_AGENT_SETTINGS.student, BFCL_MEMORY_AGENT_SETTINGS.notetaker);
+});
+
+test('evaluateBfclAgenticEntry follows the upstream single-entry error shapes', () => {
+  const decodeCalls = (step: unknown): string[] => [`decoded:${JSON.stringify(step)}`];
+  assert.throws(() => evaluateBfclAgenticEntry(null), isInput);
+  assert.throws(() => evaluateBfclAgenticEntry({}), isInput);
+  assert.throws(() => evaluateBfclAgenticEntry({ decodeStep: 5 }), isInput);
+  assert.throws(() => evaluateBfclAgenticEntry({ decodeStep: decodeCalls, possibleAnswers: 'x' }), isInput);
+  assert.throws(() => evaluateBfclAgenticEntry({ decodeStep: decodeCalls, possibleAnswers: [1] }), isInput);
+
+  for (const modelResultList of ['x', [], [['a'], ['b']]]) {
+    assert.deepEqual(
+      evaluateBfclAgenticEntry({ decodeStep: decodeCalls, possibleAnswers: ['a'], modelResultList }),
+      { valid: false, errorType: 'agentic:inference_error', errors: [BFCL_AGENTIC_INFERENCE_ERROR], details: undefined },
+    );
+  }
+  assert.throws(
+    () => evaluateBfclAgenticEntry({ decodeStep: decodeCalls, possibleAnswers: ['a'], modelResultList: ['not-steps'] }),
+    isInput,
+  );
+
+  const callStep = [{ memory_append: '{"text":"x"}' }];
+  assert.deepEqual(
+    evaluateBfclAgenticEntry({ decodeStep: decodeCalls, possibleAnswers: ['a'], modelResultList: [[callStep]] }),
+    { valid: false, errorType: 'agentic:no_last_message', errors: [BFCL_AGENTIC_NO_LAST_MESSAGE], details: undefined },
+  );
+
+  const valid = evaluateBfclAgenticEntry({
+    decodeStep: decodeCalls,
+    possibleAnswers: ['Michael'],
+    modelResultList: [[callStep, 'The answer is Michael.']],
+  });
+  assert.deepEqual(valid, { valid: true, errorType: null, errors: [], details: undefined });
+
+  const invalid = evaluateBfclAgenticEntry({
+    decodeStep: decodeCalls,
+    possibleAnswers: ['Seattle'],
+    modelResultList: [['The answer is Michael.']],
+  });
+  assert.equal(invalid.valid, false);
+  assert.equal(invalid.errorType, 'agentic:answer_not_found');
+  assert.equal(invalid.errors[0], 'None of the expected answers were found in the model response.');
+  assert.equal(invalid.details?.modelResponse, 'The answer is Michael.');
+
+  const fallingBackOnString = evaluateBfclAgenticEntry({
+    decodeStep: decodeCalls,
+    possibleAnswers: ['Michael'],
+    modelResultList: [['Michael first', callStep]],
+  });
+  assert.equal(fallingBackOnString.valid, true);
+
+  const invalidDecode = evaluateBfclAgenticEntry({
+    decodeStep: () => { throw new Error('decode failed'); },
+    possibleAnswers: ['Michael'],
+    modelResultList: [[callStep, { memory_append: '{"text":"y"}' }]],
+  });
+  assert.equal(invalidDecode.errorType, 'agentic:answer_not_found');
+  assert.match(String(invalidDecode.details?.modelResponse), /memory_append/);
+
+  const nonArrayDecode = evaluateBfclAgenticEntry({
+    decodeStep: () => null as unknown as string[],
+    possibleAnswers: ['Michael'],
+    modelResultList: [[{ memory_append: '{"text":"z"}' }]],
+  });
+  assert.equal(nonArrayDecode.errorType, 'agentic:answer_not_found');
+
+  const nonStringDecode = evaluateBfclAgenticEntry({
+    decodeStep: () => [1] as unknown as string[],
+    possibleAnswers: ['Michael'],
+    modelResultList: [[{ memory_append: '{"text":"w"}' }]],
+  });
+  assert.equal(nonStringDecode.errorType, 'agentic:answer_not_found');
+
+  assert.throws(
+    () => evaluateBfclAgenticEntry({
+      decodeStep: () => [],
+      possibleAnswers: ['Michael'],
+      modelResultList: [[[]]],
+    }),
+    isInput,
+  );
+});
+
+test('runBfclAgenticArm rejects malformed options and items', async () => {
+  await assert.rejects(runBfclAgenticArm(null), isInput);
+  await assert.rejects(runBfclAgenticArm({ client: 5, items: [scored()] }), isInput);
+  await assert.rejects(runBfclAgenticArm({ client: { call: async () => ({}) }, items: [scored()] }), /call and stats/);
+  await assert.rejects(runBfclAgenticArm({ client: { stats: () => ({}) }, items: [scored()] }), /call and stats/);
+
+  const base = { client: stubClient, items: [scored()] };
+  for (const scenarios of ['customer', [], ['bogus'], [5]]) {
+    await assert.rejects(runBfclAgenticArm({ ...base, scenarios }), isInput);
+  }
+  for (const limitPerScenario of ['1', 0, 1.5]) {
+    await assert.rejects(runBfclAgenticArm({ ...base, limitPerScenario }), isInput);
+  }
+  for (const systemPrompt of ['', 5]) {
+    await assert.rejects(runBfclAgenticArm({ ...base, systemPrompt }), isInput);
+  }
+  for (const maxTokens of ['2', 0, 1.5]) {
+    await assert.rejects(runBfclAgenticArm({ ...base, maxTokens }), isInput);
+  }
+  for (const temperature of ['0.5', Number.NaN, -0.1, 2.1]) {
+    await assert.rejects(runBfclAgenticArm({ ...base, temperature }), isInput);
+  }
+  for (const toolChoice of ['sometimes', 5]) {
+    await assert.rejects(runBfclAgenticArm({ ...base, toolChoice }), isInput);
+  }
+  for (const maxStepsPerTurn of ['2', 0, 1.5]) {
+    await assert.rejects(runBfclAgenticArm({ ...base, maxStepsPerTurn }), isInput);
+  }
+
+  await assert.rejects(runBfclAgenticArm({ client: stubClient, items: [] }), isInput);
+  await assert.rejects(runBfclAgenticArm({ client: stubClient, items: 'x' }), isInput);
+  await assert.rejects(runBfclAgenticArm({ client: stubClient, items: [null] }), isInput);
+
+  const invalidItems: Array<Record<string, unknown>> = [
+    scored({ id: '' }),
+    scored({ id: 5 }),
+    scored({ category: 'memory_kv' }),
+    scored({ scenario: 'unknown' }),
+    scored({ isPrereq: 'yes' }),
+    prereq({ id: 'memory_rec_sum_0-customer-0' }),
+    scored({ question: [] }),
+    scored({ question: 'x' }),
+    scored({ question: [null] }),
+    scored({ question: [[null]] }),
+    scored({ question: [[{ role: 5, content: 'x' }]] }),
+    scored({ question: [[{ role: '  ', content: 'x' }]] }),
+    scored({ question: [[{ role: 'user', content: 5 }]] }),
+    scored({ question: [[]] }),
+    scored({ question: [[{ role: 'user', content: 'a' }], [{ role: 'user', content: 'b' }]] }),
+    scored({ involvedClasses: [] }),
+    scored({ involvedClasses: ['MemoryAPI_rec_sum', 'MemoryAPI_rec_sum'] }),
+    scored({ involvedClasses: 'MemoryAPI_rec_sum' }),
+    scored({ involvedClasses: ['GorillaFileSystem'] }),
+    scored({ initialConfig: 'x' }),
+    scored({ functions: [] }),
+    scored({ functions: 'x' }),
+    scored({ functions: [null] }),
+    scored({ functions: [{ name: 5 }] }),
+    scored({ functions: [{ name: '' }] }),
+    scored({ possibleAnswers: 'x' }),
+    scored({ possibleAnswers: [5] }),
+    scored({ possibleAnswers: [] }),
+  ];
+  for (const item of invalidItems) {
+    await assert.rejects(runBfclAgenticArm({ client: stubClient, items: [item] }), isInput,
+      `expected rejection for ${JSON.stringify(item).slice(0, 90)}`);
+  }
+  await assert.rejects(runBfclAgenticArm({ client: stubClient, items: [scored(), scored()] }), isInput);
+  await assert.rejects(runBfclAgenticArm({ client: stubClient, items: [prereq()] }), isInput);
+  await assert.rejects(
+    runBfclAgenticArm({ client: stubClient, items: [scored()], scenarios: ['student'] }),
+    /no BFCL agentic items/,
+  );
+});
+
+test('runBfclAgenticArm replays prerequisites, snapshots and scored entries', async () => {
+  const items = [
+    prereq(),
+    prereq({
+      id: 'memory_rec_sum_prereq_1-customer-1',
+      question: userTurn('First session.').concat(userTurn('Second session.')),
+    }),
+    scored(),
+    scored({
+      id: 'memory_rec_sum_1-customer-1',
+      question: userTurn('Where do I live?'),
+      possibleAnswers: ['Seattle'],
+    }),
+  ];
+  const scripts: Script[] = [
+    toolCall('memory_append', { text: 'Name: Michael.' }, 'call_a'),
+    contentOnly('Remembered the name.'),
+    toolCall('memory_append', { text: ' Lives in Seattle.' }),
+    contentOnly('ok'),
+    contentOnly('Second session acknowledged.'),
+    contentOnly('{"answer": "Michael", "context": "From our earlier conversation."}'),
+    contentOnly('{"answer": "Seattle", "context": "You told me earlier."}'),
+  ];
+  const { client, requests } = clientFrom(scripts);
+  const report = await runBfclAgenticArm({ client, items });
+
+  assert.equal(report.schema, BFCL_AGENTIC_RUN_SCHEMA);
+  assert.equal(report.status, 'completed');
+  assert.equal(report.selected, 2);
+  assert.equal(report.attempted, 2);
+  assert.equal(report.passed, 2);
+  assert.equal(report.failed, 0);
+  assert.equal(report.notRun, 0);
+  assert.equal(report.accuracy, 1);
+  assert.equal(report.coverage, 1);
+  assert.deepEqual(report.categories.memory_rec_sum, {
+    total: 2, attempted: 2, passed: 2, failed: 0, notRun: 0, accuracy: 1, errorsByType: {},
+  });
+  assert.equal(report.prereq.total, 2);
+  assert.equal(report.prereq.attempted, 2);
+  assert.equal(report.prereq.completed, 2);
+  assert.equal(report.prereq.failed, 0);
+  assert.equal(report.prereq.notRun, 0);
+  assert.deepEqual(report.prereq.errorsByType, {});
+  assert.deepEqual(report.prereq.scenarios.customer, {
+    total: 2, completed: 2, failed: 0, notRun: 0,
+    snapshotDigest: sha256('Name: Michael. Lives in Seattle.'),
+  });
+  assert.deepEqual(report.failures, []);
+  assert.equal(report.budgetError, null);
+  assert.equal(report.systemPromptHash, null);
+  assert.equal(report.toolChoice, null);
+  assert.equal(report.client.requests, 7);
+
+  const firstPrereqRequest = requests[0]!;
+  assert.equal(firstPrereqRequest.messages[0]!.role, 'system');
+  assert.ok(firstPrereqRequest.messages[0]!.content!.includes(BFCL_MEMORY_AGENT_SETTINGS.customer));
+  assert.ok(firstPrereqRequest.messages[0]!.content!.includes(BFCL_MEMORY_NO_CONTENT_MESSAGE));
+  assert.ok(!firstPrereqRequest.messages[0]!.content!.includes('For your final answer to the user'));
+  assert.equal(firstPrereqRequest.messages[1]!.role, 'user');
+  assert.deepEqual(firstPrereqRequest.tools, DOCS);
+
+  const scoredRequest = requests[5]!;
+  const expectedScoredSystem = `${BFCL_MEMORY_AGENT_SETTINGS.customer}\n\n`
+    + 'You have access to an advanced memory system, which is persistent across multiple conversations '
+    + 'with the user, and can be accessed in a later interactions. You should actively manage your '
+    + 'memory data to keep track of important information, ensure that it is up-to-date and easy to '
+    + 'retrieve to provide personalized responses to the user later.\n\n'
+    + 'Here is the content of your memory system from previous interactions:\n'
+    + 'Name: Michael. Lives in Seattle.\n'
+    + `\n\n${BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT}`;
+  assert.equal(scoredRequest.messages[0]!.content, expectedScoredSystem);
+  assert.equal(scoredRequest.messages.length, 2);
+  assert.equal(scoredRequest.messages[1]!.role, 'user');
+  assert.equal(scoredRequest.messages[1]!.content, 'What is my name?');
+  const secondPrereqTurn = requests[4]!;
+  assert.equal(secondPrereqTurn.messages.length, 6);
+  assert.equal(secondPrereqTurn.messages[4]!.role, 'assistant');
+  assert.equal(secondPrereqTurn.messages[4]!.content, 'ok');
+  assert.equal(secondPrereqTurn.messages[5]!.role, 'user');
+  assert.equal(secondPrereqTurn.messages[5]!.content, 'Second session.');
+  assert.equal(Object.isFrozen(report), true);
+});
+
+test('runBfclAgenticArm forwards sampling options, extra prompt and reasoning replay', async () => {
+  const { client, requests } = clientFrom([
+    {
+      calls: [{ name: 'memory_append', arguments: { text: 'alpha' } }],
+      reasoningContent: 'think first',
+    },
+    { calls: [], content: 'The answer is Michael.' },
+  ]);
+  const report = await runBfclAgenticArm({
+    client,
+    items: [scored()],
+    scenarios: ['customer', 'customer'],
+    maxTokens: 321,
+    temperature: 0.5,
+    toolChoice: 'auto',
+    systemPrompt: 'Extra rules.',
+  });
+  assert.equal(report.passed, 1);
+  assert.equal(report.systemPromptHash, sha256('Extra rules.'));
+  assert.equal(report.toolChoice, 'auto');
+  assert.equal(report.prereq.scenarios.customer!.snapshotDigest, sha256(''));
+  assert.equal(report.prereq.scenarios.customer!.total, 0);
+  const first = requests[0]!;
+  assert.equal(first.maxTokens, 321);
+  assert.equal(first.temperature, 0.5);
+  assert.equal(first.toolChoice, 'auto');
+  assert.ok(first.messages[0]!.content!.startsWith('Extra rules.\n\n'));
+  assert.ok(first.messages[0]!.content!.includes(BFCL_MEMORY_NO_CONTENT_MESSAGE));
+  const second = requests[1]!;
+  assert.equal(second.messages[2]!.role, 'assistant');
+  assert.equal(second.messages[2]!.reasoning_content, 'think first');
+  assert.equal(second.messages[3]!.role, 'tool');
+  assert.equal(second.messages[3]!.tool_call_id, 'call_1');
+  assert.equal(second.messages[3]!.content, '{"status": "Memory appended."}');
+});
+
+test('runBfclAgenticArm handles empty and malformed model responses', async () => {
+  const { client } = clientFrom([
+    null,
+    { calls: [null, { name: 5, arguments: { text: 'x' } }], content: 5 },
+  ]);
+  const report = await runBfclAgenticArm({ client, items: [scored(), scored({ id: 'memory_rec_sum_1-customer-1' })] });
+  assert.equal(report.attempted, 2);
+  assert.equal(report.failed, 2);
+  assert.deepEqual(report.failures.map((failure) => failure.errorType),
+    ['agentic:answer_not_found', 'agentic:answer_not_found']);
+  assert.equal(report.categories.memory_rec_sum!.errorsByType['agentic:answer_not_found'], 2);
+  assert.equal(report.failures[0]!.errors[0], 'None of the expected answers were found in the model response.');
+});
+
+test('runBfclAgenticArm stops a turn at the step limit and reports no_last_message', async () => {
+  const { client, requests } = clientFrom([
+    toolCall('memory_append', { text: 'a' }),
+    toolCall('memory_append', { text: 'b' }),
+  ]);
+  const report = await runBfclAgenticArm({ client, items: [scored()], maxStepsPerTurn: 1 });
+  assert.equal(requests.length, 2);
+  assert.equal(report.failed, 1);
+  assert.equal(report.failures[0]!.errorType, 'agentic:no_last_message');
+});
+
+test('runBfclAgenticArm stops multi-turn prerequisites after a forced quit', async () => {
+  const { client, requests } = clientFrom([
+    toolCall('memory_append', { text: 'a' }),
+    toolCall('memory_append', { text: 'b' }),
+    contentOnly('Michael'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client,
+    items: [prereq({ question: userTurn('one').concat(userTurn('two')) }), scored()],
+    maxStepsPerTurn: 1,
+  });
+  assert.equal(requests.length, 3);
+  assert.equal(report.prereq.completed, 1);
+  assert.equal(report.prereq.scenarios.customer!.snapshotDigest, sha256('ab'));
+  assert.equal(report.attempted, 1);
+  assert.equal(report.passed, 1);
+  assert.equal(report.notRun, 0);
+  assert.equal(report.accuracy, 1);
+});
+
+test('runBfclAgenticArm marks a scenario unusable after a failed prerequisite', async () => {
+  const items = [
+    prereq(),
+    prereq({ id: 'memory_rec_sum_prereq_1-customer-1' }),
+    scored(),
+    scored({
+      id: 'memory_rec_sum_0-student-0',
+      scenario: 'student',
+      possibleAnswers: ['Michael'],
+    }),
+  ];
+  const scripts: Script[] = [
+    () => { throw codedError('E_FAKE', 'down'); },
+    () => { throw codedError('E_FAKE', 'down again'); },
+    contentOnly('Michael'),
+  ];
+  const { client } = clientFrom(scripts);
+  const report = await runBfclAgenticArm({ client, items });
+  assert.equal(report.status, 'completed');
+  assert.equal(report.prereq.attempted, 2);
+  assert.equal(report.prereq.failed, 2);
+  assert.equal(report.prereq.completed, 0);
+  assert.deepEqual(report.prereq.errorsByType, { E_FAKE: 2 });
+  assert.deepEqual(report.prereq.scenarios.customer, {
+    total: 2, completed: 0, failed: 2, notRun: 0, snapshotDigest: sha256(''),
+  });
+  assert.deepEqual(report.prereq.scenarios.student, {
+    total: 0, completed: 0, failed: 0, notRun: 0, snapshotDigest: sha256(''),
+  });
+  assert.equal(report.attempted, 1);
+  assert.equal(report.passed, 1);
+  assert.equal(report.notRun, 1);
+  assert.equal(report.accuracy, 1);
+  assert.equal(report.coverage, 0.5);
+  assert.deepEqual(report.failures.map((failure) => ({
+    id: failure.id, errorType: failure.errorType, errors: failure.errors,
+  })), [
+    { id: 'memory_rec_sum_prereq_0-customer-0', errorType: 'E_FAKE', errors: ['down'] },
+    { id: 'memory_rec_sum_prereq_1-customer-1', errorType: 'E_FAKE', errors: ['down again'] },
+  ]);
+});
+
+test('runBfclAgenticArm records transport failures without aborting', async () => {
+  const items = [
+    scored(),
+    scored({ id: 'memory_rec_sum_0-student-0', scenario: 'student', possibleAnswers: ['Michael'] }),
+  ];
+  const scripts: Script[] = [
+    () => Promise.reject('plain failure'),
+    () => { throw new Error('boom'); },
+  ];
+  const { client } = clientFrom(scripts);
+  const report = await runBfclAgenticArm({ client, items });
+  assert.equal(report.attempted, 2);
+  assert.equal(report.failed, 2);
+  assert.deepEqual(report.failures.map((failure) => failure.errorType),
+    ['tool_call:request_error', 'tool_call:request_error']);
+  assert.deepEqual(report.failures[0]!.errors, ['plain failure']);
+  assert.deepEqual(report.failures[1]!.errors, ['boom']);
+  assert.equal(report.categories.memory_rec_sum!.errorsByType['tool_call:request_error'], 2);
+  assert.equal(report.categories.memory_rec_sum!.passed, 0);
+  assert.equal(report.categories.memory_rec_sum!.accuracy, 0);
+});
+
+test('runBfclAgenticArm aborts on budget exhaustion during prerequisites', async () => {
+  const items = [
+    prereq(),
+    prereq({ id: 'memory_rec_sum_prereq_1-customer-1' }),
+    prereq({ id: 'memory_rec_sum_prereq_2-customer-2' }),
+    scored(),
+  ];
+  const scripts: Script[] = [
+    toolCall('memory_append', { text: 'Name: Michael.' }),
+    contentOnly('ok'),
+    () => { throw budgetError(); },
+  ];
+  const { client } = clientFrom(scripts);
+  const report = await runBfclAgenticArm({ client, items });
+  assert.equal(report.status, 'budget-exhausted');
+  assert.equal(report.budgetError, 'budget exhausted');
+  assert.equal(report.selected, 1);
+  assert.equal(report.attempted, 0);
+  assert.equal(report.notRun, 1);
+  assert.equal(report.accuracy, null);
+  assert.equal(report.coverage, 0);
+  assert.equal(report.prereq.total, 3);
+  assert.equal(report.prereq.attempted, 1);
+  assert.equal(report.prereq.completed, 1);
+  assert.equal(report.prereq.failed, 0);
+  assert.equal(report.prereq.notRun, 2);
+  assert.deepEqual(report.prereq.scenarios.customer, {
+    total: 3, completed: 1, failed: 0, notRun: 2, snapshotDigest: sha256('Name: Michael.'),
+  });
+  assert.deepEqual(report.failures, []);
+});
+
+test('runBfclAgenticArm aborts on budget exhaustion during scored entries', async () => {
+  const items = [
+    scored(),
+    scored({ id: 'memory_rec_sum_1-customer-1' }),
+    scored({ id: 'memory_rec_sum_2-customer-2' }),
+  ];
+  const scripts: Script[] = [
+    contentOnly('Michael'),
+    () => { throw budgetError(); },
+  ];
+  const { client } = clientFrom(scripts);
+  const report = await runBfclAgenticArm({ client, items, limitPerScenario: 3 });
+  assert.equal(report.status, 'budget-exhausted');
+  assert.equal(report.budgetError, 'budget exhausted');
+  assert.equal(report.selected, 3);
+  assert.equal(report.attempted, 1);
+  assert.equal(report.passed, 1);
+  assert.equal(report.failed, 0);
+  assert.equal(report.notRun, 2);
+  assert.equal(report.accuracy, 1);
+  assert.equal(report.coverage, 1 / 3);
+  assert.equal(report.categories.memory_rec_sum!.attempted, 1);
+  assert.equal(report.categories.memory_rec_sum!.notRun, 2);
+  assert.deepEqual(report.failures, []);
+});
+
+test('runBfclAgenticArm applies scenario filters and per-scenario limits', async () => {
+  const items = [
+    prereq({ id: 'memory_rec_sum_prereq_0-student-0', scenario: 'student' }),
+    scored(),
+    scored({ id: 'memory_rec_sum_1-customer-1' }),
+    scored({ id: 'memory_rec_sum_0-student-0', scenario: 'student', possibleAnswers: ['Michael'] }),
+  ];
+  const scripts: Script[] = [
+    toolCall('memory_append', { text: 'student remembered' }),
+    contentOnly('ok'),
+    contentOnly('Michael'),
+  ];
+  const { client } = clientFrom(scripts);
+  const report = await runBfclAgenticArm({
+    client,
+    items,
+    scenarios: ['student'],
+    limitPerScenario: 1,
+  });
+  assert.equal(report.selected, 1);
+  assert.equal(report.attempted, 1);
+  assert.equal(report.passed, 1);
+  assert.equal(report.prereq.total, 1);
+  assert.equal(report.prereq.completed, 1);
+  assert.deepEqual(report.prereq.scenarios.student, {
+    total: 1, completed: 1, failed: 0, notRun: 0, snapshotDigest: sha256('student remembered'),
+  });
+  assert.equal(report.prereq.scenarios.customer, undefined);
+});
+
+test('runBfclAgenticArm skips entries beyond the per-scenario limit', async () => {
+  const items = [
+    scored(),
+    scored({ id: 'memory_rec_sum_1-customer-1' }),
+    scored({ id: 'memory_rec_sum_0-student-0', scenario: 'student' }),
+  ];
+  const { client, requests } = clientFrom([contentOnly('Michael')]);
+  const report = await runBfclAgenticArm({ client, items, scenarios: ['customer'], limitPerScenario: 1 });
+  assert.equal(report.selected, 1);
+  assert.equal(report.passed, 1);
+  assert.equal(requests.length, 1);
+});
+
+test('runBfclAgenticArm accepts snake_case reasoning content', async () => {
+  const { client, requests } = clientFrom([
+    { calls: [], content: 'Michael', reasoning_content: 'snake plan' },
+  ]);
+  const report = await runBfclAgenticArm({ client, items: [scored()] });
+  assert.equal(report.passed, 1);
+  assert.equal(requests.length, 1);
+});
