@@ -95,16 +95,19 @@ export const BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT = 'For your final answer to the
 /** Harness-authored memory protocol prompt evaluated as an ablation against the upstream prompt only. */
 export const BFCL_MEMORY_PROTOCOL_PROMPT = 'Memory protocol (follow strictly):\n'
   + '1. During every conversation, whenever the user reveals personal details, preferences, plans, '
-  + 'schedules, relationships, health facts, numbers, dates, or events, immediately store them with '
-  + 'the provided memory tools before replying or ending the turn. Do not wait for the user to ask.\n'
-  + '2. Store facts verbatim and completely: keep names, numbers, dates, times, places, quantities, '
-  + 'and exact labels; never summarize away specific values or drop items from lists.\n'
-  + '3. Prefer small, specific entries; update or replace stale entries instead of duplicating them, '
-  + 'and never clear memory unless the user asks.\n'
-  + '4. Before answering any question about the user, retrieve relevant memory first; if the answer '
-  + 'is not yet in memory, search or retrieve before saying you do not know.\n'
-  + '5. When the user asks a question whose answer was discussed earlier, use the recorded values '
-  + 'exactly and state a direct short answer.\n';
+  + 'schedules, relationships, health facts, numbers, dates, or events, store them with the '
+  + 'provided memory tools before replying or ending the turn. Capture every fact; do not wait '
+  + 'for the user to ask.\n'
+  + '2. Use at most one memory write call per user turn: consolidate all new facts from that turn '
+  + 'into a single concise call (append or update). Never repeat an identical call or re-store '
+  + 'facts already present.\n'
+  + '3. Keep stored facts verbatim and complete: preserve names, numbers, dates, times, places, '
+  + 'quantities and exact labels; never summarize away specific values or drop items from lists. '
+  + 'Prefer small specific entries and replace stale ones instead of duplicating.\n'
+  + '4. Before answering a question about the user, retrieve relevant memory once; search memory '
+  + 'only if needed. If the answer is not in memory, say you do not know.\n'
+  + '5. When the user asks about something discussed earlier, answer directly with the recorded '
+  + 'value.\n';
 
 export const BFCL_AGENTIC_INFERENCE_ERROR = 'Error during inference phase. '
   + 'Model did not output a list of model responses.';
