@@ -57,9 +57,75 @@ function dotProduct(left: readonly number[], right: readonly number[]): number {
   return sum;
 }
 
-/** Integer ids supplied by a model: only JSON integers address stored entries. */
-function isStoredId(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value);
+/**
+ * Resolve the integer key a model-supplied id addresses. Python dictionaries
+ * resolve `1.0`, `True` and `False` to the integer keys `1` and `0`
+ * (`1.0 == 1` and `bool` subclasses `int`); every other value misses.
+ */
+function storedId(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isInteger(value) ? value : null;
+  if (value instanceof PyFloat) return Number.isInteger(value.value) ? value.value : null;
+  if (typeof value === 'boolean') return value ? 1 : 0;
+  return null;
+}
+
+function pythonTypeName(value: unknown): string {
+  if (value === null) return 'NoneType';
+  if (typeof value === 'string') return 'str';
+  if (typeof value === 'boolean') return 'bool';
+  if (value instanceof PyFloat) return 'float';
+  if (typeof value === 'number') return Number.isInteger(value) ? 'int' : 'float';
+  if (Array.isArray(value)) return 'list';
+  return 'dict';
+}
+
+/** Upstream text arguments are passed to `len()` and the encoder uncast. */
+function requireText(value: unknown): string {
+  if (typeof value !== 'string') {
+    throw new TypeError(`object of type '${pythonTypeName(value)}' has no len()`);
+  }
+  return value;
+}
+
+function requireQuery(value: unknown): string {
+  if (typeof value !== 'string') {
+    throw new TypeError(`'${pythonTypeName(value)}' object is not iterable`);
+  }
+  return value;
+}
+
+/**
+ * Reproduce `min(top_k, len(store))` followed by `faiss.IndexIDMap.search`
+ * argument validation: the Python comparison raises for strings, `None`,
+ * lists and dicts; `k <= 0` (including NaN and negative floats) raises
+ * `AssertionError`; bool and fractional floats raise the binding `TypeError`;
+ * a value at least the store size clamps to the integer size.
+ */
+function retrieveLimit(topK: unknown, size: number): number {
+  const isBool = typeof topK === 'boolean';
+  const isFloatObject = topK instanceof PyFloat;
+  const isNumber = typeof topK === 'number';
+  if (!isBool && !isFloatObject && !isNumber) {
+    throw new TypeError(
+      `'<' not supported between instances of 'int' and '${pythonTypeName(topK)}'`,
+    );
+  }
+  let value: number;
+  let isFloat = false;
+  if (isBool) {
+    value = topK ? 1 : 0;
+  } else if (isFloatObject) {
+    value = topK.value;
+    isFloat = true;
+  } else {
+    value = topK as number;
+    isFloat = !Number.isInteger(value);
+  }
+  if (size < value) return size;
+  if (!(value > 0)) throw new Error('');
+  if (isBool) throw new TypeError('an integer is required');
+  if (isFloat) throw new TypeError("'float' object cannot be interpreted as an integer");
+  return value;
 }
 
 /**
@@ -121,7 +187,7 @@ export class BfclVectorStore {
   }
 
   async add(rawText: unknown): Promise<Record<string, unknown>> {
-    const text = pyStr(rawText);
+    const text = requireText(rawText);
     if (codePointLength(text) > this.max_entry_length) {
       return { error: `Entry length exceeds maximum length of ${this.max_entry_length} characters.` };
     }
@@ -137,26 +203,28 @@ export class BfclVectorStore {
   }
 
   remove(rawId: unknown): Record<string, string> {
-    if (!isStoredId(rawId) || !this._store.has(rawId)) {
+    const id = storedId(rawId);
+    if (id === null || !this._store.has(id)) {
       return { error: `ID ${pyStr(rawId)} not present in store.` };
     }
-    this._store.delete(rawId);
-    this._vectors.delete(rawId);
-    return { status: `ID ${rawId} removed from store.` };
+    this._store.delete(id);
+    this._vectors.delete(id);
+    return { status: `ID ${pyStr(rawId)} removed from store.` };
   }
 
   async update(rawId: unknown, rawText: unknown): Promise<Record<string, string>> {
-    if (!isStoredId(rawId) || !this._store.has(rawId)) {
+    const id = storedId(rawId);
+    if (id === null || !this._store.has(id)) {
       return { error: `ID ${pyStr(rawId)} not present in store.` };
     }
-    const text = pyStr(rawText);
+    const text = requireText(rawText);
     if (codePointLength(text) > this.max_entry_length) {
       return { error: `Entry length exceeds maximum length of ${this.max_entry_length} characters.` };
     }
     const vector = await this._embedOne(text);
-    this._store.set(rawId, text);
-    this._vectors.set(rawId, vector);
-    return { status: `ID ${rawId} updated.` };
+    this._store.set(id, text);
+    this._vectors.set(id, vector);
+    return { status: `ID ${pyStr(rawId)} updated.` };
   }
 
   clear(): Record<string, string> {
@@ -169,16 +237,14 @@ export class BfclVectorStore {
   async retrieve(rawQuery: unknown, rawTopK: unknown = 5): Promise<{ result: unknown[] }> {
     if (this._store.size === 0) return { result: [] };
     await this._ensureVectors();
-    const query = await this._embedOne(pyStr(rawQuery));
+    const query = await this._embedOne(requireQuery(rawQuery));
     const scored = [...this._store.entries()].map(([id, text]) => ({
       id,
       text,
       score: dotProduct(query, this._vectors.get(id)!),
     }));
     scored.sort((left, right) => (right.score - left.score) || (left.id - right.id));
-    const rawLimit = typeof rawTopK === 'number' ? rawTopK : Number(rawTopK);
-    const limit = Number.isFinite(rawLimit)
-      ? Math.max(0, Math.min(Math.trunc(rawLimit), scored.length)) : 0;
+    const limit = retrieveLimit(rawTopK, scored.length);
     return {
       result: scored.slice(0, limit).map((entry) => ({
         id: entry.id,

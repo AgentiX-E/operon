@@ -58,11 +58,11 @@ test('MemoryAPI_vector ranks by cosine similarity with id tie-breaks and top_k s
   assert.equal((await world.executeAsync(["core_memory_retrieve(query='alpha query', top_k=1)"]))[0],
     '{"result": [{"id": 0, "similarity_score": 1.0, "text": "alpha"}]}');
   assert.equal((await world.executeAsync(["core_memory_retrieve(query='alpha query', top_k=0)"]))[0],
-    '{"result": []}');
+    'Error during execution: ');
   assert.equal((await world.executeAsync(["core_memory_retrieve(query='alpha query', top_k=-1)"]))[0],
-    '{"result": []}');
+    'Error during execution: ');
   assert.equal((await world.executeAsync(["core_memory_retrieve(query='alpha query', top_k='x')"]))[0],
-    '{"result": []}');
+    "Error during execution: '<' not supported between instances of 'int' and 'str'");
   assert.equal((await world.executeAsync(["core_memory_update(1, 'alpha')"]))[0], '{"status": "ID 1 updated."}');
   assert.equal((await world.executeAsync(["core_memory_retrieve(query='alpha query', top_k=2)"]))[0],
     '{"result": [{"id": 0, "similarity_score": 1.0, "text": "alpha"}, '
@@ -247,12 +247,97 @@ test('MemoryAPI_vector covers cached vectors, zero vectors and malformed ids', a
 
   const store = new BfclVectorStore(2, 10, embedFrom({ alpha: [1, 0] }));
   assert.equal((await store.add('alpha'))?.id, 0);
-  const nan = await store.retrieve('alpha', Number.NaN);
-  assert.deepEqual(nan, { result: [] });
+  await assert.rejects(store.retrieve('alpha', Number.NaN), { message: '' });
 
   const api = new MemoryAPI_vector();
   api._loadScenario({ core_memory: { next_id: '3', store: {} }, archival_memory: {} }, false);
   assert.equal(api.core_memory.export().next_id, 0);
+});
+
+test('MemoryAPI_vector matches upstream argument coercion for top_k, ids and text', async () => {
+  const world = vectorWorld(embedFrom(VECTORS));
+  await world.executeAsync([
+    "core_memory_add(text='alpha')",
+    "core_memory_add(text='beta')",
+    "core_memory_add(text='neutral')",
+  ]);
+  assert.equal((await world.executeAsync(["core_memory_retrieve(query='alpha query', top_k=None)"]))[0],
+    "Error during execution: '<' not supported between instances of 'int' and 'NoneType'");
+  assert.equal((await world.executeAsync(["core_memory_retrieve(query='alpha query', top_k=True)"]))[0],
+    'Error during execution: an integer is required');
+  assert.equal((await world.executeAsync(["core_memory_retrieve(query='alpha query', top_k=False)"]))[0],
+    'Error during execution: ');
+  assert.equal((await world.executeAsync(["core_memory_retrieve(query='alpha query', top_k=2.0)"]))[0],
+    "Error during execution: 'float' object cannot be interpreted as an integer");
+  assert.equal((await world.executeAsync(["core_memory_retrieve(query='alpha query', top_k=2.5)"]))[0],
+    "Error during execution: 'float' object cannot be interpreted as an integer");
+  assert.equal((await world.executeAsync(["core_memory_retrieve(query='alpha query', top_k=[1])"]))[0],
+    "Error during execution: '<' not supported between instances of 'int' and 'list'");
+  assert.equal((await world.executeAsync(["core_memory_retrieve(query='alpha query', top_k=1)"]))[0],
+    '{"result": [{"id": 0, "similarity_score": 1.0, "text": "alpha"}]}');
+  assert.equal((await world.executeAsync(["core_memory_retrieve(query='alpha query', top_k=10)"]))[0],
+    '{"result": [{"id": 0, "similarity_score": 1.0, "text": "alpha"}, '
+    + '{"id": 2, "similarity_score": 0.7071067811865475, "text": "neutral"}, '
+    + '{"id": 1, "similarity_score": 0.0, "text": "beta"}]}');
+
+  // Python dictionaries resolve 0.0 / True / False to integer ids.
+  assert.equal((await world.executeAsync(["core_memory_update(0.0, 'alpha')"]))[0],
+    '{"status": "ID 0.0 updated."}');
+  assert.equal((await world.executeAsync(["core_memory_update(True, 'beta')"]))[0],
+    '{"status": "ID True updated."}');
+  assert.equal((await world.executeAsync(['core_memory_remove(False)']))[0],
+    '{"status": "ID False removed from store."}');
+  assert.equal((await world.executeAsync(['core_memory_remove(1.5)']))[0],
+    '{"error": "ID 1.5 not present in store."}');
+  assert.equal((await world.executeAsync(['core_memory_remove(0)']))[0],
+    '{"error": "ID 0 not present in store."}');
+
+  // Upstream passes text to len() and the encoder without casting.
+  assert.equal((await world.executeAsync(['core_memory_add(text=123)']))[0],
+    "Error during execution: object of type 'int' has no len()");
+  assert.equal((await world.executeAsync(['core_memory_add(text=None)']))[0],
+    "Error during execution: object of type 'NoneType' has no len()");
+  assert.equal((await world.executeAsync(['core_memory_add(text=True)']))[0],
+    "Error during execution: object of type 'bool' has no len()");
+  assert.equal((await world.executeAsync(['core_memory_add(text=1.5)']))[0],
+    "Error during execution: object of type 'float' has no len()");
+  assert.equal((await world.executeAsync(['core_memory_add(text=["a"])']))[0],
+    "Error during execution: object of type 'list' has no len()");
+  assert.equal((await world.executeAsync(["core_memory_add(text={'a': 1})"]))[0],
+    "Error during execution: object of type 'dict' has no len()");
+  assert.equal((await world.executeAsync(['core_memory_update(2, None)']))[0],
+    "Error during execution: object of type 'NoneType' has no len()");
+  assert.equal((await world.executeAsync(['core_memory_retrieve(query=123)']))[0],
+    "Error during execution: 'int' object is not iterable");
+  assert.equal((await world.executeAsync(['core_memory_retrieve(query=None)']))[0],
+    "Error during execution: 'NoneType' object is not iterable");
+  assert.equal((await world.executeAsync(['core_memory_retrieve(query=[1, 2])']))[0],
+    "Error during execution: 'list' object is not iterable");
+
+  const empty = vectorWorld(embedFrom(VECTORS));
+  assert.equal((await empty.executeAsync(['core_memory_retrieve(query=123, top_k=2.0)']))[0],
+    '{"result": []}');
+  const store = new BfclVectorStore(3, 10, embedFrom(VECTORS));
+  await store.add('alpha');
+  await assert.rejects(store.retrieve('alpha', { a: 1 }), {
+    name: 'TypeError',
+    message: "'<' not supported between instances of 'int' and 'dict'",
+  });
+  const nan = new BfclVectorStore(3, 10, embedFrom(VECTORS));
+  await nan.add('alpha');
+  await assert.rejects(nan.retrieve('alpha', 0.5), {
+    name: 'TypeError',
+    message: "'float' object cannot be interpreted as an integer",
+  });
+  assert.deepEqual(nan.remove(1.5), { error: 'ID 1.5 not present in store.' });
+  await assert.rejects(nan.add(1.5), {
+    name: 'TypeError',
+    message: "object of type 'float' has no len()",
+  });
+  await assert.rejects(nan.retrieve('alpha', () => 1), {
+    name: 'TypeError',
+    message: "'<' not supported between instances of 'int' and 'dict'",
+  });
 });
 
 test('dumpBfclVectorCoreMemory mirrors upstream json.dumps(store, indent=4)', () => {
