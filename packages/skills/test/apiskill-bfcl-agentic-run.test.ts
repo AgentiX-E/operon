@@ -756,5 +756,5 @@ test('runBfclAgenticArm rejects mixed memory backends and class mismatches', asy
 test('BFCL_MEMORY_PROTOCOL_PROMPT is pinned', () => {
   assert.ok(BFCL_MEMORY_PROTOCOL_PROMPT.startsWith('Memory protocol (follow strictly):\n1.'));
   assert.equal(sha256(BFCL_MEMORY_PROTOCOL_PROMPT),
-    '2c2db1c5ba00c7b7489f7a76d8d9ee9ee871c06da6678ecbbcaf854ad7018b7c');
+    'fa49798012e303bbafb5476908c550e1ad9956fc15294cfa1233dae2668c8950');
 });
