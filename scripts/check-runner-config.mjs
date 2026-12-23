@@ -8,8 +8,9 @@
 // This script fails when a workflow default drifts from the pinned value, when
 // a job retry env is missing or rewired to a dispatch input, when a workflow
 // exceeds GitHub's 25 dispatch inputs, when a built product client's retry
-// defaults differ from retry.llm / retry.embed, or (with `--restbench-report`)
-// when the deterministic baseline falls below its floor.
+// defaults differ from retry.llm / retry.embed, when a measured prompt preset
+// constant drifts from its pinned SHA-256, or (with `--restbench-report`) when
+// the deterministic baseline falls below its floor.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -71,6 +72,22 @@ function loadConfig() {
   }
   if (typeof config?.floors !== 'object' || config.floors === null) {
     fail('runner-config.json must declare floors');
+  }
+  if (typeof config?.presets !== 'object' || config.presets === null) {
+    fail('runner-config.json must declare presets');
+  } else {
+    for (const [name, preset] of Object.entries(config.presets)) {
+      if (typeof preset !== 'object' || preset === null) {
+        fail(`presets.${name} must be an object`);
+        continue;
+      }
+      if (!/^[0-9a-f]{64}$/.test(String(preset.promptSha256))) {
+        fail(`presets.${name}.promptSha256 must be a lowercase SHA-256 hex digest`);
+      }
+      if (typeof preset.evidence !== 'string' || preset.evidence === '') {
+        fail(`presets.${name}.evidence must name the measured evidence file`);
+      }
+    }
   }
   return config;
 }
@@ -242,6 +259,20 @@ async function checkProductDefaults(config) {
   }
   if (!sameRetryDefaults(pkg.EMBEDDING_DEFAULTS, config.retry?.embed)) {
     fail('EMBEDDING_DEFAULTS retry defaults do not match retry.embed in runner-config.json');
+  }
+  const { createHash } = await import('node:crypto');
+  const presetConstants = { tool_discipline: 'BFCL_TOOL_DISCIPLINE_PROMPT' };
+  for (const [name, constant] of Object.entries(presetConstants)) {
+    const preset = config.presets?.[name];
+    const prompt = pkg[constant];
+    if (preset === undefined || typeof prompt !== 'string' || prompt === '') {
+      fail(`preset ${name} is missing from runner-config.json or ${constant} is not exported`);
+      continue;
+    }
+    const digest = createHash('sha256').update(prompt, 'utf8').digest('hex');
+    if (digest !== preset.promptSha256) {
+      fail(`${constant} SHA-256 ${digest} != pinned presets.${name}.promptSha256 ${String(preset.promptSha256)}`);
+    }
   }
 }
 

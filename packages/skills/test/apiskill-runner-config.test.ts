@@ -4,11 +4,12 @@
 // checked against it here and by scripts/check-runner-config.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CHAT_DEFAULTS, EMBEDDING_DEFAULTS, HTTP_PLANNER_DEFAULTS, TOOL_CALL_DEFAULTS,
+  BFCL_TOOL_DISCIPLINE_PROMPT, CHAT_DEFAULTS, EMBEDDING_DEFAULTS, HTTP_PLANNER_DEFAULTS, TOOL_CALL_DEFAULTS,
 } from '../dist/index.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -34,5 +35,13 @@ test('product API-skill retry defaults equal the pinned runner policy', () => {
   );
   assert.deepEqual(
     retryFields(EMBEDDING_DEFAULTS as unknown as Record<string, unknown>), config.retry.embed,
+  );
+});
+
+test('measured tool-discipline prompt preset is pinned by its content hash', () => {
+  const pinned = config.presets?.tool_discipline?.promptSha256;
+  assert.equal(typeof pinned, 'string');
+  assert.equal(
+    createHash('sha256').update(BFCL_TOOL_DISCIPLINE_PROMPT, 'utf8').digest('hex'), pinned,
   );
 });
