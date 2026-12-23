@@ -613,7 +613,11 @@ function assistantMessage(
         },
       })),
     };
-  if (reasoningContent !== null) message.reasoning_content = reasoningContent;
+  // DeepSeek reasoner (and OpenAI-compatible reasoning models) must not
+  // receive earlier reasoning traces back in the conversation: keeping them
+  // inflated a 395-request run to 11.65M prompt tokens. Only the visible
+  // assistant content and tool calls are replayed.
+  void reasoningContent;
   return message;
 }
 

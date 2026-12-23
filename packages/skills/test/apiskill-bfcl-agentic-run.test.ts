@@ -392,7 +392,7 @@ test('runBfclAgenticArm forwards sampling options, extra prompt and reasoning re
   assert.ok(first.messages[0]!.content!.includes(BFCL_MEMORY_NO_CONTENT_MESSAGE));
   const second = requests[1]!;
   assert.equal(second.messages[2]!.role, 'assistant');
-  assert.equal(second.messages[2]!.reasoning_content, 'think first');
+  assert.equal(second.messages[2]!.reasoning_content, undefined);
   assert.equal(second.messages[3]!.role, 'tool');
   assert.equal(second.messages[3]!.tool_call_id, 'call_1');
   assert.equal(second.messages[3]!.content, '{"status": "Memory appended."}');
