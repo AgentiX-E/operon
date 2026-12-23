@@ -34,9 +34,10 @@ import { evaluateBfclAgentic } from './bfcl-agentic.js';
 import { decodeBfclModelStep } from './bfcl-multi-turn-run.js';
 import { toolCallArgumentText, TOOL_CHOICES } from './toolcall.js';
 import type {
-  BfclAgenticArmReport, BfclAgenticEntryEvaluation, BfclAgenticPrereqStats,
-  BfclAgenticRunItem, BfclAgenticScenarioPrereqStats, BfclCategoryRunStats,
-  BfclMemoryScenario, BfclToolChoice, ToolCallMessage, ToolCallStats,
+  BfclAgenticArmReport, BfclAgenticEntryEvaluation, BfclAgenticFailure,
+  BfclAgenticPrereqStats, BfclAgenticRunItem, BfclAgenticScenarioPrereqStats,
+  BfclAgenticScenarioStats, BfclCategoryRunStats, BfclMemoryScenario, BfclToolChoice,
+  ToolCallMessage, ToolCallStats,
 } from '../types.js';
 
 export const BFCL_AGENTIC_RUN_SCHEMA = 'operon.apiskill.bfcl-agentic-run/v1';
@@ -615,7 +616,7 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
   let status: 'completed' | 'budget-exhausted' = 'completed';
   let budgetError: string | null = null;
   let aborted = false;
-  const failures: BfclAgenticArmReport['failures'] = [];
+  const failures: BfclAgenticFailure[] = [];
 
   const isBudget = (error: unknown): boolean => (
     error instanceof Error && 'code' in error && error.code === API_SKILL_ERRORS.BUDGET
@@ -651,7 +652,10 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
       scenarioStats.failed += 1;
       prereqStats.errorsByType[errorType] = (prereqStats.errorsByType[errorType] ?? 0) + 1;
       unusable.add(item.scenario);
-      failures.push({ id: item.id, category: item.category, errorType, errors: result.errors });
+      failures.push({
+        id: item.id, category: item.category, scenario: item.scenario,
+        errorType, errors: result.errors, details: result.details,
+      });
     }
   }
   for (const scenario of selection.scenarios) {
@@ -674,11 +678,25 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
   let passed = 0;
   let failed = 0;
   let notRun = 0;
+  const scenarioStats: Record<string, BfclAgenticScenarioStats> = {};
+  for (const scenario of selection.scenarios) {
+    scenarioStats[scenario] = {
+      total: tests.filter((item) => item.scenario === scenario).length,
+      attempted: 0,
+      passed: 0,
+      failed: 0,
+      notRun: 0,
+      accuracy: null,
+      errorsByType: {},
+    };
+  }
 
   for (const item of tests) {
+    const scenarioStat = scenarioStats[item.scenario]!;
     if (aborted || unusable.has(item.scenario)) {
       notRun += 1;
       stats.notRun += 1;
+      scenarioStat.notRun += 1;
       continue;
     }
     let result: BfclAgenticEntryEvaluation;
@@ -696,24 +714,37 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
         aborted = true;
         notRun += 1;
         stats.notRun += 1;
+        scenarioStat.notRun += 1;
         continue;
       }
       result = failureResult(error);
     }
     attempted += 1;
     stats.attempted += 1;
+    scenarioStat.attempted += 1;
     if (result.valid) {
       passed += 1;
       stats.passed += 1;
+      scenarioStat.passed += 1;
     } else {
       failed += 1;
       stats.failed += 1;
+      scenarioStat.failed += 1;
       const errorType = result.errorType!;
       stats.errorsByType[errorType] = (stats.errorsByType[errorType] ?? 0) + 1;
-      failures.push({ id: item.id, category: item.category, errorType, errors: result.errors });
+      scenarioStat.errorsByType[errorType] = (scenarioStat.errorsByType[errorType] ?? 0) + 1;
+      failures.push({
+        id: item.id, category: item.category, scenario: item.scenario,
+        errorType, errors: result.errors, details: result.details,
+      });
     }
   }
   stats.accuracy = stats.attempted === 0 ? null : stats.passed / stats.attempted;
+  for (const scenario of selection.scenarios) {
+    const scenarioStat = scenarioStats[scenario]!;
+    scenarioStat.accuracy = scenarioStat.attempted === 0
+      ? null : scenarioStat.passed / scenarioStat.attempted;
+  }
 
   return deepFreeze({
     schema: BFCL_AGENTIC_RUN_SCHEMA,
@@ -726,6 +757,7 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
     accuracy: attempted === 0 ? null : passed / attempted,
     coverage: attempted / tests.length,
     categories: categoryStats,
+    scenarios: scenarioStats,
     prereq: prereqStats,
     failures,
     budgetError,

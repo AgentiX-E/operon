@@ -133,6 +133,11 @@ export {
 export {
   BFCL_AGENTIC_SCHEMA, BFCL_AGENTIC_ANSWER_NOT_FOUND, standardizeAgenticText, evaluateBfclAgentic,
 } from './bfcl-agentic.js';
+export {
+  BFCL_MEMORY_KV_MAX_CORE_MEMORY_SIZE, BFCL_MEMORY_KV_MAX_CORE_MEMORY_ENTRY_LENGTH,
+  BFCL_MEMORY_KV_MAX_ARCHIVAL_MEMORY_SIZE, BFCL_MEMORY_KV_MAX_ARCHIVAL_MEMORY_ENTRY_LENGTH,
+  MemoryAPI_kv, dumpBfclKvCoreMemory,
+} from './bfcl-exec-kv.js';
 export { BFCL_MEMORY_REC_SUM_MAX_ENTRY_LENGTH, MemoryAPI_rec_sum } from './bfcl-exec-memory.js';
 export {
   BFCL_AGENTIC_RUN_SCHEMA, BFCL_AGENTIC_MAX_STEPS, BFCL_AGENTIC_CATEGORY, BFCL_AGENTIC_CATEGORIES,
