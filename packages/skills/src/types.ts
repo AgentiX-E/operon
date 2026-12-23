@@ -336,6 +336,8 @@ export interface BfclAgenticScenarioPrereqStats {
   failed: number;
   notRun: number;
   snapshotDigest: string | null;
+  /** Code points held by the scenario snapshot when the prerequisites finish. */
+  memoryCharacters: number;
 }
 
 export interface BfclAgenticPrereqStats {
