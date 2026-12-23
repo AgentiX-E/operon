@@ -16,7 +16,7 @@
 import { API_SKILL_ERRORS, PlannerError, inputError, isObject, deepFreeze, readBoundedText, cancelResponseBody } from './internal.js';
 import type { ResponseLike } from './internal.js';
 import { buildEndpointUrl, normalizeHttpHeaders, positiveIntOption } from './chat.js';
-import { nonNegativeIntOption, retryDelayMs } from './retry.js';
+import { RETRY_DEFAULTS, nonNegativeIntOption, retryDelayMs } from './retry.js';
 import type { RetryPolicy } from './retry.js';
 import { toMcpTools } from './export.js';
 import type {
@@ -32,9 +32,7 @@ export const TOOL_CALL_DEFAULTS = Object.freeze({
   maxTokens: 1024,
   temperature: 0,
   toolChoice: 'auto',
-  maxRetries: 4,
-  baseDelayMs: 250,
-  maxDelayMs: 8000,
+  ...RETRY_DEFAULTS,
 });
 export const TOOL_CHOICES: ReadonlyArray<string> = Object.freeze(['auto', 'none', 'required']);
 
