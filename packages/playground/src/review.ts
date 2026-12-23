@@ -21,9 +21,9 @@ import { PLAYGROUND_ERRORS, fail } from './errors.js';
 import { isInteger, isNonEmptyString, isPlainObject, isUnknownArray } from './guards.js';
 import type { Dict } from './guards.js';
 import type {
-  DraftStorage, RenderElement, RenderNode, RenderText, ReviewAnchor, ReviewComposer, ReviewDocument, ReviewDraftRef,
-  ReviewDrafts, ReviewFile, ReviewFileLayout, ReviewHunk, ReviewLayout, ReviewLayoutOptions, ReviewLayoutThread,
-  ReviewLine, ReviewPendingItem, ReviewReply, ReviewRow, ReviewThread,
+  CandidateModel, DraftStorage, RenderElement, RenderNode, RenderText, ReviewAnchor, ReviewComposer,
+  ReviewDocument, ReviewDraftRef, ReviewDrafts, ReviewFile, ReviewFileLayout, ReviewHunk, ReviewLayout,
+  ReviewLayoutOptions, ReviewLayoutThread, ReviewLine, ReviewPendingItem, ReviewReply, ReviewRow, ReviewThread,
 } from './types.js';
 
 export { REVIEW_DECISIONS };
@@ -279,7 +279,35 @@ function validateComposer(composer: unknown): asserts composer is ReviewComposer
 }
 
 /** Derive the three-pane layout: file navigation, diff rows, sorted threads. */
-export function buildReviewLayout(review: unknown, options: ReviewLayoutOptions = {}): ReviewLayout {
+// A candidate model is a closed shape: one canonical line per step, with its
+// stable pointer and 1-based line number.
+export function candidateModelFrom(input: unknown): CandidateModel {
+  if (!isPlainObject(input) || !isNonEmptyString(input.file) || !isUnknownArray(input.lines)
+    || !isInteger(input.count) || input.lines.length === 0 || input.count !== input.lines.length) {
+    fail(PLAYGROUND_ERRORS.VIEW, 'a candidate review carries one line per candidate step');
+  }
+  input.lines.forEach((line, index) => {
+    if (!isPlainObject(line) || line.pointer !== `/steps/${index}` || line.line !== index + 1
+      || typeof line.content !== 'string') {
+      fail(PLAYGROUND_ERRORS.VIEW, 'a candidate line carries its pointer, line number and content', { index });
+    }
+  });
+  return input as unknown as CandidateModel;
+}
+
+// A skill candidate review carries its steps as the document: the candidate
+// model supplies the pointer-addressable lines the diff rows otherwise come
+// from hunks. It is either absent or complete.
+function readCandidateModel(input: unknown): CandidateModel | null {
+  if (input === undefined || input === null) return null;
+  return candidateModelFrom(input);
+}
+
+export function buildReviewLayout(
+  review: unknown,
+  options: ReviewLayoutOptions = {},
+  candidateInput: unknown = null,
+): ReviewLayout {
   const rawOptions: unknown = options;
   if (!isPlainObject(rawOptions)) fail(PLAYGROUND_ERRORS.VIEW, 'review layout options are an object');
   const {
@@ -302,74 +330,120 @@ export function buildReviewLayout(review: unknown, options: ReviewLayoutOptions 
     ? null
     : Object.freeze({ file: composerInput.file, line: composerInput.line, draft: composerInput.draft });
   const pending = pendingBatch(pendingInput);
+  const candidate = readCandidateModel(candidateInput);
   const normalized = normalizeReview(review);
 
   const counts = { open: 0, closed: 0, orphaned: 0 };
   for (const thread of normalized.threads) counts[thread.status] += 1;
 
-  const fileStats = normalized.files.map((file) => {
-    let additions = 0;
-    let deletions = 0;
-    for (const hunk of file.hunks) {
-      for (const line of hunk.lines) {
-        if (line.kind === 'add') additions += 1;
-        if (line.kind === 'delete') deletions += 1;
+  let activePath: string | null;
+  let files: ReviewFileLayout[];
+  const rows: ReviewRow[] = [];
+  if (candidate !== null) {
+    if (normalized.files.length !== 0) {
+      fail(PLAYGROUND_ERRORS.VIEW, 'a candidate review carries its steps as the document');
+    }
+    for (const thread of normalized.threads) {
+      if (thread.anchor.file !== candidate.file) {
+        fail(PLAYGROUND_ERRORS.VIEW, 'candidate review threads anchor to the candidate steps file', {
+          threadId: thread.id,
+        });
       }
     }
-    const fileThreads = normalized.threads.filter((thread) => thread.anchor.file === file.path);
-    return {
-      path: file.path,
-      status: file.status,
-      additions,
-      deletions,
-      threads: fileThreads.length,
-      openThreads: fileThreads.filter((thread) => thread.status === 'open').length,
-    };
-  });
-
-  const hasActive = activeFileValue !== null && fileStats.some((file) => file.path === activeFileValue);
-  const activePath = hasActive ? activeFileValue : (fileStats.length > 0 ? fileStats[0]!.path : null);
-  const files: ReviewFileLayout[] = fileStats.map((file) => Object.freeze({ ...file, active: file.path === activePath }));
-
-  const rows: ReviewRow[] = [];
-  const activeDoc = normalized.files.find((file) => file.path === activePath) ?? null;
-  if (activeDoc) {
+    activePath = candidate.file;
+    files = [Object.freeze({
+      path: candidate.file,
+      status: 'modified',
+      additions: 0,
+      deletions: 0,
+      threads: normalized.threads.length,
+      openThreads: counts.open,
+      active: true,
+    })];
     const threadsByLine = new Map<number, string[]>();
     for (const thread of normalized.threads) {
-      if (thread.anchor.file !== activePath) continue;
-      if (!threadsByLine.has(thread.anchor.line)) threadsByLine.set(thread.anchor.line, []);
-      threadsByLine.get(thread.anchor.line)!.push(thread.id);
+      const line = thread.anchor.line;
+      if (!threadsByLine.has(line)) threadsByLine.set(line, []);
+      threadsByLine.get(line)!.push(thread.id);
     }
-    activeDoc.hunks.forEach((hunk, hunkIndex) => {
-      let oldLine = hunk.oldStart;
-      let newLine = hunk.newStart;
-      hunk.lines.forEach((line, lineIndex) => {
-        let oldAt: number | null = oldLine;
-        let newAt: number | null = newLine;
-        if (line.kind === 'delete') {
-          newAt = null;
-          oldLine += 1;
-        } else if (line.kind === 'add') {
-          oldAt = null;
-          newLine += 1;
-        } else {
-          oldLine += 1;
-          newLine += 1;
-        }
-        const threadIds = newAt === null ? [] : (threadsByLine.get(newAt) ?? []);
-        rows.push(Object.freeze({
-          id: `${activeDoc.path}#${hunkIndex}:${lineIndex}`,
-          hunkIndex,
-          kind: line.kind,
-          oldLine: oldAt,
-          newLine: newAt,
-          marker: MARKERS[line.kind],
-          content: line.content,
-          commentable: newAt !== null,
-          threadIds: Object.freeze([...threadIds]),
-        }));
-      });
+    candidate.lines.forEach((line, index) => {
+      rows.push(Object.freeze({
+        id: `${candidate.file}#0:${index}`,
+        hunkIndex: 0,
+        kind: 'context',
+        oldLine: null,
+        newLine: line.line,
+        marker: ' ',
+        content: line.content,
+        commentable: true,
+        threadIds: Object.freeze([...(threadsByLine.get(line.line) ?? [])]),
+        pointer: line.pointer,
+      }));
     });
+  } else {
+    const fileStats = normalized.files.map((file) => {
+      let additions = 0;
+      let deletions = 0;
+      for (const hunk of file.hunks) {
+        for (const line of hunk.lines) {
+          if (line.kind === 'add') additions += 1;
+          if (line.kind === 'delete') deletions += 1;
+        }
+      }
+      const fileThreads = normalized.threads.filter((thread) => thread.anchor.file === file.path);
+      return {
+        path: file.path,
+        status: file.status,
+        additions,
+        deletions,
+        threads: fileThreads.length,
+        openThreads: fileThreads.filter((thread) => thread.status === 'open').length,
+      };
+    });
+
+    const hasActive = activeFileValue !== null && fileStats.some((file) => file.path === activeFileValue);
+    activePath = hasActive ? activeFileValue : (fileStats.length > 0 ? fileStats[0]!.path : null);
+    files = fileStats.map((file) => Object.freeze({ ...file, active: file.path === activePath }));
+
+    const activeDoc = normalized.files.find((file) => file.path === activePath) ?? null;
+    if (activeDoc) {
+      const threadsByLine = new Map<number, string[]>();
+      for (const thread of normalized.threads) {
+        if (thread.anchor.file !== activePath) continue;
+        if (!threadsByLine.has(thread.anchor.line)) threadsByLine.set(thread.anchor.line, []);
+        threadsByLine.get(thread.anchor.line)!.push(thread.id);
+      }
+      activeDoc.hunks.forEach((hunk, hunkIndex) => {
+        let oldLine = hunk.oldStart;
+        let newLine = hunk.newStart;
+        hunk.lines.forEach((line, lineIndex) => {
+          let oldAt: number | null = oldLine;
+          let newAt: number | null = newLine;
+          if (line.kind === 'delete') {
+            newAt = null;
+            oldLine += 1;
+          } else if (line.kind === 'add') {
+            oldAt = null;
+            newLine += 1;
+          } else {
+            oldLine += 1;
+            newLine += 1;
+          }
+          const threadIds = newAt === null ? [] : (threadsByLine.get(newAt) ?? []);
+          rows.push(Object.freeze({
+            id: `${activeDoc.path}#${hunkIndex}:${lineIndex}`,
+            hunkIndex,
+            kind: line.kind,
+            oldLine: oldAt,
+            newLine: newAt,
+            marker: MARKERS[line.kind],
+            content: line.content,
+            commentable: newAt !== null,
+            threadIds: Object.freeze([...threadIds]),
+          }));
+        });
+      });
+    }
   }
 
   const threads: ReviewLayoutThread[] = normalized.threads.map((thread) => Object.freeze({
@@ -396,7 +470,7 @@ export function buildReviewLayout(review: unknown, options: ReviewLayoutOptions 
     rows: Object.freeze(rows),
     threads: Object.freeze(threads),
     counts: Object.freeze({
-      files: fileStats.length,
+      files: files.length,
       threads: normalized.threads.length,
       open: counts.open,
       closed: counts.closed,
@@ -472,8 +546,20 @@ export function buildReviewTree(layout: ReviewLayout, labels: Record<string, unk
   const active = rawLayout.files.find((file) => file.active) ?? null;
   const mainChildren: RenderNode[] = [element('h2', {}, [text(active === null ? label('review.noFile') : active.path)])];
   if (rawLayout.rows.length > 0) {
-    const headerCells = ['review.column.old', 'review.column.new', 'review.column.line', 'review.column.comment']
-      .map((key) => element('th', { scope: 'col' }, [text(label(key))]));
+    // Candidate rows carry step pointers; diff rows never do.
+    const candidateMode = rawLayout.rows[0]!.pointer !== undefined;
+    const headerKeys = candidateMode
+      ? ['candidate.column.line', 'candidate.column.pointer', 'candidate.column.step',
+        'candidate.column.threads', 'review.column.comment']
+      : ['review.column.old', 'review.column.new', 'review.column.line', 'review.column.comment'];
+    const headerCells = headerKeys.map((key) => element('th', { scope: 'col' }, [text(label(key))]));
+    const openByLine = new Map<number, number>();
+    if (candidateMode) {
+      for (const thread of rawLayout.threads) {
+        if (thread.status !== 'open') continue;
+        openByLine.set(thread.line, (openByLine.get(thread.line) ?? 0) + 1);
+      }
+    }
     const bodyRows: RenderNode[] = [];
     for (const row of rawLayout.rows) {
       const commentChildren: RenderNode[] = [];
@@ -487,18 +573,35 @@ export function buildReviewTree(layout: ReviewLayout, labels: Record<string, unk
         if (!rawLayout.agentAlive) commentAttrs.disabled = '';
         commentChildren.push(element('button', commentAttrs, [text(label('review.column.comment'))]));
       }
-      bodyRows.push(element('tr', {}, [
-        element('td', {}, [text(row.oldLine === null ? '' : String(row.oldLine))]),
-        element('td', {}, [text(row.newLine === null ? '' : String(row.newLine))]),
-        element('td', {}, [text(`${row.marker}${row.content}`)]),
-        element('td', {}, commentChildren),
-      ]));
+      const openCount = openByLine.get(row.newLine as number) ?? 0;
+      const cells: RenderNode[] = candidateMode
+        ? [
+          element('td', {}, [text(String(row.newLine))]),
+          element('td', {}, [text(row.pointer as string)]),
+          element('td', {}, [text(row.content)]),
+          element('td', {}, [text(String(openCount))]),
+          element('td', {}, commentChildren),
+        ]
+        : [
+          element('td', {}, [text(row.oldLine === null ? '' : String(row.oldLine))]),
+          element('td', {}, [text(row.newLine === null ? '' : String(row.newLine))]),
+          element('td', {}, [text(`${row.marker}${row.content}`)]),
+          element('td', {}, commentChildren),
+        ];
+      const rowAttrs: Record<string, string> = candidateMode
+        ? {
+          'data-candidate-step': row.pointer as string,
+          'data-candidate-line': String(row.newLine),
+          'data-candidate-threads': String(openCount),
+        }
+        : {};
+      bodyRows.push(element('tr', rowAttrs, cells));
       const composer = rawLayout.composer ?? null;
       if (composer !== null && composer.file === rawLayout.activeFile && composer.line === row.newLine) {
         const threadSendAttrs: Record<string, string> = { type: 'button', 'data-review-thread-send': '' };
         if (!rawLayout.agentAlive || composer.draft.trim().length === 0) threadSendAttrs.disabled = '';
         bodyRows.push(element('tr', { 'data-review-composer': `${composer.file}:${composer.line}` }, [
-          element('td', { colspan: '4' }, [
+          element('td', { colspan: String(cells.length) }, [
             element('textarea', {
               'data-review-thread-draft': '',
               'aria-label': `${label('review.thread.comment')} ${composer.file}:${composer.line}`,
@@ -514,7 +617,7 @@ export function buildReviewTree(layout: ReviewLayout, labels: Record<string, unk
         ]));
       }
     }
-    mainChildren.push(element('table', {}, [
+    mainChildren.push(element('table', candidateMode ? { 'aria-label': label('candidate.table') } : {}, [
       element('thead', {}, [element('tr', {}, headerCells)]),
       element('tbody', {}, bodyRows),
     ]));

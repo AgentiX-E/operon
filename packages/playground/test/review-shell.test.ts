@@ -1086,3 +1086,179 @@ test('review drafts synchronise through the gateway route across devices and are
     await server.close();
   }
 });
+
+test('a skill candidate review annotates steps inline, keeps drafts and decides through the action path', { timeout: 90000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-candidate-review-'));
+  const steps = [
+    { op: 'fetch', tool: 'orders.get' },
+    { guard: 'amount <= limit', op: 'verify' },
+  ];
+  const candidateDoc = () => ({
+    reviewId: 'rev-skill',
+    revision: 'r1',
+    digest: 'd-1',
+    status: 'open',
+    agentAlive: true,
+    files: [],
+    threads: [],
+  });
+  const board = createReviewBoard({ review: candidateDoc(), steps });
+  const forwarded: { actionId?: string | undefined; args?: unknown; evaluationId?: string | undefined }[] = [];
+  const frames: Frame[] = [];
+  let lsn = 1;
+  let handle = '';
+  let gatewayRef: ReturnType<typeof createHost>['gateway'] | null = null;
+  const payload = () => ({
+    kind: 'skill.candidate',
+    lsn,
+    data: { name: 'refund.policy', steps, review: board.snapshot() },
+  });
+  const host = createHost({
+    dir,
+    policies: [
+      {
+        id: 'select.operator',
+        effect: 'permit',
+        subject: { roles: ['operator'] },
+        action: { names: ['view.select'] },
+        resource: { types: ['view'] },
+      },
+      {
+        id: 'review.actions',
+        effect: 'permit',
+        subject: { roles: ['operator'] },
+        action: { names: ['review.thread', 'review.reply', 'review.resolve', 'review.decide'] },
+        resource: { types: ['review'] },
+      },
+    ],
+    views: new ViewRegistry(),
+    bus: new LinkageBus({ capacity: 8 }),
+    frames,
+    dispatch: ({ actionId, args, evaluationId }) => {
+      forwarded.push({ actionId, args, evaluationId });
+      board.apply({ actionId, args, actor: 'user-1' });
+      lsn += 1;
+      gatewayRef!.push({ sessionId: handle, viewId: 'skill.candidate', payload: payload() });
+      return { performed: true };
+    },
+  });
+  const boot = host.openSession({ sub: 'user-1', roles: ['operator'], tenant: 't1' });
+  handle = boot.handle;
+  gatewayRef = host.gateway;
+  gatewayRef.push({ sessionId: handle, viewId: 'skill.candidate', payload: payload() });
+  const server = await startShellServer({ gateway: gatewayRef, bootSession: handle });
+  let browser: Browser | null = null;
+  try {
+    browser = await launchBrowser();
+    await browser.navigate(`${server.url}/${shellIndex}`);
+    await browser.waitFor("document.querySelector('[data-review-panel]') !== null");
+    const initial = await browser.evaluate(`(() => ({
+      headers: [...document.querySelectorAll('th')].map((th) => th.textContent),
+      rows: [...document.querySelectorAll('[data-candidate-step]')].map((tr) => ({
+        step: tr.getAttribute('data-candidate-step'),
+        line: tr.getAttribute('data-candidate-line'),
+        threads: tr.getAttribute('data-candidate-threads'),
+        text: tr.textContent,
+      })),
+      tables: document.querySelectorAll('table').length,
+      commentDisabled: [...document.querySelectorAll('[data-review-comment]')].map((b) => b.disabled),
+    }))()`);
+    assert.deepEqual(initial.headers, ['Line', 'Pointer', 'Step', 'Open threads', 'Comment']);
+    assert.equal(initial.tables, 1);
+    assert.deepEqual(
+      (initial.rows as { step: string; line: string; threads: string; text: string }[])
+        .map((row) => [row.step, row.line, row.threads]),
+      [['/steps/0', '1', '0'], ['/steps/1', '2', '0']],
+    );
+    assert.equal((initial.rows as { text: string }[])[1]!.text.includes('{"guard":"amount <= limit","op":"verify"}'), true);
+    assert.deepEqual(initial.commentDisabled, [false, false]);
+
+    // Opening the composer on a candidate step loads its saved draft key.
+    await browser.evaluate("document.querySelector('[data-review-comment=\\\"2\\\"]').focus()");
+    await pressEnter(browser);
+    await browser.waitFor("document.querySelector('[data-review-composer=\\\"skill.steps:2\\\"]') !== null");
+    await browser.send('Input.insertText', { text: 'tighten the guard' });
+    await browser.waitFor("document.querySelector('[data-review-thread-send]').disabled === false");
+    const threadKey = 'operon.review.thread.v1:rev-skill:r1:d-1:skill.steps:2';
+    const typed = await browser.evaluate(`(() => ({
+      keys: Object.keys(localStorage),
+      stored: JSON.parse(localStorage.getItem(${JSON.stringify(threadKey)})),
+    }))()`);
+    assert.deepEqual(typed, {
+      keys: [threadKey],
+      stored: { version: 1, reviewId: 'rev-skill', revision: 'r1', digest: 'd-1', file: 'skill.steps', line: 2, draft: 'tighten the guard' },
+    });
+    await browser.evaluate("document.querySelector('[data-review-thread-send]').focus()");
+    await pressEnter(browser);
+    await until(() => forwarded.length === 1);
+    assert.equal(forwarded[0]!.actionId, 'review.thread');
+    assert.deepEqual(forwarded[0]!.args, {
+      viewId: 'skill.candidate',
+      reviewId: 'rev-skill',
+      revision: 'r1',
+      digest: 'd-1',
+      file: 'skill.steps',
+      line: 2,
+      body: 'tighten the guard',
+    });
+    await browser.waitFor("document.querySelector('[data-candidate-step=\\\"/steps/1\\\"]').getAttribute('data-candidate-threads') === '1'");
+    const afterThread = await browser.evaluate(`(() => ({
+      open: document.querySelector('[data-review-open-count]').textContent,
+      threads: [...document.querySelectorAll('[data-thread-id]')].map((li) => ({
+        id: li.getAttribute('data-thread-id'),
+        status: li.getAttribute('data-thread-status'),
+        text: li.textContent,
+      })),
+      keys: Object.keys(localStorage),
+      focused: document.activeElement?.getAttribute('data-review-comment'),
+      composer: document.querySelector('[data-review-composer]') !== null,
+    }))()`);
+    assert.equal(afterThread.open, '1');
+    const threads = afterThread.threads as { id: string; status: string; text: string }[];
+    assert.equal(threads.length, 1);
+    assert.equal(threads[0]!.id, 'th-1');
+    assert.equal(threads[0]!.text.includes('skill.steps:2'), true);
+    assert.equal(threads[0]!.text.includes('tighten the guard'), true);
+    assert.deepEqual(afterThread.keys, []);
+    assert.equal(afterThread.focused, '2');
+    assert.equal(afterThread.composer, false);
+    assert.deepEqual(board.snapshot().threads[0]!.anchor, {
+      file: 'skill.steps', line: 2, quote: '{"guard":"amount <= limit","op":"verify"}',
+    });
+
+    await browser.evaluate("document.querySelector('[data-review-reply=\\\"th-1\\\"]').focus()");
+    await browser.send('Input.insertText', { text: 'tightened' });
+    await browser.waitFor("document.querySelector('[data-review-reply-send=\\\"th-1\\\"]').disabled === false");
+    await browser.evaluate("document.querySelector('[data-review-reply-send=\\\"th-1\\\"]').focus()");
+    await pressEnter(browser);
+    await until(() => forwarded.length === 2);
+    assert.equal(forwarded[1]!.actionId, 'review.reply');
+    await browser.waitFor("[...document.querySelectorAll('[data-thread-id]')].some((li) => li.textContent.includes('tightened'))");
+
+    await browser.evaluate("document.querySelector('[data-review-resolve=\\\"th-1\\\"]').focus()");
+    await pressEnter(browser);
+    await until(() => forwarded.length === 3);
+    assert.equal(forwarded[2]!.actionId, 'review.resolve');
+    await browser.waitFor("document.querySelector('[data-candidate-step=\\\"/steps/1\\\"]').getAttribute('data-candidate-threads') === '0'");
+    assert.equal(board.snapshot().threads[0]!.status, 'closed');
+
+    await browser.evaluate("document.querySelector('[data-review-decide=\\\"approve\\\"]').focus()");
+    await pressEnter(browser);
+    await until(() => forwarded.length === 4);
+    assert.equal(forwarded[3]!.actionId, 'review.decide');
+    await browser.waitFor("document.querySelector('[data-review-status]').textContent === 'Approved'");
+    const decided = await browser.evaluate(`(() => ({
+      disabled: [...document.querySelectorAll('[data-review-decide]')].map((b) => b.disabled),
+      labels: [...document.querySelectorAll('[data-review-comment]')].map((b) => b.getAttribute('aria-label')),
+    }))()`);
+    assert.deepEqual(decided.disabled, [true, true, true]);
+    assert.deepEqual(decided.labels, ['Comment on skill.steps:1', 'Comment on skill.steps:2']);
+    assert.equal(board.snapshot().status, 'approved');
+    const ax = normalizeAx(await browser.axTree());
+    assert.ok(ax.some((n) => n.role === 'columnheader' && n.name === 'Comment'));
+    assert.ok(ax.some((n) => n.role === 'button' && n.name === 'Comment on skill.steps:2'));
+  } finally {
+    if (browser) await browser.close();
+    await server.close();
+  }
+});

@@ -262,16 +262,25 @@ test('skill.candidate renders pointer-addressable step lines and links open step
     'candidate.column.pointer': 'Pointer',
     'candidate.column.step': 'Step',
     'candidate.column.threads': 'Open threads',
+    'review.column.comment': 'Comment',
+    'review.comment': 'Comment on',
+    'review.thread.comment': 'New thread on',
+    'review.thread.send': 'Add comment',
+    'review.pending.add': 'Add to pending review',
+    'review.thread.cancel': 'Cancel',
   };
   const tree = buildRenderTree(model, catalog);
   const table = findEl(tree, (n) => n.tag === 'table' && n.attrs['aria-label'] === 'Candidate steps table');
   assert.ok(table);
   assert.deepEqual(
     findAllEl(table, (n) => n.tag === 'th').map((n) => txt(el(n).children[0])),
-    ['Line', 'Pointer', 'Step', 'Open threads'],
+    ['Line', 'Pointer', 'Step', 'Open threads', 'Comment'],
   );
   const rows = findAllEl(table, (n) => n.attrs['data-candidate-step'] !== undefined);
   assert.equal(rows.length, 2);
+  // The candidate table lives once inside the review panel and is not echoed
+  // a second time as generic view data.
+  assert.equal(findAllEl(tree, (n) => n.attrs['data-candidate-step'] !== undefined).length, 2);
   assert.deepEqual(rows[0]!.attrs, {
     'data-candidate-step': '/steps/0',
     'data-candidate-line': '1',
@@ -282,17 +291,71 @@ test('skill.candidate renders pointer-addressable step lines and links open step
     'data-candidate-line': '2',
     'data-candidate-threads': '1',
   });
-  assert.deepEqual(rows[0]!.children.map((cell) => txt(el(el(cell).children[0]))), [
+  assert.deepEqual(rows[0]!.children.slice(0, 4).map((cell) => txt(el(el(cell).children[0]))), [
     '1', '/steps/0', '{"op":"fetch","tool":"orders.get"}', '0',
   ]);
-  assert.deepEqual(rows[1]!.children.map((cell) => txt(el(el(cell).children[0]))), [
+  assert.deepEqual(rows[1]!.children.slice(0, 4).map((cell) => txt(el(el(cell).children[0]))), [
     '2', '/steps/1', '{"guard":"amount <= limit","op":"verify"}', '1',
   ]);
+  const comments = findAllEl(table, (n) => n.tag === 'button' && n.attrs['data-review-comment'] !== undefined);
+  assert.equal(comments.length, 2);
+  assert.deepEqual(comments[0]!.attrs, {
+    type: 'button',
+    'data-review-comment': '1',
+    'data-review-comment-file': 'skill.steps',
+    'aria-label': 'Comment on skill.steps:1',
+  });
+  assert.equal(comments[1]!.attrs['data-review-comment'], '2');
   // Step lines are structured table data, not echoed again as generic data;
   // remaining metadata and the review surface still render.
   assert.equal(findEl(tree, (n) => n.tag === 'dd' && txt(el(n).children[0]) === 'refund.policy') !== null, true);
   assert.equal(findAllEl(tree, (n) => n.tag === 'dt').some((n) => txt(el(n).children[0]) === 'steps'), false);
   assert.ok(find(tree, (n) => isElement(n) && n.attrs['data-review-panel'] === 'rev-skill'));
+
+  // An open inline composer attaches below the matching candidate step with
+  // the shared review controls.
+  const composing = buildRenderTree(model, catalog, {
+    review: { composer: { file: 'skill.steps', line: 2, draft: 'why?' } },
+  });
+  const composer = findEl(composing, (n) => n.attrs['data-review-composer'] === 'skill.steps:2');
+  assert.deepEqual(composer.attrs, { 'data-review-composer': 'skill.steps:2' });
+  const composerCell = el(composer.children[0]);
+  assert.equal(composerCell.attrs.colspan, '5');
+  const threadDraft = findEl(composer, (n) => n.tag === 'textarea');
+  assert.deepEqual(threadDraft.attrs, {
+    'data-review-thread-draft': '',
+    'aria-label': 'New thread on skill.steps:2',
+  });
+  assert.deepEqual(threadDraft.children, [{ kind: 'text', text: 'why?' }]);
+  const send = findEl(composer, (n) => n.attrs['data-review-thread-send'] !== undefined);
+  assert.deepEqual(send.attrs, { type: 'button', 'data-review-thread-send': '' });
+  assert.equal((send.attrs as Record<string, string | undefined>).disabled, undefined);
+  const pendingAdd = findEl(composer, (n) => n.attrs['data-review-pending-add'] !== undefined);
+  assert.equal((pendingAdd.attrs as Record<string, string | undefined>).disabled, undefined);
+
+  // A closed agent session disables every candidate comment control while
+  // the composer text stays editable so the draft is not lost.
+  const endedModel = buildViewModel('cand-ended', {
+    kind: 'skill.candidate',
+    lsn: 5,
+    data: {
+      steps: [{ op: 'fetch' }],
+      review: {
+        reviewId: 'rev-ended', revision: 'r1', digest: 'd-1', status: 'open', agentAlive: false,
+        files: [], threads: [],
+      },
+    },
+  });
+  const ended = buildRenderTree(endedModel, catalog, {
+    review: { composer: { file: 'skill.steps', line: 1, draft: 'kept' } },
+  });
+  const endedTable = findEl(ended, (n) => n.tag === 'table' && n.attrs['aria-label'] === 'Candidate steps table');
+  const endedComment = findEl(endedTable, (n) => n.attrs['data-review-comment'] !== undefined);
+  assert.equal(endedComment.attrs.disabled, '');
+  const endedSend = findEl(endedTable, (n) => n.attrs['data-review-thread-send'] !== undefined);
+  assert.equal(endedSend.attrs.disabled, '');
+  const endedDraft = findEl(endedTable, (n) => n.tag === 'textarea');
+  assert.equal((endedDraft.attrs as Record<string, string | undefined>).disabled, undefined);
 
   // A candidate without a review still renders its table (open count 0).
   const bare = buildViewModel('cand-2', {
@@ -302,6 +365,7 @@ test('skill.candidate renders pointer-addressable step lines and links open step
   assert.equal(find(bareTree, (n) => isElement(n) && n.attrs['aria-label'] === 'candidate.table') !== null, true);
   assert.equal(findEl(bareTree, (n) => n.attrs['data-candidate-step'] !== undefined).attrs['data-candidate-threads'], '0');
   assert.equal(find(bareTree, (n) => n.kind === 'element' && n.tag === 'dl'), null);
+  assert.equal(findAllEl(bareTree, (n) => n.tag === 'th').length, 4);
 
   // A malformed candidate model is refused with a named Playground error.
   v(() => buildRenderTree(bad({ ...model, candidate: 'x' })));
