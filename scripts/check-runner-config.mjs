@@ -7,8 +7,9 @@
 // the deterministic RESTBench floors that do not depend on a provider key.
 // This script fails when a workflow default drifts from the pinned value, when
 // a job retry env is missing or rewired to a dispatch input, when a workflow
-// exceeds GitHub's 25 dispatch inputs, or (with `--restbench-report`) when the
-// deterministic baseline falls below its floor.
+// exceeds GitHub's 25 dispatch inputs, when a built product client's retry
+// defaults differ from retry.llm / retry.embed, or (with `--restbench-report`)
+// when the deterministic baseline falls below its floor.
 
 import fs from 'node:fs';
 import path from 'node:path';
