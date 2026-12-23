@@ -19,6 +19,8 @@ import { createFileDecisionStore } from './decisions.js';
 import type { FileDecisionStore } from './decisions.js';
 import { createFileDraftStore } from './drafts.js';
 import type { DraftListState, FileDraftStore } from './drafts.js';
+import { createHostStoragePorts } from './storage-port.js';
+import type { HostStoragePorts } from './storage-port.js';
 
 export interface DispatchSummary {
   evaluationId: string;
@@ -42,6 +44,8 @@ export interface HostOptions {
   drafts?: unknown;
   sessions?: unknown;
   decisions?: unknown;
+  /** A nine-method StoragePort that carries all three stores instead of files. */
+  storage?: unknown;
 }
 
 export interface HostDraftsPort {
@@ -59,6 +63,9 @@ export interface HostAssembly {
   dispatcher: Dispatcher;
   actions: ActionPath;
   frames: Frame[];
+  storage: HostStoragePorts | null;
+  ready: Promise<void>;
+  flush(): Promise<void>;
   openSession(subject: unknown, options?: { ttlMs?: unknown }): IssuedSession;
 }
 
@@ -79,13 +86,23 @@ export function createHost(input: HostOptions = {}): HostAssembly {
     drafts: providedDrafts = null,
     sessions: providedSessions = null,
     decisions: providedDecisions = null,
+    storage: providedStorage = null,
   } = input;
   // A port may be injected by a host that keeps its state in a cluster rather
   // than on local disk; the remaining ports still need a directory. Requiring
   // every store together makes a half-wired host a construction error instead
   // of a mix of backed and in-memory state discovered at the first request.
+  // A single StoragePort is the other complete wiring: it replaces the three
+  // stores and the directory rather than mixing with either.
+  const hasStorage = providedStorage !== null;
   const injected = providedSessions !== null && providedDecisions !== null && providedDrafts !== null;
-  if (!injected && !nonEmpty(dir)) {
+  if (hasStorage) {
+    if (nonEmpty(dir)) fail(HOST_ERRORS.INPUT, 'a host takes either a state directory or a storage port');
+    if (providedSessions !== null || providedDecisions !== null || providedDrafts !== null) {
+      fail(HOST_ERRORS.INPUT, 'a host storage port replaces injected stores');
+    }
+  }
+  if (!injected && !hasStorage && !nonEmpty(dir)) {
     fail(HOST_ERRORS.INPUT, 'a host needs a state directory unless every store is injected');
   }
   if (!views || !bus) fail(HOST_ERRORS.INPUT, 'a host needs a view registry and a linkage bus');
@@ -106,16 +123,25 @@ export function createHost(input: HostOptions = {}): HostAssembly {
     || typeof (providedDrafts as FileDraftStore).delete !== 'function')) {
     fail(HOST_ERRORS.INPUT, 'a host draft store provides list, set and delete');
   }
-  const sessions: SessionStore = (providedSessions ?? createFileSessionStore({
-    file: join(dir as string, 'sessions.json'), ttlMs: sessionTtlMs, clock,
-  })) as SessionStore;
+  const portStores: HostStoragePorts | null = hasStorage
+    ? createHostStoragePorts({ port: providedStorage, ttlMs: sessionTtlMs, clock })
+    : null;
+  const sessions: SessionStore = portStores !== null
+    ? portStores.sessions
+    : (providedSessions ?? createFileSessionStore({
+      file: join(dir as string, 'sessions.json'), ttlMs: sessionTtlMs, clock,
+    })) as SessionStore;
   const pdp = createGrantPdp({ policies });
-  const decisions: FileDecisionStore = (providedDecisions ?? createFileDecisionStore({
-    file: join(dir as string, 'decisions.json'),
-  })) as FileDecisionStore;
-  const draftStore: FileDraftStore = (providedDrafts ?? createFileDraftStore({
-    file: join(dir as string, 'drafts.json'),
-  })) as FileDraftStore;
+  const decisions: FileDecisionStore = portStores !== null
+    ? portStores.decisions
+    : (providedDecisions ?? createFileDecisionStore({
+      file: join(dir as string, 'decisions.json'),
+    })) as FileDecisionStore;
+  const draftStore: FileDraftStore = portStores !== null
+    ? portStores.drafts
+    : (providedDrafts ?? createFileDraftStore({
+      file: join(dir as string, 'drafts.json'),
+    })) as FileDraftStore;
   const drafts: HostDraftsPort = Object.freeze({
     list: (sessionId: string): DraftListState | null => resolveSubject(sessions, sessionId, (subject) => draftStore.list(subject)),
     set: (sessionId: string, key: string, value: string): boolean | null => resolveSubject(sessions, sessionId, (subject) => draftStore.set(subject, key, value)),
@@ -125,7 +151,10 @@ export function createHost(input: HostOptions = {}): HostAssembly {
   const actions = createActionPath({ sessions, pep: pdp, decisions, dispatcher, frames });
   // The host session store is the authority for liveness: the gateway never
   // serves a stream or snapshot for a revoked or expired handle.
-  const gateway = new Gateway({ views, bus, state, enabled, capabilities, retain, actions, drafts, sessions });
+  const gateway = new Gateway({
+    views, bus, state, enabled, capabilities, retain, actions, drafts, sessions,
+    settle: portStores === null ? null : () => portStores.flush(),
+  });
 
   /** Issue a session handle and open its gateway stream session. */
   function openSession(subject: unknown, options: { ttlMs?: unknown } = {}): IssuedSession {
@@ -134,8 +163,12 @@ export function createHost(input: HostOptions = {}): HostAssembly {
     return issued;
   }
 
+  const ready = portStores === null ? Promise.resolve() : portStores.ready;
+  const flush = (): Promise<void> => (portStores === null ? Promise.resolve() : portStores.flush());
+
   return Object.freeze({
-    gateway, sessions, pdp, decisions, drafts: draftStore, dispatcher, actions, frames, openSession,
+    gateway, sessions, pdp, decisions, drafts: draftStore, dispatcher, actions, frames,
+    storage: portStores, ready, flush, openSession,
   });
 }
 

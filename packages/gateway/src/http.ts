@@ -48,6 +48,8 @@ export interface EncodableStream {
 
 export interface GatewayLike {
   handle(input?: GatewayRequest): GatewayResponse;
+  /** Optional host commit barrier awaited before a POST is answered. */
+  settle?(): Promise<void> | void;
 }
 
 export interface GatewayServerOptions {
@@ -175,6 +177,12 @@ export function createGatewayServer(input: GatewayServerOptions = {}): GatewaySe
         }
       }
       const result = handleGateway.handle({ method: req.method, path, headers: req.headers as Record<string, string | undefined>, body });
+      // A POST may have queued an append on the host's storage port; the
+      // response is written only after the host's commit barrier settles. A
+      // failed commit throws and becomes the 500 below, never a silent 2xx.
+      if (req.method === 'POST' && typeof handleGateway.settle === 'function') {
+        await handleGateway.settle();
+      }
       if (result.headers && result.headers['content-type'] === 'text/event-stream') {
         res.writeHead(result.status, {
           'content-type': 'text/event-stream',

@@ -10,6 +10,7 @@ export const HOST_ERRORS = Object.freeze({
   DECISION_STORE: 'E_HOST_DECISION_STORE',
   REVIEW: 'E_HOST_REVIEW',
   DRAFT_STORE: 'E_HOST_DRAFT_STORE',
+  STORAGE: 'E_HOST_STORAGE',
 } as const);
 
 export class HostError extends Error {

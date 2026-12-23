@@ -4,8 +4,8 @@
 // Renderer: arbitrate, ARBITER_ERRORS, RENDER_CAPABILITIES
 // Bus:      LinkageBus, BUS_ERRORS
 // Actions:  createActionPath, createDispatcher, ACTION_ERRORS, redactHeaders, subjectFromSession
-// Stream:   Gateway, foldEvents, STREAM_ERRORS, GATEWAY_ROUTES, DRAFT_ERRORS,
-//           DRAFT_KEY_MAX, DRAFT_VALUE_MAX
+// Stream:   Gateway (incl. settle), foldEvents, STREAM_ERRORS, GATEWAY_ROUTES,
+//           DRAFT_ERRORS, DRAFT_KEY_MAX, DRAFT_VALUE_MAX
 // HTTP:     GATEWAY_HTTP_DEFAULTS, createGatewayServer, encodeFrame, encodeStream
 // Serve:    SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig,
 //           resolveServeOptions, loadTlsMaterial, startServe
