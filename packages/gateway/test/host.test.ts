@@ -641,6 +641,102 @@ test('the review board applies thread, batch, reply, resolve and decide actions 
   assert.equal(added.threads[1]?.id, 'th-3');
 });
 
+test('the review board anchors skill candidate threads to canonical step lines', () => {
+  const steps = [
+    { op: 'fetch', tool: 'orders.get' },
+    { guard: 'amount <= limit', op: 'verify' },
+  ];
+  const doc = () => ({
+    reviewId: 'rev-skill',
+    revision: 'r1',
+    digest: 'd-1',
+    status: 'open',
+    agentAlive: true,
+    files: [],
+    threads: [],
+  });
+  const args = (extra = {}) => ({ reviewId: 'rev-skill', revision: 'r1', digest: 'd-1', ...extra });
+  const board = createReviewBoard({ review: doc(), steps });
+  assert.deepEqual(board.snapshot().files, []);
+  assert.equal(board.snapshot().threads.length, 0);
+
+  const threaded = board.apply({
+    actionId: 'review.thread',
+    args: args({ file: 'skill.steps', line: 2, body: 'tighten the guard' }),
+    actor: 'alice',
+  });
+  assert.deepEqual(threaded.threads[0], {
+    id: 'th-1',
+    status: 'open',
+    anchor: { file: 'skill.steps', line: 2, quote: '{"guard":"amount <= limit","op":"verify"}' },
+    replies: [{ author: 'alice', body: 'tighten the guard' }],
+    resolvedBy: null,
+  });
+  assert.equal(threaded.openCount, 1);
+
+  // Nested values use the same canonical key order the client displays.
+  const nested = createReviewBoard({
+    review: doc(),
+    steps: [{ op: 'call', input: { b: 2, a: [3, { d: 4, c: 5 }] } }],
+  });
+  const quoted = nested.apply({
+    actionId: 'review.thread',
+    args: args({ file: 'skill.steps', line: 1, body: 'check the input' }),
+  });
+  assert.equal(quoted.threads[0]?.anchor.quote, '{"input":{"a":[3,{"c":5,"d":4}],"b":2},"op":"call"}');
+
+  // A pending batch and the reply/resolve/decide lifecycle work on the same anchors.
+  const batched = board.apply({
+    actionId: 'review.pending',
+    args: args({
+      threads: [
+        { file: 'skill.steps', line: 1, body: 'name the result' },
+        { file: 'skill.steps', line: 2, body: 'keep the limit explicit' },
+      ],
+    }),
+  });
+  assert.deepEqual(batched.threads.slice(1).map((thread) => [thread.anchor.line, thread.anchor.quote]), [
+    [1, '{"op":"fetch","tool":"orders.get"}'],
+    [2, '{"guard":"amount <= limit","op":"verify"}'],
+  ]);
+  const replied = board.apply({
+    actionId: 'review.reply',
+    args: args({ threadId: 'th-1', body: 'done' }),
+    actor: 'bob',
+  });
+  assert.deepEqual(replied.threads[0]?.replies[1], { author: 'bob', body: 'done' });
+  const resolved = board.apply({
+    actionId: 'review.resolve',
+    args: args({ threadId: 'th-1' }),
+    actor: 'bob',
+  });
+  assert.equal(resolved.threads[0]?.status, 'closed');
+  const decided = board.apply({ actionId: 'review.decide', args: args({ decision: 'approve' }), actor: 'alice' });
+  assert.equal(decided.status, 'approved');
+
+  // Step anchors are bounded and belong to the skill file only.
+  assert.throws(() => board.apply({
+    actionId: 'review.thread', args: args({ file: 'skill.steps', line: 3, body: 'out of range' }),
+  }), isReviewCode);
+  assert.throws(() => board.apply({
+    actionId: 'review.thread', args: args({ file: 'skill.steps', line: 0, body: 'below range' }),
+  }), isReviewCode);
+  assert.throws(() => board.apply({
+    actionId: 'review.thread', args: args({ file: 'docs/a.md', line: 1, body: 'not the skill file' }),
+  }), isReviewCode);
+  // A board without steps refuses skill anchors and any other unknown file.
+  const plain = createReviewBoard({ review: doc() });
+  assert.throws(() => plain.apply({
+    actionId: 'review.thread', args: args({ file: 'skill.steps', line: 1, body: 'no steps' }),
+  }), isReviewCode);
+
+  // Steps are a closed shape: a non-empty array of plain objects.
+  assert.throws(() => createReviewBoard({ review: doc(), steps: 'x' }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: doc(), steps: [] }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: doc(), steps: [null] }), isCode(HOST_ERRORS.INPUT));
+  assert.throws(() => createReviewBoard({ review: doc(), steps: [5] }), isCode(HOST_ERRORS.INPUT));
+});
+
 test('the review board validates actions, context and documents and rejects invalid ones loudly', () => {
   const board = createReviewBoard({ review: boardDoc() });
   const before = JSON.stringify(board.snapshot());

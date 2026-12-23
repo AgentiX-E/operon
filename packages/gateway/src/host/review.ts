@@ -6,9 +6,12 @@
 // decides what an action means for its review state and projects the new
 // document, so a decision advances the review instead of only being recorded.
 // Thread anchors are new-line numbers in the file's hunks, the same numbering
-// the client diff table uses.
+// the client diff table uses. A skill candidate review has no diff: its
+// document is the candidate's ordered steps, so a `steps` option makes line
+// N of `skill.steps` name the canonical JSON of step N-1.
 
-import { REVIEW_DECISIONS } from '@agentix-e/operon-specs';
+import { REVIEW_DECISIONS, SKILL_REVIEW_FILE } from '@agentix-e/operon-specs';
+import { canonical } from '../hash.js';
 import { HOST_ERRORS, fail } from './errors.js';
 
 export const REVIEW_BOARD_STATUSES = Object.freeze(['open', 'changes-requested', 'approved', 'rejected'] as const);
@@ -182,9 +185,24 @@ function normalizeDocument(input: unknown): ReviewDocument {
   };
 }
 
-function quoteAt(files: ReviewFile[], file: string, line: number): string {
+function normalizeSteps(input: unknown): readonly string[] {
+  if (input === undefined) return Object.freeze([]);
+  if (!Array.isArray(input) || input.length === 0) {
+    fail(HOST_ERRORS.INPUT, 'skill review steps are a non-empty array');
+  }
+  return Object.freeze((input as unknown[]).map((step) => {
+    if (!isPlainObject(step)) fail(HOST_ERRORS.INPUT, 'a skill review step is an object');
+    return canonical(step);
+  }));
+}
+
+function quoteAt(files: ReviewFile[], file: string, line: number, stepLines: readonly string[]): string {
   const found = files.find((item) => item.path === file);
-  if (!found) return fail(HOST_ERRORS.REVIEW, 'the review has no such file', { file });
+  if (!found) {
+    const quoted = file === SKILL_REVIEW_FILE ? stepLines[line - 1] : undefined;
+    if (quoted !== undefined) return quoted;
+    return fail(HOST_ERRORS.REVIEW, 'the review has no such file', { file });
+  }
   for (const hunk of found.hunks) {
     let newLine = hunk.newStart;
     for (const entry of hunk.lines) {
@@ -196,7 +214,7 @@ function quoteAt(files: ReviewFile[], file: string, line: number): string {
   return fail(HOST_ERRORS.REVIEW, 'the review has no commentable line at that anchor', { file, line });
 }
 
-function threadSpec(args: Record<string, unknown>, files: ReviewFile[]): ThreadSpec {
+function threadSpec(args: Record<string, unknown>, files: ReviewFile[], stepLines: readonly string[]): ThreadSpec {
   if (!nonEmpty(args.file)) fail(HOST_ERRORS.REVIEW, 'a thread action needs a file');
   if (!Number.isInteger(args.line) || (args.line as number) < 1) fail(HOST_ERRORS.REVIEW, 'a thread action needs a line >= 1');
   if (typeof args.body !== 'string' || args.body.trim().length === 0) {
@@ -205,7 +223,7 @@ function threadSpec(args: Record<string, unknown>, files: ReviewFile[]): ThreadS
   return {
     file: args.file as string,
     line: args.line as number,
-    quote: quoteAt(files, args.file as string, args.line as number),
+    quote: quoteAt(files, args.file as string, args.line as number, stepLines),
     body: args.body as string,
   };
 }
@@ -240,8 +258,9 @@ function reviewContext(args: Record<string, unknown>, state: ReviewDocument): vo
  * Build a review board over a normalized review document. Every apply either
  * mutates the whole action or nothing and returns a fresh frozen snapshot.
  */
-export function createReviewBoard(input: { review?: unknown } = {}): ReviewBoard {
+export function createReviewBoard(input: { review?: unknown; steps?: unknown } = {}): ReviewBoard {
   const state = normalizeDocument(input.review);
+  const stepLines = normalizeSteps(input.steps);
 
   function addThread(threads: ReviewThread[], spec: ThreadSpec, actor: string | null): void {
     threads.push({
@@ -266,7 +285,7 @@ export function createReviewBoard(input: { review?: unknown } = {}): ReviewBoard
     const actorName = actor as string | null;
 
     if (action === 'review.thread') {
-      addThread(state.threads, threadSpec(argsRecord, state.files), actorName);
+      addThread(state.threads, threadSpec(argsRecord, state.files, stepLines), actorName);
     } else if (action === 'review.pending') {
       const threadInputs = argsRecord.threads;
       if (!Array.isArray(threadInputs) || threadInputs.length === 0) {
@@ -278,7 +297,7 @@ export function createReviewBoard(input: { review?: unknown } = {}): ReviewBoard
       const specs: ThreadSpec[] = [];
       const seen = new Set<string>();
       for (const item of threadInputs as unknown[]) {
-        const spec = threadSpec(item as Record<string, unknown>, state.files);
+        const spec = threadSpec(item as Record<string, unknown>, state.files, stepLines);
         const anchor = `${spec.file}\u0000${spec.line}`;
         if (seen.has(anchor)) fail(HOST_ERRORS.REVIEW, 'pending review anchors are unique', { file: spec.file, line: spec.line });
         seen.add(anchor);

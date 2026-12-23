@@ -380,6 +380,89 @@ test('buildReviewLayout derives line numbers, markers, anchors and counts per fi
   v(() => buildReviewLayout(doc(), { composer: { file: 'a', line: 1, draft: 5 } }));
 });
 
+test('buildReviewLayout renders candidate steps as the review document with pointer rows', () => {
+  const candidate = {
+    file: 'skill.steps',
+    count: 2,
+    lines: [
+      { pointer: '/steps/0', line: 1, content: '{"op":"fetch","tool":"orders.get"}' },
+      { pointer: '/steps/1', line: 2, content: '{"guard":"amount <= limit","op":"verify"}' },
+    ],
+  };
+  const doc = () => ({
+    reviewId: 'rev-skill',
+    revision: 'r1',
+    digest: 'd-1',
+    files: [],
+    threads: [
+      {
+        id: 'th-1', status: 'open', anchor: { file: 'skill.steps', line: 2, quote: '{"guard":"amount <= limit","op":"verify"}' },
+        replies: [{ author: 'bob', body: 'tighten the guard' }],
+      },
+      {
+        id: 'th-2', status: 'closed', anchor: { file: 'skill.steps', line: 1, quote: '{"op":"fetch","tool":"orders.get"}' },
+        replies: [], resolvedBy: 'bob',
+      },
+    ],
+  });
+  const layout = buildReviewLayout(doc(), { composer: { file: 'skill.steps', line: 2, draft: 'why?' } }, candidate);
+  assert.equal(layout.activeFile, 'skill.steps');
+  assert.deepEqual(layout.files, [{
+    path: 'skill.steps', status: 'modified', additions: 0, deletions: 0, threads: 2, openThreads: 1, active: true,
+  }]);
+  assert.deepEqual(
+    layout.rows.map((row) => ({
+      id: row.id, pointer: row.pointer, kind: row.kind, oldLine: row.oldLine, newLine: row.newLine,
+      marker: row.marker, content: row.content, commentable: row.commentable, threadIds: row.threadIds,
+    })),
+    [
+      {
+        id: 'skill.steps#0:0', pointer: '/steps/0', kind: 'context', oldLine: null, newLine: 1,
+        marker: ' ', content: '{"op":"fetch","tool":"orders.get"}', commentable: true, threadIds: ['th-2'],
+      },
+      {
+        id: 'skill.steps#0:1', pointer: '/steps/1', kind: 'context', oldLine: null, newLine: 2,
+        marker: ' ', content: '{"guard":"amount <= limit","op":"verify"}', commentable: true, threadIds: ['th-1'],
+      },
+    ],
+  );
+  assert.deepEqual(layout.counts, { files: 1, threads: 2, open: 1, closed: 1, orphaned: 0 });
+  assert.deepEqual(layout.composer, { file: 'skill.steps', line: 2, draft: 'why?' });
+  // A candidate review has one document, so an active-file switch cannot move it.
+  assert.equal(buildReviewLayout(doc(), { activeFile: 'other.txt' }, candidate).activeFile, 'skill.steps');
+  // A null candidate keeps the plain multi-file review semantics.
+  const plain = buildReviewLayout({ reviewId: 'r', revision: 1, digest: 'd', files: [], threads: [] }, {}, null);
+  assert.equal(plain.activeFile, null);
+  assert.deepEqual(plain.files, []);
+
+  // Candidate rows are closed: the candidate file carries no diff files and
+  // every thread anchors to its own steps file.
+  v(() => buildReviewLayout(doc(), {}, raw('x')));
+  v(() => buildReviewLayout(doc(), {}, raw([])));
+  v(() => buildReviewLayout(doc(), {}, raw({ file: '', count: 1, lines: candidate.lines })));
+  v(() => buildReviewLayout(doc(), {}, raw({ file: 'skill.steps', count: 1, lines: candidate.lines })));
+  v(() => buildReviewLayout(doc(), {}, raw({ file: 'skill.steps', count: 2, lines: [] })));
+  v(() => buildReviewLayout(doc(), {}, raw({ file: 'skill.steps', count: 2, lines: 'x' })));
+  v(() => buildReviewLayout(doc(), {}, raw({ file: 'skill.steps', count: '2', lines: candidate.lines })));
+  v(() => buildReviewLayout(doc(), {}, raw({ file: 'skill.steps', count: 2, lines: candidate.lines.map(() => 5) })));
+  v(() => buildReviewLayout(doc(), {}, raw({
+    file: 'skill.steps', count: 1, lines: [{ pointer: '/steps/1', line: 1, content: '{}' }],
+  })));
+  v(() => buildReviewLayout(doc(), {}, raw({
+    file: 'skill.steps', count: 1, lines: [{ pointer: '/steps/0', line: 2, content: '{}' }],
+  })));
+  v(() => buildReviewLayout(doc(), {}, raw({
+    file: 'skill.steps', count: 1, lines: [{ pointer: '/steps/0', line: 1, content: 5 }],
+  })));
+  v(() => buildReviewLayout({
+    ...doc(), files: [{ path: 'other.txt' }],
+  }, {}, candidate));
+  v(() => buildReviewLayout({
+    ...doc(),
+    threads: [{ id: 't', status: 'open', anchor: { file: 'other.txt', line: 1, quote: 'q' }, replies: [] }],
+  }, {}, candidate));
+});
+
 test('buildReviewLayout handles no files, multiple hunks and anonymous replies', () => {
   const empty = normalizeReview({ reviewId: 'rev-0', revision: 0, digest: 'd', files: [] });
   const emptyLayout = buildReviewLayout(empty);

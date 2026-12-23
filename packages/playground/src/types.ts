@@ -397,6 +397,8 @@ export interface ReviewRow {
   readonly content: string;
   readonly commentable: boolean;
   readonly threadIds: readonly string[];
+  /** Candidate step pointer for a skill review line; absent for diff rows. */
+  readonly pointer?: string;
 }
 
 export interface ReviewLayoutThread {

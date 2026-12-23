@@ -24,13 +24,12 @@
 // A host binds this tree to a DOM (the example shell does so with
 // createElement + textContent + setAttribute). Nothing here touches a DOM.
 
-import { SKILL_REVIEW_FILE } from '@agentix-e/operon-specs';
 import { PLAYGROUND_ERRORS, fail } from './errors.js';
 import { isInteger, isNonEmptyString, isPlainObject, isUnknownArray } from './guards.js';
 import type { Dict } from './guards.js';
-import { buildReviewLayout, buildReviewTree } from './review.js';
+import { buildReviewLayout, buildReviewTree, candidateModelFrom } from './review.js';
 import type {
-  CandidateModel, PlanTree, PlanTreeNode, RenderElement, RenderNode, RenderOptions, RenderText, ReviewLayoutOptions,
+  PlanTree, PlanTreeNode, RenderElement, RenderNode, RenderOptions, RenderText, ReviewLayoutOptions,
   TreeOptions, TypeAheadOptions, ViewAction, ViewModel, ViewRegion,
 } from './types.js';
 
@@ -302,48 +301,24 @@ function bodyData(model: ViewModel): unknown {
   return Object.keys(rest).length === 0 ? null : rest;
 }
 
-function assertCandidate(candidate: unknown): asserts candidate is CandidateModel {
-  if (!isPlainObject(candidate) || candidate.file !== SKILL_REVIEW_FILE
-    || !isUnknownArray(candidate.lines) || candidate.lines.length === 0
-    || candidate.count !== candidate.lines.length) {
-    fail(PLAYGROUND_ERRORS.VIEW, 'a candidate model carries its review file and one line per step');
-  }
-  candidate.lines.forEach((line, index) => {
-    if (!isPlainObject(line) || line.pointer !== `/steps/${index}` || line.line !== index + 1
-      || typeof line.content !== 'string') {
-      fail(PLAYGROUND_ERRORS.VIEW, 'a candidate step line carries its pointer, line number and content', { index });
-    }
-  });
-}
-
 function candidateElement(
-  model: ViewModel,
   candidate: unknown,
   labels: Record<string, unknown>,
 ): RenderElement {
-  assertCandidate(candidate);
-  const openByLine = new Map<number, number>();
-  if (model.review) {
-    for (const thread of model.review.threads) {
-      if (thread.status !== 'open' || thread.anchor.file !== SKILL_REVIEW_FILE) continue;
-      openByLine.set(thread.anchor.line, (openByLine.get(thread.anchor.line) ?? 0) + 1);
-    }
-  }
+  const steps = candidateModelFrom(candidate);
+  // A bare candidate carries no review, so no step has an open thread yet.
   const header = ['candidate.column.line', 'candidate.column.pointer', 'candidate.column.step',
     'candidate.column.threads'].map((key) => element('th', { scope: 'col' }, [text(labelOf(labels, key))]));
-  const rows = candidate.lines.map((line) => {
-    const open = openByLine.get(line.line) ?? 0;
-    return element('tr', {
-      'data-candidate-step': line.pointer,
-      'data-candidate-line': String(line.line),
-      'data-candidate-threads': String(open),
-    }, [
-      element('td', {}, [text(String(line.line))]),
-      element('td', {}, [text(line.pointer)]),
-      element('td', {}, [text(line.content)]),
-      element('td', {}, [text(String(open))]),
-    ]);
-  });
+  const rows = steps.lines.map((line) => element('tr', {
+    'data-candidate-step': line.pointer,
+    'data-candidate-line': String(line.line),
+    'data-candidate-threads': '0',
+  }, [
+    element('td', {}, [text(String(line.line))]),
+    element('td', {}, [text(line.pointer)]),
+    element('td', {}, [text(line.content)]),
+    element('td', {}, [text('0')]),
+  ]));
   return element('table', { 'aria-label': labelOf(labels, 'candidate.table') }, [
     element('thead', {}, [element('tr', {}, header)]),
     element('tbody', {}, rows),
@@ -359,8 +334,11 @@ function buildRegionChildren(
   regionLabel: string,
 ): RenderNode[] {
   if (region.id === 'body') {
-    if (model.candidate !== null && model.candidate !== undefined) {
-      const children: RenderNode[] = [candidateElement(model, model.candidate, labels)];
+    // With a review attached the review panel renders the candidate steps as
+    // its document; only the bare candidate view renders the table here.
+    if (model.candidate !== null && model.candidate !== undefined
+      && (model.review === null || model.review === undefined)) {
+      const children: RenderNode[] = [candidateElement(model.candidate, labels)];
       const rest = bodyData(model);
       if (rest !== null) children.push(buildDataNode(rest, new Set(), 0));
       return children;
@@ -440,7 +418,7 @@ export function buildRenderTree(
   ];
   if (rawModel.review) {
     const reviewOptions: ReviewLayoutOptions = options?.review === undefined ? {} : options.review;
-    children.push(buildReviewTree(buildReviewLayout(rawModel.review, reviewOptions), labels));
+    children.push(buildReviewTree(buildReviewLayout(rawModel.review, reviewOptions, rawModel.candidate), labels));
   }
 
   return element(
