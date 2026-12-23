@@ -10,7 +10,9 @@ import {
   ViewRegistry, LinkageBus,
 } from '../../gateway/dist/index.js';
 import type { Frame } from '../../gateway/dist/index.js';
-import { createHost, createReviewBoard } from '../../gateway/dist/host/index.js';
+import { createHost, createReviewBoard, createSkillReviewHost } from '../../gateway/dist/host/index.js';
+import { ReviewStore } from '../../agent/dist/index.js';
+import { SkillWiki, createSkillReview } from '../../skills/dist/index.js';
 
 const shellIndex = 'packages/playground/shell/index.html';
 
@@ -1093,19 +1095,23 @@ test('a skill candidate review annotates steps inline, keeps drafts and decides 
     { op: 'fetch', tool: 'orders.get' },
     { guard: 'amount <= limit', op: 'verify' },
   ];
-  const candidateDoc = () => ({
-    reviewId: 'rev-skill',
+  const store = new ReviewStore();
+  const flow = createSkillReview({ store, reviewId: 'rev-skill' });
+  const wiki = new SkillWiki();
+  const board = createSkillReviewHost({
+    flow,
+    wiki,
+    skill: { path: ['refund', 'policy'], name: 'refund.policy', steps },
     revision: 'r1',
-    digest: 'd-1',
-    status: 'open',
-    agentAlive: true,
-    files: [],
-    threads: [],
+    author: 'alice',
   });
-  const board = createReviewBoard({ review: candidateDoc(), steps });
+  const digest = board.snapshot().digest;
+  assert.deepEqual(board.register(), { ok: false, code: 'E_SKILL_REVIEW_REQUIRED' });
+  assert.equal(wiki.list().length, 0);
   const forwarded: { actionId?: string | undefined; args?: unknown; evaluationId?: string | undefined }[] = [];
   const frames: Frame[] = [];
   let lsn = 1;
+  let registered: unknown = null;
   let handle = '';
   let gatewayRef: ReturnType<typeof createHost>['gateway'] | null = null;
   const payload = () => ({
@@ -1137,6 +1143,9 @@ test('a skill candidate review annotates steps inline, keeps drafts and decides 
     dispatch: ({ actionId, args, evaluationId }) => {
       forwarded.push({ actionId, args, evaluationId });
       board.apply({ actionId, args, actor: 'user-1' });
+      if (actionId === 'review.decide' && board.snapshot().status === 'approved') {
+        registered = board.register();
+      }
       lsn += 1;
       gatewayRef!.push({ sessionId: handle, viewId: 'skill.candidate', payload: payload() });
       return { performed: true };
@@ -1179,14 +1188,14 @@ test('a skill candidate review annotates steps inline, keeps drafts and decides 
     await browser.waitFor("document.querySelector('[data-review-composer=\\\"skill.steps:2\\\"]') !== null");
     await browser.send('Input.insertText', { text: 'tighten the guard' });
     await browser.waitFor("document.querySelector('[data-review-thread-send]').disabled === false");
-    const threadKey = 'operon.review.thread.v1:rev-skill:r1:d-1:skill.steps:2';
+    const threadKey = `operon.review.thread.v1:rev-skill:r1:${digest}:skill.steps:2`;
     const typed = await browser.evaluate(`(() => ({
       keys: Object.keys(localStorage),
       stored: JSON.parse(localStorage.getItem(${JSON.stringify(threadKey)})),
     }))()`);
     assert.deepEqual(typed, {
       keys: [threadKey],
-      stored: { version: 1, reviewId: 'rev-skill', revision: 'r1', digest: 'd-1', file: 'skill.steps', line: 2, draft: 'tighten the guard' },
+      stored: { version: 1, reviewId: 'rev-skill', revision: 'r1', digest, file: 'skill.steps', line: 2, draft: 'tighten the guard' },
     });
     await browser.evaluate("document.querySelector('[data-review-thread-send]').focus()");
     await pressEnter(browser);
@@ -1196,7 +1205,7 @@ test('a skill candidate review annotates steps inline, keeps drafts and decides 
       viewId: 'skill.candidate',
       reviewId: 'rev-skill',
       revision: 'r1',
-      digest: 'd-1',
+      digest,
       file: 'skill.steps',
       line: 2,
       body: 'tighten the guard',
@@ -1254,6 +1263,11 @@ test('a skill candidate review annotates steps inline, keeps drafts and decides 
     assert.deepEqual(decided.disabled, [true, true, true]);
     assert.deepEqual(decided.labels, ['Comment on skill.steps:1', 'Comment on skill.steps:2']);
     assert.equal(board.snapshot().status, 'approved');
+    assert.equal((registered as { ok: boolean }).ok, true);
+    assert.equal(wiki.list().length, 1);
+    assert.equal(wiki.list()[0]!.name, 'refund.policy');
+    assert.equal(flow.status().state, 'approved');
+    assert.equal(store.openThreads().length, 0);
     const ax = normalizeAx(await browser.axTree());
     assert.ok(ax.some((n) => n.role === 'columnheader' && n.name === 'Comment'));
     assert.ok(ax.some((n) => n.role === 'button' && n.name === 'Comment on skill.steps:2'));

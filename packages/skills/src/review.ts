@@ -15,9 +15,9 @@ import { hash, canonical } from './hash.js';
 import { applyEdit } from './refine.js';
 import { isObject } from './apiskill/internal.js';
 import type {
-  Skill, SkillStep, SkillReviewCompletedEvent, SkillReviewDegradedEvent, SkillReviewEvent,
-  SkillReviewFinding, SkillReviewOutcome, SkillReviewOutcomeDegraded, SkillReviewProvider,
-  SkillReviewProviderRequest, SkillReviewRequestedEvent, SkillReviewSkipped,
+  Skill, SkillReviewCompletedEvent, SkillReviewDegradedEvent, SkillReviewEvent, SkillReviewFinding,
+  SkillReviewOutcome, SkillReviewOutcomeDegraded, SkillReviewProvider, SkillReviewProviderRequest,
+  SkillReviewRequestedEvent, SkillReviewSkipped, SkillReviewStore, SkillStep,
 } from './types.js';
 
 export { SKILL_REVIEW_FILE };
@@ -42,23 +42,6 @@ export class SkillReviewError extends Error {
   }
 }
 
-interface ReviewStoreLike {
-  open(input: { revision: string | number; files: Array<{ path: string; content: string }>; author: string | null }):
-    { revision: string | number; digest: string; carried: number; orphaned: number };
-  addThread(input: { file: string; line: number; quote: string; body: string; author: string | null }):
-    { id: unknown };
-  decide(input: {
-    actor: string | null;
-    decision: string | undefined;
-    expectedRevision: unknown;
-    expectedDigest: unknown;
-  }): unknown;
-}
-
-interface SkillWikiLike {
-  put(skill: unknown): unknown;
-}
-
 interface SubmitOptions {
   revision?: string | number;
   author?: string | null;
@@ -73,6 +56,10 @@ interface SubmitResult {
   readonly orphaned: number;
 }
 
+interface WikiLike {
+  put(skill: unknown): unknown;
+}
+
 interface AnnotateOptions {
   pointer?: string;
   body?: string;
@@ -85,6 +72,42 @@ interface AnnotationRecord {
   readonly line: number;
   readonly revision: string | number | null;
   readonly digest: string | null;
+}
+
+interface ReplyOptions {
+  threadId?: string;
+  body?: string;
+  author?: string | null;
+}
+
+interface ReplyRecord {
+  readonly ok: true;
+  readonly threadId: string;
+  readonly replies: number;
+}
+
+interface ResolveOptions {
+  threadId?: string;
+  actor?: string | null;
+}
+
+interface ResolveRecord {
+  readonly ok: true;
+  readonly threadId: string;
+  readonly status: 'closed';
+}
+
+interface ReviewThreadReplyRecord {
+  readonly author: string | null;
+  readonly body: string;
+}
+
+interface ReviewThreadRecord {
+  readonly id: string;
+  readonly status: string;
+  readonly anchor: { readonly file: string; readonly line: number; readonly quote: string };
+  readonly replies: readonly ReviewThreadReplyRecord[];
+  readonly resolvedBy: string | null;
 }
 
 interface ProposeEditOptions {
@@ -154,6 +177,7 @@ interface ReviewStatus {
   digest: string | null;
   skillDigest: string | null;
   state: string | undefined;
+  threads: ReviewThreadRecord[];
   annotations: AnnotationRecord[];
   proposals: ProposalRecord[];
   decisions: DecisionRecord[];
@@ -163,6 +187,8 @@ interface ReviewStatus {
 interface SkillReviewFlow {
   submit(skill: Skill, options?: SubmitOptions): Readonly<SubmitResult>;
   annotate(options?: AnnotateOptions): Readonly<AnnotationRecord>;
+  reply(options?: ReplyOptions): Readonly<ReplyRecord>;
+  resolve(options?: ResolveOptions): Readonly<ResolveRecord>;
   proposeEdit(options?: ProposeEditOptions): Readonly<ProposalApplied> | Readonly<ProposalRejected>;
   decide(options?: DecideOptions): Readonly<DecisionResult>;
   register(options?: RegisterOptions): Readonly<RegisterRejected> | Readonly<RegisterAccepted>;
@@ -218,18 +244,21 @@ function pointerIndex(pointer: unknown, steps: readonly unknown[]): number {
   return index;
 }
 
-function assertStore(store: unknown): asserts store is ReviewStoreLike {
+function assertStore(store: unknown): asserts store is SkillReviewStore {
   if (!isObject(store)) {
     throw new SkillReviewError(REVIEW_ERRORS.DECISION_INVALID, 'skill review needs an injected review store');
   }
-  for (const method of ['open', 'addThread', 'decide']) {
+  for (const method of ['open', 'addThread', 'reply', 'resolve', 'decide']) {
     if (typeof store[method] !== 'function') {
       throw new SkillReviewError(REVIEW_ERRORS.DECISION_INVALID, `skill review store needs ${method}()`);
     }
   }
+  if (!Array.isArray(store.threads)) {
+    throw new SkillReviewError(REVIEW_ERRORS.DECISION_INVALID, 'skill review store needs threads');
+  }
 }
 
-function assertWiki(wiki: unknown): asserts wiki is SkillWikiLike {
+function assertWiki(wiki: unknown): asserts wiki is WikiLike {
   if (!isObject(wiki) || typeof wiki.put !== 'function') {
     throw new SkillReviewError(REVIEW_ERRORS.DECISION_INVALID, 'registration needs a wiki with put()');
   }
@@ -315,7 +344,7 @@ export function createSkillReview(
   { store, reviewId, provider, onEvent }: CreateSkillReviewOptions = {},
 ): Readonly<SkillReviewFlow> {
   assertStore(store);
-  const reviewStore: ReviewStoreLike = store;
+  const reviewStore: SkillReviewStore = store;
   if (reviewId !== undefined && !nonEmpty(reviewId)) {
     throw new SkillReviewError(REVIEW_ERRORS.DECISION_INVALID, 'reviewId must be a non-empty string when present');
   }
@@ -392,6 +421,30 @@ export function createSkillReview(
     });
     annotations = [...annotations, record];
     return record;
+  }
+
+  function reply({ threadId, body, author }: ReplyOptions = {}): Readonly<ReplyRecord> {
+    requireOpen();
+    if (!nonEmpty(threadId)) {
+      throw new SkillReviewError(REVIEW_ERRORS.DECISION_INVALID, 'a thread reply needs a non-empty threadId');
+    }
+    if (typeof body !== 'string' || body.trim().length === 0) {
+      throw new SkillReviewError(REVIEW_ERRORS.DECISION_INVALID, 'a thread reply needs a non-blank body');
+    }
+    const result = reviewStore.reply({ threadId, body, author: author ?? null });
+    if (!isObject(result) || !Number.isInteger(result.replies) || result.replies < 0) {
+      throw new SkillReviewError(REVIEW_ERRORS.DECISION_INVALID, 'the review store returned no reply count');
+    }
+    return Object.freeze({ ok: true as const, threadId, replies: result.replies as number });
+  }
+
+  function resolve({ threadId, actor }: ResolveOptions = {}): Readonly<ResolveRecord> {
+    requireOpen();
+    if (!nonEmpty(threadId)) {
+      throw new SkillReviewError(REVIEW_ERRORS.DECISION_INVALID, 'a thread resolution needs a non-empty threadId');
+    }
+    reviewStore.resolve({ threadId, actor: actor ?? null });
+    return Object.freeze({ ok: true as const, threadId, status: 'closed' as const });
   }
 
   function proposeEdit({ ops, revision: proposalRevision }: ProposeEditOptions = {}):
@@ -574,12 +627,20 @@ export function createSkillReview(
     const state = lastDecision === null
       ? (candidate === null ? 'idle' : 'open')
       : STATE_OF[lastDecision.decision as string];
+    const threads: ReviewThreadRecord[] = reviewStore.threads.map((thread) => ({
+      id: thread.id,
+      status: thread.status,
+      anchor: { file: thread.anchor.file, line: thread.anchor.line, quote: thread.anchor.quote },
+      replies: thread.replies.map((item) => ({ author: item.author, body: item.body })),
+      resolvedBy: thread.resolvedBy ?? null,
+    }));
     return deepFreeze({
       reviewId: id,
       revision,
       digest,
       skillDigest,
       state,
+      threads,
       annotations: annotations.map((item) => ({ ...item })),
       proposals: proposals.map((item) => ({ ...item })),
       decisions: decisions.map((item) => ({ ...item })),
@@ -590,6 +651,8 @@ export function createSkillReview(
   return Object.freeze({
     submit,
     annotate,
+    reply,
+    resolve,
     proposeEdit,
     decide,
     register,

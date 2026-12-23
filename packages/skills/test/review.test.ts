@@ -75,6 +75,12 @@ test('skill review maps candidate steps to pointer-addressable lines and validat
     (err) => codeValue(err) === REVIEW_ERRORS.DECISION_INVALID);
   assert.throws(() => createSkillReview({ store: { ...store } }),
     (err) => codeValue(err) === REVIEW_ERRORS.DECISION_INVALID);
+  assert.throws(() => createSkillReview({ store: { open() {}, addThread() {}, decide() {}, resolve() {}, threads: [] } }),
+    (err) => codeValue(err) === REVIEW_ERRORS.DECISION_INVALID && (err as Error).message.includes('needs reply()'));
+  assert.throws(() => createSkillReview({ store: { open() {}, addThread() {}, reply() {}, decide() {}, threads: [] } }),
+    (err) => codeValue(err) === REVIEW_ERRORS.DECISION_INVALID && (err as Error).message.includes('needs resolve()'));
+  assert.throws(() => createSkillReview({ store: { open() {}, addThread() {}, reply() {}, resolve() {}, decide() {} } }),
+    (err) => codeValue(err) === REVIEW_ERRORS.DECISION_INVALID && (err as Error).message.includes('needs threads'));
   assert.throws(() => createSkillReview({ store, reviewId: '' }),
     (err) => codeValue(err) === REVIEW_ERRORS.DECISION_INVALID);
   assert.throws(() => createSkillReview({ store, reviewId: 7 } as unknown as Parameters<typeof createSkillReview>[0]),
@@ -343,4 +349,84 @@ test('status returns frozen snapshots and input candidates are not retained by r
   const reviewed = review.status();
   assert.equal(reviewed.annotations.length, 1);
   assert.notEqual(review.status(), reviewed);
+});
+
+test('RV-S5 thread replies and resolutions go through the injected store and appear in status', () => {
+  const skill = candidate();
+  const store = new ReviewStore();
+  const review = createSkillReview({ store });
+  assert.throws(() => review.reply({ threadId: 'th-1', body: 'x' }), codeOf(REVIEW_ERRORS.STALE_DECISION));
+  assert.throws(() => review.resolve({ threadId: 'th-1', actor: 'bob' }), codeOf(REVIEW_ERRORS.STALE_DECISION));
+
+  review.submit(skill, { revision: 'r1', author: 'alice' });
+  assert.equal(review.status().threads.length, 0);
+  const thread = review.annotate({ pointer: '/steps/1', body: 'tighten the guard', author: 'bob' });
+  const initial = review.status();
+  assert.equal(initial.threads.length, 1);
+  assert.equal(initial.threads[0]!.id, thread.threadId);
+  assert.equal(initial.threads[0]!.status, 'open');
+  assert.deepEqual(initial.threads[0]!.anchor, {
+    file: SKILL_REVIEW_FILE, line: 2, quote: canonical(skill.steps[1]),
+  });
+  assert.deepEqual(initial.threads[0]!.replies, [{ author: 'bob', body: 'tighten the guard' }]);
+  assert.equal(initial.threads[0]!.resolvedBy, null);
+
+  for (const threadId of ['', null, 7, undefined]) {
+    assert.throws(() => review.reply({ threadId, body: 'x' } as unknown as Parameters<typeof review.reply>[0]),
+      codeOf(REVIEW_ERRORS.DECISION_INVALID), `reply threadId ${String(threadId)}`);
+    assert.throws(() => review.resolve({ threadId } as unknown as Parameters<typeof review.resolve>[0]),
+      codeOf(REVIEW_ERRORS.DECISION_INVALID), `resolve threadId ${String(threadId)}`);
+  }
+  for (const body of ['', '   ', null, 7, undefined]) {
+    assert.throws(() => review.reply({ threadId: 'th-1', body } as unknown as Parameters<typeof review.reply>[0]),
+      codeOf(REVIEW_ERRORS.DECISION_INVALID), `reply body ${String(body)}`);
+  }
+
+  const replied = review.reply({ threadId: 'th-1', body: 'done', author: 'carol' });
+  assert.deepEqual(replied, { ok: true, threadId: 'th-1', replies: 2 });
+  assert.equal(Object.isFrozen(replied), true);
+  const anonymous = review.reply({ threadId: 'th-1', body: 'anonymous' });
+  assert.deepEqual(anonymous, { ok: true, threadId: 'th-1', replies: 3 });
+  assert.equal(store.threads[0]!.replies[2]!.author, null);
+
+  const resolved = review.resolve({ threadId: 'th-1', actor: 'dave' });
+  assert.deepEqual(resolved, { ok: true, threadId: 'th-1', status: 'closed' });
+  assert.equal(Object.isFrozen(resolved), true);
+  const closed = review.status();
+  assert.equal(closed.threads[0]!.status, 'closed');
+  assert.equal(closed.threads[0]!.resolvedBy, 'dave');
+  assert.deepEqual(closed.threads[0]!.replies[1], { author: 'carol', body: 'done' });
+  assert.equal(Object.isFrozen(closed.threads), true);
+  assert.equal(Object.isFrozen(closed.threads[0]), true);
+  assert.equal(Object.isFrozen(closed.threads[0]!.anchor), true);
+  assert.equal(Object.isFrozen(closed.threads[0]!.replies), true);
+  assert.equal(Object.isFrozen(closed.threads[0]!.replies[0]), true);
+
+  assert.throws(() => review.reply({ threadId: 'th-1', body: 'late' }), (err) => codeValue(err) === REVIEW_ERRORS.THREAD_CLOSED);
+  assert.throws(() => review.resolve({ threadId: 'th-1' }), (err) => codeValue(err) === REVIEW_ERRORS.THREAD_CLOSED);
+  assert.throws(() => review.reply({ threadId: 'th-9', body: 'x' }), (err) => codeValue(err) === REVIEW_ERRORS.UNKNOWN_THREAD);
+  assert.throws(() => review.resolve({ threadId: 'th-9' }), (err) => codeValue(err) === REVIEW_ERRORS.UNKNOWN_THREAD);
+
+  const second = review.annotate({ pointer: '/steps/0', body: 'pin order id', author: 'erin' });
+  assert.equal(second.threadId, 'th-2');
+  assert.equal(review.resolve({ threadId: second.threadId as string }).status, 'closed');
+  assert.equal(review.status().threads[1]!.resolvedBy, null);
+
+  let response: unknown = { replies: 1 };
+  const stub = {
+    open: () => ({ revision: 'r1', digest: 'digest', carried: 0, orphaned: 0 }),
+    addThread: () => ({ id: 'th-1' }),
+    reply: () => response,
+    resolve: () => ({ ok: true, status: 'closed' }),
+    decide: () => ({ ok: true }),
+    threads: [],
+  };
+  const guarded = createSkillReview({ store: stub });
+  guarded.submit(skill, { revision: 'r1' });
+  for (const bad of [null, {}, { replies: 1.5 }, { replies: -1 }, { replies: '1' }]) {
+    response = bad;
+    assert.throws(() => guarded.reply({ threadId: 'th-1', body: 'x' }), codeOf(REVIEW_ERRORS.DECISION_INVALID));
+  }
+  response = { replies: 1 };
+  assert.deepEqual(guarded.reply({ threadId: 'th-1', body: 'x' }), { ok: true, threadId: 'th-1', replies: 1 });
 });

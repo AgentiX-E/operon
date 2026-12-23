@@ -37,13 +37,25 @@ export interface SkillPreferenceRecord {
   criterion?: string;
 }
 
+export interface SkillReviewThread {
+  id: string;
+  status: string;
+  anchor: { file: string; line: number; quote: string };
+  replies: readonly { author: string | null; body: string }[];
+  resolvedBy?: string | null;
+}
+
 export interface SkillReviewStore {
   open(input: { revision: string | number; files: Array<{ path: string; content: string }>; author: string | null }):
     { revision: string | number; digest: string; carried: number; orphaned: number };
   addThread(input: { file: string; line: number; quote: string; body: string; author: string | null }):
     { id: string };
-  decide(input: { actor: string | null; decision: string; expectedRevision: string | number; expectedDigest: string }):
+  reply(input: { threadId: string; body: string; author: string | null }):
+    { ok: true; replies: number };
+  resolve(input: { threadId: string; actor: string | null }): unknown;
+  decide(input: { actor: string | null; decision: string | undefined; expectedRevision: unknown; expectedDigest: unknown }):
     unknown;
+  readonly threads: readonly SkillReviewThread[];
 }
 
 export interface SkillReviewFinding {

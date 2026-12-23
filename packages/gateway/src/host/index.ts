@@ -19,3 +19,5 @@ export type {
   ReviewBoardStatus, ReviewLine, ReviewHunk, ReviewFile, ReviewReply, ReviewThread, ReviewDocument,
   ThreadSpec, ReviewBoard,
 } from './review.js';
+export { createSkillReviewHost } from './skill-review.js';
+export type { SkillReviewHost, SkillReviewHostOptions } from './skill-review.js';
