@@ -608,6 +608,25 @@ test('runBfclAgenticArm skips entries beyond the per-scenario limit', async () =
   assert.equal(requests.length, 1);
 });
 
+test('runBfclAgenticArm replays reasoning traces only when asked', async () => {
+  const { client, requests } = clientFrom([
+    {
+      calls: [{ name: 'memory_append', arguments: { text: 'alpha' } }],
+      reasoning_content: 'snake plan',
+    },
+    contentOnly('The answer is Michael.'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client, items: [scored()], replayReasoning: true,
+  });
+  assert.equal(report.passed, 1);
+  assert.equal(requests[1]!.messages[2]!.reasoning_content, 'snake plan');
+  await assert.rejects(
+    runBfclAgenticArm({ client: stubClient, items: [scored()], replayReasoning: 'yes' }),
+    isInput,
+  );
+});
+
 test('runBfclAgenticArm accepts snake_case reasoning content', async () => {
   const { client, requests } = clientFrom([
     { calls: [], content: 'Michael', reasoning_content: 'snake plan' },

@@ -144,6 +144,7 @@ interface AgenticRunConfig {
   maxTokens: number | null;
   temperature: number | null;
   toolChoice: BfclToolChoice | null;
+  replayReasoning: boolean;
   maxStepsPerTurn: number;
 }
 
@@ -467,6 +468,10 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
     }
     toolChoice = rawToolChoice;
   }
+  const rawReplay = options.replayReasoning === undefined ? false : options.replayReasoning;
+  if (typeof rawReplay !== 'boolean') {
+    throw inputError('replayReasoning must be a boolean');
+  }
   let maxStepsPerTurn = BFCL_AGENTIC_MAX_STEPS;
   if (options.maxStepsPerTurn !== undefined) {
     const value = options.maxStepsPerTurn;
@@ -483,6 +488,7 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
     maxTokens,
     temperature,
     toolChoice,
+    replayReasoning: rawReplay,
     maxStepsPerTurn,
   };
 }
@@ -628,6 +634,7 @@ function assistantMessage(
   calls: readonly unknown[],
   content: string | null,
   reasoningContent: string | null,
+  replayReasoning: boolean,
 ): ToolCallMessage {
   const message: ToolCallMessage = calls.length === 0
     ? { role: 'assistant', content: content ?? '' }
@@ -643,11 +650,12 @@ function assistantMessage(
         },
       })),
     };
-  // DeepSeek reasoner (and OpenAI-compatible reasoning models) must not
-  // receive earlier reasoning traces back in the conversation: keeping them
-  // inflated a 395-request run to 11.65M prompt tokens. Only the visible
-  // assistant content and tool calls are replayed.
-  void reasoningContent;
+  // Off by default: DeepSeek reasoner (and OpenAI-compatible reasoning
+  // models) must not receive earlier reasoning traces back, and keeping them
+  // inflated a 395-request run to 11.65M prompt tokens. `replayReasoning`
+  // re-enables the replay as an explicit harness ablation for models whose
+  // tool-call protocol expects the trace back.
+  if (replayReasoning && reasoningContent !== null) message.reasoning_content = reasoningContent;
   return message;
 }
 
@@ -685,7 +693,7 @@ async function runEpisode(
       );
       const step = recordedStep(calls, content);
       steps.push(step);
-      messages.push(assistantMessage(calls, content, reasoningContent));
+      messages.push(assistantMessage(calls, content, reasoningContent, config.replayReasoning));
       let callStrings: string[];
       try {
         callStrings = decodeBfclModelStep(step);
