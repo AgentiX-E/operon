@@ -252,5 +252,9 @@ and `toolChoice` (`auto` / `none` / `required`, or `null` when the client
 default applied). Both scripts accept the literal prompt or the token
 `@tool_discipline`, which resolves to the package's exported
 `BFCL_TOOL_DISCIPLINE_PROMPT` so hosts and harnesses share one measured
-constant instead of retyping it. Prompt and tool-choice changes are reported
-as an ablation arm, never folded into the upstream scoring code.
+constant instead of retyping it. The measured prompt is pinned by SHA-256 in
+`benchmarks/runner-config.json` (`presets.tool_discipline.promptSha256`); both
+`scripts/check-runner-config.mjs` and the product test recompute that digest
+from the built constant, so the harness text and the measured evidence cannot
+drift apart. Prompt and tool-choice changes are reported as an ablation arm,
+never folded into the upstream scoring code.
