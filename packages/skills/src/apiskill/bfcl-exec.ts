@@ -12,10 +12,12 @@
 import { inputError, isObject } from './internal.js';
 import { parseBfclCallString } from './bfcl-call-string.js';
 import { copyPyValue } from './py-runtime.js';
+import type { BfclWorldServices } from './bfcl-exec-base.js';
 import { GorillaFileSystem } from './bfcl-exec-file-system.js';
 import { MathAPI } from './bfcl-exec-math.js';
 import { MemoryAPI_kv } from './bfcl-exec-kv.js';
 import { MemoryAPI_rec_sum } from './bfcl-exec-memory.js';
+import { MemoryAPI_vector } from './bfcl-exec-vector.js';
 import { MessageAPI } from './bfcl-exec-message.js';
 import { TicketAPI } from './bfcl-exec-ticket.js';
 import { TradingBot } from './bfcl-exec-trading.js';
@@ -34,7 +36,8 @@ interface BfclApiClassInstance {
     name: string,
     positional?: readonly unknown[],
     keywords?: Readonly<Record<string, unknown>>,
-  ): string;
+  ): string | Promise<string>;
+  _configureServices?(services: BfclWorldServices): void;
   stateView(): Record<string, unknown>;
 }
 
@@ -47,6 +50,7 @@ interface ValidatedSpec {
   involvedClasses: string[];
   initialConfig: Record<string, unknown>;
   longContext: boolean;
+  services: BfclWorldServices;
 }
 
 export const BFCL_API_CLASSES: Readonly<Record<string, BfclApiClassCtor>> = Object.freeze({
@@ -54,6 +58,7 @@ export const BFCL_API_CLASSES: Readonly<Record<string, BfclApiClassCtor>> = Obje
   MathAPI,
   MemoryAPI_kv,
   MemoryAPI_rec_sum,
+  MemoryAPI_vector,
   MessageAPI,
   TicketAPI,
   TradingBot,
@@ -100,10 +105,21 @@ function validateSpec(spec: unknown): ValidatedSpec {
   if (!isObject(rawInitialConfig)) throw inputError('createBfclWorld initialConfig must be an object');
   const rawLongContext = spec.longContext === undefined ? false : spec.longContext;
   if (typeof rawLongContext !== 'boolean') throw inputError('createBfclWorld longContext must be a boolean');
+  const rawServices = spec.services === undefined ? {} : spec.services;
+  if (!isObject(rawServices)) throw inputError('createBfclWorld services must be an object');
+  const rawEmbed = rawServices.embed;
+  if (rawEmbed !== undefined && typeof rawEmbed !== 'function') {
+    throw inputError('createBfclWorld services.embed must be a function');
+  }
+  const services: BfclWorldServices = {};
+  if (typeof rawEmbed === 'function') {
+    services.embed = rawEmbed as NonNullable<BfclWorldServices['embed']>;
+  }
   return {
     involvedClasses,
     initialConfig: rawInitialConfig,
     longContext: rawLongContext,
+    services,
   };
 }
 
@@ -122,7 +138,7 @@ export class BfclWorld {
   _methods: Map<string, BfclApiClassInstance>;
 
   constructor(spec: unknown) {
-    const { involvedClasses, initialConfig, longContext } = validateSpec(spec);
+    const { involvedClasses, initialConfig, longContext, services } = validateSpec(spec);
     this.longContext = longContext;
     this.involvedClasses = Object.freeze([...involvedClasses]);
     this.instances = {};
@@ -131,6 +147,7 @@ export class BfclWorld {
       if (hasOwn(this.instances, className)) continue;
       const ctor = BFCL_API_CLASSES[className]!;
       const instance = new ctor();
+      instance._configureServices?.(services);
       if (!STATELESS.has(className)) {
         const scenario = hasOwn(initialConfig, className) ? copyPyValue(initialConfig[className]) : {};
         loadScenario(instance, scenario, longContext);
@@ -140,8 +157,11 @@ export class BfclWorld {
     }
   }
 
-  /** Execute one call string and return the upstream result string. */
-  executeOne(text: unknown): string {
+  /**
+   * Execute one call string and return the upstream result string. Classes
+   * with asynchronous tools (`MemoryAPI_vector`) return a promise instead.
+   */
+  executeOne(text: unknown): string | Promise<string> {
     const source = String(text);
     if (isBlockedCall(source)) {
       return `Error during execution: Function call ${blockedFunctionName(source)} is not allowed.`;
@@ -159,10 +179,34 @@ export class BfclWorld {
     return instance.invoke(call.name, call.positional, call.keywords);
   }
 
-  /** Execute a list of call strings in order, returning one string each. */
+  /** Execute a list of call strings in order (synchronous API classes only). */
   execute(callStrings: unknown): string[] {
     if (!Array.isArray(callStrings)) throw inputError('BfclWorld.execute needs a call string array');
-    return callStrings.map((text: unknown) => this.executeOne(text));
+    const results = (callStrings as unknown[]).map((text: unknown) => this.executeOne(text));
+    for (const result of results) {
+      if (typeof result !== 'string') {
+        throw inputError('BfclWorld.execute cannot await an asynchronous API class; use executeAsync');
+      }
+    }
+    return results as string[];
+  }
+
+  /**
+   * Execute a list of call strings in order, awaiting asynchronous tools and
+   * turning a rejected tool call into the upstream `Error during execution:`
+   * result string.
+   */
+  async executeAsync(callStrings: unknown): Promise<string[]> {
+    if (!Array.isArray(callStrings)) throw inputError('BfclWorld.executeAsync needs a call string array');
+    const results: string[] = [];
+    for (const text of callStrings as unknown[]) {
+      try {
+        results.push(await this.executeOne(text));
+      } catch (error) {
+        results.push(`Error during execution: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return results;
   }
 
   /** Public state of every involved instance, keyed by class name. */

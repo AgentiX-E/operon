@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       backend:
-        description: 'Memory backend: memory_rec_sum or memory_kv'
+        description: 'Memory backend: memory_rec_sum, memory_kv or memory_vector'
         required: false
         default: 'memory_rec_sum'
         type: string
@@ -76,6 +76,16 @@ on:
         required: false
         default: 'never'
         type: string
+      embed_model:
+        description: 'memory_vector embedding model id (embedding-3 via Zhipu, or hashed)'
+        required: false
+        default: 'embedding-3'
+        type: string
+      embed_max_total_tokens:
+        description: 'Hard embedding token budget for memory_vector'
+        required: false
+        default: '2000000'
+        type: string
 
 permissions:
   contents: read
@@ -112,6 +122,7 @@ jobs:
           done
           curl -fsSL --retry 3 -o "$dir/multi_turn_func_doc/memory_rec_sum.json" "$base/multi_turn_func_doc/memory_rec_sum.json"
           curl -fsSL --retry 3 -o "$dir/multi_turn_func_doc/memory_kv.json" "$base/multi_turn_func_doc/memory_kv.json"
+          curl -fsSL --retry 3 -o "$dir/multi_turn_func_doc/memory_vector.json" "$base/multi_turn_func_doc/memory_vector.json"
           for scenario in student customer healthcare finance notetaker; do
             curl -fsSL --retry 3 -o "$dir/memory_prereq_conversation/memory_$scenario.json" "$base/memory_prereq_conversation/memory_$scenario.json"
           done
@@ -120,6 +131,7 @@ jobs:
           2355cf8d842f94af6bcb7bfa6ad2f9e472bc6d825d6ecd45702cfc41e27d7e5d  possible_answer/BFCL_v4_memory.json
           4ceff946df00983c7f0b95d1b70ae402247f3312fb898bac9ecfa1de52f5a783  multi_turn_func_doc/memory_rec_sum.json
           96480cd9cbd3d4a34cd8f78879bc6622731768a26e080f7a34782e36e3402287  multi_turn_func_doc/memory_kv.json
+          917908ca99fdd01e203274b7ec6eb2347fa91d57f3c6341e20945cc9c9d746cf  multi_turn_func_doc/memory_vector.json
           806ac91e558e3d933e526ecc0c286e417657f76a3c9b9073eef830a532eb4eb2  memory_prereq_conversation/memory_customer.json
           3cef1f235667f479b8f45c7082247454b2129ee88fe4fbcdbc53fd2cdf495b75  memory_prereq_conversation/memory_finance.json
           56e7bd7b2e7c01efe81f1e0be85149ea3886bb2d9cb59f90e9d9e27b91f4604d  memory_prereq_conversation/memory_healthcare.json
@@ -145,6 +157,9 @@ jobs:
           OPERON_BFCL_SYSTEM_PROMPT: ${{ inputs.system_prompt }}
           OPERON_BFCL_TOOL_CHOICE: ${{ inputs.tool_choice }}
           OPERON_BFCL_REPLAY_REASONING: ${{ inputs.replay_reasoning }}
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          OPERON_EMBED_MODEL: ${{ inputs.embed_model }}
+          OPERON_EMBED_MAX_TOTAL_TOKENS: ${{ inputs.embed_max_total_tokens }}
         run: node scripts/bfcl-agentic-benchmark.mjs --out bfcl-agentic-report.json
 
       - name: Publish benchmark summary
@@ -159,7 +174,7 @@ jobs:
             const report = JSON.parse(fs.readFileSync('bfcl-agentic-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `scenarios: ${cfg.scenarios.join(', ')}; limit ${cfg.limitPerScenario}/scenario; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}; replay reasoning ${cfg.replayReasoning ? 'always' : 'never'}`, '');
+              `scenarios: ${cfg.scenarios.join(', ')}; limit ${cfg.limitPerScenario}/scenario; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}; replay reasoning ${cfg.replayReasoning ? 'always' : 'never'}; embed ${cfg.embedModel ?? 'n/a'}${cfg.embedProvider ? ` (${cfg.embedProvider})` : ''}`, '');
             const arm = report.arm;
             if (arm) {
               const s = arm.client;

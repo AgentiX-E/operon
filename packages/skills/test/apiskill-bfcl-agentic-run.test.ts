@@ -103,7 +103,7 @@ test('buildBfclMemorySystemPrompt mirrors the upstream template and fallbacks', 
   assert.deepEqual([...BFCL_MEMORY_SCENARIOS], ['student', 'customer', 'healthcare', 'finance', 'notetaker']);
   assert.deepEqual(Object.keys(BFCL_MEMORY_AGENT_SETTINGS).sort(),
     ['customer', 'finance', 'healthcare', 'notetaker', 'student']);
-  assert.deepEqual([...BFCL_AGENTIC_CATEGORIES], ['memory_rec_sum', 'memory_kv']);
+  assert.deepEqual([...BFCL_AGENTIC_CATEGORIES], ['memory_rec_sum', 'memory_kv', 'memory_vector']);
   assert.equal(BFCL_AGENTIC_MAX_STEPS, 20);
   assert.equal(BFCL_AGENTIC_RUN_SCHEMA, 'operon.apiskill.bfcl-agentic-run/v1');
   assert.ok(BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT.endsWith('.\n'));
@@ -697,6 +697,95 @@ function kvScored(overrides: Record<string, unknown> = {}): Record<string, unkno
   };
 }
 
+function vectorScored(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 'memory_vector_0-customer-0',
+    category: 'memory_vector',
+    scenario: 'customer',
+    isPrereq: false,
+    question: userTurn('What is my name?'),
+    involvedClasses: ['MemoryAPI_vector'],
+    functions: [doc('core_memory_retrieve_all')],
+    possibleAnswers: ['Michael'],
+    ...overrides,
+  };
+}
+
+const deterministicEmbed = async (texts: readonly string[]): Promise<ReadonlyArray<readonly number[]>> =>
+  texts.map((text) => (text.includes('Michael') ? [1, 0] : [0, 1]));
+
+test('buildBfclMemorySystemPromptFor renders the vector core/archival template', () => {
+  const empty = buildBfclMemorySystemPromptFor('memory_vector', 'customer', {
+    core_memory: { next_id: 0, store: [] }, archival_memory: { next_id: 0, store: [] },
+  });
+  assert.ok(empty.includes('Here is the content of your Core Memory from previous interactions:\n{}\n'));
+  const filled = buildBfclMemorySystemPromptFor('memory_vector', 'student', {
+    core_memory: { next_id: 2, store: [[0, 'Michael'], [1, 'a "b"']] },
+    archival_memory: { next_id: 0, store: [] },
+  });
+  assert.ok(filled.includes('{\n    "0": "Michael",\n    "1": "a \\"b\\""\n}'));
+  assert.throws(() => buildBfclMemorySystemPromptFor('memory_vector', 'customer', { core_memory: {} }), isInput);
+  assert.throws(
+    () => buildBfclMemorySystemPromptFor('memory_vector', 'customer', {
+      core_memory: { next_id: 0, store: [] }, archival_memory: {},
+    }),
+    isInput,
+  );
+  assert.throws(
+    () => buildBfclMemorySystemPromptFor('memory_vector', 'customer', {
+      core_memory: { next_id: 0, store: [[0, 5]] }, archival_memory: { next_id: 0, store: [] },
+    }),
+    isInput,
+  );
+});
+
+test('runBfclAgenticArm drives the memory_vector backend end to end', async () => {
+  const prereqVector = prereq({
+    id: 'memory_vector_prereq_0-customer-0',
+    category: 'memory_vector',
+    involvedClasses: ['MemoryAPI_vector'],
+    functions: [doc('core_memory_add')],
+  });
+  const { client, requests } = clientFrom([
+    {
+      calls: [
+        { name: 'core_memory_add', arguments: { text: 'Michael' } },
+        { name: 'core_memory_add', arguments: { text: 'Seattle' } },
+      ],
+    },
+    contentOnly('saved'),
+    toolCall('core_memory_retrieve_all', {}),
+    contentOnly('Michael'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client, items: [prereqVector, vectorScored()], limitPerScenario: 1, embed: deterministicEmbed,
+  });
+  assert.equal(report.prereq.completed, 1);
+  assert.equal(report.passed, 1);
+  assert.deepEqual(report.categories.memory_vector, {
+    total: 1, attempted: 1, passed: 1, failed: 0, notRun: 0, accuracy: 1, errorsByType: {},
+  });
+  assert.equal(report.categories.memory_kv, undefined);
+  assert.equal(report.prereq.scenarios.customer!.snapshotDigest,
+    sha256('{"archival_memory":{"next_id":0,"store":[]},"core_memory":{"next_id":2,"store":[[0,"Michael"],[1,"Seattle"]]}}'));
+  assert.equal(report.prereq.scenarios.customer!.memoryCharacters, 14);
+  assert.ok(requests[0]!.messages[0]!.content!.includes('Core Memory from previous interactions:\n{}\n'));
+  const scoredRequest = requests[2]!;
+  assert.ok(scoredRequest.messages[0]!.content!.includes('{\n    "0": "Michael",\n    "1": "Seattle"\n}'));
+  assert.ok(scoredRequest.messages[0]!.content!.includes(BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT));
+  assert.equal(requests[3]!.messages.at(-1)!.content,
+    '{"result": [{"id": 0, "text": "Michael"}, {"id": 1, "text": "Seattle"}]}');
+});
+
+test('runBfclAgenticArm validates the memory_vector embed option and class', async () => {
+  const wrongClass = vectorScored({ involvedClasses: ['MemoryAPI_kv'] });
+  await assert.rejects(runBfclAgenticArm({ client: stubClient, items: [wrongClass] }), isInput);
+  await assert.rejects(
+    runBfclAgenticArm({ client: stubClient, items: [vectorScored()], embed: 'not-a-function' }),
+    isInput,
+  );
+});
+
 test('buildBfclMemorySystemPromptFor renders the key-value core/archival template', () => {
   assert.ok(BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL.startsWith(
     "{scenario_setting}\n\nYou have access to an advanced memory system, consisting of two memory types 'Core Memory' and 'Archival Memory'."));
@@ -770,6 +859,9 @@ test('runBfclAgenticArm rejects mixed memory backends and class mismatches', asy
   await assert.rejects(runBfclAgenticArm({ client: stubClient, items: [wrongClass] }), isInput);
   await assert.rejects(
     runBfclAgenticArm({ client: stubClient, items: [scored({ category: 'memory_vector' })] }), isInput,
+  );
+  await assert.rejects(
+    runBfclAgenticArm({ client: stubClient, items: [scored({ category: 'memory_unknown' })] }), isInput,
   );
 });
 

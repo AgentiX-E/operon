@@ -35,6 +35,16 @@ const BACKENDS = {
     docFile: 'memory_rec_sum.json',
     funcNames: ['memory_append', 'memory_update', 'memory_clear', 'memory_replace', 'memory_retrieve'],
   },
+  memory_vector: {
+    className: 'MemoryAPI_vector',
+    docFile: 'memory_vector.json',
+    funcNames: [
+      'archival_memory_add', 'archival_memory_clear', 'archival_memory_remove',
+      'archival_memory_retrieve', 'archival_memory_retrieve_all', 'archival_memory_update',
+      'core_memory_add', 'core_memory_clear', 'core_memory_remove',
+      'core_memory_retrieve', 'core_memory_retrieve_all', 'core_memory_update',
+    ],
+  },
   memory_kv: {
     className: 'MemoryAPI_kv',
     docFile: 'memory_kv.json',
@@ -223,6 +233,31 @@ if (rawReplayReasoning !== 'never' && rawReplayReasoning !== 'always') {
   process.exit(2);
 }
 const replayReasoning = rawReplayReasoning === 'always';
+const rawEmbedModel = option('--embed-model', process.env.OPERON_EMBED_MODEL ?? '').trim();
+let embedModel = rawEmbedModel;
+let embedProvider = null;
+let embedService = null;
+let embedKey = '';
+if (backendName === 'memory_vector') {
+  if (embedModel === '' || embedModel === 'hashed') {
+    embedModel = 'hashed-ngram';
+    embedProvider = 'hashed';
+    embedService = pkg.createHashedEmbedding();
+  } else {
+    embedKey = process.env.ZHIPU_API_KEY ?? process.env.OPERON_EMBED_API_KEY ?? '';
+    embedProvider = 'zhipu';
+    if (embedKey.trim() !== '') {
+      const rawEmbedMax = option('--embed-max-total-tokens', process.env.OPERON_EMBED_MAX_TOTAL_TOKENS ?? '');
+      const embedOptions = {
+        model: embedModel,
+        baseUrl: option('--embed-base-url', process.env.OPERON_EMBED_BASE_URL ?? 'https://open.bigmodel.cn/api/paas/v4'),
+        apiKey: embedKey,
+      };
+      if (rawEmbedMax !== '') embedOptions.maxTotalTokens = positiveInt('embedMaxTotalTokens', rawEmbedMax);
+      embedService = pkg.createEmbeddingClient(embedOptions);
+    }
+  }
+}
 const rawToolChoice = option('--tool-choice', process.env.OPERON_BFCL_TOOL_CHOICE ?? '').trim();
 if (rawToolChoice !== '' && !['auto', 'none', 'required'].includes(rawToolChoice)) {
   console.error('--tool-choice must be auto, none or required');
@@ -266,6 +301,8 @@ const config = {
   systemPromptHash,
   replayReasoning,
   toolChoice,
+  embedModel,
+  embedProvider,
   counts: { prereq: prereqItems.length, tests: testItems.length, scenarios: testCounts, prereqScenarios: prereqCounts },
   functionDocs: docRows.length,
 };
@@ -276,6 +313,14 @@ if (apiKey.trim() === '') {
     schema: 'operon.benchmark.bfcl-agentic/v1',
     status: 'not-run',
     reason: 'DEEPSEEK_API_KEY is not set',
+    config,
+    arm: null,
+  };
+} else if (backendName === 'memory_vector' && embedService === null) {
+  report = {
+    schema: 'operon.benchmark.bfcl-agentic/v1',
+    status: 'not-run',
+    reason: 'ZHIPU_API_KEY is not set for the memory_vector embedding model',
     config,
     arm: null,
   };
@@ -303,6 +348,7 @@ if (apiKey.trim() === '') {
     systemPrompt,
     toolChoice,
     replayReasoning,
+    ...(embedService === null ? {} : { embed: embedService.embed }),
   });
   report = { schema: 'operon.benchmark.bfcl-agentic/v1', status: 'completed', config, arm };
 }
@@ -310,6 +356,9 @@ if (apiKey.trim() === '') {
 const serialized = `${JSON.stringify(report, null, 2)}\n`;
 if (apiKey.trim() !== '' && serialized.includes(apiKey.trim())) {
   throw new Error('refusing to write report: API key appeared in serialized output');
+}
+if (embedKey.trim() !== '' && serialized.includes(embedKey.trim())) {
+  throw new Error('refusing to write report: embedding API key appeared in serialized output');
 }
 if (outFile !== null) fs.writeFileSync(outFile, serialized);
 process.stdout.write(serialized);

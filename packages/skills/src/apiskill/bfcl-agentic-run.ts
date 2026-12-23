@@ -31,6 +31,9 @@ import { createHash } from 'node:crypto';
 import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.js';
 import { createBfclWorld } from './bfcl-exec.js';
 import { dumpBfclKvCoreMemory } from './bfcl-exec-kv.js';
+import { dumpBfclVectorCoreMemory } from './bfcl-exec-vector.js';
+import type { BfclEmbedFn } from './bfcl-exec-vector.js';
+import type { BfclMemoryVectorSnapshot } from './bfcl-exec-vector.js';
 import { evaluateBfclAgentic } from './bfcl-agentic.js';
 import { decodeBfclModelStep } from './bfcl-multi-turn-run.js';
 import { toolCallArgumentText, TOOL_CHOICES } from './toolcall.js';
@@ -38,13 +41,14 @@ import type {
   BfclAgenticArmReport, BfclAgenticEntryEvaluation, BfclAgenticFailure,
   BfclAgenticPrereqStats, BfclAgenticRunItem, BfclAgenticScenarioPrereqStats,
   BfclAgenticScenarioStats, BfclCategoryRunStats, BfclMemoryBackend, BfclMemoryKvState,
-  BfclMemoryScenario, BfclToolChoice, ToolCallMessage, ToolCallStats,
+  BfclMemoryScenario, BfclMemoryVectorState, BfclMemoryVectorStoreState, BfclToolChoice,
+  ToolCallMessage, ToolCallStats,
 } from '../types.js';
 
 export const BFCL_AGENTIC_RUN_SCHEMA = 'operon.apiskill.bfcl-agentic-run/v1';
 export const BFCL_AGENTIC_MAX_STEPS = 20;
 export const BFCL_AGENTIC_CATEGORY = 'memory_rec_sum';
-export const BFCL_AGENTIC_CATEGORIES = [BFCL_AGENTIC_CATEGORY, 'memory_kv'] as const;
+export const BFCL_AGENTIC_CATEGORIES = [BFCL_AGENTIC_CATEGORY, 'memory_kv', 'memory_vector'] as const;
 export const BFCL_MEMORY_SCENARIOS = [
   'student', 'customer', 'healthcare', 'finance', 'notetaker',
 ] as const;
@@ -142,6 +146,7 @@ interface AgenticRunConfig {
   temperature: number | null;
   toolChoice: BfclToolChoice | null;
   replayReasoning: boolean;
+  embed: BfclEmbedFn | null;
   maxStepsPerTurn: number;
 }
 
@@ -166,7 +171,7 @@ function isScenario(value: unknown): value is BfclMemoryScenario {
   return typeof value === 'string' && SCENARIO_SET.has(value);
 }
 
-type MemoryState = string | BfclMemoryKvState;
+type MemoryState = string | BfclMemoryKvState | BfclMemoryVectorState;
 
 const BACKEND_SET: ReadonlySet<string> = new Set(BFCL_AGENTIC_CATEGORIES);
 
@@ -175,7 +180,8 @@ function isBackend(value: unknown): value is BfclMemoryBackend {
 }
 
 function backendClassName(category: BfclMemoryBackend): string {
-  return category === 'memory_rec_sum' ? 'MemoryAPI_rec_sum' : 'MemoryAPI_kv';
+  if (category === 'memory_rec_sum') return 'MemoryAPI_rec_sum';
+  return category === 'memory_kv' ? 'MemoryAPI_kv' : 'MemoryAPI_vector';
 }
 
 function isKvState(value: unknown): value is BfclMemoryKvState {
@@ -205,19 +211,77 @@ function canonicalKvState(state: BfclMemoryKvState): string {
   });
 }
 
+function isVectorStoreState(value: unknown): value is BfclMemoryVectorStoreState {
+  if (!isObject(value) || typeof value.next_id !== 'number' || !Array.isArray(value.store)) return false;
+  return value.store.every((entry: unknown) => Array.isArray(entry) && entry.length === 2
+    && typeof entry[0] === 'number' && typeof entry[1] === 'string');
+}
+
+function isVectorState(value: unknown): value is BfclMemoryVectorState {
+  return isObject(value)
+    && isVectorStoreState(value.core_memory)
+    && isVectorStoreState(value.archival_memory);
+}
+
+/** Canonical JSON of a vector memory state for snapshot digests. */
+function canonicalVectorState(state: BfclMemoryVectorState): string {
+  const ordered = (store: BfclMemoryVectorStoreState): Record<string, unknown> => ({
+    next_id: store.next_id,
+    store: [...store.store].sort((left, right) => left[0] - right[0]),
+  });
+  return JSON.stringify({
+    archival_memory: ordered(state.archival_memory),
+    core_memory: ordered(state.core_memory),
+  });
+}
+
+/** Upstream `VectorStore.export()` shape: `store` keyed by decimal id strings. */
+function vectorStoreToWorld(store: BfclMemoryVectorStoreState): Record<string, unknown> {
+  const entries: Record<string, string> = {};
+  for (const [id, text] of store.store) entries[String(id)] = text;
+  return { next_id: store.next_id, store: entries };
+}
+
+function vectorStateFromSnapshot(snapshot: BfclMemoryVectorSnapshot): BfclMemoryVectorState {
+  const convert = (raw: { next_id: number; store: Record<string, string> }): BfclMemoryVectorStoreState => ({
+    next_id: raw.next_id,
+    store: Object.entries(raw.store)
+      .map(([key, value]) => [Number(key), String(value)] as [number, string])
+      .filter(([id]) => Number.isInteger(id))
+      .sort((left, right) => left[0] - right[0]),
+  });
+  return {
+    core_memory: convert(snapshot.core_memory),
+    archival_memory: convert(snapshot.archival_memory),
+  };
+}
+
 function initialMemoryState(category: BfclMemoryBackend): MemoryState {
-  return category === 'memory_rec_sum'
-    ? ''
-    : { core_memory: {}, archival_memory: {} };
+  if (category === 'memory_rec_sum') return '';
+  if (category === 'memory_kv') return { core_memory: {}, archival_memory: {} };
+  return {
+    core_memory: { next_id: 0, store: [] },
+    archival_memory: { next_id: 0, store: [] },
+  };
 }
 
 function worldMemoryState(category: BfclMemoryBackend, state: MemoryState): Record<string, unknown> {
-  return category === 'memory_rec_sum'
-    ? { memory: state }
-    : { ...copyKvState(state as BfclMemoryKvState) };
+  if (category === 'memory_rec_sum') return { memory: state };
+  if (category === 'memory_kv') return { ...copyKvState(state as BfclMemoryKvState) };
+  const vector = state as BfclMemoryVectorState;
+  return {
+    core_memory: vectorStoreToWorld(vector.core_memory),
+    archival_memory: vectorStoreToWorld(vector.archival_memory),
+  };
 }
 
 function readWorldMemoryState(category: BfclMemoryBackend, world: ReturnType<typeof createBfclWorld>): MemoryState {
+  if (category === 'memory_vector') {
+    const instance = world.instances[backendClassName(category)] as unknown as {
+      _exportMemoryState(): BfclMemoryVectorSnapshot;
+    };
+    return vectorStateFromSnapshot(instance._exportMemoryState());
+  }
   const state = world.state()[backendClassName(category)]!;
   return category === 'memory_rec_sum'
     ? (state as { memory: string }).memory
@@ -225,25 +289,35 @@ function readWorldMemoryState(category: BfclMemoryBackend, world: ReturnType<typ
 }
 
 function snapshotDigest(category: BfclMemoryBackend, state: MemoryState): string {
-  return category === 'memory_rec_sum'
-    ? sha256(state as string)
-    : sha256(canonicalKvState(state as BfclMemoryKvState));
+  if (category === 'memory_rec_sum') return sha256(state as string);
+  if (category === 'memory_kv') return sha256(canonicalKvState(state as BfclMemoryKvState));
+  return sha256(canonicalVectorState(state as BfclMemoryVectorState));
 }
 
 function memoryCharacters(category: BfclMemoryBackend, state: MemoryState): number {
   if (category === 'memory_rec_sum') return [...(state as string)].length;
-  const kv = state as BfclMemoryKvState;
+  if (category === 'memory_kv') {
+    const kv = state as BfclMemoryKvState;
+    let total = 0;
+    for (const map of [kv.core_memory, kv.archival_memory]) {
+      for (const [key, value] of Object.entries(map)) total += [...key].length + [...value].length;
+    }
+    return total;
+  }
+  const vector = state as BfclMemoryVectorState;
   let total = 0;
-  for (const map of [kv.core_memory, kv.archival_memory]) {
-    for (const [key, value] of Object.entries(map)) total += [...key].length + [...value].length;
+  for (const store of [vector.core_memory.store, vector.archival_memory.store]) {
+    for (const [, text] of store) total += [...text].length;
   }
   return total;
 }
 
 function memoryPromptContent(category: BfclMemoryBackend, state: MemoryState): string {
-  return category === 'memory_rec_sum'
-    ? (state === '' ? BFCL_MEMORY_NO_CONTENT_MESSAGE : state as string)
-    : dumpBfclKvCoreMemory((state as BfclMemoryKvState).core_memory);
+  if (category === 'memory_rec_sum') {
+    return state === '' ? BFCL_MEMORY_NO_CONTENT_MESSAGE : state as string;
+  }
+  if (category === 'memory_kv') return dumpBfclKvCoreMemory((state as BfclMemoryKvState).core_memory);
+  return dumpBfclVectorCoreMemory((state as BfclMemoryVectorState).core_memory.store);
 }
 
 function isToolChoice(value: string): value is BfclToolChoice {
@@ -291,8 +365,12 @@ export function buildBfclMemorySystemPromptFor(
   if (!isScenario(scenario)) throw inputError(`unknown BFCL memory scenario ${String(scenario)}`);
   if (category === 'memory_rec_sum') {
     if (typeof state !== 'string') throw inputError('memoryContent must be a string');
-  } else if (!isKvState(state)) {
-    throw inputError('memory_kv state must declare core_memory and archival_memory maps');
+  } else if (category === 'memory_kv') {
+    if (!isKvState(state)) {
+      throw inputError('memory_kv state must declare core_memory and archival_memory maps');
+    }
+  } else if (!isVectorState(state)) {
+    throw inputError('memory_vector state must declare core_memory and archival_memory stores');
   }
   const template = category === 'memory_rec_sum'
     ? BFCL_MEMORY_INSTRUCTION_UNIFIED
@@ -469,6 +547,12 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
   if (typeof rawReplay !== 'boolean') {
     throw inputError('replayReasoning must be a boolean');
   }
+  const rawEmbed = options.embed === undefined ? null : options.embed;
+  let embed: BfclEmbedFn | null = null;
+  if (rawEmbed !== null) {
+    if (typeof rawEmbed !== 'function') throw inputError('embed must be a function');
+    embed = rawEmbed as BfclEmbedFn;
+  }
   let maxStepsPerTurn = BFCL_AGENTIC_MAX_STEPS;
   if (options.maxStepsPerTurn !== undefined) {
     const value = options.maxStepsPerTurn;
@@ -486,6 +570,7 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
     temperature,
     toolChoice,
     replayReasoning: rawReplay,
+    embed,
     maxStepsPerTurn,
   };
 }
@@ -670,6 +755,7 @@ async function runEpisode(
       [backendClassName(category)]: worldMemoryState(category, state),
     },
     longContext: false,
+    ...(config.embed === null ? {} : { services: { embed: config.embed } }),
   });
   const prompt = buildBfclMemorySystemPromptFor(category, item.scenario, state);
   const turns = prepareQuestion(item, prompt, config.systemPrompt);
@@ -704,7 +790,7 @@ async function runEpisode(
         });
         break;
       }
-      const results = world.execute(callStrings);
+      const results = await world.executeAsync(callStrings);
       for (let at = 0; at < results.length; at += 1) {
         messages.push({ role: 'tool', tool_call_id: callId(calls[at], at), content: results[at]! });
       }

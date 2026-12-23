@@ -305,10 +305,20 @@ export interface BfclMultiTurnArmReport {
 }
 
 export type BfclMemoryScenario = 'student' | 'customer' | 'healthcare' | 'finance' | 'notetaker';
-export type BfclMemoryBackend = 'memory_rec_sum' | 'memory_kv';
+export type BfclMemoryBackend = 'memory_rec_sum' | 'memory_kv' | 'memory_vector';
 export interface BfclMemoryKvState {
   core_memory: Record<string, string>;
   archival_memory: Record<string, string>;
+}
+/** One upstream `VectorStore.export()`: sequential next id plus id -> text store. */
+export interface BfclMemoryVectorStoreState {
+  next_id: number;
+  store: ReadonlyArray<readonly [number, string]>;
+}
+/** Canonical state of the upstream `MemoryAPI_vector` backend. */
+export interface BfclMemoryVectorState {
+  core_memory: BfclMemoryVectorStoreState;
+  archival_memory: BfclMemoryVectorStoreState;
 }
 
 export interface BfclAgenticEntryEvaluation {
