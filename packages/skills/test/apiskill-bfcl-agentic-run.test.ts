@@ -5,8 +5,8 @@ import {
   API_SKILL_ERRORS, BFCL_AGENTIC_CATEGORIES, BFCL_AGENTIC_INFERENCE_ERROR,
   BFCL_AGENTIC_MAX_STEPS, BFCL_AGENTIC_NO_LAST_MESSAGE, BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT,
   BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL, BFCL_MEMORY_INSTRUCTION_UNIFIED, BFCL_MEMORY_PROTOCOL_PROMPT,
-  BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor,
-  evaluateBfclAgenticEntry, runBfclAgenticArm,
+  BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
+  buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor, evaluateBfclAgenticEntry, resolveBfclSystemPrompt, runBfclAgenticArm,
 } from '../dist/index.js';
 
 const isInput = (error: unknown): boolean =>
@@ -324,7 +324,7 @@ test('runBfclAgenticArm replays prerequisites, snapshots and scored entries', as
   assert.deepEqual(report.prereq.errorsByType, {});
   assert.deepEqual(report.prereq.scenarios.customer, {
     total: 2, completed: 2, failed: 0, notRun: 0,
-    snapshotDigest: sha256('Name: Michael. Lives in Seattle.'), memoryCharacters: 32,
+    snapshotDigest: sha256('Name: Michael. Lives in Seattle.'), memoryCharacters: 32, memoryEntries: null,
   });
   assert.deepEqual(report.failures, []);
   assert.equal(report.budgetError, null);
@@ -467,10 +467,10 @@ test('runBfclAgenticArm marks a scenario unusable after a failed prerequisite', 
   assert.equal(report.prereq.completed, 0);
   assert.deepEqual(report.prereq.errorsByType, { E_FAKE: 2 });
   assert.deepEqual(report.prereq.scenarios.customer, {
-    total: 2, completed: 0, failed: 2, notRun: 0, snapshotDigest: sha256(''), memoryCharacters: 0,
+    total: 2, completed: 0, failed: 2, notRun: 0, snapshotDigest: sha256(''), memoryCharacters: 0, memoryEntries: null,
   });
   assert.deepEqual(report.prereq.scenarios.student, {
-    total: 0, completed: 0, failed: 0, notRun: 0, snapshotDigest: sha256(''), memoryCharacters: 0,
+    total: 0, completed: 0, failed: 0, notRun: 0, snapshotDigest: sha256(''), memoryCharacters: 0, memoryEntries: null,
   });
   assert.equal(report.attempted, 1);
   assert.equal(report.passed, 1);
@@ -534,7 +534,7 @@ test('runBfclAgenticArm aborts on budget exhaustion during prerequisites', async
   assert.equal(report.prereq.failed, 0);
   assert.equal(report.prereq.notRun, 2);
   assert.deepEqual(report.prereq.scenarios.customer, {
-    total: 3, completed: 1, failed: 0, notRun: 2, snapshotDigest: sha256('Name: Michael.'), memoryCharacters: 14,
+    total: 3, completed: 1, failed: 0, notRun: 2, snapshotDigest: sha256('Name: Michael.'), memoryCharacters: 14, memoryEntries: null,
   });
   assert.deepEqual(report.failures, []);
 });
@@ -590,7 +590,7 @@ test('runBfclAgenticArm applies scenario filters and per-scenario limits', async
   assert.equal(report.prereq.total, 1);
   assert.equal(report.prereq.completed, 1);
   assert.deepEqual(report.prereq.scenarios.student, {
-    total: 1, completed: 1, failed: 0, notRun: 0, snapshotDigest: sha256('student remembered'), memoryCharacters: 18,
+    total: 1, completed: 1, failed: 0, notRun: 0, snapshotDigest: sha256('student remembered'), memoryCharacters: 18, memoryEntries: null,
   });
   assert.equal(report.prereq.scenarios.customer, undefined);
 });
@@ -769,6 +769,7 @@ test('runBfclAgenticArm drives the memory_vector backend end to end', async () =
   assert.equal(report.prereq.scenarios.customer!.snapshotDigest,
     sha256('{"archival_memory":{"next_id":0,"store":[]},"core_memory":{"next_id":2,"store":[[0,"Michael"],[1,"Seattle"]]}}'));
   assert.equal(report.prereq.scenarios.customer!.memoryCharacters, 14);
+  assert.deepEqual(report.prereq.scenarios.customer!.memoryEntries, { core: 2, archival: 0 });
   assert.ok(requests[0]!.messages[0]!.content!.includes('Core Memory from previous interactions:\n{}\n'));
   const scoredRequest = requests[2]!;
   assert.ok(scoredRequest.messages[0]!.content!.includes('{\n    "0": "Michael",\n    "1": "Seattle"\n}'));
@@ -837,6 +838,7 @@ test('runBfclAgenticArm drives the memory_kv backend end to end', async () => {
   assert.equal(report.prereq.scenarios.customer!.snapshotDigest,
     sha256('{"archival_memory":[["old_note","x"]],"core_memory":[["user_name","Michael"]]}'));
   assert.equal(report.prereq.scenarios.customer!.memoryCharacters, 25);
+  assert.deepEqual(report.prereq.scenarios.customer!.memoryEntries, { core: 1, archival: 1 });
   const first = requests[0]!;
   assert.ok(first.messages[0]!.content!.includes(
     'Here is the content of your Core Memory from previous interactions:'
@@ -869,4 +871,23 @@ test('BFCL_MEMORY_PROTOCOL_PROMPT is pinned', () => {
   assert.ok(BFCL_MEMORY_PROTOCOL_PROMPT.startsWith('Memory protocol (follow strictly):\n1.'));
   assert.equal(sha256(BFCL_MEMORY_PROTOCOL_PROMPT),
     'fa49798012e303bbafb5476908c550e1ad9956fc15294cfa1233dae2668c8950');
+});
+
+test('BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT is pinned', () => {
+  assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.startsWith('Memory protocol for the vector memory backend (follow strictly):\n1.'));
+  assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('Archival Memory holds at most 50 entries'));
+  assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('300 characters'));
+  assert.equal(sha256(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT),
+    '6a6bbf6df6fd9218048aca5423fc75bf2ede04d1c38366d651ca9c901775e4fc');
+});
+
+test('resolveBfclSystemPrompt maps preset tokens and passes other prompts through', () => {
+  assert.equal(resolveBfclSystemPrompt(''), null);
+  assert.equal(resolveBfclSystemPrompt('   \n '), null);
+  assert.equal(resolveBfclSystemPrompt('@tool_discipline'), BFCL_TOOL_DISCIPLINE_PROMPT);
+  assert.equal(resolveBfclSystemPrompt('@memory_protocol'), BFCL_MEMORY_PROTOCOL_PROMPT);
+  assert.equal(resolveBfclSystemPrompt('@memory_vector_protocol'), BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT);
+  assert.equal(resolveBfclSystemPrompt(' @memory_protocol'), ' @memory_protocol');
+  assert.equal(resolveBfclSystemPrompt('@unknown_preset'), '@unknown_preset');
+  assert.equal(resolveBfclSystemPrompt('Be careful.'), 'Be careful.');
 });

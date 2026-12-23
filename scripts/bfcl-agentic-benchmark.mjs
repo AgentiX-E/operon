@@ -222,11 +222,7 @@ const maxTotalTokens = positiveInt(
   'maxTotalTokens', option('--max-total-tokens', process.env.OPERON_LLM_MAX_TOTAL_TOKENS ?? '6000000'),
 );
 const rawSystemPrompt = option('--system-prompt', process.env.OPERON_BFCL_SYSTEM_PROMPT ?? '');
-const systemPrompt = rawSystemPrompt === '@tool_discipline'
-  ? pkg.BFCL_TOOL_DISCIPLINE_PROMPT
-  : rawSystemPrompt === '@memory_protocol'
-    ? pkg.BFCL_MEMORY_PROTOCOL_PROMPT
-    : rawSystemPrompt.trim() === '' ? null : rawSystemPrompt;
+const systemPrompt = pkg.resolveBfclSystemPrompt(rawSystemPrompt);
 const rawReplayReasoning = option('--replay-reasoning', process.env.OPERON_BFCL_REPLAY_REASONING ?? 'never').trim();
 if (rawReplayReasoning !== 'never' && rawReplayReasoning !== 'always') {
   console.error('--replay-reasoning must be never or always');

@@ -340,6 +340,11 @@ export interface BfclAgenticRunItem {
   possibleAnswers: string[];
 }
 
+export interface BfclAgenticMemoryEntries {
+  core: number;
+  archival: number;
+}
+
 export interface BfclAgenticScenarioPrereqStats {
   total: number;
   completed: number;
@@ -348,6 +353,8 @@ export interface BfclAgenticScenarioPrereqStats {
   snapshotDigest: string | null;
   /** Code points held by the scenario snapshot when the prerequisites finish. */
   memoryCharacters: number;
+  /** Entry counts per split store; null for single-string backends. */
+  memoryEntries: BfclAgenticMemoryEntries | null;
 }
 
 export interface BfclAgenticPrereqStats {
