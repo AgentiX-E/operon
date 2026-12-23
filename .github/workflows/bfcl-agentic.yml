@@ -57,7 +57,7 @@ on:
         default: '512'
         type: string
       system_prompt:
-        description: 'Optional extra system prompt text or @tool_discipline (empty = upstream prompt only)'
+        description: 'Optional extra system prompt text or @tool_discipline, @memory_protocol, @memory_vector_protocol (empty = upstream prompt only)'
         required: false
         default: ''
         type: string
@@ -186,9 +186,11 @@ jobs:
                 const errors = Object.entries(c.errorsByType).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
                 lines.push(`| ${name} | ${c.total} | ${c.attempted} | ${c.passed} | ${c.failed} | ${c.notRun} | ${c.accuracy === null ? 'n/a' : c.accuracy.toFixed(4)} | ${errors} |`);
               }
-              lines.push('', '| scenario | prereq total | completed | failed | notRun | snapshot SHA-256 |', '|---|---|---|---|---|---|');
+              lines.push('', '| scenario | prereq total | completed | failed | notRun | snapshot SHA-256 | core / archival entries |', '|---|---|---|---|---|---|---|');
               for (const [name, sc] of Object.entries(arm.prereq.scenarios)) {
-                lines.push(`| ${name} | ${sc.total} | ${sc.completed} | ${sc.failed} | ${sc.notRun} | ${sc.snapshotDigest ?? 'n/a'} |`);
+                const entries = sc.memoryEntries === null || sc.memoryEntries === undefined
+                  ? 'n/a' : `${sc.memoryEntries.core} / ${sc.memoryEntries.archival}`;
+                lines.push(`| ${name} | ${sc.total} | ${sc.completed} | ${sc.failed} | ${sc.notRun} | ${sc.snapshotDigest ?? 'n/a'} | ${entries} |`);
               }
               if (arm.scenarios) {
                 lines.push('', '| scenario | total | attempted | passed | failed | notRun | accuracy | error types |',

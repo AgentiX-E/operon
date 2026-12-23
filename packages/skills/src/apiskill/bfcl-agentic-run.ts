@@ -36,11 +36,12 @@ import type { BfclEmbedFn } from './bfcl-exec-vector.js';
 import type { BfclMemoryVectorSnapshot } from './bfcl-exec-vector.js';
 import { evaluateBfclAgentic } from './bfcl-agentic.js';
 import { decodeBfclModelStep } from './bfcl-multi-turn-run.js';
+import { BFCL_TOOL_DISCIPLINE_PROMPT } from './bfcl-run.js';
 import { toolCallArgumentText, TOOL_CHOICES } from './toolcall.js';
 import type {
   BfclAgenticArmReport, BfclAgenticEntryEvaluation, BfclAgenticFailure,
   BfclAgenticPrereqStats, BfclAgenticRunItem, BfclAgenticScenarioPrereqStats,
-  BfclAgenticScenarioStats, BfclCategoryRunStats, BfclMemoryBackend, BfclMemoryKvState,
+  BfclAgenticMemoryEntries, BfclAgenticScenarioStats, BfclCategoryRunStats, BfclMemoryBackend, BfclMemoryKvState,
   BfclMemoryScenario, BfclMemoryVectorState, BfclMemoryVectorStoreState, BfclToolChoice,
   ToolCallMessage, ToolCallStats,
 } from '../types.js';
@@ -112,6 +113,44 @@ export const BFCL_MEMORY_PROTOCOL_PROMPT = 'Memory protocol (follow strictly):\n
   + 'only if needed. If the answer is not in memory, say you do not know.\n'
   + '5. When the user asks about something discussed earlier, answer directly with the recorded '
   + 'value.\n';
+
+/** Harness-authored protocol for the two-store `memory_vector` backend (core + archival). */
+export const BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT = 'Memory protocol for the vector memory backend (follow strictly):\n'
+  + '1. Two stores exist. Core Memory holds at most 7 entries of at most 300 characters each and is '
+  + 'printed in full in this prompt. Archival Memory holds at most 50 entries of up to 2000 '
+  + 'characters each and is NOT printed; read it only with archival_memory_retrieve.\n'
+  + '2. Store new facts in Archival Memory by default. Whenever the user reveals personal details, '
+  + 'preferences, plans, schedules, relationships, health facts, numbers, dates, events or '
+  + 'decisions, call archival_memory_add before ending the turn. Several adds per turn are allowed; '
+  + 'split a long turn into several focused entries instead of compressing it into one.\n'
+  + '3. Each entry must be self-contained and literal: name the subject and keep exact values '
+  + '(names, numbers, dates, times, places, quantities, labels) verbatim. Never drop specifics, '
+  + 'and keep every entry well under 1800 characters.\n'
+  + '4. Use Core Memory only for a few durable profile facts such as name, age, occupation or close '
+  + 'relationships: call core_memory_add only while the core memory printed above lists fewer than '
+  + '7 entries and only with text of at most 300 characters. If a call returns an error, never '
+  + 'repeat it; store that content in Archival Memory instead.\n'
+  + '5. Avoid duplicates: reuse the entry id returned by an earlier add or retrieval to refresh an '
+  + 'entry with archival_memory_update or core_memory_update when a fact changes, or add a new '
+  + 'entry that states the current value.\n'
+  + '6. Before answering any question about the user, call archival_memory_retrieve with the '
+  + 'question or its key nouns as the query. If the results do not contain the answer, retrieve '
+  + 'again with different keywords; if still unsure, call archival_memory_retrieve_all once and '
+  + 'scan every entry. Say "I do not know" only after those searches.\n'
+  + '7. Answer with the exact recorded value (number, date, name or phrase). Core entries printed '
+  + 'in this prompt are valid evidence too.\n';
+
+/**
+ * Resolve a harness system-prompt option: preset tokens map to product
+ * constants, a blank string disables the extra prompt, anything else is used
+ * verbatim. Matching is exact (leading whitespace disables a preset token).
+ */
+export function resolveBfclSystemPrompt(raw: string): string | null {
+  if (raw === '@tool_discipline') return BFCL_TOOL_DISCIPLINE_PROMPT;
+  if (raw === '@memory_protocol') return BFCL_MEMORY_PROTOCOL_PROMPT;
+  if (raw === '@memory_vector_protocol') return BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT;
+  return raw.trim() === '' ? null : raw;
+}
 
 export const BFCL_AGENTIC_INFERENCE_ERROR = 'Error during inference phase. '
   + 'Model did not output a list of model responses.';
@@ -310,6 +349,16 @@ function memoryCharacters(category: BfclMemoryBackend, state: MemoryState): numb
     for (const [, text] of store) total += [...text].length;
   }
   return total;
+}
+
+function memoryEntries(category: BfclMemoryBackend, state: MemoryState): BfclAgenticMemoryEntries | null {
+  if (category === 'memory_rec_sum') return null;
+  if (category === 'memory_kv') {
+    const kv = state as BfclMemoryKvState;
+    return { core: Object.keys(kv.core_memory).length, archival: Object.keys(kv.archival_memory).length };
+  }
+  const vector = state as BfclMemoryVectorState;
+  return { core: vector.core_memory.store.length, archival: vector.archival_memory.store.length };
 }
 
 function memoryPromptContent(category: BfclMemoryBackend, state: MemoryState): string {
@@ -848,6 +897,7 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
       notRun: 0,
       snapshotDigest: snapshotDigest(category, emptyState),
       memoryCharacters: 0,
+      memoryEntries: null,
     };
     prereqStats.scenarios[scenario] = scenarioStats;
   }
@@ -902,6 +952,7 @@ export async function runBfclAgenticArm(options: unknown): Promise<BfclAgenticAr
     const snapshot = snapshots.get(scenario) ?? emptyState;
     prereqStats.scenarios[scenario]!.snapshotDigest = snapshotDigest(category, snapshot);
     prereqStats.scenarios[scenario]!.memoryCharacters = memoryCharacters(category, snapshot);
+    prereqStats.scenarios[scenario]!.memoryEntries = memoryEntries(category, snapshot);
   }
 
   const categoryStats: Record<string, BfclCategoryRunStats> = {
