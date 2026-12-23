@@ -32,7 +32,7 @@ on:
       max_total_tokens:
         description: 'Hard chat token budget'
         required: false
-        default: '3000000'
+        default: '5000000'
         type: string
       model:
         description: 'Model id: deepseek-chat (non-reasoning) or deepseek-reasoner (reasoning)'
