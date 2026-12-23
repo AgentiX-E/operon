@@ -80,6 +80,8 @@ export {
   BFCL_MULTI_TURN_RUN_SCHEMA, BFCL_MULTI_TURN_MAX_STEPS, BFCL_MULTI_TURN_MISSED_PROMPT,
   decodeBfclModelStep, runBfclMultiTurnArm,
   BFCL_API_CLASSES, BFCL_STATELESS_CLASSES, BfclWorld, createBfclWorld, BfclApiClass,
+  BFCL_AGENTIC_SCHEMA, BFCL_AGENTIC_ANSWER_NOT_FOUND, standardizeAgenticText, evaluateBfclAgentic,
+  BFCL_MEMORY_REC_SUM_MAX_ENTRY_LENGTH, MemoryAPI_rec_sum,
   parseBfclCallString, dpsToPrec, toStr, mpmathLogRepr, mpmathInternals,
   createTradingBotDefaultState, BFCL_LONG_CONTEXT, BFCL_BASE_COSTS,
   PyFloat, PyRaw, pyFloat, num, pyFloatRepr, pyStringRepr, pyRepr, pyStr, pyJsonDumps, resultString,
