@@ -234,11 +234,12 @@ if (rawReplayReasoning !== 'never' && rawReplayReasoning !== 'always') {
 }
 const replayReasoning = rawReplayReasoning === 'always';
 const rawEmbedModel = option('--embed-model', process.env.OPERON_EMBED_MODEL ?? '').trim();
-let embedModel = rawEmbedModel;
+let embedModel = null;
 let embedProvider = null;
 let embedService = null;
 let embedKey = '';
 if (backendName === 'memory_vector') {
+  embedModel = rawEmbedModel;
   if (embedModel === '' || embedModel === 'hashed') {
     embedModel = 'hashed-ngram';
     embedProvider = 'hashed';
