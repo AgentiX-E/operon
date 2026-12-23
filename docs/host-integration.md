@@ -249,5 +249,8 @@ the pinned official datasets under explicit request and token budgets.
 `tool_choice` dispatch inputs for preregistered ablations; the arm report
 records `systemPromptHash` (SHA-256 of the prepended system prompt, or `null`)
 and `toolChoice` (`auto` / `none` / `required`, or `null` when the client
-default applied). Prompt and tool-choice changes are reported as an ablation
-arm, never folded into the upstream scoring code.
+default applied). Both scripts accept the literal prompt or the token
+`@tool_discipline`, which resolves to the package's exported
+`BFCL_TOOL_DISCIPLINE_PROMPT` so hosts and harnesses share one measured
+constant instead of retyping it. Prompt and tool-choice changes are reported
+as an ablation arm, never folded into the upstream scoring code.

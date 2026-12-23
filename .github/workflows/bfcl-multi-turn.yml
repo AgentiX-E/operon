@@ -50,7 +50,7 @@ on:
         default: '512'
         type: string
       system_prompt:
-        description: 'Optional system prompt prepended to every item (empty = no system message)'
+        description: 'Optional system prompt text or @tool_discipline (empty = no system message)'
         required: false
         default: ''
         type: string

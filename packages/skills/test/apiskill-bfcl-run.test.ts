@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import type { IncomingHttpHeaders, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
-  API_SKILL_ERRORS, BFCL_RUN_SCHEMA, PlannerError,
+  API_SKILL_ERRORS, BFCL_RUN_SCHEMA, BFCL_TOOL_DISCIPLINE_PROMPT, PlannerError,
   createToolCallClient, runBfclArm,
 } from '../dist/index.js';
 
@@ -108,6 +108,7 @@ test('runBfclArm validates its client, options and item contract before any requ
     await assert.rejects(runBfclArm({ client, items: [valid], limitPerCategory }),
       /limitPerCategory/);
   }
+  assert.equal(BFCL_TOOL_DISCIPLINE_PROMPT.startsWith('You are a precise function-calling assistant.'), true);
   for (const systemPrompt of ['', 5]) {
     await assert.rejects(runBfclArm({ client, items: [valid], systemPrompt }), /systemPrompt/);
   }

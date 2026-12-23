@@ -118,7 +118,7 @@ export {
 export {
   BFCL_EVALUATOR_SCHEMA, BFCL_CATEGORIES, evaluateBfclResponse,
 } from './bfcl.js';
-export { BFCL_RUN_SCHEMA, runBfclArm } from './bfcl-run.js';
+export { BFCL_RUN_SCHEMA, BFCL_TOOL_DISCIPLINE_PROMPT, runBfclArm } from './bfcl-run.js';
 export {
   BFCL_MULTI_TURN_SCHEMA, BFCL_MULTI_TURN_CATEGORIES, pyValueEquals, isEmptyExecuteResponse,
   evaluateBfclMultiTurn, evaluateBfclMultiTurnIrrelevance,
