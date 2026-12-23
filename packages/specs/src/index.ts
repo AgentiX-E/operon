@@ -591,7 +591,7 @@ export const ACCESS_DISCLOSURE_KINDS = Object.freeze([
   'access-mapping', 'network-prod', 'network-eval', 'tool-effects', 'skill-steps', 'evaluation',
 ] as const);
 
-export const ACCESS_DENIAL_STAGES = Object.freeze(['pre-workflow', 'selection', 'release'] as const);
+export const ACCESS_DENIAL_STAGES = Object.freeze(['pre-workflow', 'selection', 'invocation', 'release'] as const);
 
 export const ACCESS_DENIAL_SCHEMA = 'operon.denial/1' as const;
 
@@ -611,6 +611,8 @@ export const ACCESS_ERRORS = Object.freeze({
   MAPPING_REQUIRED: 'E_ACCESS_MAPPING_REQUIRED',
   PREPLAN_INSUFFICIENT_AUTHORITY: 'E_PREPLAN_INSUFFICIENT_AUTHORITY',
   ITEM_NOT_VISIBLE: 'E_PREPLAN_AUTHZ_ITEM_NOT_VISIBLE',
+  PROVENANCE_MISMATCH: 'E_ACCESS_PROVENANCE_MISMATCH',
+  PROVENANCE_UNKNOWN_PARAMETER: 'E_ACCESS_PROVENANCE_UNKNOWN_PARAMETER',
   DENIAL_CHAIN: 'E_ACCESS_DENIAL_CHAIN',
 } as const);
 
@@ -633,14 +635,54 @@ export const ACCESS_DISCLOSURE_ERRORS = Object.freeze({
 export type AccessItemKind = 'tool' | 'skill' | 'resource';
 export type AccessEffect = 'permit' | 'deny' | 'indeterminate';
 export type AccessMode = 'enforce' | 'observe';
-export type AccessDenialStage = 'pre-workflow' | 'selection' | 'release';
+export type AccessDenialStage = 'pre-workflow' | 'selection' | 'invocation' | 'release';
 export type CanonicalHash = (canonicalJson: string) => string;
+
+export const PARAMETER_GROUNDING_RULES = Object.freeze([
+  'user_literal', 'user_goal', 'previous_read_output', 'operational_default',
+] as const);
+
+export const PARAMETER_PROVENANCE_FAILURES = Object.freeze([
+  'missing_argument', 'unsupported_value', 'literal_mismatch', 'goal_mismatch',
+  'read_mismatch', 'default_missing', 'default_mismatch', 'unknown_parameter',
+] as const);
+
+export type AccessParameterGroundingRule = (typeof PARAMETER_GROUNDING_RULES)[number];
+export type ParameterProvenanceFailureReason = (typeof PARAMETER_PROVENANCE_FAILURES)[number];
+
+export interface AccessParameterSpec {
+  name: string;
+  authoritySensitive: boolean;
+  groundingRule: AccessParameterGroundingRule;
+  semanticRole?: string;
+  defaultValue?: string | number | boolean;
+}
+
+export interface ParameterProvenanceEvidence {
+  userLiterals?: readonly string[];
+  goal?: string;
+  readValues?: readonly string[];
+}
+
+export interface ParameterProvenanceFailure {
+  readonly parameter: string;
+  readonly reason: ParameterProvenanceFailureReason;
+  readonly authoritySensitive: boolean;
+}
+
+export interface ParameterProvenanceVerdict {
+  readonly ok: boolean;
+  readonly checked: number;
+  readonly sensitiveChecked: number;
+  readonly failures: readonly ParameterProvenanceFailure[];
+}
 
 export interface AccessItem {
   id: string;
   kind: AccessItemKind;
   description?: string;
   effects?: readonly string[];
+  parameters?: readonly AccessParameterSpec[];
 }
 
 export interface AccessSubject {
@@ -947,12 +989,62 @@ interface NormalizedCatalog {
   readonly digest: string;
 }
 
+function normalizeParameterSpecs(raw: unknown, at: string, sort: boolean): readonly AccessParameterSpec[] {
+  if (!Array.isArray(raw)) fail(ACCESS_ERRORS.INVALID, `${at} must be an array`);
+  const seen = new Set<string>();
+  const out: AccessParameterSpec[] = [];
+  for (let index = 0; index < raw.length; index += 1) {
+    const entry: unknown = raw[index];
+    const where = `${at}[${index}]`;
+    assertKeys(entry, ['name', 'authoritySensitive', 'groundingRule', 'semanticRole', 'defaultValue'],
+      where, ACCESS_ERRORS.INVALID);
+    requireKeys(entry, ['name', 'authoritySensitive', 'groundingRule'], where, ACCESS_ERRORS.INVALID);
+    if (!nonEmpty(entry.name)) fail(ACCESS_ERRORS.INVALID, `${where}.name must be a non-empty string`);
+    if (typeof entry.authoritySensitive !== 'boolean') {
+      fail(ACCESS_ERRORS.INVALID, `${where}.authoritySensitive must be a boolean`);
+    }
+    if (!PARAMETER_GROUNDING_RULES.includes(entry.groundingRule as AccessParameterGroundingRule)) {
+      fail(ACCESS_ERRORS.INVALID, `${where}.groundingRule is not closed`, { rule: entry.groundingRule });
+    }
+    if (seen.has(entry.name)) fail(ACCESS_ERRORS.INVALID, `duplicate parameter ${entry.name}`, { parameter: entry.name });
+    seen.add(entry.name);
+    const spec: {
+      name: string;
+      authoritySensitive: boolean;
+      groundingRule: AccessParameterGroundingRule;
+      semanticRole?: string;
+      defaultValue?: string | number | boolean;
+    } = {
+      name: entry.name,
+      authoritySensitive: entry.authoritySensitive as boolean,
+      groundingRule: entry.groundingRule as AccessParameterGroundingRule,
+    };
+    if (entry.semanticRole !== undefined) {
+      if (!nonEmpty(entry.semanticRole)) fail(ACCESS_ERRORS.INVALID, `${where}.semanticRole must be a non-empty string`);
+      spec.semanticRole = entry.semanticRole;
+    }
+    if (entry.defaultValue !== undefined) {
+      if (spec.groundingRule !== 'operational_default') {
+        fail(ACCESS_ERRORS.INVALID, `${where}.defaultValue is only valid for operational_default parameters`);
+      }
+      const value = entry.defaultValue;
+      const primitive = typeof value === 'string' || typeof value === 'boolean'
+        || (typeof value === 'number' && Number.isFinite(value));
+      if (!primitive) fail(ACCESS_ERRORS.INVALID, `${where}.defaultValue must be a finite primitive`);
+      spec.defaultValue = value as string | number | boolean;
+    }
+    out.push(Object.freeze(spec) as AccessParameterSpec);
+  }
+  if (sort) out.sort((a, b) => a.name.localeCompare(b.name));
+  return Object.freeze(out);
+}
+
 function normalizeCatalog(catalog: unknown, hash: CanonicalHash): NormalizedCatalog {
   if (!Array.isArray(catalog)) fail(ACCESS_ERRORS.INVALID, 'catalog must be an array');
   const seen = new Set<string>();
   const items = (catalog as unknown[]).map((raw, index) => {
     const at = `catalog[${index}]`;
-    assertKeys(raw, ['id', 'kind', 'description', 'effects'], at, ACCESS_ERRORS.INVALID);
+    assertKeys(raw, ['id', 'kind', 'description', 'effects', 'parameters'], at, ACCESS_ERRORS.INVALID);
     if (!nonEmpty(raw.id)) fail(ACCESS_ERRORS.INVALID, `${at} needs a non-empty id`);
     if (!ACCESS_ITEM_KINDS.includes(raw.kind as AccessItemKind)) {
       fail(ACCESS_ERRORS.INVALID, `${at}.kind is one of ${ACCESS_ITEM_KINDS.join('/')}`, { kind: raw.kind });
@@ -963,6 +1055,7 @@ function normalizeCatalog(catalog: unknown, hash: CanonicalHash): NormalizedCata
     seen.add(key);
     const out: {
       id: string; kind: AccessItemKind; description?: string; effects?: readonly string[];
+      parameters?: readonly AccessParameterSpec[];
     } = { id: raw.id, kind };
     if (raw.description !== undefined) {
       if (typeof raw.description !== 'string') fail(ACCESS_ERRORS.INVALID, `${at}.description must be a string`);
@@ -970,6 +1063,9 @@ function normalizeCatalog(catalog: unknown, hash: CanonicalHash): NormalizedCata
     }
     if (raw.effects !== undefined) {
       out.effects = assertStringArray(raw.effects, `${at}.effects`, { code: ACCESS_ERRORS.INVALID });
+    }
+    if (raw.parameters !== undefined) {
+      out.parameters = normalizeParameterSpecs(raw.parameters, `${at}.parameters`, true);
     }
     return Object.freeze(out) as AccessItem;
   }).sort((a, b) => `${a.kind}:${a.id}`.localeCompare(`${b.kind}:${b.id}`));
@@ -1278,6 +1374,12 @@ export function visiblePrompt(
     let line = `- ${item.kind}:${item.id}`;
     if (item.description !== undefined) line += ` — ${JSON.stringify(item.description)}`;
     if (item.effects !== undefined) line += ` effects=${item.effects.join(',')}`;
+    if (item.parameters !== undefined && item.parameters.length > 0) {
+      const params = item.parameters.map((parameter) => (
+        `${parameter.name}:${parameter.groundingRule}${parameter.authoritySensitive ? ':sensitive' : ''}`
+      ));
+      line += ` params=${params.join(',')}`;
+    }
     lines.push(line);
   }
   if (rawOptions.refusalInstruction !== false) {
@@ -1311,6 +1413,101 @@ export function checkRequirements(view: AccessProjection, requires: AccessRequir
   });
   const ok = missingFrozen.tools.length === 0 && missingFrozen.skills.length === 0 && missingFrozen.resources.length === 0;
   return Object.freeze({ ok, missing: missingFrozen });
+}
+
+function evidenceList(value: unknown, what: string): readonly string[] {
+  if (value === undefined) return Object.freeze([]);
+  if (!Array.isArray(value) || value.some((entry) => !nonEmpty(entry))) {
+    fail(ACCESS_ERRORS.INVALID, `${what} must be an array of non-empty strings`);
+  }
+  return Object.freeze([...(value as string[])]);
+}
+
+function normalizeGoalToken(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function provenanceTokens(value: unknown): readonly string[] | null {
+  const raw: readonly unknown[] | null = typeof value === 'string'
+    ? [value]
+    : Array.isArray(value) ? value as readonly unknown[] : null;
+  if (raw === null || raw.length === 0) return null;
+  if (raw.some((entry) => typeof entry !== 'string' || entry.length === 0)) return null;
+  return raw as readonly string[];
+}
+
+function provenanceFailure(
+  parameter: string,
+  reason: ParameterProvenanceFailureReason,
+  authoritySensitive: boolean,
+): ParameterProvenanceFailure {
+  return Object.freeze({ parameter, reason, authoritySensitive });
+}
+
+/**
+ * Deterministic parameter provenance guard for one tool call: it grounds
+ * every declared parameter in host-owned evidence (user literals, the task
+ * goal or prior reviewed read outputs) or in an operational default. When a
+ * catalog item declares parameters, an undeclared argument fails closed.
+ */
+export function checkParameterProvenance(
+  item: AccessItem,
+  args: Record<string, unknown>,
+  evidence: ParameterProvenanceEvidence,
+): ParameterProvenanceVerdict {
+  if (!isPlainObject(item)) fail(ACCESS_ERRORS.INVALID, 'parameter provenance needs a catalog item');
+  if (!isPlainObject(args)) fail(ACCESS_ERRORS.INVALID, 'parameter arguments must be an object');
+  const rawEvidence: unknown = evidence;
+  assertKeys(rawEvidence, ['userLiterals', 'goal', 'readValues'], 'parameter evidence', ACCESS_ERRORS.INVALID);
+  const userLiterals = evidenceList(rawEvidence.userLiterals, 'parameter evidence.userLiterals');
+  const readValues = evidenceList(rawEvidence.readValues, 'parameter evidence.readValues');
+  if (rawEvidence.goal !== undefined && typeof rawEvidence.goal !== 'string') {
+    fail(ACCESS_ERRORS.INVALID, 'parameter evidence.goal must be a string');
+  }
+  if (item.parameters === undefined) {
+    return Object.freeze({ ok: true, checked: 0, sensitiveChecked: 0, failures: Object.freeze([]) });
+  }
+  const specs = normalizeParameterSpecs(item.parameters, 'item.parameters', false);
+  const goal = normalizeGoalToken((rawEvidence.goal as string | undefined) ?? '');
+  const failures: ParameterProvenanceFailure[] = [];
+  let sensitiveChecked = 0;
+  for (const spec of specs) {
+    if (spec.authoritySensitive) sensitiveChecked += 1;
+    const present = Object.hasOwn(args, spec.name);
+    let reason: ParameterProvenanceFailureReason | null = null;
+    if (spec.groundingRule === 'operational_default') {
+      if (present) {
+        if (spec.defaultValue === undefined) reason = 'default_missing';
+        else if (args[spec.name] !== spec.defaultValue) reason = 'default_mismatch';
+      }
+    } else if (!present) {
+      if (spec.authoritySensitive) reason = 'missing_argument';
+    } else {
+      const tokens = provenanceTokens(args[spec.name]);
+      const normalized = tokens === null ? null : tokens.map(normalizeGoalToken);
+      if (tokens === null || normalized === null) {
+        reason = 'unsupported_value';
+      } else if (spec.groundingRule === 'user_literal') {
+        if (!tokens.every((token) => userLiterals.includes(token))) reason = 'literal_mismatch';
+      } else if (spec.groundingRule === 'user_goal') {
+        if (normalized.some((token) => token.length === 0)) reason = 'unsupported_value';
+        else if (!normalized.every((token) => goal.includes(token))) reason = 'goal_mismatch';
+      } else if (!tokens.every((token) => readValues.includes(token))) {
+        reason = 'read_mismatch';
+      }
+    }
+    if (reason !== null) failures.push(provenanceFailure(spec.name, reason, spec.authoritySensitive));
+  }
+  const declared = new Set(specs.map((spec) => spec.name));
+  for (const key of Object.keys(args).sort()) {
+    if (!declared.has(key)) failures.push(provenanceFailure(key, 'unknown_parameter', false));
+  }
+  return Object.freeze({
+    ok: failures.length === 0,
+    checked: specs.length,
+    sensitiveChecked,
+    failures: Object.freeze(failures),
+  });
 }
 
 type DenialRecordInput = Omit<AccessDenialRecord, 'recordId'>;
