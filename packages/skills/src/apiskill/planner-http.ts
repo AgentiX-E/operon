@@ -17,7 +17,7 @@ import {
   API_SKILL_PLANNER_PROMPT, buildEndpointUrl, normalizeHttpHeaders,
   normalizePlannerRepairInput, plannerUserContent, positiveIntOption,
 } from './chat.js';
-import { nonNegativeIntOption, retryDelayMs } from './retry.js';
+import { RETRY_DEFAULTS, nonNegativeIntOption, retryDelayMs } from './retry.js';
 import type { RetryPolicy } from './retry.js';
 import type { HttpPlanner } from '../types.js';
 
@@ -30,9 +30,7 @@ export const HTTP_PLANNER_DEFAULTS = Object.freeze({
   maxTokens: 4096,
   temperature: 0,
   responseFormat: true,
-  maxRetries: 4,
-  baseDelayMs: 250,
-  maxDelayMs: 8000,
+  ...RETRY_DEFAULTS,
 });
 
 interface FetchResponse extends ResponseLike {

@@ -17,6 +17,7 @@ import type { ResponseLike } from './internal.js';
 import {
   nonNegativeIntOption, retryDelayMs,
 } from './retry.js';
+import { RETRY_DEFAULTS } from './retry.js';
 import type { RetryPolicy } from './retry.js';
 import type { ChatClient, ChatResult, ChatStats } from '../types.js';
 
@@ -29,9 +30,7 @@ export const CHAT_DEFAULTS = Object.freeze({
   maxTokens: 4096,
   temperature: 0,
   responseFormat: true,
-  maxRetries: 4,
-  baseDelayMs: 250,
-  maxDelayMs: 8000,
+  ...RETRY_DEFAULTS,
 });
 
 interface FetchResponse extends ResponseLike {

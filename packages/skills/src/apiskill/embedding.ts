@@ -13,16 +13,14 @@ import {
 } from './internal.js';
 import type { ResponseLike } from './internal.js';
 import { buildEndpointUrl, normalizeHttpHeaders, positiveIntOption } from './chat.js';
-import { backoffDelayMs, nonNegativeIntOption, retryAfterMs } from './retry.js';
+import { RETRY_DEFAULTS, backoffDelayMs, nonNegativeIntOption, retryAfterMs } from './retry.js';
 import type { EmbeddingClient } from '../types.js';
 
 export const API_SKILL_EMBEDDING_SCHEMA = 'operon.apiskill.embedding/v1';
 export const EMBEDDING_DEFAULTS = Object.freeze({
   path: '/embeddings',
   maxBatch: 64,
-  maxRetries: 4,
-  baseDelayMs: 250,
-  maxDelayMs: 8000,
+  ...RETRY_DEFAULTS,
   timeoutMs: 30000,
   maxResponseBytes: 8388608,
 });

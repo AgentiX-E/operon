@@ -12,7 +12,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -214,9 +214,40 @@ function checkReport(config, reportPath) {
   }
 }
 
+
+const RETRY_FIELDS = ['maxRetries', 'baseDelayMs', 'maxDelayMs'];
+
+function sameRetryDefaults(defaults, policy) {
+  return RETRY_FIELDS.every((field) => defaults?.[field] === policy?.[field]);
+}
+
+async function checkProductDefaults(config) {
+  let pkg;
+  try {
+    pkg = await import(pathToFileURL(path.join(ROOT, 'packages', 'skills', 'dist', 'index.js')).href);
+  } catch (error) {
+    fail(`product defaults unavailable; build the packages first (${String(error)})`);
+    return;
+  }
+  const defaults = {
+    CHAT_DEFAULTS: pkg.CHAT_DEFAULTS,
+    TOOL_CALL_DEFAULTS: pkg.TOOL_CALL_DEFAULTS,
+    HTTP_PLANNER_DEFAULTS: pkg.HTTP_PLANNER_DEFAULTS,
+  };
+  for (const [name, value] of Object.entries(defaults)) {
+    if (!sameRetryDefaults(value, config.retry?.llm)) {
+      fail(`${name} retry defaults do not match retry.llm in runner-config.json`);
+    }
+  }
+  if (!sameRetryDefaults(pkg.EMBEDDING_DEFAULTS, config.retry?.embed)) {
+    fail('EMBEDDING_DEFAULTS retry defaults do not match retry.embed in runner-config.json');
+  }
+}
+
 const config = loadConfig();
 if (config !== null) {
   checkWorkflows(config);
+  await checkProductDefaults(config);
   const reportFlag = process.argv.indexOf('--restbench-report');
   if (reportFlag !== -1 && process.argv[reportFlag + 1] !== undefined) {
     checkReport(config, process.argv[reportFlag + 1]);

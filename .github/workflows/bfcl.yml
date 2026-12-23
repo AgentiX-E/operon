@@ -58,7 +58,7 @@ permissions:
 jobs:
   bfcl:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     env:
       # Rate-limit retry policy is pinned in benchmarks/runner-config.json.
       OPERON_LLM_MAX_RETRIES: '4'
