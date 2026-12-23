@@ -161,7 +161,7 @@ test('runBfclArm drives a real HTTP tool-call client, scores items and keeps sec
   try {
     const client = createToolCallClient({
       model: 'test-model', baseUrl, apiKey: 'sk-secret-value', maxRequests: 8, maxTotalTokens: 1000,
-      timeoutMs: 5000,
+      timeoutMs: 5000, maxRetries: 0,
     });
     const items = [
       item('good', 'simple_python', 'good'),

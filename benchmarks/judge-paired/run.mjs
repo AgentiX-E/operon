@@ -151,7 +151,13 @@ async function main() {
   const timeoutMs = 45000;
   const seedSpec = prereg.arms.seed;
   const candidateSpec = prereg.arms.candidate;
+  const retry = {
+    maxRetries: Number(process.env.OPERON_LLM_MAX_RETRIES ?? '4'),
+    baseDelayMs: Number(process.env.OPERON_LLM_BASE_DELAY_MS ?? '250'),
+    maxDelayMs: Number(process.env.OPERON_LLM_MAX_DELAY_MS ?? '8000'),
+  };
   const clientOptions = (spec) => ({
+    ...retry,
     provider: 'deepseek',
     model: spec.model,
     baseUrl,

@@ -574,7 +574,7 @@ test('runBfclMultiTurnArm stops at the client budget, isolates failures and sele
   }, async ({ baseUrl }) => {
     const client = createToolCallClient({
       model: 'test-model', baseUrl, apiKey: 'sk-http', timeoutMs: 5000, maxRequests: 5,
-      maxTotalTokens: 1000,
+      maxTotalTokens: 1000, maxRetries: 0,
     });
     return runBfclMultiTurnArm({
       client,

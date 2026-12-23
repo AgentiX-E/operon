@@ -21,6 +21,7 @@ jobs:
       - run: npm run typecheck
       - run: node scripts/check-language.mjs
       - run: node scripts/check-imports.mjs
+      - run: node scripts/check-runner-config.mjs
       - run: node scripts/pack-smoke.mjs
       - run: node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts
       - run: node scripts/coverage.mjs

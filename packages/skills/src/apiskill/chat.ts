@@ -4,13 +4,20 @@
 // compatible gateway) can drive the planner and the semantic judge through this
 // one client. Every request and every token is counted before the next call is
 // allowed, so a benchmark cannot run past its stated budget: exhausting either
-// limit throws `E_APISKILL_BUDGET` before the network is touched. The API key
-// only enters the request header and never appears in errors, stats or output.
+// limit throws `E_APISKILL_BUDGET` before the network is touched. HTTP 429 is
+// a rate limit, not an exhausted account: the client honours Retry-After and
+// backs off exponentially with jitter, counting every retry in its stats. The
+// API key only enters the request header and never appears in errors, stats or
+// output.
 
 import {
   API_SKILL_ERRORS, PlannerError, inputError, isObject, readBoundedText, cancelResponseBody,
 } from './internal.js';
 import type { ResponseLike } from './internal.js';
+import {
+  nonNegativeIntOption, retryDelayMs,
+} from './retry.js';
+import type { RetryPolicy } from './retry.js';
 import type { ChatClient, ChatResult, ChatStats } from '../types.js';
 
 export const API_SKILL_CHAT_SCHEMA = 'operon.apiskill.chat/v1';
@@ -22,6 +29,9 @@ export const CHAT_DEFAULTS = Object.freeze({
   maxTokens: 4096,
   temperature: 0,
   responseFormat: true,
+  maxRetries: 4,
+  baseDelayMs: 250,
+  maxDelayMs: 8000,
 });
 
 interface FetchResponse extends ResponseLike {
@@ -45,7 +55,15 @@ interface ChatClientOptions {
   fetchImpl?: unknown;
   maxRequests?: unknown;
   maxTotalTokens?: unknown;
+  maxRetries?: unknown;
+  baseDelayMs?: unknown;
+  maxDelayMs?: unknown;
+  sleep?: unknown;
+  random?: unknown;
 }
+
+type SleepImpl = (ms: number) => unknown;
+type RandomImpl = () => number;
 
 interface PlannerChatReply {
   content: unknown;
@@ -202,11 +220,31 @@ export function createChatClient(options: ChatClientOptions = {}): ChatClient {
   const maxRequests = rawMaxRequests === null ? null : positiveIntOption(rawMaxRequests, 'maxRequests');
   const rawMaxTotalTokens = options.maxTotalTokens === undefined ? null : options.maxTotalTokens;
   const maxTotalTokens = rawMaxTotalTokens === null ? null : positiveIntOption(rawMaxTotalTokens, 'maxTotalTokens');
+  const maxRetries = nonNegativeIntOption(
+    options.maxRetries === undefined ? CHAT_DEFAULTS.maxRetries : options.maxRetries, 'maxRetries',
+  );
+  const baseDelayMs = nonNegativeIntOption(
+    options.baseDelayMs === undefined ? CHAT_DEFAULTS.baseDelayMs : options.baseDelayMs, 'baseDelayMs',
+  );
+  const maxDelayMs = positiveIntOption(
+    options.maxDelayMs === undefined ? CHAT_DEFAULTS.maxDelayMs : options.maxDelayMs, 'maxDelayMs',
+  );
+  const rawSleep = options.sleep === undefined
+    ? (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); })
+    : options.sleep;
+  if (typeof rawSleep !== 'function') throw inputError('sleep must be a function');
+  const sleep = rawSleep as SleepImpl;
+  const rawRandom = options.random === undefined ? Math.random : options.random;
+  if (typeof rawRandom !== 'function') throw inputError('random must be a function');
+  const random = rawRandom as RandomImpl;
+  const policy: RetryPolicy = { maxRetries, baseDelayMs, maxDelayMs };
 
   const requestHeaders: Record<string, string> = { ...normalizeHttpHeaders(options.headers), 'content-type': 'application/json' };
   if (apiKey !== undefined) requestHeaders.authorization = `Bearer ${apiKey.trim()}`;
 
   let requests = 0;
+  let retries = 0;
+  let rateLimited = 0;
   let promptTokens = 0;
   let completionTokens = 0;
   let totalTokens = 0;
@@ -216,6 +254,8 @@ export function createChatClient(options: ChatClientOptions = {}): ChatClient {
     provider: providerName,
     model: modelName,
     requests,
+    retries,
+    rateLimited,
     promptTokens,
     completionTokens,
     totalTokens,
@@ -260,31 +300,61 @@ export function createChatClient(options: ChatClientOptions = {}): ChatClient {
     };
     if (callResponseFormat) payload.response_format = { type: 'json_object' };
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let text: string;
-    try {
-      const response = await fetchImpl(url, {
-        method: 'POST',
-        headers: requestHeaders,
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      if (response.status < 200 || response.status >= 300) {
+    let text = '';
+    for (let attempt = 0; ; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let response: FetchResponse | null = null;
+      let failure: { code: string; message: string } | null = null;
+      try {
+        requests += 1;
+        response = await fetchImpl(url, {
+          method: 'POST',
+          headers: requestHeaders,
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        if (response.status >= 200 && response.status < 300) {
+          const bounded = await readBoundedText(response, maxResponseBytes);
+          if (bounded.exceeded) {
+            throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE, `chat response exceeds ${maxResponseBytes} bytes`);
+          }
+          text = bounded.text;
+          break;
+        }
+        const status = response.status;
         await cancelResponseBody(response);
-        throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP, `chat endpoint returned HTTP ${response.status}`);
+        if (status !== 429 && status < 500) {
+          throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP, `chat endpoint returned HTTP ${status}`);
+        }
+        if (status === 429) rateLimited += 1;
+        const suffix = attempt === 0 ? '' : ` after ${attempt + 1} attempts`;
+        failure = status === 429
+          ? {
+            code: API_SKILL_ERRORS.PLANNER_HTTP,
+            message: `chat endpoint rate limited (HTTP 429)${suffix}`,
+          }
+          : {
+            code: API_SKILL_ERRORS.PLANNER_HTTP,
+            message: `chat endpoint returned HTTP ${status}${suffix}`,
+          };
+      } catch (error) {
+        if (error instanceof PlannerError) throw error;
+        const reason = controller.signal.aborted ? `timed out after ${timeoutMs}ms` : `failed: ${String(error)}`;
+        const suffix = attempt === 0 ? '' : ` (attempt ${attempt + 1})`;
+        failure = { code: API_SKILL_ERRORS.PLANNER_HTTP, message: `chat request ${reason}${suffix}` };
+        response = null;
+      } finally {
+        clearTimeout(timer);
       }
-      const bounded = await readBoundedText(response, maxResponseBytes);
-      if (bounded.exceeded) {
-        throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE, `chat response exceeds ${maxResponseBytes} bytes`);
+      if (failure === null || attempt >= maxRetries) {
+        throw new PlannerError(failure!.code, failure!.message);
       }
-      text = bounded.text;
-    } catch (error) {
-      if (error instanceof PlannerError) throw error;
-      const reason = controller.signal.aborted ? `timed out after ${timeoutMs}ms` : `failed: ${String(error)}`;
-      throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP, `chat request ${reason}`);
-    } finally {
-      clearTimeout(timer);
+      if (maxRequests !== null && requests >= maxRequests) {
+        throw new PlannerError(API_SKILL_ERRORS.BUDGET, `chat request budget of ${maxRequests} is exhausted`);
+      }
+      retries += 1;
+      await sleep(retryDelayMs(response, attempt, policy, random));
     }
     let data: unknown;
     try {
@@ -309,7 +379,6 @@ export function createChatClient(options: ChatClientOptions = {}): ChatClient {
       ? usage.completion_tokens : 0;
     const total = typeof usage.total_tokens === 'number' && Number.isFinite(usage.total_tokens)
       ? usage.total_tokens : prompt + completion;
-    requests += 1;
     promptTokens += prompt;
     completionTokens += completion;
     totalTokens += total;

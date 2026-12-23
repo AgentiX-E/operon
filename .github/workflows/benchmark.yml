@@ -22,7 +22,7 @@ on:
       llm_limit:
         description: 'Tasks per dataset for the LLM arm'
         required: false
-        default: '4'
+        default: '100'
         type: string
       llm_datasets:
         description: 'Datasets for the LLM arm: all, tmdb, spotify or a comma-separated list (diagnostics)'
@@ -32,12 +32,12 @@ on:
       max_requests:
         description: 'Hard chat request budget for the LLM arm'
         required: false
-        default: '18'
+        default: '320'
         type: string
       max_total_tokens:
         description: 'Hard chat token budget for the LLM arm'
         required: false
-        default: '160000'
+        default: '1500000'
         type: string
       llm_model:
         description: 'Model id: deepseek-chat (weak/non-reasoning) or deepseek-reasoner (strong/reasoning)'
@@ -67,7 +67,22 @@ on:
       llm_max_repair_rounds:
         description: 'Bounded planner reflection rounds after a validation failure (0 disables)'
         required: false
-        default: '0'
+        default: '2'
+        type: string
+      llm_max_retries:
+        description: 'Rate-limit/5xx retries per chat request (429 respects Retry-After)'
+        required: false
+        default: '4'
+        type: string
+      llm_base_delay_ms:
+        description: 'Chat exponential backoff base delay in milliseconds'
+        required: false
+        default: '250'
+        type: string
+      llm_max_delay_ms:
+        description: 'Chat exponential backoff ceiling in milliseconds'
+        required: false
+        default: '8000'
         type: string
       judge_prefilter:
         description: 'Settle exact-shape or normalized-answer matches without a judge call (0 uses the legacy judge on every task)'
@@ -92,7 +107,22 @@ on:
       embed_max_total_tokens:
         description: 'Hard embedding token budget for the arm'
         required: false
-        default: '200000'
+        default: '300000'
+        type: string
+      embed_max_retries:
+        description: 'Rate-limit/5xx retries per embedding batch (429 respects Retry-After)'
+        required: false
+        default: '4'
+        type: string
+      embed_base_delay_ms:
+        description: 'Embedding exponential backoff base delay in milliseconds'
+        required: false
+        default: '250'
+        type: string
+      embed_max_delay_ms:
+        description: 'Embedding exponential backoff ceiling in milliseconds'
+        required: false
+        default: '8000'
         type: string
       run_answer:
         description: 'Run the budgeted final-answer actor arm (needs an API base URL)'
@@ -181,6 +211,9 @@ jobs:
           RESTBENCH_ROOT: ${{ runner.temp }}/restbench
         run: node scripts/restbench-benchmark.mjs --dataset "$RESTBENCH_ROOT" --out restbench-report.json
 
+      - name: Gate deterministic baseline against pinned floors
+        run: node scripts/check-runner-config.mjs --restbench-report restbench-report.json
+
       - name: Run budgeted model arm
         if: github.event_name == 'workflow_dispatch' && inputs.run_llm
         env:
@@ -193,6 +226,9 @@ jobs:
           OPERON_LLM_MAX_TOKENS_PER_CALL: ${{ inputs.llm_max_tokens_per_call }}
           OPERON_LLM_TIMEOUT_MS: ${{ inputs.llm_timeout_ms }}
           OPERON_LLM_MAX_REPAIR_ROUNDS: ${{ inputs.llm_max_repair_rounds }}
+          OPERON_LLM_MAX_RETRIES: ${{ inputs.llm_max_retries }}
+          OPERON_LLM_BASE_DELAY_MS: ${{ inputs.llm_base_delay_ms }}
+          OPERON_LLM_MAX_DELAY_MS: ${{ inputs.llm_max_delay_ms }}
           OPERON_JUDGE_PREFILTER: ${{ inputs.judge_prefilter }}
           OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
           OPERON_BENCH_DATASETS: ${{ inputs.llm_datasets }}
@@ -214,6 +250,9 @@ jobs:
           OPERON_EMBED_MODEL: ${{ inputs.embed_model }}
           OPERON_EMBED_MAX_TOTAL_TOKENS: ${{ inputs.embed_max_total_tokens }}
           OPERON_EMBED_TIMEOUT_MS: '30000'
+          OPERON_EMBED_MAX_RETRIES: ${{ inputs.embed_max_retries }}
+          OPERON_EMBED_BASE_DELAY_MS: ${{ inputs.embed_base_delay_ms }}
+          OPERON_EMBED_MAX_DELAY_MS: ${{ inputs.embed_max_delay_ms }}
           OPERON_BENCH_EMBED: '1'
         run: |
           node scripts/restbench-benchmark.mjs --dataset "$RESTBENCH_ROOT" --embed \
@@ -237,6 +276,9 @@ jobs:
           OPERON_ANSWER_MAX_STEPS: ${{ inputs.answer_max_steps }}
           OPERON_ANSWER_MAX_REQUESTS: ${{ inputs.answer_max_requests }}
           OPERON_ANSWER_MAX_TOTAL_TOKENS: ${{ inputs.answer_max_total_tokens }}
+          OPERON_LLM_MAX_RETRIES: ${{ inputs.llm_max_retries }}
+          OPERON_LLM_BASE_DELAY_MS: ${{ inputs.llm_base_delay_ms }}
+          OPERON_LLM_MAX_DELAY_MS: ${{ inputs.llm_max_delay_ms }}
           OPERON_JUDGE_PREFILTER: ${{ inputs.judge_prefilter }}
           OPERON_BENCH_DATASETS: ${{ inputs.answer_datasets }}
           OPERON_BENCH_ANSWER: '1'
@@ -267,7 +309,7 @@ jobs:
             const llm = JSON.parse(fs.readFileSync('restbench-report-llm.json', 'utf8')).llm;
             lines.push('## Budgeted chat-planner + judge arm', '');
             const s = llm?.stats ?? null;
-            lines.push(`status: ${llm?.status ?? 'absent'}${s ? `; model ${s.model}; requests ${s.requests}/${s.maxRequests}; tokens ${s.totalTokens}/${s.maxTotalTokens}` : ''}`, '');
+            lines.push(`status: ${llm?.status ?? 'absent'}${s ? `; model ${s.model}; requests ${s.requests}/${s.maxRequests}; retries ${s.retries}; rateLimited ${s.rateLimited}; tokens ${s.totalTokens}/${s.maxTotalTokens}` : ''}`, '');
             if (llm?.arms) {
               lines.push('| dataset | n | accepted/fallback | deterministic F1 | LLM-only F1 | hybrid F1 | hybrid judge | LLM-only judge |', '|---|---|---|---|---|---|---|---|');
               for (const [name, a] of Object.entries(llm.arms)) {

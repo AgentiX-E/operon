@@ -13,6 +13,7 @@ import {
 } from './internal.js';
 import type { ResponseLike } from './internal.js';
 import { buildEndpointUrl, normalizeHttpHeaders, positiveIntOption } from './chat.js';
+import { backoffDelayMs, nonNegativeIntOption, retryAfterMs } from './retry.js';
 import type { EmbeddingClient } from '../types.js';
 
 export const API_SKILL_EMBEDDING_SCHEMA = 'operon.apiskill.embedding/v1';
@@ -63,10 +64,6 @@ interface HashedEmbedding {
   embed(texts: unknown): Promise<ReadonlyArray<ReadonlyArray<number>>>;
 }
 
-interface HeaderLike {
-  get(name: string): unknown;
-}
-
 function isFetchLike(value: unknown): value is FetchLike {
   return typeof value === 'function';
 }
@@ -79,20 +76,9 @@ function isRandomImpl(value: unknown): value is RandomImpl {
   return typeof value === 'function';
 }
 
-function isHeaderLike(value: unknown): value is HeaderLike {
-  return isObject(value) && typeof value.get === 'function';
-}
-
 function isNumberVector(value: unknown): value is ReadonlyArray<number> {
   return Array.isArray(value) && value.length > 0
     && value.every((entry: unknown) => typeof entry === 'number' && Number.isFinite(entry));
-}
-
-function nonNegativeIntOption(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-    throw inputError(`${label} must be a non-negative integer`);
-  }
-  return value;
 }
 
 function requireTexts(texts: unknown): string[] {
@@ -108,15 +94,6 @@ function requireTexts(texts: unknown): string[] {
     out.push(text);
   }
   return out;
-}
-
-function retryAfterMs(response: unknown, maxDelayMs: number): number | null {
-  const headers = isObject(response) ? response.headers : null;
-  const raw = isHeaderLike(headers) ? headers.get('retry-after') : null;
-  if (typeof raw !== 'string' || raw.trim() === '') return null;
-  const seconds = Number(raw.trim());
-  if (!Number.isFinite(seconds) || seconds < 0) return null;
-  return Math.min(maxDelayMs, Math.round(seconds * 1000));
 }
 
 /**
@@ -197,14 +174,11 @@ export function createEmbeddingClient(options: EmbeddingClientOptions = {}): Emb
     remainingTokens: maxTotalTokens === null ? null : Math.max(0, maxTotalTokens - totalTokens),
   });
 
-  const backoff = (attempt: number): number => Math.min(
-    maxDelayMs,
-    Math.round(baseDelayMs * (2 ** attempt) * (0.5 + Math.max(0, Math.min(1, random())))),
-  );
+  const policy = { maxRetries, baseDelayMs, maxDelayMs };
 
   function delayForRetry(response: unknown, attempt: number): number {
     const retryAfter = retryAfterMs(response, maxDelayMs);
-    return retryAfter === null ? backoff(attempt) : retryAfter;
+    return retryAfter === null ? backoffDelayMs(attempt, policy, random) : retryAfter;
   }
 
   async function readVectors(response: ResponseLike, batchLength: number): Promise<Array<Array<number>>> {

@@ -439,7 +439,7 @@ test('tool-calling client enforces budgets, request shape errors and transport f
     }
   });
   try {
-    const base = { model: 'm', baseUrl: server.baseUrl, timeoutMs: 80, maxResponseBytes: 600 };
+    const base = { model: 'm', baseUrl: server.baseUrl, timeoutMs: 80, maxResponseBytes: 600, maxRetries: 0 };
     const request = { messages: [{ role: 'user', content: 'hi' }], tools: [tool()] };
 
     const byTokens = createToolCallClient({ ...base, maxTotalTokens: 100 });
@@ -540,7 +540,7 @@ test('toolcall cancels an unread response body on a non-2xx status', async () =>
   let cancelled = false;
   let pulls = 0;
   const client = createToolCallClient({
-    model: 'm', baseUrl: 'http://example.test',
+    model: 'm', baseUrl: 'http://example.test', maxRetries: 0,
     fetchImpl: async () => ({
       status: 500,
       headers: new Headers(),
@@ -554,4 +554,110 @@ test('toolcall cancels an unread response body on a non-2xx status', async () =>
     (err) => codeOf(err) === API_SKILL_ERRORS.PLANNER_HTTP && /HTTP 500/.test(messageOf(err)));
   assert.equal(cancelled, true);
   assert.equal(pulls, 0);
+});
+
+test('toolcall retries 429 and 5xx with injectable backoff and reports retry counters', async () => {
+  const sleeps: number[] = [];
+  let attempt = 0;
+  const request = { messages: [{ role: 'user', content: 'hi' }], tools: [tool()] };
+  const client = createToolCallClient({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 2, baseDelayMs: 40, maxDelayMs: 500,
+    sleep: async (ms: number) => { sleeps.push(ms); }, random: () => 0.5,
+    fetchImpl: async () => {
+      attempt += 1;
+      if (attempt === 1) return new Response('{}', { status: 429, headers: { 'retry-after': '0.25' } });
+      if (attempt === 2) return new Response('{}', { status: 503 });
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: 'ok', tool_calls: [] }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+      }), { status: 200 });
+    },
+  });
+  const reply = await client.call(request);
+  assert.equal(reply.content, 'ok');
+  assert.deepEqual(sleeps, [250, 80]);
+  const stats = client.stats();
+  assert.equal(stats.requests, 3);
+  assert.equal(stats.retries, 2);
+  assert.equal(stats.rateLimited, 1);
+  assert.equal(stats.totalTokens, 6);
+});
+
+test('toolcall reports exhausted retries and stops when the request budget is spent', async () => {
+  const sleeps: number[] = [];
+  const request = { messages: [{ role: 'user', content: 'hi' }], tools: [tool()] };
+  const limited = createToolCallClient({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 1, baseDelayMs: 0, maxDelayMs: 10,
+    sleep: async (ms: number) => { sleeps.push(ms); },
+    fetchImpl: async () => new Response('{}', { status: 429 }),
+  });
+  await assert.rejects(() => limited.call(request),
+    (err) => codeOf(err) === API_SKILL_ERRORS.PLANNER_HTTP
+      && /tool call endpoint rate limited \(HTTP 429\) after 2 attempts/.test(messageOf(err)));
+  assert.deepEqual(sleeps, [0]);
+  assert.equal(limited.stats().requests, 2);
+  assert.equal(limited.stats().rateLimited, 2);
+
+  const budgeted = createToolCallClient({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 3, maxRequests: 1,
+    sleep: async () => { throw new Error('must not sleep'); },
+    fetchImpl: async () => new Response('{}', { status: 500 }),
+  });
+  await assert.rejects(() => budgeted.call(request), isCode(API_SKILL_ERRORS.BUDGET));
+  assert.equal(budgeted.stats().requests, 1);
+  assert.equal(budgeted.stats().retries, 0);
+
+  const offline = createToolCallClient({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 0,
+    fetchImpl: async () => { throw new Error('network down'); },
+  });
+  await assert.rejects(() => offline.call(request),
+    (err) => codeOf(err) === API_SKILL_ERRORS.PLANNER_HTTP && /tool call request failed: Error: network down/.test(messageOf(err)));
+});
+
+test('toolcall validates retry options', () => {
+  const base = { model: 'm', baseUrl: 'https://api.example.com' };
+  for (const maxRetries of [-1, 1.5, '1']) {
+    assert.throws(() => createToolCallClient({ ...base, maxRetries }), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  assert.throws(() => createToolCallClient({ ...base, baseDelayMs: -1 }), isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => createToolCallClient({ ...base, maxDelayMs: 0 }), isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => createToolCallClient({ ...base, sleep: null }), isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => createToolCallClient({ ...base, random: 'x' }), isCode(API_SKILL_ERRORS.INPUT));
+});
+
+test('toolcall fails fast on a 4xx, retries a repeated network failure and uses the default sleep', async () => {
+  const request = { messages: [{ role: 'user', content: 'hi' }], tools: [tool()] };
+  const rejected = createToolCallClient({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 4, sleep: async () => { throw new Error('no sleep'); },
+    fetchImpl: async () => new Response('{}', { status: 401 }),
+  });
+  await assert.rejects(() => rejected.call(request),
+    (err) => codeOf(err) === API_SKILL_ERRORS.PLANNER_HTTP && /returned HTTP 401$/.test(messageOf(err)));
+  assert.equal(rejected.stats().requests, 1);
+
+  let failures = 0;
+  const offline = createToolCallClient({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 1, baseDelayMs: 0, maxDelayMs: 1,
+    fetchImpl: async () => {
+      failures += 1;
+      if (failures === 1) throw new Error('reset');
+      throw new Error('reset again');
+    },
+  });
+  await assert.rejects(() => offline.call(request),
+    (err) => codeOf(err) === API_SKILL_ERRORS.PLANNER_HTTP
+      && /tool call request failed: Error: reset again \(attempt 2\)/.test(messageOf(err)));
+
+  let attempts = 0;
+  const recovered = createToolCallClient({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 1, baseDelayMs: 0, maxDelayMs: 1,
+    fetchImpl: async () => {
+      attempts += 1;
+      if (attempts === 1) return new Response('{}', { status: 503 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 });
+    },
+  });
+  assert.equal((await recovered.call(request)).content, 'ok');
+  assert.equal(recovered.stats().retries, 1);
 });

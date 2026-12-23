@@ -174,6 +174,19 @@ if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
 }
 const maxRequests = positiveInt('maxRequests', option('--max-requests', process.env.OPERON_LLM_MAX_REQUESTS ?? '160'));
 const maxTotalTokens = positiveInt('maxTotalTokens', option('--max-total-tokens', process.env.OPERON_LLM_MAX_TOTAL_TOKENS ?? '800000'));
+function retryOption(name, raw, fallback, minimum) {
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < minimum) {
+    console.error(`${name} must be an integer >= ${minimum}`);
+    process.exit(2);
+  }
+  return value;
+}
+
+const maxRetries = retryOption('maxRetries', process.env.OPERON_LLM_MAX_RETRIES, 4, 0);
+const baseDelayMs = retryOption('baseDelayMs', process.env.OPERON_LLM_BASE_DELAY_MS, 250, 0);
+const maxDelayMs = retryOption('maxDelayMs', process.env.OPERON_LLM_MAX_DELAY_MS, 8000, 1);
 const apiKey = process.env.DEEPSEEK_API_KEY ?? '';
 
 const config = {
@@ -187,6 +200,9 @@ const config = {
   temperature,
   maxRequests,
   maxTotalTokens,
+  maxRetries,
+  baseDelayMs,
+  maxDelayMs,
   counts: loaded,
   functionDocs: docCounts,
 };
@@ -211,6 +227,9 @@ if (apiKey.trim() === '') {
     temperature,
     maxRequests,
     maxTotalTokens,
+    maxRetries,
+    baseDelayMs,
+    maxDelayMs,
   });
   const arm = await pkg.runBfclMultiTurnArm({
     client,

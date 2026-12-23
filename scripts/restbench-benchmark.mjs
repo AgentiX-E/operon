@@ -129,6 +129,29 @@ function summarize(catalog, tasks, predictions) {
   };
 }
 
+// Rate-limit-aware retry settings, shared by the planner, judge, answer and
+// embedding arms. HTTP 429 is a rate limit, not an exhausted account.
+function retryConfig(prefix, overrides = {}) {
+  const read = (suffix, fallback) => {
+    const raw = overrides[suffix] ?? process.env[`OPERON_${prefix}_${suffix}`];
+    if (raw === undefined || raw === '') return fallback;
+    return Number(raw);
+  };
+  const maxRetries = read('MAX_RETRIES', 4);
+  const baseDelayMs = read('BASE_DELAY_MS', 250);
+  const maxDelayMs = read('MAX_DELAY_MS', 8000);
+  if (!Number.isInteger(maxRetries) || maxRetries < 0) {
+    throw new Error(`OPERON_${prefix}_MAX_RETRIES must be a non-negative integer`);
+  }
+  if (!Number.isInteger(baseDelayMs) || baseDelayMs < 0) {
+    throw new Error(`OPERON_${prefix}_BASE_DELAY_MS must be a non-negative integer`);
+  }
+  if (!Number.isInteger(maxDelayMs) || maxDelayMs < 1) {
+    throw new Error(`OPERON_${prefix}_MAX_DELAY_MS must be a positive integer`);
+  }
+  return { maxRetries, baseDelayMs, maxDelayMs };
+}
+
 function envBool(name, fallback) {
   const raw = process.env[name];
   if (raw === undefined || raw === '') return fallback;
@@ -213,6 +236,7 @@ async function llmArm(datasets) {
   if (!Number.isInteger(maxRepairRounds) || maxRepairRounds < 0 || maxRepairRounds > repairLimit) {
     throw new Error(`OPERON_LLM_MAX_REPAIR_ROUNDS must be an integer in [0, ${repairLimit}]`);
   }
+  const retry = retryConfig('LLM');
   const client = pkg.createChatClient({
     provider: process.env.OPERON_LLM_PROVIDER ?? 'deepseek',
     model: process.env.OPERON_LLM_MODEL ?? 'deepseek-chat',
@@ -224,6 +248,7 @@ async function llmArm(datasets) {
     responseFormat,
     maxRequests,
     maxTotalTokens,
+    ...retry,
   });
   const planner = pkg.createChatPlanner(client, {
     provider: client.provider,
@@ -406,7 +431,7 @@ async function llmArm(datasets) {
   }
   return {
     status: 'measured', limit, maxRequests, maxTotalTokens,
-    budget: { maxTokensPerCall: perCallTokens, timeoutMs, temperature, responseFormat, maxRepairRounds },
+    budget: { maxTokensPerCall: perCallTokens, timeoutMs, temperature, responseFormat, maxRepairRounds, ...retry },
     stats: client.stats(), arms,
   };
 }
@@ -419,8 +444,10 @@ async function embedArm(datasets) {
   const rawBudget = process.env.OPERON_EMBED_MAX_TOTAL_TOKENS;
   const maxTotalTokens = rawBudget === undefined || rawBudget === '' ? undefined : Number(rawBudget);
   const timeoutMs = Number(process.env.OPERON_EMBED_TIMEOUT_MS ?? '30000');
+  const retry = retryConfig('EMBED');
   const client = pkg.createEmbeddingClient({
     baseUrl, model, apiKey, maxBatch: 64, timeoutMs,
+    ...retry,
     ...(maxTotalTokens === undefined ? {} : { maxTotalTokens }),
   });
   // The provider client is called only for texts not yet embedded, so the
@@ -470,7 +497,7 @@ async function embedArm(datasets) {
   return {
     status: 'measured',
     model,
-    budget: { maxTotalTokens: maxTotalTokens ?? null, timeoutMs },
+    budget: { maxTotalTokens: maxTotalTokens ?? null, timeoutMs, ...retry },
     stats: client.stats(),
     arms,
   };
@@ -503,6 +530,7 @@ async function answerArm(datasets) {
   const maxObservationChars = positive(Number(process.env.OPERON_ANSWER_MAX_OBSERVATION_CHARS ?? '4000'), 'OPERON_ANSWER_MAX_OBSERVATION_CHARS');
   const executorTimeoutMs = positive(Number(process.env.OPERON_ANSWER_TIMEOUT_MS ?? '15000'), 'OPERON_ANSWER_TIMEOUT_MS');
   const maxResponseBytes = positive(Number(process.env.OPERON_ANSWER_MAX_RESPONSE_BYTES ?? '65536'), 'OPERON_ANSWER_MAX_RESPONSE_BYTES');
+  const retry = retryConfig('LLM');
   const client = pkg.createChatClient({
     provider: process.env.OPERON_LLM_PROVIDER ?? 'deepseek',
     model: process.env.OPERON_LLM_MODEL ?? 'deepseek-chat',
@@ -514,6 +542,7 @@ async function answerArm(datasets) {
     responseFormat,
     maxRequests,
     maxTotalTokens,
+    ...retry,
   });
   const answerKey = process.env.OPERON_ANSWER_API_KEY;
   const authHeaders = {};
@@ -619,7 +648,7 @@ async function answerArm(datasets) {
     maxSteps,
     budget: {
       maxRequests, maxTotalTokens, maxTokensPerCall: perCallTokens, temperature,
-      responseFormat, timeoutMs, maxObservationChars, executorTimeoutMs, maxResponseBytes,
+      responseFormat, timeoutMs, maxObservationChars, executorTimeoutMs, maxResponseBytes, ...retry,
     },
     stats: client.stats(),
     arms,
