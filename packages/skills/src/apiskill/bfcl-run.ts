@@ -20,6 +20,10 @@ import type {
 } from '../types.js';
 
 export const BFCL_RUN_SCHEMA = 'operon.apiskill.bfcl-run/v1';
+// Measured tool-discipline prompt: opt-in guidance for hosts and harnesses
+// that need a conservative no-call policy on irrelevant requests. Pass it as
+// `systemPrompt`; a null system prompt keeps the official no-message protocol.
+export const BFCL_TOOL_DISCIPLINE_PROMPT = 'You are a precise function-calling assistant. Call a tool only when the user request requires it and an available tool can fulfil it. If no tool is needed or no available tool can satisfy the request, respond without calling any tool.';
 
 const SCORELESS_CATEGORIES = new Set(['irrelevance', 'live_relevance', 'live_irrelevance']);
 
