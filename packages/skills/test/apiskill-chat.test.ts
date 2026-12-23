@@ -134,7 +134,7 @@ test('chat client validates configuration and defaults', () => {
   assert.equal(typeof client.chat, 'function');
   assert.deepEqual(client.stats(), {
     schema: API_SKILL_CHAT_SCHEMA, provider: 'openai-compatible', model: 'm',
-    requests: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0,
+    requests: 0, retries: 0, rateLimited: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0,
     maxRequests: null, maxTotalTokens: null, remainingRequests: null, remainingTokens: null,
   });
 });
@@ -259,7 +259,7 @@ test('chat maps HTTP, network, timeout, size and shape failures to typed errors'
     return { body: { choices: [{ message: { content: '{}' } }] } };
   }));
   try {
-    const http = createChatClient({ model: 'm', baseUrl: `${server.baseUrl}/http-500` });
+    const http = createChatClient({ model: 'm', baseUrl: `${server.baseUrl}/http-500`, maxRetries: 0 });
     await assert.rejects(() => http.chat([{ role: 'user', content: 'x' }]),
       (err) => err instanceof PlannerError && err.code === API_SKILL_ERRORS.PLANNER_HTTP);
     const badJson = createChatClient({ model: 'm', baseUrl: `${server.baseUrl}/bad-json` });
@@ -279,10 +279,10 @@ test('chat maps HTTP, network, timeout, size and shape failures to typed errors'
       await assert.rejects(() => broken.chat([{ role: 'user', content: 'x' }]),
         isCode(API_SKILL_ERRORS.PLANNER_RESPONSE));
     }
-    const unreachable = createChatClient({ model: 'm', baseUrl: 'http://127.0.0.1:1' });
+    const unreachable = createChatClient({ model: 'm', baseUrl: 'http://127.0.0.1:1', maxRetries: 0 });
     await assert.rejects(() => unreachable.chat([{ role: 'user', content: 'x' }]),
       isCode(API_SKILL_ERRORS.PLANNER_HTTP));
-    const slow = createChatClient({ model: 'm', baseUrl: `${server.baseUrl}/slow`, timeoutMs: 30 });
+    const slow = createChatClient({ model: 'm', baseUrl: `${server.baseUrl}/slow`, timeoutMs: 30, maxRetries: 0 });
     await assert.rejects(() => slow.chat([{ role: 'user', content: 'x' }]),
       (err) => codeOf(err) === API_SKILL_ERRORS.PLANNER_HTTP && /timed out after 30ms/.test(messageOf(err)));
   } finally {
@@ -472,7 +472,7 @@ test('chat cancels an unread response body on a non-2xx status', async () => {
   let cancelled = false;
   let pulls = 0;
   const client = createChatClient({
-    model: 'm', baseUrl: 'https://api.example.com',
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 0,
     fetchImpl: async () => ({
       status: 503,
       headers: new Headers(),
@@ -512,4 +512,121 @@ test('chat keeps a reserved header name as own data', async () => {
   assert.equal(seen[0]!['__proto__'], 'kept');
   assert.equal(seen[0]!['x-test'], '1');
   assert.equal(Object.getPrototypeOf(seen[0]!), Object.prototype);
+});
+
+test('chat retries HTTP 429 and 5xx with Retry-After-aware backoff and reports retry counters', async () => {
+  const sleeps: number[] = [];
+  let attempt = 0;
+  const client = createChatClient({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 3, baseDelayMs: 100, maxDelayMs: 5000,
+    sleep: async (ms: number) => { sleeps.push(ms); }, random: () => 0,
+    fetchImpl: async () => {
+      attempt += 1;
+      if (attempt === 1) return new Response('{}', { status: 429, headers: { 'retry-after': '2' } });
+      if (attempt === 2) return new Response('{}', { status: 503 });
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '{"ok":true}' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+  });
+  const result = await client.chat([{ role: 'user', content: 'x' }]);
+  assert.deepEqual(result.content, '{"ok":true}');
+  assert.deepEqual(sleeps, [2000, 100]);
+  const stats = client.stats();
+  assert.equal(stats.requests, 3);
+  assert.equal(stats.retries, 2);
+  assert.equal(stats.rateLimited, 1);
+  assert.equal(stats.totalTokens, 5);
+});
+
+test('chat retries network failures and reports exhausted rate-limit and 5xx errors with attempt counts', async () => {
+  const sleeps: number[] = [];
+  let attempts = 0;
+  const network = createChatClient({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 1, baseDelayMs: 10, maxDelayMs: 100,
+    sleep: async (ms: number) => { sleeps.push(ms); }, random: () => 1,
+    fetchImpl: async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('reset');
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{}' } }] }), { status: 200 });
+    },
+  });
+  await network.chat([{ role: 'user', content: 'x' }]);
+  assert.deepEqual(sleeps, [15]);
+  assert.equal(network.stats().retries, 1);
+
+  const exhaustedSleeps: number[] = [];
+  const limited = createChatClient({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 2, baseDelayMs: 10, maxDelayMs: 100,
+    sleep: async (ms: number) => { exhaustedSleeps.push(ms); }, random: () => 0.5,
+    fetchImpl: async () => new Response('{}', { status: 429 }),
+  });
+  await assert.rejects(() => limited.chat([{ role: 'user', content: 'x' }]), (err) => {
+    assert.equal(codeOf(err), API_SKILL_ERRORS.PLANNER_HTTP);
+    assert.match(messageOf(err), /rate limited \(HTTP 429\) after 3 attempts/);
+    return true;
+  });
+  assert.deepEqual(exhaustedSleeps, [10, 20]);
+  assert.equal(limited.stats().requests, 3);
+  assert.equal(limited.stats().rateLimited, 3);
+  assert.equal(limited.stats().retries, 2);
+
+  const broken = createChatClient({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 1, baseDelayMs: 0, maxDelayMs: 10,
+    sleep: async () => {},
+    fetchImpl: async () => new Response('{}', { status: 502 }),
+  });
+  await assert.rejects(() => broken.chat([{ role: 'user', content: 'x' }]),
+    (err) => codeOf(err) === API_SKILL_ERRORS.PLANNER_HTTP && /returned HTTP 502 after 2 attempts/.test(messageOf(err)));
+
+  const offline = createChatClient({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 0, sleep: async () => {},
+    fetchImpl: async () => { throw new Error('no route'); },
+  });
+  await assert.rejects(() => offline.chat([{ role: 'user', content: 'x' }]),
+    (err) => codeOf(err) === API_SKILL_ERRORS.PLANNER_HTTP && /chat request failed: Error: no route/.test(messageOf(err)));
+});
+
+test('chat stops retrying when the request budget cannot fund another attempt', async () => {
+  const sleeps: number[] = [];
+  const client = createChatClient({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 4, maxRequests: 1,
+    sleep: async (ms: number) => { sleeps.push(ms); },
+    fetchImpl: async () => new Response('{}', { status: 503 }),
+  });
+  await assert.rejects(() => client.chat([{ role: 'user', content: 'x' }]), isCode(API_SKILL_ERRORS.BUDGET));
+  assert.deepEqual(sleeps, []);
+  assert.equal(client.stats().requests, 1);
+  assert.equal(client.stats().retries, 0);
+});
+
+test('chat validates retry options', () => {
+  const base = { model: 'm', baseUrl: 'https://api.example.com' };
+  for (const maxRetries of [-1, 1.5, '1']) {
+    assert.throws(() => createChatClient({ ...base, maxRetries }), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  for (const baseDelayMs of [-1, 1.5, '1']) {
+    assert.throws(() => createChatClient({ ...base, baseDelayMs }), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  for (const maxDelayMs of [0, -5, 1.5]) {
+    assert.throws(() => createChatClient({ ...base, maxDelayMs }), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  assert.throws(() => createChatClient({ ...base, sleep: 'no' }), isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => createChatClient({ ...base, random: 5 }), isCode(API_SKILL_ERRORS.INPUT));
+});
+
+test('chat fails fast on a non-retryable 4xx status without sleeping', async () => {
+  const sleeps: number[] = [];
+  const client = createChatClient({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 4,
+    sleep: async (ms: number) => { sleeps.push(ms); },
+    fetchImpl: async () => new Response('{}', { status: 400 }),
+  });
+  await assert.rejects(() => client.chat([{ role: 'user', content: 'x' }]),
+    (err) => codeOf(err) === API_SKILL_ERRORS.PLANNER_HTTP && /returned HTTP 400$/.test(messageOf(err)));
+  assert.deepEqual(sleeps, []);
+  assert.equal(client.stats().requests, 1);
+  assert.equal(client.stats().retries, 0);
+  assert.equal(client.stats().rateLimited, 0);
 });

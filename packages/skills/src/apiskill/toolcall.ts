@@ -8,12 +8,16 @@
 // `/chat/completions` request with those tools and parses `message.tool_calls`
 // defensively: an unparseable argument blob becomes an invalid call entry
 // (`valid: false`) that an evaluator or host can reject, never a thrown
-// transport failure and never an executed call. The API key lives only in the
-// Authorization header and is absent from errors and stats.
+// transport failure and never an executed call. HTTP 429 is a rate limit, not
+// an exhausted account: the client honours Retry-After and backs off
+// exponentially with jitter, counting every retry in its stats. The API key
+// lives only in the Authorization header and is absent from errors and stats.
 
 import { API_SKILL_ERRORS, PlannerError, inputError, isObject, deepFreeze, readBoundedText, cancelResponseBody } from './internal.js';
 import type { ResponseLike } from './internal.js';
 import { buildEndpointUrl, normalizeHttpHeaders, positiveIntOption } from './chat.js';
+import { nonNegativeIntOption, retryDelayMs } from './retry.js';
+import type { RetryPolicy } from './retry.js';
 import { toMcpTools } from './export.js';
 import type {
   OpenAIFunctionTool, ParsedToolCall, ToolCallClient, ToolCallResponse, ToolCallStats,
@@ -28,6 +32,9 @@ export const TOOL_CALL_DEFAULTS = Object.freeze({
   maxTokens: 1024,
   temperature: 0,
   toolChoice: 'auto',
+  maxRetries: 4,
+  baseDelayMs: 250,
+  maxDelayMs: 8000,
 });
 export const TOOL_CHOICES: ReadonlyArray<string> = Object.freeze(['auto', 'none', 'required']);
 
@@ -59,7 +66,15 @@ interface ToolCallClientOptions {
   fetchImpl?: unknown;
   maxRequests?: unknown;
   maxTotalTokens?: unknown;
+  maxRetries?: unknown;
+  baseDelayMs?: unknown;
+  maxDelayMs?: unknown;
+  sleep?: unknown;
+  random?: unknown;
 }
+
+type SleepImpl = (ms: number) => unknown;
+type RandomImpl = () => number;
 
 // Foreign function schemas (BFCL and similar datasets) use Python-ish type
 // names. Canonical JSON Schema names map to themselves; unknown names fall back
@@ -266,8 +281,9 @@ function parseToolCall(raw: unknown, index: number): ParsedToolCall {
  * Build a native tool-calling client. Required: `model`, `baseUrl`. Optional:
  * `provider`, `path`, `apiKey`, `headers`, `timeoutMs`, `maxResponseBytes`,
  * `maxTokens`, `temperature`, `toolChoice`, `fetchImpl`, `maxRequests`,
- * `maxTotalTokens`. Request budget is charged before the network is touched so
- * a failed attempt cannot escape accounting.
+ * `maxTotalTokens`, `maxRetries`, `baseDelayMs`, `maxDelayMs`, `sleep`,
+ * `random`. Request budget is charged before every attempt so a retried or
+ * failed request cannot escape accounting.
  */
 export function createToolCallClient(options: ToolCallClientOptions = {}): ToolCallClient {
   if (!isObject(options)) throw inputError('createToolCallClient needs an options object');
@@ -317,11 +333,31 @@ export function createToolCallClient(options: ToolCallClientOptions = {}): ToolC
   const maxRequests = rawMaxRequests === null ? null : positiveIntOption(rawMaxRequests, 'maxRequests');
   const rawMaxTotalTokens = options.maxTotalTokens === undefined ? null : options.maxTotalTokens;
   const maxTotalTokens = rawMaxTotalTokens === null ? null : positiveIntOption(rawMaxTotalTokens, 'maxTotalTokens');
+  const maxRetries = nonNegativeIntOption(
+    options.maxRetries === undefined ? TOOL_CALL_DEFAULTS.maxRetries : options.maxRetries, 'maxRetries',
+  );
+  const baseDelayMs = nonNegativeIntOption(
+    options.baseDelayMs === undefined ? TOOL_CALL_DEFAULTS.baseDelayMs : options.baseDelayMs, 'baseDelayMs',
+  );
+  const maxDelayMs = positiveIntOption(
+    options.maxDelayMs === undefined ? TOOL_CALL_DEFAULTS.maxDelayMs : options.maxDelayMs, 'maxDelayMs',
+  );
+  const rawSleep = options.sleep === undefined
+    ? (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); })
+    : options.sleep;
+  if (typeof rawSleep !== 'function') throw inputError('sleep must be a function');
+  const sleep = rawSleep as SleepImpl;
+  const rawRandom = options.random === undefined ? Math.random : options.random;
+  if (typeof rawRandom !== 'function') throw inputError('random must be a function');
+  const random = rawRandom as RandomImpl;
+  const policy: RetryPolicy = { maxRetries, baseDelayMs, maxDelayMs };
 
   const requestHeaders: Record<string, string> = { ...normalizeHttpHeaders(options.headers), 'content-type': 'application/json' };
   if (apiKey !== undefined) requestHeaders.authorization = `Bearer ${apiKey.trim()}`;
 
   let requests = 0;
+  let retries = 0;
+  let rateLimited = 0;
   let promptTokens = 0;
   let completionTokens = 0;
   let totalTokens = 0;
@@ -332,6 +368,8 @@ export function createToolCallClient(options: ToolCallClientOptions = {}): ToolC
     provider: providerName,
     model: modelName,
     requests,
+    retries,
+    rateLimited,
     promptTokens,
     completionTokens,
     totalTokens,
@@ -391,34 +429,62 @@ export function createToolCallClient(options: ToolCallClientOptions = {}): ToolC
       payload.tools = tools;
       payload.tool_choice = callChoice;
     }
-    requests += 1;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let text: string;
-    try {
-      const response = await fetchImpl(url, {
-        method: 'POST',
-        headers: requestHeaders,
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      if (response.status < 200 || response.status >= 300) {
+    let text = '';
+    for (let attempt = 0; ; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let response: FetchResponse | null = null;
+      let failure: { code: string; message: string } | null = null;
+      try {
+        requests += 1;
+        response = await fetchImpl(url, {
+          method: 'POST',
+          headers: requestHeaders,
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        if (response.status >= 200 && response.status < 300) {
+          const bounded = await readBoundedText(response, maxResponseBytes);
+          if (bounded.exceeded) {
+            throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE,
+              `tool call response exceeds ${maxResponseBytes} bytes`);
+          }
+          text = bounded.text;
+          break;
+        }
+        const status = response.status;
         await cancelResponseBody(response);
-        throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP,
-          `tool call endpoint returned HTTP ${response.status}`);
+        if (status !== 429 && status < 500) {
+          throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP, `tool call endpoint returned HTTP ${status}`);
+        }
+        if (status === 429) rateLimited += 1;
+        const suffix = attempt === 0 ? '' : ` after ${attempt + 1} attempts`;
+        failure = status === 429
+          ? {
+            code: API_SKILL_ERRORS.PLANNER_HTTP,
+            message: `tool call endpoint rate limited (HTTP 429)${suffix}`,
+          }
+          : {
+            code: API_SKILL_ERRORS.PLANNER_HTTP,
+            message: `tool call endpoint returned HTTP ${status}${suffix}`,
+          };
+      } catch (error) {
+        if (error instanceof PlannerError) throw error;
+        const reason = controller.signal.aborted ? `timed out after ${timeoutMs}ms` : `failed: ${String(error)}`;
+        const suffix = attempt === 0 ? '' : ` (attempt ${attempt + 1})`;
+        failure = { code: API_SKILL_ERRORS.PLANNER_HTTP, message: `tool call request ${reason}${suffix}` };
+        response = null;
+      } finally {
+        clearTimeout(timer);
       }
-      const bounded = await readBoundedText(response, maxResponseBytes);
-      if (bounded.exceeded) {
-        throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE,
-          `tool call response exceeds ${maxResponseBytes} bytes`);
+      if (failure === null || attempt >= maxRetries) {
+        throw new PlannerError(failure!.code, failure!.message);
       }
-      text = bounded.text;
-    } catch (error) {
-      if (error instanceof PlannerError) throw error;
-      const reason = controller.signal.aborted ? `timed out after ${timeoutMs}ms` : `failed: ${String(error)}`;
-      throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP, `tool call request ${reason}`);
-    } finally {
-      clearTimeout(timer);
+      if (maxRequests !== null && requests >= maxRequests) {
+        throw new PlannerError(API_SKILL_ERRORS.BUDGET, `tool call request budget of ${maxRequests} is exhausted`);
+      }
+      retries += 1;
+      await sleep(retryDelayMs(response, attempt, policy, random));
     }
     let data: unknown;
     try {

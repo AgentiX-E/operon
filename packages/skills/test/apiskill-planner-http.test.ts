@@ -202,7 +202,7 @@ test('HTTP planner maps transport, status and timeout failures without leaking s
   });
   try {
     const planner = createOpenAICompatiblePlanner({
-      model: 'm', baseUrl: failing.baseUrl, apiKey: 'sk-secret', path: '/chat/completions',
+      model: 'm', baseUrl: failing.baseUrl, apiKey: 'sk-secret', path: '/chat/completions', maxRetries: 0,
     });
     await assert.rejects(() => planner.propose(asProposeInput({ task: 't' })), (err) => {
       assert.equal(err instanceof PlannerError, true);
@@ -220,7 +220,7 @@ test('HTTP planner maps transport, status and timeout failures without leaking s
   const closed = await serve((_req, res) => { res.end(); });
   const closedUrl = closed.baseUrl;
   await closed.close();
-  const unreachable = createOpenAICompatiblePlanner({ model: 'm', baseUrl: closedUrl, timeoutMs: 2000 });
+  const unreachable = createOpenAICompatiblePlanner({ model: 'm', baseUrl: closedUrl, timeoutMs: 2000, maxRetries: 0 });
   await assert.rejects(() => unreachable.propose(asProposeInput({ task: 't' })), (err) => {
     assert.equal(codeOf(err), API_SKILL_ERRORS.PLANNER_HTTP);
     assert.match(messageOf(err), /planner request failed:/);
@@ -230,7 +230,7 @@ test('HTTP planner maps transport, status and timeout failures without leaking s
   // A handler that never answers trips the injected timeout.
   const slow = await serve(() => {});
   try {
-    const impatient = createOpenAICompatiblePlanner({ model: 'm', baseUrl: slow.baseUrl, timeoutMs: 20 });
+    const impatient = createOpenAICompatiblePlanner({ model: 'm', baseUrl: slow.baseUrl, timeoutMs: 20, maxRetries: 0 });
     await assert.rejects(() => impatient.propose(asProposeInput({ task: 't' })), (err) => {
       assert.equal(codeOf(err), API_SKILL_ERRORS.PLANNER_HTTP);
       assert.match(messageOf(err), /timed out after 20ms/);
@@ -338,7 +338,7 @@ test('HTTP planner composes with planSkill and falls back deterministically on p
   });
   try {
     const planner = createOpenAICompatiblePlanner({
-      provider: 'custom-provider', model: 'custom-model', baseUrl: server.baseUrl, apiKey: 'sk-hidden',
+      provider: 'custom-provider', model: 'custom-model', baseUrl: server.baseUrl, apiKey: 'sk-hidden', maxRetries: 0,
     });
     const planned = await planSkill({ catalog, task: 'get an order', planner });
     assert.equal(planned.ok, true);
@@ -415,7 +415,7 @@ test('HTTP planner cancels an unread response body on a non-2xx status', async (
   let cancelled = false;
   let pulls = 0;
   const planner = createOpenAICompatiblePlanner({
-    model: 'm', baseUrl: 'https://api.example.com',
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 0,
     fetchImpl: async () => ({
       status: 429,
       headers: new Headers(),
@@ -429,4 +429,78 @@ test('HTTP planner cancels an unread response body on a non-2xx status', async (
     (err) => codeOf(err) === API_SKILL_ERRORS.PLANNER_HTTP && /HTTP 429/.test(messageOf(err)));
   assert.equal(cancelled, true);
   assert.equal(pulls, 0);
+});
+
+test('HTTP planner retries 429 and 5xx with injectable backoff before succeeding or failing', async () => {
+  const sleeps: number[] = [];
+  let attempt = 0;
+  const planner = createOpenAICompatiblePlanner({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 2, baseDelayMs: 50, maxDelayMs: 1000,
+    sleep: async (ms: number) => { sleeps.push(ms); }, random: () => 1,
+    fetchImpl: async () => {
+      attempt += 1;
+      if (attempt === 1) return new Response('{}', { status: 429, headers: { 'retry-after': '1' } });
+      if (attempt === 2) return new Response('{}', { status: 503 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"schema":"ok"}' } }] }), { status: 200 });
+    },
+  });
+  const proposal = await planner.propose(asProposeInput({ task: 't' }));
+  assert.deepEqual(proposal, { schema: 'ok' });
+  assert.deepEqual(sleeps, [1000, 150]);
+
+  const exhausted = createOpenAICompatiblePlanner({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 1, baseDelayMs: 0, maxDelayMs: 10,
+    sleep: async () => {},
+    fetchImpl: async () => new Response('{}', { status: 500 }),
+  });
+  await assert.rejects(() => exhausted.propose(asProposeInput({ task: 't' })),
+    (err) => codeOf(err) === API_SKILL_ERRORS.PLANNER_HTTP
+      && /planner endpoint returned HTTP 500 after 2 attempts/.test(messageOf(err)));
+
+  const limited = createOpenAICompatiblePlanner({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 0, sleep: async () => {},
+    fetchImpl: async () => new Response('{}', { status: 429 }),
+  });
+  await assert.rejects(() => limited.propose(asProposeInput({ task: 't' })),
+    (err) => codeOf(err) === API_SKILL_ERRORS.PLANNER_HTTP
+      && /planner endpoint rate limited \(HTTP 429\)/.test(messageOf(err)));
+});
+
+test('HTTP planner validates retry options', () => {
+  const base = { model: 'm', baseUrl: 'https://api.example.com' };
+  for (const maxRetries of [-1, 1.5, '1']) {
+    assert.throws(() => createOpenAICompatiblePlanner({ ...base, maxRetries }), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  assert.throws(() => createOpenAICompatiblePlanner({ ...base, baseDelayMs: -1 }), isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => createOpenAICompatiblePlanner({ ...base, maxDelayMs: 0 }), isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => createOpenAICompatiblePlanner({ ...base, sleep: 'x' }), isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => createOpenAICompatiblePlanner({ ...base, random: 1 }), isCode(API_SKILL_ERRORS.INPUT));
+});
+
+test('HTTP planner fails fast on a 4xx, reports repeated network failures and uses the default sleep', async () => {
+  const rejected = createOpenAICompatiblePlanner({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 4, sleep: async () => { throw new Error('no sleep'); },
+    fetchImpl: async () => new Response('{}', { status: 403 }),
+  });
+  await assert.rejects(() => rejected.propose(asProposeInput({ task: 't' })),
+    (err) => codeOf(err) === API_SKILL_ERRORS.PLANNER_HTTP && /planner endpoint returned HTTP 403$/.test(messageOf(err)));
+
+  const offline = createOpenAICompatiblePlanner({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 1, baseDelayMs: 0, maxDelayMs: 1,
+    fetchImpl: async () => { throw new Error('reset'); },
+  });
+  await assert.rejects(() => offline.propose(asProposeInput({ task: 't' })),
+    (err) => codeOf(err) === API_SKILL_ERRORS.PLANNER_HTTP
+      && /planner request failed: Error: reset \(attempt 2\)/.test(messageOf(err)));
+
+  let attempts = 0;
+  const recovered = createOpenAICompatiblePlanner({
+    model: 'm', baseUrl: 'https://api.example.com', maxRetries: 1, baseDelayMs: 0, maxDelayMs: 1,
+    fetchImpl: async () => {
+      attempts += 1;
+      if (attempts === 1) return new Response('{}', { status: 429 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }), { status: 200 });
+    },
+  });
+  assert.deepEqual(await recovered.propose(asProposeInput({ task: 't' })), { ok: true });
 });

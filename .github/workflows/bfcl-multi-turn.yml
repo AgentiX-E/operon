@@ -22,17 +22,17 @@ on:
       limit:
         description: 'Items per category'
         required: false
-        default: '4'
+        default: '10'
         type: string
       max_requests:
         description: 'Hard chat request budget'
         required: false
-        default: '160'
+        default: '400'
         type: string
       max_total_tokens:
         description: 'Hard chat token budget'
         required: false
-        default: '800000'
+        default: '2000000'
         type: string
       model:
         description: 'Model id: deepseek-chat (non-reasoning) or deepseek-reasoner (reasoning)'
@@ -53,6 +53,21 @@ on:
         description: 'Per-request timeout in milliseconds'
         required: false
         default: '45000'
+        type: string
+      llm_max_retries:
+        description: 'Rate-limit/5xx retries per chat request (429 respects Retry-After)'
+        required: false
+        default: '4'
+        type: string
+      llm_base_delay_ms:
+        description: 'Exponential backoff base delay in milliseconds'
+        required: false
+        default: '250'
+        type: string
+      llm_max_delay_ms:
+        description: 'Exponential backoff ceiling in milliseconds'
+        required: false
+        default: '8000'
         type: string
 
 permissions:
@@ -119,6 +134,9 @@ jobs:
           OPERON_LLM_TIMEOUT_MS: ${{ inputs.timeout_ms }}
           OPERON_LLM_MAX_REQUESTS: ${{ inputs.max_requests }}
           OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
+          OPERON_LLM_MAX_RETRIES: ${{ inputs.llm_max_retries }}
+          OPERON_LLM_BASE_DELAY_MS: ${{ inputs.llm_base_delay_ms }}
+          OPERON_LLM_MAX_DELAY_MS: ${{ inputs.llm_max_delay_ms }}
         run: node scripts/bfcl-multi-turn-benchmark.mjs --out bfcl-multi-turn-report.json
 
       - name: Publish benchmark summary
@@ -133,12 +151,12 @@ jobs:
             const report = JSON.parse(fs.readFileSync('bfcl-multi-turn-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens`, '');
+              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}`, '');
             const arm = report.arm;
             if (arm) {
               const s = arm.client;
               lines.push(`arm: ${arm.status}; selected ${arm.selected}, attempted ${arm.attempted}, passed ${arm.passed}, failed ${arm.failed}, notRun ${arm.notRun}; accuracy ${arm.accuracy === null ? 'n/a' : arm.accuracy.toFixed(4)}; coverage ${arm.coverage.toFixed(4)}`,
-                `client: provider ${s.provider}, model ${s.model}, requests ${s.requests}/${s.maxRequests ?? 'unbounded'}, tokens ${s.totalTokens}/${s.maxTotalTokens ?? 'unbounded'}${arm.budgetError ? `; budget: ${arm.budgetError}` : ''}`, '',
+                `client: provider ${s.provider}, model ${s.model}, requests ${s.requests}/${s.maxRequests ?? 'unbounded'}, retries ${s.retries ?? 0}, rateLimited ${s.rateLimited ?? 0}, tokens ${s.totalTokens}/${s.maxTotalTokens ?? 'unbounded'}${arm.budgetError ? `; budget: ${arm.budgetError}` : ''}`, '',
                 '| category | total | attempted | passed | failed | notRun | accuracy | error types |', '|---|---|---|---|---|---|---|---|');
               for (const [name, c] of Object.entries(arm.categories)) {
                 const errors = Object.entries(c.errorsByType).map(([k, v]) => `${k}×${v}`).join(', ') || '—';

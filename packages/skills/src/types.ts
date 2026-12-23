@@ -199,6 +199,8 @@ export interface ToolCallStats {
   provider: string;
   model: string;
   requests: number;
+  retries: number;
+  rateLimited: number;
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
@@ -782,6 +784,8 @@ export interface ChatStats {
   provider: string;
   model: string;
   requests: number;
+  retries: number;
+  rateLimited: number;
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;

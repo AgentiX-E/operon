@@ -3,9 +3,11 @@
 // The planner contract (`planSkill`) receives `{ provider, model, propose }`;
 // this adapter builds that object for any endpoint that speaks the
 // `/chat/completions` request shape (OpenAI, DeepSeek, Zhipu and compatible
-// gateways) without importing a vendor SDK or logging the API key. The model
-// output is returned raw to `planSkill`, which parses, validates and falls
-// back to the deterministic composer when the proposal is not a valid skill.
+// gateways) without importing a vendor SDK or logging the API key. HTTP 429
+// and 5xx responses honour Retry-After and back off exponentially with jitter
+// before failing. The model output is returned raw to `planSkill`, which
+// parses, validates and falls back to the deterministic composer when the
+// proposal is not a valid skill.
 
 import {
   API_SKILL_ERRORS, PlannerError, inputError, isObject, readBoundedText, cancelResponseBody,
@@ -15,6 +17,8 @@ import {
   API_SKILL_PLANNER_PROMPT, buildEndpointUrl, normalizeHttpHeaders,
   normalizePlannerRepairInput, plannerUserContent, positiveIntOption,
 } from './chat.js';
+import { nonNegativeIntOption, retryDelayMs } from './retry.js';
+import type { RetryPolicy } from './retry.js';
 import type { HttpPlanner } from '../types.js';
 
 export const API_SKILL_HTTP_PLANNER_SCHEMA = 'operon.apiskill.planner-http/v1';
@@ -26,6 +30,9 @@ export const HTTP_PLANNER_DEFAULTS = Object.freeze({
   maxTokens: 4096,
   temperature: 0,
   responseFormat: true,
+  maxRetries: 4,
+  baseDelayMs: 250,
+  maxDelayMs: 8000,
 });
 
 interface FetchResponse extends ResponseLike {
@@ -47,7 +54,15 @@ interface OpenAICompatiblePlannerOptions {
   temperature?: unknown;
   responseFormat?: unknown;
   fetchImpl?: unknown;
+  maxRetries?: unknown;
+  baseDelayMs?: unknown;
+  maxDelayMs?: unknown;
+  sleep?: unknown;
+  random?: unknown;
 }
+
+type SleepImpl = (ms: number) => unknown;
+type RandomImpl = () => number;
 
 function isFetchLike(value: unknown): value is FetchLike {
   return typeof value === 'function';
@@ -74,7 +89,8 @@ function parseContent(content: unknown): Record<string, unknown> {
  * Build a planner from an OpenAI-compatible chat-completions endpoint.
  * Required: `model`, `baseUrl`. Optional: `provider`, `path`, `apiKey`,
  * `headers`, `timeoutMs`, `maxResponseBytes`, `maxTokens`, `temperature`,
- * `responseFormat`, `fetchImpl`.
+ * `responseFormat`, `fetchImpl`, `maxRetries`, `baseDelayMs`, `maxDelayMs`,
+ * `sleep`, `random`.
  */
 export function createOpenAICompatiblePlanner(options: OpenAICompatiblePlannerOptions = {}): HttpPlanner {
   if (!isObject(options)) throw inputError('createOpenAICompatiblePlanner needs an options object');
@@ -121,6 +137,24 @@ export function createOpenAICompatiblePlanner(options: OpenAICompatiblePlannerOp
   const rawFetchImpl = options.fetchImpl === undefined ? globalThis.fetch : options.fetchImpl;
   if (!isFetchLike(rawFetchImpl)) throw inputError('fetchImpl must be a function');
   const fetchImpl: FetchLike = rawFetchImpl;
+  const maxRetries = nonNegativeIntOption(
+    options.maxRetries === undefined ? HTTP_PLANNER_DEFAULTS.maxRetries : options.maxRetries, 'maxRetries',
+  );
+  const baseDelayMs = nonNegativeIntOption(
+    options.baseDelayMs === undefined ? HTTP_PLANNER_DEFAULTS.baseDelayMs : options.baseDelayMs, 'baseDelayMs',
+  );
+  const maxDelayMs = positiveIntOption(
+    options.maxDelayMs === undefined ? HTTP_PLANNER_DEFAULTS.maxDelayMs : options.maxDelayMs, 'maxDelayMs',
+  );
+  const rawSleep = options.sleep === undefined
+    ? (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); })
+    : options.sleep;
+  if (typeof rawSleep !== 'function') throw inputError('sleep must be a function');
+  const sleep = rawSleep as SleepImpl;
+  const rawRandom = options.random === undefined ? Math.random : options.random;
+  if (typeof rawRandom !== 'function') throw inputError('random must be a function');
+  const random = rawRandom as RandomImpl;
+  const policy: RetryPolicy = { maxRetries, baseDelayMs, maxDelayMs };
 
   const requestHeaders: Record<string, string> = { ...normalizeHttpHeaders(options.headers), 'content-type': 'application/json' };
   if (apiKey !== undefined) requestHeaders.authorization = `Bearer ${apiKey.trim()}`;
@@ -143,33 +177,51 @@ export function createOpenAICompatiblePlanner(options: OpenAICompatiblePlannerOp
     };
     if (responseFormat) payload.response_format = { type: 'json_object' };
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let text: string;
-    try {
-      const response = await fetchImpl(url, {
-        method: 'POST',
-        headers: requestHeaders,
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      if (response.status < 200 || response.status >= 300) {
+    let text = '';
+    for (let attempt = 0; ; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let response: FetchResponse | null = null;
+      let failure: string | null = null;
+      try {
+        response = await fetchImpl(url, {
+          method: 'POST',
+          headers: requestHeaders,
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        if (response.status >= 200 && response.status < 300) {
+          const bounded = await readBoundedText(response, maxResponseBytes);
+          if (bounded.exceeded) {
+            throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE,
+              `planner response exceeds ${maxResponseBytes} bytes`);
+          }
+          text = bounded.text;
+          break;
+        }
+        const status = response.status;
         await cancelResponseBody(response);
-        throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP,
-          `planner endpoint returned HTTP ${response.status}`);
+        if (status !== 429 && status < 500) {
+          throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP,
+            `planner endpoint returned HTTP ${status}`);
+        }
+        const suffix = attempt === 0 ? '' : ` after ${attempt + 1} attempts`;
+        failure = status === 429
+          ? `planner endpoint rate limited (HTTP 429)${suffix}`
+          : `planner endpoint returned HTTP ${status}${suffix}`;
+      } catch (error) {
+        if (error instanceof PlannerError) throw error;
+        const reason = controller.signal.aborted ? `timed out after ${timeoutMs}ms` : `failed: ${String(error)}`;
+        const suffix = attempt === 0 ? '' : ` (attempt ${attempt + 1})`;
+        failure = `planner request ${reason}${suffix}`;
+        response = null;
+      } finally {
+        clearTimeout(timer);
       }
-      const bounded = await readBoundedText(response, maxResponseBytes);
-      if (bounded.exceeded) {
-        throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE,
-          `planner response exceeds ${maxResponseBytes} bytes`);
+      if (failure === null || attempt >= maxRetries) {
+        throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP, failure!);
       }
-      text = bounded.text;
-    } catch (error) {
-      if (error instanceof PlannerError) throw error;
-      const reason = controller.signal.aborted ? `timed out after ${timeoutMs}ms` : `failed: ${String(error)}`;
-      throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP, `planner request ${reason}`);
-    } finally {
-      clearTimeout(timer);
+      await sleep(retryDelayMs(response, attempt, policy, random));
     }
     let data: unknown;
     try {
