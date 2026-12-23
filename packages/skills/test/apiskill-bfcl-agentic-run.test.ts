@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import {
   API_SKILL_ERRORS, BFCL_AGENTIC_CATEGORIES, BFCL_AGENTIC_INFERENCE_ERROR,
   BFCL_AGENTIC_MAX_STEPS, BFCL_AGENTIC_NO_LAST_MESSAGE, BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT,
-  BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL, BFCL_MEMORY_INSTRUCTION_UNIFIED,
+  BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL, BFCL_MEMORY_INSTRUCTION_UNIFIED, BFCL_MEMORY_PROTOCOL_PROMPT,
   BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor,
   evaluateBfclAgenticEntry, runBfclAgenticArm,
 } from '../dist/index.js';
@@ -751,4 +751,10 @@ test('runBfclAgenticArm rejects mixed memory backends and class mismatches', asy
   await assert.rejects(
     runBfclAgenticArm({ client: stubClient, items: [scored({ category: 'memory_vector' })] }), isInput,
   );
+});
+
+test('BFCL_MEMORY_PROTOCOL_PROMPT is pinned', () => {
+  assert.ok(BFCL_MEMORY_PROTOCOL_PROMPT.startsWith('Memory protocol (follow strictly):\n1.'));
+  assert.equal(sha256(BFCL_MEMORY_PROTOCOL_PROMPT),
+    '2c2db1c5ba00c7b7489f7a76d8d9ee9ee871c06da6678ecbbcaf854ad7018b7c');
 });
