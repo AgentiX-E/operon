@@ -85,16 +85,33 @@ function bindArguments(
   return args;
 }
 
+/**
+ * Host-provided services for API classes that need an external capability.
+ * `MemoryAPI_vector` embeds text through `embed` (OpenAI-compatible client or
+ * the deterministic hashed fallback); classes that need nothing ignore it.
+ */
+export interface BfclWorldServices {
+  embed?: (texts: readonly string[]) => Promise<ReadonlyArray<readonly number[]>>;
+}
+
+function isPromiseLike(value: unknown): value is Promise<unknown> {
+  return typeof value === 'object' && value !== null
+    && typeof (value as { then?: unknown }).then === 'function';
+}
+
 export class BfclApiClass {
   [key: string]: unknown;
 
   static signatures: Readonly<Record<string, MethodSignature>> = Object.freeze({});
 
+  /** Optional hook for services; asynchronous classes override it. */
+  _configureServices(_services: BfclWorldServices): void {}
+
   invoke(
     name: string,
     positional: readonly unknown[] = [],
     keywords: Readonly<Record<string, unknown>> = {},
-  ): string {
+  ): string | Promise<string> {
     if (BLOCKED_NAMES.has(name)) {
       return `Error during execution: Function call ${name} is not allowed.`;
     }
@@ -108,7 +125,9 @@ export class BfclApiClass {
       const qualified = `${ctorName}.${name}`;
       const args = bindArguments(qualified, signatures[name]!, positional, keywords);
       const method = this[name] as (...invokeArgs: unknown[]) => unknown;
-      return resultString(Reflect.apply(method, this, args));
+      const outcome = Reflect.apply(method, this, args) as unknown;
+      if (isPromiseLike(outcome)) return outcome.then(resultString);
+      return resultString(outcome);
     } catch (error) {
       return `Error during execution: ${error instanceof Error ? error.message : String(error)}`;
     }
