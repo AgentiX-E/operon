@@ -134,6 +134,13 @@ export {
   BFCL_AGENTIC_SCHEMA, BFCL_AGENTIC_ANSWER_NOT_FOUND, standardizeAgenticText, evaluateBfclAgentic,
 } from './bfcl-agentic.js';
 export { BFCL_MEMORY_REC_SUM_MAX_ENTRY_LENGTH, MemoryAPI_rec_sum } from './bfcl-exec-memory.js';
+export {
+  BFCL_AGENTIC_RUN_SCHEMA, BFCL_AGENTIC_MAX_STEPS, BFCL_AGENTIC_CATEGORY, BFCL_AGENTIC_CATEGORIES,
+  BFCL_MEMORY_SCENARIOS, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_UNIFIED,
+  BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT,
+  BFCL_AGENTIC_INFERENCE_ERROR, BFCL_AGENTIC_NO_LAST_MESSAGE,
+  buildBfclMemorySystemPrompt, evaluateBfclAgenticEntry, runBfclAgenticArm,
+} from './bfcl-agentic-run.js';
 export { BfclApiClass } from './bfcl-exec-base.js';
 export { parseBfclCallString } from './bfcl-call-string.js';
 export {

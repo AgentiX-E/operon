@@ -30,6 +30,9 @@
     "bfcl-multi-turn.yml": [
       "llm"
     ],
+    "bfcl-agentic.yml": [
+      "llm"
+    ],
     "judge-paired.yml": [
       "llm"
     ]
@@ -85,7 +88,19 @@
       "tool_choice": "",
       "timeout_ms": "45000"
     },
-    "judge-paired.yml": {}
+    "judge-paired.yml": {},
+    "bfcl-agentic.yml": {
+      "scenarios": "student,customer,healthcare,finance,notetaker",
+      "limit_per_scenario": "5",
+      "max_requests": "1500",
+      "max_total_tokens": "6000000",
+      "model": "deepseek-chat",
+      "temperature": "0",
+      "max_tokens_per_call": "512",
+      "system_prompt": "",
+      "tool_choice": "",
+      "timeout_ms": "45000"
+    }
   },
   "floors": {
     "restbench": {

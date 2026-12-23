@@ -1,0 +1,279 @@
+#!/usr/bin/env node
+// BFCL v4 agentic memory benchmark arm (recursive-summarization backend).
+//
+// Reads the pinned official BFCL v4 memory dataset, answer list, tool
+// documents and per-scenario prerequisite conversations from `--dataset
+// <dir>` (files at the pinned gorilla commit, verified by SHA-256 in the
+// workflow), resolves the memory backend exactly like upstream
+// `process_memory_test_case` (class `MemoryAPI_rec_sum`, prerequisite
+// conversations first, `memory` ids rewritten to `memory_rec_sum`), drives
+// the provider-agnostic tool-call client with explicit request/token budgets
+// and writes a JSON report. The API key is read from `DEEPSEEK_API_KEY`,
+// passed only to the client, and never printed or written into the report.
+
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '..');
+const pkg = await import(pathToFileURL(path.join(ROOT, 'packages', 'skills', 'dist', 'index.js')).href);
+
+const args = process.argv.slice(2);
+const option = (name, fallback = null) => {
+  const index = args.indexOf(name);
+  return index !== -1 && args[index + 1] !== undefined ? args[index + 1] : fallback;
+};
+
+const SCENARIOS = ['student', 'customer', 'healthcare', 'finance', 'notetaker'];
+const CATEGORY = 'memory_rec_sum';
+const MEMORY_ROWS = 155;
+const ANSWER_ROWS = 155;
+const FUNC_DOCS = 5;
+const FUNC_NAMES = ['memory_append', 'memory_update', 'memory_clear', 'memory_replace', 'memory_retrieve'];
+
+function positiveInt(name, raw) {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) {
+    console.error(`${name} must be a positive integer`);
+    process.exit(2);
+  }
+  return value;
+}
+
+function readJsonLines(file) {
+  return fs.readFileSync(file, 'utf8').split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line));
+}
+
+function readScenarioRows(file, scenario, expectedTurns) {
+  const rows = readJsonLines(file);
+  if (rows.length === 0) throw new Error(`${file}: no rows for scenario ${scenario}`);
+  if (!rows[0].id.endsWith('-0')) throw new Error(`${file}: first row id ${String(rows[0].id)} does not start a scenario`);
+  for (const row of rows) {
+    if (typeof row.id !== 'string' || !row.id.includes('prereq')) {
+      throw new Error(`${file}: prereq row id ${String(row.id)} is not a prereq id`);
+    }
+    if (row.scenario !== scenario) {
+      throw new Error(`${file}: row ${row.id} scenario ${String(row.scenario)} != ${scenario}`);
+    }
+    if (!Array.isArray(row.question) || row.question.length === 0) {
+      throw new Error(`${file}:${row.id}: question has no turn list`);
+    }
+    if (expectedTurns !== undefined && row.question.length !== expectedTurns) {
+      throw new Error(`${file}:${row.id}: expected ${expectedTurns} turns, got ${row.question.length}`);
+    }
+    for (const turn of row.question) {
+      if (!Array.isArray(turn) || turn.length === 0) {
+        throw new Error(`${file}:${row.id}: question turn is not a non-empty message list`);
+      }
+      for (const message of turn) {
+        if (typeof message?.role !== 'string' || typeof message?.content !== 'string') {
+          throw new Error(`${file}:${row.id}: question message needs string role and content`);
+        }
+      }
+    }
+  }
+  return rows;
+}
+
+const datasetRoot = option('--dataset', process.env.BFCL_ROOT ?? '/tmp/bfcl-agentic-data');
+const outFile = option('--out', null);
+const rawScenarios = option('--scenarios', process.env.BFCL_SCENARIOS ?? SCENARIOS.join(','));
+const scenarios = [...new Set(rawScenarios.split(',').map((name) => name.trim()).filter((name) => name !== ''))];
+if (scenarios.length === 0) throw new Error('--scenarios needs at least one BFCL memory scenario');
+for (const scenario of scenarios) {
+  if (!SCENARIOS.includes(scenario)) throw new Error(`unknown BFCL memory scenario ${scenario}`);
+}
+const limitPerScenario = positiveInt(
+  'limitPerScenario', option('--limit-per-scenario', process.env.BFCL_LIMIT_PER_SCENARIO ?? '5'),
+);
+
+const docRows = readJsonLines(path.join(datasetRoot, 'multi_turn_func_doc', 'memory_rec_sum.json'));
+if (docRows.length !== FUNC_DOCS) {
+  throw new Error(`memory_rec_sum.json: expected ${FUNC_DOCS} function docs, got ${docRows.length}`);
+}
+for (const doc of docRows) {
+  if (typeof doc.name !== 'string' || !FUNC_NAMES.includes(doc.name)) {
+    throw new Error(`memory_rec_sum.json: unexpected function doc ${String(doc.name)}`);
+  }
+}
+
+const memoryRows = readJsonLines(path.join(datasetRoot, 'BFCL_v4_memory.json'));
+if (memoryRows.length !== MEMORY_ROWS) {
+  throw new Error(`BFCL_v4_memory.json: expected ${MEMORY_ROWS} rows, got ${memoryRows.length}`);
+}
+const answerRows = readJsonLines(path.join(datasetRoot, 'possible_answer', 'BFCL_v4_memory.json'));
+if (answerRows.length !== ANSWER_ROWS) {
+  throw new Error(`possible_answer/BFCL_v4_memory.json: expected ${ANSWER_ROWS} rows, got ${answerRows.length}`);
+}
+const answers = new Map();
+for (const row of answerRows) {
+  if (typeof row.id !== 'string' || !Array.isArray(row.ground_truth) || row.ground_truth.length === 0
+    || !row.ground_truth.every((answer) => typeof answer === 'string')) {
+    throw new Error(`possible_answer/BFCL_v4_memory.json:${String(row.id)}: ground_truth must be non-empty strings`);
+  }
+  answers.set(row.id, row.ground_truth);
+}
+
+const prereqItems = [];
+const prereqCounts = {};
+for (const scenario of scenarios) {
+  const rows = readScenarioRows(
+    path.join(datasetRoot, 'memory_prereq_conversation', `memory_${scenario}.json`), scenario,
+  );
+  prereqCounts[scenario] = rows.length;
+  for (const row of rows) {
+    prereqItems.push({
+      id: row.id.replace('memory', CATEGORY),
+      category: CATEGORY,
+      scenario,
+      isPrereq: true,
+      question: row.question,
+      involvedClasses: ['MemoryAPI_rec_sum'],
+      functions: docRows,
+      possibleAnswers: [],
+    });
+  }
+}
+
+const testItems = [];
+const testCounts = {};
+for (const scenario of scenarios) {
+  const seen = new Map();
+  let selected = 0;
+  for (const row of memoryRows) {
+    if (row.scenario === undefined) throw new Error(`BFCL_v4_memory.json:${String(row.id)}: scenario is missing`);
+    if (!SCENARIOS.includes(row.scenario)) {
+      throw new Error(`BFCL_v4_memory.json:${String(row.id)}: unknown scenario ${String(row.scenario)}`);
+    }
+    if (row.scenario !== scenario) continue;
+    seen.set(scenario, (seen.get(scenario) ?? 0) + 1);
+    if (selected >= limitPerScenario) continue;
+    if (typeof row.id !== 'string' || !row.id.startsWith('memory_')) {
+      throw new Error(`BFCL_v4_memory.json: row id ${String(row.id)} does not belong to the memory dataset`);
+    }
+    if (!Array.isArray(row.question) || row.question.length !== 1) {
+      throw new Error(`BFCL_v4_memory.json:${row.id}: expected exactly one question turn`);
+    }
+    const groundTruth = answers.get(row.id);
+    if (groundTruth === undefined) throw new Error(`BFCL_v4_memory.json:${row.id}: no ground truth entry`);
+    testItems.push({
+      id: row.id.replace('memory', CATEGORY),
+      category: CATEGORY,
+      scenario,
+      isPrereq: false,
+      question: row.question,
+      involvedClasses: ['MemoryAPI_rec_sum'],
+      functions: docRows,
+      possibleAnswers: groundTruth,
+    });
+    selected += 1;
+  }
+  testCounts[scenario] = { total: seen.get(scenario) ?? 0, selected };
+}
+const items = [...prereqItems, ...testItems];
+
+const model = option('--model', process.env.OPERON_LLM_MODEL ?? 'deepseek-chat').trim();
+const baseUrl = option('--base-url', process.env.OPERON_LLM_BASE_URL ?? 'https://api.deepseek.com/v1').trim();
+const timeoutMs = positiveInt('timeoutMs', option('--timeout-ms', process.env.OPERON_LLM_TIMEOUT_MS ?? '45000'));
+const maxTokens = positiveInt('maxTokens', option('--max-tokens', process.env.OPERON_LLM_MAX_TOKENS_PER_CALL ?? '512'));
+const temperature = Number(option('--temperature', process.env.OPERON_LLM_TEMPERATURE ?? '0'));
+if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
+  console.error('--temperature must be a number in [0, 2]');
+  process.exit(2);
+}
+const maxRequests = positiveInt('maxRequests', option('--max-requests', process.env.OPERON_LLM_MAX_REQUESTS ?? '1500'));
+const maxTotalTokens = positiveInt(
+  'maxTotalTokens', option('--max-total-tokens', process.env.OPERON_LLM_MAX_TOTAL_TOKENS ?? '6000000'),
+);
+const rawSystemPrompt = option('--system-prompt', process.env.OPERON_BFCL_SYSTEM_PROMPT ?? '');
+const systemPrompt = rawSystemPrompt === '@tool_discipline'
+  ? pkg.BFCL_TOOL_DISCIPLINE_PROMPT
+  : rawSystemPrompt.trim() === '' ? null : rawSystemPrompt;
+const rawToolChoice = option('--tool-choice', process.env.OPERON_BFCL_TOOL_CHOICE ?? '').trim();
+if (rawToolChoice !== '' && !['auto', 'none', 'required'].includes(rawToolChoice)) {
+  console.error('--tool-choice must be auto, none or required');
+  process.exit(2);
+}
+const toolChoice = rawToolChoice === '' ? null : rawToolChoice;
+const systemPromptHash = systemPrompt === null
+  ? null : createHash('sha256').update(systemPrompt).digest('hex');
+function retryOption(name, raw, fallback, minimum) {
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < minimum) {
+    console.error(`${name} must be an integer >= ${minimum}`);
+    process.exit(2);
+  }
+  return value;
+}
+
+const maxRetries = retryOption('maxRetries', process.env.OPERON_LLM_MAX_RETRIES, 4, 0);
+const baseDelayMs = retryOption('baseDelayMs', process.env.OPERON_LLM_BASE_DELAY_MS, 250, 0);
+const maxDelayMs = retryOption('maxDelayMs', process.env.OPERON_LLM_MAX_DELAY_MS, 8000, 1);
+const apiKey = process.env.DEEPSEEK_API_KEY ?? '';
+
+const config = {
+  dataset: datasetRoot,
+  scenarios,
+  limitPerScenario,
+  model,
+  baseUrl,
+  timeoutMs,
+  maxTokensPerCall: maxTokens,
+  temperature,
+  maxRequests,
+  maxTotalTokens,
+  maxRetries,
+  baseDelayMs,
+  maxDelayMs,
+  systemPrompt,
+  systemPromptHash,
+  toolChoice,
+  counts: { prereq: prereqItems.length, tests: testItems.length, scenarios: testCounts, prereqScenarios: prereqCounts },
+  functionDocs: docRows.length,
+};
+
+let report;
+if (apiKey.trim() === '') {
+  report = {
+    schema: 'operon.benchmark.bfcl-agentic/v1',
+    status: 'not-run',
+    reason: 'DEEPSEEK_API_KEY is not set',
+    config,
+    arm: null,
+  };
+} else {
+  const client = pkg.createToolCallClient({
+    provider: 'deepseek',
+    model,
+    baseUrl,
+    apiKey,
+    timeoutMs,
+    maxTokens,
+    temperature,
+    maxRequests,
+    maxTotalTokens,
+    maxRetries,
+    baseDelayMs,
+    maxDelayMs,
+    ...(toolChoice === null ? {} : { toolChoice }),
+  });
+  const arm = await pkg.runBfclAgenticArm({
+    client,
+    items,
+    scenarios,
+    limitPerScenario,
+    systemPrompt,
+    toolChoice,
+  });
+  report = { schema: 'operon.benchmark.bfcl-agentic/v1', status: 'completed', config, arm };
+}
+
+const serialized = `${JSON.stringify(report, null, 2)}\n`;
+if (apiKey.trim() !== '' && serialized.includes(apiKey.trim())) {
+  throw new Error('refusing to write report: API key appeared in serialized output');
+}
+if (outFile !== null) fs.writeFileSync(outFile, serialized);
+process.stdout.write(serialized);

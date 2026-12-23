@@ -1,0 +1,177 @@
+name: bfcl-agentic
+
+# BFCL v4 agentic memory (recursive-summarization backend) on a GitHub-hosted runner.
+#
+# Downloads the pinned official BFCL v4 memory files (dataset, possible
+# answers, memory tool documents and the five per-scenario prerequisite
+# conversations) at the referenced gorilla commit, verifies their SHA-256
+# sums, then drives the provider-agnostic native tool-call client with the
+# org-level `DEEPSEEK_API_KEY` secret under explicit request/token budgets.
+# Prerequisite episodes run first per scenario and flush the memory snapshot;
+# each scored entry starts from that snapshot and is judged by the parity
+# agentic answer checker. The key is never printed or written to the report.
+# Dispatch-only because the model arm spends tokens; `scenarios` and
+# `limit_per_scenario` cap cost.
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: 'Comma-separated memory scenarios (student, customer, healthcare, finance, notetaker)'
+        required: false
+        default: 'student,customer,healthcare,finance,notetaker'
+        type: string
+      limit_per_scenario:
+        description: 'Scored items per scenario'
+        required: false
+        default: '5'
+        type: string
+      max_requests:
+        description: 'Hard chat request budget'
+        required: false
+        default: '1500'
+        type: string
+      max_total_tokens:
+        description: 'Hard chat token budget'
+        required: false
+        default: '6000000'
+        type: string
+      model:
+        description: 'Model id: deepseek-chat (non-reasoning) or deepseek-reasoner (reasoning)'
+        required: false
+        default: 'deepseek-chat'
+        type: string
+      temperature:
+        description: 'Tool-call temperature'
+        required: false
+        default: '0'
+        type: string
+      max_tokens_per_call:
+        description: 'Per-call max_tokens'
+        required: false
+        default: '512'
+        type: string
+      system_prompt:
+        description: 'Optional extra system prompt text or @tool_discipline (empty = upstream prompt only)'
+        required: false
+        default: ''
+        type: string
+      tool_choice:
+        description: 'Per-request tool_choice: auto, none, required (empty = client default)'
+        required: false
+        default: ''
+        type: string
+      timeout_ms:
+        description: 'Per-request timeout in milliseconds'
+        required: false
+        default: '45000'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  bfcl-agentic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # Rate-limit retry policy is pinned in benchmarks/runner-config.json.
+      OPERON_LLM_MAX_RETRIES: '4'
+      OPERON_LLM_BASE_DELAY_MS: '250'
+      OPERON_LLM_MAX_DELAY_MS: '8000'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Download pinned official BFCL v4 memory files
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/bfcl-agentic"
+          mkdir -p "$dir/possible_answer" "$dir/multi_turn_func_doc" "$dir/memory_prereq_conversation"
+          base="https://raw.githubusercontent.com/ShishirPatil/gorilla/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/berkeley-function-call-leaderboard/bfcl_eval/data"
+          for file in BFCL_v4_memory.json; do
+            curl -fsSL --retry 3 -o "$dir/$file" "$base/$file"
+            curl -fsSL --retry 3 -o "$dir/possible_answer/$file" "$base/possible_answer/$file"
+          done
+          curl -fsSL --retry 3 -o "$dir/multi_turn_func_doc/memory_rec_sum.json" "$base/multi_turn_func_doc/memory_rec_sum.json"
+          for scenario in student customer healthcare finance notetaker; do
+            curl -fsSL --retry 3 -o "$dir/memory_prereq_conversation/memory_$scenario.json" "$base/memory_prereq_conversation/memory_$scenario.json"
+          done
+          cat > "$dir/SHA256SUMS" <<'SUMS'
+          40fc21d4528af53c6b44204def89e81515d0101654229e2c2e82bbf5f047b14f  BFCL_v4_memory.json
+          2355cf8d842f94af6bcb7bfa6ad2f9e472bc6d825d6ecd45702cfc41e27d7e5d  possible_answer/BFCL_v4_memory.json
+          4ceff946df00983c7f0b95d1b70ae402247f3312fb898bac9ecfa1de52f5a783  multi_turn_func_doc/memory_rec_sum.json
+          806ac91e558e3d933e526ecc0c286e417657f76a3c9b9073eef830a532eb4eb2  memory_prereq_conversation/memory_customer.json
+          3cef1f235667f479b8f45c7082247454b2129ee88fe4fbcdbc53fd2cdf495b75  memory_prereq_conversation/memory_finance.json
+          56e7bd7b2e7c01efe81f1e0be85149ea3886bb2d9cb59f90e9d9e27b91f4604d  memory_prereq_conversation/memory_healthcare.json
+          07f3239ef2e9e1421901f05d3c8192469fa129324e124a47bcb35ff9c7785c91  memory_prereq_conversation/memory_notetaker.json
+          e2d6c32e9e2671c61f682e845dcdafd9eee7c9f3e2d5da1615d3afd2aeecf2f0  memory_prereq_conversation/memory_student.json
+          SUMS
+          (cd "$dir" && sha256sum -c SHA256SUMS)
+
+      - name: Run budgeted BFCL agentic memory arm
+        env:
+          BFCL_ROOT: ${{ runner.temp }}/bfcl-agentic
+          BFCL_SCENARIOS: ${{ inputs.scenarios }}
+          BFCL_LIMIT_PER_SCENARIO: ${{ inputs.limit_per_scenario }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          OPERON_LLM_BASE_URL: https://api.deepseek.com/v1
+          OPERON_LLM_MODEL: ${{ inputs.model }}
+          OPERON_LLM_TEMPERATURE: ${{ inputs.temperature }}
+          OPERON_LLM_MAX_TOKENS_PER_CALL: ${{ inputs.max_tokens_per_call }}
+          OPERON_LLM_TIMEOUT_MS: ${{ inputs.timeout_ms }}
+          OPERON_LLM_MAX_REQUESTS: ${{ inputs.max_requests }}
+          OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
+          OPERON_BFCL_SYSTEM_PROMPT: ${{ inputs.system_prompt }}
+          OPERON_BFCL_TOOL_CHOICE: ${{ inputs.tool_choice }}
+        run: node scripts/bfcl-agentic-benchmark.mjs --out bfcl-agentic-report.json
+
+      - name: Publish benchmark summary
+        if: always()
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const lines = ['# BFCL v4 agentic memory benchmark', ''];
+          if (!fs.existsSync('bfcl-agentic-report.json')) {
+            lines.push('report: missing');
+          } else {
+            const report = JSON.parse(fs.readFileSync('bfcl-agentic-report.json', 'utf8'));
+            const cfg = report.config;
+            lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
+              `scenarios: ${cfg.scenarios.join(', ')}; limit ${cfg.limitPerScenario}/scenario; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}`, '');
+            const arm = report.arm;
+            if (arm) {
+              const s = arm.client;
+              lines.push(`arm: ${arm.status}; scored entries selected ${arm.selected}, attempted ${arm.attempted}, passed ${arm.passed}, failed ${arm.failed}, notRun ${arm.notRun}; accuracy ${arm.accuracy === null ? 'n/a' : arm.accuracy.toFixed(4)}; coverage ${arm.coverage.toFixed(4)}`,
+                `prerequisites: total ${arm.prereq.total}, attempted ${arm.prereq.attempted}, completed ${arm.prereq.completed}, failed ${arm.prereq.failed}, notRun ${arm.prereq.notRun}`,
+                `client: provider ${s.provider}, model ${s.model}, requests ${s.requests}/${s.maxRequests ?? 'unbounded'}, retries ${s.retries ?? 0}, rateLimited ${s.rateLimited ?? 0}, tokens ${s.totalTokens}/${s.maxTotalTokens ?? 'unbounded'}${arm.budgetError ? `; budget: ${arm.budgetError}` : ''}`, '',
+                '| category | total | attempted | passed | failed | notRun | accuracy | error types |', '|---|---|---|---|---|---|---|---|');
+              for (const [name, c] of Object.entries(arm.categories)) {
+                const errors = Object.entries(c.errorsByType).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
+                lines.push(`| ${name} | ${c.total} | ${c.attempted} | ${c.passed} | ${c.failed} | ${c.notRun} | ${c.accuracy === null ? 'n/a' : c.accuracy.toFixed(4)} | ${errors} |`);
+              }
+              lines.push('', '| scenario | prereq total | completed | failed | notRun | snapshot SHA-256 |', '|---|---|---|---|---|---|');
+              for (const [name, sc] of Object.entries(arm.prereq.scenarios)) {
+                lines.push(`| ${name} | ${sc.total} | ${sc.completed} | ${sc.failed} | ${sc.notRun} | ${sc.snapshotDigest ?? 'n/a'} |`);
+              }
+              lines.push('');
+            }
+          }
+          fs.writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+          console.log(lines.join('\n'));
+          NODE
+
+      - name: Upload BFCL agentic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bfcl-agentic-report
+          path: bfcl-agentic-report.json
+          if-no-files-found: ignore
