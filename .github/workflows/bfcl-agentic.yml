@@ -192,6 +192,12 @@ jobs:
                   ? 'n/a' : `${sc.memoryEntries.core} / ${sc.memoryEntries.archival}`;
                 lines.push(`| ${name} | ${sc.total} | ${sc.completed} | ${sc.failed} | ${sc.notRun} | ${sc.snapshotDigest ?? 'n/a'} | ${entries} |`);
               }
+              lines.push('', '| scenario | prereq tool calls | prereq tool errors |', '|---|---|---|');
+              for (const [name, sc] of Object.entries(arm.prereq.scenarios)) {
+                const calls = Object.entries(sc.toolCalls ?? {}).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
+                const errs = Object.entries(sc.toolErrors ?? {}).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
+                lines.push(`| ${name} | ${calls} | ${errs} |`);
+              }
               if (arm.scenarios) {
                 lines.push('', '| scenario | total | attempted | passed | failed | notRun | accuracy | error types |',
                   '|---|---|---|---|---|---|---|---|');

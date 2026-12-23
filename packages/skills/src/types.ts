@@ -355,6 +355,10 @@ export interface BfclAgenticScenarioPrereqStats {
   memoryCharacters: number;
   /** Entry counts per split store; null for single-string backends. */
   memoryEntries: BfclAgenticMemoryEntries | null;
+  /** Tool-call counts by tool name across the scenario's completed prerequisites. */
+  toolCalls: Record<string, number>;
+  /** Tool results that start with the `Error during execution:` prefix, by tool name. */
+  toolErrors: Record<string, number>;
 }
 
 export interface BfclAgenticPrereqStats {
