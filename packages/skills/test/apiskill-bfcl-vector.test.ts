@@ -192,7 +192,7 @@ test('MemoryAPI_vector surfaces embedding service failures and dimension mismatc
       MemoryAPI_vector: { core_memory: { next_id: 1, store: { 0: 'a' } }, archival_memory: { next_id: 0, store: {} } },
     },
     services: {
-      embed: async (texts) => texts.map((text) => (text === 'a' ? [1, 0] : [1, 0, 0])),
+      embed: async (texts: readonly string[]) => texts.map((text: string) => (text === 'a' ? [1, 0] : [1, 0, 0])),
     },
   });
   assert.equal((await dims.executeAsync(["core_memory_retrieve(query='q')"]))[0],
