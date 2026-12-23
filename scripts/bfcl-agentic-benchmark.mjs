@@ -217,6 +217,12 @@ const systemPrompt = rawSystemPrompt === '@tool_discipline'
   : rawSystemPrompt === '@memory_protocol'
     ? pkg.BFCL_MEMORY_PROTOCOL_PROMPT
     : rawSystemPrompt.trim() === '' ? null : rawSystemPrompt;
+const rawReplayReasoning = option('--replay-reasoning', process.env.OPERON_BFCL_REPLAY_REASONING ?? 'never').trim();
+if (rawReplayReasoning !== 'never' && rawReplayReasoning !== 'always') {
+  console.error('--replay-reasoning must be never or always');
+  process.exit(2);
+}
+const replayReasoning = rawReplayReasoning === 'always';
 const rawToolChoice = option('--tool-choice', process.env.OPERON_BFCL_TOOL_CHOICE ?? '').trim();
 if (rawToolChoice !== '' && !['auto', 'none', 'required'].includes(rawToolChoice)) {
   console.error('--tool-choice must be auto, none or required');
@@ -258,6 +264,7 @@ const config = {
   maxDelayMs,
   systemPrompt,
   systemPromptHash,
+  replayReasoning,
   toolChoice,
   counts: { prereq: prereqItems.length, tests: testItems.length, scenarios: testCounts, prereqScenarios: prereqCounts },
   functionDocs: docRows.length,
@@ -295,6 +302,7 @@ if (apiKey.trim() === '') {
     limitPerScenario,
     systemPrompt,
     toolChoice,
+    replayReasoning,
   });
   report = { schema: 'operon.benchmark.bfcl-agentic/v1', status: 'completed', config, arm };
 }

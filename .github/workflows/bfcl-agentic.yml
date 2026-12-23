@@ -71,6 +71,11 @@ on:
         required: false
         default: '45000'
         type: string
+      replay_reasoning:
+        description: 'Replay assistant reasoning_content across tool steps: never or always'
+        required: false
+        default: 'never'
+        type: string
 
 permissions:
   contents: read
@@ -139,6 +144,7 @@ jobs:
           OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
           OPERON_BFCL_SYSTEM_PROMPT: ${{ inputs.system_prompt }}
           OPERON_BFCL_TOOL_CHOICE: ${{ inputs.tool_choice }}
+          OPERON_BFCL_REPLAY_REASONING: ${{ inputs.replay_reasoning }}
         run: node scripts/bfcl-agentic-benchmark.mjs --out bfcl-agentic-report.json
 
       - name: Publish benchmark summary
@@ -153,7 +159,7 @@ jobs:
             const report = JSON.parse(fs.readFileSync('bfcl-agentic-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `scenarios: ${cfg.scenarios.join(', ')}; limit ${cfg.limitPerScenario}/scenario; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}`, '');
+              `scenarios: ${cfg.scenarios.join(', ')}; limit ${cfg.limitPerScenario}/scenario; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}; replay reasoning ${cfg.replayReasoning ? 'always' : 'never'}`, '');
             const arm = report.arm;
             if (arm) {
               const s = arm.client;
