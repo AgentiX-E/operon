@@ -207,3 +207,47 @@ Each package exports its stable codes as a frozen constants object; branch on
 | `@agentix-e/operon-node` | `NODE_ERRORS`, `STORAGE_ERROR_CODES` | storage and node port refusals |
 | `@agentix-e/operon-playground` | `PLAYGROUND_ERRORS` | `E_PLAYGROUND_*` |
 | `@agentix-e/operon-skills` (API skill layer) | `API_SKILL_ERRORS` | `E_APISKILL_*` and planner/HTTP codes |
+
+## 7. External evaluation harnesses with DeepSeek
+
+An external harness can use DeepSeek whenever it can point at an
+OpenAI-compatible `/chat/completions` endpoint. That is the same contract the
+API-skill clients already speak, so no Operon-specific harness shim is needed:
+
+```bash
+export OPENAI_BASE_URL="https://api.deepseek.com/v1"   # harness setting name varies
+export OPENAI_API_KEY="$DEEPSEEK_API_KEY"              # injected by the Runner secret
+export OPENAI_MODEL="deepseek-chat"                    # or deepseek-reasoner
+```
+
+Use `deepseek-chat` for the non-reasoning arm and `deepseek-reasoner` for the
+reasoning arm; when a reasoning response carries `reasoning_content`, replay it
+verbatim on the next tool-carrying request as required by DeepSeek thinking
+mode. Only the harness process receives the key; it is never written into a
+report, fixture, commit or `.env` file.
+
+Harnesses fall into two groups:
+
+- **Configurable base URL** (the common case for agent-safety and tool-use
+  suites): set the base URL, model and key in the harness configuration and
+  leave the official scorer and task files untouched. Record the model, prompt
+  and tool-choice settings next to the score so the comparison is reproducible.
+- **Vendor-wired client**: keep the harness's task runner and scorer, replace
+  only its model transport with `createChatClient` (plain text),
+  `createToolCallClient` (native tools) or `createOpenAICompatiblePlanner`
+  (planner/judge JSON). All three enforce `maxRequests` / `maxTotalTokens`
+  before the network, retry HTTP 429 and 5xx with the pinned policy, and keep
+  the API key out of errors and stats.
+
+The workflows in this repository follow that split. RESTBench
+(`scripts/restbench-benchmark.mjs`), BFCL single-turn
+(`scripts/bfcl-benchmark.mjs`), BFCL multi-turn
+(`scripts/bfcl-multi-turn-benchmark.mjs`) and the paired judge
+(`benchmarks/judge-paired/run.mjs`) run the provider-agnostic clients against
+the pinned official datasets under explicit request and token budgets.
+`bfcl.yml` and `bfcl-multi-turn.yml` also accept `system_prompt` and
+`tool_choice` dispatch inputs for preregistered ablations; the arm report
+records `systemPromptHash` (SHA-256 of the prepended system prompt, or `null`)
+and `toolChoice` (`auto` / `none` / `required`, or `null` when the client
+default applied). Prompt and tool-choice changes are reported as an ablation
+arm, never folded into the upstream scoring code.

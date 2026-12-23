@@ -11,6 +11,7 @@
 // a JSON report. The API key is read from `DEEPSEEK_API_KEY`, passed only to
 // the client, and never printed or written into the report.
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -174,6 +175,16 @@ if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
 }
 const maxRequests = positiveInt('maxRequests', option('--max-requests', process.env.OPERON_LLM_MAX_REQUESTS ?? '160'));
 const maxTotalTokens = positiveInt('maxTotalTokens', option('--max-total-tokens', process.env.OPERON_LLM_MAX_TOTAL_TOKENS ?? '800000'));
+const rawSystemPrompt = option('--system-prompt', process.env.OPERON_BFCL_SYSTEM_PROMPT ?? '');
+const systemPrompt = rawSystemPrompt.trim() === '' ? null : rawSystemPrompt;
+const rawToolChoice = option('--tool-choice', process.env.OPERON_BFCL_TOOL_CHOICE ?? '').trim();
+if (rawToolChoice !== '' && !['auto', 'none', 'required'].includes(rawToolChoice)) {
+  console.error('--tool-choice must be auto, none or required');
+  process.exit(2);
+}
+const toolChoice = rawToolChoice === '' ? null : rawToolChoice;
+const systemPromptHash = systemPrompt === null
+  ? null : createHash('sha256').update(systemPrompt).digest('hex');
 function retryOption(name, raw, fallback, minimum) {
   if (raw === undefined || raw === '') return fallback;
   const value = Number(raw);
@@ -203,6 +214,9 @@ const config = {
   maxRetries,
   baseDelayMs,
   maxDelayMs,
+  systemPrompt,
+  systemPromptHash,
+  toolChoice,
   counts: loaded,
   functionDocs: docCounts,
 };
@@ -230,12 +244,15 @@ if (apiKey.trim() === '') {
     maxRetries,
     baseDelayMs,
     maxDelayMs,
+    ...(toolChoice === null ? {} : { toolChoice }),
   });
   const arm = await pkg.runBfclMultiTurnArm({
     client,
     items,
     categories: uniqueCategories,
     limitPerCategory: limit,
+    systemPrompt,
+    toolChoice,
   });
   report = { schema: 'operon.benchmark.bfcl-multi-turn/v1', status: 'completed', config, arm };
 }

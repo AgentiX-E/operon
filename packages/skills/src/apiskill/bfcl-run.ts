@@ -11,6 +11,7 @@
 // and never abort the remaining run.
 
 import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.js';
+import { createHash } from 'node:crypto';
 import { BFCL_CATEGORIES, evaluateBfclResponse } from './bfcl.js';
 import { TOOL_CHOICES } from './toolcall.js';
 import type {
@@ -219,9 +220,11 @@ function failureResult(error: unknown): BfclItemResult {
  * `categories` filters by BFCL category, `limitPerCategory` takes the first N
  * items per category in input order. Returns a frozen report:
  * `{ schema, status, selected, attempted, passed, failed, notRun, accuracy,
- * coverage, categories, failures, budgetError, client }`, where `status` is
- * `completed` or `budget-exhausted` and `client` is the client's final stats
- * snapshot.
+ * coverage, categories, failures, budgetError, systemPromptHash, toolChoice,
+ * client }`, where `status` is `completed` or `budget-exhausted`,
+ * `systemPromptHash` is the SHA-256 of the prepended system prompt (or null
+ * when none was sent), `toolChoice` is the per-request override (or null when
+ * the client default applied) and `client` is the final stats snapshot.
  */
 export async function runBfclArm(options: unknown): Promise<BfclArmReport> {
   if (!isObject(options)) throw inputError('runBfclArm needs an options object');
@@ -318,6 +321,9 @@ export async function runBfclArm(options: unknown): Promise<BfclArmReport> {
     categories: stats,
     failures,
     budgetError,
+    systemPromptHash: config.systemPrompt === null
+      ? null : createHash('sha256').update(config.systemPrompt, 'utf8').digest('hex'),
+    toolChoice: config.toolChoice,
     client: config.client.stats(),
   });
 }

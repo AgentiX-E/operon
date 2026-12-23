@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import type { IncomingHttpHeaders, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
@@ -93,6 +94,8 @@ test('runBfclArm validates its client, options and item contract before any requ
     delete noFunctions.groundTruth;
     const scored = await runBfclArm({ client, items: [noFunctions] });
     assert.equal(scored.status, 'completed');
+    assert.equal(scored.systemPromptHash, null);
+    assert.equal(scored.toolChoice, null);
     assert.equal(scored.categories[category]!.total, 1);
   }
   for (const categories of ['x', [], ['qa']]) {
@@ -187,6 +190,8 @@ test('runBfclArm drives a real HTTP tool-call client, scores items and keeps sec
     assert.equal(report.accuracy, 3 / 7);
     assert.equal(report.coverage, 1);
     assert.equal(report.budgetError, null);
+    assert.equal(report.toolChoice, 'required');
+    assert.equal(report.systemPromptHash, createHash('sha256').update('Call the right tool.').digest('hex'));
     assert.equal(report.categories.simple_python!.total, 3);
     assert.equal(report.categories.simple_python!.attempted, 3);
     assert.equal(report.categories.simple_python!.passed, 1);

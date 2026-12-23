@@ -49,6 +49,16 @@ on:
         required: false
         default: '512'
         type: string
+      system_prompt:
+        description: 'Optional system prompt prepended to every item (empty = no system message)'
+        required: false
+        default: ''
+        type: string
+      tool_choice:
+        description: 'Per-request tool_choice: auto, none, required (empty = client default)'
+        required: false
+        default: ''
+        type: string
       timeout_ms:
         description: 'Per-request timeout in milliseconds'
         required: false
@@ -124,6 +134,8 @@ jobs:
           OPERON_LLM_TIMEOUT_MS: ${{ inputs.timeout_ms }}
           OPERON_LLM_MAX_REQUESTS: ${{ inputs.max_requests }}
           OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
+          OPERON_BFCL_SYSTEM_PROMPT: ${{ inputs.system_prompt }}
+          OPERON_BFCL_TOOL_CHOICE: ${{ inputs.tool_choice }}
         run: node scripts/bfcl-multi-turn-benchmark.mjs --out bfcl-multi-turn-report.json
 
       - name: Publish benchmark summary
@@ -138,7 +150,7 @@ jobs:
             const report = JSON.parse(fs.readFileSync('bfcl-multi-turn-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}`, '');
+              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}`, '');
             const arm = report.arm;
             if (arm) {
               const s = arm.client;
