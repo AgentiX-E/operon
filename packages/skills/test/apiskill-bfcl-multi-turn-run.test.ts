@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
@@ -257,6 +258,8 @@ test('runBfclMultiTurnArm validates options, items and the frozen report contrac
   const emptyReport = await runBfclMultiTurnArm({ client: stubClient, items: [mathItem({ id: 'm0' })] });
   assert.equal(emptyReport.attempted, 1);
   assert.equal(emptyReport.failed, 1);
+  assert.equal(emptyReport.systemPromptHash, null);
+  assert.equal(emptyReport.toolChoice, null);
   assert.equal(emptyReport.failures[0]!.errorType, 'multi_turn:empty_turn_model_response');
   assert.equal(emptyReport.categories.multi_turn_base!.errorsByType['multi_turn:empty_turn_model_response'], 1);
 
@@ -452,6 +455,8 @@ test('runBfclMultiTurnArm handles holdout functions, multi-step turns and reques
     });
     assert.equal(report.passed, 1);
     assert.equal(report.accuracy, 1);
+    assert.equal(report.toolChoice, 'required');
+    assert.equal(report.systemPromptHash, createHash('sha256').update('You are a filesystem agent.').digest('hex'));
     assert.equal(report.client.requests, 5);
     assert.equal(toolResults.length, 2);
     assert.equal(toolResults[0]!.tool_call_id, 'c1');

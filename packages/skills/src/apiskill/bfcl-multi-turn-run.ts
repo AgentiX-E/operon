@@ -18,6 +18,7 @@
 // items without aborting the run.
 
 import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.js';
+import { createHash } from 'node:crypto';
 import { BFCL_API_CLASSES, createBfclWorld } from './bfcl-exec.js';
 import { BFCL_MULTI_TURN_CATEGORIES, evaluateBfclMultiTurn } from './bfcl-multi-turn.js';
 import { parsePyJson, pyRepr } from './py-runtime.js';
@@ -456,7 +457,8 @@ async function scoreItem(
  * datasets with tool documents resolved through
  * `bfcl_eval/data/multi_turn_func_doc`. Returns a frozen report
  * `{ schema, status, selected, attempted, passed, failed, notRun, accuracy,
- * coverage, categories, failures, budgetError, client }`.
+ * coverage, categories, failures, budgetError, systemPromptHash, toolChoice,
+ * client }`.
  */
 export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTurnArmReport> {
   if (!isObject(options)) throw inputError('runBfclMultiTurnArm needs an options object');
@@ -539,6 +541,9 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
     categories: stats,
     failures,
     budgetError,
+    systemPromptHash: config.systemPrompt === null
+      ? null : createHash('sha256').update(config.systemPrompt, 'utf8').digest('hex'),
+    toolChoice: config.toolChoice,
     client: config.client.stats(),
   });
 }

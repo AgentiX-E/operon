@@ -255,6 +255,8 @@ export interface BfclCategoryRunStats {
   errorsByType: Record<string, number>;
 }
 
+export type BfclToolChoice = 'auto' | 'none' | 'required';
+
 export interface BfclArmReport {
   schema: 'operon.apiskill.bfcl-run/v1';
   status: 'completed' | 'budget-exhausted';
@@ -268,6 +270,8 @@ export interface BfclArmReport {
   categories: Record<string, BfclCategoryRunStats>;
   failures: Array<{ id: string; category: BfclCategory; errorType: string; errors: readonly string[] }>;
   budgetError: string | null;
+  systemPromptHash: string | null;
+  toolChoice: BfclToolChoice | null;
   client: ToolCallStats;
 }
 
@@ -295,6 +299,8 @@ export interface BfclMultiTurnArmReport {
   categories: Record<string, BfclCategoryRunStats>;
   failures: Array<{ id: string; category: BfclMultiTurnCategory; errorType: string; errors: readonly string[] }>;
   budgetError: string | null;
+  systemPromptHash: string | null;
+  toolChoice: BfclToolChoice | null;
   client: ToolCallStats;
 }
 
