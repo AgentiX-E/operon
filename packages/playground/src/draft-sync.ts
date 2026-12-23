@@ -18,7 +18,7 @@
 import { PLAYGROUND_ERRORS, fail } from './errors.js';
 import { isInteger, isPlainObject, isUnknownArray } from './guards.js';
 import {
-  createReviewDrafts, draftKey, replyDraftKey, threadDraftKey, pendingDraftKey,
+  createReviewDrafts, draftKey, noteDraftKey, replyDraftKey, threadDraftKey, pendingDraftKey,
 } from './review.js';
 import type {
   DraftStorage, ReviewDraftRef, ReviewPendingItem, SyncedReviewDrafts, SyncedReviewDraftsOptions, Transport,
@@ -213,6 +213,14 @@ export function createSyncedReviewDrafts(options: SyncedReviewDraftsOptions): Sy
     discard(ref: ReviewDraftRef): void {
       local.discard(ref);
       mirror(draftKey(ref));
+    },
+    saveNote(input: ReviewDraftRef & { draft: string }): void {
+      local.saveNote(input);
+      mirror(noteDraftKey(input));
+    },
+    discardNote(ref: ReviewDraftRef): void {
+      local.discardNote(ref);
+      mirror(noteDraftKey(ref));
     },
     saveReply(input: ReviewDraftRef & { threadId: string; draft: string }): void {
       local.saveReply(input);

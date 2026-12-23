@@ -9,6 +9,7 @@ import {
   replyDraftKey,
   threadDraftKey,
   pendingDraftKey,
+  noteDraftKey,
   PLAYGROUND_ERRORS,
 } from '../dist/index.js';
 import type {
@@ -92,13 +93,15 @@ test('synced drafts validate wiring and delegate reads to the local store', asyn
   sync.saveReply({ ...ref, threadId: 'th-1', draft: 'reply' });
   sync.saveThread({ ...ref, file: 'src/a.mjs', line: 3, draft: 'thread' });
   sync.savePending({ ...ref, items: pending });
+  sync.saveNote({ ...ref, draft: 'decision note' });
   assert.equal(sync.load(ref), 'main');
   assert.equal(sync.loadReply(ref, 'th-1'), 'reply');
   assert.equal(sync.loadThread(ref, 'src/a.mjs', 3), 'thread');
   assert.deepEqual(sync.loadPending(ref), pending);
+  assert.equal(sync.loadNote(ref), 'decision note');
   assert.equal(Object.isFrozen(sync), true);
   await sync.idle();
-  assert.equal(transport.calls.length, 4);
+  assert.equal(transport.calls.length, 5);
   for (const call of transport.calls) {
     assert.equal(call.method, 'POST');
     assert.equal(call.path, DRAFT_SYNC_PATH);
@@ -123,6 +126,8 @@ test('synced drafts mirror every save and discard in order with the serialized l
   sync.savePending({ ...ref, items: pending });
   sync.savePending({ ...ref, items: [] });
   sync.discardPending(ref);
+  sync.saveNote({ ...ref, draft: 'reason' });
+  sync.discardNote(ref);
   await sync.idle();
 
   const expected = [
@@ -137,6 +142,8 @@ test('synced drafts mirror every save and discard in order with the serialized l
     ['set', pendingDraftKey(ref), JSON.stringify({ version: 1, ...ref, items: pending })],
     ['delete', pendingDraftKey(ref), null],
     ['delete', pendingDraftKey(ref), null],
+    ['set', noteDraftKey(ref), JSON.stringify({ version: 1, ...ref, draft: 'reason' })],
+    ['delete', noteDraftKey(ref), null],
   ];
   assert.deepEqual(transport.calls.map((call) => {
     const body = callBody(call);

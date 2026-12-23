@@ -60,6 +60,7 @@ export const LABELS = Object.freeze({
   'review.status.approved': 'Approved',
   'review.status.rejected': 'Rejected',
   'review.decisions': 'Review decision',
+  'review.note': 'Decision note',
   'review.decide.approve': 'Approve',
   'review.decide.request-changes': 'Request changes',
   'review.decide.comment': 'Comment',

@@ -372,6 +372,7 @@ export interface ReviewPendingItem {
 export interface ReviewLayoutOptions {
   activeFile?: string | null;
   draft?: string;
+  note?: string;
   replies?: Record<string, unknown>;
   composer?: unknown;
   pending?: unknown;
@@ -426,6 +427,7 @@ export interface ReviewLayout {
   readonly threads: readonly ReviewLayoutThread[];
   readonly counts: Readonly<{ files: number; threads: number; open: number; closed: number; orphaned: number }>;
   readonly draft: string;
+  readonly note: string;
   readonly composer: ReviewComposer | null;
   readonly pending: readonly ReviewPendingItem[];
 }
@@ -446,6 +448,9 @@ export interface ReviewDrafts {
   save(input: ReviewDraftRef & { draft: string }): void;
   load(ref: ReviewDraftRef): string | null;
   discard(ref: ReviewDraftRef): void;
+  saveNote(input: ReviewDraftRef & { draft: string }): void;
+  loadNote(ref: ReviewDraftRef): string | null;
+  discardNote(ref: ReviewDraftRef): void;
   saveReply(input: ReviewDraftRef & { threadId: string; draft: string }): void;
   loadReply(ref: ReviewDraftRef, threadId: string): string | null;
   discardReply(ref: ReviewDraftRef, threadId: string): void;
