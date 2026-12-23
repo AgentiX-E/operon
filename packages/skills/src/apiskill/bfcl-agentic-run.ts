@@ -92,6 +92,20 @@ export const BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT = 'For your final answer to the
   + "properly answered, response with {'answer': 'I cannot answer this question', 'context': A short "
   + 'reason explaining why this question cannot be answered}.\n';
 
+/** Harness-authored memory protocol prompt evaluated as an ablation against the upstream prompt only. */
+export const BFCL_MEMORY_PROTOCOL_PROMPT = 'Memory protocol (follow strictly):\n'
+  + '1. During every conversation, whenever the user reveals personal details, preferences, plans, '
+  + 'schedules, relationships, health facts, numbers, dates, or events, immediately store them with '
+  + 'the provided memory tools before replying or ending the turn. Do not wait for the user to ask.\n'
+  + '2. Store facts verbatim and completely: keep names, numbers, dates, times, places, quantities, '
+  + 'and exact labels; never summarize away specific values or drop items from lists.\n'
+  + '3. Prefer small, specific entries; update or replace stale entries instead of duplicating them, '
+  + 'and never clear memory unless the user asks.\n'
+  + '4. Before answering any question about the user, retrieve relevant memory first; if the answer '
+  + 'is not yet in memory, search or retrieve before saying you do not know.\n'
+  + '5. When the user asks a question whose answer was discussed earlier, use the recorded values '
+  + 'exactly and state a direct short answer.\n';
+
 export const BFCL_AGENTIC_INFERENCE_ERROR = 'Error during inference phase. '
   + 'Model did not output a list of model responses.';
 export const BFCL_AGENTIC_NO_LAST_MESSAGE = 'Cannot find the last chat message that is not a function call.';

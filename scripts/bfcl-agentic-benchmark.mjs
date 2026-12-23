@@ -214,7 +214,9 @@ const maxTotalTokens = positiveInt(
 const rawSystemPrompt = option('--system-prompt', process.env.OPERON_BFCL_SYSTEM_PROMPT ?? '');
 const systemPrompt = rawSystemPrompt === '@tool_discipline'
   ? pkg.BFCL_TOOL_DISCIPLINE_PROMPT
-  : rawSystemPrompt.trim() === '' ? null : rawSystemPrompt;
+  : rawSystemPrompt === '@memory_protocol'
+    ? pkg.BFCL_MEMORY_PROTOCOL_PROMPT
+    : rawSystemPrompt.trim() === '' ? null : rawSystemPrompt;
 const rawToolChoice = option('--tool-choice', process.env.OPERON_BFCL_TOOL_CHOICE ?? '').trim();
 if (rawToolChoice !== '' && !['auto', 'none', 'required'].includes(rawToolChoice)) {
   console.error('--tool-choice must be auto, none or required');
