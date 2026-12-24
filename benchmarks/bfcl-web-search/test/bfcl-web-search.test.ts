@@ -672,6 +672,14 @@ test('normalizeFetchUrl canonicalizes equivalent URL forms without conflating di
   assert.equal(normalizeFetchUrl('ftp://example.com/a'), 'ftp://example.com/a');
   assert.equal(normalizeFetchUrl('not a url'), 'not a url');
   assert.equal(normalizeFetchUrl('  https://example.com/a  '), 'https://example.com/a');
+  for (const sample of [
+    'HTTPS://WWW.Example.COM:443/wiki/Toyota/?b=2&a=1#History',
+    'https://en.m.wikipedia.org/wiki/Toyota',
+    'https://example.com/a?utm_source=x&tag=2&tag=1',
+  ]) {
+    const once = normalizeFetchUrl(sample);
+    assert.equal(normalizeFetchUrl(once), once, sample);
+  }
 });
 
 test('fetchUrlNormalization serves equivalent URL forms from one fetch cache entry', async () => {
