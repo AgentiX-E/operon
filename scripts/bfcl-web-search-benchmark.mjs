@@ -100,6 +100,12 @@ const maxContentChars = nonNegativeInt(
   'maxContentChars',
   option('--max-content-chars', process.env.OPERON_WEB_SEARCH_MAX_CONTENT_CHARS ?? '0'),
 );
+const rawFetchCache = option('--fetch-cache', process.env.OPERON_WEB_SEARCH_FETCH_CACHE ?? '0').trim().toLowerCase();
+if (!['0', '1', 'true', 'false'].includes(rawFetchCache)) {
+  console.error('--fetch-cache must be one of 0, 1, true, false');
+  process.exit(2);
+}
+const fetchCache = rawFetchCache === '1' || rawFetchCache === 'true';
 const apiKey = process.env.DEEPSEEK_API_KEY ?? '';
 
 const rows = readJsonLines(path.join(datasetRoot, DATA_FILE), EXPECTED_ROWS);
@@ -129,6 +135,7 @@ const config = {
   searchEngine,
   searxngUrl,
   maxContentChars,
+  fetchCache,
   responseFormatPromptSha256: createHash('sha256').update(arm.BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT).digest('hex'),
   tools: names,
 };
@@ -156,7 +163,11 @@ if (missing.length > 0) {
       baseUrl: searxngUrl, engine: searchEngine, timeoutMs, maxRetries: searchRetries,
     });
     const executor = bench.createBfclWebSearchExecutor({
-      provider, showSnippet: items[0].showSnippet, timeoutMs, maxContentChars,
+      provider,
+      showSnippet: items[0].showSnippet,
+      timeoutMs,
+      maxContentChars,
+      ...(fetchCache ? { fetchCache: new Map() } : {}),
     });
     const client = pkg.createToolCallClient({
       provider: 'deepseek',
