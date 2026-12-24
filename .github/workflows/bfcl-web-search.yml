@@ -6,8 +6,9 @@ name: bfcl-web-search
 # answers and the two-tool document) at the referenced gorilla commit,
 # verifies their SHA-256 sums, starts an ephemeral loopback SearXNG instance
 # with JSON output enabled (so no third-party search API quota is needed),
-# preflights that the instance returns results for the configured engine, and
-# only then drives the provider-agnostic native tool-call client with the
+# preflights the comma-separated bang candidates in order and selects the
+# first that returns results (recording the selected engine in the report),
+# and only then drives the provider-agnostic native tool-call client with the
 # org-level `DEEPSEEK_API_KEY` secret under explicit request/token budgets.
 # Every item is scored by the upstream agentic answer checker. The key is
 # never printed or written to the report. Dispatch-only because the model arm
