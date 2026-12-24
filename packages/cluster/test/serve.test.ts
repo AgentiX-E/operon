@@ -369,11 +369,29 @@ test('the cluster binary reads serve options and the assembly path from a config
   });
 });
 
-test('the cluster binary refuses malformed serve invocations and stray arguments', () => {
-  const noAssembly = runSync(['--serve']);
-  assert.equal(noAssembly.status, 2);
-  assert.equal(noAssembly.json!.code, CLUSTER_ERRORS.CONFIG);
+test('the cluster binary serves a fail-closed default when no assembly is supplied', async () => {
+  const running = startChild(['--serve', '--host', '127.0.0.1', '--port', '0']);
+  try {
+    const listening = await running.waitForLine((line) => line.event === 'listening');
+    assert.equal(listening.ok, true);
+    assert.equal(listening.service, 'cluster');
+    const anonymous = await fetch(`${listening.url}/workflows/runs/r-1`);
+    assert.equal(anonymous.status, 401);
+    assert.equal(asValue<ServeLine>(await anonymous.json()).code, CLUSTER_ERRORS.UNAUTHENTICATED);
+    const offered = await fetch(`${listening.url}/workflows/runs/r-1`, {
+      headers: { authorization: 'Bearer any-token' },
+    });
+    assert.equal(offered.status, 401);
+    assert.equal(asValue<ServeLine>(await offered.json()).code, CLUSTER_ERRORS.TOKEN_INVALID);
+    running.child.kill('SIGTERM');
+    const result = await running.exited;
+    assert.equal(result.code, 0);
+  } finally {
+    if (running.child.exitCode === null) running.child.kill('SIGKILL');
+  }
+});
 
+test('the cluster binary refuses malformed serve invocations and stray arguments', () => {
   const badFlag = runSync(['--serve', '--bogus', '1']);
   assert.equal(badFlag.status, 2);
   assert.equal(badFlag.json!.code, CLUSTER_ERRORS.CONFIG);

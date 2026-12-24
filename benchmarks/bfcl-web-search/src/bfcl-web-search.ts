@@ -301,20 +301,130 @@ function fetchArguments(call: ParsedBfclCall): { ok: boolean; url: string; mode:
   return { ok: true, url: rawUrl, mode };
 }
 
-function stripNonContent(html: string): string {
-  return html
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
+function tagEnd(html: string, from: number): number {
+  let quote: string | null = null;
+  for (let index = from; index < html.length; index += 1) {
+    const ch = html[index];
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return index;
+    }
+  }
+  return -1;
 }
 
+function tagName(lower: string, from: number): { name: string; boundary: boolean } {
+  let end = from;
+  while (end < lower.length) {
+    const ch = lower[end]!;
+    if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch === '-' || ch === ':') end += 1;
+    else break;
+  }
+  const after = lower[end];
+  return {
+    name: lower.slice(from, end),
+    boundary: after === undefined || after === '>' || after === '/' || /\s/.test(after),
+  };
+}
+
+function rawElementEnd(lower: string, html: string, from: number, name: string): number {
+  const close = `</${name}`;
+  let cursor = from;
+  for (;;) {
+    const at = lower.indexOf(close, cursor);
+    if (at === -1) return html.length;
+    const after = at + close.length;
+    const next = lower[after];
+    if (next === undefined || next === '>' || next === '/' || /\s/.test(next)) {
+      const end = tagEnd(html, after);
+      return end === -1 ? html.length : end + 1;
+    }
+    cursor = at + 2;
+  }
+}
+
+/**
+ * Strip script/style elements and their contents in one linear scan. The
+ * close tag may carry trailing whitespace (`</script >`), and a `>` inside a
+ * quoted attribute never terminates the open tag.
+ */
+function stripNonContent(html: string): string {
+  const lower = html.toLowerCase();
+  let out = '';
+  let index = 0;
+  while (index < html.length) {
+    const lt = html.indexOf('<', index);
+    if (lt === -1) {
+      out += html.slice(index);
+      break;
+    }
+    out += html.slice(index, lt);
+    const { name, boundary } = tagName(lower, lt + 1);
+    if ((name === 'script' || name === 'style') && boundary) {
+      const openEnd = tagEnd(html, lt + 1 + name.length);
+      if (openEnd === -1) break;
+      if (html[openEnd - 1] === '/') {
+        index = openEnd + 1;
+        continue;
+      }
+      out += ' ';
+      index = rawElementEnd(lower, html, openEnd + 1, name);
+      continue;
+    }
+    out += '<';
+    index = lt + 1;
+  }
+  return out;
+}
+
+/** Remove markup in one scan; a `<` that does not start a tag stays literal. */
+function stripTags(html: string, separator = ''): string {
+  let out = '';
+  let index = 0;
+  while (index < html.length) {
+    const lt = html.indexOf('<', index);
+    if (lt === -1) {
+      out += html.slice(index);
+      break;
+    }
+    out += html.slice(index, lt);
+    const next = html[lt + 1];
+    const tagLike = next !== undefined && (/[a-z!/?]/i.test(next));
+    if (!tagLike) {
+      out += '<';
+      index = lt + 1;
+      continue;
+    }
+    const end = tagEnd(html, lt + 1);
+    if (end === -1) {
+      out += html.slice(lt);
+      break;
+    }
+    out += separator;
+    index = end + 1;
+  }
+  return out;
+}
+
+const ENTITY_NAMES: Readonly<Record<string, string>> = Object.freeze({
+  nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
+});
+
 function decodeEntities(text: string): string {
-  return text
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'");
+  return text.replace(/&(#x[0-9a-f]+|#\d+|nbsp|amp|lt|gt|quot|apos);/gi, (match, body: string) => {
+    const lower = body.toLowerCase();
+    if (lower.startsWith('#')) {
+      const code = lower.startsWith('#x')
+        ? Number.parseInt(lower.slice(2), 16)
+        : Number.parseInt(lower.slice(1), 10);
+      if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return match;
+      return String.fromCodePoint(code);
+    }
+    return ENTITY_NAMES[lower]!;
+  });
 }
 
 function tidyLines(text: string): string {
@@ -328,29 +438,27 @@ function tidyLines(text: string): string {
 /** Upstream `mode="truncate"`: text nodes only, one block per line. */
 export function bfclHtmlToText(html: string): string {
   const spaced = stripNonContent(html)
-    .replace(/<(?:br|\/p|\/div|\/li|\/h[1-6]|\/tr)\b[^>]*>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ');
-  return tidyLines(decodeEntities(spaced));
+    .replace(/<(?:br|\/p|\/div|\/li|\/h[1-6]|\/tr)\b[^>]*>/gi, '\n');
+  return tidyLines(decodeEntities(stripTags(spaced, ' ')));
 }
 
 /** Upstream `mode="markdown"`: headings, links and list items kept readable. */
 export function bfclHtmlToMarkdown(html: string): string {
   const withLinks = stripNonContent(html)
     .replace(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (_, href: string, label: string) => (
-      `[${label.replace(/<[^>]+>/g, '').trim()}](${href})`
+      `[${stripTags(label).trim()}](${href})`
     ));
   const withHeadings = withLinks
     .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, level: string, inner: string) => (
-      `\n${'#'.repeat(Number(level))} ${inner.replace(/<[^>]+>/g, '').trim()}\n`
+      `\n${'#'.repeat(Number(level))} ${stripTags(inner).trim()}\n`
     ));
   const withItems = withHeadings
     .replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_, inner: string) => (
-      `\n- ${inner.replace(/<[^>]+>/g, '').trim()}`
+      `\n- ${stripTags(inner).trim()}`
     ));
   const spaced = withItems
-    .replace(/<(?:br|p|div|li|h[1-6]|ul|ol|tr|\/p|\/div|\/li|\/h[1-6]|\/ul|\/ol|\/tr)\b[^>]*>/gi, '\n')
-    .replace(/<[^>]+>/g, '');
-  return tidyLines(decodeEntities(spaced));
+    .replace(/<(?:br|p|div|li|h[1-6]|ul|ol|tr|\/p|\/div|\/li|\/h[1-6]|\/ul|\/ol|\/tr)\b[^>]*>/gi, '\n');
+  return tidyLines(decodeEntities(stripTags(spaced)));
 }
 
 function cacheKey(

@@ -12,7 +12,10 @@
 // 2. Standing server (first argument `--serve`):
 //      operon-cluster --serve [--host H] [--port N] [--config FILE]
 //                      [--shutdown-timeout-ms MS] [--assembly MODULE]
-//    The assembly module default-exports a factory receiving the parsed config
+//    Without `--assembly` the binary serves a fail-closed default cluster: no
+//    domain ports and a verifier that rejects every token, so every request is
+//    refused with 401 until an application supplies its ports and verifier. The
+//    assembly module default-exports a factory receiving the parsed config
 //    object and returning an object with `handle()`. Readiness and shutdown are
 //    reported as one JSON line each; SIGTERM/SIGINT drain with a bounded window.
 //
@@ -22,7 +25,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  CLUSTER_ERRORS, CLUSTER_ROUTES, ClusterError, createClusterServer, createEnvelope,
+  CLUSTER_ERRORS, CLUSTER_ROUTES, ClusterError, createCluster, createClusterServer, createEnvelope,
   loadServeConfig, loadTlsMaterial, parseServeArgs, problemOf, resolveRoute, resolveServeOptions,
   splitTarget, startServe,
 } from '../dist/index.js';
@@ -109,25 +112,35 @@ async function serve(args) {
     const file = parsed.config === null ? null : loadServeConfig(parsed.config);
     const options = resolveServeOptions({ overrides: parsed.overrides, env: process.env, file });
     const modulePath = assembly ?? file?.assembly ?? null;
-    if (typeof modulePath !== 'string' || modulePath === '') {
-      throw new ClusterError(
-        CLUSTER_ERRORS.CONFIG, 'serve needs an assembly module (--assembly <path> or config.assembly)',
-      );
-    }
-    let loaded;
-    try {
-      loaded = await import(pathToFileURL(resolve(modulePath)).href);
-    } catch (err) {
-      throw new ClusterError(CLUSTER_ERRORS.CONFIG, `cannot load assembly ${modulePath}: ${err.message}`);
-    }
-    if (typeof loaded.default !== 'function') {
-      throw new ClusterError(
-        CLUSTER_ERRORS.CONFIG, `assembly ${modulePath} must default-export a factory function`,
-      );
-    }
-    const cluster = await loaded.default(file ?? {});
-    if (cluster === null || typeof cluster !== 'object' || typeof cluster.handle !== 'function') {
-      throw new ClusterError(CLUSTER_ERRORS.CONFIG, 'assembly factory must return an object with handle()');
+    let cluster;
+    if (modulePath === null) {
+      cluster = createCluster({
+        ports: {},
+        verify: async () => {
+          throw new Error('no token verifier is configured');
+        },
+      });
+    } else {
+      if (typeof modulePath !== 'string' || modulePath === '') {
+        throw new ClusterError(
+          CLUSTER_ERRORS.CONFIG, 'assembly must be a non-empty module path',
+        );
+      }
+      let loaded;
+      try {
+        loaded = await import(pathToFileURL(resolve(modulePath)).href);
+      } catch (err) {
+        throw new ClusterError(CLUSTER_ERRORS.CONFIG, `cannot load assembly ${modulePath}: ${err.message}`);
+      }
+      if (typeof loaded.default !== 'function') {
+        throw new ClusterError(
+          CLUSTER_ERRORS.CONFIG, `assembly ${modulePath} must default-export a factory function`,
+        );
+      }
+      cluster = await loaded.default(file ?? {});
+      if (cluster === null || typeof cluster !== 'object' || typeof cluster.handle !== 'function') {
+        throw new ClusterError(CLUSTER_ERRORS.CONFIG, 'assembly factory must return an object with handle()');
+      }
     }
     const tls = loadTlsMaterial(options.tls);
     phase = 'serve';
