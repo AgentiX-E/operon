@@ -28,7 +28,7 @@
     }
   },
   "dependencies": {
-    "@agentix-e/db-node": "3.1.0",
+    "@agentix-e/db-node": "3.1.1",
     "@agentix-e/operon-agent": "0.1.0",
     "@agentix-e/operon-specs": "0.1.0"
   },
