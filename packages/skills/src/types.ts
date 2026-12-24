@@ -275,6 +275,31 @@ export interface BfclArmReport {
   client: ToolCallStats;
 }
 
+export interface BfclPromptModeCall {
+  name: string;
+  arguments: Record<string, unknown>;
+  valid: boolean;
+  error: string | null;
+}
+
+export interface BfclPromptArmReport {
+  schema: 'operon.apiskill.bfcl-prompt-mode/v1';
+  status: 'completed' | 'budget-exhausted';
+  selected: number;
+  attempted: number;
+  passed: number;
+  failed: number;
+  notRun: number;
+  accuracy: number | null;
+  coverage: number;
+  categories: Record<string, BfclCategoryRunStats>;
+  failures: Array<{ id: string; category: BfclCategory; errorType: string; errors: readonly string[] }>;
+  budgetError: string | null;
+  systemPromptHash: string | null;
+  protocolHash: string;
+  client: ChatStats;
+}
+
 export interface BfclMultiTurnRunItem {
   id: string;
   category: BfclMultiTurnCategory;

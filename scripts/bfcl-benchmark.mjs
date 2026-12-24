@@ -94,11 +94,33 @@ function loadCategory(category) {
 }
 
 const loaded = {};
-const items = [];
+let items = [];
 for (const category of uniqueCategories) {
   const entry = loadCategory(category);
   loaded[category] = entry.count;
   items.push(...entry.items);
+}
+
+// Optional non-scoring format-sensitivity slice: the official JSON file maps
+// each single-turn category to the item ids evaluated under both protocols.
+const formatSensitivityPath = option('--format-sensitivity', process.env.OPERON_BFCL_FORMAT_SENSITIVITY ?? '').trim();
+let formatSensitivity = null;
+if (formatSensitivityPath !== '') {
+  const raw = JSON.parse(fs.readFileSync(formatSensitivityPath, 'utf8'));
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('--format-sensitivity must name a JSON object of category id lists');
+  }
+  const lists = new Map();
+  for (const [category, ids] of Object.entries(raw)) {
+    if (!DATASET[category]) throw new Error(`format-sensitivity names unknown category ${category}`);
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) {
+      throw new Error(`format-sensitivity category ${category} must be an array of item ids`);
+    }
+    lists.set(category, new Set(ids));
+  }
+  const before = items.length;
+  items = items.filter((entry) => lists.get(entry.category)?.has(entry.id) === true);
+  formatSensitivity = { file: path.basename(formatSensitivityPath), selected: items.length, available: before };
 }
 
 const model = option('--model', process.env.OPERON_LLM_MODEL ?? 'deepseek-chat').trim();
@@ -122,6 +144,12 @@ if (rawToolChoice !== '' && !['auto', 'none', 'required'].includes(rawToolChoice
   process.exit(2);
 }
 const toolChoice = rawToolChoice === '' ? null : rawToolChoice;
+const rawProtocol = option('--protocol', process.env.OPERON_BFCL_PROTOCOL ?? 'tool_calls').trim();
+if (!['tool_calls', 'prompt_json', 'both'].includes(rawProtocol)) {
+  console.error('--protocol must be tool_calls, prompt_json or both');
+  process.exit(2);
+}
+const protocol = rawProtocol;
 const systemPromptHash = systemPrompt === null
   ? null : createHash('sha256').update(systemPrompt).digest('hex');
 function retryOption(name, raw, fallback, minimum) {
@@ -132,6 +160,52 @@ function retryOption(name, raw, fallback, minimum) {
     process.exit(2);
   }
   return value;
+}
+
+function exactMcNemarP(discordantA, discordantB) {
+  const n = discordantA + discordantB;
+  if (n === 0) return 1;
+  const smaller = Math.min(discordantA, discordantB);
+  let probability = 2 ** -n;
+  let total = 0;
+  for (let k = 0; k <= smaller; k += 1) {
+    total += probability;
+    probability = (probability * (n - k)) / (k + 1);
+  }
+  return Math.min(1, total * 2);
+}
+
+/**
+ * Paired comparison of the tool-call arm and the prompt-mode arm over the
+ * same selected ids. Returns null unless both arms finished every selected
+ * item, so a budget-truncated run never reports a format-sensitivity delta.
+ */
+function pairedSummary(toolCalls, promptMode, selectedIds) {
+  if (toolCalls.status !== 'completed' || promptMode.status !== 'completed') return null;
+  if (toolCalls.attempted !== selectedIds.length || promptMode.attempted !== selectedIds.length) return null;
+  const toolFailed = new Set(toolCalls.failures.map((failure) => failure.id));
+  const promptFailed = new Set(promptMode.failures.map((failure) => failure.id));
+  let bothPass = 0;
+  let toolCallsOnly = 0;
+  let promptModeOnly = 0;
+  let neither = 0;
+  for (const id of selectedIds) {
+    const toolPass = !toolFailed.has(id);
+    const promptPass = !promptFailed.has(id);
+    if (toolPass && promptPass) bothPass += 1;
+    else if (toolPass) toolCallsOnly += 1;
+    else if (promptPass) promptModeOnly += 1;
+    else neither += 1;
+  }
+  return {
+    selected: selectedIds.length,
+    bothPass,
+    toolCallsOnly,
+    promptModeOnly,
+    neither,
+    delta: (promptModeOnly - toolCallsOnly) / selectedIds.length,
+    mcnemarExactP: exactMcNemarP(promptModeOnly, toolCallsOnly),
+  };
 }
 
 const maxRetries = retryOption('maxRetries', process.env.OPERON_LLM_MAX_RETRIES, 4, 0);
@@ -156,6 +230,8 @@ const config = {
   systemPrompt,
   systemPromptHash,
   toolChoice,
+  protocol,
+  formatSensitivity,
   counts: loaded,
 };
 
@@ -169,30 +245,47 @@ if (apiKey.trim() === '') {
     arm: null,
   };
 } else {
-  const client = pkg.createToolCallClient({
-    provider: 'deepseek',
-    model,
-    baseUrl,
-    apiKey,
-    timeoutMs,
-    maxTokens,
-    temperature,
-    maxRequests,
-    maxTotalTokens,
-    maxRetries,
-    baseDelayMs,
-    maxDelayMs,
-    ...(toolChoice === null ? {} : { toolChoice }),
-  });
-  const arm = await pkg.runBfclArm({
-    client,
-    items,
-    categories: uniqueCategories,
-    limitPerCategory: limit,
-    systemPrompt,
-    toolChoice,
-  });
-  report = { schema: 'operon.benchmark.bfcl/v1', status: 'completed', config, arm };
+  const budget = {
+    provider: 'deepseek', model, baseUrl, apiKey, timeoutMs, maxTokens, temperature,
+    maxRequests, maxTotalTokens, maxRetries, baseDelayMs, maxDelayMs,
+  };
+  const toolArm = async () => {
+    const client = pkg.createToolCallClient({
+      ...budget,
+      ...(toolChoice === null ? {} : { toolChoice }),
+    });
+    return pkg.runBfclArm({
+      client, items, categories: uniqueCategories, limitPerCategory: limit, systemPrompt, toolChoice,
+    });
+  };
+  const promptArm = async () => {
+    const client = pkg.createChatClient({ ...budget, responseFormat: false });
+    return pkg.runBfclPromptArm({
+      client, items, categories: uniqueCategories, limitPerCategory: limit, systemPrompt,
+    });
+  };
+  if (protocol === 'tool_calls') {
+    report = { schema: 'operon.benchmark.bfcl/v1', status: 'completed', config, arm: await toolArm() };
+  } else if (protocol === 'prompt_json') {
+    report = { schema: 'operon.benchmark.bfcl/v1', status: 'completed', config, arm: await promptArm() };
+  } else {
+    const toolCalls = await toolArm();
+    const promptMode = await promptArm();
+    const selectedIds = [];
+    const seen = new Map();
+    for (const entry of items) {
+      if (!uniqueCategories.includes(entry.category)) continue;
+      const count = seen.get(entry.category) ?? 0;
+      if (count >= limit) continue;
+      seen.set(entry.category, count + 1);
+      selectedIds.push(entry.id);
+    }
+    const paired = pairedSummary(toolCalls, promptMode, selectedIds);
+    report = {
+      schema: 'operon.benchmark.bfcl/v1', status: 'completed', config,
+      arms: { toolCalls, promptMode }, paired,
+    };
+  }
 }
 
 const serialized = `${JSON.stringify(report, null, 2)}\n`;
