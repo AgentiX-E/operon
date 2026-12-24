@@ -100,6 +100,13 @@ export interface BfclWebSearchExecutorOptions {
   showSnippet: boolean;
   /** Shared tool-result cache keyed by provider, keywords, limit and region. */
   cache?: Map<string, string>;
+  /**
+   * Optional per-URL fetch-result cache keyed by URL and mode. Supplying a Map
+   * turns `fetch_url_content` caching on (results and errors alike) so repeated
+   * looks at the same page do not re-hit the network; omitting it keeps the
+   * upstream fetch-every-time behaviour.
+   */
+  fetchCache?: Map<string, string>;
   fetchText?: BfclTextFetch;
   timeoutMs?: number;
   /**
@@ -127,6 +134,7 @@ export interface BfclWebSearchStats {
   searches: number;
   cacheHits: number;
   fetchUrlRequests: number;
+  fetchCacheHits: number;
   errors: number;
   /** Error counts per bucket; keys always present, zero when unused. */
   errorKinds: Record<BfclWebSearchErrorKind, number>;
@@ -535,6 +543,10 @@ export function createBfclWebSearchExecutor(
     throw new TypeError('web search cache must be a Map');
   }
   const cache = options.cache === undefined ? new Map<string, string>() : options.cache as Map<string, string>;
+  if (options.fetchCache !== undefined && !(options.fetchCache instanceof Map)) {
+    throw new TypeError('web search fetchCache must be a Map');
+  }
+  const fetchCache = options.fetchCache === undefined ? null : options.fetchCache as Map<string, string>;
   const timeoutMs = options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : options.timeoutMs;
   if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1) {
     throw new TypeError('web search timeoutMs must be a positive integer');
@@ -554,7 +566,7 @@ export function createBfclWebSearchExecutor(
   };
   const errorSamples: string[] = [];
   const stats: BfclWebSearchStats = {
-    searches: 0, cacheHits: 0, fetchUrlRequests: 0, errors: 0, errorKinds, errorSamples,
+    searches: 0, cacheHits: 0, fetchUrlRequests: 0, fetchCacheHits: 0, errors: 0, errorKinds, errorSamples,
   };
 
   function recordError(kind: BfclWebSearchErrorKind, message: string): string {
@@ -606,31 +618,43 @@ export function createBfclWebSearchExecutor(
     return recordError(kind, `An error occurred while fetching ${url}: ${reason}`);
   }
 
+  async function fetchAndRender(url: string, mode: string): Promise<string> {
+    let response: BfclTextResponse;
+    try {
+      response = await fetchText(url, BROWSER_HEADERS);
+    } catch (error) {
+      return fetchFailure(url, 'fetch_transport', error instanceof Error ? error.message : String(error));
+    }
+    if (!response.ok) {
+      return fetchFailure(url, 'fetch_http_status', `HTTP status ${response.status}`);
+    }
+    let body: string;
+    try {
+      body = await response.text();
+    } catch (error) {
+      return fetchFailure(url, 'fetch_transport', error instanceof Error ? error.message : String(error));
+    }
+    const rendered = mode === 'raw'
+      ? body
+      : mode === 'markdown' ? bfclHtmlToMarkdown(body) : bfclHtmlToText(body);
+    return resultString({ content: capContent(rendered, maxContentChars) });
+  }
+
   async function runFetch(call: ParsedBfclCall): Promise<string> {
     stats.fetchUrlRequests += 1;
     const args = fetchArguments(call);
     if (!args.ok) {
       return recordError('fetch_invalid_url', 'Invalid URL or mode in fetch_url_content');
     }
-    let response: BfclTextResponse;
-    try {
-      response = await fetchText(args.url, BROWSER_HEADERS);
-    } catch (error) {
-      return fetchFailure(args.url, 'fetch_transport', error instanceof Error ? error.message : String(error));
+    const key = `${args.mode}\u0000${args.url}`;
+    const cached = fetchCache === null ? undefined : fetchCache.get(key);
+    if (cached !== undefined) {
+      stats.fetchCacheHits += 1;
+      return cached;
     }
-    if (!response.ok) {
-      return fetchFailure(args.url, 'fetch_http_status', `HTTP status ${response.status}`);
-    }
-    let body: string;
-    try {
-      body = await response.text();
-    } catch (error) {
-      return fetchFailure(args.url, 'fetch_transport', error instanceof Error ? error.message : String(error));
-    }
-    const rendered = args.mode === 'raw'
-      ? body
-      : args.mode === 'markdown' ? bfclHtmlToMarkdown(body) : bfclHtmlToText(body);
-    return resultString({ content: capContent(rendered, maxContentChars) });
+    const result = await fetchAndRender(args.url, args.mode);
+    if (fetchCache !== null) fetchCache.set(key, result);
+    return result;
   }
 
   return {

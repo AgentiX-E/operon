@@ -214,7 +214,7 @@ test('web search executor returns BFCL-shaped tool results, caches queries and o
   assert.equal(queries.length, 1);
   assert.deepEqual(queries[0], { keywords: 'alpha beta', maxResults: 1, region: 'us-en' });
   assert.deepEqual(executor.stats(), {
-    searches: 1, cacheHits: 1, fetchUrlRequests: 0, errors: 0, errorKinds: zeroKinds, errorSamples: [],
+    searches: 1, cacheHits: 1, fetchUrlRequests: 0, fetchCacheHits: 0, errors: 0, errorKinds: zeroKinds, errorSamples: [],
   });
 
   const defaults = await executor.handle('search_engine_query("defaults")');
@@ -309,7 +309,7 @@ test('web search executor handles fetch_url_content modes, validation and failur
   assert.doesNotMatch(truncated.content, /alert/);
   assert.match(truncated.content, /Hello & welcome here\./);
   assert.deepEqual(executor.stats(), {
-    searches: 0, cacheHits: 0, fetchUrlRequests: 3, errors: 0, errorKinds: zeroKinds, errorSamples: [],
+    searches: 0, cacheHits: 0, fetchUrlRequests: 3, fetchCacheHits: 0, errors: 0, errorKinds: zeroKinds, errorSamples: [],
   });
 
   const invalid = [
@@ -569,4 +569,67 @@ test('stats returns defensive copies of the error buckets and samples', async ()
   const second = executor.stats();
   assert.equal(second.errorKinds.invalid_arguments, 1);
   assert.deepEqual(second.errorSamples, ['invalid search_engine_query arguments']);
+});
+
+test('an injected fetch cache serves repeated URL and mode lookups without refetching', async () => {
+  let calls = 0;
+  const executor = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    fetchCache: new Map<string, string>(),
+    fetchText: async () => {
+      calls += 1;
+      return { ok: true, status: 200, text: async () => `<p>page ${calls}</p>` };
+    },
+  });
+  const first = await executor.handle('fetch_url_content("https://a.test")');
+  const second = await executor.handle('fetch_url_content("https://a.test")');
+  assert.equal(second, first);
+  assert.equal(calls, 1);
+  assert.equal(first, resultString({ content: '<p>page 1</p>' }));
+
+  const markdown = await executor.handle('fetch_url_content("https://a.test", "markdown")');
+  assert.equal(calls, 2);
+  assert.notEqual(markdown, first);
+  const markdownAgain = await executor.handle('fetch_url_content(url="https://a.test", mode="markdown")');
+  assert.equal(markdownAgain, markdown);
+  assert.equal(calls, 2);
+
+  const stats = executor.stats();
+  assert.equal(stats.fetchUrlRequests, 4);
+  assert.equal(stats.fetchCacheHits, 2);
+  assert.equal(stats.errors, 0);
+});
+
+test('a fetch cache also serves cached failures without new network attempts', async () => {
+  let calls = 0;
+  const cache = new Map<string, string>();
+  const executor = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    fetchCache: cache,
+    fetchText: async () => {
+      calls += 1;
+      return { ok: false, status: 429, text: async () => 'slow down' };
+    },
+  });
+  const first = await executor.handle('fetch_url_content("https://w.test")');
+  const second = await executor.handle('fetch_url_content("https://w.test")');
+  assert.equal(first, resultString({ error: 'An error occurred while fetching https://w.test: HTTP status 429' }));
+  assert.equal(second, first);
+  assert.equal(calls, 1);
+  assert.equal(cache.size, 1);
+  const stats = executor.stats();
+  assert.equal(stats.errors, 1);
+  assert.equal(stats.fetchCacheHits, 1);
+  assert.equal(stats.errorKinds.fetch_http_status, 1);
+
+  assert.throws(
+    () => createBfclWebSearchExecutor({
+      provider: { name: 'p', search: async () => ({ hits: [] }) },
+      showSnippet: true,
+      fetchCache: {},
+    }),
+    /fetchCache must be a Map/,
+  );
 });
