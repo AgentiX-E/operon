@@ -250,3 +250,22 @@ test('runBfclPromptArm keeps a coded error type and handles relevance items with
   assert.equal(report.passed, 1);
   assert.equal(report.categories.live_relevance!.total, 1);
 });
+
+test('runBfclPromptArm converts dotted function names to underscores when convertDots applies', async () => {
+  const dotted = [fn('math.gcd', { x: { type: 'integer' } }, ['x'])];
+  const itemWithDot = {
+    id: 'dot', category: 'simple_python', messages: [{ role: 'user', content: 'gcd' }],
+    functions: dotted, groundTruth: [{ 'math.gcd': { x: [1] } }],
+  };
+  const { client } = chatClient([{ content: '[{"name":"math.gcd","arguments":{"x":1}}]' }], [], 1);
+  const converted = await runBfclPromptArm({ client, items: [itemWithDot] });
+  assert.equal(converted.passed, 1);
+  const literal = await runBfclPromptArm({ client, items: [itemWithDot], convertDots: true });
+  assert.equal(literal.passed, 1);
+  const underscored = {
+    id: 'under', category: 'simple_python', messages: [{ role: 'user', content: 'gcd' }],
+    functions: dotted, groundTruth: [{ math_gcd: { x: [1] } }],
+  };
+  const strict = await runBfclPromptArm({ client, items: [underscored], convertDots: false });
+  assert.equal(strict.passed, 1);
+});

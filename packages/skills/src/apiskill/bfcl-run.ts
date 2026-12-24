@@ -477,10 +477,17 @@ export async function runBfclPromptArm(options: unknown): Promise<BfclPromptArmR
     try {
       const reply: unknown = await client.chat(messages, requestBase);
       const content = isObject(reply) ? reply.content : undefined;
+      // Prompt-mode replies copy the declared dotted function names verbatim,
+      // while the evaluator compares against the underscore form; normalize
+      // the decoded names exactly like upstream `convert_dots`.
+      const calls = parseBfclPromptModeCalls(content).map((call) => (
+        config.convertDots && call.valid
+          ? { ...call, name: call.name.replaceAll('.', '_') }
+          : call));
       result = evaluateBfclResponse({
         category: item.category,
         functions: item.functions,
-        calls: parseBfclPromptModeCalls(content),
+        calls,
         answers: item.groundTruth,
         options: { convertDots: config.convertDots },
       });
