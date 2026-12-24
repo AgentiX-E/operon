@@ -36,7 +36,7 @@ import { createBfclKvSearchValues } from './bfcl-kv-search.js';
 import { createBfclLexicalReranker } from './bfcl-vector-retrieval.js';
 import type { BfclManagedArchivalStore } from './bfcl-vector-packing.js';
 import type { BfclManagedKvStore } from './bfcl-kv-packing.js';
-import type { BfclKvSearchStore } from './bfcl-kv-search.js';
+import type { BfclKvSearchRank, BfclKvSearchStore } from './bfcl-kv-search.js';
 import type { BfclLexicalRerankMode, BfclVectorRetrieveStore } from './bfcl-vector-retrieval.js';
 import { dumpBfclKvCoreMemory } from './bfcl-exec-kv.js';
 import { dumpBfclVectorCoreMemory } from './bfcl-exec-vector.js';
@@ -376,6 +376,7 @@ interface AgenticRunConfig {
   vectorPacking: boolean;
   kvPacking: boolean;
   kvSearchValues: boolean;
+  kvSearchRank: BfclKvSearchRank;
   lexicalRerank: BfclLexicalRerankMode | null;
   embed: BfclEmbedFn | null;
   maxStepsPerTurn: number;
@@ -842,6 +843,13 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
   if (typeof rawKvSearchValues !== 'boolean') {
     throw inputError('kvSearchValues must be a boolean');
   }
+  const rawKvSearchRank = options.kvSearchRank === undefined ? 'key' : options.kvSearchRank;
+  if (rawKvSearchRank !== 'key' && rawKvSearchRank !== 'value') {
+    throw inputError('kvSearchRank must be key or value');
+  }
+  if (rawKvSearchRank === 'value' && !rawKvSearchValues) {
+    throw inputError('kvSearchRank value requires kvSearchValues');
+  }
   const rawLexicalRerank = options.lexicalRerank === undefined ? null : options.lexicalRerank;
   let lexicalRerank: BfclLexicalRerankMode | null = null;
   if (rawLexicalRerank !== null) {
@@ -870,6 +878,7 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
     vectorPacking: rawVectorPacking,
     kvPacking: rawKvPacking,
     kvSearchValues: rawKvSearchValues,
+    kvSearchRank: rawKvSearchRank,
     lexicalRerank,
     embed,
     maxStepsPerTurn,
@@ -1078,6 +1087,7 @@ async function runEpisode(
   const kvSearch = config.kvSearchValues && category === 'memory_kv'
     ? createBfclKvSearchValues({
         store: world.instances['MemoryAPI_kv'] as unknown as BfclKvSearchStore,
+        rank: config.kvSearchRank,
       })
     : null;
   const reranker = config.lexicalRerank !== null && category === 'memory_vector'

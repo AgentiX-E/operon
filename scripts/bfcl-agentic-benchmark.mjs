@@ -249,6 +249,16 @@ if (rawKvSearchValues !== 'true' && rawKvSearchValues !== 'false') {
   process.exit(2);
 }
 const kvSearchValues = rawKvSearchValues === 'true';
+const rawKvSearchRank = option('--kv-search-rank', process.env.OPERON_BFCL_KV_SEARCH_RANK ?? 'key').trim();
+if (rawKvSearchRank !== 'key' && rawKvSearchRank !== 'value') {
+  console.error('--kv-search-rank must be key or value');
+  process.exit(2);
+}
+const kvSearchRank = rawKvSearchRank;
+if (kvSearchRank === 'value' && !kvSearchValues) {
+  console.error('--kv-search-rank value requires --kv-search-values true');
+  process.exit(2);
+}
 const kvManagedPromptSelected = systemPrompt === pkg.BFCL_MEMORY_KV_MANAGED_PROMPT
   || systemPrompt === pkg.BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT;
 if (kvPacking !== kvManagedPromptSelected) {
@@ -347,6 +357,7 @@ const config = {
   vectorPacking,
   kvPacking,
   kvSearchValues,
+  kvSearchRank,
   lexicalRerank,
   toolChoice,
   embedModel,
@@ -399,6 +410,7 @@ if (apiKey.trim() === '') {
     vectorPacking,
     kvPacking,
     kvSearchValues,
+    kvSearchRank,
     lexicalRerank,
     ...(embedService === null ? {} : { embed: embedService.embed }),
   });

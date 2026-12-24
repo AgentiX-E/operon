@@ -50,13 +50,19 @@ function hasKey(map: MemoryMap, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(map, key);
 }
 
-/** `text.replace("_", " ").lower().split()` from upstream `_similarity_search`. */
-function tokenize(text: string): string[] {
+/**
+ * `text.replace("_", " ").lower().split()` from upstream `_similarity_search`.
+ * Shared with the KV search enricher so both rank text with one tokenizer.
+ */
+export function tokenize(text: string): string[] {
   return text.replaceAll('_', ' ').toLowerCase().split(PY_WHITESPACE).filter((token) => token !== '');
 }
 
-/** `rank_bm25.BM25Plus` with default parameters over a tokenized corpus. */
-class Bm25Plus {
+/**
+ * `rank_bm25.BM25Plus` with default parameters over a tokenized corpus.
+ * Shared with the KV search enricher so both use one BM25Plus implementation.
+ */
+export class Bm25Plus {
   private readonly corpusSize: number;
 
   private readonly avgdl: number;
@@ -108,8 +114,11 @@ class Bm25Plus {
   }
 }
 
-/** Python `items[:k]` slice semantics; non-integers raise the CPython `TypeError`. */
-function sliceAtMost<T>(items: readonly T[], rawK: unknown): T[] {
+/**
+ * Python `items[:k]` slice semantics; non-integers raise the CPython `TypeError`.
+ * Shared with the KV search enricher so both slice with Python semantics.
+ */
+export function sliceAtMost<T>(items: readonly T[], rawK: unknown): T[] {
   if (typeof rawK !== 'number' || !Number.isInteger(rawK)) {
     throw new TypeError('slice indices must be integers or None or have an __index__ method');
   }

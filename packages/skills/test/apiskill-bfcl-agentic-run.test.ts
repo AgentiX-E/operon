@@ -1263,6 +1263,14 @@ test('runBfclAgenticArm validates the kvSearchValues option', async () => {
   assert.equal(off.selected, 1);
   const on = await runBfclAgenticArm({ client: stubClient, items: [kvScored()], kvSearchValues: true });
   assert.equal(on.selected, 1);
+  await assert.rejects(
+    runBfclAgenticArm({ client: stubClient, items: [kvScored()], kvSearchValues: true, kvSearchRank: 'hybrid' }),
+    isInput,
+  );
+  await assert.rejects(
+    runBfclAgenticArm({ client: stubClient, items: [kvScored()], kvSearchRank: 'value' }),
+    isInput,
+  );
 });
 
 test('runBfclAgenticArm inlines stored values in managed kv key searches', async () => {
@@ -1296,6 +1304,53 @@ test('runBfclAgenticArm inlines stored values in managed kv key searches', async
   assert.deepEqual(result.results, [{ key: 'turn_1_live_seattle', value: 'I live in Seattle.' }]);
   assert.deepEqual(result.ranked_results.map(([, key]) => key), ['turn_1_live_seattle']);
   assert.equal(typeof result.ranked_results[0]![0], 'number');
+});
+
+test('runBfclAgenticArm ranks managed kv key searches by stored value when requested', async () => {
+  const kvPrereq = prereq({
+    id: 'memory_kv_prereq_1-student-0',
+    category: 'memory_kv',
+    scenario: 'student',
+    involvedClasses: ['MemoryAPI_kv'],
+    functions: [doc('archival_memory_add'), doc('archival_memory_key_search')],
+    question: [[{
+      role: 'user',
+      content: 'alpha bravo charlie delta echo foxtrot golf hotel india juliet',
+    }]],
+  });
+  const { client, requests } = clientFrom([
+    {
+      calls: [{
+        name: 'archival_memory_add',
+        arguments: {
+          key: 'note',
+          value: 'alpha bravo charlie delta echo foxtrot golf hotel india juliet',
+        },
+      }],
+    },
+    contentOnly('saved'),
+    toolCall('archival_memory_key_search', { query: 'juliet', k: 5 }),
+    contentOnly('{"answer": "juliet", "context": "stored"}'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client,
+    items: [kvPrereq, kvScored({ scenario: 'student', possibleAnswers: ['juliet'] })],
+    limitPerScenario: 1,
+    systemPrompt: BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT,
+    kvPacking: true,
+    kvSearchValues: true,
+    kvSearchRank: 'value',
+  });
+  assert.equal(report.passed, 1);
+  const result = JSON.parse(requests[3]!.messages.at(-1)!.content!) as {
+    ranked_results: Array<[number, string]>;
+    results: Array<{ key: string; value: string }>;
+  };
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0]!.value, 'alpha bravo charlie delta echo foxtrot golf hotel india juliet');
+  assert.ok(result.results[0]!.key.startsWith('turn_1_'));
+  assert.ok(!result.results[0]!.key.includes('juliet'));
+  assert.ok(result.ranked_results[0]![0] > 0);
 });
 
 test('runBfclAgenticArm surfaces kv search enrichment failures as tool errors', async () => {
