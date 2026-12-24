@@ -6,10 +6,10 @@
 // no domain package; everything domain-shaped enters through these ports.
 
 import { join } from 'node:path';
-import { Gateway, createActionPath, createDispatcher } from '../index.js';
-import type { ActionPath, Dispatcher, Frame } from '../index.js';
-import type { LinkageBus } from '../bus.js';
-import type { ViewRegistry } from '../views.js';
+import { Gateway, createActionPath, createDispatcher } from '@agentix-e/operon-gateway';
+import type { ActionPath, Dispatcher, Frame } from '@agentix-e/operon-gateway';
+import type { LinkageBus } from '@agentix-e/operon-gateway';
+import type { ViewRegistry } from '@agentix-e/operon-gateway';
 import { HOST_ERRORS, fail } from './errors.js';
 import { createFileSessionStore, DEFAULT_SESSION_TTL_MS } from './sessions.js';
 import type { IssuedSession, SessionStore, SessionSubject } from './sessions.js';

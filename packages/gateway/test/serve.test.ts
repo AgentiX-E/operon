@@ -279,6 +279,7 @@ test('startServe drives a real gateway HTTP adapter over a socket and closes on 
 const BIN = fileURLToPath(new URL('../bin/operon-gateway', import.meta.url));
 const FIXTURE = fileURLToPath(new URL('./fixtures/gateway-assembly.mjs', import.meta.url));
 const PLAIN = fileURLToPath(new URL('./fixtures/plain-export.mjs', import.meta.url));
+const EXAMPLE_HOST = fileURLToPath(new URL('../../../examples/host/dist/assembly.js', import.meta.url));
 
 function startChild(args: string[]) {
   const child = spawn(process.execPath, [BIN, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -315,7 +316,7 @@ const runSync = (args: string[]) => {
 test('the gateway binary serves the file-backed host and shuts down on SIGTERM', async () => {
   await withTempDir(async (dir) => {
     const config = join(dir, 'serve.json');
-    writeFileSync(config, JSON.stringify({ dir, policies: [], host: '127.0.0.1', port: 0, shutdownTimeoutMs: 500 }));
+    writeFileSync(config, JSON.stringify({ dir, policies: [], assembly: EXAMPLE_HOST, host: '127.0.0.1', port: 0, shutdownTimeoutMs: 500 }));
     const running = startChild(['--serve', '--config', config]);
     try {
       const listening = await running.waitForLine((line) => line.event === 'listening');

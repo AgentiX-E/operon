@@ -4,11 +4,10 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ViewRegistry, LinkageBus, Gateway, createGatewayServer } from '../dist/index.js';
-import { STREAM_ERRORS, DRAFT_KEY_MAX, DRAFT_VALUE_MAX } from '../dist/index.js';
-import { createHost, createHostStoragePorts, HOST_ERRORS } from '../dist/host/index.js';
-import { createNodeStorage } from '../../node/dist/index.js';
-import type { Position } from '../../specs/dist/index.js';
+import { ViewRegistry, LinkageBus, Gateway, createGatewayServer, STREAM_ERRORS, DRAFT_KEY_MAX, DRAFT_VALUE_MAX } from '@agentix-e/operon-gateway';
+import { createHost, createHostStoragePorts, HOST_ERRORS } from '../dist/index.js';
+import { createNodeStorage } from '../../../packages/node/dist/index.js';
+import type { Position } from '../../../packages/specs/dist/index.js';
 
 const START = -1 as unknown as Position;
 

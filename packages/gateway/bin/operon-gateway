@@ -7,20 +7,19 @@
 //   operon-gateway --serve [--host H] [--port N] [--config FILE]
 //                   [--shutdown-timeout-ms MS] [--assembly MODULE]
 //
-// Without an assembly the binary wires the file-backed example host from the
-// config file (`dir`, optional `policies` / `sessionTtlMs`). With `--assembly`
-// (or `assembly` in the config) the module's default export receives the parsed
-// config object and returns an object with `handle()`. Readiness and shutdown
+// The binary carries no host wiring. `--assembly` (or `assembly` in the
+// config) names a module whose default export receives the parsed config
+// object and returns an object with `handle()`; the repository's example host
+// lives in `examples/host`. Readiness and shutdown
 // are reported as one JSON line each; SIGTERM/SIGINT drain with a bounded
 // window. Configuration errors exit 2, runtime failures exit 1.
 
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  GATEWAY_ROUTES, LinkageBus, STREAM_ERRORS, ViewRegistry, createGatewayServer,
+  GATEWAY_ROUTES, STREAM_ERRORS, createGatewayServer,
   loadServeConfig, loadTlsMaterial, parseServeArgs, resolveServeOptions, startServe,
 } from '../dist/index.js';
-import { createHost } from '../dist/host/index.js';
 
 const output = (value, code) => {
   process.stdout.write(`${JSON.stringify(value)}\n`);
@@ -81,18 +80,7 @@ async function serve(args) {
         throw failConfig('assembly factory must return an object with handle()');
       }
     } else {
-      const dir = file?.dir;
-      if (typeof dir !== 'string' || dir === '') {
-        throw failConfig('serve needs an assembly module or a config file with a state dir');
-      }
-      const host = createHost({
-        dir,
-        policies: file.policies ?? [],
-        sessionTtlMs: file.sessionTtlMs,
-        views: new ViewRegistry(),
-        bus: new LinkageBus({ capacity: 8 }),
-      });
-      gateway = host.gateway;
+      throw failConfig('serve needs an assembly module; the example host lives in examples/host');
     }
     const tls = loadTlsMaterial(options.tls);
     phase = 'serve';

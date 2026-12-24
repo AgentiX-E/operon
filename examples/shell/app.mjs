@@ -23,7 +23,7 @@ import {
   movePanelFocus,
   PANEL_LIMIT,
   createSyncedReviewDrafts,
-} from '../dist/index.js';
+} from '../../packages/playground/dist/index.js';
 import { mountTree } from './mount.mjs';
 import { LABELS } from './labels.mjs';
 

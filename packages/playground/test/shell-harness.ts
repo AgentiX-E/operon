@@ -12,7 +12,8 @@ import { encodeStream } from '../../gateway/dist/index.js';
 import type { EncodableStream, GatewayLike } from '../../gateway/dist/index.js';
 
 const repoRoot = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
-const shellIndex = 'packages/playground/shell/index.html';
+const examplesRoot = resolve(repoRoot, 'examples', 'shell') + sep;
+const shellIndex = 'examples/shell/index.html';
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
@@ -117,13 +118,15 @@ export async function startShellServer(input: { gateway: GatewayLike; bootSessio
       res.end('GET only');
       return;
     }
-    if (!pathname.startsWith('/packages/')) {
+    const allowed = pathname.startsWith('/packages/') || pathname.startsWith('/examples/shell/');
+    if (!allowed) {
       res.writeHead(404, { 'content-type': 'text/plain' });
       res.end('not found');
       return;
     }
     const file = resolve(repoRoot, pathname.slice(1));
-    if (!file.startsWith(`${resolve(repoRoot) + sep}packages${sep}`) || !existsSync(file) || !statSync(file).isFile()) {
+    const underPackages = `${resolve(repoRoot) + sep}packages${sep}`;
+    if (!(file.startsWith(underPackages) || file.startsWith(examplesRoot)) || !existsSync(file) || !statSync(file).isFile()) {
       res.writeHead(404, { 'content-type': 'text/plain' });
       res.end('not found');
       return;

@@ -3,16 +3,16 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ViewRegistry, LinkageBus, createGatewayServer } from '../dist/index.js';
-import type { Frame, Gateway } from '../dist/index.js';
+import { ViewRegistry, LinkageBus, createGatewayServer } from '@agentix-e/operon-gateway';
+import type { Frame, Gateway } from '@agentix-e/operon-gateway';
 import {
   createFileSessionStore, createGrantPdp, createFileDecisionStore, createHost,
   createReviewBoard, REVIEW_BOARD_PENDING_MAX,
   createFileDraftStore, DRAFT_FILE_VERSION, DRAFT_MAX_ENTRIES,
   HOST_ERRORS, PDP_EFFECTS,
-} from '../dist/host/index.js';
-import type { DispatchSummary } from '../dist/host/index.js';
-import { DRAFT_KEY_MAX, DRAFT_VALUE_MAX, STREAM_ERRORS } from '../dist/index.js';
+} from '../dist/index.js';
+import type { DispatchSummary } from '../dist/index.js';
+import { DRAFT_KEY_MAX, DRAFT_VALUE_MAX, STREAM_ERRORS } from '@agentix-e/operon-gateway';
 
 const errorCode = (err: unknown): unknown => {
   if (err !== null && typeof err === 'object' && 'code' in err) return (err as { code?: unknown }).code;

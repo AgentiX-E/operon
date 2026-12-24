@@ -10,11 +10,11 @@ import {
   ViewRegistry, LinkageBus,
 } from '../../gateway/dist/index.js';
 import type { Frame } from '../../gateway/dist/index.js';
-import { createHost, createReviewBoard, createSkillReviewHost } from '../../gateway/dist/host/index.js';
+import { createHost, createReviewBoard, createSkillReviewHost } from '@agentix-e/operon-example-host';
 import { ReviewStore } from '../../agent/dist/index.js';
 import { SkillWiki, createSkillReview } from '../../skills/dist/index.js';
 
-const shellIndex = 'packages/playground/shell/index.html';
+const shellIndex = 'examples/shell/index.html';
 
 // Headless Chromium needs the text payload on Enter to trigger a focused
 // button's native activation, which is what a real keyboard sends.

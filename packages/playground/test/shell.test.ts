@@ -10,9 +10,9 @@ import {
   ViewRegistry, LinkageBus,
 } from '../../gateway/dist/index.js';
 import type { Frame } from '../../gateway/dist/index.js';
-import { createHost } from '../../gateway/dist/host/index.js';
+import { createHost } from '@agentix-e/operon-example-host';
 
-const shellIndex = 'packages/playground/shell/index.html';
+const shellIndex = 'examples/shell/index.html';
 const obj = (value: unknown): Record<string, unknown> => value as Record<string, unknown>;
 
 const planPayload = (lsn: number, steps: unknown[]) => ({
