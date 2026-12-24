@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, BFCL_MEMORY_KV_MANAGED_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT, BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_TOOL_DISCIPLINE_PROMPT, CHAT_DEFAULTS, EMBEDDING_DEFAULTS,
+  BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, BFCL_MEMORY_KV_MANAGED_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT, BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_TOOL_DISCIPLINE_PROMPT, CHAT_DEFAULTS, EMBEDDING_DEFAULTS,
   HTTP_PLANNER_DEFAULTS, TOOL_CALL_DEFAULTS,
 } from '../dist/index.js';
 
@@ -113,6 +113,16 @@ test('measured managed kv inline-search preset is pinned by its content hash', (
   assert.match(String(preset?.evidence), /^operon-lab\/[A-Za-z0-9._-]+\.json$/);
   assert.equal(
     createHash('sha256').update(BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT, 'utf8').digest('hex'),
+    preset.promptSha256,
+  );
+});
+
+test('measured managed kv exact inline-search preset is pinned by its content hash', () => {
+  const preset = config.presets?.memory_kv_managed_search_exact;
+  assert.equal(typeof preset?.promptSha256, 'string');
+  assert.match(String(preset?.evidence), /^operon-lab\/[A-Za-z0-9._-]+\.json$/);
+  assert.equal(
+    createHash('sha256').update(BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT, 'utf8').digest('hex'),
     preset.promptSha256,
   );
 });
