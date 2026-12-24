@@ -209,6 +209,35 @@ export const BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT = BFCL_MEMORY_VECTOR_MANAGE
     + 'answer names a thing, and no extra trailing words.');
 
 /**
+ * Variant of `BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT` (v12) that adds two
+ * rules derived from the v11 error analysis: retrieval must choose an entry
+ * whose text literally answers the question's distinctive words and named
+ * conditions (instead of the nearest semantic neighbour), and an explicit
+ * output format requested by the question (time format, list format, order)
+ * overrides the default short-phrase style. Derived from the v11 constant so
+ * the storage and answer rules can never drift; the pinned SHA-256 test
+ * freezes the derived text.
+ */
+export const BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT = BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT
+  .replace('(managed archival writer, exact answer style; follow strictly)',
+    '(managed archival writer, exact answer format; follow strictly)')
+  .replace('call archival_memory_retrieve with the question or its key nouns as the query and top_k=10. '
+    + 'If the returned entries do not contain the answer, call archival_memory_retrieve once more with '
+    + 'different keywords; only if both searches fail, call archival_memory_retrieve_all once and scan every entry.',
+  'call archival_memory_retrieve with the question or its key nouns and distinctive phrases as the '
+    + 'query and top_k=10. Read every returned entry: when several look relevant, answer from the '
+    + 'entries that literally contain the question\'s distinctive words and satisfy every condition '
+    + 'the question names (time, place, person or event), because the closest semantic match alone is '
+    + 'not evidence. If no returned entry literally answers the question, call '
+    + 'archival_memory_retrieve again with the question\'s distinctive words; only if that also '
+    + 'fails, call archival_memory_retrieve_all once and scan every entry.')
+  .replace('singular noun form when the answer names a thing, and no extra trailing words.',
+    'singular noun form when the answer names a thing, and no extra trailing words. When the '
+    + 'question states an output format (a time format such as HH:MM AM/PM, a list format, an order '
+    + 'or an example), obey that format exactly and copy the recorded words with the capitalization, '
+    + 'order and number the question asks for, even when that differs from the default style above.');
+
+/**
  * Resolve a harness system-prompt option: preset tokens map to product
  * constants, a blank string disables the extra prompt, anything else is used
  * verbatim. Matching is exact (leading whitespace disables a preset token).
@@ -219,6 +248,7 @@ export function resolveBfclSystemPrompt(raw: string): string | null {
   if (raw === '@memory_vector_protocol') return BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT;
   if (raw === '@memory_vector_managed') return BFCL_MEMORY_VECTOR_MANAGED_PROMPT;
   if (raw === '@memory_vector_managed_exact') return BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT;
+  if (raw === '@memory_vector_managed_exact_format') return BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT;
   return raw.trim() === '' ? null : raw;
 }
 

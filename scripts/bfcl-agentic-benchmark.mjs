@@ -230,9 +230,10 @@ if (rawVectorPacking !== 'true' && rawVectorPacking !== 'false') {
 }
 const vectorPacking = rawVectorPacking === 'true';
 const managedPromptSelected = systemPrompt === pkg.BFCL_MEMORY_VECTOR_MANAGED_PROMPT
-  || systemPrompt === pkg.BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT;
+  || systemPrompt === pkg.BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT
+  || systemPrompt === pkg.BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT;
 if (vectorPacking !== managedPromptSelected) {
-  console.error('vector packing must be enabled exactly when system_prompt is @memory_vector_managed or @memory_vector_managed_exact');
+  console.error('vector packing must be enabled exactly when system_prompt is @memory_vector_managed, @memory_vector_managed_exact or @memory_vector_managed_exact_format');
   process.exit(2);
 }
 const rawReplayReasoning = option('--replay-reasoning', process.env.OPERON_BFCL_REPLAY_REASONING ?? 'never').trim();
