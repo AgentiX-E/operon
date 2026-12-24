@@ -5,7 +5,7 @@ import {
   API_SKILL_ERRORS, BFCL_AGENTIC_CATEGORIES, BFCL_AGENTIC_INFERENCE_ERROR,
   BFCL_AGENTIC_MAX_STEPS, BFCL_AGENTIC_NO_LAST_MESSAGE, BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT,
   BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL, BFCL_MEMORY_INSTRUCTION_UNIFIED, BFCL_MEMORY_PROTOCOL_PROMPT,
-  BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
+  BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
   buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor, evaluateBfclAgenticEntry, resolveBfclSystemPrompt, runBfclAgenticArm,
 } from '../dist/index.js';
 
@@ -1027,6 +1027,16 @@ test('BFCL_MEMORY_VECTOR_MANAGED_PROMPT is pinned', () => {
     '0cff2a01763dc4e51294be4e932775cbefb354663f8c029fdb216813cc2e6712');
 });
 
+test('BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT adds the answer style rules to the managed prompt', () => {
+  assert.ok(BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT.startsWith(
+    'Memory protocol for the vector memory backend (managed archival writer, exact answer style; follow strictly):\n1.'));
+  assert.ok(BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT.includes('copy the whole message through its final sentence and never stop at a clause boundary'));
+  assert.ok(BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT.includes('no hyphens (write the compound words separately), singular noun form when the answer names a thing, and no extra trailing words'));
+  assert.ok(!BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT.includes('(managed archival writer; follow strictly)'));
+  assert.equal(sha256(BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT),
+    '156fcf4b97987464f150ac91b616087a246867c336a37b2a483b2f5f5e0d2c96');
+});
+
 test('resolveBfclSystemPrompt maps preset tokens and passes other prompts through', () => {
   assert.equal(resolveBfclSystemPrompt(''), null);
   assert.equal(resolveBfclSystemPrompt('   \n '), null);
@@ -1034,6 +1044,7 @@ test('resolveBfclSystemPrompt maps preset tokens and passes other prompts throug
   assert.equal(resolveBfclSystemPrompt('@memory_protocol'), BFCL_MEMORY_PROTOCOL_PROMPT);
   assert.equal(resolveBfclSystemPrompt('@memory_vector_protocol'), BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT);
   assert.equal(resolveBfclSystemPrompt('@memory_vector_managed'), BFCL_MEMORY_VECTOR_MANAGED_PROMPT);
+  assert.equal(resolveBfclSystemPrompt('@memory_vector_managed_exact'), BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT);
   assert.equal(resolveBfclSystemPrompt(' @memory_protocol'), ' @memory_protocol');
   assert.equal(resolveBfclSystemPrompt('@unknown_preset'), '@unknown_preset');
   assert.equal(resolveBfclSystemPrompt('Be careful.'), 'Be careful.');
