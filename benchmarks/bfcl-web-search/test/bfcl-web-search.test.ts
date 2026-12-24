@@ -7,7 +7,6 @@ import {
 } from '../dist/bfcl-web-search.js';
 
 type JsonResponse = { ok: boolean; status: number; json(): Promise<unknown> };
-type TextResponse = { ok: boolean; status: number; text(): Promise<string> };
 
 function jsonResponse(payload: unknown, status = 200): JsonResponse {
   return { ok: status >= 200 && status < 300, status, json: async () => payload };
