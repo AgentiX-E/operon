@@ -97,7 +97,12 @@ on:
         default: 'false'
         type: string
       kv_packing:
-        description: 'Managed archival writer for memory_kv (true requires system_prompt @memory_kv_managed: the host owns entry keys, splitting and packing of verbatim archival adds)'
+        description: 'Managed archival writer for memory_kv (true requires system_prompt @memory_kv_managed or @memory_kv_managed_search: the host owns entry keys, splitting and packing of verbatim archival adds)'
+        required: false
+        default: 'false'
+        type: string
+      kv_search_values:
+        description: 'Inline stored values in memory_kv archival_memory_key_search results (true requires system_prompt @memory_kv_managed_search)'
         required: false
         default: 'false'
         type: string
@@ -178,6 +183,7 @@ jobs:
           OPERON_BFCL_VECTOR_PACKING: ${{ inputs.vector_packing }}
           OPERON_BFCL_LEXICAL_RERANK: ${{ inputs.lexical_rerank }}
           OPERON_BFCL_KV_PACKING: ${{ inputs.kv_packing }}
+          OPERON_BFCL_KV_SEARCH_VALUES: ${{ inputs.kv_search_values }}
         run: node scripts/bfcl-agentic-benchmark.mjs --out bfcl-agentic-report.json
 
       - name: Publish benchmark summary
