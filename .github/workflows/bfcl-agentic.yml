@@ -91,6 +91,11 @@ on:
         required: false
         default: 'false'
         type: string
+      lexical_rerank:
+        description: 'Host-side lexical rerank of memory_vector retrieve results (true widens the candidate pool and orders by literal query content-token coverage, then cosine similarity, then id)'
+        required: false
+        default: 'false'
+        type: string
 
 permissions:
   contents: read
@@ -166,6 +171,7 @@ jobs:
           OPERON_EMBED_MODEL: ${{ inputs.embed_model }}
           OPERON_EMBED_MAX_TOTAL_TOKENS: ${{ inputs.embed_max_total_tokens }}
           OPERON_BFCL_VECTOR_PACKING: ${{ inputs.vector_packing }}
+          OPERON_BFCL_LEXICAL_RERANK: ${{ inputs.lexical_rerank }}
         run: node scripts/bfcl-agentic-benchmark.mjs --out bfcl-agentic-report.json
 
       - name: Publish benchmark summary

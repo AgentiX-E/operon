@@ -243,6 +243,12 @@ if (rawReplayReasoning !== 'never' && rawReplayReasoning !== 'always') {
   process.exit(2);
 }
 const replayReasoning = rawReplayReasoning === 'always';
+const rawLexicalRerank = option('--lexical-rerank', process.env.OPERON_BFCL_LEXICAL_RERANK ?? 'false').trim();
+if (rawLexicalRerank !== 'true' && rawLexicalRerank !== 'false') {
+  console.error('--lexical-rerank must be true or false');
+  process.exit(2);
+}
+const lexicalRerank = rawLexicalRerank === 'true';
 const rawEmbedModel = option('--embed-model', process.env.OPERON_EMBED_MODEL ?? '').trim();
 let embedModel = null;
 let embedProvider = null;
@@ -312,6 +318,7 @@ const config = {
   systemPromptHash,
   replayReasoning,
   vectorPacking,
+  lexicalRerank,
   toolChoice,
   embedModel,
   embedProvider,
@@ -361,6 +368,7 @@ if (apiKey.trim() === '') {
     toolChoice,
     replayReasoning,
     vectorPacking,
+    lexicalRerank,
     ...(embedService === null ? {} : { embed: embedService.embed }),
   });
   report = { schema: 'operon.benchmark.bfcl-agentic/v1', status: 'completed', config, arm };

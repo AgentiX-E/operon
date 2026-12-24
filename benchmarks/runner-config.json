@@ -124,7 +124,8 @@
       "tool_choice": "",
       "timeout_ms": "45000",
       "replay_reasoning": "never",
-      "vector_packing": "false"
+      "vector_packing": "false",
+      "lexical_rerank": "false"
     }
   },
   "floors": {
