@@ -57,7 +57,7 @@ on:
         default: '512'
         type: string
       system_prompt:
-        description: 'Optional extra system prompt text or @tool_discipline, @memory_protocol, @memory_vector_protocol (empty = upstream prompt only)'
+        description: 'Optional extra system prompt text or @tool_discipline, @memory_protocol, @memory_vector_protocol, @memory_vector_managed (empty = upstream prompt only)'
         required: false
         default: ''
         type: string
