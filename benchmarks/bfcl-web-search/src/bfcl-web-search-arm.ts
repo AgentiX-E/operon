@@ -41,6 +41,16 @@ const MAX_TRACE_ARG_CHARS = 120;
  * never enabled by default because the arm mirrors the upstream protocol
  * unless an ablation explicitly turns it on.
  */
+/**
+ * Harness-side budget nudge for the `finalizeNudge` ablation: with two tool
+ * rounds left the model is reminded to answer, so a run that would otherwise
+ * hit the upstream step limit still produces a scored final answer. Sent as a
+ * user message because some providers only accept system messages at the head.
+ */
+export const BFCL_WEB_SEARCH_FINALIZE_NUDGE_PROMPT = 'You have 2 tool rounds left. Give your final answer in the required '
+  + "format now using the evidence you already have ({'answer': ..., 'context': ...}); only call another tool if one lookup "
+  + 'is essential.';
+
 export const BFCL_WEB_SEARCH_FETCH_DISCIPLINE_PROMPT = 'Tool guidance: when fetch_url_content returns an error for a URL '
   + '(for example HTTP 403 or 429), that site is blocking automated reads; do not retry the same URL or other pages on the '
   + 'same site. Prefer sources that load successfully, do not repeat an identical search_engine_query, and answer as soon '
@@ -123,6 +133,8 @@ export interface BfclWebSearchArmReport {
   toolErrorKinds: Record<BfclWebSearchToolErrorKind, number>;
   /** Whether failed items carry tool-call traces (ablation/diagnostic switch). */
   traceFailures: boolean;
+  /** Whether the budget nudge was enabled for this arm (ablation switch). */
+  finalizeNudge: boolean;
   failures: BfclWebSearchFailureEntry[];
   budgetError: string | null;
   client: Record<string, unknown>;
@@ -371,6 +383,7 @@ async function runItem(
   executor: BfclWebSearchToolExecutor,
   maxSteps: number,
   traceFailures: boolean,
+  finalizeNudge: boolean,
 ): Promise<ItemOutcome> {
   const messages: BfclWebSearchMessage[] = item.question.map((entry) => ({ ...entry }));
   let steps = 0;
@@ -387,7 +400,13 @@ async function runItem(
     toolErrorKinds[classifyToolError(message)] += 1;
     lastToolError = preview(message, MAX_TOOL_ERROR_PREVIEW_CHARS);
   };
+  const nudgeAt = maxSteps - 2;
+  let nudged = false;
   for (;;) {
+    if (finalizeNudge && !nudged && nudgeAt >= 1 && executed === nudgeAt) {
+      nudged = true;
+      messages.push({ role: 'user', content: BFCL_WEB_SEARCH_FINALIZE_NUDGE_PROMPT });
+    }
     const { calls, content, reasoningContent } = normalizeResponse(
       await client.call({ messages: messages.map((entry) => ({ ...entry })), tools: item.functions }),
     );
@@ -484,6 +503,10 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     throw new TypeError('traceFailures must be a boolean');
   }
   const traceFailures = options.traceFailures === true;
+  if (options.finalizeNudge !== undefined && typeof options.finalizeNudge !== 'boolean') {
+    throw new TypeError('finalizeNudge must be a boolean');
+  }
+  const finalizeNudge = options.finalizeNudge === true;
   const showSnippet = items[0]!.showSnippet;
 
   let status: 'completed' | 'budget-exhausted' = 'completed';
@@ -506,7 +529,7 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     }
     let outcome: ItemOutcome;
     try {
-      outcome = await runItem(item, client, executor, maxSteps, traceFailures);
+      outcome = await runItem(item, client, executor, maxSteps, traceFailures, finalizeNudge);
     } catch (error) {
       if (budgetExhausted(error)) {
         status = 'budget-exhausted';
@@ -572,6 +595,7 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     toolErrors,
     toolErrorKinds,
     traceFailures,
+    finalizeNudge,
     failures,
     budgetError,
     client: client.stats(),

@@ -96,6 +96,11 @@ on:
         required: false
         default: 'false'
         type: string
+      finalize_nudge:
+        description: 'Ablation switch: send one user reminder two tool rounds before the step limit so the model answers instead of hitting the limit (true/false); off by default'
+        required: false
+        default: 'false'
+        type: string
 
 permissions:
   contents: read
@@ -243,6 +248,7 @@ jobs:
           OPERON_WEB_SEARCH_FETCH_CACHE: ${{ inputs.fetch_cache }}
           OPERON_WEB_SEARCH_TRACE_FAILURES: ${{ inputs.trace_failures }}
           OPERON_WEB_SEARCH_FETCH_DISCIPLINE: ${{ inputs.fetch_discipline }}
+          OPERON_WEB_SEARCH_FINALIZE_NUDGE: ${{ inputs.finalize_nudge }}
           OPERON_SEARXNG_ENGINE: ${{ steps.preflight.outputs.engine }}
         run: node scripts/bfcl-web-search-benchmark.mjs --out bfcl-web-search-report.json
 
@@ -258,7 +264,7 @@ jobs:
             const report = JSON.parse(fs.readFileSync('bfcl-web-search-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; max_content_chars ${cfg.maxContentChars}; fetch_cache ${cfg.fetchCache}; trace_failures ${cfg.traceFailures}; fetch_discipline ${cfg.fetchDiscipline}; searxng ${cfg.searxngUrl} engine ${cfg.searchEngine}; response format prompt SHA-256 ${cfg.responseFormatPromptSha256}`, '');
+              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; max_content_chars ${cfg.maxContentChars}; fetch_cache ${cfg.fetchCache}; trace_failures ${cfg.traceFailures}; fetch_discipline ${cfg.fetchDiscipline}; finalize_nudge ${cfg.finalizeNudge}; searxng ${cfg.searxngUrl} engine ${cfg.searchEngine}; response format prompt SHA-256 ${cfg.responseFormatPromptSha256}`, '');
             if (report.arms) {
               const fmt = (obj) => Object.entries(obj ?? {}).filter(([, v]) => v > 0).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
               lines.push('| category | total | attempted | passed | failed | notRun | accuracy | steps | tool calls | searches | cache hits | fetches | fetch cache hits | tool errors | error types |',

@@ -160,7 +160,8 @@
       "max_content_chars": "8000",
       "fetch_cache": "false",
       "trace_failures": "true",
-      "fetch_discipline": "false"
+      "fetch_discipline": "false",
+      "finalize_nudge": "false"
     }
   },
   "floors": {
