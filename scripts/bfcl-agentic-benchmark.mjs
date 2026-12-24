@@ -223,6 +223,17 @@ const maxTotalTokens = positiveInt(
 );
 const rawSystemPrompt = option('--system-prompt', process.env.OPERON_BFCL_SYSTEM_PROMPT ?? '');
 const systemPrompt = pkg.resolveBfclSystemPrompt(rawSystemPrompt);
+const rawVectorPacking = option('--vector-packing', process.env.OPERON_BFCL_VECTOR_PACKING ?? 'false').trim();
+if (rawVectorPacking !== 'true' && rawVectorPacking !== 'false') {
+  console.error('--vector-packing must be true or false');
+  process.exit(2);
+}
+const vectorPacking = rawVectorPacking === 'true';
+const managedPromptSelected = systemPrompt === pkg.BFCL_MEMORY_VECTOR_MANAGED_PROMPT;
+if (vectorPacking !== managedPromptSelected) {
+  console.error('vector packing must be enabled exactly when system_prompt is @memory_vector_managed');
+  process.exit(2);
+}
 const rawReplayReasoning = option('--replay-reasoning', process.env.OPERON_BFCL_REPLAY_REASONING ?? 'never').trim();
 if (rawReplayReasoning !== 'never' && rawReplayReasoning !== 'always') {
   console.error('--replay-reasoning must be never or always');
@@ -297,6 +308,7 @@ const config = {
   systemPrompt,
   systemPromptHash,
   replayReasoning,
+  vectorPacking,
   toolChoice,
   embedModel,
   embedProvider,
@@ -345,6 +357,7 @@ if (apiKey.trim() === '') {
     systemPrompt,
     toolChoice,
     replayReasoning,
+    vectorPacking,
     ...(embedService === null ? {} : { embed: embedService.embed }),
   });
   report = { schema: 'operon.benchmark.bfcl-agentic/v1', status: 'completed', config, arm };

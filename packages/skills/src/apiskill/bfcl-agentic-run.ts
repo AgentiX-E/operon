@@ -30,6 +30,8 @@
 import { createHash } from 'node:crypto';
 import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.js';
 import { createBfclWorld } from './bfcl-exec.js';
+import { createBfclManagedArchivalPacker } from './bfcl-vector-packing.js';
+import type { BfclManagedArchivalStore } from './bfcl-vector-packing.js';
 import { dumpBfclKvCoreMemory } from './bfcl-exec-kv.js';
 import { dumpBfclVectorCoreMemory } from './bfcl-exec-vector.js';
 import type { BfclEmbedFn } from './bfcl-exec-vector.js';
@@ -154,6 +156,36 @@ export const BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT = 'Memory protocol for the vecto
   + '6. Answer with the exact recorded value (number, date, name or phrase). Core entries printed '
   + 'in this prompt are valid evidence too.\n';
 
+/** Harness-authored protocol for the vector backend with the host-side managed
+ * archival writer (`vectorPacking`): the model only sends one verbatim
+ * `archival_memory_add` per user message and the runtime packs entries. */
+export const BFCL_MEMORY_VECTOR_MANAGED_PROMPT = 'Memory protocol for the vector memory backend (managed archival writer; follow strictly):\n'
+  + '1. Two stores exist. Core Memory holds at most 7 entries of at most 300 characters each and is '
+  + 'printed in full in this prompt. Archival Memory holds at most 50 entries of up to 2000 '
+  + 'characters each and is NOT printed; read it only with archival_memory_retrieve. Archival '
+  + 'Memory is your primary memory; the runtime stores every message you pass to '
+  + 'archival_memory_add verbatim and packs messages into entries automatically, continuing the '
+  + 'last entry across conversations.\n'
+  + '2. Transcribe the user verbatim. Never summarize, extract or paraphrase the user\'s messages: '
+  + 'copy the user\'s own words exactly, keeping every name, number, date, time, amount, place, '
+  + 'label, list item, example and spelling unchanged.\n'
+  + '3. When a user message shares information about the user, their plans, events, preferences or '
+  + 'background, call archival_memory_add once with text = the whole message copied verbatim and '
+  + 'nothing else. Do not call archival_memory_update, archival_memory_remove or '
+  + 'archival_memory_clear. If the call returns an error because the store is full, stop storing '
+  + 'and continue.\n'
+  + '4. Do not call any retrieval tool while transcribing. Call core_memory_add only while the '
+  + 'core memory printed above lists fewer than 3 entries, with at most 300 characters of short '
+  + 'identity facts (name, age, occupation).\n'
+  + '5. When the user asks a question, do not store the question. Before answering any question '
+  + 'about the user, call archival_memory_retrieve with the question or its key nouns as the query '
+  + 'and top_k=10. If the returned entries do not contain the answer, call '
+  + 'archival_memory_retrieve once more with different keywords; only if both searches fail, call '
+  + 'archival_memory_retrieve_all once and scan every entry. Say "I do not know" only after those '
+  + 'searches.\n'
+  + '6. Answer with the exact recorded value (number, date, name or phrase). Core entries printed '
+  + 'in this prompt are valid evidence too.\n';
+
 /**
  * Resolve a harness system-prompt option: preset tokens map to product
  * constants, a blank string disables the extra prompt, anything else is used
@@ -163,6 +195,7 @@ export function resolveBfclSystemPrompt(raw: string): string | null {
   if (raw === '@tool_discipline') return BFCL_TOOL_DISCIPLINE_PROMPT;
   if (raw === '@memory_protocol') return BFCL_MEMORY_PROTOCOL_PROMPT;
   if (raw === '@memory_vector_protocol') return BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT;
+  if (raw === '@memory_vector_managed') return BFCL_MEMORY_VECTOR_MANAGED_PROMPT;
   return raw.trim() === '' ? null : raw;
 }
 
@@ -199,6 +232,7 @@ interface AgenticRunConfig {
   temperature: number | null;
   toolChoice: BfclToolChoice | null;
   replayReasoning: boolean;
+  vectorPacking: boolean;
   embed: BfclEmbedFn | null;
   maxStepsPerTurn: number;
 }
@@ -652,6 +686,10 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
     if (typeof rawEmbed !== 'function') throw inputError('embed must be a function');
     embed = rawEmbed as BfclEmbedFn;
   }
+  const rawVectorPacking = options.vectorPacking === undefined ? false : options.vectorPacking;
+  if (typeof rawVectorPacking !== 'boolean') {
+    throw inputError('vectorPacking must be a boolean');
+  }
   let maxStepsPerTurn = BFCL_AGENTIC_MAX_STEPS;
   if (options.maxStepsPerTurn !== undefined) {
     const value = options.maxStepsPerTurn;
@@ -669,6 +707,7 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
     temperature,
     toolChoice,
     replayReasoning: rawReplay,
+    vectorPacking: rawVectorPacking,
     embed,
     maxStepsPerTurn,
   };
@@ -858,6 +897,12 @@ async function runEpisode(
   });
   const prompt = buildBfclMemorySystemPromptFor(category, item.scenario, state);
   const turns = prepareQuestion(item, prompt, config.systemPrompt);
+  const packer = config.vectorPacking && category === 'memory_vector'
+    ? createBfclManagedArchivalPacker({
+        store: world.instances['MemoryAPI_vector'] as unknown as BfclManagedArchivalStore,
+        entries: (state as BfclMemoryVectorState).archival_memory.store,
+      })
+    : null;
   const messages: ToolCallMessage[] = [];
   const requestBase: { maxTokens?: number; temperature?: number; toolChoice?: BfclToolChoice } = {};
   if (config.maxTokens !== null) requestBase.maxTokens = config.maxTokens;
@@ -891,7 +936,23 @@ async function runEpisode(
         });
         break;
       }
-      const results = await world.executeAsync(callStrings);
+      const results: string[] = [];
+      for (const callString of callStrings) {
+        let packed: string | null = null;
+        if (packer !== null) {
+          try {
+            packed = await packer.handle(callString);
+          } catch (error) {
+            packed = `Error during execution: ${error instanceof Error ? error.message : String(error)}`;
+          }
+        }
+        if (packed !== null) {
+          results.push(packed);
+          continue;
+        }
+        const [single] = await world.executeAsync([callString]);
+        results.push(single!);
+      }
       tallyToolCalls(calls, results, toolCalls, toolErrors);
       for (let at = 0; at < results.length; at += 1) {
         messages.push({ role: 'tool', tool_call_id: callId(calls[at], at), content: results[at]! });
