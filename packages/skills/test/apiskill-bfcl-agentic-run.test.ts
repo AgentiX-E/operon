@@ -5,7 +5,7 @@ import {
   API_SKILL_ERRORS, BFCL_AGENTIC_CATEGORIES, BFCL_AGENTIC_INFERENCE_ERROR,
   BFCL_AGENTIC_MAX_STEPS, BFCL_AGENTIC_NO_LAST_MESSAGE, BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT,
   BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL, BFCL_MEMORY_INSTRUCTION_UNIFIED, BFCL_MEMORY_PROTOCOL_PROMPT,
-  BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, BFCL_MEMORY_KV_MANAGED_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
+  BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, BFCL_MEMORY_KV_MANAGED_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
   buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor, evaluateBfclAgenticEntry, resolveBfclSystemPrompt, runBfclAgenticArm,
 } from '../dist/index.js';
 
@@ -1074,6 +1074,7 @@ test('resolveBfclSystemPrompt maps preset tokens and passes other prompts throug
   assert.equal(resolveBfclSystemPrompt('@memory_vector_managed_exact_format'), BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT);
   assert.equal(resolveBfclSystemPrompt('@memory_vector_managed_scoped_format'), BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT);
   assert.equal(resolveBfclSystemPrompt('@memory_kv_managed'), BFCL_MEMORY_KV_MANAGED_PROMPT);
+  assert.equal(resolveBfclSystemPrompt('@memory_kv_managed_search'), BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT);
   assert.equal(resolveBfclSystemPrompt(' @memory_protocol'), ' @memory_protocol');
   assert.equal(resolveBfclSystemPrompt('@unknown_preset'), '@unknown_preset');
   assert.equal(resolveBfclSystemPrompt('Be careful.'), 'Be careful.');
@@ -1239,4 +1240,85 @@ test('runBfclAgenticArm packs managed kv archival writes and searches the genera
     ranked_results: Array<[number, string]>;
   };
   assert.deepEqual(searchResult.ranked_results, [[2.772588722239781, 'turn_1_name_michael_study_computer_science_live_seattle']]);
+});
+
+
+test('BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT derives inline search values from the kv managed prompt', () => {
+  assert.ok(BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT.startsWith(
+    'Memory protocol for the key-value memory backend (managed archival writer, inline search values; follow strictly):\n1.'));
+  assert.ok(BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT.includes('the runtime returns ranked keys and a results list'));
+  assert.ok(BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT.includes('do not call archival_memory_retrieve for those keys'));
+  assert.ok(BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT.includes('runtime chooses the stored key'));
+  assert.equal(BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT.length, 2712);
+  assert.equal(sha256(BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT),
+    '5d501200635751881ad90d4f62236d8e9fdea181b6eb821a68de9da5871a509a');
+});
+
+test('runBfclAgenticArm validates the kvSearchValues option', async () => {
+  await assert.rejects(
+    runBfclAgenticArm({ client: stubClient, items: [kvScored()], kvSearchValues: 'yes' }),
+    isInput,
+  );
+  const off = await runBfclAgenticArm({ client: stubClient, items: [kvScored()], kvSearchValues: false });
+  assert.equal(off.selected, 1);
+  const on = await runBfclAgenticArm({ client: stubClient, items: [kvScored()], kvSearchValues: true });
+  assert.equal(on.selected, 1);
+});
+
+test('runBfclAgenticArm inlines stored values in managed kv key searches', async () => {
+  const kvPrereq = prereq({
+    id: 'memory_kv_prereq_0-student-0',
+    category: 'memory_kv',
+    scenario: 'student',
+    involvedClasses: ['MemoryAPI_kv'],
+    functions: [doc('archival_memory_add'), doc('archival_memory_key_search')],
+    question: [[{ role: 'user', content: 'I live in Seattle.' }]],
+  });
+  const { client, requests } = clientFrom([
+    { calls: [{ name: 'archival_memory_add', arguments: { key: 'note', value: 'I live in Seattle.' } }] },
+    contentOnly('saved'),
+    toolCall('archival_memory_key_search', { query: 'live Seattle', k: 10 }),
+    contentOnly('{"answer": "Seattle", "context": "stored"}'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client,
+    items: [kvPrereq, kvScored({ scenario: 'student', possibleAnswers: ['Seattle'] })],
+    limitPerScenario: 1,
+    systemPrompt: BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT,
+    kvPacking: true,
+    kvSearchValues: true,
+  });
+  assert.equal(report.passed, 1);
+  const result = JSON.parse(requests[3]!.messages.at(-1)!.content!) as {
+    ranked_results: Array<[number, string]>;
+    results: Array<{ key: string; value: string }>;
+  };
+  assert.deepEqual(result.results, [{ key: 'turn_1_live_seattle', value: 'I live in Seattle.' }]);
+  assert.deepEqual(result.ranked_results.map(([, key]) => key), ['turn_1_live_seattle']);
+  assert.equal(typeof result.ranked_results[0]![0], 'number');
+});
+
+test('runBfclAgenticArm surfaces kv search enrichment failures as tool errors', async () => {
+  const item = prereq({
+    id: 'memory_kv_prereq_9-student-0',
+    category: 'memory_kv',
+    scenario: 'student',
+    involvedClasses: ['MemoryAPI_kv'],
+    functions: [doc('archival_memory_key_search')],
+    question: [[{ role: 'user', content: 'What is my name?' }]],
+  });
+  const { client, requests } = clientFrom([
+    toolCall('archival_memory_key_search', { query: 'name', k: 5 }),
+    contentOnly('done'),
+    toolCall('archival_memory_key_search', { query: 'name', k: 5 }),
+    contentOnly('{"answer": "I do not know", "context": "empty"}'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client,
+    items: [item, kvScored({ scenario: 'student', possibleAnswers: ['Michael'] })],
+    limitPerScenario: 1,
+    kvSearchValues: true,
+  });
+  assert.equal(report.prereq.completed, 1);
+  assert.equal(requests[1]!.messages.at(-1)!.content, 'Error during execution: division by zero');
 });

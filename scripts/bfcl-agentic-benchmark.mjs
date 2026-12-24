@@ -243,13 +243,24 @@ if (rawKvPacking !== 'true' && rawKvPacking !== 'false') {
   process.exit(2);
 }
 const kvPacking = rawKvPacking === 'true';
-const kvManagedPromptSelected = systemPrompt === pkg.BFCL_MEMORY_KV_MANAGED_PROMPT;
+const rawKvSearchValues = option('--kv-search-values', process.env.OPERON_BFCL_KV_SEARCH_VALUES ?? 'false').trim();
+if (rawKvSearchValues !== 'true' && rawKvSearchValues !== 'false') {
+  console.error('--kv-search-values must be true or false');
+  process.exit(2);
+}
+const kvSearchValues = rawKvSearchValues === 'true';
+const kvManagedPromptSelected = systemPrompt === pkg.BFCL_MEMORY_KV_MANAGED_PROMPT
+  || systemPrompt === pkg.BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT;
 if (kvPacking !== kvManagedPromptSelected) {
-  console.error('kv packing must be enabled exactly when system_prompt is @memory_kv_managed');
+  console.error('kv packing must be enabled exactly when system_prompt is @memory_kv_managed or @memory_kv_managed_search');
+  process.exit(2);
+}
+if (kvSearchValues !== (systemPrompt === pkg.BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT)) {
+  console.error('kv search values must be enabled exactly when system_prompt is @memory_kv_managed_search');
   process.exit(2);
 }
 if (kvManagedPromptSelected && backendName !== 'memory_kv') {
-  console.error('system_prompt @memory_kv_managed requires backend memory_kv');
+  console.error('system_prompt @memory_kv_managed or @memory_kv_managed_search requires backend memory_kv');
   process.exit(2);
 }
 const rawReplayReasoning = option('--replay-reasoning', process.env.OPERON_BFCL_REPLAY_REASONING ?? 'never').trim();
@@ -335,6 +346,7 @@ const config = {
   replayReasoning,
   vectorPacking,
   kvPacking,
+  kvSearchValues,
   lexicalRerank,
   toolChoice,
   embedModel,
@@ -386,6 +398,7 @@ if (apiKey.trim() === '') {
     replayReasoning,
     vectorPacking,
     kvPacking,
+    kvSearchValues,
     lexicalRerank,
     ...(embedService === null ? {} : { embed: embedService.embed }),
   });

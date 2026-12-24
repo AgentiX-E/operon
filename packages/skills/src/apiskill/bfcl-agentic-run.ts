@@ -32,9 +32,11 @@ import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.j
 import { createBfclWorld } from './bfcl-exec.js';
 import { createBfclManagedArchivalPacker } from './bfcl-vector-packing.js';
 import { createBfclManagedKvPacker } from './bfcl-kv-packing.js';
+import { createBfclKvSearchValues } from './bfcl-kv-search.js';
 import { createBfclLexicalReranker } from './bfcl-vector-retrieval.js';
 import type { BfclManagedArchivalStore } from './bfcl-vector-packing.js';
 import type { BfclManagedKvStore } from './bfcl-kv-packing.js';
+import type { BfclKvSearchStore } from './bfcl-kv-search.js';
 import type { BfclLexicalRerankMode, BfclVectorRetrieveStore } from './bfcl-vector-retrieval.js';
 import { dumpBfclKvCoreMemory } from './bfcl-exec-kv.js';
 import { dumpBfclVectorCoreMemory } from './bfcl-exec-vector.js';
@@ -294,6 +296,32 @@ export const BFCL_MEMORY_KV_MANAGED_PROMPT = 'Memory protocol for the key-value 
   + 'record: no hyphens (write the compound words separately), singular noun form when the answer '
   + 'names a thing, and no extra trailing words.\n';
 
+/** Variant of `BFCL_MEMORY_KV_MANAGED_PROMPT` for the inline search values
+ * enricher (`kvSearchValues`): `archival_memory_key_search` returns the ranked
+ * keys together with their stored text, so the model reads the evidence in one
+ * tool call instead of retrieving each key separately (measured 7 of 9
+ * failures in the managed student arm were turns exhausting the 20-step
+ * budget without a final message). Derived from the KV managed prompt so the
+ * storage rules can never drift. */
+export const BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT = BFCL_MEMORY_KV_MANAGED_PROMPT
+  .replace('(managed archival writer; follow strictly)',
+    '(managed archival writer, inline search values; follow strictly)')
+  .replace('5. When the user asks a question, do not store the question. Before answering any question '
+    + 'about the user, call archival_memory_key_search with the question content words as the query '
+    + 'and k=10, then call archival_memory_retrieve for the returned keys to read their stored text. '
+    + 'Key search ranks entry keys only, so if those entries do not contain the answer call '
+    + 'archival_memory_key_search once more with different keywords, and if that fails call '
+    + 'archival_memory_list_keys and retrieve the entries that look relevant. Say "I do not know" only '
+    + 'after those searches.',
+  '5. When the user asks a question, do not store the question. Before answering any question '
+    + 'about the user, call archival_memory_key_search once with the question content words as the '
+    + 'query and k=10: the runtime returns ranked keys and a results list that pairs each key with '
+    + 'its full stored text, so read the results directly and do not call archival_memory_retrieve '
+    + 'for those keys. Key search ranks entry keys only, so if the returned texts do not contain the '
+    + 'answer call archival_memory_key_search once more with different keywords, and if that fails '
+    + 'call archival_memory_list_keys and retrieve the entries that look relevant. Say "I do not '
+    + 'know" only after those searches.');
+
 /**
  * Resolve a harness system-prompt option: preset tokens map to product
  * constants, a blank string disables the extra prompt, anything else is used
@@ -308,6 +336,7 @@ export function resolveBfclSystemPrompt(raw: string): string | null {
   if (raw === '@memory_vector_managed_exact_format') return BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT;
   if (raw === '@memory_vector_managed_scoped_format') return BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT;
   if (raw === '@memory_kv_managed') return BFCL_MEMORY_KV_MANAGED_PROMPT;
+  if (raw === '@memory_kv_managed_search') return BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT;
   return raw.trim() === '' ? null : raw;
 }
 
@@ -346,6 +375,7 @@ interface AgenticRunConfig {
   replayReasoning: boolean;
   vectorPacking: boolean;
   kvPacking: boolean;
+  kvSearchValues: boolean;
   lexicalRerank: BfclLexicalRerankMode | null;
   embed: BfclEmbedFn | null;
   maxStepsPerTurn: number;
@@ -808,6 +838,10 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
   if (typeof rawKvPacking !== 'boolean') {
     throw inputError('kvPacking must be a boolean');
   }
+  const rawKvSearchValues = options.kvSearchValues === undefined ? false : options.kvSearchValues;
+  if (typeof rawKvSearchValues !== 'boolean') {
+    throw inputError('kvSearchValues must be a boolean');
+  }
   const rawLexicalRerank = options.lexicalRerank === undefined ? null : options.lexicalRerank;
   let lexicalRerank: BfclLexicalRerankMode | null = null;
   if (rawLexicalRerank !== null) {
@@ -835,6 +869,7 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
     replayReasoning: rawReplay,
     vectorPacking: rawVectorPacking,
     kvPacking: rawKvPacking,
+    kvSearchValues: rawKvSearchValues,
     lexicalRerank,
     embed,
     maxStepsPerTurn,
@@ -1007,6 +1042,10 @@ function assistantMessage(
   return message;
 }
 
+function executionErrorText(error: unknown): string {
+  return `Error during execution: ${error instanceof Error ? error.message : String(error)}`;
+}
+
 async function runEpisode(
   item: BfclAgenticRunItem,
   config: AgenticRunConfig,
@@ -1034,6 +1073,11 @@ async function runEpisode(
   const kvPacker = config.kvPacking && category === 'memory_kv'
     ? createBfclManagedKvPacker({
         store: world.instances['MemoryAPI_kv'] as unknown as BfclManagedKvStore,
+      })
+    : null;
+  const kvSearch = config.kvSearchValues && category === 'memory_kv'
+    ? createBfclKvSearchValues({
+        store: world.instances['MemoryAPI_kv'] as unknown as BfclKvSearchStore,
       })
     : null;
   const reranker = config.lexicalRerank !== null && category === 'memory_vector'
@@ -1077,34 +1121,31 @@ async function runEpisode(
       }
       const results: string[] = [];
       for (const callString of callStrings) {
-        let packed: string | null = null;
+        let intercepted: string | null = null;
         if (packer !== null) {
           try {
-            packed = await packer.handle(callString);
+            intercepted = await packer.handle(callString);
           } catch (error) {
-            packed = `Error during execution: ${error instanceof Error ? error.message : String(error)}`;
+            intercepted = executionErrorText(error);
           }
-        } else if (kvPacker !== null) {
+        }
+        if (intercepted === null && (kvPacker !== null || kvSearch !== null)) {
           try {
-            packed = kvPacker.handle(callString);
+            if (kvPacker !== null) intercepted = kvPacker.handle(callString);
+            if (intercepted === null && kvSearch !== null) intercepted = kvSearch.handle(callString);
           } catch (error) {
-            packed = `Error during execution: ${error instanceof Error ? error.message : String(error)}`;
+            intercepted = executionErrorText(error);
           }
         }
-        if (packed !== null) {
-          results.push(packed);
-          continue;
-        }
-        let reranked: string | null = null;
-        if (reranker !== null) {
+        if (intercepted === null && reranker !== null) {
           try {
-            reranked = await reranker.handle(callString);
+            intercepted = await reranker.handle(callString);
           } catch (error) {
-            reranked = `Error during execution: ${error instanceof Error ? error.message : String(error)}`;
+            intercepted = executionErrorText(error);
           }
         }
-        if (reranked !== null) {
-          results.push(reranked);
+        if (intercepted !== null) {
+          results.push(intercepted);
           continue;
         }
         const [single] = await world.executeAsync([callString]);

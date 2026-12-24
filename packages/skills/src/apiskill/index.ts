@@ -150,7 +150,7 @@ export {
   BFCL_MEMORY_SCENARIOS, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_UNIFIED, BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL,
   BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT,
   BFCL_AGENTIC_INFERENCE_ERROR, BFCL_AGENTIC_NO_LAST_MESSAGE, BFCL_MEMORY_PROTOCOL_PROMPT,
-  BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, BFCL_MEMORY_KV_MANAGED_PROMPT, resolveBfclSystemPrompt,
+  BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, BFCL_MEMORY_KV_MANAGED_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT, resolveBfclSystemPrompt,
   buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor, evaluateBfclAgenticEntry, runBfclAgenticArm,
 } from './bfcl-agentic-run.js';
 export { createBfclManagedArchivalPacker, splitBfclArchivalText, BFCL_MANAGED_ARCHIVAL_ENTRY_LIMIT, BFCL_MANAGED_ARCHIVAL_MIN_SPLIT_ROOM } from './bfcl-vector-packing.js';
@@ -159,6 +159,8 @@ export { createBfclLexicalReranker, BFCL_LEXICAL_RERANK_CANDIDATES, BFCL_LEXICAL
 export type { BfclLexicalRerank, BfclLexicalRerankMode, BfclLexicalRerankOptions, BfclVectorRetrieveStore } from './bfcl-vector-retrieval.js';
 export { createBfclManagedKvPacker, buildBfclKvEntryKey, BFCL_MANAGED_KV_ENTRY_LIMIT, BFCL_MANAGED_KV_MIN_SPLIT_ROOM, BFCL_MANAGED_KV_KEYWORD_LIMIT } from './bfcl-kv-packing.js';
 export type { BfclManagedKvPacker, BfclManagedKvPackerOptions, BfclManagedKvStore } from './bfcl-kv-packing.js';
+export { createBfclKvSearchValues } from './bfcl-kv-search.js';
+export type { BfclKvSearchStore, BfclKvSearchValues, BfclKvSearchValuesOptions } from './bfcl-kv-search.js';
 export { BfclApiClass } from './bfcl-exec-base.js';
 export { parseBfclCallString } from './bfcl-call-string.js';
 export {
