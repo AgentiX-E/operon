@@ -161,7 +161,7 @@
       "fetch_cache": "false",
       "trace_failures": "true",
       "fetch_discipline": "false",
-      "finalize_nudge": "false"
+      "finalize_nudge": "true"
     }
   },
   "floors": {

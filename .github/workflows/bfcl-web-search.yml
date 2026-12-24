@@ -97,9 +97,9 @@ on:
         default: 'false'
         type: string
       finalize_nudge:
-        description: 'Ablation switch: send one user reminder two tool rounds before the step limit so the model answers instead of hitting the limit (true/false); off by default'
+        description: 'Send one user reminder two tool rounds before the step limit so the model answers instead of hitting the limit (true/false); on by default because the ten-item ablation passed 14/20 at lower cost versus 9/20, set false to reproduce the unreminded baseline'
         required: false
-        default: 'false'
+        default: 'true'
         type: string
 
 permissions:
