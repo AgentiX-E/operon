@@ -67,6 +67,9 @@
     ],
     "judge-paired.yml": [
       "llm"
+    ],
+    "bfcl-web-search.yml": [
+      "llm"
     ]
   },
   "workflows": {
@@ -141,6 +144,19 @@
       "kv_packing": "false",
       "kv_search_values": "false",
       "kv_search_rank": "key"
+    },
+    "bfcl-web-search.yml": {
+      "categories": "web_search_base,web_search_no_snippet",
+      "limit": "10",
+      "max_requests": "600",
+      "max_total_tokens": "2000000",
+      "model": "deepseek-chat",
+      "temperature": "0",
+      "max_tokens_per_call": "1024",
+      "timeout_ms": "60000",
+      "max_steps": "20",
+      "searxng_url": "http://127.0.0.1:8080",
+      "searxng_engine": "duckduckgo"
     }
   },
   "floors": {

@@ -1,0 +1,224 @@
+name: bfcl-web-search
+
+# BFCL v4 agentic `web_search` (base + no_snippet) on a GitHub-hosted runner.
+#
+# Downloads the pinned official BFCL v4 web-search files (dataset, possible
+# answers and the two-tool document) at the referenced gorilla commit,
+# verifies their SHA-256 sums, starts an ephemeral loopback SearXNG instance
+# with JSON output enabled (so no third-party search API quota is needed),
+# preflights that the instance returns results for the configured engine, and
+# only then drives the provider-agnostic native tool-call client with the
+# org-level `DEEPSEEK_API_KEY` secret under explicit request/token budgets.
+# Every item is scored by the upstream agentic answer checker. The key is
+# never printed or written to the report. Dispatch-only because the model arm
+# spends tokens; `categories` and `limit` cap cost (the workflow default is a
+# 10-item smoke run, set limit=100 for the full category).
+#
+# The SearXNG container is a benchmark fixture on the runner only; it is not a
+# product deployment path (Operon ships no Docker or Helm prerequisites).
+
+on:
+  workflow_dispatch:
+    inputs:
+      categories:
+        description: 'Comma-separated BFCL web-search categories (web_search_base, web_search_no_snippet)'
+        required: false
+        default: 'web_search_base,web_search_no_snippet'
+        type: string
+      limit:
+        description: 'Items per category (10 = smoke, 100 = full category)'
+        required: false
+        default: '10'
+        type: string
+      max_requests:
+        description: 'Hard chat request budget'
+        required: false
+        default: '600'
+        type: string
+      max_total_tokens:
+        description: 'Hard chat token budget'
+        required: false
+        default: '2000000'
+        type: string
+      model:
+        description: 'Model id: deepseek-chat (non-reasoning) or deepseek-reasoner (reasoning)'
+        required: false
+        default: 'deepseek-chat'
+        type: string
+      temperature:
+        description: 'Chat temperature'
+        required: false
+        default: '0'
+        type: string
+      max_tokens_per_call:
+        description: 'Per-call max_tokens'
+        required: false
+        default: '1024'
+        type: string
+      timeout_ms:
+        description: 'Per-request timeout in milliseconds'
+        required: false
+        default: '60000'
+        type: string
+      max_steps:
+        description: 'Tool-call step limit per item (upstream MAXIMUM_STEP_LIMIT is 20)'
+        required: false
+        default: '20'
+        type: string
+      searxng_url:
+        description: 'Loopback SearXNG base URL'
+        required: false
+        default: 'http://127.0.0.1:8080'
+        type: string
+      searxng_engine:
+        description: 'SearXNG engine selected through the bang prefix (duckduckgo matches the upstream SerpAPI engine)'
+        required: false
+        default: 'duckduckgo'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bfcl-web-search
+  cancel-in-progress: false
+
+jobs:
+  bfcl-web-search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # Rate-limit retry policy is pinned in benchmarks/runner-config.json.
+      OPERON_LLM_MAX_RETRIES: '4'
+      OPERON_LLM_BASE_DELAY_MS: '250'
+      OPERON_LLM_MAX_DELAY_MS: '8000'
+      OPERON_SEARXNG_URL: ${{ inputs.searxng_url }}
+      OPERON_SEARXNG_ENGINE: ${{ inputs.searxng_engine }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require org DeepSeek secret
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          if [ -z "$DEEPSEEK_API_KEY" ]; then
+            echo "DEEPSEEK_API_KEY secret is not available to this runner" >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Download pinned official BFCL v4 web-search files
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/bfcl-web-search"
+          mkdir -p "$dir/possible_answer" "$dir/multi_turn_func_doc"
+          base="https://raw.githubusercontent.com/ShishirPatil/gorilla/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/berkeley-function-call-leaderboard/bfcl_eval/data"
+          curl -fsSL --retry 3 -o "$dir/BFCL_v4_web_search.json" "$base/BFCL_v4_web_search.json"
+          curl -fsSL --retry 3 -o "$dir/possible_answer/BFCL_v4_web_search.json" "$base/possible_answer/BFCL_v4_web_search.json"
+          curl -fsSL --retry 3 -o "$dir/multi_turn_func_doc/web_search.json" "$base/multi_turn_func_doc/web_search.json"
+          cat > "$dir/SHA256SUMS" <<'SUMS'
+          6fc41d96d003dc849028966a782923560d2fc127ed2088aa967f06daaafa4268  BFCL_v4_web_search.json
+          771cab45fdad5744563456801d4623a42c5a358f10514b9b9105d2f6052b4999  possible_answer/BFCL_v4_web_search.json
+          61fcee411e35f7ff67415e18cd67276615cf06e1c8841a683d2d997dbb46eac5  multi_turn_func_doc/web_search.json
+          SUMS
+          (cd "$dir" && sha256sum -c SHA256SUMS)
+
+      - name: Start ephemeral SearXNG (JSON API)
+        run: |
+          set -euo pipefail
+          docker run -d --name searxng -p 8080:8080 \
+            -e SEARXNG_SECRET=operon-benchmark-ephemeral-searxng-not-a-credential \
+            -v "${GITHUB_WORKSPACE}/.github/searxng/settings.yml:/etc/searxng/settings.yml:ro" \
+            searxng/searxng:2026.12.23-83df62b08
+          docker ps --filter name=searxng --format '{{.Image}} {{.Status}}'
+
+      - name: Preflight self-hosted SearXNG
+        run: |
+          node - <<'NODE'
+          const url = process.env.OPERON_SEARXNG_URL;
+          const engine = process.env.OPERON_SEARXNG_ENGINE;
+          const bang = engine === 'duckduckgo' ? '!ddg ' : `!${engine} `;
+          const target = `${url}/search?q=${encodeURIComponent(`${bang}github actions`)}&format=json&language=all`;
+          const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+          (async () => {
+            let last = 'no attempt';
+            for (let attempt = 0; attempt < 30; attempt += 1) {
+              try {
+                const response = await fetch(target, { headers: { accept: 'application/json' } });
+                const body = await response.json().catch(() => null);
+                const hits = Array.isArray(body?.results) ? body.results.length : 0;
+                if (response.ok && hits > 0) {
+                  console.log(`preflight ok: engine ${engine}, ${hits} results`);
+                  return;
+                }
+                last = `status ${response.status}, ${hits} results${body?.error ? `, error ${String(body.error).slice(0, 200)}` : ''}`;
+              } catch (error) {
+                last = error instanceof Error ? error.message : String(error);
+              }
+              await sleep(2000);
+            }
+            console.error(`preflight failed: SearXNG did not return results for engine ${engine} (${last}); refusing to spend the model budget`);
+            process.exit(1);
+          })();
+          NODE
+
+      - name: Run budgeted BFCL web-search arm
+        env:
+          BFCL_ROOT: ${{ runner.temp }}/bfcl-web-search
+          BFCL_CATEGORIES: ${{ inputs.categories }}
+          BFCL_LIMIT: ${{ inputs.limit }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          OPERON_LLM_BASE_URL: https://api.deepseek.com/v1
+          OPERON_LLM_MODEL: ${{ inputs.model }}
+          OPERON_LLM_TEMPERATURE: ${{ inputs.temperature }}
+          OPERON_LLM_MAX_TOKENS_PER_CALL: ${{ inputs.max_tokens_per_call }}
+          OPERON_LLM_TIMEOUT_MS: ${{ inputs.timeout_ms }}
+          OPERON_LLM_MAX_REQUESTS: ${{ inputs.max_requests }}
+          OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
+          OPERON_WEB_SEARCH_MAX_STEPS: ${{ inputs.max_steps }}
+        run: node scripts/bfcl-web-search-benchmark.mjs --out bfcl-web-search-report.json
+
+      - name: Publish benchmark summary
+        if: always()
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const lines = ['# BFCL v4 web_search benchmark', ''];
+          if (!fs.existsSync('bfcl-web-search-report.json')) {
+            lines.push('report: missing');
+          } else {
+            const report = JSON.parse(fs.readFileSync('bfcl-web-search-report.json', 'utf8'));
+            const cfg = report.config;
+            lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
+              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; searxng ${cfg.searxngUrl} engine ${cfg.searchEngine}; response format prompt SHA-256 ${cfg.responseFormatPromptSha256}`, '');
+            if (report.arms) {
+              lines.push('| category | total | attempted | passed | failed | notRun | accuracy | steps | tool calls | searches | cache hits | fetches | tool errors | error types |',
+                '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+              for (const [name, c] of Object.entries(report.arms)) {
+                const counts = {};
+                for (const failure of c.failures ?? []) counts[failure.errorType] = (counts[failure.errorType] ?? 0) + 1;
+                const errors = Object.entries(counts).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
+                lines.push(`| ${name} | ${c.selected} | ${c.attempted} | ${c.passed} | ${c.failed} | ${c.notRun} | ${c.accuracy === null ? 'n/a' : c.accuracy.toFixed(4)} | ${c.steps} | ${c.toolCalls} | ${c.executor?.searches ?? 0} | ${c.executor?.cacheHits ?? 0} | ${c.executor?.fetchUrlRequests ?? 0} | ${c.executor?.errors ?? 0} | ${errors} |`);
+              }
+              const totals = report.totals;
+              lines.push('', `totals: attempted ${totals.attempted}, passed ${totals.passed}, accuracy ${totals.accuracy === null ? 'n/a' : totals.accuracy.toFixed(4)}`, '');
+            }
+          }
+          fs.writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+          console.log(lines.join('\n'));
+          NODE
+
+      - name: Upload BFCL web-search report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bfcl-web-search-report
+          path: bfcl-web-search-report.json
+          if-no-files-found: ignore
