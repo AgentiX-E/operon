@@ -7,7 +7,7 @@
     },
     "memory_vector_protocol": {
       "promptSha256": "603f5bf221371b88bcea145586c045c736ca6c742abd1de3c16b858d68152678",
-      "evidence": "operon-lab/bfcl-agentic-vector-verbatim-protocol-v6-deepseek-20261224.json"
+      "evidence": "operon-lab/bfcl-agentic-vector-verbatim-protocol-v8-deepseek-20261224.json"
     }
   },
   "description": "Single source of truth for the GitHub Runner benchmark configuration: every workflow_dispatch default, the fixed retry environment each workflow job exports, and the deterministic RESTBench floors. scripts/check-runner-config.mjs fails on any drift, on any retry env that is rewired to a dispatch input, and on more than 25 dispatch inputs in a workflow (GitHub rejects such workflows). The measured tool-discipline prompt preset is pinned by its SHA-256 so the exported product constant and the measured evidence cannot drift apart.",
