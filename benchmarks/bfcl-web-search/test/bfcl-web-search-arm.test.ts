@@ -1,0 +1,351 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { API_SKILL_ERRORS, resultString } from '@agentix-e/operon-skills';
+import {
+  BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT, BFCL_WEB_SEARCH_ARM_SCHEMA, BFCL_WEB_SEARCH_MAX_STEPS,
+  buildBfclWebSearchItems, checkAgenticAnswer, runBfclWebSearchArm, standardizeAgenticAnswer,
+} from '../dist/bfcl-web-search-arm.js';
+
+const FUNCTIONS = [
+  { name: 'search_engine_query', parameters: { type: 'dict' } },
+  { name: 'fetch_url_content', parameters: { type: 'dict' } },
+];
+
+function row(id: string, content = 'Who won?') {
+  return { id, question: [[{ role: 'user', content }]], involved_classes: ['WebSearchAPI'] };
+}
+
+function answer(id: string, groundTruth: string[] = ['Zhang Yiming']) {
+  return { id, ground_truth: groundTruth, source: [], num_hops: 1 };
+}
+
+function item(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'web_search_base_0',
+    showSnippet: true,
+    question: [{ role: 'system', content: 's' }, { role: 'user', content: 'q' }],
+    functions: FUNCTIONS,
+    groundTruth: ['42'],
+    ...overrides,
+  };
+}
+
+function fakeClient(
+  responses: Array<unknown | ((request: unknown) => unknown)>,
+  stats: Record<string, unknown> = { requests: 1 },
+) {
+  const requests: Array<{ messages: Array<Record<string, unknown>>; tools: Array<Record<string, unknown>> }> = [];
+  let index = 0;
+  return {
+    requests,
+    async call(request: { messages: Array<Record<string, unknown>>; tools: Array<Record<string, unknown>> }) {
+      requests.push(request);
+      const next = responses[Math.min(index, responses.length - 1)];
+      index += 1;
+      if (typeof next === 'function') return (next as (r: unknown) => unknown)(request);
+      if (next instanceof Error) throw next;
+      if (next !== null && typeof next === 'object' && 'throws' in next) throw (next as { throws: unknown }).throws;
+      return next;
+    },
+    stats(): Record<string, unknown> {
+      return stats;
+    },
+  };
+}
+
+function fakeExecutor(results: Array<string | null> = []) {
+  const calls: string[] = [];
+  return {
+    calls,
+    async handle(callString: string): Promise<string | null> {
+      calls.push(callString);
+      const next = results[Math.min(calls.length - 1, results.length - 1)];
+      return next === undefined ? null : next;
+    },
+  };
+}
+
+test('standardizeAgenticAnswer mirrors upstream normalization', () => {
+  assert.equal(standardizeAgenticAnswer('April 1, 2024.'), 'april 1 2024');
+  assert.equal(standardizeAgenticAnswer("It's (A/B)-_*^"), 'it"s ab');
+  assert.equal(standardizeAgenticAnswer('Zhang Yiming'), 'zhang yiming');
+});
+
+test('checkAgenticAnswer applies word-boundary matching to the standardized response', () => {
+  assert.deepEqual(checkAgenticAnswer("{'answer': 'Zhang Yiming', 'context': 'Forbes'}", ['Zhang Yiming']), {
+    valid: true, errorType: null,
+  });
+  assert.deepEqual(checkAgenticAnswer('The answer is 78.', ['70', '78']), { valid: true, errorType: null });
+  assert.deepEqual(checkAgenticAnswer('It is 1,780', ['78']), { valid: false, errorType: 'agentic:answer_not_found' });
+  assert.deepEqual(checkAgenticAnswer(['seven'], ['7', 'seven']), { valid: true, errorType: null });
+  assert.deepEqual(checkAgenticAnswer(42, ['42']), { valid: true, errorType: null });
+  assert.deepEqual(checkAgenticAnswer(null, ['42']), { valid: false, errorType: 'agentic:answer_not_found' });
+  assert.deepEqual(checkAgenticAnswer('uses C++ here', ['C++']), { valid: false, errorType: 'agentic:answer_not_found' });
+  assert.deepEqual(checkAgenticAnswer('formula a+b works', ['(a+b)']), { valid: true, errorType: null });
+  assert.deepEqual(checkAgenticAnswer('', ['42']), { valid: false, errorType: 'agentic:answer_not_found' });
+});
+
+test('BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT matches the upstream constant', () => {
+  assert.ok(BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT.startsWith('For your final answer to the user, you must respond in this format: '));
+  assert.ok(BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT.endsWith('cannot be answered}.\n'));
+  assert.equal(BFCL_WEB_SEARCH_MAX_STEPS, 20);
+  assert.equal(BFCL_WEB_SEARCH_ARM_SCHEMA, 'operon.benchmark.bfcl-web-search-arm/v1');
+});
+
+test('buildBfclWebSearchItems validates its inputs', () => {
+  const base = { rows: [row('web_search_0')], answers: [answer('web_search_0')], functions: FUNCTIONS, category: 'web_search_base' };
+  assert.throws(() => buildBfclWebSearchItems(null), /needs an options object/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, category: 'web_search_missing' }), /category must be one of/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, category: 7 }), /category must be one of/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, rows: null }), /rows and answers must be arrays/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, answers: null }), /rows and answers must be arrays/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, functions: [] }), /non-empty array of tool documents/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, functions: [null] }), /non-empty array of tool documents/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, functions: [{ name: 1 }] }), /non-empty array of tool documents/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, answers: [null] }), /answer row needs/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, answers: [{ id: 1, ground_truth: ['x'] }] }), /answer row needs/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, answers: [{ id: 'web_search_0', ground_truth: [] }] }), /answer row needs/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, answers: [{ id: 'web_search_0', ground_truth: [1] }] }), /answer row needs/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, rows: [null] }), /row needs an id/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, rows: [{ id: 7 }] }), /row needs an id/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, rows: [{ id: 'other_0' }] }), /row needs an id/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, rows: [{ id: 'web_search_0', question: [] }] }), /question needs a turn list/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, rows: [{ id: 'web_search_0', question: 'x' }] }), /question needs a turn list/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, rows: [{ id: 'web_search_0', question: ['x'] }] }), /question needs a turn list/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, rows: [{ id: 'web_search_0', question: [[null]] }] }), /must be a message/);
+  assert.throws(
+    () => buildBfclWebSearchItems({ ...base, rows: [{ id: 'web_search_0', question: [[{ role: 1, content: 'x' }]] }] }),
+    /must be a message/,
+  );
+  assert.throws(
+    () => buildBfclWebSearchItems({ ...base, rows: [{ id: 'web_search_0', question: [[{ role: 'user', content: 1 }]] }] }),
+    /must be a message/,
+  );
+  assert.throws(() => buildBfclWebSearchItems({ ...base, rows: [row('web_search_1')] }), /web_search_1: no ground truth answer/);
+});
+
+test('buildBfclWebSearchItems mirrors the upstream preprocessing', () => {
+  const items = buildBfclWebSearchItems({
+    rows: [row('web_search_0'), row('web_search_1', 'Second?')],
+    answers: [answer('web_search_0', ['a', 'b']), answer('web_search_1', ['c'])],
+    functions: FUNCTIONS,
+    category: 'web_search_base',
+  });
+  assert.equal(items.length, 2);
+  assert.deepEqual(items[0], {
+    id: 'web_search_base_0',
+    showSnippet: true,
+    question: [
+      { role: 'system', content: BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT },
+      { role: 'user', content: 'Who won?' },
+    ],
+    functions: FUNCTIONS,
+    groundTruth: ['a', 'b'],
+  });
+  const noSnippet = buildBfclWebSearchItems({
+    rows: [row('web_search_0')],
+    answers: [answer('web_search_0')],
+    functions: FUNCTIONS,
+    category: 'web_search_no_snippet',
+  });
+  assert.equal(noSnippet[0]!.showSnippet, false);
+  assert.equal(noSnippet[0]!.id, 'web_search_no_snippet_0');
+  assert.notEqual(noSnippet[0]!.functions[0], FUNCTIONS[0]);
+});
+
+test('runBfclWebSearchArm validates options, items and steps', async () => {
+  const client = fakeClient([{ calls: [], content: '42' }]);
+  const executor = fakeExecutor();
+  const items = [item()];
+  await assert.rejects(() => runBfclWebSearchArm(null), /needs an options object/);
+  await assert.rejects(() => runBfclWebSearchArm({ client: null, executor, items }), /client with call and stats/);
+  await assert.rejects(() => runBfclWebSearchArm({ client: { call: () => null }, executor, items }), /client with call and stats/);
+  await assert.rejects(() => runBfclWebSearchArm({ client, executor: null, items }), /tool executor with handle/);
+  await assert.rejects(() => runBfclWebSearchArm({ client, executor, items: [] }), /non-empty items array/);
+  await assert.rejects(() => runBfclWebSearchArm({ client, executor, items: 'x' }), /non-empty items array/);
+  await assert.rejects(() => runBfclWebSearchArm({ client, executor, items: [{ id: 'x' }] }), /each item needs/);
+  await assert.rejects(
+    () => runBfclWebSearchArm({ client, executor, items: [item(), item({ id: 'b', showSnippet: false })] }),
+    /must share showSnippet/,
+  );
+  await assert.rejects(() => runBfclWebSearchArm({ client, executor, items, maxSteps: 0 }), /maxSteps must be a positive integer/);
+  await assert.rejects(() => runBfclWebSearchArm({ client, executor, items, maxSteps: 1.5 }), /maxSteps must be a positive integer/);
+  await assert.rejects(() => runBfclWebSearchArm({ client, executor, items, maxSteps: '2' }), /maxSteps must be a positive integer/);
+});
+
+test('a search, a fetch and a final answer score as one valid episode', async () => {
+  const client = fakeClient([
+    {
+      content: null,
+      reasoningContent: 'thinking',
+      calls: [
+        { id: 'c1', name: 'search_engine_query', arguments: { keywords: 'answer', max_results: 3 } },
+        { name: 'fetch_url_content', arguments: { url: 'https://example.test', mode: 'truncate' } },
+      ],
+    },
+    { content: null, reasoning_content: 'thinking again', calls: [{ name: 'search_engine_query', arguments: {} }] },
+    { content: "{'answer': '42', 'context': 'because'}" },
+  ]);
+  const executor = fakeExecutor([resultString([{ title: 't' }]), resultString({ content: 'page' }), null]);
+  const report = await runBfclWebSearchArm({ client, executor, items: [item()] });
+  assert.equal(report.schema, BFCL_WEB_SEARCH_ARM_SCHEMA);
+  assert.equal(report.status, 'completed');
+  assert.equal(report.showSnippet, true);
+  assert.equal(report.selected, 1);
+  assert.equal(report.attempted, 1);
+  assert.equal(report.passed, 1);
+  assert.equal(report.failed, 0);
+  assert.equal(report.notRun, 0);
+  assert.equal(report.accuracy, 1);
+  assert.equal(report.coverage, 1);
+  assert.equal(report.steps, 3);
+  assert.equal(report.toolCalls, 3);
+  assert.deepEqual(report.failures, []);
+  assert.equal(report.budgetError, null);
+  assert.deepEqual(report.client, { requests: 1 });
+  assert.deepEqual(executor.calls, [
+    "search_engine_query(keywords='answer',max_results=3)",
+    "fetch_url_content(url='https://example.test',mode='truncate')",
+    'search_engine_query()',
+  ]);
+  const first = client.requests[0]!;
+  assert.equal(first.tools, FUNCTIONS);
+  assert.deepEqual(first.messages, item().question);
+  assert.deepEqual(first.messages[1], { role: 'user', content: 'q' });
+  const second = client.requests[1]!;
+  assert.equal(second.messages.length, 5);
+  const assistant = second.messages[2] as Record<string, unknown>;
+  assert.equal(assistant.role, 'assistant');
+  assert.equal(assistant.reasoning_content, 'thinking');
+  const toolCalls = assistant.tool_calls as Array<Record<string, unknown>>;
+  assert.deepEqual(toolCalls[0], {
+    id: 'c1', type: 'function', function: { name: 'search_engine_query', arguments: '{"keywords":"answer","max_results":3}' },
+  });
+  assert.deepEqual(toolCalls[1], {
+    id: 'call_2', type: 'function', function: { name: 'fetch_url_content', arguments: '{"url":"https://example.test","mode":"truncate"}' },
+  });
+  const toolMessages = second.messages.slice(-2) as Array<Record<string, unknown>>;
+  assert.deepEqual(toolMessages[0], { role: 'tool', tool_call_id: 'c1', content: resultString([{ title: 't' }]) });
+  assert.deepEqual(toolMessages[1], { role: 'tool', tool_call_id: 'call_2', content: resultString({ content: 'page' }) });
+
+  const third = client.requests[2]!;
+  assert.equal(third.messages.length, 7);
+  const secondAssistant = third.messages[5] as Record<string, unknown>;
+  assert.equal(secondAssistant.role, 'assistant');
+  assert.equal(secondAssistant.content, '');
+  assert.equal(secondAssistant.reasoning_content, 'thinking again');
+  assert.deepEqual(secondAssistant.tool_calls, [
+    { id: 'call_1', type: 'function', function: { name: 'search_engine_query', arguments: '{}' } },
+  ]);
+  const lastTool = third.messages[6] as Record<string, unknown>;
+  assert.deepEqual(lastTool, {
+    role: 'tool', tool_call_id: 'call_1',
+    content: resultString({ error: 'Tool search_engine_query is not available' }),
+  });
+  assert.deepEqual(third.tools, FUNCTIONS);
+});
+
+test('a wrong or missing final answer fails with answer_not_found', async () => {
+  const client = fakeClient([{ calls: [], content: "{'answer': '41'}" }, { calls: [], content: null }]);
+  const report = await runBfclWebSearchArm({
+    client,
+    executor: fakeExecutor(),
+    items: [item({ id: 'a' }), item({ id: 'b' })],
+  });
+  assert.equal(report.failed, 2);
+  assert.equal(report.passed, 0);
+  assert.equal(report.accuracy, 0);
+  assert.deepEqual(report.failures, [
+    { id: 'a', errorType: 'agentic:answer_not_found', errors: ['None of the expected answers were found in the model response.'] },
+    { id: 'b', errorType: 'agentic:answer_not_found', errors: ['None of the expected answers were found in the model response.'] },
+  ]);
+});
+
+test('the step limit fails an item after more than maxSteps executed steps', async () => {
+  const call = { calls: [{ name: 'fetch_url_content', arguments: { url: 'https://x.test' } }], content: null };
+  const client = fakeClient([call, call, { calls: [], content: '42' }]);
+  const report = await runBfclWebSearchArm({
+    client, executor: fakeExecutor([resultString({ content: 'c' })]), items: [item()], maxSteps: 1,
+  });
+  assert.equal(report.failed, 1);
+  assert.equal(report.steps, 2);
+  assert.equal(report.toolCalls, 2);
+  assert.deepEqual(report.failures, [
+    { id: 'web_search_base_0', errorType: 'agentic:step_limit', errors: ['model was forced to quit after 1 steps'] },
+  ]);
+});
+
+test('budget exhaustion stops the arm and leaves the remaining items not-run', async () => {
+  const budget = Object.assign(new Error('budget spent'), { code: API_SKILL_ERRORS.BUDGET });
+  const client = fakeClient([{ calls: [], content: '42' }, budget, { calls: [], content: '42' }]);
+  const report = await runBfclWebSearchArm({
+    client, executor: fakeExecutor(), items: [item({ id: 'a' }), item({ id: 'b' }), item({ id: 'c' })],
+  });
+  assert.equal(report.status, 'budget-exhausted');
+  assert.equal(report.budgetError, 'budget spent');
+  assert.equal(report.attempted, 1);
+  assert.equal(report.passed, 1);
+  assert.equal(report.notRun, 2);
+  assert.equal(report.accuracy, 1);
+  assert.equal(report.coverage, 1 / 3);
+
+  const first = await runBfclWebSearchArm({ client: fakeClient([budget]), executor: fakeExecutor(), items: [item()] });
+  assert.equal(first.attempted, 0);
+  assert.equal(first.accuracy, null);
+  assert.equal(first.coverage, 0);
+  assert.equal(first.notRun, 1);
+});
+
+test('transport failures fail the item without aborting the run', async () => {
+  const client = fakeClient([new Error('boom'), { throws: 'not-an-error-object' }]);
+  const report = await runBfclWebSearchArm({
+    client, executor: fakeExecutor(), items: [item({ id: 'a' }), item({ id: 'b' })],
+  });
+  assert.equal(report.status, 'completed');
+  assert.equal(report.failed, 2);
+  assert.deepEqual(report.failures, [
+    { id: 'a', errorType: 'tool_call:request_error', errors: ['boom'] },
+    { id: 'b', errorType: 'tool_call:request_error', errors: ['not-an-error-object'] },
+  ]);
+
+  const budgetLike = Object.assign(new Error('other'), { code: 'E_OTHER' });
+  const other = await runBfclWebSearchArm({ client: fakeClient([budgetLike]), executor: fakeExecutor(), items: [item()] });
+  assert.equal(other.failures[0]!.errorType, 'tool_call:request_error');
+});
+
+test('a call without a name or arguments degrades to an empty call and an unavailable-tool result', async () => {
+  const client = fakeClient([{ calls: [{}] }, { calls: [], content: '42' }]);
+  const executor = fakeExecutor();
+  const report = await runBfclWebSearchArm({ client, executor, items: [item()] });
+  assert.equal(report.passed, 1);
+  assert.deepEqual(executor.calls, ['()']);
+  const tool = client.requests[1]!.messages.at(-1) as Record<string, unknown>;
+  assert.deepEqual(tool, { role: 'tool', tool_call_id: 'call_1', content: resultString({ error: 'Tool  is not available' }) });
+  const assistant = client.requests[1]!.messages[2] as Record<string, unknown>;
+  assert.deepEqual(assistant.tool_calls, [
+    { id: 'call_1', type: 'function', function: { name: '', arguments: '{}' } },
+  ]);
+});
+
+test('a response without a call array or string content is scored as an empty answer', async () => {
+  const client = fakeClient([{ calls: 'not-an-array', content: 7 }]);
+  const report = await runBfclWebSearchArm({ client, executor: fakeExecutor(), items: [item()] });
+  assert.equal(report.failed, 1);
+  assert.equal(report.steps, 1);
+  assert.deepEqual(report.failures, [
+    { id: 'web_search_base_0', errorType: 'agentic:answer_not_found', errors: ['None of the expected answers were found in the model response.'] },
+  ]);
+  const assistant = client.requests[0]!.messages.length;
+  assert.equal(assistant, 2);
+});
+
+test('assistant messages omit reasoning when the provider returns none', async () => {
+  const client = fakeClient([{ calls: [{ name: 'fetch_url_content', arguments: { url: 'https://x.test' } }] }, { content: '42' }]);
+  const report = await runBfclWebSearchArm({ client, executor: fakeExecutor([resultString({ content: 'c' })]), items: [item()] });
+  assert.equal(report.passed, 1);
+  const second = client.requests[1]!;
+  const firstAssistant = second.messages[2] as Record<string, unknown>;
+  assert.equal(firstAssistant.role, 'assistant');
+  assert.equal('reasoning_content' in firstAssistant, false);
+  assert.equal((second.messages[3] as Record<string, unknown>).role, 'tool');
+});
