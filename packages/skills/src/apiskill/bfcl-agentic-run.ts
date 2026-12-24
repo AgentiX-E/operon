@@ -238,6 +238,22 @@ export const BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT = BFCL_MEMORY_VECTOR
     + 'order and number the question asks for, even when that differs from the default style above.');
 
 /**
+ * Variant of `BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT` (v13) that appends a
+ * narrowly scoped format rule only for questions that explicitly ask for an
+ * output format, leaving the retrieval and short-phrase answer rules of v11
+ * untouched. The v12 attempt changed the retrieval rule and the generic copy
+ * wording and regressed the full arm (145/155), so v13 is derived from v11
+ * instead; the pinned SHA-256 test freezes the derived text.
+ */
+export const BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT = BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT
+  .replace('singular noun form when the answer names a thing, and no extra trailing words.',
+    'singular noun form when the answer names a thing, and no extra trailing words. If the '
+    + 'question explicitly asks for an output format (for example HH:MM AM/PM with a zero-padded '
+    + 'hour, or a comma-separated list in a stated order), obey that requested format exactly, '
+    + 'zero-pad the hour, and keep the recorded plural forms inside it; otherwise keep the default '
+    + 'short-phrase style above.');
+
+/**
  * Resolve a harness system-prompt option: preset tokens map to product
  * constants, a blank string disables the extra prompt, anything else is used
  * verbatim. Matching is exact (leading whitespace disables a preset token).
@@ -249,6 +265,7 @@ export function resolveBfclSystemPrompt(raw: string): string | null {
   if (raw === '@memory_vector_managed') return BFCL_MEMORY_VECTOR_MANAGED_PROMPT;
   if (raw === '@memory_vector_managed_exact') return BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT;
   if (raw === '@memory_vector_managed_exact_format') return BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT;
+  if (raw === '@memory_vector_managed_scoped_format') return BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT;
   return raw.trim() === '' ? null : raw;
 }
 
