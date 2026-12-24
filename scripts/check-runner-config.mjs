@@ -261,7 +261,10 @@ async function checkProductDefaults(config) {
     fail('EMBEDDING_DEFAULTS retry defaults do not match retry.embed in runner-config.json');
   }
   const { createHash } = await import('node:crypto');
-  const presetConstants = { tool_discipline: 'BFCL_TOOL_DISCIPLINE_PROMPT' };
+  const presetConstants = {
+    tool_discipline: 'BFCL_TOOL_DISCIPLINE_PROMPT',
+    memory_vector_protocol: 'BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT',
+  };
   for (const [name, constant] of Object.entries(presetConstants)) {
     const preset = config.presets?.[name];
     const prompt = pkg[constant];

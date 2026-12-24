@@ -914,9 +914,8 @@ test('BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT is pinned', () => {
   assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('300 characters'));
   assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('Transcribe the user verbatim'));
   assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('Keep one running Archival entry for the current conversation'));
-  assert.ok(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT.includes('fill every entry'));
   assert.equal(sha256(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT),
-    '31d4db84029b8388222dca239bac97037cc87edb23f6d8268de708d9497c1eb7');
+    '1768ab3ec07e225386fe6370d67cbec12bd3b10d6a3a794a4eab8b7284806e16');
 });
 
 test('resolveBfclSystemPrompt maps preset tokens and passes other prompts through', () => {
