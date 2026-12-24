@@ -57,7 +57,7 @@ on:
         default: '512'
         type: string
       system_prompt:
-        description: 'Optional extra system prompt text or @tool_discipline, @memory_protocol, @memory_vector_protocol, @memory_vector_managed, @memory_vector_managed_exact (empty = upstream prompt only)'
+        description: 'Optional extra system prompt text or @tool_discipline, @memory_protocol, @memory_vector_protocol, @memory_vector_managed, @memory_vector_managed_exact, @memory_vector_managed_exact_format (empty = upstream prompt only)'
         required: false
         default: ''
         type: string
@@ -87,7 +87,7 @@ on:
         default: '2000000'
         type: string
       vector_packing:
-        description: 'Managed archival writer for memory_vector (true requires system_prompt @memory_vector_managed or @memory_vector_managed_exact)'
+        description: 'Managed archival writer for memory_vector (true requires system_prompt @memory_vector_managed, @memory_vector_managed_exact or @memory_vector_managed_exact_format)'
         required: false
         default: 'false'
         type: string

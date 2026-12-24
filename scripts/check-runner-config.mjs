@@ -266,6 +266,7 @@ async function checkProductDefaults(config) {
     memory_vector_protocol: 'BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT',
     memory_vector_managed: 'BFCL_MEMORY_VECTOR_MANAGED_PROMPT',
     memory_vector_managed_exact: 'BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT',
+    memory_vector_managed_exact_format: 'BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT',
   };
   for (const [name, constant] of Object.entries(presetConstants)) {
     const preset = config.presets?.[name];
