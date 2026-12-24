@@ -5,7 +5,7 @@ import {
   API_SKILL_ERRORS, BFCL_AGENTIC_CATEGORIES, BFCL_AGENTIC_INFERENCE_ERROR,
   BFCL_AGENTIC_MAX_STEPS, BFCL_AGENTIC_NO_LAST_MESSAGE, BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT,
   BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL, BFCL_MEMORY_INSTRUCTION_UNIFIED, BFCL_MEMORY_PROTOCOL_PROMPT,
-  BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
+  BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
   buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor, evaluateBfclAgenticEntry, resolveBfclSystemPrompt, runBfclAgenticArm,
 } from '../dist/index.js';
 
@@ -813,6 +813,103 @@ test('runBfclAgenticArm tallies prerequisite tool calls and errors per scenario'
   assert.deepEqual(report.prereq.scenarios.customer!.toolErrors, { core_memory_add: 2 });
 });
 
+test('runBfclAgenticArm packs managed vector archival writes into one entry across chained prereqs', async () => {
+  const vectorPrereq = (id: string, turns: string[]) => prereq({
+    id,
+    category: 'memory_vector',
+    scenario: 'student',
+    involvedClasses: ['MemoryAPI_vector'],
+    functions: [doc('archival_memory_add')],
+    question: turns.map((content) => [{ role: 'user', content }]),
+  });
+  const first = vectorPrereq('memory_prereq_22-student-0', ['My name is Michael.', 'I study computer science.']);
+  const second = vectorPrereq('memory_prereq_23-student-1', ['I live in Seattle.']);
+  const { client, requests } = clientFrom([
+    { calls: [{ name: 'archival_memory_add', arguments: { text: 'My name is Michael.' } }] },
+    contentOnly('saved'),
+    { calls: [{ name: 'archival_memory_add', arguments: { text: 'I study computer science.' } }] },
+    contentOnly('saved'),
+    { calls: [{ name: 'archival_memory_add', arguments: { text: 'I live in Seattle.' } }] },
+    contentOnly('saved'),
+    { calls: [{ name: 'archival_memory_retrieve', arguments: { query: 'Where do I live?', top_k: 10 } }] },
+    contentOnly('{"answer": "Seattle", "context": "stored"}'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client,
+    items: [first, second, vectorScored({ scenario: 'student', possibleAnswers: ['Seattle'] })],
+    limitPerScenario: 1,
+    embed: deterministicEmbed,
+    systemPrompt: BFCL_MEMORY_VECTOR_MANAGED_PROMPT,
+    vectorPacking: true,
+  });
+  assert.equal(report.prereq.completed, 2);
+  assert.equal(report.passed, 1);
+  assert.deepEqual(report.prereq.scenarios.student!.memoryEntries, { core: 0, archival: 1 });
+  assert.equal(report.prereq.scenarios.student!.memoryCharacters, 64);
+  assert.equal(report.prereq.scenarios.student!.toolCalls.archival_memory_add, 3);
+  assert.ok(requests[0]!.messages[0]!.content!.includes(BFCL_MEMORY_VECTOR_MANAGED_PROMPT));
+  assert.equal(requests[7]!.messages.at(-1)!.content,
+    '{"result": [{"id": 0, "similarity_score": 0.0, "text": "My name is Michael.\\nI study computer science.\\nI live in Seattle."}]}');
+});
+
+test('runBfclAgenticArm turns managed writer failures into tool errors', async () => {
+  const item = prereq({
+    id: 'memory_prereq_22-student-0',
+    category: 'memory_vector',
+    scenario: 'student',
+    involvedClasses: ['MemoryAPI_vector'],
+    functions: [doc('archival_memory_add')],
+    question: [[{ role: 'user', content: 'My name is Michael.' }]],
+  });
+  for (const thrown of [new Error('embed down'), 'plain failure']) {
+    const { client, requests } = clientFrom([
+      { calls: [{ name: 'archival_memory_add', arguments: { text: 'My name is Michael.' } }] },
+      contentOnly('saved'),
+      toolCall('archival_memory_retrieve', { query: 'name', top_k: 1 }),
+      contentOnly('{"answer": "Michael", "context": "empty"}'),
+    ]);
+    const failingEmbed = async (): Promise<number[]> => { throw thrown; };
+    const report = await runBfclAgenticArm({
+      client,
+      items: [item, vectorScored({ scenario: 'student', possibleAnswers: ['Michael'] })],
+      limitPerScenario: 1,
+      embed: failingEmbed,
+      systemPrompt: BFCL_MEMORY_VECTOR_MANAGED_PROMPT,
+      vectorPacking: true,
+    });
+    assert.deepEqual(report.prereq.scenarios.student!.toolErrors, { archival_memory_add: 1 });
+    const expected = `Error during execution: ${thrown instanceof Error ? thrown.message : String(thrown)}`;
+    assert.equal(requests[1]!.messages.at(-1)!.content, expected);
+  }
+});
+
+test('runBfclAgenticArm tallies calls without a string tool name as unnamed', async () => {
+  const item = prereq({
+    id: 'memory_vector_prereq_0-customer-0',
+    category: 'memory_vector',
+    involvedClasses: ['MemoryAPI_vector'],
+    functions: [doc('archival_memory_add')],
+    question: [[{ role: 'user', content: 'Remember x.' }]],
+  });
+  const { client } = clientFrom([
+    { calls: [{ name: 5, arguments: { text: 'x' } }] },
+    contentOnly('saved'),
+    toolCall('core_memory_retrieve_all', {}),
+    contentOnly('Michael'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client, items: [item, vectorScored()], limitPerScenario: 1, embed: deterministicEmbed,
+  });
+  assert.equal(report.prereq.scenarios.customer!.toolCalls['(unnamed)'], 1);
+});
+
+test('runBfclAgenticArm rejects a non-boolean vectorPacking option', async () => {
+  await assert.rejects(
+    runBfclAgenticArm({ client: stubClient, items: [vectorScored()], vectorPacking: 'yes' }),
+    isInput,
+  );
+});
+
 test('runBfclAgenticArm validates the memory_vector embed option and class', async () => {
   const wrongClass = vectorScored({ involvedClasses: ['MemoryAPI_kv'] });
   await assert.rejects(runBfclAgenticArm({ client: stubClient, items: [wrongClass] }), isInput);
@@ -919,12 +1016,24 @@ test('BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT is pinned', () => {
     '603f5bf221371b88bcea145586c045c736ca6c742abd1de3c16b858d68152678');
 });
 
+test('BFCL_MEMORY_VECTOR_MANAGED_PROMPT is pinned', () => {
+  assert.ok(BFCL_MEMORY_VECTOR_MANAGED_PROMPT.startsWith('Memory protocol for the vector memory backend (managed archival writer; follow strictly):\n1.'));
+  assert.ok(BFCL_MEMORY_VECTOR_MANAGED_PROMPT.includes('Archival Memory holds at most 50 entries'));
+  assert.ok(BFCL_MEMORY_VECTOR_MANAGED_PROMPT.includes('Transcribe the user verbatim'));
+  assert.ok(BFCL_MEMORY_VECTOR_MANAGED_PROMPT.includes('packs messages into entries automatically'));
+  assert.ok(BFCL_MEMORY_VECTOR_MANAGED_PROMPT.includes('Do not call archival_memory_update, archival_memory_remove or archival_memory_clear'));
+  assert.ok(BFCL_MEMORY_VECTOR_MANAGED_PROMPT.includes('When the user asks a question, do not store the question'));
+  assert.equal(sha256(BFCL_MEMORY_VECTOR_MANAGED_PROMPT),
+    '0cff2a01763dc4e51294be4e932775cbefb354663f8c029fdb216813cc2e6712');
+});
+
 test('resolveBfclSystemPrompt maps preset tokens and passes other prompts through', () => {
   assert.equal(resolveBfclSystemPrompt(''), null);
   assert.equal(resolveBfclSystemPrompt('   \n '), null);
   assert.equal(resolveBfclSystemPrompt('@tool_discipline'), BFCL_TOOL_DISCIPLINE_PROMPT);
   assert.equal(resolveBfclSystemPrompt('@memory_protocol'), BFCL_MEMORY_PROTOCOL_PROMPT);
   assert.equal(resolveBfclSystemPrompt('@memory_vector_protocol'), BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT);
+  assert.equal(resolveBfclSystemPrompt('@memory_vector_managed'), BFCL_MEMORY_VECTOR_MANAGED_PROMPT);
   assert.equal(resolveBfclSystemPrompt(' @memory_protocol'), ' @memory_protocol');
   assert.equal(resolveBfclSystemPrompt('@unknown_preset'), '@unknown_preset');
   assert.equal(resolveBfclSystemPrompt('Be careful.'), 'Be careful.');

@@ -86,6 +86,11 @@ on:
         required: false
         default: '2000000'
         type: string
+      vector_packing:
+        description: 'Managed archival writer for memory_vector (true requires system_prompt @memory_vector_managed)'
+        required: false
+        default: 'false'
+        type: string
 
 permissions:
   contents: read
@@ -160,6 +165,7 @@ jobs:
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
           OPERON_EMBED_MODEL: ${{ inputs.embed_model }}
           OPERON_EMBED_MAX_TOTAL_TOKENS: ${{ inputs.embed_max_total_tokens }}
+          OPERON_BFCL_VECTOR_PACKING: ${{ inputs.vector_packing }}
         run: node scripts/bfcl-agentic-benchmark.mjs --out bfcl-agentic-report.json
 
       - name: Publish benchmark summary

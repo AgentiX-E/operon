@@ -264,6 +264,7 @@ async function checkProductDefaults(config) {
   const presetConstants = {
     tool_discipline: 'BFCL_TOOL_DISCIPLINE_PROMPT',
     memory_vector_protocol: 'BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT',
+    memory_vector_managed: 'BFCL_MEMORY_VECTOR_MANAGED_PROMPT',
   };
   for (const [name, constant] of Object.entries(presetConstants)) {
     const preset = config.presets?.[name];
