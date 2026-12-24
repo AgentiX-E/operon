@@ -18,6 +18,8 @@ test('kv search values enricher validates its store', () => {
     } as never),
     /missing archival_memory/,
   );
+  const api = kvWith({ turn_1_alpha: 'alpha' });
+  assert.throws(() => createBfclKvSearchValues({ store: api, rank: 'hybrid' } as never), /rank must be key or value/);
 });
 
 test('kv search values enricher returns the ranked keys together with their stored values', () => {
@@ -72,4 +74,77 @@ test('kv search values enricher leaves malformed and unrelated calls to the upst
     'archival_memory_key_search("alpha", "two")',
   ];
   for (const call of ignored) assert.equal(enricher.handle(call), null, String(call));
+});
+
+test('kv search values enricher ranks every stored entry by key and value tokens when rank is value', () => {
+  const api = kvWith({
+    turn_1_notes: 'alpha beta gamma',
+    turn_2_notes: 'delta alpha',
+    turn_3_notes: 'unrelated text',
+  });
+  const keyEnricher = createBfclKvSearchValues({ store: api });
+  const keyRanked = JSON.parse(keyEnricher.handle('archival_memory_key_search("delta", 2)')!) as {
+    ranked_results: Array<[number, string]>;
+    results: Array<{ key: string; value: string }>;
+  };
+  // No key contains "delta", so every key-only score is zero and insertion order wins.
+  assert.deepEqual(keyRanked.results.map((entry) => entry.key), ['turn_1_notes', 'turn_2_notes']);
+
+  const valueEnricher = createBfclKvSearchValues({ store: api, rank: 'value' });
+  const valueRanked = JSON.parse(valueEnricher.handle('archival_memory_key_search("delta", 2)')!) as {
+    ranked_results: Array<[number, string]>;
+    results: Array<{ key: string; value: string }>;
+  };
+  assert.deepEqual(valueRanked.results, [
+    { key: 'turn_2_notes', value: 'delta alpha' },
+    { key: 'turn_1_notes', value: 'alpha beta gamma' },
+  ]);
+  assert.equal(typeof valueRanked.ranked_results[0]![0], 'number');
+  assert.ok(valueRanked.ranked_results[0]![0] > valueRanked.ranked_results[1]![0]);
+});
+
+test('kv search values value ranking matches key tokens and Python k slicing', () => {
+  const entries: Record<string, string> = {};
+  for (let seq = 1; seq <= 7; seq += 1) entries[`turn_${seq}_note`] = 'alpha shared';
+  const enricher = createBfclKvSearchValues({ store: kvWith(entries), rank: 'value' });
+
+  const defaultK = JSON.parse(enricher.handle('archival_memory_key_search("alpha")')!) as {
+    results: Array<{ key: string; value: string }>;
+  };
+  assert.deepEqual(defaultK.results.map((entry) => entry.key), [
+    'turn_1_note', 'turn_2_note', 'turn_3_note', 'turn_4_note', 'turn_5_note',
+  ]);
+
+  const keyword = JSON.parse(enricher.handle('archival_memory_key_search(query="note", k=2)')!) as {
+    results: Array<{ key: string; value: string }>;
+  };
+  assert.deepEqual(keyword.results.map((entry) => entry.key), ['turn_1_note', 'turn_2_note']);
+
+  const negative = JSON.parse(enricher.handle('archival_memory_key_search("alpha", -2)')!) as {
+    results: Array<{ key: string; value: string }>;
+  };
+  assert.deepEqual(negative.results.map((entry) => entry.key), [
+    'turn_1_note', 'turn_2_note', 'turn_3_note', 'turn_4_note', 'turn_5_note',
+  ]);
+
+  const zero = JSON.parse(enricher.handle('archival_memory_key_search("alpha", 0)')!) as {
+    ranked_results: Array<[number, string]>;
+    results: Array<{ key: string; value: string }>;
+  };
+  assert.deepEqual(zero.ranked_results, []);
+  assert.deepEqual(zero.results, []);
+});
+
+test('kv search values value ranking rejects malformed calls and an empty store', () => {
+  const enricher = createBfclKvSearchValues({ store: kvWith({ turn_1_alpha: 'alpha' }), rank: 'value' });
+  const ignored: unknown[] = [
+    'archival_memory_key_search("alpha", k=1.5)',
+    'archival_memory_key_search("alpha", 1.5)',
+    'archival_memory_key_search(5)',
+    'archival_memory_key_search(query="alpha", other=2)',
+  ];
+  for (const call of ignored) assert.equal(enricher.handle(call), null, String(call));
+
+  const empty = createBfclKvSearchValues({ store: kvWith({}), rank: 'value' });
+  assert.throws(() => empty.handle('archival_memory_key_search("alpha", 3)'), /division by zero/);
 });

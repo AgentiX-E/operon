@@ -135,7 +135,8 @@
       "vector_packing": "false",
       "lexical_rerank": "false",
       "kv_packing": "false",
-      "kv_search_values": "false"
+      "kv_search_values": "false",
+      "kv_search_rank": "key"
     }
   },
   "floors": {

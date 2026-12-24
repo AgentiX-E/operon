@@ -160,7 +160,7 @@ export type { BfclLexicalRerank, BfclLexicalRerankMode, BfclLexicalRerankOptions
 export { createBfclManagedKvPacker, buildBfclKvEntryKey, BFCL_MANAGED_KV_ENTRY_LIMIT, BFCL_MANAGED_KV_MIN_SPLIT_ROOM, BFCL_MANAGED_KV_KEYWORD_LIMIT } from './bfcl-kv-packing.js';
 export type { BfclManagedKvPacker, BfclManagedKvPackerOptions, BfclManagedKvStore } from './bfcl-kv-packing.js';
 export { createBfclKvSearchValues } from './bfcl-kv-search.js';
-export type { BfclKvSearchStore, BfclKvSearchValues, BfclKvSearchValuesOptions } from './bfcl-kv-search.js';
+export type { BfclKvSearchRank, BfclKvSearchStore, BfclKvSearchValues, BfclKvSearchValuesOptions } from './bfcl-kv-search.js';
 export { BfclApiClass } from './bfcl-exec-base.js';
 export { parseBfclCallString } from './bfcl-call-string.js';
 export {
