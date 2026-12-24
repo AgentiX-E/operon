@@ -6,7 +6,7 @@
       "evidence": "operon-lab/bfcl-runner-full-live-tool-discipline-deepseek-20261223.json"
     },
     "memory_vector_protocol": {
-      "promptSha256": "1768ab3ec07e225386fe6370d67cbec12bd3b10d6a3a794a4eab8b7284806e16",
+      "promptSha256": "603f5bf221371b88bcea145586c045c736ca6c742abd1de3c16b858d68152678",
       "evidence": "operon-lab/bfcl-agentic-vector-verbatim-protocol-v6-deepseek-20261224.json"
     }
   },
