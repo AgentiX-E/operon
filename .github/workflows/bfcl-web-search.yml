@@ -82,9 +82,9 @@ on:
         default: '8000'
         type: string
       fetch_cache:
-        description: 'Cache fetch_url_content results (and failures) by URL and mode within one arm run (true/false); true avoids re-hitting rate-limited pages and is recorded in the report'
+        description: 'Ablation switch: cache fetch_url_content results (and failures) by URL and mode within one arm run (true/false); off by default because the first measured run showed no gain'
         required: false
-        default: 'true'
+        default: 'false'
         type: string
 
 permissions:
