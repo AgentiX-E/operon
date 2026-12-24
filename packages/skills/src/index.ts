@@ -95,7 +95,7 @@ export {
   BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, resolveBfclSystemPrompt,
   buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor, evaluateBfclAgenticEntry, runBfclAgenticArm,
   createBfclManagedArchivalPacker, splitBfclArchivalText, BFCL_MANAGED_ARCHIVAL_ENTRY_LIMIT, BFCL_MANAGED_ARCHIVAL_MIN_SPLIT_ROOM,
-  createBfclLexicalReranker, BFCL_LEXICAL_RERANK_CANDIDATES,
+  createBfclLexicalReranker, BFCL_LEXICAL_RERANK_CANDIDATES, BFCL_LEXICAL_RERANK_MODES,
   parseBfclCallString, dpsToPrec, toStr, mpmathLogRepr, mpmathInternals,
   createTradingBotDefaultState, BFCL_LONG_CONTEXT, BFCL_BASE_COSTS,
   PyFloat, PyRaw, pyFloat, num, pyFloatRepr, pyStringRepr, pyRepr, pyStr, pyJsonDumps, resultString,

@@ -1078,11 +1078,27 @@ test('resolveBfclSystemPrompt maps preset tokens and passes other prompts throug
   assert.equal(resolveBfclSystemPrompt('Be careful.'), 'Be careful.');
 });
 
-test('runBfclAgenticArm rejects a non-boolean lexicalRerank option', async () => {
+test('runBfclAgenticArm validates the lexicalRerank option', async () => {
   await assert.rejects(
     runBfclAgenticArm({ client: stubClient, items: [vectorScored()], lexicalRerank: 'yes' }),
     isInput,
   );
+  await assert.rejects(
+    runBfclAgenticArm({ client: stubClient, items: [vectorScored()], lexicalRerank: 1 }),
+    isInput,
+  );
+  const off = await runBfclAgenticArm({
+    client: stubClient, items: [vectorScored()], lexicalRerank: false,
+  });
+  assert.equal(off.selected, 1);
+  const coverage = await runBfclAgenticArm({
+    client: stubClient, items: [vectorScored()], lexicalRerank: 'coverage',
+  });
+  assert.equal(coverage.selected, 1);
+  const bm25 = await runBfclAgenticArm({
+    client: stubClient, items: [vectorScored()], lexicalRerank: 'bm25-rrf',
+  });
+  assert.equal(bm25.selected, 1);
 });
 
 test('runBfclAgenticArm reranks memory_vector retrieves by literal query coverage', async () => {

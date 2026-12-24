@@ -244,11 +244,12 @@ if (rawReplayReasoning !== 'never' && rawReplayReasoning !== 'always') {
 }
 const replayReasoning = rawReplayReasoning === 'always';
 const rawLexicalRerank = option('--lexical-rerank', process.env.OPERON_BFCL_LEXICAL_RERANK ?? 'false').trim();
-if (rawLexicalRerank !== 'true' && rawLexicalRerank !== 'false') {
-  console.error('--lexical-rerank must be true or false');
+if (!['true', 'false', 'coverage', 'bm25-rrf'].includes(rawLexicalRerank)) {
+  console.error('--lexical-rerank must be true, false, coverage or bm25-rrf');
   process.exit(2);
 }
-const lexicalRerank = rawLexicalRerank === 'true';
+const lexicalRerank = rawLexicalRerank === 'true' ? 'coverage'
+  : rawLexicalRerank === 'false' ? null : rawLexicalRerank;
 const rawEmbedModel = option('--embed-model', process.env.OPERON_EMBED_MODEL ?? '').trim();
 let embedModel = null;
 let embedProvider = null;

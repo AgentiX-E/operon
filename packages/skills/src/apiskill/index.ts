@@ -155,8 +155,8 @@ export {
 } from './bfcl-agentic-run.js';
 export { createBfclManagedArchivalPacker, splitBfclArchivalText, BFCL_MANAGED_ARCHIVAL_ENTRY_LIMIT, BFCL_MANAGED_ARCHIVAL_MIN_SPLIT_ROOM } from './bfcl-vector-packing.js';
 export type { BfclManagedArchivalPacker, BfclManagedArchivalPackerOptions, BfclManagedArchivalStore } from './bfcl-vector-packing.js';
-export { createBfclLexicalReranker, BFCL_LEXICAL_RERANK_CANDIDATES } from './bfcl-vector-retrieval.js';
-export type { BfclLexicalRerank, BfclLexicalRerankOptions, BfclVectorRetrieveStore } from './bfcl-vector-retrieval.js';
+export { createBfclLexicalReranker, BFCL_LEXICAL_RERANK_CANDIDATES, BFCL_LEXICAL_RERANK_MODES } from './bfcl-vector-retrieval.js';
+export type { BfclLexicalRerank, BfclLexicalRerankMode, BfclLexicalRerankOptions, BfclVectorRetrieveStore } from './bfcl-vector-retrieval.js';
 export { BfclApiClass } from './bfcl-exec-base.js';
 export { parseBfclCallString } from './bfcl-call-string.js';
 export {
