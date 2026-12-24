@@ -33,7 +33,7 @@ import { createBfclWorld } from './bfcl-exec.js';
 import { createBfclManagedArchivalPacker } from './bfcl-vector-packing.js';
 import { createBfclLexicalReranker } from './bfcl-vector-retrieval.js';
 import type { BfclManagedArchivalStore } from './bfcl-vector-packing.js';
-import type { BfclVectorRetrieveStore } from './bfcl-vector-retrieval.js';
+import type { BfclLexicalRerankMode, BfclVectorRetrieveStore } from './bfcl-vector-retrieval.js';
 import { dumpBfclKvCoreMemory } from './bfcl-exec-kv.js';
 import { dumpBfclVectorCoreMemory } from './bfcl-exec-vector.js';
 import type { BfclEmbedFn } from './bfcl-exec-vector.js';
@@ -305,7 +305,7 @@ interface AgenticRunConfig {
   toolChoice: BfclToolChoice | null;
   replayReasoning: boolean;
   vectorPacking: boolean;
-  lexicalRerank: boolean;
+  lexicalRerank: BfclLexicalRerankMode | null;
   embed: BfclEmbedFn | null;
   maxStepsPerTurn: number;
 }
@@ -763,9 +763,13 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
   if (typeof rawVectorPacking !== 'boolean') {
     throw inputError('vectorPacking must be a boolean');
   }
-  const rawLexicalRerank = options.lexicalRerank === undefined ? false : options.lexicalRerank;
-  if (typeof rawLexicalRerank !== 'boolean') {
-    throw inputError('lexicalRerank must be a boolean');
+  const rawLexicalRerank = options.lexicalRerank === undefined ? null : options.lexicalRerank;
+  let lexicalRerank: BfclLexicalRerankMode | null = null;
+  if (rawLexicalRerank !== null) {
+    if (rawLexicalRerank === true) lexicalRerank = 'coverage';
+    else if (rawLexicalRerank === false) lexicalRerank = null;
+    else if (rawLexicalRerank === 'coverage' || rawLexicalRerank === 'bm25-rrf') lexicalRerank = rawLexicalRerank;
+    else throw inputError('lexicalRerank must be a boolean, coverage or bm25-rrf');
   }
   let maxStepsPerTurn = BFCL_AGENTIC_MAX_STEPS;
   if (options.maxStepsPerTurn !== undefined) {
@@ -785,7 +789,7 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
     toolChoice,
     replayReasoning: rawReplay,
     vectorPacking: rawVectorPacking,
-    lexicalRerank: rawLexicalRerank,
+    lexicalRerank,
     embed,
     maxStepsPerTurn,
   };
@@ -981,9 +985,10 @@ async function runEpisode(
         entries: (state as BfclMemoryVectorState).archival_memory.store,
       })
     : null;
-  const reranker = config.lexicalRerank && category === 'memory_vector'
+  const reranker = config.lexicalRerank !== null && category === 'memory_vector'
     ? createBfclLexicalReranker({
         store: world.instances['MemoryAPI_vector'] as unknown as BfclVectorRetrieveStore,
+        mode: config.lexicalRerank,
       })
     : null;
   const messages: ToolCallMessage[] = [];

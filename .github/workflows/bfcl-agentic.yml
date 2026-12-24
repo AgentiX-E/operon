@@ -92,7 +92,7 @@ on:
         default: 'false'
         type: string
       lexical_rerank:
-        description: 'Host-side lexical rerank of memory_vector retrieve results (true widens the candidate pool and orders by literal query content-token coverage, then cosine similarity, then id)'
+        description: 'Host-side lexical rerank of memory_vector retrieve results: false (off), true or coverage (candidate pool of 25 ordered by literal query content-token coverage, then cosine similarity, then id) or bm25-rrf (BM25 lexical ranking fused with the dense ranking by reciprocal rank fusion)'
         required: false
         default: 'false'
         type: string

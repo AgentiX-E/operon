@@ -60,6 +60,7 @@ test('lexical rerank leaves non-retrieve and malformed calls to the upstream exe
   assert.equal(await reranker.handle('archival_memory_retrieve(query=5)'), null);
   assert.equal(await reranker.handle('archival_memory_retrieve("alpha", 2, top_k=1)'), null);
   assert.equal(await reranker.handle('archival_memory_retrieve("alpha", top_k=0)'), null);
+  assert.equal(await reranker.handle('archival_memory_retrieve(query="alpha", top_k=0)'), null);
   assert.equal(await reranker.handle('archival_memory_retrieve("alpha", 0)'), null);
   assert.equal(await reranker.handle('archival_memory_retrieve("alpha", -1)'), null);
   assert.equal(await reranker.handle('archival_memory_retrieve("alpha", 1.5)'), null);
@@ -156,4 +157,44 @@ test('lexical rerank runs against the reference vector store and preserves respo
   const reranker = createBfclLexicalReranker({ store });
   const output = await reranker.handle('archival_memory_retrieve("target", 1)');
   assert.match(output!, /^\{"result": \[\{"id": 1, "similarity_score": 1\.0, "text": "beta target note"\}\]\}$/);
+});
+
+test('lexical rerank validates its scoring mode and bm25-rrf passes empty results through', async () => {
+  const store = fakeStore([]);
+  assert.throws(() => createBfclLexicalReranker({ store, mode: 'nope' as never }), TypeError);
+  const reranker = createBfclLexicalReranker({ store, mode: 'bm25-rrf' });
+  assert.equal(await reranker.handle('archival_memory_retrieve("alpha")'), '{"result": []}');
+});
+
+test('bm25-rrf mode fuses a BM25 lexical ranking with the dense ranking', async () => {
+  const entries: Entry[] = [
+    { id: 0, text: 'noise noise alpha beta gamma delta epsilon', score: 0.9 },
+    { id: 1, text: 'tau', score: 0.5 },
+    { id: 2, text: 'noise', score: 0.4 },
+    { id: 3, text: 'noise alpha', score: 0.3 },
+  ];
+  const fused = createBfclLexicalReranker({ store: fakeStore(entries), mode: 'bm25-rrf' });
+  // Dense order would be 0,1,2,3 and coverage also picks 0 first; BM25 puts
+  // the rare term first and the fusion promotes id 1 (rank 2 dense, rank 1 lexical).
+  assert.deepEqual(idsFrom(await fused.handle('archival_memory_retrieve("tau noise", 4)')), [1, 0, 2, 3]);
+  const coverage = createBfclLexicalReranker({ store: fakeStore(entries), mode: 'coverage' });
+  assert.deepEqual(idsFrom(await coverage.handle('archival_memory_retrieve("tau noise", 4)')), [0, 1, 2, 3]);
+});
+
+test('bm25-rrf mode keeps dense order and id tie-breaks when no term matches', async () => {
+  const entries: Entry[] = [
+    { id: 0, text: 'alpha', score: 0.1 },
+    { id: 1, text: 'beta', score: 0.9 },
+  ];
+  const reranker = createBfclLexicalReranker({ store: fakeStore(entries), mode: 'bm25-rrf' });
+  assert.deepEqual(idsFrom(await reranker.handle('archival_memory_retrieve("the of", 2)')), [1, 0]);
+
+  const twins: Entry[] = [
+    { id: 1, text: 'target', score: 0.5 },
+    { id: 0, text: 'filler filler target', score: 0.5 },
+  ];
+  const tied = createBfclLexicalReranker({ store: fakeStore(twins), mode: 'bm25-rrf' });
+  // Dense order ties and breaks by id (0, 1); BM25 prefers the shorter entry
+  // (1, 0); both fusion scores and similarities tie, so the id tie-break applies.
+  assert.deepEqual(idsFrom(await tied.handle('archival_memory_retrieve("target", 2)')), [0, 1]);
 });
