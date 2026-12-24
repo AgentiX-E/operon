@@ -161,6 +161,15 @@ export { createBfclManagedKvPacker, buildBfclKvEntryKey, BFCL_MANAGED_KV_ENTRY_L
 export type { BfclManagedKvPacker, BfclManagedKvPackerOptions, BfclManagedKvStore } from './bfcl-kv-packing.js';
 export { createBfclKvSearchValues } from './bfcl-kv-search.js';
 export type { BfclKvSearchRank, BfclKvSearchStore, BfclKvSearchValues, BfclKvSearchValuesOptions } from './bfcl-kv-search.js';
+export {
+  createBfclSearxngProvider, createBfclWebSearchExecutor, toBfclSerpApiResponse,
+  bfclHtmlToText, bfclHtmlToMarkdown,
+} from './bfcl-web-search.js';
+export type {
+  BfclWebSearchHit, BfclWebSearchQuery, BfclWebSearchProvider, BfclSerpApiResponse,
+  BfclSearxngProviderOptions, BfclWebSearchExecutorOptions, BfclWebSearchStats,
+  BfclWebSearchExecutor, BfclJsonFetch, BfclTextFetch,
+} from './bfcl-web-search.js';
 export { BfclApiClass } from './bfcl-exec-base.js';
 export { parseBfclCallString } from './bfcl-call-string.js';
 export {

@@ -1,0 +1,388 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  bfclHtmlToMarkdown, bfclHtmlToText, createBfclSearxngProvider,
+  createBfclWebSearchExecutor, resultString, toBfclSerpApiResponse,
+} from '../dist/index.js';
+
+type JsonResponse = { ok: boolean; status: number; json(): Promise<unknown> };
+type TextResponse = { ok: boolean; status: number; text(): Promise<string> };
+
+function jsonResponse(payload: unknown, status = 200): JsonResponse {
+  return { ok: status >= 200 && status < 300, status, json: async () => payload };
+}
+
+const searchPayload = {
+  results: [
+    { title: 'Alpha', url: 'https://alpha.example', content: 'first result' },
+    { title: 'No URL' },
+    { url: 'https://no-title.example' },
+    'not an object',
+    { title: 'Beta', url: 'https://beta.example' },
+    { title: 'Gamma', url: 'https://gamma.example', content: 'third result' },
+  ],
+};
+
+test('toBfclSerpApiResponse maps ranked hits into the SerpAPI organic_results shape', () => {
+  const query = { keywords: 'alpha beta', maxResults: 2, region: 'us-en' };
+  const response = toBfclSerpApiResponse('searxng', 'duckduckgo', query, [
+    { title: 'Alpha', link: 'https://alpha.example', snippet: 'first' },
+    { title: 'Beta', link: 'https://beta.example', snippet: 'second' },
+    { title: 'Gamma', link: 'https://gamma.example', snippet: 'third' },
+  ]);
+  assert.deepEqual(response, {
+    search_metadata: {
+      status: 'Success', engine: 'duckduckgo', backend: 'searxng',
+      query: 'alpha beta', region: 'us-en',
+    },
+    organic_results: [
+      { position: 1, title: 'Alpha', link: 'https://alpha.example', snippet: 'first' },
+      { position: 2, title: 'Beta', link: 'https://beta.example', snippet: 'second' },
+    ],
+  });
+  assert.deepEqual(
+    toBfclSerpApiResponse('searxng', 'duckduckgo', { keywords: 'x', maxResults: 5, region: 'wt-wt' }, []),
+    {
+      search_metadata: {
+        status: 'Success', engine: 'duckduckgo', backend: 'searxng', query: 'x', region: 'wt-wt',
+      },
+      organic_results: [],
+    },
+  );
+});
+
+test('SearXNG provider validates its options', () => {
+  assert.throws(() => createBfclSearxngProvider(null as never), /needs a non-empty baseUrl/);
+  assert.throws(() => createBfclSearxngProvider({ baseUrl: '   ' } as never), /needs a non-empty baseUrl/);
+  assert.throws(() => createBfclSearxngProvider({ baseUrl: 'http://x', engine: '' } as never), /engine must be a non-empty string/);
+  assert.throws(() => createBfclSearxngProvider({ baseUrl: 'http://x', fetch: 5 } as never), /fetch must be a function/);
+  assert.throws(() => createBfclSearxngProvider({ baseUrl: 'http://x', timeoutMs: 0 } as never), /timeoutMs must be a positive integer/);
+  assert.throws(() => createBfclSearxngProvider({ baseUrl: 'http://x', maxRetries: -1 } as never), /maxRetries must be a non-negative integer/);
+  assert.throws(() => createBfclSearxngProvider({ baseUrl: 'http://x', baseDelayMs: 1.5 } as never), /baseDelayMs must be a non-negative integer/);
+});
+
+test('SearXNG provider fetches JSON, normalizes results and honours region and engine', async () => {
+  const urls: string[] = [];
+  const provider = createBfclSearxngProvider({
+    baseUrl: 'http://searx.local/',
+    fetch: async (url: string) => {
+      urls.push(url);
+      return jsonResponse(searchPayload);
+    },
+  });
+  const response = await provider.search({ keywords: 'alpha beta', maxResults: 2, region: 'us-en' });
+  assert.equal(provider.name, 'searxng');
+  assert.deepEqual(response.hits, [
+    { title: 'Alpha', link: 'https://alpha.example', snippet: 'first result' },
+    { title: 'Beta', link: 'https://beta.example', snippet: '' },
+  ]);
+  assert.equal(
+    urls[0],
+    'http://searx.local/search?q=alpha%20beta&format=json&language=en',
+  );
+
+  const custom = createBfclSearxngProvider({
+    baseUrl: 'http://searx.local',
+    engine: 'google',
+    fetch: async (url: string) => {
+      urls.push(url);
+      return jsonResponse({ results: [] });
+    },
+  });
+  await custom.search({ keywords: 'tea', maxResults: 3, region: 'cn-zh' });
+  await custom.search({ keywords: 'tea', maxResults: 3, region: 'wt-wt' });
+  assert.match(urls[1]!, /q=!google%20tea/);
+  assert.match(urls[1]!, /language=zh-CN/);
+  assert.match(urls[2]!, /language=all/);
+});
+
+test('SearXNG provider retries errors and fails after the budget', async () => {
+  const sleeps: number[] = [];
+  let calls = 0;
+  const flaky = createBfclSearxngProvider({
+    baseUrl: 'http://searx.local',
+    maxRetries: 2,
+    baseDelayMs: 10,
+    sleep: async (ms: number) => { sleeps.push(ms); },
+    fetch: async () => {
+      calls += 1;
+      return calls === 2 ? jsonResponse(searchPayload) : jsonResponse({ error: 'nope' }, 429);
+    },
+  });
+  const recovered = await flaky.search({ keywords: 'alpha', maxResults: 1, region: 'us-en' });
+  assert.deepEqual(recovered.hits.map((hit) => hit.title), ['Alpha']);
+  assert.deepEqual(sleeps, [10]);
+
+  const failing = createBfclSearxngProvider({
+    baseUrl: 'http://searx.local',
+    maxRetries: 1,
+    baseDelayMs: 5,
+    sleep: async () => {},
+    fetch: async () => jsonResponse({}, 503),
+  });
+  await assert.rejects(failing.search({ keywords: 'a', maxResults: 1, region: 'us-en' }), /status 503/);
+
+  const malformed = createBfclSearxngProvider({
+    baseUrl: 'http://searx.local',
+    maxRetries: 0,
+    fetch: async () => jsonResponse({ nope: true }),
+  });
+  await assert.rejects(malformed.search({ keywords: 'a', maxResults: 1, region: 'us-en' }), /missing a results array/);
+
+  const nonError = createBfclSearxngProvider({
+    baseUrl: 'http://searx.local',
+    maxRetries: 0,
+    fetch: async () => { throw 'boom'; },
+  });
+  await assert.rejects(nonError.search({ keywords: 'a', maxResults: 1, region: 'us-en' }), /boom/);
+
+  const defaultSleep = createBfclSearxngProvider({
+    baseUrl: 'http://searx.local',
+    maxRetries: 1,
+    baseDelayMs: 1,
+    fetch: (() => {
+      let count = 0;
+      return async () => {
+        count += 1;
+        return count === 1 ? jsonResponse({}, 500) : jsonResponse(searchPayload);
+      };
+    })(),
+  });
+  const afterSleep = await defaultSleep.search({ keywords: 'alpha', maxResults: 1, region: 'us-en' });
+  assert.equal(afterSleep.hits.length, 1);
+
+  const defaultFetch = createBfclSearxngProvider({ baseUrl: 'http://searx.local', maxRetries: 0 });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => jsonResponse({ results: [{ title: 'F', url: 'https://f.example', content: 'c' }] })) as never;
+  try {
+    const response = await defaultFetch.search({ keywords: 'alpha', maxResults: 1, region: 'us-en' });
+    assert.deepEqual(response.hits, [{ title: 'F', link: 'https://f.example', snippet: 'c' }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('SearXNG provider aborts a hanging request after its timeout', async () => {
+  const hanging = createBfclSearxngProvider({
+    baseUrl: 'http://searx.local',
+    timeoutMs: 5,
+    maxRetries: 0,
+    fetch: (_url: string, init: { signal: AbortSignal }) => new Promise((_, reject) => {
+      init.signal.addEventListener('abort', () => reject(new Error('request aborted')));
+    }),
+  });
+  await assert.rejects(hanging.search({ keywords: 'alpha', maxResults: 1, region: 'us-en' }), /request aborted/);
+});
+
+test('web search executor validates provider, snippet flag, cache and timeout', () => {
+  const provider = { name: 'test', search: async () => ({ hits: [] }) };
+  assert.throws(() => createBfclWebSearchExecutor(null as never), /needs a provider with name and search/);
+  assert.throws(() => createBfclWebSearchExecutor({ provider: { name: '', search: async () => ({ hits: [] }) }, showSnippet: true } as never), /needs a provider with name and search/);
+  assert.throws(() => createBfclWebSearchExecutor({ provider: { name: 'x', search: 5 }, showSnippet: true } as never), /needs a provider with name and search/);
+  assert.throws(() => createBfclWebSearchExecutor({ provider, showSnippet: 'yes' } as never), /boolean showSnippet/);
+  assert.throws(() => createBfclWebSearchExecutor({ provider, showSnippet: true, cache: {} } as never), /cache must be a Map/);
+  assert.throws(() => createBfclWebSearchExecutor({ provider, showSnippet: true, timeoutMs: 0 } as never), /timeoutMs must be a positive integer/);
+  assert.throws(() => createBfclWebSearchExecutor({ provider, showSnippet: true, fetchText: 5 } as never), /fetchText must be a function/);
+});
+
+test('web search executor returns BFCL-shaped tool results, caches queries and omits snippets when configured', async () => {
+  const queries: Array<{ keywords: string; maxResults: number; region: string }> = [];
+  const provider = {
+    name: 'searxng',
+    search: async (query: { keywords: string; maxResults: number; region: string }) => {
+      queries.push(query);
+      return {
+        hits: [
+          { title: 'Alpha', link: 'https://alpha.example', snippet: 'first' },
+          { title: 'Beta', link: 'https://beta.example', snippet: 'second' },
+        ],
+      };
+    },
+  };
+  const executor = createBfclWebSearchExecutor({ provider, showSnippet: true });
+  const first = await executor.handle('search_engine_query("alpha beta", 1, "us-en")');
+  assert.equal(first, resultString([
+    { title: 'Alpha', href: 'https://alpha.example', body: 'first' },
+  ]));
+  const second = await executor.handle('search_engine_query(keywords="alpha beta", max_results=1, region="us-en")');
+  assert.equal(second, first);
+  assert.equal(queries.length, 1);
+  assert.deepEqual(queries[0], { keywords: 'alpha beta', maxResults: 1, region: 'us-en' });
+  assert.deepEqual(executor.stats(), { searches: 1, cacheHits: 1, fetchUrlRequests: 0, errors: 0 });
+
+  const defaults = await executor.handle('search_engine_query("defaults")');
+  assert.equal(defaults, resultString([
+    { title: 'Alpha', href: 'https://alpha.example', body: 'first' },
+    { title: 'Beta', href: 'https://beta.example', body: 'second' },
+  ]));
+  assert.deepEqual(queries[1], { keywords: 'defaults', maxResults: 10, region: 'wt-wt' });
+
+  const noSnippet = createBfclWebSearchExecutor({ provider, showSnippet: false });
+  const hidden = await noSnippet.handle('search_engine_query("alpha beta", 1, "us-en")');
+  assert.equal(hidden, resultString([{ title: 'Alpha', href: 'https://alpha.example' }]));
+
+  const sharedCache = new Map<string, string>();
+  const one = createBfclWebSearchExecutor({ provider: { name: 'other', search: provider.search }, showSnippet: true, cache: sharedCache });
+  await one.handle('search_engine_query("shared")');
+  const two = createBfclWebSearchExecutor({ provider: { name: 'other', search: provider.search }, showSnippet: true, cache: sharedCache });
+  await two.handle('search_engine_query("shared")');
+  assert.equal(one.stats().searches, 1);
+  assert.equal(two.stats().cacheHits, 1);
+
+  assert.equal(await executor.handle('memory_append("text")'), null);
+  assert.equal(await executor.handle('not a call'), null);
+  assert.equal(await executor.handle(null), null);
+});
+
+test('web search executor rejects malformed calls and provider errors as BFCL error objects', async () => {
+  let calls = 0;
+  const executor = createBfclWebSearchExecutor({
+    provider: {
+      name: 'failing',
+      search: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('upstream down');
+        throw 'string failure';
+      },
+    },
+    showSnippet: true,
+  });
+  const malformed = [
+    'search_engine_query()',
+    'search_engine_query(1)',
+    'search_engine_query("x", 0)',
+    'search_engine_query("x", 1.5)',
+    'search_engine_query("x", 1, "")',
+    'search_engine_query("x", 1, "us-en", "extra")',
+    'search_engine_query(keywords="x", other=1)',
+    'search_engine_query(query="x")',
+    'search_engine_query(keywords="x", max_results="2")',
+    'search_engine_query(keywords="x", region=5)',
+  ];
+  for (const call of malformed) {
+    assert.equal(await executor.handle(call), resultString({ error: 'invalid search_engine_query arguments' }), call);
+  }
+  assert.equal(await executor.handle('search_engine_query("alpha")'), resultString({ error: 'upstream down' }));
+  assert.equal(await executor.handle('search_engine_query("alpha")'), resultString({ error: 'string failure' }));
+  assert.equal(executor.stats().errors, malformed.length + 2);
+  assert.equal(executor.stats().searches, 2);
+});
+
+test('web search executor handles fetch_url_content modes, validation and failures', async () => {
+  const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+  const html = '<html><head><style>.x{color:red}</style><script>alert(1)</script></head>'
+    + '<body><h1>Title</h1><p>Hello &amp; welcome &nbsp; here.</p>'
+    + '<a href="https://link.example">Read <b>more</b></a>'
+    + '<ul><li>One</li><li>Two</li></ul><br><div>End</div></body></html>';
+  const executor = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    fetchText: async (url: string, headers: Record<string, string>) => {
+      seen.push({ url, headers });
+      return { ok: true, status: 200, text: async () => html };
+    },
+  });
+  const raw = JSON.parse(await executor.handle('fetch_url_content("https://page.example", "raw")') as string) as { content: string };
+  assert.equal(raw.content, html);
+  assert.equal(seen[0]!.url, 'https://page.example');
+  assert.match(seen[0]!.headers['User-Agent']!, /Chrome/);
+
+  const markdown = JSON.parse(await executor.handle('fetch_url_content(url="https://page.example", mode="markdown")') as string) as { content: string };
+  assert.match(markdown.content, /# Title/);
+  assert.match(markdown.content, /\[Read more\]\(https:\/\/link\.example\)/);
+  assert.match(markdown.content, /- One\n- Two/);
+
+  const truncated = JSON.parse(await executor.handle('fetch_url_content("https://page.example", "truncate")') as string) as { content: string };
+  assert.doesNotMatch(truncated.content, /alert/);
+  assert.match(truncated.content, /Hello & welcome here\./);
+  assert.deepEqual(executor.stats(), { searches: 0, cacheHits: 0, fetchUrlRequests: 3, errors: 0 });
+
+  const invalid = [
+    'fetch_url_content()',
+    'fetch_url_content("ftp://page.example")',
+    'fetch_url_content("https://page.example", "bad")',
+    'fetch_url_content("https://page.example", "raw", "extra")',
+    'fetch_url_content(url="https://page.example", other="raw")',
+    'fetch_url_content(mode="raw")',
+    'fetch_url_content(url=5)',
+  ];
+  for (const call of invalid) {
+    assert.equal(await executor.handle(call), resultString({ error: 'Invalid URL or mode in fetch_url_content' }), call);
+  }
+
+  const failing = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    fetchText: (async () => ({
+      ok: false, status: 500, text: async () => 'ignored',
+    })) as never,
+  });
+  assert.equal(
+    await failing.handle('fetch_url_content("https://page.example")'),
+    resultString({ error: 'An error occurred while fetching https://page.example: HTTP status 500' }),
+  );
+
+  let throwCount = 0;
+  const throws = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    fetchText: async () => {
+      throwCount += 1;
+      if (throwCount === 1) throw new Error('socket closed');
+      throw 'plain';
+    },
+  });
+  assert.equal(
+    await throws.handle('fetch_url_content("https://page.example")'),
+    resultString({ error: 'An error occurred while fetching https://page.example: socket closed' }),
+  );
+  assert.equal(
+    await throws.handle('fetch_url_content("https://page.example")'),
+    resultString({ error: 'An error occurred while fetching https://page.example: plain' }),
+  );
+
+  const defaultFetch = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => ({
+    ok: true, status: 200, text: async () => '<p>Default &lt;ok&gt;</p>',
+  })) as never;
+  try {
+    const response = JSON.parse(await defaultFetch.handle('fetch_url_content("https://page.example", "truncate")') as string) as { content: string };
+    assert.equal(response.content, 'Default <ok>');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('default fetch_url_content client aborts a hanging request after its timeout', async () => {
+  const executor = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    timeoutMs: 5,
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = ((_url: string, init: { signal: AbortSignal }) => new Promise((_, reject) => {
+    init.signal.addEventListener('abort', () => reject(new Error('url fetch aborted')));
+  })) as never;
+  try {
+    const result = JSON.parse(await executor.handle('fetch_url_content("https://page.example")') as string) as { error: string };
+    assert.match(result.error, /url fetch aborted/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('HTML conversion helpers strip non-content and preserve readable structure', () => {
+  assert.equal(
+    bfclHtmlToText('<style>x{}</style><script>y()</script><div>A&nbsp;&amp;&nbsp;B</div><br><p>C &lt; D &gt; E &quot;q&quot; &#39;s&#39;</p>'),
+    'A & B\nC < D > E "q" \'s\'',
+  );
+  assert.equal(
+    bfclHtmlToMarkdown('<h2>Head</h2><ol><li><i>First</i></li></ol><a href="/rel">Link</a><p>Text</p>'),
+    '## Head\n- First\n[Link](/rel)\nText',
+  );
+  assert.equal(bfclHtmlToText('<p>   </p>'), '');
+});
