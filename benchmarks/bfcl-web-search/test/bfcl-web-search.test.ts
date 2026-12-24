@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { resultString } from '@agentix-e/operon-skills';
 import {
   bfclHtmlToMarkdown, bfclHtmlToText, createBfclSearxngProvider,
-  createBfclWebSearchExecutor, resultString, toBfclSerpApiResponse,
-} from '../dist/index.js';
+  createBfclWebSearchExecutor, toBfclSerpApiResponse,
+} from '../dist/bfcl-web-search.js';
 
 type JsonResponse = { ok: boolean; status: number; json(): Promise<unknown> };
 type TextResponse = { ok: boolean; status: number; text(): Promise<string> };

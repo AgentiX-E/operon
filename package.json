@@ -16,10 +16,10 @@
   },
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc -b --pretty false && tsc -p packages/specs/tsconfig.test.json && tsc -p packages/workflow/tsconfig.test.json && tsc -p packages/sandbox/tsconfig.test.json && tsc -p packages/gateway/tsconfig.test.json && tsc -p packages/skills/tsconfig.test.json && tsc -p packages/agent/tsconfig.test.json && tsc -p packages/node/tsconfig.test.json && tsc -p packages/cluster/tsconfig.test.json && tsc -p packages/federation/tsconfig.test.json && tsc -p packages/playground/tsconfig.test.json",
-    "test": "npm run build && node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts",
+    "typecheck": "tsc -b --pretty false && tsc -p packages/specs/tsconfig.test.json && tsc -p packages/workflow/tsconfig.test.json && tsc -p packages/sandbox/tsconfig.test.json && tsc -p packages/gateway/tsconfig.test.json && tsc -p packages/skills/tsconfig.test.json && tsc -p packages/agent/tsconfig.test.json && tsc -p packages/node/tsconfig.test.json && tsc -p packages/cluster/tsconfig.test.json && tsc -p packages/federation/tsconfig.test.json && tsc -p packages/playground/tsconfig.test.json && tsc -p benchmarks/bfcl-web-search/tsconfig.test.json",
+    "test": "npm run build && node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts benchmarks/bfcl-web-search/test/*.test.ts",
     "coverage": "npm run build && node scripts/coverage.mjs",
-    "check": "npm run build && node scripts/check-language.mjs && node scripts/check-imports.mjs && node scripts/check-runner-config.mjs && node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts",
+    "check": "npm run build && node scripts/check-language.mjs && node scripts/check-imports.mjs && node scripts/check-runner-config.mjs && node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts benchmarks/bfcl-web-search/test/*.test.ts",
     "prepare": "npm run build"
   },
   "workspaces": [

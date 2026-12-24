@@ -25,6 +25,10 @@ for (const pkg of packages) {
   }
 }
 
+for (const file of readdirSync(join(root, 'benchmarks', 'bfcl-web-search', 'test')).sort()) {
+  if (file.endsWith('.test.ts')) testFiles.push(join(root, 'benchmarks', 'bfcl-web-search', 'test', file));
+}
+
 const rawDir = mkdtempSync(join(tmpdir(), 'operon-cov-'));
 const run = spawnSync(process.execPath, ['--test', ...testFiles], {
   cwd: root,
@@ -40,23 +44,31 @@ if (run.status !== 0) {
 }
 
 const srcRoot = join(root, 'packages') + '/';
+const benchDistRoot = join(root, 'benchmarks', 'bfcl-web-search', 'dist') + '/';
 const files = new Map();
 for (const file of readdirSync(rawDir).filter((f) => f.endsWith('.json'))) {
   const data = JSON.parse(readFileSync(join(rawDir, file), 'utf8'));
   for (const script of data.result ?? []) {
     if (!script.url || !script.url.startsWith('file://')) continue;
     const pathname = decodeURIComponent(new URL(script.url).pathname);
-    if (!pathname.startsWith(srcRoot)) continue;
+    const inPackages = pathname.startsWith(srcRoot);
+    const inBenchmark = pathname.startsWith(benchDistRoot);
+    if (!inPackages && !inBenchmark) continue;
     const rel = pathname.slice(root.length + 1);
     const distMatch = /^(packages\/[^/]+)\/dist\/(.+)\.js$/.exec(rel);
-    const tsSource = distMatch ? join(root, distMatch[1], 'src', `${distMatch[2]}.ts`) : null;
+    const benchMatch = /^benchmarks\/bfcl-web-search\/dist\/(.+)\.js$/.exec(rel);
+    const tsSource = distMatch
+      ? join(root, distMatch[1], 'src', `${distMatch[2]}.ts`)
+      : benchMatch ? join(root, 'benchmarks', 'bfcl-web-search', 'src', `${benchMatch[1]}.ts`) : null;
     const isTsModule = tsSource !== null && existsSync(tsSource);
-    const sourceEntry = /^packages\/[^/]+\/src\/.+\.mjs$/.test(rel) || isTsModule;
+    const sourceEntry = (inPackages && /^packages\/[^/]+\/src\/.+\.mjs$/.test(rel)) || isTsModule;
     if (!sourceEntry) continue;
     // Compiled TypeScript packages are measured on the exact artifacts Node
     // executes (dist/*.js); each row is labelled with its TypeScript source so
     // the source-file census stays one entry per module.
-    const display = isTsModule ? `${distMatch[1]}/src/${distMatch[2]}.ts` : rel;
+    const display = isTsModule
+      ? (distMatch ? `${distMatch[1]}/src/${distMatch[2]}.ts` : `benchmarks/bfcl-web-search/src/${benchMatch[1]}.ts`)
+      : rel;
     if (!files.has(display)) files.set(display, { path: rel, spans: [], runs: [], functions: new Map(), blocks: new Map() });
     const executed = (script.functions ?? []).some((fn) => (fn.ranges ?? []).some((r) => r.count > 0));
     if (!executed) continue; // a process that merely parsed the module observes nothing

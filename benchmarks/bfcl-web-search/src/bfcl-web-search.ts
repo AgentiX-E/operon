@@ -16,10 +16,12 @@
 // GitHub workflow runs it against a self-hosted SearXNG instance.
 
 import { createHash } from 'node:crypto';
-import { parseBfclCallString } from './bfcl-call-string.js';
-import { isObject } from './internal.js';
-import { resultString } from './py-runtime.js';
-import type { ParsedBfclCall } from '../types.js';
+import { parseBfclCallString, resultString } from '@agentix-e/operon-skills';
+import type { ParsedBfclCall } from '@agentix-e/operon-skills';
+
+const isObject = (value: unknown): value is Record<string, unknown> => (
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+);
 
 /** One normalized search result (SerpAPI `organic_results` subset). */
 export interface BfclWebSearchHit {
