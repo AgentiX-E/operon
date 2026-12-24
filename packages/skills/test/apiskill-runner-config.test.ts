@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  BFCL_TOOL_DISCIPLINE_PROMPT, CHAT_DEFAULTS, EMBEDDING_DEFAULTS, HTTP_PLANNER_DEFAULTS, TOOL_CALL_DEFAULTS,
+  BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_TOOL_DISCIPLINE_PROMPT, CHAT_DEFAULTS, EMBEDDING_DEFAULTS,
+  HTTP_PLANNER_DEFAULTS, TOOL_CALL_DEFAULTS,
 } from '../dist/index.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -43,5 +44,15 @@ test('measured tool-discipline prompt preset is pinned by its content hash', () 
   assert.equal(typeof pinned, 'string');
   assert.equal(
     createHash('sha256').update(BFCL_TOOL_DISCIPLINE_PROMPT, 'utf8').digest('hex'), pinned,
+  );
+});
+
+test('measured vector memory protocol preset is pinned by its content hash', () => {
+  const preset = config.presets?.memory_vector_protocol;
+  assert.equal(typeof preset?.promptSha256, 'string');
+  assert.match(String(preset?.evidence), /^operon-lab\/[A-Za-z0-9._-]+\.json$/);
+  assert.equal(
+    createHash('sha256').update(BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, 'utf8').digest('hex'),
+    preset.promptSha256,
   );
 });
