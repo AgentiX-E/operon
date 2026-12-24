@@ -1,0 +1,481 @@
+// Provider-agnostic web-search executor for BFCL v4 agentic `web_search`.
+//
+// Upstream BFCL v4 exposes two tools, `search_engine_query(keywords,
+// max_results=10, region='wt-wt')` and `fetch_url_content(url, mode='raw')`,
+// and scores the last non-tool-call assistant message with the agentic answer
+// checker. The upstream SerpAPI path calls `GoogleSearch` with
+// `engine="duckduckgo"` and keeps only `organic_results[].{title, link,
+// snippet}`, so any backend that produces that normalized shape is a drop-in
+// replacement for the search tool.
+//
+// This module defines the normalized SerpAPI-compatible shape, a self-hosted
+// SearXNG provider (JSON API), and an executor that intercepts both BFCL tool
+// calls, caches search results by query parameters, and mirrors the upstream
+// response/error conversion. The executor is deliberately independent of any
+// external service so unit tests drive it with fixtures while the pinned
+// GitHub workflow runs it against a self-hosted SearXNG instance.
+
+import { createHash } from 'node:crypto';
+import { parseBfclCallString } from './bfcl-call-string.js';
+import { isObject } from './internal.js';
+import { resultString } from './py-runtime.js';
+import type { ParsedBfclCall } from '../types.js';
+
+/** One normalized search result (SerpAPI `organic_results` subset). */
+export interface BfclWebSearchHit {
+  title: string;
+  link: string;
+  snippet: string;
+}
+
+export interface BfclWebSearchQuery {
+  keywords: string;
+  maxResults: number;
+  region: string;
+}
+
+/** A search backend that returns normalized hits in ranked order. */
+export interface BfclWebSearchProvider {
+  readonly name: string;
+  search(query: BfclWebSearchQuery): Promise<{ hits: BfclWebSearchHit[] }>;
+}
+
+/** SerpAPI-compatible response shape kept for parity and traceability. */
+export interface BfclSerpApiResponse {
+  search_metadata: {
+    status: 'Success';
+    engine: string;
+    backend: string;
+    query: string;
+    region: string;
+  };
+  organic_results: Array<{
+    position: number;
+    title: string;
+    link: string;
+    snippet: string;
+  }>;
+}
+
+/** Fetch response slice needed by the SearXNG provider (injectable in tests). */
+export interface BfclJsonResponse {
+  ok: boolean;
+  status: number;
+  json(): Promise<unknown>;
+}
+
+export type BfclJsonFetch = (
+  url: string,
+  init: { headers: Record<string, string>; signal: AbortSignal },
+) => Promise<BfclJsonResponse>;
+
+export interface BfclSearxngProviderOptions {
+  baseUrl: string;
+  /** SearXNG engine selected through a bang prefix; defaults to `duckduckgo`. */
+  engine?: string;
+  fetch?: BfclJsonFetch;
+  timeoutMs?: number;
+  maxRetries?: number;
+  baseDelayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** Fetch response slice needed by `fetch_url_content` (injectable in tests). */
+export interface BfclTextResponse {
+  ok: boolean;
+  status: number;
+  text(): Promise<string>;
+}
+
+export type BfclTextFetch = (
+  url: string,
+  headers: Record<string, string>,
+) => Promise<BfclTextResponse>;
+
+export interface BfclWebSearchExecutorOptions {
+  provider: BfclWebSearchProvider;
+  /** Upstream `initial_config.show_snippet`; false omits the `body` field. */
+  showSnippet: boolean;
+  /** Shared tool-result cache keyed by provider, keywords, limit and region. */
+  cache?: Map<string, string>;
+  fetchText?: BfclTextFetch;
+  timeoutMs?: number;
+}
+
+export interface BfclWebSearchStats {
+  searches: number;
+  cacheHits: number;
+  fetchUrlRequests: number;
+  errors: number;
+}
+
+export interface BfclWebSearchExecutor {
+  handle(callString: unknown): Promise<string | null>;
+  stats(): BfclWebSearchStats;
+}
+
+const DEFAULT_MAX_RESULTS = 10;
+const DEFAULT_REGION = 'wt-wt';
+const DEFAULT_TIMEOUT_MS = 20000;
+const DEFAULT_MAX_RETRIES = 2;
+const DEFAULT_BASE_DELAY_MS = 250;
+const BROWSER_HEADERS: Record<string, string> = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+    + 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Safari/537.36',
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'en-US,en;q=0.9',
+};
+
+const hasOwn = (object: object, key: PropertyKey): boolean => (
+  Object.prototype.hasOwnProperty.call(object, key)
+);
+
+/** Convert ranked hits into the SerpAPI `organic_results` field subset. */
+export function toBfclSerpApiResponse(
+  backend: string,
+  engine: string,
+  query: BfclWebSearchQuery,
+  hits: readonly BfclWebSearchHit[],
+): BfclSerpApiResponse {
+  return {
+    search_metadata: {
+      status: 'Success',
+      engine,
+      backend,
+      query: query.keywords,
+      region: query.region,
+    },
+    organic_results: hits.slice(0, query.maxResults).map((hit, position) => ({
+      position: position + 1,
+      title: hit.title,
+      link: hit.link,
+      snippet: hit.snippet,
+    })),
+  };
+}
+
+function searxngLanguage(region: string): string {
+  if (region === DEFAULT_REGION) return 'all';
+  const suffix = region.split('-')[1] ?? region;
+  return suffix === 'zh' ? 'zh-CN' : suffix;
+}
+
+function searxngHits(payload: unknown): BfclWebSearchHit[] {
+  if (!isObject(payload) || !Array.isArray(payload.results)) {
+    throw new Error('searxng response is missing a results array');
+  }
+  const hits: BfclWebSearchHit[] = [];
+  for (const entry of payload.results) {
+    if (!isObject(entry) || typeof entry.title !== 'string' || typeof entry.url !== 'string') continue;
+    const content = typeof entry.content === 'string' ? entry.content : '';
+    hits.push({ title: entry.title, link: entry.url, snippet: content });
+  }
+  return hits;
+}
+
+/**
+ * Self-hosted SearXNG provider using the JSON search API. Only transport
+ * failures and non-2xx responses are retried; the caller's cache absorbs
+ * repeated queries across ablations.
+ */
+export function createBfclSearxngProvider(
+  options: unknown,
+): BfclWebSearchProvider {
+  if (!isObject(options) || typeof options.baseUrl !== 'string' || options.baseUrl.trim() === '') {
+    throw new TypeError('createBfclSearxngProvider needs a non-empty baseUrl');
+  }
+  const baseUrl = options.baseUrl.replace(/\/+$/, '');
+  const engine = options.engine === undefined ? 'duckduckgo' : options.engine;
+  if (typeof engine !== 'string' || engine.trim() === '') {
+    throw new TypeError('searxng engine must be a non-empty string');
+  }
+  const fetchImpl: BfclJsonFetch = options.fetch === undefined
+    ? ((url, init) => fetch(url, init) as unknown as Promise<BfclJsonResponse>)
+    : options.fetch as BfclJsonFetch;
+  if (typeof fetchImpl !== 'function') throw new TypeError('searxng fetch must be a function');
+  const timeoutMs = options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : options.timeoutMs;
+  const maxRetries = options.maxRetries === undefined ? DEFAULT_MAX_RETRIES : options.maxRetries;
+  const baseDelayMs = options.baseDelayMs === undefined ? DEFAULT_BASE_DELAY_MS : options.baseDelayMs;
+  const sleep: (ms: number) => Promise<void> = options.sleep === undefined
+    ? ((ms) => new Promise((resolve) => { setTimeout(resolve, ms); }))
+    : options.sleep as (ms: number) => Promise<void>;
+  if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1) {
+    throw new TypeError('searxng timeoutMs must be a positive integer');
+  }
+  if (typeof maxRetries !== 'number' || !Number.isInteger(maxRetries) || maxRetries < 0) {
+    throw new TypeError('searxng maxRetries must be a non-negative integer');
+  }
+  if (typeof baseDelayMs !== 'number' || !Number.isInteger(baseDelayMs) || baseDelayMs < 0) {
+    throw new TypeError('searxng baseDelayMs must be a non-negative integer');
+  }
+  return {
+    name: 'searxng',
+    async search(query: BfclWebSearchQuery): Promise<{ hits: BfclWebSearchHit[] }> {
+      const bang = engine === 'duckduckgo' ? '' : `!${engine} `;
+      const url = `${baseUrl}/search?q=${encodeURIComponent(`${bang}${query.keywords}`)}`
+        + `&format=json&language=${encodeURIComponent(searxngLanguage(query.region))}`;
+      let lastError: unknown = null;
+      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => { controller.abort(); }, timeoutMs);
+        try {
+          const response = await fetchImpl(url, {
+            headers: { accept: 'application/json' },
+            signal: controller.signal,
+          });
+          if (!response.ok) throw new Error(`searxng request failed with status ${response.status}`);
+          return { hits: searxngHits(await response.json()).slice(0, query.maxResults) };
+        } catch (error) {
+          lastError = error;
+        } finally {
+          clearTimeout(timer);
+        }
+        if (attempt < maxRetries) {
+          await sleep(baseDelayMs * 2 ** attempt);
+        }
+      }
+      throw lastError instanceof Error ? lastError : new Error(String(lastError));
+    },
+  };
+}
+
+function searchArguments(call: ParsedBfclCall): {
+  ok: boolean; keywords: string; maxResults: number; region: string;
+} {
+  const positional = call.positional;
+  const keywords = call.keywords;
+  const names = Object.keys(keywords);
+  let rawKeywords: unknown;
+  let rawMax: unknown;
+  let rawRegion: unknown;
+  if (names.length === 0 && positional.length >= 1 && positional.length <= 3) {
+    [rawKeywords, rawMax, rawRegion] = positional;
+  } else if (positional.length === 0 && names.length >= 1 && names.length <= 3
+    && hasOwn(keywords, 'keywords')
+    && names.every((name) => ['keywords', 'max_results', 'region'].includes(name))) {
+    rawKeywords = keywords.keywords;
+    rawMax = keywords.max_results;
+    rawRegion = keywords.region;
+  } else {
+    return { ok: false, keywords: '', maxResults: DEFAULT_MAX_RESULTS, region: DEFAULT_REGION };
+  }
+  if (typeof rawKeywords !== 'string' || rawKeywords.trim() === '') {
+    return { ok: false, keywords: '', maxResults: DEFAULT_MAX_RESULTS, region: DEFAULT_REGION };
+  }
+  const maxResults = rawMax === undefined ? DEFAULT_MAX_RESULTS : rawMax;
+  if (typeof maxResults !== 'number' || !Number.isInteger(maxResults) || maxResults < 1) {
+    return { ok: false, keywords: '', maxResults: DEFAULT_MAX_RESULTS, region: DEFAULT_REGION };
+  }
+  const region = rawRegion === undefined ? DEFAULT_REGION : rawRegion;
+  if (typeof region !== 'string' || region.trim() === '') {
+    return { ok: false, keywords: '', maxResults: DEFAULT_MAX_RESULTS, region: DEFAULT_REGION };
+  }
+  return { ok: true, keywords: rawKeywords, maxResults, region };
+}
+
+function fetchArguments(call: ParsedBfclCall): { ok: boolean; url: string; mode: string } {
+  const positional = call.positional;
+  const keywords = call.keywords;
+  const names = Object.keys(keywords);
+  let rawUrl: unknown;
+  let rawMode: unknown;
+  if (names.length === 0 && positional.length >= 1 && positional.length <= 2) {
+    [rawUrl, rawMode] = positional;
+  } else if (positional.length === 0 && names.length >= 1 && names.length <= 2
+    && hasOwn(keywords, 'url')
+    && names.every((name) => name === 'url' || name === 'mode')) {
+    rawUrl = keywords.url;
+    rawMode = keywords.mode;
+  } else {
+    return { ok: false, url: '', mode: 'raw' };
+  }
+  if (typeof rawUrl !== 'string' || !/^https?:\/\//.test(rawUrl)) {
+    return { ok: false, url: '', mode: 'raw' };
+  }
+  const mode = rawMode === undefined ? 'raw' : rawMode;
+  if (mode !== 'raw' && mode !== 'markdown' && mode !== 'truncate') {
+    return { ok: false, url: '', mode: 'raw' };
+  }
+  return { ok: true, url: rawUrl, mode };
+}
+
+function stripNonContent(html: string): string {
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
+}
+
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'");
+}
+
+function tidyLines(text: string): string {
+  return text
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .filter((line) => line !== '')
+    .join('\n');
+}
+
+/** Upstream `mode="truncate"`: text nodes only, one block per line. */
+export function bfclHtmlToText(html: string): string {
+  const spaced = stripNonContent(html)
+    .replace(/<(?:br|\/p|\/div|\/li|\/h[1-6]|\/tr)\b[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ');
+  return tidyLines(decodeEntities(spaced));
+}
+
+/** Upstream `mode="markdown"`: headings, links and list items kept readable. */
+export function bfclHtmlToMarkdown(html: string): string {
+  const withLinks = stripNonContent(html)
+    .replace(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (_, href: string, label: string) => (
+      `[${label.replace(/<[^>]+>/g, '').trim()}](${href})`
+    ));
+  const withHeadings = withLinks
+    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, level: string, inner: string) => (
+      `\n${'#'.repeat(Number(level))} ${inner.replace(/<[^>]+>/g, '').trim()}\n`
+    ));
+  const withItems = withHeadings
+    .replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_, inner: string) => (
+      `\n- ${inner.replace(/<[^>]+>/g, '').trim()}`
+    ));
+  const spaced = withItems
+    .replace(/<(?:br|p|div|li|h[1-6]|ul|ol|tr|\/p|\/div|\/li|\/h[1-6]|\/ul|\/ol|\/tr)\b[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, '');
+  return tidyLines(decodeEntities(spaced));
+}
+
+function cacheKey(
+  provider: string, keywords: string, maxResults: number, region: string, showSnippet: boolean,
+): string {
+  return createHash('sha256')
+    .update(JSON.stringify([provider, keywords, maxResults, region, showSnippet]))
+    .digest('hex');
+}
+
+function defaultTextFetch(timeoutMs: number): BfclTextFetch {
+  return async (url, headers) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => { controller.abort(); }, timeoutMs);
+    try {
+      return await fetch(url, { headers, signal: controller.signal, redirect: 'follow' });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+/**
+ * Build one BFCL web-search tool executor over a normalized provider.
+ * `handle` returns the Python-repr tool result string for `search_engine_query`
+ * and `fetch_url_content`, or `null` for any other call so the caller can fall
+ * through to its own executor.
+ */
+export function createBfclWebSearchExecutor(
+  options: unknown,
+): BfclWebSearchExecutor {
+  if (!isObject(options) || !isObject(options.provider)
+    || typeof options.provider.name !== 'string' || options.provider.name.trim() === ''
+    || typeof options.provider.search !== 'function') {
+    throw new TypeError('createBfclWebSearchExecutor needs a provider with name and search');
+  }
+  if (typeof options.showSnippet !== 'boolean') {
+    throw new TypeError('createBfclWebSearchExecutor needs a boolean showSnippet');
+  }
+  const provider = options.provider as unknown as BfclWebSearchProvider;
+  const showSnippet = options.showSnippet;
+  if (options.cache !== undefined && !(options.cache instanceof Map)) {
+    throw new TypeError('web search cache must be a Map');
+  }
+  const cache = options.cache === undefined ? new Map<string, string>() : options.cache as Map<string, string>;
+  const timeoutMs = options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : options.timeoutMs;
+  if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1) {
+    throw new TypeError('web search timeoutMs must be a positive integer');
+  }
+  const fetchText: BfclTextFetch = options.fetchText === undefined
+    ? defaultTextFetch(timeoutMs)
+    : options.fetchText as BfclTextFetch;
+  if (typeof fetchText !== 'function') throw new TypeError('web search fetchText must be a function');
+  const stats: BfclWebSearchStats = { searches: 0, cacheHits: 0, fetchUrlRequests: 0, errors: 0 };
+
+  async function runSearch(call: ParsedBfclCall): Promise<string> {
+    const args = searchArguments(call);
+    if (!args.ok) {
+      stats.errors += 1;
+      return resultString({ error: 'invalid search_engine_query arguments' });
+    }
+    const key = cacheKey(provider.name, args.keywords, args.maxResults, args.region, showSnippet);
+    const cached = cache.get(key);
+    if (cached !== undefined) {
+      stats.cacheHits += 1;
+      return cached;
+    }
+    stats.searches += 1;
+    try {
+      const response = toBfclSerpApiResponse(
+        provider.name, provider.name === 'searxng' ? 'duckduckgo' : provider.name,
+        { keywords: args.keywords, maxResults: args.maxResults, region: args.region },
+        (await provider.search({
+          keywords: args.keywords, maxResults: args.maxResults, region: args.region,
+        })).hits,
+      );
+      const results = response.organic_results.map((hit) => (
+        showSnippet
+          ? { title: hit.title, href: hit.link, body: hit.snippet }
+          : { title: hit.title, href: hit.link }
+      ));
+      const text = resultString(results);
+      cache.set(key, text);
+      return text;
+    } catch (error) {
+      stats.errors += 1;
+      return resultString({ error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  async function runFetch(call: ParsedBfclCall): Promise<string> {
+    stats.fetchUrlRequests += 1;
+    const args = fetchArguments(call);
+    if (!args.ok) {
+      stats.errors += 1;
+      return resultString({ error: `Invalid URL or mode in fetch_url_content` });
+    }
+    try {
+      const response = await fetchText(args.url, BROWSER_HEADERS);
+      if (!response.ok) throw new Error(`HTTP status ${response.status}`);
+      const body = await response.text();
+      const content = args.mode === 'raw'
+        ? body
+        : args.mode === 'markdown' ? bfclHtmlToMarkdown(body) : bfclHtmlToText(body);
+      return resultString({ content });
+    } catch (error) {
+      stats.errors += 1;
+      return resultString({
+        error: `An error occurred while fetching ${args.url}: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  }
+
+  return {
+    async handle(callString: unknown): Promise<string | null> {
+      let call: ParsedBfclCall;
+      try {
+        call = parseBfclCallString(callString);
+      } catch {
+        return null;
+      }
+      if (call.name === 'search_engine_query') return runSearch(call);
+      if (call.name === 'fetch_url_content') return runFetch(call);
+      return null;
+    },
+    stats(): BfclWebSearchStats {
+      return { ...stats };
+    },
+  };
+}

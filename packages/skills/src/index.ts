@@ -98,6 +98,7 @@ export {
   createBfclLexicalReranker, BFCL_LEXICAL_RERANK_CANDIDATES, BFCL_LEXICAL_RERANK_MODES,
   createBfclManagedKvPacker, buildBfclKvEntryKey, BFCL_MANAGED_KV_ENTRY_LIMIT, BFCL_MANAGED_KV_MIN_SPLIT_ROOM, BFCL_MANAGED_KV_KEYWORD_LIMIT,
   createBfclKvSearchValues,
+  createBfclSearxngProvider, createBfclWebSearchExecutor, toBfclSerpApiResponse, bfclHtmlToText, bfclHtmlToMarkdown,
   parseBfclCallString, dpsToPrec, toStr, mpmathLogRepr, mpmathInternals,
   createTradingBotDefaultState, BFCL_LONG_CONTEXT, BFCL_BASE_COSTS,
   PyFloat, PyRaw, pyFloat, num, pyFloatRepr, pyStringRepr, pyRepr, pyStr, pyJsonDumps, resultString,
