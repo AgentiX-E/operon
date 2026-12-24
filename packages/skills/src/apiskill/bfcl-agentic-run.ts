@@ -186,6 +186,28 @@ export const BFCL_MEMORY_VECTOR_MANAGED_PROMPT = 'Memory protocol for the vector
   + '6. Answer with the exact recorded value (number, date, name or phrase). Core entries printed '
   + 'in this prompt are valid evidence too.\n';
 
+
+/**
+ * Variant of `BFCL_MEMORY_VECTOR_MANAGED_PROMPT` (v11) that adds an answer
+ * style rule: the model quotes the shortest plain phrase from the record
+ * (no hyphenation, singular noun form, no trailing words) and transcribes a
+ * message through its final sentence. Derived from the v10 constant so the
+ * two prompts can never drift in their storage rules; the pinned SHA-256 test
+ * freezes the derived text.
+ */
+export const BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT = BFCL_MEMORY_VECTOR_MANAGED_PROMPT
+  .replace('(managed archival writer; follow strictly)',
+    '(managed archival writer, exact answer style; follow strictly)')
+  .replace('label, list item, example and spelling unchanged.',
+    'label, list item, example and spelling unchanged; copy the whole message through its final '
+    + 'sentence and never stop at a clause boundary.')
+  .replace('6. Answer with the exact recorded value (number, date, name or phrase). Core entries '
+    + 'printed in this prompt are valid evidence too.',
+    '6. Answer with the exact recorded value (number, date, name or phrase). Core entries printed '
+    + 'in this prompt are valid evidence too. Write the answer as a short plain phrase copied out '
+    + 'of the record: no hyphens (write the compound words separately), singular noun form when the '
+    + 'answer names a thing, and no extra trailing words.');
+
 /**
  * Resolve a harness system-prompt option: preset tokens map to product
  * constants, a blank string disables the extra prompt, anything else is used
@@ -196,6 +218,7 @@ export function resolveBfclSystemPrompt(raw: string): string | null {
   if (raw === '@memory_protocol') return BFCL_MEMORY_PROTOCOL_PROMPT;
   if (raw === '@memory_vector_protocol') return BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT;
   if (raw === '@memory_vector_managed') return BFCL_MEMORY_VECTOR_MANAGED_PROMPT;
+  if (raw === '@memory_vector_managed_exact') return BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT;
   return raw.trim() === '' ? null : raw;
 }
 

@@ -229,9 +229,10 @@ if (rawVectorPacking !== 'true' && rawVectorPacking !== 'false') {
   process.exit(2);
 }
 const vectorPacking = rawVectorPacking === 'true';
-const managedPromptSelected = systemPrompt === pkg.BFCL_MEMORY_VECTOR_MANAGED_PROMPT;
+const managedPromptSelected = systemPrompt === pkg.BFCL_MEMORY_VECTOR_MANAGED_PROMPT
+  || systemPrompt === pkg.BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT;
 if (vectorPacking !== managedPromptSelected) {
-  console.error('vector packing must be enabled exactly when system_prompt is @memory_vector_managed');
+  console.error('vector packing must be enabled exactly when system_prompt is @memory_vector_managed or @memory_vector_managed_exact');
   process.exit(2);
 }
 const rawReplayReasoning = option('--replay-reasoning', process.env.OPERON_BFCL_REPLAY_REASONING ?? 'never').trim();
