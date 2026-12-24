@@ -12,7 +12,7 @@
 //               decision and the same deterministic evaluationId;
 //   deny wins   reject outranks permit when both match.
 
-import { digestOf } from '../hash.js';
+import { digestOf } from '@agentix-e/operon-gateway';
 import { HOST_ERRORS, fail } from './errors.js';
 
 export const PDP_EFFECTS = Object.freeze(['permit', 'reject'] as const);

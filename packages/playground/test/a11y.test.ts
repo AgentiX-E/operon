@@ -7,9 +7,9 @@ import { launchBrowser } from './browser.ts';
 import { startShellServer } from './shell-harness.ts';
 import { injectAxe, runAxe } from './axe.ts';
 import { ViewRegistry, LinkageBus } from '../../gateway/dist/index.js';
-import { createHost } from '../../gateway/dist/host/index.js';
+import { createHost } from '@agentix-e/operon-example-host';
 
-const shellIndex = 'packages/playground/shell/index.html';
+const shellIndex = 'examples/shell/index.html';
 
 const planPayload = {
   kind: 'agent.plan',

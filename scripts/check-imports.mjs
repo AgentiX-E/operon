@@ -41,6 +41,8 @@ for (const pkg of PACKAGES) {
         .some((dependency) => spec === dependency || spec.startsWith(`${dependency}/`));
       if (spec.includes('benchmarks/')) {
         failures.push(`${rel}: package source must not import benchmark tooling (${spec})`);
+      } else if (spec.includes('operon-example-host') || spec.includes('examples/')) {
+        failures.push(`${rel}: package source must not import the external example host (${spec})`);
       } else if (pkg === 'specs') {
         failures.push(`${rel}: specs must not import (${spec})`);
       } else if (!(spec === '@agentix-e/operon-specs' || local || nodeBuiltin || declared)) {

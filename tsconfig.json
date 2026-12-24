@@ -33,6 +33,9 @@
     },
     {
       "path": "./benchmarks/bfcl-web-search"
+    },
+    {
+      "path": "./examples/host"
     }
   ]
 }

@@ -11,7 +11,7 @@
 // N of `skill.steps` name the canonical JSON of step N-1.
 
 import { REVIEW_DECISIONS, SKILL_REVIEW_FILE } from '@agentix-e/operon-specs';
-import { canonical } from '../hash.js';
+import { canonical } from '@agentix-e/operon-gateway';
 import { HOST_ERRORS, fail } from './errors.js';
 
 export const REVIEW_BOARD_STATUSES = Object.freeze(['open', 'changes-requested', 'approved', 'rejected'] as const);

@@ -3,3 +3,4 @@ coverage/
 packages/*/dist/
 *.tsbuildinfo
 benchmarks/bfcl-web-search/dist/
+examples/host/dist/

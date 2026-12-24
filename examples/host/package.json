@@ -1,0 +1,23 @@
+{
+  "name": "@agentix-e/operon-example-host",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "description": "Example host assembly for Operon packages: file-backed sessions, decisions and drafts, the reference policy decision point and a serve assembly module.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@agentix-e/operon-gateway": "0.1.0",
+    "@agentix-e/operon-specs": "0.1.0"
+  }
+}

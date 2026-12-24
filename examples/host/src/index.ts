@@ -19,6 +19,7 @@ export type { DraftSubject, DraftRecord, DraftBucket, DraftListState, FileDraftS
 export { createHostStoragePorts, STORAGE_PORT_DEFAULTS } from './storage-port.js';
 export type { HostStoragePorts, HostStoragePortsOptions } from './storage-port.js';
 export { createHost } from './assemble.js';
+export { default as createHostAssembly } from './assembly.js';
 export type { DispatchSummary, HostOptions, HostDraftsPort, HostAssembly } from './assemble.js';
 export { createReviewBoard, REVIEW_BOARD_STATUSES, REVIEW_BOARD_PENDING_MAX } from './review.js';
 export type {
