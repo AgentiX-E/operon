@@ -78,7 +78,7 @@ test('SearXNG provider fetches JSON, normalizes results and honours region and e
   ]);
   assert.equal(
     urls[0],
-    'http://searx.local/search?q=alpha%20beta&format=json&language=en',
+    'http://searx.local/search?q=%21ddg%20alpha%20beta&format=json&language=en',
   );
 
   const custom = createBfclSearxngProvider({
