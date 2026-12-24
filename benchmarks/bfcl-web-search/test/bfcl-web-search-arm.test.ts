@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { API_SKILL_ERRORS, resultString } from '@agentix-e/operon-skills';
 import {
-  BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT, BFCL_WEB_SEARCH_ARM_SCHEMA, BFCL_WEB_SEARCH_MAX_STEPS,
-  BFCL_WEB_SEARCH_TOOL_ERROR_KINDS, buildBfclWebSearchItems, checkAgenticAnswer, classifyToolError,
-  runBfclWebSearchArm, standardizeAgenticAnswer,
+  BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT, BFCL_WEB_SEARCH_ARM_SCHEMA, BFCL_WEB_SEARCH_FETCH_DISCIPLINE_PROMPT,
+  BFCL_WEB_SEARCH_MAX_STEPS, BFCL_WEB_SEARCH_TOOL_ERROR_KINDS, buildBfclWebSearchItems, checkAgenticAnswer,
+  classifyToolError, runBfclWebSearchArm, standardizeAgenticAnswer,
 } from '../dist/bfcl-web-search-arm.js';
 
 const zeroToolErrorKinds = {
@@ -118,6 +118,7 @@ test('buildBfclWebSearchItems validates its inputs', () => {
   assert.throws(() => buildBfclWebSearchItems({ ...base, rows: [{ id: 'web_search_0', question: 'x' }] }), /question needs a turn list/);
   assert.throws(() => buildBfclWebSearchItems({ ...base, rows: [{ id: 'web_search_0', question: ['x'] }] }), /question needs a turn list/);
   assert.throws(() => buildBfclWebSearchItems({ ...base, rows: [{ id: 'web_search_0', question: [[null]] }] }), /must be a message/);
+  assert.throws(() => buildBfclWebSearchItems({ ...base, fetchDiscipline: 'yes' }), /fetchDiscipline must be a boolean/);
   assert.throws(
     () => buildBfclWebSearchItems({ ...base, rows: [{ id: 'web_search_0', question: [[{ role: 1, content: 'x' }]] }] }),
     /must be a message/,
@@ -169,6 +170,10 @@ test('runBfclWebSearchArm validates options, items and steps', async () => {
   await assert.rejects(
     () => runBfclWebSearchArm({ client, executor: { handle: async () => null, stats: 7 }, items }),
     /tool executor stats must be a function/,
+  );
+  await assert.rejects(
+    () => runBfclWebSearchArm({ client, executor: fakeExecutor(), items, traceFailures: 1 }),
+    /traceFailures must be a boolean/,
   );
   await assert.rejects(() => runBfclWebSearchArm({ client, executor, items: [] }), /non-empty items array/);
   await assert.rejects(() => runBfclWebSearchArm({ client, executor, items: 'x' }), /non-empty items array/);
@@ -272,13 +277,13 @@ test('a wrong or missing final answer fails with answer_not_found', async () => 
       id: 'a', errorType: 'agentic:answer_not_found',
       errors: ['None of the expected answers were found in the model response.'],
       steps: 1, toolCalls: 0, toolErrors: 0, toolErrorKinds: zeroToolErrorKinds,
-      answerPreview: "{'answer': '41'}", lastToolError: null,
+      repeatCalls: 0, answerPreview: "{'answer': '41'}", lastToolError: null, trace: null,
     },
     {
       id: 'b', errorType: 'agentic:answer_not_found',
       errors: ['None of the expected answers were found in the model response.'],
       steps: 1, toolCalls: 0, toolErrors: 0, toolErrorKinds: zeroToolErrorKinds,
-      answerPreview: '', lastToolError: null,
+      repeatCalls: 0, answerPreview: '', lastToolError: null, trace: null,
     },
   ]);
 });
@@ -297,7 +302,7 @@ test('the step limit fails an item after more than maxSteps executed steps', asy
       id: 'web_search_base_0', errorType: 'agentic:step_limit',
       errors: ['model was forced to quit after 1 steps'],
       steps: 2, toolCalls: 2, toolErrors: 0, toolErrorKinds: zeroToolErrorKinds,
-      answerPreview: null, lastToolError: null,
+      repeatCalls: 1, answerPreview: null, lastToolError: null, trace: null,
     },
   ]);
 });
@@ -334,12 +339,12 @@ test('transport failures fail the item without aborting the run', async () => {
     {
       id: 'a', errorType: 'tool_call:request_error', errors: ['boom'],
       steps: 0, toolCalls: 0, toolErrors: 0, toolErrorKinds: zeroToolErrorKinds,
-      answerPreview: null, lastToolError: null,
+      repeatCalls: 0, answerPreview: null, lastToolError: null, trace: null,
     },
     {
       id: 'b', errorType: 'tool_call:request_error', errors: ['not-an-error-object'],
       steps: 0, toolCalls: 0, toolErrors: 0, toolErrorKinds: zeroToolErrorKinds,
-      answerPreview: null, lastToolError: null,
+      repeatCalls: 0, answerPreview: null, lastToolError: null, trace: null,
     },
   ]);
 
@@ -372,7 +377,7 @@ test('a response without a call array or string content is scored as an empty an
       id: 'web_search_base_0', errorType: 'agentic:answer_not_found',
       errors: ['None of the expected answers were found in the model response.'],
       steps: 1, toolCalls: 0, toolErrors: 0, toolErrorKinds: zeroToolErrorKinds,
-      answerPreview: '', lastToolError: null,
+      repeatCalls: 0, answerPreview: '', lastToolError: null, trace: null,
     },
   ]);
   const assistant = client.requests[0]!.messages.length;
@@ -453,8 +458,10 @@ test('tool errors are classified and counted per item and across the arm', async
     toolCalls: 1,
     toolErrors: 1,
     toolErrorKinds: { ...zeroToolErrorKinds, fetch_error: 1 },
+    repeatCalls: 0,
     answerPreview: '41',
     lastToolError: 'An error occurred while fetching https://y.test: socket closed',
+    trace: null,
   });
 });
 
@@ -496,4 +503,100 @@ test('failure digests truncate long answers and tool errors to 200 characters', 
   assert.equal(entry.toolErrors, 1);
   assert.equal(entry.toolErrorKinds.fetch_error, 1);
   assert.equal(BFCL_WEB_SEARCH_TOOL_ERROR_KINDS.length, 5);
+});
+
+test('fetchDiscipline inserts the guidance system message after the response-format prompt', () => {
+  const base = {
+    rows: [row('web_search_0', 'When was X founded?')],
+    answers: [answer('web_search_0')],
+    functions: FUNCTIONS,
+    category: 'web_search_base',
+  };
+  const off = buildBfclWebSearchItems(base)[0]!;
+  assert.equal(off.question.length, 2);
+  assert.equal(off.question[0]!.role, 'system');
+  assert.equal(off.question[0]!.content, BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT);
+  assert.equal(off.question[1]!.role, 'user');
+
+  const on = buildBfclWebSearchItems({ ...base, fetchDiscipline: true })[0]!;
+  assert.equal(on.question.length, 3);
+  assert.deepEqual(on.question[0], { role: 'system', content: BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT });
+  assert.deepEqual(on.question[1], { role: 'system', content: BFCL_WEB_SEARCH_FETCH_DISCIPLINE_PROMPT });
+  assert.deepEqual(on.question[2], { role: 'user', content: 'When was X founded?' });
+  assert.ok(BFCL_WEB_SEARCH_FETCH_DISCIPLINE_PROMPT.includes('HTTP 403'));
+  assert.equal(buildBfclWebSearchItems({ ...base, fetchDiscipline: false })[0]!.question.length, 2);
+});
+
+test('repeatCalls counts identical tool calls within one item and reports them on failures', async () => {
+  const fetch = { name: 'fetch_url_content', arguments: { url: 'https://w.test' } };
+  const search = { name: 'search_engine_query', arguments: { keywords: 'x' } };
+  const client = fakeClient([
+    { calls: [fetch, fetch, search] },
+    { calls: [{ name: 'fetch_url_content', arguments: { url: 'https://w.test', mode: 'markdown' } }] },
+    { content: 'wrong' },
+  ]);
+  const executor = fakeExecutor([resultString({ error: 'An error occurred while fetching https://w.test: HTTP status 429' })]);
+  const report = await runBfclWebSearchArm({ client, executor, items: [item()] });
+  assert.equal(report.failed, 1);
+  const entry = report.failures[0]!;
+  assert.equal(entry.repeatCalls, 1);
+  assert.equal(entry.toolCalls, 4);
+  assert.equal(entry.trace, null);
+
+  const passing = await runBfclWebSearchArm({
+    client: fakeClient([{ calls: [fetch, fetch] }, { content: '42' }]),
+    executor: fakeExecutor([resultString({ content: 'p' })]),
+    items: [item()],
+  });
+  assert.equal(passing.passed, 1);
+  assert.deepEqual(passing.failures, []);
+});
+
+test('traceFailures records ordered tool calls with step numbers and truncated arguments', async () => {
+  const longUrl = `https://w.test/${'a'.repeat(200)}`;
+  const client = fakeClient([
+    { calls: [{ name: 'search_engine_query', arguments: { keywords: 'k' } }] },
+    {
+      calls: [
+        { name: 'fetch_url_content', arguments: { url: longUrl } },
+        { name: 'fetch_url_content', arguments: { url: 'https://e.test' } },
+      ],
+    },
+    { content: 'wrong' },
+  ]);
+  const report = await runBfclWebSearchArm({
+    client, executor: fakeExecutor([resultString({ content: 'r' })]), items: [item()], traceFailures: true,
+  });
+  assert.equal(report.traceFailures, true);
+  const trace = report.failures[0]!.trace!;
+  assert.equal(trace.length, 3);
+  assert.deepEqual(trace[0], { step: 1, tool: 'search_engine_query', args: '{"keywords":"k"}' });
+  assert.equal(trace[1]!.step, 2);
+  assert.equal(trace[1]!.tool, 'fetch_url_content');
+  assert.equal(trace[1]!.args.length, 121);
+  assert.ok(trace[1]!.args.endsWith('…'));
+  assert.deepEqual(trace[2], { step: 2, tool: 'fetch_url_content', args: '{"url":"https://e.test"}' });
+  assert.equal(report.failures[0]!.repeatCalls, 0);
+
+  const defaulted = await runBfclWebSearchArm({ client: fakeClient([{ content: 'wrong' }]), executor: fakeExecutor(), items: [item()] });
+  assert.equal(defaulted.traceFailures, false);
+  assert.equal(defaulted.failures[0]!.trace, null);
+});
+
+test('traceFailures still reports when the step limit ends the item and caps entries at 64', async () => {
+  const calls = Array.from({ length: 70 }, (_, index) => ({ name: 'search_engine_query', arguments: { keywords: `q${index}` } }));
+  const client = fakeClient([{ calls }, { calls }, { content: '42' }]);
+  const report = await runBfclWebSearchArm({
+    client, executor: fakeExecutor([resultString({ content: 'r' })]), items: [item()], maxSteps: 1, traceFailures: true,
+  });
+  assert.equal(report.failures[0]!.errorType, 'agentic:step_limit');
+  const trace = report.failures[0]!.trace!;
+  assert.equal(trace.length, 64);
+  assert.equal(trace[63]!.args, '{"keywords":"q63"}');
+  assert.equal(report.failures[0]!.repeatCalls, 70);
+
+  const requestFailure = await runBfclWebSearchArm({
+    client: fakeClient([new Error('boom')]), executor: fakeExecutor(), items: [item()], traceFailures: true,
+  });
+  assert.equal(requestFailure.failures[0]!.trace, null);
 });
