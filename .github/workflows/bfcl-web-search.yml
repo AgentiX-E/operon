@@ -71,7 +71,7 @@ on:
         default: 'http://127.0.0.1:8080'
         type: string
       searxng_engine:
-        description: 'SearXNG engine selected through the bang prefix (duckduckgo matches the upstream SerpAPI engine)'
+        description: 'Comma-separated SearXNG bang candidates tried in order by the preflight; the first returning results is used and recorded in the report (duckduckgo matches the upstream SerpAPI engine, bing shortcut bi, brave shortcut br)'
         required: false
         default: 'duckduckgo'
         type: string
@@ -140,34 +140,69 @@ jobs:
           docker ps --filter name=searxng --format '{{.Image}} {{.Status}}'
 
       - name: Preflight self-hosted SearXNG
+        id: preflight
         run: |
+          set +e
           node - <<'NODE'
+          const fs = require('node:fs');
           const url = process.env.OPERON_SEARXNG_URL;
-          const engine = process.env.OPERON_SEARXNG_ENGINE;
-          const bang = engine === 'duckduckgo' ? '!ddg ' : `!${engine} `;
-          const target = `${url}/search?q=${encodeURIComponent(`${bang}github actions`)}&format=json&language=all`;
+          const engines = (process.env.OPERON_SEARXNG_ENGINE ?? '').split(',').map((name) => name.trim()).filter((name) => name !== '');
           const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
           (async () => {
-            let last = 'no attempt';
-            for (let attempt = 0; attempt < 30; attempt += 1) {
-              try {
-                const response = await fetch(target, { headers: { accept: 'application/json' } });
-                const body = await response.json().catch(() => null);
-                const hits = Array.isArray(body?.results) ? body.results.length : 0;
-                if (response.ok && hits > 0) {
-                  console.log(`preflight ok: engine ${engine}, ${hits} results`);
-                  return;
-                }
-                last = `status ${response.status}, ${hits} results${body?.error ? `, error ${String(body.error).slice(0, 200)}` : ''}`;
-              } catch (error) {
-                last = error instanceof Error ? error.message : String(error);
-              }
-              await sleep(2000);
+            if (engines.length === 0) {
+              console.error('preflight failed: no SearXNG engine candidate configured');
+              process.exit(1);
             }
-            console.error(`preflight failed: SearXNG did not return results for engine ${engine} (${last}); refusing to spend the model budget`);
+            let ready = false;
+            for (let attempt = 0; attempt < 30 && !ready; attempt += 1) {
+              try {
+                const response = await fetch(`${url}/config`, { headers: { accept: 'application/json' } });
+                ready = response.ok;
+              } catch {
+                ready = false;
+              }
+              if (!ready) await sleep(2000);
+            }
+            if (!ready) {
+              console.error(`preflight failed: SearXNG at ${url} did not become ready`);
+              process.exit(1);
+            }
+            const failures = [];
+            for (const engine of engines) {
+              const bang = engine === 'duckduckgo' ? '!ddg ' : `!${engine} `;
+              const target = `${url}/search?q=${encodeURIComponent(`${bang}github actions`)}&format=json&language=all`;
+              let detail = 'no attempt';
+              for (let attempt = 0; attempt < 5; attempt += 1) {
+                try {
+                  const response = await fetch(target, { headers: { accept: 'application/json' } });
+                  const body = await response.json().catch(() => null);
+                  const hits = Array.isArray(body?.results) ? body.results.length : 0;
+                  if (response.ok && hits > 0) {
+                    console.log(`preflight ok: engine ${engine}, ${hits} results`);
+                    if (process.env.GITHUB_OUTPUT) {
+                      fs.appendFileSync(process.env.GITHUB_OUTPUT, `engine=${engine}\n`);
+                    }
+                    return;
+                  }
+                  const unresponsive = Array.isArray(body?.unresponsive_engines)
+                    ? JSON.stringify(body.unresponsive_engines).slice(0, 300) : 'none';
+                  detail = `status ${response.status}, ${hits} results, unresponsive ${unresponsive}`;
+                } catch (error) {
+                  detail = error instanceof Error ? error.message : String(error);
+                }
+                await sleep(2000);
+              }
+              failures.push(`${engine}: ${detail}`);
+            }
+            console.error(`preflight failed: no candidate engine returned results; refusing to spend the model budget (${failures.join(' | ')})`);
             process.exit(1);
           })();
           NODE
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            docker logs --tail 40 searxng >&2 || true
+          fi
+          exit "$status"
 
       - name: Run budgeted BFCL web-search arm
         env:
@@ -183,6 +218,7 @@ jobs:
           OPERON_LLM_MAX_REQUESTS: ${{ inputs.max_requests }}
           OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
           OPERON_WEB_SEARCH_MAX_STEPS: ${{ inputs.max_steps }}
+          OPERON_SEARXNG_ENGINE: ${{ steps.preflight.outputs.engine }}
         run: node scripts/bfcl-web-search-benchmark.mjs --out bfcl-web-search-report.json
 
       - name: Publish benchmark summary

@@ -22,3 +22,13 @@ server:
   limiter: false
   public_instance: false
   image_proxy: false
+
+engines:
+  # The image disables several scraping engines by default. They stay opt-in
+  # candidates: the default search engine is still duckduckgo (matching the
+  # upstream SerpAPI engine), and the preflight only falls back to another
+  # candidate when duckduckgo returns no results from the runner's egress IP.
+  - name: bing
+    disabled: false
+  - name: brave
+    disabled: false
