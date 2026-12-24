@@ -159,6 +159,7 @@
       "searxng_engine": "duckduckgo",
       "max_content_chars": "8000",
       "fetch_cache": "false",
+      "fetch_url_normalization": "false",
       "trace_failures": "true",
       "fetch_discipline": "false",
       "finalize_nudge": "true"

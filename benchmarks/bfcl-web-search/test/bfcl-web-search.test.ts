@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { resultString } from '@agentix-e/operon-skills';
 import {
   bfclHtmlToMarkdown, bfclHtmlToText, createBfclSearxngProvider,
-  createBfclWebSearchExecutor, toBfclSerpApiResponse,
+  createBfclWebSearchExecutor, normalizeFetchUrl, toBfclSerpApiResponse,
 } from '../dist/bfcl-web-search.js';
 
 type JsonResponse = { ok: boolean; status: number; json(): Promise<unknown> };
@@ -214,7 +214,8 @@ test('web search executor returns BFCL-shaped tool results, caches queries and o
   assert.equal(queries.length, 1);
   assert.deepEqual(queries[0], { keywords: 'alpha beta', maxResults: 1, region: 'us-en' });
   assert.deepEqual(executor.stats(), {
-    searches: 1, cacheHits: 1, fetchUrlRequests: 0, fetchCacheHits: 0, errors: 0, errorKinds: zeroKinds, errorSamples: [],
+    searches: 1, cacheHits: 1, fetchUrlRequests: 0, fetchCacheHits: 0, fetchCacheNormalizedHits: 0,
+    errors: 0, errorKinds: zeroKinds, errorSamples: [],
   });
 
   const defaults = await executor.handle('search_engine_query("defaults")');
@@ -309,7 +310,8 @@ test('web search executor handles fetch_url_content modes, validation and failur
   assert.doesNotMatch(truncated.content, /alert/);
   assert.match(truncated.content, /Hello & welcome here\./);
   assert.deepEqual(executor.stats(), {
-    searches: 0, cacheHits: 0, fetchUrlRequests: 3, fetchCacheHits: 0, errors: 0, errorKinds: zeroKinds, errorSamples: [],
+    searches: 0, cacheHits: 0, fetchUrlRequests: 3, fetchCacheHits: 0, fetchCacheNormalizedHits: 0,
+    errors: 0, errorKinds: zeroKinds, errorSamples: [],
   });
 
   const invalid = [
@@ -631,5 +633,107 @@ test('a fetch cache also serves cached failures without new network attempts', a
       fetchCache: {},
     }),
     /fetchCache must be a Map/,
+  );
+});
+
+test('normalizeFetchUrl canonicalizes equivalent URL forms without conflating different resources', () => {
+  assert.equal(
+    normalizeFetchUrl('HTTPS://WWW.Example.COM:443/wiki/Toyota/?b=2&a=1#History'),
+    'https://example.com/wiki/Toyota?a=1&b=2',
+  );
+  assert.equal(
+    normalizeFetchUrl('https://en.m.wikipedia.org/wiki/Toyota'),
+    'https://en.wikipedia.org/wiki/Toyota',
+  );
+  assert.equal(
+    normalizeFetchUrl('https://en.wikipedia.org/wiki/Toyota/#History'),
+    'https://en.wikipedia.org/wiki/Toyota',
+  );
+  assert.equal(normalizeFetchUrl('https://en.mobile.wikipedia.org/wiki/Toyota'), 'https://en.wikipedia.org/wiki/Toyota');
+  assert.equal(
+    normalizeFetchUrl('https://example.com/a?tag=2&tag=1&b=1&a=2'),
+    'https://example.com/a?a=2&b=1&tag=1&tag=2',
+  );
+  assert.equal(normalizeFetchUrl('https://example.com/a?tag=1&tag=1'), 'https://example.com/a?tag=1&tag=1');
+  assert.equal(normalizeFetchUrl('https://example.com/a?tag=1&tag=2'), 'https://example.com/a?tag=1&tag=2');
+  assert.equal(normalizeFetchUrl('https://example.com/a?b=1&a=1'), 'https://example.com/a?a=1&b=1');
+  assert.equal(normalizeFetchUrl('https://example.com/a?b=1&a=1&a=1&tag=2&tag=1&tag=2'), 'https://example.com/a?a=1&a=1&b=1&tag=1&tag=2&tag=2');
+  assert.equal(normalizeFetchUrl('https://m.wikipedia.org/wiki/Toyota'), 'https://wikipedia.org/wiki/Toyota');
+  assert.equal(normalizeFetchUrl('https://mobile.example.com/a//b/'), 'https://example.com/a/b');
+  assert.equal(normalizeFetchUrl('https://example.com/'), 'https://example.com/');
+  assert.equal(normalizeFetchUrl('http://example.com:80/'), 'http://example.com/');
+  assert.equal(normalizeFetchUrl('http://example.com:8080/Path'), 'http://example.com:8080/Path');
+  assert.equal(normalizeFetchUrl('https://example.com/a?utm_source=x&utm_medium=y&fbclid=z'), 'https://example.com/a');
+  assert.equal(normalizeFetchUrl('https://example.com/a?'), 'https://example.com/a');
+  assert.equal(
+    normalizeFetchUrl('https://en.wikipedia.org/w/index.php?title=Toyota&action=raw'),
+    'https://en.wikipedia.org/w/index.php?action=raw&title=Toyota',
+  );
+  assert.equal(normalizeFetchUrl('ftp://example.com/a'), 'ftp://example.com/a');
+  assert.equal(normalizeFetchUrl('not a url'), 'not a url');
+  assert.equal(normalizeFetchUrl('  https://example.com/a  '), 'https://example.com/a');
+});
+
+test('fetchUrlNormalization serves equivalent URL forms from one fetch cache entry', async () => {
+  const fetched: string[] = [];
+  const executor = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    fetchCache: new Map<string, string>(),
+    fetchUrlNormalization: true,
+    fetchText: async (url: string) => {
+      fetched.push(url);
+      return { ok: true, status: 200, text: async () => `<p>${fetched.length}</p>` };
+    },
+  });
+  const first = await executor.handle('fetch_url_content("https://en.m.wikipedia.org/wiki/Toyota#History")');
+  const second = await executor.handle('fetch_url_content(url="https://en.wikipedia.org/wiki/Toyota/", mode="raw")');
+  assert.equal(second, first);
+  assert.deepEqual(fetched, ['https://en.m.wikipedia.org/wiki/Toyota#History']);
+  const markdown = await executor.handle('fetch_url_content("https://en.wikipedia.org/wiki/Toyota", "markdown")');
+  assert.notEqual(markdown, first);
+  assert.equal(fetched.length, 2);
+  const stats = executor.stats();
+  assert.equal(stats.fetchUrlRequests, 3);
+  assert.equal(stats.fetchCacheHits, 1);
+  assert.equal(stats.fetchCacheNormalizedHits, 1);
+  assert.equal(stats.errors, 0);
+});
+
+test('without fetchUrlNormalization different URL forms stay distinct cache entries', async () => {
+  let calls = 0;
+  const executor = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    fetchCache: new Map<string, string>(),
+    fetchText: async () => {
+      calls += 1;
+      return { ok: true, status: 200, text: async () => `<p>${calls}</p>` };
+    },
+  });
+  await executor.handle('fetch_url_content("https://en.wikipedia.org/wiki/Toyota")');
+  await executor.handle('fetch_url_content("https://en.wikipedia.org/wiki/Toyota/#History")');
+  assert.equal(calls, 2);
+  const stats = executor.stats();
+  assert.equal(stats.fetchCacheHits, 0);
+  assert.equal(stats.fetchCacheNormalizedHits, 0);
+});
+
+test('fetchUrlNormalization validates its type and requires a fetch cache', () => {
+  assert.throws(
+    () => createBfclWebSearchExecutor({
+      provider: { name: 'p', search: async () => ({ hits: [] }) },
+      showSnippet: true,
+      fetchUrlNormalization: 'yes',
+    }),
+    /fetchUrlNormalization must be a boolean/,
+  );
+  assert.throws(
+    () => createBfclWebSearchExecutor({
+      provider: { name: 'p', search: async () => ({ hits: [] }) },
+      showSnippet: true,
+      fetchUrlNormalization: true,
+    }),
+    /fetchUrlNormalization needs a fetchCache/,
   );
 });

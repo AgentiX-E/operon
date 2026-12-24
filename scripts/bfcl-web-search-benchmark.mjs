@@ -109,6 +109,14 @@ function boolFlag(name, raw) {
   return value === '1' || value === 'true';
 }
 const fetchCache = boolFlag('--fetch-cache', option('--fetch-cache', process.env.OPERON_WEB_SEARCH_FETCH_CACHE ?? '0'));
+const fetchUrlNormalization = boolFlag(
+  '--fetch-url-normalization',
+  option('--fetch-url-normalization', process.env.OPERON_WEB_SEARCH_FETCH_URL_NORMALIZATION ?? '0'),
+);
+if (fetchUrlNormalization && !fetchCache) {
+  console.error('--fetch-url-normalization requires --fetch-cache');
+  process.exit(2);
+}
 const traceFailures = boolFlag(
   '--trace-failures',
   option('--trace-failures', process.env.OPERON_WEB_SEARCH_TRACE_FAILURES ?? '0'),
@@ -151,6 +159,7 @@ const config = {
   searxngUrl,
   maxContentChars,
   fetchCache,
+  fetchUrlNormalization,
   traceFailures,
   fetchDiscipline,
   finalizeNudge,
@@ -185,7 +194,7 @@ if (missing.length > 0) {
       showSnippet: items[0].showSnippet,
       timeoutMs,
       maxContentChars,
-      ...(fetchCache ? { fetchCache: new Map() } : {}),
+      ...(fetchCache ? { fetchCache: new Map(), fetchUrlNormalization } : {}),
     });
     const client = pkg.createToolCallClient({
       provider: 'deepseek',
