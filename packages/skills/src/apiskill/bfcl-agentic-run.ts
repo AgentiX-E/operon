@@ -322,6 +322,32 @@ export const BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT = BFCL_MEMORY_KV_MANAGED_PROMP
     + 'call archival_memory_list_keys and retrieve the entries that look relevant. Say "I do not '
     + 'know" only after those searches.');
 
+/** Variant of `BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT` for the value-ranked
+ * search enricher (`kvSearchRank: 'value'`): fixes the now-false "ranks entry
+ * keys only" sentence (the enricher ranks every entry's key and value text),
+ * broadens the retrieval trigger to notes, tasks and plans (the notetaker
+ * scenarios), and adds a scoped output-format rule for zero-padded times.
+ * Derived from the inline search-values prompt so storage and answer rules
+ * cannot drift; the pinned SHA-256 test freezes the derived text. */
+export const BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT = BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT
+  .replace('(managed archival writer, inline search values; follow strictly)',
+    '(managed archival writer, inline search values, exact answer style; follow strictly)')
+  .replace('Before answering any question about the user, call archival_memory_key_search once',
+    'Before answering any question about the user or about anything the user recorded in their '
+    + 'notes, tasks, plans or events, call archival_memory_key_search once')
+  .replace('Key search ranks entry keys only, so if the returned texts do not contain the answer '
+    + 'call archival_memory_key_search once more with different keywords, and if that fails call '
+    + 'archival_memory_list_keys and retrieve the entries that look relevant.',
+  'The search ranks every stored entry\'s text against the query, so if the returned texts do '
+    + 'not contain the answer call archival_memory_key_search once more with different keywords, '
+    + 'and if that fails call archival_memory_list_keys and retrieve the entries that look '
+    + 'relevant.')
+  .replace('singular noun form when the answer names a thing, and no extra trailing words.',
+    'singular noun form when the answer names a thing, and no extra trailing words. If the '
+    + 'question states an output format (for example HH:MM AM/PM), obey that format exactly and '
+    + 'zero-pad the hour when the recorded value is written that way, even though the default '
+    + 'style is shorter.');
+
 /**
  * Resolve a harness system-prompt option: preset tokens map to product
  * constants, a blank string disables the extra prompt, anything else is used
@@ -337,6 +363,7 @@ export function resolveBfclSystemPrompt(raw: string): string | null {
   if (raw === '@memory_vector_managed_scoped_format') return BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT;
   if (raw === '@memory_kv_managed') return BFCL_MEMORY_KV_MANAGED_PROMPT;
   if (raw === '@memory_kv_managed_search') return BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT;
+  if (raw === '@memory_kv_managed_search_exact') return BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT;
   return raw.trim() === '' ? null : raw;
 }
 

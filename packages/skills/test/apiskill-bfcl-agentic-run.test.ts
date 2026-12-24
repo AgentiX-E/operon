@@ -5,7 +5,7 @@ import {
   API_SKILL_ERRORS, BFCL_AGENTIC_CATEGORIES, BFCL_AGENTIC_INFERENCE_ERROR,
   BFCL_AGENTIC_MAX_STEPS, BFCL_AGENTIC_NO_LAST_MESSAGE, BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT,
   BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL, BFCL_MEMORY_INSTRUCTION_UNIFIED, BFCL_MEMORY_PROTOCOL_PROMPT,
-  BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, BFCL_MEMORY_KV_MANAGED_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
+  BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, BFCL_MEMORY_KV_MANAGED_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
   buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor, evaluateBfclAgenticEntry, resolveBfclSystemPrompt, runBfclAgenticArm,
 } from '../dist/index.js';
 
@@ -1075,6 +1075,7 @@ test('resolveBfclSystemPrompt maps preset tokens and passes other prompts throug
   assert.equal(resolveBfclSystemPrompt('@memory_vector_managed_scoped_format'), BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT);
   assert.equal(resolveBfclSystemPrompt('@memory_kv_managed'), BFCL_MEMORY_KV_MANAGED_PROMPT);
   assert.equal(resolveBfclSystemPrompt('@memory_kv_managed_search'), BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT);
+  assert.equal(resolveBfclSystemPrompt('@memory_kv_managed_search_exact'), BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT);
   assert.equal(resolveBfclSystemPrompt(' @memory_protocol'), ' @memory_protocol');
   assert.equal(resolveBfclSystemPrompt('@unknown_preset'), '@unknown_preset');
   assert.equal(resolveBfclSystemPrompt('Be careful.'), 'Be careful.');
@@ -1252,6 +1253,25 @@ test('BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT derives inline search values from the
   assert.equal(BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT.length, 2712);
   assert.equal(sha256(BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT),
     '5d501200635751881ad90d4f62236d8e9fdea181b6eb821a68de9da5871a509a');
+});
+
+test('BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT derives the value-ranked exact-format rules', () => {
+  assert.ok(BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT.startsWith(
+    'Memory protocol for the key-value memory backend (managed archival writer, inline search values, exact answer style; follow strictly):',
+  ));
+  assert.ok(BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT.includes(
+    'about anything the user recorded in their notes, tasks, plans or events, call archival_memory_key_search once',
+  ));
+  assert.ok(BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT.includes(
+    "The search ranks every stored entry's text against the query",
+  ));
+  assert.ok(!BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT.includes('Key search ranks entry keys only'));
+  assert.ok(BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT.includes(
+    'If the question states an output format (for example HH:MM AM/PM), obey that format exactly and zero-pad the hour',
+  ));
+  assert.equal(BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT.length, 3036);
+  assert.equal(sha256(BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT),
+    '20281fbadaf5c75d03f7e2f293ea0ccb16e66a156281123ef860b827411d77d4');
 });
 
 test('runBfclAgenticArm validates the kvSearchValues option', async () => {

@@ -259,18 +259,20 @@ if (kvSearchRank === 'value' && !kvSearchValues) {
   console.error('--kv-search-rank value requires --kv-search-values true');
   process.exit(2);
 }
+const kvSearchPromptSelected = systemPrompt === pkg.BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT
+  || systemPrompt === pkg.BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT;
 const kvManagedPromptSelected = systemPrompt === pkg.BFCL_MEMORY_KV_MANAGED_PROMPT
-  || systemPrompt === pkg.BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT;
+  || kvSearchPromptSelected;
 if (kvPacking !== kvManagedPromptSelected) {
-  console.error('kv packing must be enabled exactly when system_prompt is @memory_kv_managed or @memory_kv_managed_search');
+  console.error('kv packing must be enabled exactly when system_prompt is @memory_kv_managed, @memory_kv_managed_search or @memory_kv_managed_search_exact');
   process.exit(2);
 }
-if (kvSearchValues !== (systemPrompt === pkg.BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT)) {
-  console.error('kv search values must be enabled exactly when system_prompt is @memory_kv_managed_search');
+if (kvSearchValues !== kvSearchPromptSelected) {
+  console.error('kv search values must be enabled exactly when system_prompt is @memory_kv_managed_search or @memory_kv_managed_search_exact');
   process.exit(2);
 }
 if (kvManagedPromptSelected && backendName !== 'memory_kv') {
-  console.error('system_prompt @memory_kv_managed or @memory_kv_managed_search requires backend memory_kv');
+  console.error('system_prompt @memory_kv_managed, @memory_kv_managed_search or @memory_kv_managed_search_exact requires backend memory_kv');
   process.exit(2);
 }
 const rawReplayReasoning = option('--replay-reasoning', process.env.OPERON_BFCL_REPLAY_REASONING ?? 'never').trim();

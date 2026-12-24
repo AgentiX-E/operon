@@ -270,6 +270,7 @@ async function checkProductDefaults(config) {
     memory_vector_managed_scoped_format: 'BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT',
     memory_kv_managed: 'BFCL_MEMORY_KV_MANAGED_PROMPT',
     memory_kv_managed_search: 'BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT',
+    memory_kv_managed_search_exact: 'BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT',
   };
   for (const [name, constant] of Object.entries(presetConstants)) {
     const preset = config.presets?.[name];
