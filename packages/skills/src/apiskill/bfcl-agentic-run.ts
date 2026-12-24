@@ -31,7 +31,9 @@ import { createHash } from 'node:crypto';
 import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.js';
 import { createBfclWorld } from './bfcl-exec.js';
 import { createBfclManagedArchivalPacker } from './bfcl-vector-packing.js';
+import { createBfclLexicalReranker } from './bfcl-vector-retrieval.js';
 import type { BfclManagedArchivalStore } from './bfcl-vector-packing.js';
+import type { BfclVectorRetrieveStore } from './bfcl-vector-retrieval.js';
 import { dumpBfclKvCoreMemory } from './bfcl-exec-kv.js';
 import { dumpBfclVectorCoreMemory } from './bfcl-exec-vector.js';
 import type { BfclEmbedFn } from './bfcl-exec-vector.js';
@@ -303,6 +305,7 @@ interface AgenticRunConfig {
   toolChoice: BfclToolChoice | null;
   replayReasoning: boolean;
   vectorPacking: boolean;
+  lexicalRerank: boolean;
   embed: BfclEmbedFn | null;
   maxStepsPerTurn: number;
 }
@@ -760,6 +763,10 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
   if (typeof rawVectorPacking !== 'boolean') {
     throw inputError('vectorPacking must be a boolean');
   }
+  const rawLexicalRerank = options.lexicalRerank === undefined ? false : options.lexicalRerank;
+  if (typeof rawLexicalRerank !== 'boolean') {
+    throw inputError('lexicalRerank must be a boolean');
+  }
   let maxStepsPerTurn = BFCL_AGENTIC_MAX_STEPS;
   if (options.maxStepsPerTurn !== undefined) {
     const value = options.maxStepsPerTurn;
@@ -778,6 +785,7 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
     toolChoice,
     replayReasoning: rawReplay,
     vectorPacking: rawVectorPacking,
+    lexicalRerank: rawLexicalRerank,
     embed,
     maxStepsPerTurn,
   };
@@ -973,6 +981,11 @@ async function runEpisode(
         entries: (state as BfclMemoryVectorState).archival_memory.store,
       })
     : null;
+  const reranker = config.lexicalRerank && category === 'memory_vector'
+    ? createBfclLexicalReranker({
+        store: world.instances['MemoryAPI_vector'] as unknown as BfclVectorRetrieveStore,
+      })
+    : null;
   const messages: ToolCallMessage[] = [];
   const requestBase: { maxTokens?: number; temperature?: number; toolChoice?: BfclToolChoice } = {};
   if (config.maxTokens !== null) requestBase.maxTokens = config.maxTokens;
@@ -1018,6 +1031,18 @@ async function runEpisode(
         }
         if (packed !== null) {
           results.push(packed);
+          continue;
+        }
+        let reranked: string | null = null;
+        if (reranker !== null) {
+          try {
+            reranked = await reranker.handle(callString);
+          } catch (error) {
+            reranked = `Error during execution: ${error instanceof Error ? error.message : String(error)}`;
+          }
+        }
+        if (reranked !== null) {
+          results.push(reranked);
           continue;
         }
         const [single] = await world.executeAsync([callString]);

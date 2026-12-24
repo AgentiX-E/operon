@@ -1077,3 +1077,86 @@ test('resolveBfclSystemPrompt maps preset tokens and passes other prompts throug
   assert.equal(resolveBfclSystemPrompt('@unknown_preset'), '@unknown_preset');
   assert.equal(resolveBfclSystemPrompt('Be careful.'), 'Be careful.');
 });
+
+test('runBfclAgenticArm rejects a non-boolean lexicalRerank option', async () => {
+  await assert.rejects(
+    runBfclAgenticArm({ client: stubClient, items: [vectorScored()], lexicalRerank: 'yes' }),
+    isInput,
+  );
+});
+
+test('runBfclAgenticArm reranks memory_vector retrieves by literal query coverage', async () => {
+  const embed = async (texts: readonly string[]): Promise<ReadonlyArray<readonly number[]>> =>
+    texts.map((text) => (text.includes('vector') || text === 'target' ? [1, 0] : [0, 1]));
+  const prereqVector = prereq({
+    id: 'memory_vector_prereq_0-customer-0',
+    category: 'memory_vector',
+    involvedClasses: ['MemoryAPI_vector'],
+    functions: [doc('core_memory_add')],
+  });
+  const { client, requests } = clientFrom([
+    {
+      calls: [
+        { name: 'core_memory_add', arguments: { text: 'alpha vector note' } },
+        { name: 'core_memory_add', arguments: { text: 'beta target note' } },
+      ],
+    },
+    contentOnly('saved'),
+    toolCall('core_memory_retrieve', { query: 'target', top_k: 1 }),
+    contentOnly('beta target note'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client,
+    items: [prereqVector, vectorScored({
+      functions: [doc('core_memory_retrieve')], possibleAnswers: ['beta target note'],
+    })],
+    limitPerScenario: 1,
+    lexicalRerank: true,
+    embed,
+  });
+  assert.equal(report.passed, 1);
+  const toolResult = JSON.parse(requests[3]!.messages.at(-1)!.content!) as {
+    result: Array<{ id: number; text: string }>;
+  };
+  assert.equal(toolResult.result.length, 1);
+  assert.equal(toolResult.result[0]!.id, 1);
+  assert.equal(toolResult.result[0]!.text, 'beta target note');
+});
+
+test('runBfclAgenticArm surfaces lexical rerank failures as tool errors', async () => {
+  const embed = async (texts: readonly string[]): Promise<ReadonlyArray<readonly number[]>> =>
+    texts.map((text) => {
+      if (text === 'kaboom') throw new Error('embed down');
+      if (text === 'kabang') throw 'embed down raw';
+      return [0, 1];
+    });
+  const prereqVector = prereq({
+    id: 'memory_vector_prereq_0-customer-0',
+    category: 'memory_vector',
+    involvedClasses: ['MemoryAPI_vector'],
+    functions: [doc('core_memory_add')],
+  });
+  const { client, requests } = clientFrom([
+    { calls: [{ name: 'core_memory_add', arguments: { text: 'alpha note' } }] },
+    contentOnly('saved'),
+    {
+      calls: [
+        { name: 'core_memory_retrieve', arguments: { query: 'kaboom' } },
+        { name: 'core_memory_retrieve', arguments: { query: 'kabang' } },
+      ],
+    },
+    contentOnly('nothing'),
+  ]);
+  await runBfclAgenticArm({
+    client,
+    items: [prereqVector, vectorScored({ functions: [doc('core_memory_retrieve')] })],
+    limitPerScenario: 1,
+    lexicalRerank: true,
+    embed,
+  });
+  const toolMessages = requests[3]!.messages.filter((message) => message.role === 'tool');
+  assert.deepEqual(toolMessages.map((message) => message.content), [
+    'Error during execution: embed down',
+    'Error during execution: embed down raw',
+  ]);
+});
