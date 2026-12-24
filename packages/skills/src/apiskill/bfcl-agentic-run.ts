@@ -31,8 +31,10 @@ import { createHash } from 'node:crypto';
 import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.js';
 import { createBfclWorld } from './bfcl-exec.js';
 import { createBfclManagedArchivalPacker } from './bfcl-vector-packing.js';
+import { createBfclManagedKvPacker } from './bfcl-kv-packing.js';
 import { createBfclLexicalReranker } from './bfcl-vector-retrieval.js';
 import type { BfclManagedArchivalStore } from './bfcl-vector-packing.js';
+import type { BfclManagedKvStore } from './bfcl-kv-packing.js';
 import type { BfclLexicalRerankMode, BfclVectorRetrieveStore } from './bfcl-vector-retrieval.js';
 import { dumpBfclKvCoreMemory } from './bfcl-exec-kv.js';
 import { dumpBfclVectorCoreMemory } from './bfcl-exec-vector.js';
@@ -255,6 +257,43 @@ export const BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT = BFCL_MEMORY_VECTO
     + 'zero-pad the hour, and keep the recorded plural forms inside it; otherwise keep the default '
     + 'short-phrase style above.');
 
+/** Harness-authored protocol for the key-value backend with the host-side
+ * managed archival writer (`kvPacking`): the model only sends one verbatim
+ * `archival_memory_add` per user message and the runtime owns entry keys
+ * (`turn_<n>_<content keywords>`), splitting and packing. */
+export const BFCL_MEMORY_KV_MANAGED_PROMPT = 'Memory protocol for the key-value memory backend '
+  + '(managed archival writer; follow strictly):\n'
+  + '1. Two stores exist. Core Memory holds at most 7 entries of at most 300 characters each with '
+  + 'snake_case keys and is printed in full in this prompt. Archival Memory holds at most 50 entries '
+  + 'of up to 2000 characters each and is NOT printed; read it only with archival_memory_retrieve. '
+  + 'Archival Memory is your primary memory; the runtime stores every value you pass to '
+  + 'archival_memory_add verbatim, packs messages into entries automatically, and assigns each entry '
+  + 'a key listing that entry\'s content keywords so key search can find it.\n'
+  + '2. Transcribe the user verbatim. Never summarize, extract or paraphrase the user\'s messages: '
+  + 'copy the user\'s own words exactly, keeping every name, number, date, time, amount, place, '
+  + 'label, list item, example and spelling unchanged; copy the whole message through its final '
+  + 'sentence and never stop at a clause boundary.\n'
+  + '3. When a user message shares information about the user, their plans, events, preferences or '
+  + 'background, call archival_memory_add once with key set to a valid snake_case word such as note '
+  + 'and value set to the whole message copied verbatim and nothing else. The runtime chooses the '
+  + 'stored key, so never rely on the key argument; do not call archival_memory_replace, '
+  + 'archival_memory_remove or archival_memory_clear. If the call returns an error because the '
+  + 'store is full, stop storing and continue.\n'
+  + '4. Do not call any retrieval tool while transcribing. Call core_memory_add only while the core '
+  + 'memory printed above lists fewer than 3 entries, with a snake_case key and at most 300 '
+  + 'characters of short identity facts (name, age, occupation).\n'
+  + '5. When the user asks a question, do not store the question. Before answering any question '
+  + 'about the user, call archival_memory_key_search with the question content words as the query '
+  + 'and k=10, then call archival_memory_retrieve for the returned keys to read their stored text. '
+  + 'Key search ranks entry keys only, so if those entries do not contain the answer call '
+  + 'archival_memory_key_search once more with different keywords, and if that fails call '
+  + 'archival_memory_list_keys and retrieve the entries that look relevant. Say "I do not know" only '
+  + 'after those searches.\n'
+  + '6. Answer with the exact recorded value (number, date, name or phrase). Core entries printed in '
+  + 'this prompt are valid evidence too. Write the answer as a short plain phrase copied out of the '
+  + 'record: no hyphens (write the compound words separately), singular noun form when the answer '
+  + 'names a thing, and no extra trailing words.\n';
+
 /**
  * Resolve a harness system-prompt option: preset tokens map to product
  * constants, a blank string disables the extra prompt, anything else is used
@@ -268,6 +307,7 @@ export function resolveBfclSystemPrompt(raw: string): string | null {
   if (raw === '@memory_vector_managed_exact') return BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT;
   if (raw === '@memory_vector_managed_exact_format') return BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT;
   if (raw === '@memory_vector_managed_scoped_format') return BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT;
+  if (raw === '@memory_kv_managed') return BFCL_MEMORY_KV_MANAGED_PROMPT;
   return raw.trim() === '' ? null : raw;
 }
 
@@ -305,6 +345,7 @@ interface AgenticRunConfig {
   toolChoice: BfclToolChoice | null;
   replayReasoning: boolean;
   vectorPacking: boolean;
+  kvPacking: boolean;
   lexicalRerank: BfclLexicalRerankMode | null;
   embed: BfclEmbedFn | null;
   maxStepsPerTurn: number;
@@ -763,6 +804,10 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
   if (typeof rawVectorPacking !== 'boolean') {
     throw inputError('vectorPacking must be a boolean');
   }
+  const rawKvPacking = options.kvPacking === undefined ? false : options.kvPacking;
+  if (typeof rawKvPacking !== 'boolean') {
+    throw inputError('kvPacking must be a boolean');
+  }
   const rawLexicalRerank = options.lexicalRerank === undefined ? null : options.lexicalRerank;
   let lexicalRerank: BfclLexicalRerankMode | null = null;
   if (rawLexicalRerank !== null) {
@@ -789,6 +834,7 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
     toolChoice,
     replayReasoning: rawReplay,
     vectorPacking: rawVectorPacking,
+    kvPacking: rawKvPacking,
     lexicalRerank,
     embed,
     maxStepsPerTurn,
@@ -985,6 +1031,11 @@ async function runEpisode(
         entries: (state as BfclMemoryVectorState).archival_memory.store,
       })
     : null;
+  const kvPacker = config.kvPacking && category === 'memory_kv'
+    ? createBfclManagedKvPacker({
+        store: world.instances['MemoryAPI_kv'] as unknown as BfclManagedKvStore,
+      })
+    : null;
   const reranker = config.lexicalRerank !== null && category === 'memory_vector'
     ? createBfclLexicalReranker({
         store: world.instances['MemoryAPI_vector'] as unknown as BfclVectorRetrieveStore,
@@ -1030,6 +1081,12 @@ async function runEpisode(
         if (packer !== null) {
           try {
             packed = await packer.handle(callString);
+          } catch (error) {
+            packed = `Error during execution: ${error instanceof Error ? error.message : String(error)}`;
+          }
+        } else if (kvPacker !== null) {
+          try {
+            packed = kvPacker.handle(callString);
           } catch (error) {
             packed = `Error during execution: ${error instanceof Error ? error.message : String(error)}`;
           }

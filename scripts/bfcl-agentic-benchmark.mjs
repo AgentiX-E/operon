@@ -237,6 +237,21 @@ if (vectorPacking !== managedPromptSelected) {
   console.error('vector packing must be enabled exactly when system_prompt is @memory_vector_managed, @memory_vector_managed_exact, @memory_vector_managed_exact_format or @memory_vector_managed_scoped_format');
   process.exit(2);
 }
+const rawKvPacking = option('--kv-packing', process.env.OPERON_BFCL_KV_PACKING ?? 'false').trim();
+if (rawKvPacking !== 'true' && rawKvPacking !== 'false') {
+  console.error('--kv-packing must be true or false');
+  process.exit(2);
+}
+const kvPacking = rawKvPacking === 'true';
+const kvManagedPromptSelected = systemPrompt === pkg.BFCL_MEMORY_KV_MANAGED_PROMPT;
+if (kvPacking !== kvManagedPromptSelected) {
+  console.error('kv packing must be enabled exactly when system_prompt is @memory_kv_managed');
+  process.exit(2);
+}
+if (kvManagedPromptSelected && backendName !== 'memory_kv') {
+  console.error('system_prompt @memory_kv_managed requires backend memory_kv');
+  process.exit(2);
+}
 const rawReplayReasoning = option('--replay-reasoning', process.env.OPERON_BFCL_REPLAY_REASONING ?? 'never').trim();
 if (rawReplayReasoning !== 'never' && rawReplayReasoning !== 'always') {
   console.error('--replay-reasoning must be never or always');
@@ -319,6 +334,7 @@ const config = {
   systemPromptHash,
   replayReasoning,
   vectorPacking,
+  kvPacking,
   lexicalRerank,
   toolChoice,
   embedModel,
@@ -369,6 +385,7 @@ if (apiKey.trim() === '') {
     toolChoice,
     replayReasoning,
     vectorPacking,
+    kvPacking,
     lexicalRerank,
     ...(embedService === null ? {} : { embed: embedService.embed }),
   });
