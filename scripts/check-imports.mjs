@@ -95,7 +95,7 @@ for (const [pkg, expected] of Object.entries(expectedDeps)) {
     continue;
   }
   for (const dependency of expected) {
-    const version = dependency.startsWith('@agentix-e/db-') ? '3.1.0' : '0.1.0';
+    const version = dependency.startsWith('@agentix-e/db-') ? '3.1.1' : '0.1.0';
     if (dependencies[dependency] !== version) {
       failures.push(`packages/${pkg}/package.json: ${dependency} must be pinned to ${version}`);
     }
