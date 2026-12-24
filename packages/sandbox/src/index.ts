@@ -23,6 +23,11 @@ export type {
   EgressPolicyOptions, EgressDecisionKind,
 } from './egress.js';
 export { createEgressGuard } from './egress-guard.js';
+export { createEgressFetch, EGRESS_FETCH_DEFAULTS } from './egress-fetch.js';
+export type {
+  EgressHopRequest, EgressHopResponse, EgressHop, EgressFetchRequest, EgressFetchOptions,
+  EgressFetchHop, EgressFetchResult, EgressFetcher,
+} from './egress-fetch.js';
 export type {
   PinnedAddress, EgressGuardDecision, EgressGuardPolicy, EgressGuardOptions, EgressGuard,
 } from './egress-guard.js';
