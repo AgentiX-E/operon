@@ -102,13 +102,36 @@ export interface BfclWebSearchExecutorOptions {
   cache?: Map<string, string>;
   fetchText?: BfclTextFetch;
   timeoutMs?: number;
+  /**
+   * Optional cap on characters of fetched page content returned to the model
+   * (`0` or omitted keeps the upstream full-content behaviour). Capping is a
+   * benchmark-side budget control: the tool result is truncated with an
+   * explicit marker and the cap is recorded in the report configuration.
+   */
+  maxContentChars?: number;
 }
+
+/** Diagnostic buckets for executor-side tool errors. */
+export type BfclWebSearchErrorKind =
+  | 'invalid_arguments'
+  | 'search_failure'
+  | 'fetch_invalid_url'
+  | 'fetch_http_status'
+  | 'fetch_transport';
+
+export const BFCL_WEB_SEARCH_ERROR_KINDS: readonly BfclWebSearchErrorKind[] = Object.freeze([
+  'invalid_arguments', 'search_failure', 'fetch_invalid_url', 'fetch_http_status', 'fetch_transport',
+]);
 
 export interface BfclWebSearchStats {
   searches: number;
   cacheHits: number;
   fetchUrlRequests: number;
   errors: number;
+  /** Error counts per bucket; keys always present, zero when unused. */
+  errorKinds: Record<BfclWebSearchErrorKind, number>;
+  /** First eight distinct error messages, each capped at 200 characters. */
+  errorSamples: string[];
 }
 
 export interface BfclWebSearchExecutor {
@@ -118,6 +141,14 @@ export interface BfclWebSearchExecutor {
 
 const DEFAULT_MAX_RESULTS = 10;
 const DEFAULT_REGION = 'wt-wt';
+const MAX_ERROR_SAMPLES = 8;
+const MAX_ERROR_SAMPLE_CHARS = 200;
+
+/** Cap fetched page content when a budget control is configured. */
+function capContent(text: string, maxChars: number): string {
+  if (maxChars === 0 || text.length <= maxChars) return text;
+  return `${text.slice(0, maxChars)}\n[truncated ${text.length - maxChars} characters]`;
+}
 const DEFAULT_TIMEOUT_MS = 20000;
 const DEFAULT_MAX_RETRIES = 2;
 const DEFAULT_BASE_DELAY_MS = 250;
@@ -512,13 +543,36 @@ export function createBfclWebSearchExecutor(
     ? defaultTextFetch(timeoutMs)
     : options.fetchText as BfclTextFetch;
   if (typeof fetchText !== 'function') throw new TypeError('web search fetchText must be a function');
-  const stats: BfclWebSearchStats = { searches: 0, cacheHits: 0, fetchUrlRequests: 0, errors: 0 };
+  const rawMaxContentChars = options.maxContentChars === undefined ? 0 : options.maxContentChars;
+  if (typeof rawMaxContentChars !== 'number' || !Number.isInteger(rawMaxContentChars)
+    || rawMaxContentChars < 0) {
+    throw new TypeError('web search maxContentChars must be a non-negative integer');
+  }
+  const maxContentChars = rawMaxContentChars;
+  const errorKinds: Record<BfclWebSearchErrorKind, number> = {
+    invalid_arguments: 0, search_failure: 0, fetch_invalid_url: 0, fetch_http_status: 0, fetch_transport: 0,
+  };
+  const errorSamples: string[] = [];
+  const stats: BfclWebSearchStats = {
+    searches: 0, cacheHits: 0, fetchUrlRequests: 0, errors: 0, errorKinds, errorSamples,
+  };
+
+  function recordError(kind: BfclWebSearchErrorKind, message: string): string {
+    stats.errors += 1;
+    errorKinds[kind] += 1;
+    const sample = message.length > MAX_ERROR_SAMPLE_CHARS
+      ? `${message.slice(0, MAX_ERROR_SAMPLE_CHARS)}…`
+      : message;
+    if (errorSamples.length < MAX_ERROR_SAMPLES && !errorSamples.includes(sample)) {
+      errorSamples.push(sample);
+    }
+    return resultString({ error: message });
+  }
 
   async function runSearch(call: ParsedBfclCall): Promise<string> {
     const args = searchArguments(call);
     if (!args.ok) {
-      stats.errors += 1;
-      return resultString({ error: 'invalid search_engine_query arguments' });
+      return recordError('invalid_arguments', 'invalid search_engine_query arguments');
     }
     const key = cacheKey(provider.name, args.keywords, args.maxResults, args.region, showSnippet);
     const cached = cache.get(key);
@@ -544,32 +598,39 @@ export function createBfclWebSearchExecutor(
       cache.set(key, text);
       return text;
     } catch (error) {
-      stats.errors += 1;
-      return resultString({ error: error instanceof Error ? error.message : String(error) });
+      return recordError('search_failure', error instanceof Error ? error.message : String(error));
     }
+  }
+
+  function fetchFailure(url: string, kind: BfclWebSearchErrorKind, reason: string): string {
+    return recordError(kind, `An error occurred while fetching ${url}: ${reason}`);
   }
 
   async function runFetch(call: ParsedBfclCall): Promise<string> {
     stats.fetchUrlRequests += 1;
     const args = fetchArguments(call);
     if (!args.ok) {
-      stats.errors += 1;
-      return resultString({ error: `Invalid URL or mode in fetch_url_content` });
+      return recordError('fetch_invalid_url', 'Invalid URL or mode in fetch_url_content');
     }
+    let response: BfclTextResponse;
     try {
-      const response = await fetchText(args.url, BROWSER_HEADERS);
-      if (!response.ok) throw new Error(`HTTP status ${response.status}`);
-      const body = await response.text();
-      const content = args.mode === 'raw'
-        ? body
-        : args.mode === 'markdown' ? bfclHtmlToMarkdown(body) : bfclHtmlToText(body);
-      return resultString({ content });
+      response = await fetchText(args.url, BROWSER_HEADERS);
     } catch (error) {
-      stats.errors += 1;
-      return resultString({
-        error: `An error occurred while fetching ${args.url}: ${error instanceof Error ? error.message : String(error)}`,
-      });
+      return fetchFailure(args.url, 'fetch_transport', error instanceof Error ? error.message : String(error));
     }
+    if (!response.ok) {
+      return fetchFailure(args.url, 'fetch_http_status', `HTTP status ${response.status}`);
+    }
+    let body: string;
+    try {
+      body = await response.text();
+    } catch (error) {
+      return fetchFailure(args.url, 'fetch_transport', error instanceof Error ? error.message : String(error));
+    }
+    const rendered = args.mode === 'raw'
+      ? body
+      : args.mode === 'markdown' ? bfclHtmlToMarkdown(body) : bfclHtmlToText(body);
+    return resultString({ content: capContent(rendered, maxContentChars) });
   }
 
   return {
@@ -585,7 +646,7 @@ export function createBfclWebSearchExecutor(
       return null;
     },
     stats(): BfclWebSearchStats {
-      return { ...stats };
+      return { ...stats, errorKinds: { ...errorKinds }, errorSamples: [...errorSamples] };
     },
   };
 }

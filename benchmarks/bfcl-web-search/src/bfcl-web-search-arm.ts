@@ -19,10 +19,19 @@ const isObject = (value: unknown): value is Record<string, unknown> => (
   value !== null && typeof value === 'object' && !Array.isArray(value)
 );
 
-export const BFCL_WEB_SEARCH_ARM_SCHEMA = 'operon.benchmark.bfcl-web-search-arm/v1';
+export const BFCL_WEB_SEARCH_ARM_SCHEMA = 'operon.benchmark.bfcl-web-search-arm/v2';
 export const BFCL_WEB_SEARCH_MAX_STEPS = 20;
 export const BFCL_WEB_SEARCH_CATEGORIES = ['web_search_base', 'web_search_no_snippet'] as const;
 export type BfclWebSearchCategory = typeof BFCL_WEB_SEARCH_CATEGORIES[number];
+
+/** Diagnostic buckets for tool errors as seen by the arm (benchmark side). */
+export const BFCL_WEB_SEARCH_TOOL_ERROR_KINDS = [
+  'unavailable_tool', 'invalid_arguments', 'http_status', 'fetch_error', 'other',
+] as const;
+export type BfclWebSearchToolErrorKind = typeof BFCL_WEB_SEARCH_TOOL_ERROR_KINDS[number];
+
+const MAX_ANSWER_PREVIEW_CHARS = 200;
+const MAX_TOOL_ERROR_PREVIEW_CHARS = 200;
 
 /** Upstream `ADDITIONAL_SYSTEM_PROMPT_FOR_AGENTIC_RESPONSE_FORMAT` verbatim. */
 export const BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT = 'For your final answer to the user, you must respond in this format: '
@@ -54,12 +63,22 @@ export interface BfclWebSearchClient {
 
 export interface BfclWebSearchToolExecutor {
   handle(callString: string): Promise<string | null>;
+  stats?: () => Record<string, unknown>;
 }
 
 export interface BfclWebSearchFailureEntry {
   id: string;
   errorType: string;
   errors: string[];
+  /** Chat requests issued for the item, including the final answer turn. */
+  steps: number;
+  toolCalls: number;
+  toolErrors: number;
+  toolErrorKinds: Record<BfclWebSearchToolErrorKind, number>;
+  /** First 200 characters of the scored final answer; null when none was scored. */
+  answerPreview: string | null;
+  /** First 200 characters of the last tool error the model received. */
+  lastToolError: string | null;
 }
 
 export interface BfclWebSearchArmReport {
@@ -75,9 +94,12 @@ export interface BfclWebSearchArmReport {
   coverage: number;
   steps: number;
   toolCalls: number;
+  toolErrors: number;
+  toolErrorKinds: Record<BfclWebSearchToolErrorKind, number>;
   failures: BfclWebSearchFailureEntry[];
   budgetError: string | null;
   client: Record<string, unknown>;
+  executor: Record<string, unknown> | null;
 }
 
 export interface BfclWebSearchAnswerCheck {
@@ -111,6 +133,42 @@ export function checkAgenticAnswer(modelResponse: unknown, possibleAnswers: read
     }
   }
   return { valid: false, errorType: 'agentic:answer_not_found' };
+}
+
+function emptyToolErrorKinds(): Record<BfclWebSearchToolErrorKind, number> {
+  return { unavailable_tool: 0, invalid_arguments: 0, http_status: 0, fetch_error: 0, other: 0 };
+}
+
+function preview(text: string, maxChars: number): string {
+  return text.length <= maxChars ? text : `${text.slice(0, maxChars)}…`;
+}
+
+/**
+ * Bucket one tool error message returned to the model. The executor also keeps
+ * its own structured `errorKinds`; this arm-level bucketing works for any
+ * injected executor because it relies only on the BFCL error text shapes.
+ */
+export function classifyToolError(message: string): BfclWebSearchToolErrorKind {
+  if (message.startsWith('Tool ') && message.endsWith(' is not available')) return 'unavailable_tool';
+  if (message === 'invalid search_engine_query arguments' || message.startsWith('Invalid URL or mode')) {
+    return 'invalid_arguments';
+  }
+  if (message.startsWith('An error occurred while fetching ')) {
+    return /: HTTP status \d+$/.test(message) ? 'http_status' : 'fetch_error';
+  }
+  return 'other';
+}
+
+/** Extract the error text of a BFCL tool result shaped `{"error": "..."}`. */
+function toolErrorText(result: string): string | null {
+  if (!result.startsWith('{')) return null;
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(result) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  return typeof parsed.error === 'string' ? parsed.error : null;
 }
 
 function message(value: unknown, where: string): BfclWebSearchMessage {
@@ -233,6 +291,9 @@ function validateExecutor(value: unknown): BfclWebSearchToolExecutor {
   if (!isObject(value) || typeof value.handle !== 'function') {
     throw new TypeError('runBfclWebSearchArm needs a tool executor with handle');
   }
+  if (value.stats !== undefined && typeof value.stats !== 'function') {
+    throw new TypeError('tool executor stats must be a function');
+  }
   return value as unknown as BfclWebSearchToolExecutor;
 }
 
@@ -263,6 +324,10 @@ interface ItemOutcome {
   errors: string[];
   steps: number;
   toolCalls: number;
+  toolErrors: number;
+  toolErrorKinds: Record<BfclWebSearchToolErrorKind, number>;
+  answerPreview: string | null;
+  lastToolError: string | null;
 }
 
 async function runItem(
@@ -275,6 +340,14 @@ async function runItem(
   let steps = 0;
   let toolCalls = 0;
   let executed = 0;
+  let toolErrors = 0;
+  const toolErrorKinds = emptyToolErrorKinds();
+  let lastToolError: string | null = null;
+  const recordToolError = (message: string): void => {
+    toolErrors += 1;
+    toolErrorKinds[classifyToolError(message)] += 1;
+    lastToolError = preview(message, MAX_TOOL_ERROR_PREVIEW_CHARS);
+  };
   for (;;) {
     const { calls, content, reasoningContent } = normalizeResponse(
       await client.call({ messages: messages.map((entry) => ({ ...entry })), tools: item.functions }),
@@ -289,18 +362,30 @@ async function runItem(
         errors: check.valid ? [] : ['None of the expected answers were found in the model response.'],
         steps,
         toolCalls,
+        toolErrors,
+        toolErrorKinds,
+        answerPreview: preview(content ?? '', MAX_ANSWER_PREVIEW_CHARS),
+        lastToolError,
       };
     }
     toolCalls += calls.length;
     const callStrings = decodeCalls(calls);
     for (let at = 0; at < calls.length; at += 1) {
       const result = await executor.handle(callStrings[at]!);
+      let contentText: string;
+      if (result === null) {
+        const missing = `Tool ${callName(calls[at])} is not available`;
+        recordToolError(missing);
+        contentText = resultString({ error: missing });
+      } else {
+        const errorText = toolErrorText(result);
+        if (errorText !== null) recordToolError(errorText);
+        contentText = result;
+      }
       messages.push({
         role: 'tool',
         tool_call_id: callId(calls[at], at),
-        content: result === null
-          ? resultString({ error: `Tool ${callName(calls[at])} is not available` })
-          : result,
+        content: contentText,
       });
     }
     executed += 1;
@@ -311,6 +396,10 @@ async function runItem(
         errors: [`model was forced to quit after ${maxSteps} steps`],
         steps,
         toolCalls,
+        toolErrors,
+        toolErrorKinds,
+        answerPreview: null,
+        lastToolError,
       };
     }
   }
@@ -351,6 +440,8 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
   let notRun = 0;
   let steps = 0;
   let toolCalls = 0;
+  let toolErrors = 0;
+  const toolErrorKinds = emptyToolErrorKinds();
   const failures: BfclWebSearchFailureEntry[] = [];
 
   for (const item of items) {
@@ -375,16 +466,34 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
         errors: [error instanceof Error ? error.message : String(error)],
         steps: 0,
         toolCalls: 0,
+        toolErrors: 0,
+        toolErrorKinds: emptyToolErrorKinds(),
+        answerPreview: null,
+        lastToolError: null,
       };
     }
     attempted += 1;
     steps += outcome.steps;
     toolCalls += outcome.toolCalls;
+    toolErrors += outcome.toolErrors;
+    for (const kind of BFCL_WEB_SEARCH_TOOL_ERROR_KINDS) {
+      toolErrorKinds[kind] += outcome.toolErrorKinds[kind];
+    }
     if (outcome.valid) {
       passed += 1;
     } else {
       failed += 1;
-      failures.push({ id: item.id, errorType: String(outcome.errorType), errors: outcome.errors });
+      failures.push({
+        id: item.id,
+        errorType: String(outcome.errorType),
+        errors: outcome.errors,
+        steps: outcome.steps,
+        toolCalls: outcome.toolCalls,
+        toolErrors: outcome.toolErrors,
+        toolErrorKinds: outcome.toolErrorKinds,
+        answerPreview: outcome.answerPreview,
+        lastToolError: outcome.lastToolError,
+      });
     }
   }
 
@@ -401,8 +510,11 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     coverage: attempted / items.length,
     steps,
     toolCalls,
+    toolErrors,
+    toolErrorKinds,
     failures,
     budgetError,
     client: client.stats(),
+    executor: executor.stats === undefined ? null : executor.stats(),
   };
 }

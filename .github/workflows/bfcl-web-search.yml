@@ -76,6 +76,11 @@ on:
         required: false
         default: 'duckduckgo'
         type: string
+      max_content_chars:
+        description: 'Benchmark-side cap on characters of fetched page content returned to the model (0 = upstream full content); truncation is marked and recorded in the report'
+        required: false
+        default: '8000'
+        type: string
 
 permissions:
   contents: read
@@ -219,6 +224,7 @@ jobs:
           OPERON_LLM_MAX_REQUESTS: ${{ inputs.max_requests }}
           OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
           OPERON_WEB_SEARCH_MAX_STEPS: ${{ inputs.max_steps }}
+          OPERON_WEB_SEARCH_MAX_CONTENT_CHARS: ${{ inputs.max_content_chars }}
           OPERON_SEARXNG_ENGINE: ${{ steps.preflight.outputs.engine }}
         run: node scripts/bfcl-web-search-benchmark.mjs --out bfcl-web-search-report.json
 
@@ -234,15 +240,23 @@ jobs:
             const report = JSON.parse(fs.readFileSync('bfcl-web-search-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; searxng ${cfg.searxngUrl} engine ${cfg.searchEngine}; response format prompt SHA-256 ${cfg.responseFormatPromptSha256}`, '');
+              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; max_content_chars ${cfg.maxContentChars}; searxng ${cfg.searxngUrl} engine ${cfg.searchEngine}; response format prompt SHA-256 ${cfg.responseFormatPromptSha256}`, '');
             if (report.arms) {
+              const fmt = (obj) => Object.entries(obj ?? {}).filter(([, v]) => v > 0).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
               lines.push('| category | total | attempted | passed | failed | notRun | accuracy | steps | tool calls | searches | cache hits | fetches | tool errors | error types |',
                 '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
               for (const [name, c] of Object.entries(report.arms)) {
                 const counts = {};
                 for (const failure of c.failures ?? []) counts[failure.errorType] = (counts[failure.errorType] ?? 0) + 1;
                 const errors = Object.entries(counts).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
-                lines.push(`| ${name} | ${c.selected} | ${c.attempted} | ${c.passed} | ${c.failed} | ${c.notRun} | ${c.accuracy === null ? 'n/a' : c.accuracy.toFixed(4)} | ${c.steps} | ${c.toolCalls} | ${c.executor?.searches ?? 0} | ${c.executor?.cacheHits ?? 0} | ${c.executor?.fetchUrlRequests ?? 0} | ${c.executor?.errors ?? 0} | ${errors} |`);
+                lines.push(`| ${name} | ${c.selected} | ${c.attempted} | ${c.passed} | ${c.failed} | ${c.notRun} | ${c.accuracy === null ? 'n/a' : c.accuracy.toFixed(4)} | ${c.steps} | ${c.toolCalls} | ${c.executor?.searches ?? 0} | ${c.executor?.cacheHits ?? 0} | ${c.executor?.fetchUrlRequests ?? 0} | ${c.toolErrors ?? 0} | ${errors} |`);
+                lines.push('', `- ${name} arm tool errors: ${fmt(c.toolErrorKinds)}; executor error kinds: ${fmt(c.executor?.errorKinds)}`);
+                const samples = c.executor?.errorSamples ?? [];
+                if (samples.length > 0) lines.push(`- ${name} error samples: ${samples.map((s) => JSON.stringify(s)).join(' | ')}`);
+                for (const failure of c.failures ?? []) {
+                  lines.push(`- ${name} failure ${failure.id}: ${failure.errorType}; steps ${failure.steps}, tool calls ${failure.toolCalls}, tool errors ${failure.toolErrors} (${fmt(failure.toolErrorKinds)}); last tool error ${failure.lastToolError === null ? 'none' : JSON.stringify(failure.lastToolError)}; answer ${failure.answerPreview === null ? 'none' : JSON.stringify(failure.answerPreview)}`);
+                }
+                lines.push('');
               }
               const totals = report.totals;
               lines.push('', `totals: attempted ${totals.attempted}, passed ${totals.passed}, accuracy ${totals.accuracy === null ? 'n/a' : totals.accuracy.toFixed(4)}`, '');

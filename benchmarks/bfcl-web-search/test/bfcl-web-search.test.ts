@@ -8,6 +8,10 @@ import {
 
 type JsonResponse = { ok: boolean; status: number; json(): Promise<unknown> };
 
+const zeroKinds = {
+  invalid_arguments: 0, search_failure: 0, fetch_invalid_url: 0, fetch_http_status: 0, fetch_transport: 0,
+};
+
 function jsonResponse(payload: unknown, status = 200): JsonResponse {
   return { ok: status >= 200 && status < 300, status, json: async () => payload };
 }
@@ -91,6 +95,7 @@ test('SearXNG provider fetches JSON, normalizes results and honours region and e
   });
   await custom.search({ keywords: 'tea', maxResults: 3, region: 'cn-zh' });
   await custom.search({ keywords: 'tea', maxResults: 3, region: 'wt-wt' });
+  await custom.search({ keywords: 'tea', maxResults: 3, region: 'us' });
   assert.match(urls[1]!, /q=!google%20tea/);
   assert.match(urls[1]!, /language=zh-CN/);
   assert.match(urls[2]!, /language=all/);
@@ -208,7 +213,9 @@ test('web search executor returns BFCL-shaped tool results, caches queries and o
   assert.equal(second, first);
   assert.equal(queries.length, 1);
   assert.deepEqual(queries[0], { keywords: 'alpha beta', maxResults: 1, region: 'us-en' });
-  assert.deepEqual(executor.stats(), { searches: 1, cacheHits: 1, fetchUrlRequests: 0, errors: 0 });
+  assert.deepEqual(executor.stats(), {
+    searches: 1, cacheHits: 1, fetchUrlRequests: 0, errors: 0, errorKinds: zeroKinds, errorSamples: [],
+  });
 
   const defaults = await executor.handle('search_engine_query("defaults")');
   assert.equal(defaults, resultString([
@@ -266,6 +273,12 @@ test('web search executor rejects malformed calls and provider errors as BFCL er
   assert.equal(await executor.handle('search_engine_query("alpha")'), resultString({ error: 'string failure' }));
   assert.equal(executor.stats().errors, malformed.length + 2);
   assert.equal(executor.stats().searches, 2);
+  assert.deepEqual(executor.stats().errorKinds, {
+    ...zeroKinds, invalid_arguments: malformed.length, search_failure: 2,
+  });
+  assert.deepEqual(executor.stats().errorSamples, [
+    'invalid search_engine_query arguments', 'upstream down', 'string failure',
+  ]);
 });
 
 test('web search executor handles fetch_url_content modes, validation and failures', async () => {
@@ -295,7 +308,9 @@ test('web search executor handles fetch_url_content modes, validation and failur
   const truncated = JSON.parse(await executor.handle('fetch_url_content("https://page.example", "truncate")') as string) as { content: string };
   assert.doesNotMatch(truncated.content, /alert/);
   assert.match(truncated.content, /Hello & welcome here\./);
-  assert.deepEqual(executor.stats(), { searches: 0, cacheHits: 0, fetchUrlRequests: 3, errors: 0 });
+  assert.deepEqual(executor.stats(), {
+    searches: 0, cacheHits: 0, fetchUrlRequests: 3, errors: 0, errorKinds: zeroKinds, errorSamples: [],
+  });
 
   const invalid = [
     'fetch_url_content()',
@@ -410,4 +425,148 @@ test('HTML conversion helpers strip non-content and preserve readable structure'
   assert.equal(bfclHtmlToText('<p>&#X41; &#1114112; &#xD800; &#65;</p>'), 'A &#1114112; &#xD800; A');
   assert.equal(bfclHtmlToText("<script type='x'>a</script><p>b</p>"), 'b');
   assert.equal(bfclHtmlToText('<script>x</script/><p>ok</p>'), 'ok');
+});
+
+test('fetch failures are bucketed by HTTP status, transport throw and body read failure', async () => {
+  let mode = 'status';
+  const executor = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    fetchText: async () => {
+      if (mode === 'status') return { ok: false, status: 503, text: async () => 'ignored' };
+      if (mode === 'read') return { ok: true, status: 200, text: async () => { throw new Error('body reset'); } };
+      if (mode === 'read-string') return { ok: true, status: 200, text: async () => { throw 'plain reset'; } };
+      return { ok: true, status: 200, text: async () => 'ok' };
+    },
+  });
+  assert.equal(
+    await executor.handle('fetch_url_content("https://a.test")'),
+    resultString({ error: 'An error occurred while fetching https://a.test: HTTP status 503' }),
+  );
+  mode = 'read';
+  assert.equal(
+    await executor.handle('fetch_url_content("https://b.test")'),
+    resultString({ error: 'An error occurred while fetching https://b.test: body reset' }),
+  );
+  mode = 'read-string';
+  assert.equal(
+    await executor.handle('fetch_url_content("https://d.test")'),
+    resultString({ error: 'An error occurred while fetching https://d.test: plain reset' }),
+  );
+  mode = 'ok';
+  assert.equal(await executor.handle('fetch_url_content("https://c.test")'), resultString({ content: 'ok' }));
+  const stats = executor.stats();
+  assert.equal(stats.errors, 3);
+  assert.deepEqual(stats.errorKinds, { ...zeroKinds, fetch_http_status: 1, fetch_transport: 2 });
+  assert.deepEqual(stats.errorSamples, [
+    'An error occurred while fetching https://a.test: HTTP status 503',
+    'An error occurred while fetching https://b.test: body reset',
+    'An error occurred while fetching https://d.test: plain reset',
+  ]);
+});
+
+test('invalid fetch arguments are counted separately from invalid search arguments', async () => {
+  const executor = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+  });
+  await executor.handle('fetch_url_content()');
+  await executor.handle('fetch_url_content("ftp://x")');
+  await executor.handle('search_engine_query()');
+  const stats = executor.stats();
+  assert.equal(stats.errors, 3);
+  assert.deepEqual(stats.errorKinds, { ...zeroKinds, fetch_invalid_url: 2, invalid_arguments: 1 });
+  assert.deepEqual(stats.errorSamples, [
+    'Invalid URL or mode in fetch_url_content', 'invalid search_engine_query arguments',
+  ]);
+});
+
+test('error samples are capped at eight distinct entries and each sample at 200 characters', async () => {
+  let attempt = 0;
+  const executor = createBfclWebSearchExecutor({
+    provider: {
+      name: 'flaky',
+      search: async () => {
+        attempt += 1;
+        if (attempt === 1) throw `${'x'.repeat(250)}-first-long-message`;
+        throw new Error(`failure ${attempt}`);
+      },
+    },
+    showSnippet: true,
+  });
+  for (let index = 0; index < 10; index += 1) {
+    await executor.handle(`search_engine_query("q${index}")`);
+  }
+  const stats = executor.stats();
+  assert.equal(stats.errors, 10);
+  assert.equal(stats.errorKinds.search_failure, 10);
+  assert.equal(stats.errorSamples.length, 8);
+  assert.equal(stats.errorSamples[0], `${'x'.repeat(200)}…`);
+  assert.equal(new Set(stats.errorSamples).size, 8);
+  assert.equal(stats.errorSamples[7], 'failure 8');
+});
+
+test('maxContentChars truncates fetched content with a marker and keeps short bodies intact', async () => {
+  const body = 'abcdefghij';
+  const capped = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    maxContentChars: 4,
+    fetchText: async () => ({ ok: true, status: 200, text: async () => body }),
+  });
+  const cut = JSON.parse(await capped.handle('fetch_url_content("https://page.test")') as string) as { content: string };
+  assert.equal(cut.content, 'abcd\n[truncated 6 characters]');
+
+  const exact = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    maxContentChars: 10,
+    fetchText: async () => ({ ok: true, status: 200, text: async () => body }),
+  });
+  const kept = JSON.parse(await exact.handle('fetch_url_content("https://page.test")') as string) as { content: string };
+  assert.equal(kept.content, body);
+
+  const unlimited = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    fetchText: async () => ({ ok: true, status: 200, text: async () => body }),
+  });
+  const full = JSON.parse(await unlimited.handle('fetch_url_content("https://page.test")') as string) as { content: string };
+  assert.equal(full.content, body);
+
+  const rejecting = [
+    -1, '4',
+  ];
+  for (const maxContentChars of rejecting) {
+    assert.throws(
+      () => createBfclWebSearchExecutor({
+        provider: { name: 'p', search: async () => ({ hits: [] }) },
+        showSnippet: true,
+        maxContentChars,
+      }),
+      /maxContentChars must be a non-negative integer/,
+    );
+  }
+  assert.throws(
+    () => createBfclWebSearchExecutor({
+      provider: { name: 'p', search: async () => ({ hits: [] }) },
+      showSnippet: true,
+      maxContentChars: 1.5,
+    }),
+    /maxContentChars must be a non-negative integer/,
+  );
+});
+
+test('stats returns defensive copies of the error buckets and samples', async () => {
+  const executor = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+  });
+  await executor.handle('search_engine_query()');
+  const first = executor.stats();
+  first.errorKinds.invalid_arguments = 99;
+  first.errorSamples.push('injected');
+  const second = executor.stats();
+  assert.equal(second.errorKinds.invalid_arguments, 1);
+  assert.deepEqual(second.errorSamples, ['invalid search_engine_query arguments']);
 });
