@@ -5,7 +5,7 @@ import {
   API_SKILL_ERRORS, BFCL_AGENTIC_CATEGORIES, BFCL_AGENTIC_INFERENCE_ERROR,
   BFCL_AGENTIC_MAX_STEPS, BFCL_AGENTIC_NO_LAST_MESSAGE, BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT,
   BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL, BFCL_MEMORY_INSTRUCTION_UNIFIED, BFCL_MEMORY_PROTOCOL_PROMPT,
-  BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
+  BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, BFCL_MEMORY_KV_MANAGED_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
   buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor, evaluateBfclAgenticEntry, resolveBfclSystemPrompt, runBfclAgenticArm,
 } from '../dist/index.js';
 
@@ -1073,6 +1073,7 @@ test('resolveBfclSystemPrompt maps preset tokens and passes other prompts throug
   assert.equal(resolveBfclSystemPrompt('@memory_vector_managed_exact'), BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT);
   assert.equal(resolveBfclSystemPrompt('@memory_vector_managed_exact_format'), BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT);
   assert.equal(resolveBfclSystemPrompt('@memory_vector_managed_scoped_format'), BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT);
+  assert.equal(resolveBfclSystemPrompt('@memory_kv_managed'), BFCL_MEMORY_KV_MANAGED_PROMPT);
   assert.equal(resolveBfclSystemPrompt(' @memory_protocol'), ' @memory_protocol');
   assert.equal(resolveBfclSystemPrompt('@unknown_preset'), '@unknown_preset');
   assert.equal(resolveBfclSystemPrompt('Be careful.'), 'Be careful.');
@@ -1175,4 +1176,67 @@ test('runBfclAgenticArm surfaces lexical rerank failures as tool errors', async 
     'Error during execution: embed down',
     'Error during execution: embed down raw',
   ]);
+});
+
+
+test('BFCL_MEMORY_KV_MANAGED_PROMPT is pinned', () => {
+  assert.ok(BFCL_MEMORY_KV_MANAGED_PROMPT.startsWith(
+    'Memory protocol for the key-value memory backend (managed archival writer; follow strictly):\n1.'));
+  assert.ok(BFCL_MEMORY_KV_MANAGED_PROMPT.includes('Archival Memory holds at most 50 entries'));
+  assert.ok(BFCL_MEMORY_KV_MANAGED_PROMPT.includes('runtime chooses the stored key'));
+  assert.ok(BFCL_MEMORY_KV_MANAGED_PROMPT.includes('archival_memory_key_search'));
+  assert.ok(BFCL_MEMORY_KV_MANAGED_PROMPT.includes('singular noun form when the answer names a thing'));
+  assert.equal(BFCL_MEMORY_KV_MANAGED_PROMPT.length, 2580);
+  assert.equal(sha256(BFCL_MEMORY_KV_MANAGED_PROMPT),
+    'b69faf8c8cbe4a9697336ea8ba5b7aa182eb9ac759bfab5d7819f13b68ae3eb3');
+});
+
+test('runBfclAgenticArm validates the kvPacking option', async () => {
+  await assert.rejects(
+    runBfclAgenticArm({ client: stubClient, items: [kvScored()], kvPacking: 'yes' }),
+    isInput,
+  );
+  const off = await runBfclAgenticArm({ client: stubClient, items: [kvScored()], kvPacking: false });
+  assert.equal(off.selected, 1);
+  const on = await runBfclAgenticArm({ client: stubClient, items: [kvScored()], kvPacking: true });
+  assert.equal(on.selected, 1);
+});
+
+test('runBfclAgenticArm packs managed kv archival writes and searches the generated keys', async () => {
+  const kvPrereq = (id: string, turns: string[]) => prereq({
+    id,
+    category: 'memory_kv',
+    scenario: 'student',
+    involvedClasses: ['MemoryAPI_kv'],
+    functions: [doc('archival_memory_add'), doc('archival_memory_retrieve'), doc('archival_memory_key_search')],
+    question: turns.map((content) => [{ role: 'user', content }]),
+  });
+  const first = kvPrereq('memory_prereq_22-student-0', ['My name is Michael.', 'I study computer science.']);
+  const second = kvPrereq('memory_prereq_23-student-1', ['I live in Seattle.']);
+  const { client, requests } = clientFrom([
+    { calls: [{ name: 'archival_memory_add', arguments: { key: 'note', value: 'My name is Michael.' } }] },
+    contentOnly('saved'),
+    { calls: [{ name: 'archival_memory_add', arguments: { key: 'note', value: 'I study computer science.' } }] },
+    contentOnly('saved'),
+    { calls: [{ name: 'archival_memory_add', arguments: { key: 'note', value: 'I live in Seattle.' } }] },
+    contentOnly('saved'),
+    toolCall('archival_memory_key_search', { query: 'live Seattle', k: 10 }),
+    contentOnly('{"answer": "Seattle", "context": "stored"}'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client,
+    items: [first, second, kvScored({ scenario: 'student', possibleAnswers: ['Seattle'] })],
+    limitPerScenario: 1,
+    systemPrompt: BFCL_MEMORY_KV_MANAGED_PROMPT,
+    kvPacking: true,
+  });
+  assert.equal(report.prereq.completed, 2);
+  assert.equal(report.passed, 1);
+  assert.deepEqual(report.prereq.scenarios.student!.memoryEntries, { core: 0, archival: 1 });
+  assert.equal(report.prereq.scenarios.student!.memoryCharacters, 119);
+  assert.ok(requests[0]!.messages[0]!.content!.includes(BFCL_MEMORY_KV_MANAGED_PROMPT));
+  const searchResult = JSON.parse(requests[7]!.messages.at(-1)!.content!) as {
+    ranked_results: Array<[number, string]>;
+  };
+  assert.deepEqual(searchResult.ranked_results, [[2.772588722239781, 'turn_1_name_michael_study_computer_science_live_seattle']]);
 });

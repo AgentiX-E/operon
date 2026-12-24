@@ -24,6 +24,10 @@
     "memory_vector_managed_scoped_format": {
       "promptSha256": "9ae8b5586d77e0ff8779582a3e9bf090e8a01aee51a76c795a6688b1a9b0b3a3",
       "evidence": "operon-lab/bfcl-agentic-vector-managed-scoped-format-v13-deepseek-20261224.json"
+    },
+    "memory_kv_managed": {
+      "promptSha256": "b69faf8c8cbe4a9697336ea8ba5b7aa182eb9ac759bfab5d7819f13b68ae3eb3",
+      "evidence": "operon-lab/bfcl-agentic-kv-managed-v14-deepseek-20261224.json"
     }
   },
   "description": "Single source of truth for the GitHub Runner benchmark configuration: every workflow_dispatch default, the fixed retry environment each workflow job exports, and the deterministic RESTBench floors. scripts/check-runner-config.mjs fails on any drift, on any retry env that is rewired to a dispatch input, and on more than 25 dispatch inputs in a workflow (GitHub rejects such workflows). The measured tool-discipline prompt preset is pinned by its SHA-256 so the exported product constant and the measured evidence cannot drift apart.",
@@ -125,7 +129,8 @@
       "timeout_ms": "45000",
       "replay_reasoning": "never",
       "vector_packing": "false",
-      "lexical_rerank": "false"
+      "lexical_rerank": "false",
+      "kv_packing": "false"
     }
   },
   "floors": {
