@@ -158,7 +158,9 @@
       "searxng_url": "http://127.0.0.1:8080",
       "searxng_engine": "duckduckgo",
       "max_content_chars": "8000",
-      "fetch_cache": "false"
+      "fetch_cache": "false",
+      "trace_failures": "true",
+      "fetch_discipline": "false"
     }
   },
   "floors": {

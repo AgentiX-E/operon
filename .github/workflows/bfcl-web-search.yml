@@ -86,6 +86,16 @@ on:
         required: false
         default: 'false'
         type: string
+      trace_failures:
+        description: 'Record a bounded per-failure tool-call trace (step, tool name, arguments truncated to 120 characters, at most 64 entries) and a repeat-call count in the report'
+        required: false
+        default: 'true'
+        type: string
+      fetch_discipline:
+        description: 'Ablation switch: append a system message telling the model not to retry URLs or sites whose fetch failed (true/false); off by default because the upstream prompt is used unless an ablation is requested'
+        required: false
+        default: 'false'
+        type: string
 
 permissions:
   contents: read
@@ -231,6 +241,8 @@ jobs:
           OPERON_WEB_SEARCH_MAX_STEPS: ${{ inputs.max_steps }}
           OPERON_WEB_SEARCH_MAX_CONTENT_CHARS: ${{ inputs.max_content_chars }}
           OPERON_WEB_SEARCH_FETCH_CACHE: ${{ inputs.fetch_cache }}
+          OPERON_WEB_SEARCH_TRACE_FAILURES: ${{ inputs.trace_failures }}
+          OPERON_WEB_SEARCH_FETCH_DISCIPLINE: ${{ inputs.fetch_discipline }}
           OPERON_SEARXNG_ENGINE: ${{ steps.preflight.outputs.engine }}
         run: node scripts/bfcl-web-search-benchmark.mjs --out bfcl-web-search-report.json
 
@@ -246,7 +258,7 @@ jobs:
             const report = JSON.parse(fs.readFileSync('bfcl-web-search-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; max_content_chars ${cfg.maxContentChars}; fetch_cache ${cfg.fetchCache}; searxng ${cfg.searxngUrl} engine ${cfg.searchEngine}; response format prompt SHA-256 ${cfg.responseFormatPromptSha256}`, '');
+              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; max_content_chars ${cfg.maxContentChars}; fetch_cache ${cfg.fetchCache}; trace_failures ${cfg.traceFailures}; fetch_discipline ${cfg.fetchDiscipline}; searxng ${cfg.searxngUrl} engine ${cfg.searchEngine}; response format prompt SHA-256 ${cfg.responseFormatPromptSha256}`, '');
             if (report.arms) {
               const fmt = (obj) => Object.entries(obj ?? {}).filter(([, v]) => v > 0).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
               lines.push('| category | total | attempted | passed | failed | notRun | accuracy | steps | tool calls | searches | cache hits | fetches | fetch cache hits | tool errors | error types |',
@@ -260,7 +272,12 @@ jobs:
                 const samples = c.executor?.errorSamples ?? [];
                 if (samples.length > 0) lines.push(`- ${name} error samples: ${samples.map((s) => JSON.stringify(s)).join(' | ')}`);
                 for (const failure of c.failures ?? []) {
-                  lines.push(`- ${name} failure ${failure.id}: ${failure.errorType}; steps ${failure.steps}, tool calls ${failure.toolCalls}, tool errors ${failure.toolErrors} (${fmt(failure.toolErrorKinds)}); last tool error ${failure.lastToolError === null ? 'none' : JSON.stringify(failure.lastToolError)}; answer ${failure.answerPreview === null ? 'none' : JSON.stringify(failure.answerPreview)}`);
+                  lines.push(`- ${name} failure ${failure.id}: ${failure.errorType}; steps ${failure.steps}, tool calls ${failure.toolCalls}, tool errors ${failure.toolErrors} (${fmt(failure.toolErrorKinds)}); repeat calls ${failure.repeatCalls ?? 0}; last tool error ${failure.lastToolError === null ? 'none' : JSON.stringify(failure.lastToolError)}; answer ${failure.answerPreview === null ? 'none' : JSON.stringify(failure.answerPreview)}`);
+                  const trace = failure.trace ?? [];
+                  if (trace.length > 0) {
+                    const compact = trace.map((t) => `${t.step}:${t.tool}(${t.args})`).join(' -> ');
+                    lines.push(`  - trace (${trace.length}): ${compact.length > 1200 ? `${compact.slice(0, 1200)}…` : compact}`);
+                  }
                 }
                 lines.push('');
               }

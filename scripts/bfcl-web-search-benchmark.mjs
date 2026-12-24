@@ -100,12 +100,23 @@ const maxContentChars = nonNegativeInt(
   'maxContentChars',
   option('--max-content-chars', process.env.OPERON_WEB_SEARCH_MAX_CONTENT_CHARS ?? '0'),
 );
-const rawFetchCache = option('--fetch-cache', process.env.OPERON_WEB_SEARCH_FETCH_CACHE ?? '0').trim().toLowerCase();
-if (!['0', '1', 'true', 'false'].includes(rawFetchCache)) {
-  console.error('--fetch-cache must be one of 0, 1, true, false');
-  process.exit(2);
+function boolFlag(name, raw) {
+  const value = String(raw).trim().toLowerCase();
+  if (!['0', '1', 'true', 'false'].includes(value)) {
+    console.error(`${name} must be one of 0, 1, true, false`);
+    process.exit(2);
+  }
+  return value === '1' || value === 'true';
 }
-const fetchCache = rawFetchCache === '1' || rawFetchCache === 'true';
+const fetchCache = boolFlag('--fetch-cache', option('--fetch-cache', process.env.OPERON_WEB_SEARCH_FETCH_CACHE ?? '0'));
+const traceFailures = boolFlag(
+  '--trace-failures',
+  option('--trace-failures', process.env.OPERON_WEB_SEARCH_TRACE_FAILURES ?? '0'),
+);
+const fetchDiscipline = boolFlag(
+  '--fetch-discipline',
+  option('--fetch-discipline', process.env.OPERON_WEB_SEARCH_FETCH_DISCIPLINE ?? '0'),
+);
 const apiKey = process.env.DEEPSEEK_API_KEY ?? '';
 
 const rows = readJsonLines(path.join(datasetRoot, DATA_FILE), EXPECTED_ROWS);
@@ -136,6 +147,8 @@ const config = {
   searxngUrl,
   maxContentChars,
   fetchCache,
+  traceFailures,
+  fetchDiscipline,
   responseFormatPromptSha256: createHash('sha256').update(arm.BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT).digest('hex'),
   tools: names,
 };
@@ -158,7 +171,7 @@ if (missing.length > 0) {
   let attempted = 0;
   let passed = 0;
   for (const category of uniqueCategories) {
-    const items = arm.buildBfclWebSearchItems({ rows, answers, functions, category }).slice(0, limit);
+    const items = arm.buildBfclWebSearchItems({ rows, answers, functions, category, fetchDiscipline }).slice(0, limit);
     const provider = bench.createBfclSearxngProvider({
       baseUrl: searxngUrl, engine: searchEngine, timeoutMs, maxRetries: searchRetries,
     });
@@ -183,7 +196,7 @@ if (missing.length > 0) {
       baseDelayMs,
       maxDelayMs,
     });
-    const armReport = await arm.runBfclWebSearchArm({ client, items, executor, maxSteps });
+    const armReport = await arm.runBfclWebSearchArm({ client, items, executor, maxSteps, traceFailures });
     arms[category] = armReport;
     attempted += armReport.attempted;
     passed += armReport.passed;

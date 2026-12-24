@@ -32,6 +32,19 @@ export type BfclWebSearchToolErrorKind = typeof BFCL_WEB_SEARCH_TOOL_ERROR_KINDS
 
 const MAX_ANSWER_PREVIEW_CHARS = 200;
 const MAX_TOOL_ERROR_PREVIEW_CHARS = 200;
+const MAX_TRACE_ENTRIES = 64;
+const MAX_TRACE_ARG_CHARS = 120;
+
+/**
+ * Harness-side guidance used by the `fetch_discipline` ablation. It is a
+ * system message appended after the upstream response-format prompt and is
+ * never enabled by default because the arm mirrors the upstream protocol
+ * unless an ablation explicitly turns it on.
+ */
+export const BFCL_WEB_SEARCH_FETCH_DISCIPLINE_PROMPT = 'Tool guidance: when fetch_url_content returns an error for a URL '
+  + '(for example HTTP 403 or 429), that site is blocking automated reads; do not retry the same URL or other pages on the '
+  + 'same site. Prefer sources that load successfully, do not repeat an identical search_engine_query, and answer as soon '
+  + 'as you have enough evidence.';
 
 /** Upstream `ADDITIONAL_SYSTEM_PROMPT_FOR_AGENTIC_RESPONSE_FORMAT` verbatim. */
 export const BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT = 'For your final answer to the user, you must respond in this format: '
@@ -66,6 +79,14 @@ export interface BfclWebSearchToolExecutor {
   stats?: () => Record<string, unknown>;
 }
 
+/** One tool call in a failure trace, with arguments truncated. */
+export interface BfclWebSearchTraceEntry {
+  /** One-based chat step whose assistant turn issued the call. */
+  step: number;
+  tool: string;
+  args: string;
+}
+
 export interface BfclWebSearchFailureEntry {
   id: string;
   errorType: string;
@@ -75,10 +96,14 @@ export interface BfclWebSearchFailureEntry {
   toolCalls: number;
   toolErrors: number;
   toolErrorKinds: Record<BfclWebSearchToolErrorKind, number>;
+  /** Tool calls that repeat an identical (name, arguments) pair already seen on the item. */
+  repeatCalls: number;
   /** First 200 characters of the scored final answer; null when none was scored. */
   answerPreview: string | null;
   /** First 200 characters of the last tool error the model received. */
   lastToolError: string | null;
+  /** Tool calls in order, capped at 64 entries; null unless traceFailures is on. */
+  trace: BfclWebSearchTraceEntry[] | null;
 }
 
 export interface BfclWebSearchArmReport {
@@ -96,6 +121,8 @@ export interface BfclWebSearchArmReport {
   toolCalls: number;
   toolErrors: number;
   toolErrorKinds: Record<BfclWebSearchToolErrorKind, number>;
+  /** Whether failed items carry tool-call traces (ablation/diagnostic switch). */
+  traceFailures: boolean;
   failures: BfclWebSearchFailureEntry[];
   budgetError: string | null;
   client: Record<string, unknown>;
@@ -190,6 +217,10 @@ export function buildBfclWebSearchItems(options: unknown): BfclWebSearchItem[] {
     || !BFCL_WEB_SEARCH_CATEGORIES.includes(category as BfclWebSearchCategory)) {
     throw new TypeError(`category must be one of ${BFCL_WEB_SEARCH_CATEGORIES.join(', ')}`);
   }
+  if (options.fetchDiscipline !== undefined && typeof options.fetchDiscipline !== 'boolean') {
+    throw new TypeError('fetchDiscipline must be a boolean');
+  }
+  const fetchDiscipline = options.fetchDiscipline === true;
   if (!Array.isArray(rows) || !Array.isArray(answers)) {
     throw new TypeError('rows and answers must be arrays');
   }
@@ -219,10 +250,12 @@ export function buildBfclWebSearchItems(options: unknown): BfclWebSearchItem[] {
     const itemId = row.id.split('web_search').join(category);
     const expected = groundTruth.get(row.id);
     if (expected === undefined) throw new TypeError(`${row.id}: no ground truth answer`);
+    const head: BfclWebSearchMessage[] = [{ role: 'system', content: BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT }];
+    if (fetchDiscipline) head.push({ role: 'system', content: BFCL_WEB_SEARCH_FETCH_DISCIPLINE_PROMPT });
     items.push({
       id: itemId,
       showSnippet,
-      question: [{ role: 'system', content: BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT }, ...turn],
+      question: [...head, ...turn],
       functions: functions.map((doc) => ({ ...(doc as Record<string, unknown>) })),
       groundTruth: expected,
     });
@@ -326,8 +359,10 @@ interface ItemOutcome {
   toolCalls: number;
   toolErrors: number;
   toolErrorKinds: Record<BfclWebSearchToolErrorKind, number>;
+  repeatCalls: number;
   answerPreview: string | null;
   lastToolError: string | null;
+  trace: BfclWebSearchTraceEntry[] | null;
 }
 
 async function runItem(
@@ -335,6 +370,7 @@ async function runItem(
   client: BfclWebSearchClient,
   executor: BfclWebSearchToolExecutor,
   maxSteps: number,
+  traceFailures: boolean,
 ): Promise<ItemOutcome> {
   const messages: BfclWebSearchMessage[] = item.question.map((entry) => ({ ...entry }));
   let steps = 0;
@@ -343,6 +379,9 @@ async function runItem(
   let toolErrors = 0;
   const toolErrorKinds = emptyToolErrorKinds();
   let lastToolError: string | null = null;
+  const seenCalls = new Set<string>();
+  let repeatCalls = 0;
+  const trace: BfclWebSearchTraceEntry[] = [];
   const recordToolError = (message: string): void => {
     toolErrors += 1;
     toolErrorKinds[classifyToolError(message)] += 1;
@@ -364,17 +403,27 @@ async function runItem(
         toolCalls,
         toolErrors,
         toolErrorKinds,
+        repeatCalls,
         answerPreview: preview(content ?? '', MAX_ANSWER_PREVIEW_CHARS),
         lastToolError,
+        trace: traceFailures ? trace : null,
       };
     }
     toolCalls += calls.length;
     const callStrings = decodeCalls(calls);
     for (let at = 0; at < calls.length; at += 1) {
+      const name = callName(calls[at]);
+      const argText = toolCallArgumentText(calls[at]) ?? '{}';
+      const callKey = `${name}\u0000${argText}`;
+      if (seenCalls.has(callKey)) repeatCalls += 1;
+      else seenCalls.add(callKey);
+      if (traceFailures && trace.length < MAX_TRACE_ENTRIES) {
+        trace.push({ step: steps, tool: name, args: preview(argText, MAX_TRACE_ARG_CHARS) });
+      }
       const result = await executor.handle(callStrings[at]!);
       let contentText: string;
       if (result === null) {
-        const missing = `Tool ${callName(calls[at])} is not available`;
+        const missing = `Tool ${name} is not available`;
         recordToolError(missing);
         contentText = resultString({ error: missing });
       } else {
@@ -398,8 +447,10 @@ async function runItem(
         toolCalls,
         toolErrors,
         toolErrorKinds,
+        repeatCalls,
         answerPreview: null,
         lastToolError,
+        trace: traceFailures ? trace : null,
       };
     }
   }
@@ -429,6 +480,10 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     }
     maxSteps = value;
   }
+  if (options.traceFailures !== undefined && typeof options.traceFailures !== 'boolean') {
+    throw new TypeError('traceFailures must be a boolean');
+  }
+  const traceFailures = options.traceFailures === true;
   const showSnippet = items[0]!.showSnippet;
 
   let status: 'completed' | 'budget-exhausted' = 'completed';
@@ -451,7 +506,7 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     }
     let outcome: ItemOutcome;
     try {
-      outcome = await runItem(item, client, executor, maxSteps);
+      outcome = await runItem(item, client, executor, maxSteps, traceFailures);
     } catch (error) {
       if (budgetExhausted(error)) {
         status = 'budget-exhausted';
@@ -468,8 +523,10 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
         toolCalls: 0,
         toolErrors: 0,
         toolErrorKinds: emptyToolErrorKinds(),
+        repeatCalls: 0,
         answerPreview: null,
         lastToolError: null,
+        trace: null,
       };
     }
     attempted += 1;
@@ -491,8 +548,10 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
         toolCalls: outcome.toolCalls,
         toolErrors: outcome.toolErrors,
         toolErrorKinds: outcome.toolErrorKinds,
+        repeatCalls: outcome.repeatCalls,
         answerPreview: outcome.answerPreview,
         lastToolError: outcome.lastToolError,
+        trace: outcome.trace,
       });
     }
   }
@@ -512,6 +571,7 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     toolCalls,
     toolErrors,
     toolErrorKinds,
+    traceFailures,
     failures,
     budgetError,
     client: client.stats(),
