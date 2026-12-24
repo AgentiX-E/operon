@@ -211,7 +211,7 @@ export function createBfclSearxngProvider(
   return {
     name: 'searxng',
     async search(query: BfclWebSearchQuery): Promise<{ hits: BfclWebSearchHit[] }> {
-      const bang = engine === 'duckduckgo' ? '' : `!${engine} `;
+      const bang = engine === 'duckduckgo' ? '!ddg ' : `!${engine} `;
       const url = `${baseUrl}/search?q=${encodeURIComponent(`${bang}${query.keywords}`)}`
         + `&format=json&language=${encodeURIComponent(searxngLanguage(query.region))}`;
       let lastError: unknown = null;
