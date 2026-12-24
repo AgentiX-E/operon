@@ -15,8 +15,8 @@ import { createHash } from 'node:crypto';
 import { BFCL_CATEGORIES, evaluateBfclResponse } from './bfcl.js';
 import { TOOL_CHOICES } from './toolcall.js';
 import type {
-  BfclArmReport, BfclCategory, BfclCategoryRunStats, BfclRunItem, ToolCallMessage,
-  ToolCallStats,
+  BfclArmReport, BfclCategory, BfclCategoryRunStats, BfclPromptArmReport, BfclPromptModeCall,
+  BfclRunItem, ChatMessage, ChatStats, ToolCallMessage, ToolCallStats,
 } from '../types.js';
 
 export const BFCL_RUN_SCHEMA = 'operon.apiskill.bfcl-run/v1';
@@ -126,46 +126,67 @@ function validateCategories(raw: unknown): BfclCategory[] {
   return categories;
 }
 
+function validateLimitPerCategory(raw: unknown): number | null {
+  if (raw === undefined) return null;
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1) {
+    throw inputError('limitPerCategory must be a positive integer');
+  }
+  return raw;
+}
+
+function validateSystemPrompt(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'string' || raw === '') {
+    throw inputError('systemPrompt must be a non-empty string');
+  }
+  return raw;
+}
+
+function validateMaxTokens(raw: unknown): number | null {
+  if (raw === undefined) return null;
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1) {
+    throw inputError('maxTokens must be a positive integer');
+  }
+  return raw;
+}
+
+function validateTemperature(raw: unknown): number | null {
+  if (raw === undefined) return null;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0 || raw > 2) {
+    throw inputError('temperature must be a number in [0, 2]');
+  }
+  return raw;
+}
+
+function validateConvertDots(raw: unknown): boolean {
+  const value = raw === undefined ? true : raw;
+  if (typeof value !== 'boolean') throw inputError('convertDots must be a boolean');
+  return value;
+}
+
+function validateSelection(options: Record<string, unknown>): {
+  categories: BfclCategory[] | null;
+  limitPerCategory: number | null;
+  systemPrompt: string | null;
+  maxTokens: number | null;
+  temperature: number | null;
+  convertDots: boolean;
+} {
+  const rawCategories = options.categories === undefined ? null : options.categories;
+  return {
+    categories: rawCategories === null ? null : validateCategories(rawCategories),
+    limitPerCategory: validateLimitPerCategory(options.limitPerCategory),
+    systemPrompt: validateSystemPrompt(options.systemPrompt),
+    maxTokens: validateMaxTokens(options.maxTokens),
+    temperature: validateTemperature(options.temperature),
+    convertDots: validateConvertDots(options.convertDots),
+  };
+}
+
 function validateOptions(options: Record<string, unknown>): BfclRunConfig {
   const rawClient = options.client;
   if (!isToolCallClient(rawClient)) {
     throw inputError('runBfclArm needs a tool-call client with call and stats');
-  }
-  const rawCategories = options.categories === undefined ? null : options.categories;
-  const categories = rawCategories === null ? null : validateCategories(rawCategories);
-  const rawLimitPerCategory = options.limitPerCategory === undefined ? null : options.limitPerCategory;
-  let limitPerCategory: number | null = null;
-  if (rawLimitPerCategory !== null) {
-    if (typeof rawLimitPerCategory !== 'number' || !Number.isInteger(rawLimitPerCategory)
-      || rawLimitPerCategory < 1) {
-      throw inputError('limitPerCategory must be a positive integer');
-    }
-    limitPerCategory = rawLimitPerCategory;
-  }
-  const rawSystemPrompt = options.systemPrompt === undefined ? null : options.systemPrompt;
-  let systemPrompt: string | null = null;
-  if (rawSystemPrompt !== null) {
-    if (typeof rawSystemPrompt !== 'string' || rawSystemPrompt === '') {
-      throw inputError('systemPrompt must be a non-empty string');
-    }
-    systemPrompt = rawSystemPrompt;
-  }
-  const rawMaxTokens = options.maxTokens === undefined ? null : options.maxTokens;
-  let maxTokens: number | null = null;
-  if (rawMaxTokens !== null) {
-    if (typeof rawMaxTokens !== 'number' || !Number.isInteger(rawMaxTokens) || rawMaxTokens < 1) {
-      throw inputError('maxTokens must be a positive integer');
-    }
-    maxTokens = rawMaxTokens;
-  }
-  const rawTemperature = options.temperature === undefined ? null : options.temperature;
-  let temperature: number | null = null;
-  if (rawTemperature !== null) {
-    if (typeof rawTemperature !== 'number' || !Number.isFinite(rawTemperature)
-      || rawTemperature < 0 || rawTemperature > 2) {
-      throw inputError('temperature must be a number in [0, 2]');
-    }
-    temperature = rawTemperature;
   }
   const rawToolChoice = options.toolChoice === undefined ? null : options.toolChoice;
   let toolChoice: ToolChoice | null = null;
@@ -175,18 +196,7 @@ function validateOptions(options: Record<string, unknown>): BfclRunConfig {
     }
     toolChoice = rawToolChoice;
   }
-  const rawConvertDots = options.convertDots === undefined ? true : options.convertDots;
-  if (typeof rawConvertDots !== 'boolean') throw inputError('convertDots must be a boolean');
-  return {
-    client: rawClient,
-    categories,
-    limitPerCategory,
-    systemPrompt,
-    maxTokens,
-    temperature,
-    toolChoice,
-    convertDots: rawConvertDots,
-  };
+  return { client: rawClient, toolChoice, ...validateSelection(options) };
 }
 
 function selectItems(
@@ -329,5 +339,198 @@ export async function runBfclArm(options: unknown): Promise<BfclArmReport> {
       ? null : createHash('sha256').update(config.systemPrompt, 'utf8').digest('hex'),
     toolChoice: config.toolChoice,
     client: config.client.stats(),
+  });
+}
+
+/** Schema for the prompt-mode (JSON text protocol) BFCL single-turn arm. */
+export const BFCL_PROMPT_MODE_SCHEMA = 'operon.apiskill.bfcl-prompt-mode/v1';
+
+// Protocol rendered in front of every prompt-mode request: function
+// definitions travel as JSON in the system message and the model answers with
+// one JSON array of calls, so any chat model without native tool calling can
+// be evaluated with the same parity evaluator as the tool-call arm.
+export const BFCL_PROMPT_MODE_PROTOCOL = 'Reply with one JSON array of call objects and nothing else. '
+  + 'Each object is {"name": "<function name>", "arguments": {"<parameter>": <value>}}. '
+  + 'Use function and parameter names from the definitions verbatim, omit parameters you were not given, '
+  + 'and reply with [] when no call is appropriate.';
+
+/** Render the prompt-mode system message: protocol, then the function definitions. */
+export function renderBfclPromptModeSystem(functions: unknown, systemPrompt: unknown = null): string {
+  if (!Array.isArray(functions)) throw inputError('renderBfclPromptModeSystem needs a functions array');
+  if (systemPrompt !== null && typeof systemPrompt !== 'string') {
+    throw inputError('renderBfclPromptModeSystem needs a string systemPrompt or null');
+  }
+  const body = `${BFCL_PROMPT_MODE_PROTOCOL}\n\nAvailable functions:\n${JSON.stringify(functions)}`;
+  return systemPrompt === null ? body : `${systemPrompt}\n\n${body}`;
+}
+
+function malformedPromptCall(error: string): BfclPromptModeCall {
+  return { name: '', arguments: {}, valid: false, error };
+}
+
+function stripJsonFence(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('```')) return trimmed;
+  const firstBreak = trimmed.indexOf('\n');
+  if (firstBreak === -1) return trimmed;
+  const body = trimmed.slice(firstBreak + 1);
+  const closing = body.lastIndexOf('```');
+  return closing === -1 ? body.trim() : body.slice(0, closing).trim();
+}
+
+/**
+ * Parse a prompt-mode reply into the call records `evaluateBfclResponse`
+ * accepts. A fenced JSON block, a reply wrapped in prose or a bare JSON array
+ * all decode; anything else becomes one malformed record so the evaluator
+ * reports its standard decoder error instead of throwing.
+ */
+export function parseBfclPromptModeCalls(raw: unknown): BfclPromptModeCall[] {
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    return [malformedPromptCall('Model reply is empty.')];
+  }
+  const text = stripJsonFence(raw);
+  const start = text.indexOf('[');
+  if (start === -1) return [malformedPromptCall('Model reply has no JSON call array.')];
+  let parsed: unknown[];
+  try {
+    parsed = JSON.parse(text.slice(start)) as unknown[];
+  } catch {
+    const end = text.lastIndexOf(']');
+    if (end <= start) return [malformedPromptCall('Model reply has no JSON call array.')];
+    try {
+      parsed = JSON.parse(text.slice(start, end + 1)) as unknown[];
+    } catch {
+      return [malformedPromptCall('Model reply is not valid JSON.')];
+    }
+  }
+  const calls: BfclPromptModeCall[] = [];
+  for (const entry of parsed) {
+    if (isObject(entry) && typeof entry.name === 'string' && entry.name.trim() !== ''
+      && isObject(entry.arguments)) {
+      calls.push({ name: entry.name.trim(), arguments: entry.arguments, valid: true, error: null });
+    } else {
+      calls.push(malformedPromptCall('Each call needs a non-empty string name and an object arguments payload.'));
+    }
+  }
+  return calls;
+}
+
+interface BfclChatClient {
+  chat(messages: ChatMessage[], options?: { maxTokens?: number; temperature?: number }): Promise<unknown>;
+  stats(): ChatStats;
+}
+
+function isBfclChatClient(value: unknown): value is BfclChatClient {
+  return isObject(value) && typeof value.chat === 'function' && typeof value.stats === 'function';
+}
+
+/**
+ * Run one BFCL single-turn arm through a chat client without native tool
+ * calling. The system message is `renderBfclPromptModeSystem(functions,
+ * systemPrompt)` and the model reply is parsed with `parseBfclPromptModeCalls`
+ * before `evaluateBfclResponse`; budget exhaustion stops the arm exactly like
+ * `runBfclArm`.
+ */
+export async function runBfclPromptArm(options: unknown): Promise<BfclPromptArmReport> {
+  if (!isObject(options)) throw inputError('runBfclPromptArm needs an options object');
+  const client = options.client;
+  if (!isBfclChatClient(client)) {
+    throw inputError('runBfclPromptArm needs a chat client with chat and stats');
+  }
+  const items = validateItems(options.items);
+  const config = validateSelection(options);
+  const selected = selectItems(items, config.categories, config.limitPerCategory);
+  if (selected.length === 0) throw inputError('no BFCL items match the selected categories');
+
+  const categories = BFCL_CATEGORIES.filter((category) => selected.some((item) => item.category === category));
+  const stats: Record<string, BfclCategoryRunStats> = {};
+  for (const category of categories) {
+    stats[category] = {
+      total: 0, attempted: 0, passed: 0, failed: 0, notRun: 0, accuracy: null, errorsByType: {},
+    };
+  }
+  for (const item of selected) stats[item.category]!.total += 1;
+
+  const requestBase: { maxTokens?: number; temperature?: number } = {};
+  if (config.maxTokens !== null) requestBase.maxTokens = config.maxTokens;
+  if (config.temperature !== null) requestBase.temperature = config.temperature;
+
+  let status: 'completed' | 'budget-exhausted' = 'completed';
+  let budgetError: string | null = null;
+  let aborted = false;
+  let attempted = 0;
+  let passed = 0;
+  let failed = 0;
+  let notRun = 0;
+  const failures: BfclPromptArmReport['failures'] = [];
+
+  for (const item of selected) {
+    const entry = stats[item.category]!;
+    if (aborted) {
+      notRun += 1;
+      entry.notRun += 1;
+      continue;
+    }
+    const system = renderBfclPromptModeSystem(item.functions, config.systemPrompt);
+    const messages: ChatMessage[] = [{ role: 'system', content: system }, ...item.messages];
+    let result: BfclItemResult;
+    try {
+      const reply: unknown = await client.chat(messages, requestBase);
+      const content = isObject(reply) ? reply.content : undefined;
+      result = evaluateBfclResponse({
+        category: item.category,
+        functions: item.functions,
+        calls: parseBfclPromptModeCalls(content),
+        answers: item.groundTruth,
+        options: { convertDots: config.convertDots },
+      });
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && typeof error.code === 'string'
+        && error.code === API_SKILL_ERRORS.BUDGET) {
+        status = 'budget-exhausted';
+        budgetError = error.message;
+        aborted = true;
+        notRun += 1;
+        entry.notRun += 1;
+        continue;
+      }
+      result = failureResult(error);
+    }
+    attempted += 1;
+    entry.attempted += 1;
+    if (result.valid) {
+      passed += 1;
+      entry.passed += 1;
+    } else {
+      failed += 1;
+      entry.failed += 1;
+      const errorType = result.errorType!;
+      entry.errorsByType[errorType] = (entry.errorsByType[errorType] ?? 0) + 1;
+      failures.push({ id: item.id, category: item.category, errorType, errors: result.errors });
+    }
+  }
+
+  for (const category of categories) {
+    const entry = stats[category]!;
+    entry.accuracy = entry.attempted === 0 ? null : entry.passed / entry.attempted;
+  }
+
+  return deepFreeze({
+    schema: BFCL_PROMPT_MODE_SCHEMA,
+    status,
+    selected: selected.length,
+    attempted,
+    passed,
+    failed,
+    notRun,
+    accuracy: attempted === 0 ? null : passed / attempted,
+    coverage: attempted / selected.length,
+    categories: stats,
+    failures,
+    budgetError,
+    systemPromptHash: config.systemPrompt === null
+      ? null : createHash('sha256').update(config.systemPrompt, 'utf8').digest('hex'),
+    protocolHash: createHash('sha256').update(BFCL_PROMPT_MODE_PROTOCOL, 'utf8').digest('hex'),
+    client: client.stats(),
   });
 }

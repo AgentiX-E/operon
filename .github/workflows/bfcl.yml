@@ -61,6 +61,16 @@ on:
         required: false
         default: '30000'
         type: string
+      protocol:
+        description: 'Call protocol: tool_calls (native), prompt_json (chat text protocol) or both'
+        required: false
+        default: 'tool_calls'
+        type: string
+      format_sensitivity:
+        description: 'Restrict to the non-scoring format-sensitivity ids (true/false)'
+        required: false
+        default: 'false'
+        type: string
 
 permissions:
   contents: read
@@ -91,7 +101,7 @@ jobs:
           dir="$RUNNER_TEMP/bfcl"
           mkdir -p "$dir/possible_answer"
           base="https://raw.githubusercontent.com/ShishirPatil/gorilla/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/berkeley-function-call-leaderboard/bfcl_eval/data"
-          for file in BFCL_v4_simple_python.json BFCL_v4_multiple.json BFCL_v4_parallel.json BFCL_v4_parallel_multiple.json BFCL_v4_irrelevance.json BFCL_v4_live_simple.json BFCL_v4_live_multiple.json BFCL_v4_live_parallel.json BFCL_v4_live_parallel_multiple.json BFCL_v4_live_relevance.json BFCL_v4_live_irrelevance.json; do
+          for file in BFCL_v4_simple_python.json BFCL_v4_multiple.json BFCL_v4_parallel.json BFCL_v4_parallel_multiple.json BFCL_v4_irrelevance.json BFCL_v4_live_simple.json BFCL_v4_live_multiple.json BFCL_v4_live_parallel.json BFCL_v4_live_parallel_multiple.json BFCL_v4_live_relevance.json BFCL_v4_live_irrelevance.json BFCL_v4_format_sensitivity.json; do
             curl -fsSL --retry 3 -o "$dir/$file" "$base/$file"
           done
           for file in BFCL_v4_simple_python.json BFCL_v4_multiple.json BFCL_v4_parallel.json BFCL_v4_parallel_multiple.json BFCL_v4_live_simple.json BFCL_v4_live_multiple.json BFCL_v4_live_parallel.json BFCL_v4_live_parallel_multiple.json; do
@@ -105,6 +115,7 @@ jobs:
           21d4b9319c1faac431e22757b367ea28917fe467364c3a4b17f16ec06d4f6e79  BFCL_v4_live_parallel_multiple.json
           e03f9e241657a137cba48a89ee12f47bf3fcb7e4f6274263e9c699a0c974203a  BFCL_v4_live_relevance.json
           1af2ac87dca47556db7b7e37e51e28b459a38b594e3c7b3c792b4903598ca0c4  BFCL_v4_live_simple.json
+          1e7ebd0ec441198d3f7d3b60be73d0c9eba54094d2c3731b830f5da7a2c63c19  BFCL_v4_format_sensitivity.json
           aef168155ebd74b7ac2401198b201343bc7d16d7a3d7e0d4e6d8ee82c6969b2a  BFCL_v4_multiple.json
           19f51a82eff42e5d62541aa500115a056eb78f437c2ba1f10415fd7c8e5dda84  BFCL_v4_parallel.json
           8863ea8433239f55c5f016154cf0830853c89f693c6ea270396a2fa121960579  BFCL_v4_parallel_multiple.json
@@ -135,6 +146,8 @@ jobs:
           OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
           OPERON_BFCL_SYSTEM_PROMPT: ${{ inputs.system_prompt }}
           OPERON_BFCL_TOOL_CHOICE: ${{ inputs.tool_choice }}
+          OPERON_BFCL_PROTOCOL: ${{ inputs.protocol }}
+          OPERON_BFCL_FORMAT_SENSITIVITY: ${{ inputs.format_sensitivity == 'true' && format('{0}/bfcl/BFCL_v4_format_sensitivity.json', runner.temp) || '' }}
         run: node scripts/bfcl-benchmark.mjs --out bfcl-report.json
 
       - name: Publish benchmark summary
@@ -149,11 +162,11 @@ jobs:
             const report = JSON.parse(fs.readFileSync('bfcl-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}`, '');
-            const arm = report.arm;
-            if (arm) {
+              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}; protocol ${cfg.protocol ?? 'tool_calls'}${cfg.formatSensitivity ? `; format sensitivity ${cfg.formatSensitivity.selected}/${cfg.formatSensitivity.available} ids` : ''}`, '');
+            const arms = report.arms ?? (report.arm ? { arm: report.arm } : {});
+            for (const [label, arm] of Object.entries(arms)) {
               const s = arm.client;
-              lines.push(`arm: ${arm.status}; selected ${arm.selected}, attempted ${arm.attempted}, passed ${arm.passed}, failed ${arm.failed}, notRun ${arm.notRun}; accuracy ${arm.accuracy === null ? 'n/a' : arm.accuracy.toFixed(4)}; coverage ${arm.coverage.toFixed(4)}`,
+              lines.push(`arm ${label}: ${arm.status}; selected ${arm.selected}, attempted ${arm.attempted}, passed ${arm.passed}, failed ${arm.failed}, notRun ${arm.notRun}; accuracy ${arm.accuracy === null ? 'n/a' : arm.accuracy.toFixed(4)}; coverage ${arm.coverage.toFixed(4)}`,
                 `client: provider ${s.provider}, model ${s.model}, requests ${s.requests}/${s.maxRequests ?? 'unbounded'}, retries ${s.retries ?? 0}, rateLimited ${s.rateLimited ?? 0}, tokens ${s.totalTokens}/${s.maxTotalTokens ?? 'unbounded'}${arm.budgetError ? `; budget: ${arm.budgetError}` : ''}`, '',
                 '| category | total | attempted | passed | failed | notRun | accuracy | error types |', '|---|---|---|---|---|---|---|---|');
               for (const [name, c] of Object.entries(arm.categories)) {
@@ -161,6 +174,10 @@ jobs:
                 lines.push(`| ${name} | ${c.total} | ${c.attempted} | ${c.passed} | ${c.failed} | ${c.notRun} | ${c.accuracy === null ? 'n/a' : c.accuracy.toFixed(4)} | ${errors} |`);
               }
               lines.push('');
+            }
+            if (report.paired) {
+              const p = report.paired;
+              lines.push(`paired: selected ${p.selected}, bothPass ${p.bothPass}, toolCallsOnly ${p.toolCallsOnly}, promptModeOnly ${p.promptModeOnly}, neither ${p.neither}, delta ${p.delta.toFixed(4)}, exact McNemar p ${p.mcnemarExactP}`, '');
             }
           }
           fs.writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
