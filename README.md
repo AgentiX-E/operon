@@ -59,7 +59,7 @@ npm ci                                   # links the workspace packages and buil
 npm run typecheck                        # tsc -b strict build and TypeScript test type-check
 node scripts/check-language.mjs          # TypeScript migration ledger: no .mjs or explicit any in migrated packages
 node scripts/check-imports.mjs           # dependency boundaries, export surface, private/bin shape
-node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts   # 1,003 tests
+node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts   # 1,014 tests
 node scripts/coverage.mjs                # v8 coverage per file: bytes, lines, branches, functions
 node scripts/pack-smoke.mjs              # pack, extract and import every package tarball offline
 node scripts/resilience-benchmark.mjs    # real HTTP fault injection: 429/5xx/timeout recovery metrics
