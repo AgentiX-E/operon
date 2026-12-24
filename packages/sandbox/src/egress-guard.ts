@@ -33,7 +33,7 @@ export interface EgressGuardOptions {
 }
 
 export interface EgressGuard {
-  authorize(args?: { runId?: string; url?: string; method?: string }): Promise<Readonly<EgressGuardDecision>>;
+  authorize(args?: EgressAuthorizeArgs): Promise<Readonly<EgressGuardDecision>>;
 }
 
 const normalizeAnswers = (host: string, resolved: unknown): PinnedAddress[] => {
