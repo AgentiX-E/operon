@@ -117,6 +117,10 @@ const fetchDiscipline = boolFlag(
   '--fetch-discipline',
   option('--fetch-discipline', process.env.OPERON_WEB_SEARCH_FETCH_DISCIPLINE ?? '0'),
 );
+const finalizeNudge = boolFlag(
+  '--finalize-nudge',
+  option('--finalize-nudge', process.env.OPERON_WEB_SEARCH_FINALIZE_NUDGE ?? '0'),
+);
 const apiKey = process.env.DEEPSEEK_API_KEY ?? '';
 
 const rows = readJsonLines(path.join(datasetRoot, DATA_FILE), EXPECTED_ROWS);
@@ -149,6 +153,7 @@ const config = {
   fetchCache,
   traceFailures,
   fetchDiscipline,
+  finalizeNudge,
   responseFormatPromptSha256: createHash('sha256').update(arm.BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT).digest('hex'),
   tools: names,
 };
@@ -196,7 +201,9 @@ if (missing.length > 0) {
       baseDelayMs,
       maxDelayMs,
     });
-    const armReport = await arm.runBfclWebSearchArm({ client, items, executor, maxSteps, traceFailures });
+    const armReport = await arm.runBfclWebSearchArm({
+      client, items, executor, maxSteps, traceFailures, finalizeNudge,
+    });
     arms[category] = armReport;
     attempted += armReport.attempted;
     passed += armReport.passed;

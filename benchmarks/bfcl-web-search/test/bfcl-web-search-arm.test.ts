@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { API_SKILL_ERRORS, resultString } from '@agentix-e/operon-skills';
 import {
   BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT, BFCL_WEB_SEARCH_ARM_SCHEMA, BFCL_WEB_SEARCH_FETCH_DISCIPLINE_PROMPT,
-  BFCL_WEB_SEARCH_MAX_STEPS, BFCL_WEB_SEARCH_TOOL_ERROR_KINDS, buildBfclWebSearchItems, checkAgenticAnswer,
+  BFCL_WEB_SEARCH_FINALIZE_NUDGE_PROMPT, BFCL_WEB_SEARCH_MAX_STEPS, BFCL_WEB_SEARCH_TOOL_ERROR_KINDS,
+  buildBfclWebSearchItems, checkAgenticAnswer,
   classifyToolError, runBfclWebSearchArm, standardizeAgenticAnswer,
 } from '../dist/bfcl-web-search-arm.js';
 
@@ -174,6 +175,10 @@ test('runBfclWebSearchArm validates options, items and steps', async () => {
   await assert.rejects(
     () => runBfclWebSearchArm({ client, executor: fakeExecutor(), items, traceFailures: 1 }),
     /traceFailures must be a boolean/,
+  );
+  await assert.rejects(
+    () => runBfclWebSearchArm({ client, executor: fakeExecutor(), items, finalizeNudge: 'yes' }),
+    /finalizeNudge must be a boolean/,
   );
   await assert.rejects(() => runBfclWebSearchArm({ client, executor, items: [] }), /non-empty items array/);
   await assert.rejects(() => runBfclWebSearchArm({ client, executor, items: 'x' }), /non-empty items array/);
@@ -599,4 +604,47 @@ test('traceFailures still reports when the step limit ends the item and caps ent
     client: fakeClient([new Error('boom')]), executor: fakeExecutor(), items: [item()], traceFailures: true,
   });
   assert.equal(requestFailure.failures[0]!.trace, null);
+});
+
+test('finalizeNudge inserts one user reminder two tool rounds before the step limit', async () => {
+  const call = { calls: [{ name: 'search_engine_query', arguments: { keywords: 'x' } }] };
+  const client = fakeClient([call, call, call, call]);
+  const report = await runBfclWebSearchArm({
+    client, executor: fakeExecutor([resultString({ content: 'r' })]), items: [item()], maxSteps: 3, finalizeNudge: true,
+  });
+  assert.equal(report.finalizeNudge, true);
+  assert.equal(report.failures[0]!.errorType, 'agentic:step_limit');
+  assert.equal(client.requests.length, 4);
+  const nudge = { role: 'user', content: BFCL_WEB_SEARCH_FINALIZE_NUDGE_PROMPT };
+  const nudgeCount = (messages: Array<Record<string, unknown>>) =>
+    messages.filter((m) => m.content === BFCL_WEB_SEARCH_FINALIZE_NUDGE_PROMPT).length;
+  assert.deepEqual(client.requests[1]!.messages.at(-1), nudge);
+  assert.equal(nudgeCount(client.requests[0]!.messages), 0);
+  for (const request of client.requests.slice(1)) assert.equal(nudgeCount(request.messages), 1);
+  assert.ok(BFCL_WEB_SEARCH_FINALIZE_NUDGE_PROMPT.includes('2 tool rounds left'));
+
+  const off = fakeClient([call, call, call, call]);
+  const offReport = await runBfclWebSearchArm({
+    client: off, executor: fakeExecutor([resultString({ content: 'r' })]), items: [item()], maxSteps: 3,
+  });
+  assert.equal(offReport.finalizeNudge, false);
+  assert.ok(off.requests[1]!.messages.every((m) => m.content !== BFCL_WEB_SEARCH_FINALIZE_NUDGE_PROMPT));
+});
+
+test('finalizeNudge lets an item that answers after the reminder pass and never fires below three steps', async () => {
+  const call = { calls: [{ name: 'search_engine_query', arguments: { keywords: 'x' } }] };
+  const client = fakeClient([call, call, { content: '42' }]);
+  const report = await runBfclWebSearchArm({
+    client, executor: fakeExecutor([resultString({ content: 'r' })]), items: [item()], maxSteps: 3, finalizeNudge: true,
+  });
+  assert.equal(report.passed, 1);
+  assert.equal(report.steps, 3);
+  assert.deepEqual(client.requests[1]!.messages.at(-1), { role: 'user', content: BFCL_WEB_SEARCH_FINALIZE_NUDGE_PROMPT });
+
+  const short = fakeClient([call, { content: '42' }]);
+  const shortReport = await runBfclWebSearchArm({
+    client: short, executor: fakeExecutor([resultString({ content: 'r' })]), items: [item()], maxSteps: 2, finalizeNudge: true,
+  });
+  assert.equal(shortReport.passed, 1);
+  assert.equal(short.requests[1]!.messages.length, 4);
 });
