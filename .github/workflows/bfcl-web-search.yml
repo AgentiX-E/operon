@@ -42,9 +42,9 @@ on:
         default: '2000000'
         type: string
       model:
-        description: 'Model id: deepseek-chat (non-reasoning) or deepseek-reasoner (reasoning)'
+        description: 'Model id: deepseek-reasoner (reasoning, default because it passed 17/20 at 1.41M tokens) or deepseek-chat (non-reasoning, 14/20 at 4.06M tokens on the same ten-item protocol)'
         required: false
-        default: 'deepseek-chat'
+        default: 'deepseek-reasoner'
         type: string
       temperature:
         description: 'Chat temperature'
@@ -54,12 +54,12 @@ on:
       max_tokens_per_call:
         description: 'Per-call max_tokens'
         required: false
-        default: '1024'
+        default: '4096'
         type: string
       timeout_ms:
         description: 'Per-request timeout in milliseconds'
         required: false
-        default: '60000'
+        default: '120000'
         type: string
       max_steps:
         description: 'Tool-call step limit per item (upstream MAXIMUM_STEP_LIMIT is 20)'
