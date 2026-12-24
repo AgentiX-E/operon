@@ -63,6 +63,9 @@ for (const pkg of PACKAGES) {
     if (/(?:operon-lab|db-stack|micro-kinetic|cortex)/i.test(source)) {
       failures.push(`${rel}: must not reference the lab or a domain engine`);
     }
+    if (/(?:searxng|serpapi|search_engine_query|fetch_url_content)/i.test(source)) {
+      failures.push(`${rel}: product source must not embed an evaluation search provider`);
+    }
     if (pkg === 'specs' && /process\.env/.test(source)) {
       failures.push(`${rel}: specs must not read the environment`);
     }

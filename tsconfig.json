@@ -30,6 +30,9 @@
     },
     {
       "path": "./packages/playground"
+    },
+    {
+      "path": "./benchmarks/bfcl-web-search"
     }
   ]
 }

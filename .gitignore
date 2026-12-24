@@ -2,3 +2,4 @@ node_modules/
 coverage/
 packages/*/dist/
 *.tsbuildinfo
+benchmarks/bfcl-web-search/dist/
