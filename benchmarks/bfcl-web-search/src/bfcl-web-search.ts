@@ -107,6 +107,13 @@ export interface BfclWebSearchExecutorOptions {
    * upstream fetch-every-time behaviour.
    */
   fetchCache?: Map<string, string>;
+  /**
+   * Optional canonicalization of the fetch-cache key so equivalent URL forms
+   * (default port, `www`/mobile host prefixes, fragment, trailing slash,
+   * parameter order, tracking parameters) share one fetch. Requires
+   * `fetchCache`; off by default because it is measured as an ablation.
+   */
+  fetchUrlNormalization?: boolean;
   fetchText?: BfclTextFetch;
   timeoutMs?: number;
   /**
@@ -135,6 +142,8 @@ export interface BfclWebSearchStats {
   cacheHits: number;
   fetchUrlRequests: number;
   fetchCacheHits: number;
+  /** Subset of fetchCacheHits served only after canonicalizing the URL. */
+  fetchCacheNormalizedHits: number;
   errors: number;
   /** Error counts per bucket; keys always present, zero when unused. */
   errorKinds: Record<BfclWebSearchErrorKind, number>;
@@ -157,6 +166,53 @@ function capContent(text: string, maxChars: number): string {
   if (maxChars === 0 || text.length <= maxChars) return text;
   return `${text.slice(0, maxChars)}\n[truncated ${text.length - maxChars} characters]`;
 }
+const TRACKING_PARAMS = new Set([
+  'fbclid', 'gclid', 'igshid', 'mc_cid', 'mc_eid', 'msclkid', 'yclid', '_hsenc', '_hsmi',
+]);
+
+function canonicalHost(hostname: string): string {
+  const labels = hostname.toLowerCase().split('.');
+  while (labels.length > 2 && (labels[0] === 'www' || labels[0] === 'm' || labels[0] === 'mobile')) {
+    labels.shift();
+  }
+  if (labels.length > 3) {
+    const mobile = labels.findIndex(
+      (label, at) => at > 0 && at < labels.length - 2 && (label === 'm' || label === 'mobile'),
+    );
+    if (mobile !== -1) labels.splice(mobile, 1);
+  }
+  return labels.join('.');
+}
+
+/**
+ * Canonicalize one `http(s)` URL for cache lookups. Only URL forms that
+ * resolve to the same resource are merged; path case and query semantics
+ * (for example `action=raw`) are preserved.
+ */
+export function normalizeFetchUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return trimmed;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return trimmed;
+  const host = canonicalHost(parsed.hostname);
+  const port = parsed.port === '' ? '' : `:${parsed.port}`;
+  const pathname = parsed.pathname.replace(/\/{2,}/g, '/');
+  const path = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  const params: Array<[string, string]> = [];
+  for (const [name, value] of parsed.searchParams) {
+    const lower = name.toLowerCase();
+    if (lower.startsWith('utm_') || TRACKING_PARAMS.has(lower)) continue;
+    params.push([name, value]);
+  }
+  params.sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) : a[0] < b[0] ? -1 : 1));
+  const query = new URLSearchParams(params).toString();
+  return `${parsed.protocol}//${host}${port}${path}${query === '' ? '' : `?${query}`}`;
+}
+
 const DEFAULT_TIMEOUT_MS = 20000;
 const DEFAULT_MAX_RETRIES = 2;
 const DEFAULT_BASE_DELAY_MS = 250;
@@ -547,6 +603,13 @@ export function createBfclWebSearchExecutor(
     throw new TypeError('web search fetchCache must be a Map');
   }
   const fetchCache = options.fetchCache === undefined ? null : options.fetchCache as Map<string, string>;
+  if (options.fetchUrlNormalization !== undefined && typeof options.fetchUrlNormalization !== 'boolean') {
+    throw new TypeError('web search fetchUrlNormalization must be a boolean');
+  }
+  const fetchUrlNormalization = options.fetchUrlNormalization === true;
+  if (fetchUrlNormalization && fetchCache === null) {
+    throw new TypeError('web search fetchUrlNormalization needs a fetchCache');
+  }
   const timeoutMs = options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : options.timeoutMs;
   if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1) {
     throw new TypeError('web search timeoutMs must be a positive integer');
@@ -566,7 +629,8 @@ export function createBfclWebSearchExecutor(
   };
   const errorSamples: string[] = [];
   const stats: BfclWebSearchStats = {
-    searches: 0, cacheHits: 0, fetchUrlRequests: 0, fetchCacheHits: 0, errors: 0, errorKinds, errorSamples,
+    searches: 0, cacheHits: 0, fetchUrlRequests: 0, fetchCacheHits: 0, fetchCacheNormalizedHits: 0,
+    errors: 0, errorKinds, errorSamples,
   };
 
   function recordError(kind: BfclWebSearchErrorKind, message: string): string {
@@ -646,10 +710,12 @@ export function createBfclWebSearchExecutor(
     if (!args.ok) {
       return recordError('fetch_invalid_url', 'Invalid URL or mode in fetch_url_content');
     }
-    const key = `${args.mode}\u0000${args.url}`;
+    const canonicalUrl = fetchUrlNormalization ? normalizeFetchUrl(args.url) : args.url;
+    const key = `${args.mode}\u0000${canonicalUrl}`;
     const cached = fetchCache === null ? undefined : fetchCache.get(key);
     if (cached !== undefined) {
       stats.fetchCacheHits += 1;
+      if (canonicalUrl !== args.url) stats.fetchCacheNormalizedHits += 1;
       return cached;
     }
     const result = await fetchAndRender(args.url, args.mode);

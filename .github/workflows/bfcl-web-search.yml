@@ -86,6 +86,11 @@ on:
         required: false
         default: 'false'
         type: string
+      fetch_url_normalization:
+        description: 'Ablation switch: canonicalize fetch-cache keys so equivalent URL forms (default port, www/mobile host prefix, fragment, trailing slash, parameter order, tracking parameters) share one fetch (true/false); requires fetch_cache and is off by default'
+        required: false
+        default: 'false'
+        type: string
       trace_failures:
         description: 'Record a bounded per-failure tool-call trace (step, tool name, arguments truncated to 120 characters, at most 64 entries) and a repeat-call count in the report'
         required: false
@@ -112,7 +117,7 @@ concurrency:
 jobs:
   bfcl-web-search:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     env:
       # Rate-limit retry policy is pinned in benchmarks/runner-config.json.
       OPERON_LLM_MAX_RETRIES: '4'
@@ -246,6 +251,7 @@ jobs:
           OPERON_WEB_SEARCH_MAX_STEPS: ${{ inputs.max_steps }}
           OPERON_WEB_SEARCH_MAX_CONTENT_CHARS: ${{ inputs.max_content_chars }}
           OPERON_WEB_SEARCH_FETCH_CACHE: ${{ inputs.fetch_cache }}
+          OPERON_WEB_SEARCH_FETCH_URL_NORMALIZATION: ${{ inputs.fetch_url_normalization }}
           OPERON_WEB_SEARCH_TRACE_FAILURES: ${{ inputs.trace_failures }}
           OPERON_WEB_SEARCH_FETCH_DISCIPLINE: ${{ inputs.fetch_discipline }}
           OPERON_WEB_SEARCH_FINALIZE_NUDGE: ${{ inputs.finalize_nudge }}
@@ -264,16 +270,16 @@ jobs:
             const report = JSON.parse(fs.readFileSync('bfcl-web-search-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; max_content_chars ${cfg.maxContentChars}; fetch_cache ${cfg.fetchCache}; trace_failures ${cfg.traceFailures}; fetch_discipline ${cfg.fetchDiscipline}; finalize_nudge ${cfg.finalizeNudge}; searxng ${cfg.searxngUrl} engine ${cfg.searchEngine}; response format prompt SHA-256 ${cfg.responseFormatPromptSha256}`, '');
+              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; max_content_chars ${cfg.maxContentChars}; fetch_cache ${cfg.fetchCache}; fetch_url_normalization ${cfg.fetchUrlNormalization}; trace_failures ${cfg.traceFailures}; fetch_discipline ${cfg.fetchDiscipline}; finalize_nudge ${cfg.finalizeNudge}; searxng ${cfg.searxngUrl} engine ${cfg.searchEngine}; response format prompt SHA-256 ${cfg.responseFormatPromptSha256}`, '');
             if (report.arms) {
               const fmt = (obj) => Object.entries(obj ?? {}).filter(([, v]) => v > 0).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
-              lines.push('| category | total | attempted | passed | failed | notRun | accuracy | steps | tool calls | searches | cache hits | fetches | fetch cache hits | tool errors | error types |',
+              lines.push('| category | total | attempted | passed | failed | notRun | accuracy | steps | tool calls | searches | cache hits | fetches | fetch cache hits | normalized cache hits | tool errors | error types |',
                 '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
               for (const [name, c] of Object.entries(report.arms)) {
                 const counts = {};
                 for (const failure of c.failures ?? []) counts[failure.errorType] = (counts[failure.errorType] ?? 0) + 1;
                 const errors = Object.entries(counts).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
-                lines.push(`| ${name} | ${c.selected} | ${c.attempted} | ${c.passed} | ${c.failed} | ${c.notRun} | ${c.accuracy === null ? 'n/a' : c.accuracy.toFixed(4)} | ${c.steps} | ${c.toolCalls} | ${c.executor?.searches ?? 0} | ${c.executor?.cacheHits ?? 0} | ${c.executor?.fetchUrlRequests ?? 0} | ${c.executor?.fetchCacheHits ?? 0} | ${c.toolErrors ?? 0} | ${errors} |`);
+                lines.push(`| ${name} | ${c.selected} | ${c.attempted} | ${c.passed} | ${c.failed} | ${c.notRun} | ${c.accuracy === null ? 'n/a' : c.accuracy.toFixed(4)} | ${c.steps} | ${c.toolCalls} | ${c.executor?.searches ?? 0} | ${c.executor?.cacheHits ?? 0} | ${c.executor?.fetchUrlRequests ?? 0} | ${c.executor?.fetchCacheHits ?? 0} | ${c.executor?.fetchCacheNormalizedHits ?? 0} | ${c.toolErrors ?? 0} | ${errors} |`);
                 lines.push('', `- ${name} arm tool errors: ${fmt(c.toolErrorKinds)}; executor error kinds: ${fmt(c.executor?.errorKinds)}`);
                 const samples = c.executor?.errorSamples ?? [];
                 if (samples.length > 0) lines.push(`- ${name} error samples: ${samples.map((s) => JSON.stringify(s)).join(' | ')}`);
