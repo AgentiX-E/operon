@@ -1,4 +1,4 @@
-// Test fixture: a host assembly module for `operon-cluster --serve`.
+// Test fixture: an application assembly module for `operon-cluster --serve`.
 //
 // The default export receives the parsed config file (empty object when no
 // config was given) and returns an object with `handle()`, which the binary

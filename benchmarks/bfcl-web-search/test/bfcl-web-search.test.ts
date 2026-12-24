@@ -385,4 +385,29 @@ test('HTML conversion helpers strip non-content and preserve readable structure'
     '## Head\n- First\n[Link](/rel)\nText',
   );
   assert.equal(bfclHtmlToText('<p>   </p>'), '');
+  assert.equal(
+    bfclHtmlToText('<p>Before</p><SCRIPT type="text/javascript">bad()</SCRIPT ><p>After</p>'),
+    'Before\nAfter',
+  );
+  assert.equal(
+    bfclHtmlToText('<p>Keep</p><script title="a > b">leak()</script><p>Tail</p>'),
+    'Keep\nTail',
+  );
+  assert.equal(bfclHtmlToText('<p>Head</p><script>unterminated'), 'Head');
+  assert.equal(bfclHtmlToText('<p>x &amp;lt; y</p>'), 'x &lt; y');
+  assert.equal(bfclHtmlToText('<p>a < b and c > d</p>'), 'a < b and c > d');
+  assert.equal(
+    bfclHtmlToMarkdown('<a href="/x">L<b>abel</b></a><p>Done</p>'),
+    '[Label](/x)\nDone',
+  );
+  assert.match(bfclHtmlToText('<p>a</p><script_>kept()</script_>'), /kept\(\)/);
+  assert.equal(bfclHtmlToText('<script>x</scriptfoo>y</script><p>ok</p>'), 'ok');
+  assert.equal(bfclHtmlToText('<p>a</p><script/>z'), 'a\nz');
+  assert.equal(bfclHtmlToText('<p>a</p><div'), 'a\n<div');
+  assert.equal(bfclHtmlToText('a <'), 'a <');
+  assert.equal(bfclHtmlToText('a<script'), 'a');
+  assert.equal(bfclHtmlToText('a<script>x</script'), 'a');
+  assert.equal(bfclHtmlToText('<p>&#X41; &#1114112; &#xD800; &#65;</p>'), 'A &#1114112; &#xD800; A');
+  assert.equal(bfclHtmlToText("<script type='x'>a</script><p>b</p>"), 'b');
+  assert.equal(bfclHtmlToText('<script>x</script/><p>ok</p>'), 'ok');
 });

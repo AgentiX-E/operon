@@ -1,5 +1,7 @@
 # Host integration guide
 
+> **Terminology.** A *host* in this guide is an application that embeds an Operon library package and injects ports, policies and storage. The repository's runnable assembly roots — `@agentix-e/operon-node`, `@agentix-e/operon-cluster` and `@agentix-e/operon-federation` — are Operon's own host runtimes: they compose `workflow`, `agent`, `skills` and `sandbox`, start without an external host and own their process lifecycle. `@agentix-e/operon-gateway` is a projection-edge library attached to a host application; `examples/host` is an example of that host application's wiring, not a package.
+
 This guide shows how a host service embeds the public Operon packages without
 copying package internals or depending on any one storage, model or review
 backend. Every snippet imports only from built package output and has been run
