@@ -43,6 +43,15 @@ function positiveInt(name, raw) {
   return value;
 }
 
+function nonNegativeInt(name, raw) {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0) {
+    console.error(`${name} must be a non-negative integer`);
+    process.exit(2);
+  }
+  return value;
+}
+
 function readJsonLines(file, expected) {
   const rows = fs.readFileSync(file, 'utf8').split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line));
   if (rows.length !== expected) throw new Error(`${path.basename(file)}: expected ${expected} rows, got ${rows.length}`);
@@ -87,6 +96,10 @@ const maxSteps = positiveInt('maxSteps', option('--max-steps', process.env.OPERO
 const searchRetries = retryOption('searchRetries', process.env.OPERON_SEARCH_MAX_RETRIES, 2, 0);
 const searxngUrl = (option('--searxng-url', process.env.OPERON_SEARXNG_URL ?? '')).trim();
 const searchEngine = (option('--search-engine', process.env.OPERON_SEARXNG_ENGINE ?? 'duckduckgo')).trim();
+const maxContentChars = nonNegativeInt(
+  'maxContentChars',
+  option('--max-content-chars', process.env.OPERON_WEB_SEARCH_MAX_CONTENT_CHARS ?? '0'),
+);
 const apiKey = process.env.DEEPSEEK_API_KEY ?? '';
 
 const rows = readJsonLines(path.join(datasetRoot, DATA_FILE), EXPECTED_ROWS);
@@ -115,6 +128,7 @@ const config = {
   searchRetries,
   searchEngine,
   searxngUrl,
+  maxContentChars,
   responseFormatPromptSha256: createHash('sha256').update(arm.BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT).digest('hex'),
   tools: names,
 };
@@ -142,7 +156,7 @@ if (missing.length > 0) {
       baseUrl: searxngUrl, engine: searchEngine, timeoutMs, maxRetries: searchRetries,
     });
     const executor = bench.createBfclWebSearchExecutor({
-      provider, showSnippet: items[0].showSnippet, timeoutMs,
+      provider, showSnippet: items[0].showSnippet, timeoutMs, maxContentChars,
     });
     const client = pkg.createToolCallClient({
       provider: 'deepseek',
@@ -159,7 +173,7 @@ if (missing.length > 0) {
       maxDelayMs,
     });
     const armReport = await arm.runBfclWebSearchArm({ client, items, executor, maxSteps });
-    arms[category] = { ...armReport, executor: executor.stats() };
+    arms[category] = armReport;
     attempted += armReport.attempted;
     passed += armReport.passed;
   }

@@ -156,7 +156,8 @@
       "timeout_ms": "60000",
       "max_steps": "20",
       "searxng_url": "http://127.0.0.1:8080",
-      "searxng_engine": "duckduckgo"
+      "searxng_engine": "duckduckgo",
+      "max_content_chars": "8000"
     }
   },
   "floors": {
