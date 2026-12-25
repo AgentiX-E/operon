@@ -23,8 +23,9 @@ export const BROWSER_TASK_TOOL_ACT = 'browser_act';
 export const BROWSER_TASK_MAX_RETAINED_IMAGES = 1;
 export const BROWSER_TASK_OMITTED_IMAGE_TEXT = '[earlier screenshot omitted to bound context]';
 export const BROWSER_TASK_SCREENSHOT_PROMPT_ADDENDUM = 'browser_act also accepts kind "screenshot" with no '
-    + 'other fields to capture the current viewport; the image arrives in the next user message, only the most '
-    + 'recent screenshot is kept in history and each screenshot costs one action.';
+    + 'other fields to capture the current viewport; use it when the task needs information the text observation '
+    + 'does not contain, such as a code drawn on a canvas; the image arrives in the next user message, only the '
+    + 'most recent screenshot is kept in history and each screenshot costs one action.';
 export const BROWSER_TASK_SYSTEM_PROMPT = 'You operate a headless web browser through exactly two tools. '
     + 'browser_observe returns the current page as JSON {url, title, nodes, text, truncated}; each node has a stable '
     + 'reference e1..eN with role, name and optional value. browser_act performs one closed action: navigate (url), '

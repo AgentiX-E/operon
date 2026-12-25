@@ -1,8 +1,10 @@
 import type { BrowserObservation } from '@agentix-e/operon-specs';
-export declare const BROWSER_TASK_SCHEMA = "operon.benchmark.browser-tasks/v4";
+export declare const BROWSER_TASK_SCHEMA = "operon.benchmark.browser-tasks/v5";
 export declare const BROWSER_TASK_SITE_PASSWORD = "task-site-passphrase";
 export declare const BROWSER_TASK_MAX_STEPS = 16;
 export declare const BROWSER_TASK_HOME_PATH = "/";
+/** Four-digit code drawn only onto the canvas panel of `/canvas`. */
+export declare const BROWSER_TASK_CANVAS_CODE = "5173";
 export interface BrowserTaskCheck {
     readonly urlIncludes?: string;
     readonly includes?: readonly string[];
