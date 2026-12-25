@@ -6,7 +6,7 @@
 // network access or third-party state; every task is judged by exact page
 // state (URL and rendered text), never by model self-report.
 import { createServer } from 'node:http';
-export const BROWSER_TASK_SCHEMA = 'operon.benchmark.browser-tasks/v3';
+export const BROWSER_TASK_SCHEMA = 'operon.benchmark.browser-tasks/v4';
 export const BROWSER_TASK_SITE_PASSWORD = 'task-site-passphrase';
 export const BROWSER_TASK_MAX_STEPS = 16;
 export const BROWSER_TASK_HOME_PATH = '/';
@@ -216,9 +216,9 @@ export function renderTaskSite(input) {
         const password = form.get('password') ?? '';
         if (user === USER_NAME && password === BROWSER_TASK_SITE_PASSWORD) {
             return {
-                status: 200,
-                headers: { ...HTML_HEADERS, 'set-cookie': `user=${USER_NAME}; Path=/` },
-                html: renderAccount(true, null),
+                status: 303,
+                headers: { ...HTML_HEADERS, location: '/account', 'set-cookie': `user=${USER_NAME}; Path=/` },
+                html: '',
             };
         }
         return { status: 200, headers: HTML_HEADERS, html: renderAccount(false, 'Invalid credentials') };

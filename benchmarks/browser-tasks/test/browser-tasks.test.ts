@@ -43,7 +43,7 @@ function site(input: Partial<TaskSiteInput> & { url: string }): { status: number
 }
 
 test('the closed task set is frozen, uniquely identified and bounded', () => {
-  assert.equal(BROWSER_TASK_SCHEMA, 'operon.benchmark.browser-tasks/v3');
+  assert.equal(BROWSER_TASK_SCHEMA, 'operon.benchmark.browser-tasks/v4');
   assert.equal(BROWSER_TASK_MAX_STEPS > 0, true);
   assert.equal(BROWSER_TASK_HOME_PATH, '/');
   assert.equal(Object.isFrozen(BROWSER_TASKS), true);
@@ -226,9 +226,12 @@ test('the task site rejects unknown routes, non-GET methods and bad logins', () 
     cookie: '',
     body: `user=ada&password=${encodeURIComponent(BROWSER_TASK_SITE_PASSWORD)}`,
   });
-  assert.equal(good.status, 200);
-  assert.match(good.html, /Signed in as ada/);
+  assert.equal(good.status, 303);
+  assert.equal(good.headers.location, '/account');
   assert.equal(good.headers['set-cookie'], 'user=ada; Path=/');
+  assert.equal(good.html, '');
+  const followed = site({ url: '/account', cookie: 'user=ada' });
+  assert.match(followed.html, /Signed in as ada/);
 
   const emptyBody = renderTaskSite({ method: 'POST', url: '/login', cookie: '', body: '' });
   assert.match(emptyBody.html, /Invalid credentials/);
@@ -262,11 +265,14 @@ test('startTaskSite serves the handler over a real loopback connection', async (
 
     const login = await fetch(`${server.origin}/login`, {
       method: 'POST',
+      redirect: 'manual',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: `user=ada&password=${encodeURIComponent(BROWSER_TASK_SITE_PASSWORD)}`,
     });
+    assert.equal(login.status, 303);
+    assert.equal(login.headers.get('location'), '/account');
     assert.equal(login.headers.get('set-cookie'), 'user=ada; Path=/');
-    assert.match(await login.text(), /Signed in as ada/);
+    assert.equal(await login.text(), '');
 
     const missing = await fetch(`${server.origin}/nope`);
     assert.equal(missing.status, 404);
