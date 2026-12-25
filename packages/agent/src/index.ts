@@ -50,7 +50,7 @@ export type {
 
 export type {
   AgentHostBudget, AgentHostAuthority, AgentHostDelegateRequest, AgentHostDelegateResult,
-  AgentHostDelegate, AgentHostPolicy, AgentHostOptions, AgentHostRunOptions, AgentHostTraceEntry,
+  AgentHostDelegateMessage, AgentHostDelegate, AgentHostPolicy, AgentHostOptions, AgentHostRunOptions, AgentHostTraceEntry,
   AgentHostCounts, AgentHostStatus, AgentHostOutcome, AgentHostRuntime,
 } from './host.js';
 export type * from './types.js';

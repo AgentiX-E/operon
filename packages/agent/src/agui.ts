@@ -262,6 +262,17 @@ export function forkViews(outcome: unknown): AguiForkView[] {
   const trace = (outcome as Record<string, unknown>).trace;
   if (!Array.isArray(trace)) return [];
   const views: AguiForkView[] = [];
+  const walkRemote = (aggregate: unknown, prefix: readonly string[]): void => {
+    if (aggregate === null || typeof aggregate !== 'object') return;
+    const branches = (aggregate as Record<string, unknown>).branches;
+    if (!Array.isArray(branches)) return;
+    for (let index = 0; index < branches.length; index += 1) {
+      const branch = branches[index] as Record<string, unknown>;
+      const namespace = [...prefix, `fork.${index}`, branch.id as string];
+      views.push({ namespace, view: { state: branch, finished: true, status: 'completed' } });
+      walkRemote(branch.value, namespace);
+    }
+  };
   const walk = (aggregate: unknown, prefix: readonly string[]): void => {
     if (aggregate === null || typeof aggregate !== 'object') return;
     const branches = (aggregate as Record<string, unknown>).branches;
@@ -273,7 +284,10 @@ export function forkViews(outcome: unknown): AguiForkView[] {
       if (typeof id !== 'string' || id.trim().length === 0) continue;
       const namespace = [...prefix, id];
       views.push({ namespace, view: { state: branch, finished: true, status: 'completed' } });
-      if (branch.side !== 'local') continue;
+      if (branch.side === 'remote') {
+        walkRemote(branch.value, namespace);
+        continue;
+      }
       const value = branch.value;
       if (value === null || typeof value !== 'object') continue;
       const values = (value as Record<string, unknown>).values;

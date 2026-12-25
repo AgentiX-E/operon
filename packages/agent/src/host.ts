@@ -81,11 +81,24 @@ export interface AgentHostDelegateRequest {
   readonly effect: Readonly<Record<string, unknown>>;
 }
 
+/** One streamed assistant token segment returned by a delegate. */
+export interface AgentHostDelegateMessage {
+  readonly delta: string;
+  readonly messageId?: string;
+  readonly role?: string;
+}
+
 export interface AgentHostDelegateResult {
   readonly ok: boolean;
   readonly value?: JsonValue;
   readonly code?: string;
   readonly authority?: AgentHostAuthority;
+  /**
+   * Optional token segments for a successful delegated leaf. The host streams
+   * each segment as a namespaced `TEXT_MESSAGE_CONTENT` event while the branch
+   * runs; journal receipts stay `{ ok, value, authority }`.
+   */
+  readonly messages?: readonly AgentHostDelegateMessage[];
 }
 
 export type AgentHostDelegate = (request: AgentHostDelegateRequest) => unknown;
@@ -234,7 +247,12 @@ function parseConfig(options: unknown): HostConfig {
 }
 
 type ParsedDelegateResult =
-  | { readonly ok: true; readonly value?: JsonValue; readonly authority?: AgentHostAuthority }
+  | {
+    readonly ok: true;
+    readonly value?: JsonValue;
+    readonly authority?: AgentHostAuthority;
+    readonly messages?: readonly AgentHostDelegateMessage[];
+  }
   | { readonly ok: false; readonly code: string };
 
 const DELEGATE_INVALID: ParsedDelegateResult = Object.freeze({
@@ -252,6 +270,30 @@ function parseAuthority(raw: unknown): AgentHostAuthority | 'invalid' | null {
   return Object.freeze({ position, digest });
 }
 
+const DELEGATE_ROLES = Object.freeze(['user', 'assistant', 'system', 'tool']);
+
+function parseDelegateMessages(raw: unknown): readonly AgentHostDelegateMessage[] | 'invalid' | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) return 'invalid';
+  const messages: AgentHostDelegateMessage[] = [];
+  for (const item of raw) {
+    if (!isPlainObject(item)) return 'invalid';
+    if (Object.keys(item).some((key) => !['delta', 'messageId', 'role'].includes(key))) return 'invalid';
+    const delta = item.delta;
+    if (typeof delta !== 'string' || delta.length === 0) return 'invalid';
+    const messageId = item.messageId;
+    if (messageId !== undefined && (typeof messageId !== 'string' || messageId.trim().length === 0)) return 'invalid';
+    const role = item.role;
+    if (role !== undefined && (typeof role !== 'string' || !DELEGATE_ROLES.includes(role))) return 'invalid';
+    messages.push(Object.freeze({
+      delta,
+      ...(messageId !== undefined ? { messageId } : {}),
+      ...(role !== undefined ? { role } : {}),
+    }));
+  }
+  return Object.freeze(messages);
+}
+
 function parseDelegateResult(raw: unknown): ParsedDelegateResult {
   if (!isPlainObject(raw) || typeof raw.ok !== 'boolean') return DELEGATE_INVALID;
   const code = raw.code;
@@ -262,10 +304,13 @@ function parseDelegateResult(raw: unknown): ParsedDelegateResult {
   }
   const authority = parseAuthority(raw.authority);
   if (authority === 'invalid') return DELEGATE_INVALID;
+  const messages = parseDelegateMessages(raw.messages);
+  if (messages === 'invalid') return DELEGATE_INVALID;
   return Object.freeze({
     ok: true,
     ...(raw.value !== undefined ? { value: raw.value as JsonValue } : {}),
     ...(authority !== null ? { authority } : {}),
+    ...(messages !== undefined ? { messages } : {}),
   });
 }
 
@@ -315,6 +360,8 @@ interface ForkRemoteBranch {
   readonly id: string;
   readonly side: 'remote';
   readonly effect: Record<string, unknown>;
+  /** Non-null when the remote branch carries a remote-only fork plan. */
+  readonly fork: ForkPlan | null;
   readonly toolCalls: number;
 }
 
@@ -334,6 +381,7 @@ type ForkParse<T> =
 const forkInput = <T>(): ForkParse<T> => ({ ok: false, code: HOST_ERRORS.FORK_INPUT });
 
 const NESTED_FORK_KEYS = Object.freeze(['kind', 'id', 'branches', 'mode', 'memory']);
+const REMOTE_FORK_KEYS = Object.freeze(['type', 'mode', 'branches', 'memory']);
 
 function parseForkMemory(raw: unknown): ForkMemoryRequest | null | 'invalid' {
   if (raw === null || raw === undefined) return null;
@@ -361,8 +409,13 @@ function forkCostOf(branches: readonly ForkBranch[], hasMemory: boolean): ForkCo
   let needsMemory = hasMemory;
   for (const branch of branches) {
     if (branch.side === 'remote') {
-      delegations += 1;
-      toolCalls += branch.toolCalls;
+      if (branch.fork === null) {
+        delegations += 1;
+        toolCalls += branch.toolCalls;
+      } else {
+        delegations += branch.fork.cost.delegations;
+        toolCalls += branch.fork.cost.toolCalls;
+      }
       continue;
     }
     for (const entry of branch.steps) {
@@ -422,8 +475,26 @@ function parseForkBranch(raw: unknown, depth: number): ForkParse<ForkBranch> {
   }
   if (raw.side === 'remote') {
     if ('steps' in raw || !isPlainObject(raw.effect)) return forkInput();
-    if (raw.effect.type !== 'tool' && raw.effect.type !== 'run') return forkInput();
-    return { ok: true, value: { id, side: 'remote', effect: raw.effect, toolCalls: raw.effect.type === 'tool' ? 1 : 0 } };
+    const effect = raw.effect;
+    if (effect.type === 'tool' || effect.type === 'run') {
+      return {
+        ok: true,
+        value: { id, side: 'remote', effect, fork: null, toolCalls: effect.type === 'tool' ? 1 : 0 },
+      };
+    }
+    if (effect.type === 'fork') {
+      if (Object.keys(effect).some((key) => !REMOTE_FORK_KEYS.includes(key))) return forkInput();
+      if (depth >= MAX_FORK_DEPTH) return { ok: false, code: HOST_ERRORS.FORK_DEPTH };
+      const nested = parseForkBody(effect, depth + 1);
+      if (!nested.ok) return nested;
+      if (nested.value.memory !== null) return forkInput();
+      if (nested.value.branches.some((branch) => branch.side !== 'remote')) return forkInput();
+      return {
+        ok: true,
+        value: { id, side: 'remote', effect, fork: nested.value, toolCalls: nested.value.cost.toolCalls },
+      };
+    }
+    return forkInput();
   }
   return forkInput();
 }
@@ -435,8 +506,17 @@ function parseForkEffect(effect: Record<string, unknown>): ForkParse<ForkPlan> {
 /** Nested fork effects inside a local branch tree, in declaration order. */
 function nestedForkEffects(plan: ForkPlan): Array<Record<string, unknown>> {
   const effects: Array<Record<string, unknown>> = [];
+  const collectRemote = (remote: ForkPlan): void => {
+    for (const branch of remote.branches as readonly ForkRemoteBranch[]) {
+      if (branch.fork === null) effects.push(branch.effect);
+      else collectRemote(branch.fork);
+    }
+  };
   for (const branch of plan.branches) {
-    if (branch.side === 'remote') continue;
+    if (branch.side === 'remote') {
+      if (branch.fork !== null) collectRemote(branch.fork);
+      continue;
+    }
     for (const entry of branch.steps) {
       if (entry.kind === 'step') continue;
       effects.push(entry.effect);
@@ -617,6 +697,90 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
           return result;
         };
 
+        const emitBranchMessages = (namespace: readonly string[], result: ParsedDelegateResult): void => {
+          if (!result.ok || result.messages === undefined) return;
+          const fallbackId = namespace.join('/');
+          for (const message of result.messages) {
+            emitEvent({
+              type: 'TEXT_MESSAGE_CONTENT',
+              runId: config.runId,
+              namespace,
+              messageId: message.messageId ?? fallbackId,
+              role: message.role ?? 'assistant',
+              delta: message.delta,
+            });
+          }
+        };
+
+        interface RemoteForkOutcome {
+          readonly value: JsonValue;
+          readonly failed: boolean;
+        }
+
+        /**
+         * Expand a remote-only fork plan into leaf delegations. Leaves keep
+         * path-scoped idempotency keys (`[...planPath, 'fork.<index>', id]`)
+         * and namespaced lifecycle events; the plan folds its branch records
+         * in declaration order into the same fork aggregate schema.
+         */
+        const executeRemoteFork = async (
+          plan: ForkPlan,
+          planPath: readonly string[],
+        ): Promise<RemoteForkOutcome> => {
+          const branches = plan.branches as readonly ForkRemoteBranch[];
+          const runBranch = async (
+            branch: ForkRemoteBranch,
+            index: number,
+          ): Promise<{ readonly record: Record<string, JsonValue>; readonly failed: boolean }> => {
+            const leafPath = [...planPath, `fork.${index}`];
+            const namespace = [...leafPath, branch.id];
+            emitEvent({ type: 'RUN_STARTED', runId: config.runId, namespace });
+            if (branch.fork !== null) {
+              const nested = await executeRemoteFork(branch.fork, namespace);
+              const record = { id: branch.id, side: 'remote', value: nested.value } as Record<string, JsonValue>;
+              emitEvent({
+                type: 'STATE_SNAPSHOT', runId: config.runId, namespace, snapshot: record as unknown as JsonValue,
+              });
+              emitEvent({
+                type: 'RUN_FINISHED', runId: config.runId, namespace,
+                status: nested.failed ? 'failed' : 'completed',
+              });
+              return { record, failed: nested.failed };
+            }
+            const result = await dispatchRemote(leafPath, branch.id, branch.effect);
+            emitBranchMessages(namespace, result);
+            const record = {
+              id: branch.id,
+              side: 'remote',
+              opId: remoteBranchOpId(config.runId, pc, stepDigest, leafPath, branch.id),
+              value: result.ok ? (result.value ?? null) : null,
+            } as Record<string, JsonValue>;
+            emitEvent({
+              type: 'STATE_SNAPSHOT', runId: config.runId, namespace, snapshot: record as unknown as JsonValue,
+            });
+            emitEvent({
+              type: 'RUN_FINISHED', runId: config.runId, namespace,
+              status: result.ok ? 'completed' : 'failed',
+            });
+            return { record, failed: !result.ok };
+          };
+          const entries: Array<{ readonly record: Record<string, JsonValue>; readonly failed: boolean }> = [];
+          if (plan.mode === 'parallel') {
+            entries.push(...await Promise.all(branches.map((branch, index) => runBranch(branch, index))));
+          } else {
+            for (let index = 0; index < branches.length; index += 1) {
+              entries.push(await runBranch(branches[index]!, index));
+            }
+          }
+          const value = {
+            schema: 'operon.agent.fork/1',
+            mode: plan.mode,
+            branches: entries.map((entry) => entry.record),
+            memory: null,
+          } as unknown as JsonValue;
+          return { value, failed: entries.some((entry) => entry.failed) };
+        };
+
         const executeFork = async (plan: ForkPlan, forkPath: readonly string[]): Promise<JsonValue> => {
           const memoryTask: Promise<MemoryRecallOutcome | null> = plan.memory === null
             ? Promise.resolve(null)
@@ -625,7 +789,24 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
             const namespace = [...forkPath, branch.id];
             if (branch.side === 'remote') {
               emitEvent({ type: 'RUN_STARTED', runId: config.runId, namespace });
+              if (branch.fork !== null) {
+                const expanded = await executeRemoteFork(branch.fork, namespace);
+                const record = {
+                  id: branch.id,
+                  side: 'remote',
+                  value: expanded.value,
+                } as Record<string, JsonValue>;
+                emitEvent({
+                  type: 'STATE_SNAPSHOT', runId: config.runId, namespace, snapshot: record as unknown as JsonValue,
+                });
+                emitEvent({
+                  type: 'RUN_FINISHED', runId: config.runId, namespace,
+                  status: expanded.failed ? 'failed' : 'completed',
+                });
+                return record;
+              }
               const result = await dispatchRemote(forkPath, branch.id, branch.effect);
+              emitBranchMessages(namespace, result);
               const record = {
                 id: branch.id,
                 side: 'remote',
@@ -686,9 +867,26 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
 
         const aggregate = await executeFork(fork, []);
         const receipts: Array<{ readonly result: ParsedDelegateResult }> = [];
+        const collectRemoteForkReceipts = (plan: ForkPlan, planPath: readonly string[]): void => {
+          const branches = plan.branches as readonly ForkRemoteBranch[];
+          for (let index = 0; index < branches.length; index += 1) {
+            const branch = branches[index]!;
+            const namespace = [...planPath, `fork.${index}`, branch.id];
+            if (branch.fork !== null) {
+              collectRemoteForkReceipts(branch.fork, namespace);
+              continue;
+            }
+            const opId = remoteBranchOpId(config.runId, pc, stepDigest, [...planPath, `fork.${index}`], branch.id);
+            receipts.push({ result: results.get(opId) as ParsedDelegateResult });
+          }
+        };
         const collectReceipts = (plan: ForkPlan, planPath: readonly string[]): void => {
           for (const branch of plan.branches) {
             if (branch.side === 'remote') {
+              if (branch.fork !== null) {
+                collectRemoteForkReceipts(branch.fork, [...planPath, branch.id]);
+                continue;
+              }
               const opId = remoteBranchOpId(config.runId, pc, stepDigest, planPath, branch.id);
               receipts.push({ result: results.get(opId) as ParsedDelegateResult });
               continue;
