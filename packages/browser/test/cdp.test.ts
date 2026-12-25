@@ -11,8 +11,8 @@ import {
   createCdpClient,
   createCdpPageSession,
   handleCdpMessage,
-} from '../dist/index.js';
-import type { CdpClient, CdpPendingCall, CdpTransport } from '../dist/index.js';
+} from '../dist/page-control.js';
+import type { CdpClient, CdpPendingCall, CdpTransport } from '../dist/page-control.js';
 import type { BrowserScreenshot, BrowserSession } from '@agentix-e/operon-specs';
 
 interface PendingCall extends CdpPendingCall {

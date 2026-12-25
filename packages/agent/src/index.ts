@@ -13,6 +13,7 @@
 // Access:    createPreplanGate, AccessGateError
 // Memory:    createMemoryRuntime, fromAnswer, createReferenceMemoryProvider,
 //            MemoryError
+// Host:      createAgentHost, AgentHostError, HOST_ERRORS, HOST_GENESIS
 
 export { createAgent, createWorker, AgentConfigError } from './assembly.js';
 export {
@@ -34,6 +35,7 @@ export { createOutboxEntry, planOutbox, dispatchOutbox, OUTBOX_ERRORS } from './
 export { hash, canonical } from './hash.js';
 export { createPreplanGate, AccessGateError } from './access.js';
 export { createMemoryRuntime, fromAnswer, createReferenceMemoryProvider, MemoryError } from './memory.js';
+export { createAgentHost, AgentHostError, HOST_ERRORS, HOST_GENESIS } from './host.js';
 export type {
   MemoryProvider, MemoryRecallRequest, MemoryProposeRequest, MemoryTicketReference,
   MemoryRecallOutcome, MemoryEnvelope, MemoryDegraded, MemoryItem, MemoryCounts,
@@ -43,4 +45,9 @@ export type {
   MemoryLocalStatus, ReferenceMemoryProviderOptions, ReferenceMemoryTicket,
 } from './memory.js';
 
+export type {
+  AgentHostBudget, AgentHostAuthority, AgentHostDelegateRequest, AgentHostDelegateResult,
+  AgentHostDelegate, AgentHostPolicy, AgentHostOptions, AgentHostRunOptions, AgentHostTraceEntry,
+  AgentHostCounts, AgentHostStatus, AgentHostOutcome, AgentHostRuntime,
+} from './host.js';
 export type * from './types.js';

@@ -6,7 +6,7 @@ import {
   BROWSER_ERRORS, BROWSER_SCREENSHOT_SCHEMA, BROWSER_SNAPSHOT_SCHEMA,
 } from '@agentix-e/operon-specs';
 import type { BrowserAction, BrowserSession } from '@agentix-e/operon-specs';
-import { BrowserError, createWebDriverBrowserProvider } from '../dist/index.js';
+import { BrowserError, createWebDriverBrowserProvider } from '../dist/page-control.js';
 
 const ELEMENT_KEY = 'element-6066-11e4-a52e-4f735466cecf';
 const SESSION = 'session-1';

@@ -15,7 +15,7 @@
   "engines": {
     "node": ">=20"
   },
-  "description": "Operon browser axis: provider-neutral page-control runtime with bounded observations, element references, secret redaction and a chained action trace, plus a dependency-free Chrome DevTools Protocol provider, a W3C WebDriver provider for CDP-disabled Chrome and other browsers, and headless browser and driver launchers.",
+  "description": "Operon browser axis: the browser-side agent runtime that runs an Operon agent host in a normal browser tab or worker without CDP, with a near/far memory provider and a gateway delegate transport; the optional page-control capability (CDP and W3C WebDriver providers plus launchers) is exported from ./page-control.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
@@ -25,9 +25,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./page-control": {
+      "types": "./dist/page-control.d.ts",
+      "default": "./dist/page-control.js"
     }
   },
   "dependencies": {
+    "@agentix-e/operon-agent": "0.1.0",
     "@agentix-e/operon-specs": "0.1.0"
   },
   "files": [

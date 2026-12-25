@@ -13,7 +13,7 @@ import {
   findWebDriverExecutable,
   launchBrowserProcess,
   launchWebDriverProcess,
-} from '../dist/index.js';
+} from '../dist/page-control.js';
 
 function scratchDir(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));

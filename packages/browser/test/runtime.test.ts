@@ -7,7 +7,7 @@ import {
 } from '@agentix-e/operon-specs';
 import {
   BrowserError, createBrowserRuntime, browserObservationDigest, verifyBrowserTrace, toBrowserError,
-} from '../dist/index.js';
+} from '../dist/page-control.js';
 import { BROWSER_TRACE_GENESIS } from '../dist/hash.js';
 
 function baseObservation(overrides: Record<string, unknown> = {}): BrowserObservation {

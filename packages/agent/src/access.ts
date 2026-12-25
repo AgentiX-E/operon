@@ -9,7 +9,6 @@
 // records the same denials without blocking; it is explicit, never a silent
 // fallback to allow.
 
-import { createHash } from 'node:crypto';
 import {
   ACCESS_DENIAL_SCHEMA, ACCESS_ERRORS, ACCESS_MODES, AccessError, DenialLedger,
   buildDenialRecord, checkParameterProvenance, denialSpan, normalizeAccessMappingRevision,
@@ -20,12 +19,13 @@ import type {
   ParameterProvenanceFailure,
 } from '@agentix-e/operon-specs';
 import { canonical } from './hash.js';
+import { sha256Hex } from './sha256.js';
 import type {
   PreplanCallInput, PreplanCallResult, PreplanGate, PreplanGateConfig, PreplanMappingStore,
   PreplanPlanInput, PreplanPlanResult,
 } from './types.js';
 
-const canonicalHash = (canonicalJson: string): string => createHash('sha256').update(canonicalJson).digest('hex');
+const canonicalHash = (canonicalJson: string): string => sha256Hex(canonicalJson);
 const isObject = (value: unknown): value is Record<string, unknown> => (
   value !== null && typeof value === 'object' && !Array.isArray(value)
 );

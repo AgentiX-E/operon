@@ -1,0 +1,404 @@
+// Host-neutral agent host runtime.
+//
+// One kernel serves every host: a browser worker, a Node worker, a cluster
+// member or a federation site. The host injects only the ports it owns — a
+// delegate transport for server-authoritative effects, an optional memory
+// runtime and optional policy hooks — and the kernel drives the pure loop
+// primitives (`interpretStep`, `runGates`, `commitBatch`) with a deterministic
+// trace.
+//
+// Dual-loop authority: the server journal is authoritative. A delegated effect
+// carries a deterministic idempotency key derived from the run, the pc and the
+// step digest; the server accepts or rejects it, and its receipt (position and
+// digest) rebases the local journal. A stale server receipt (behind the local
+// position) is a conflict, never a silent rollback. Delegation results are
+// cached per operation key, so re-running the same program never repeats a
+// server side effect.
+//
+// The kernel never imports a runtime builtin: it is safe to bundle for a
+// browser tab or a worker.
+
+import type { JsonValue } from '@agentix-e/operon-specs';
+import { commitBatch, interpretStep, runGates } from './loop.js';
+import { hash } from './hash.js';
+import type { CompiledProgram, LoopState } from './types.js';
+import type { MemoryRecallOutcome, MemoryProposeOutcome, MemoryRuntime } from './memory.js';
+
+export const HOST_ERRORS = Object.freeze({
+  CONFIG: 'E_AGENT_HOST_CONFIG',
+  DELEGATE_FAILED: 'E_AGENT_HOST_DELEGATE_FAILED',
+  DELEGATE_RESULT: 'E_AGENT_HOST_DELEGATE_RESULT',
+  DELEGATION_BUDGET: 'E_AGENT_HOST_DELEGATION_BUDGET',
+  AUTHORITY_STALE: 'E_AGENT_HOST_AUTHORITY_STALE',
+});
+
+export const HOST_GENESIS = 'GENESIS';
+
+export class AgentHostError extends Error {
+  code: string;
+  details: Record<string, unknown>;
+
+  constructor(code: string, message: string, details: Record<string, unknown> = {}) {
+    super(message);
+    this.name = 'AgentHostError';
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export interface AgentHostBudget {
+  readonly maxSteps?: number;
+  readonly maxToolCalls?: number;
+  readonly maxDelegations?: number;
+}
+
+export interface AgentHostAuthority {
+  readonly position: number;
+  readonly digest: string;
+}
+
+export interface AgentHostDelegateRequest {
+  readonly opId: string;
+  readonly runId: string;
+  readonly pc: number;
+  readonly step: Readonly<Record<string, unknown>>;
+  readonly effect: Readonly<Record<string, unknown>>;
+}
+
+export interface AgentHostDelegateResult {
+  readonly ok: boolean;
+  readonly value?: JsonValue;
+  readonly code?: string;
+  readonly authority?: AgentHostAuthority;
+}
+
+export type AgentHostDelegate = (request: AgentHostDelegateRequest) => unknown;
+
+export interface AgentHostPolicy {
+  allow(effect: unknown): boolean;
+}
+
+export interface AgentHostOptions {
+  readonly runId: string;
+  readonly program?: CompiledProgram | null;
+  readonly delegate: AgentHostDelegate;
+  readonly memory?: MemoryRuntime | null;
+  readonly limits?: AgentHostBudget;
+  readonly policy?: AgentHostPolicy | null;
+}
+
+export interface AgentHostRunOptions {
+  readonly program?: CompiledProgram | null;
+  readonly state?: unknown;
+}
+
+export interface AgentHostTraceEntry {
+  readonly pc: number;
+  readonly stepDigest: string;
+  readonly effectType: string;
+  readonly route: 'local' | 'delegated';
+  readonly opId: string | null;
+  readonly value: JsonValue;
+  readonly position: number;
+  readonly digest: string;
+  readonly authority: AgentHostAuthority | null;
+}
+
+export interface AgentHostCounts {
+  readonly steps: number;
+  readonly delegated: number;
+  readonly commits: number;
+}
+
+export type AgentHostStatus = 'completed' | 'refused' | 'failed';
+
+export interface AgentHostOutcome {
+  readonly ok: boolean;
+  readonly status: AgentHostStatus;
+  readonly code: string | null;
+  readonly state: LoopState;
+  readonly trace: readonly AgentHostTraceEntry[];
+  readonly journal: AgentHostAuthority;
+  readonly counts: AgentHostCounts;
+}
+
+export interface AgentHostRuntime {
+  readonly contract: 'operon.agent.host';
+  readonly runId: string;
+  readonly hasMemory: boolean;
+  run(options?: AgentHostRunOptions): Promise<AgentHostOutcome>;
+  recall(input: unknown): Promise<MemoryRecallOutcome | null>;
+  propose(input: unknown): Promise<MemoryProposeOutcome | null>;
+}
+
+interface HostConfig {
+  readonly runId: string;
+  readonly program: CompiledProgram | null;
+  readonly delegate: AgentHostDelegate;
+  readonly memory: MemoryRuntime | null;
+  readonly limits: AgentHostBudget;
+  readonly policy: AgentHostPolicy | null;
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function configFail(message: string, details: Record<string, unknown> = {}): never {
+  throw new AgentHostError(HOST_ERRORS.CONFIG, message, details);
+}
+
+function isProgram(value: unknown): value is CompiledProgram {
+  return isPlainObject(value)
+    && typeof value.digest === 'string'
+    && value.digest.trim().length > 0
+    && Array.isArray(value.instructions);
+}
+
+function parseBudget(raw: unknown): AgentHostBudget {
+  if (raw === undefined) return Object.freeze({});
+  if (!isPlainObject(raw)) configFail('limits must be an object');
+  const unknown = Object.keys(raw).filter((key) => !['maxSteps', 'maxToolCalls', 'maxDelegations'].includes(key));
+  if (unknown.length > 0) configFail('limits have unknown fields', { unknown });
+  const budget: Record<string, number> = {};
+  for (const key of ['maxSteps', 'maxToolCalls', 'maxDelegations'] as const) {
+    const value = raw[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+      configFail(`limits.${key} must be a non-negative integer`);
+    }
+    budget[key] = value;
+  }
+  return Object.freeze(budget);
+}
+
+function parseConfig(options: unknown): HostConfig {
+  if (!isPlainObject(options)) configFail('createAgentHost needs an options object');
+  const unknown = Object.keys(options)
+    .filter((key) => !['runId', 'program', 'delegate', 'memory', 'limits', 'policy'].includes(key));
+  if (unknown.length > 0) configFail('createAgentHost options have unknown fields', { unknown });
+  const runId = options.runId;
+  if (typeof runId !== 'string' || runId.trim().length === 0) configFail('runId must be a non-empty string');
+  const program = options.program ?? null;
+  if (program !== null && !isProgram(program)) configFail('program must be null or a compiled program');
+  const delegate = options.delegate;
+  if (typeof delegate !== 'function') configFail('delegate must be a function');
+  const memory = options.memory ?? null;
+  if (memory !== null) {
+    if (!isPlainObject(memory) || memory.contract !== 'operon.memory.provider'
+      || typeof memory.recall !== 'function' || typeof memory.propose !== 'function') {
+      configFail('memory must be a memory runtime');
+    }
+  }
+  const rawPolicy = options.policy ?? null;
+  if (rawPolicy !== null && (!isPlainObject(rawPolicy) || typeof rawPolicy.allow !== 'function')) {
+    configFail('policy must expose an allow function');
+  }
+  return {
+    runId,
+    program,
+    delegate: delegate as AgentHostDelegate,
+    memory: memory as MemoryRuntime | null,
+    limits: parseBudget(options.limits),
+    policy: rawPolicy as AgentHostPolicy | null,
+  };
+}
+
+type ParsedDelegateResult =
+  | { readonly ok: true; readonly value?: JsonValue; readonly authority?: AgentHostAuthority }
+  | { readonly ok: false; readonly code: string };
+
+const DELEGATE_INVALID: ParsedDelegateResult = Object.freeze({
+  ok: false,
+  code: HOST_ERRORS.DELEGATE_RESULT,
+});
+
+function parseAuthority(raw: unknown): AgentHostAuthority | 'invalid' | null {
+  if (raw === undefined || raw === null) return null;
+  if (!isPlainObject(raw)) return 'invalid';
+  const position = raw.position;
+  const digest = raw.digest;
+  if (typeof position !== 'number' || !Number.isInteger(position) || position < 0) return 'invalid';
+  if (typeof digest !== 'string' || digest.trim().length === 0) return 'invalid';
+  return Object.freeze({ position, digest });
+}
+
+function parseDelegateResult(raw: unknown): ParsedDelegateResult {
+  if (!isPlainObject(raw) || typeof raw.ok !== 'boolean') return DELEGATE_INVALID;
+  const code = raw.code;
+  if (code !== undefined && typeof code !== 'string') return DELEGATE_INVALID;
+  if (!(raw.ok as boolean)) {
+    const failure = code as string | undefined;
+    return Object.freeze({ ok: false, code: failure === undefined ? HOST_ERRORS.DELEGATE_FAILED : failure });
+  }
+  const authority = parseAuthority(raw.authority);
+  if (authority === 'invalid') return DELEGATE_INVALID;
+  return Object.freeze({
+    ok: true,
+    ...(raw.value !== undefined ? { value: raw.value as JsonValue } : {}),
+    ...(authority !== null ? { authority } : {}),
+  });
+}
+
+const emptyState = (): LoopState => ({
+  pc: 0,
+  values: {},
+  effects: [],
+  steps: 0,
+  toolCalls: 0,
+  done: false,
+});
+
+function finish(
+  ok: boolean,
+  status: AgentHostStatus,
+  code: string | null,
+  state: LoopState,
+  trace: AgentHostTraceEntry[],
+  journal: AgentHostAuthority,
+  delegated: number,
+  commits: number,
+): AgentHostOutcome {
+  const counts: AgentHostCounts = Object.freeze({ steps: state.steps, delegated, commits });
+  return Object.freeze({
+    ok,
+    status,
+    code,
+    state,
+    trace: Object.freeze([...trace]),
+    journal,
+    counts,
+  });
+}
+
+/**
+ * Create a host-neutral agent host runtime. The returned runtime can run a
+ * compiled program any number of times; delegation results and commit receipts
+ * are cached per operation key so a retry replays instead of repeating side
+ * effects.
+ */
+export function createAgentHost(options: unknown): AgentHostRuntime {
+  const config = parseConfig(options);
+  const delegateCache = new Map<string, ParsedDelegateResult>();
+  const commitSeen = new Map<string, { ok: true; replayed: boolean; position: number; digest: string }>();
+  const limitsForGates = {
+    ...(config.limits.maxSteps !== undefined ? { maxSteps: config.limits.maxSteps } : {}),
+    ...(config.limits.maxToolCalls !== undefined ? { maxToolCalls: config.limits.maxToolCalls } : {}),
+  };
+
+  const invokeDelegate = async (request: AgentHostDelegateRequest): Promise<ParsedDelegateResult> => {
+    let raw: unknown;
+    try {
+      raw = await config.delegate(request);
+    } catch {
+      return Object.freeze({ ok: false, code: HOST_ERRORS.DELEGATE_FAILED });
+    }
+    return parseDelegateResult(raw);
+  };
+
+  const run = async (runOptions: unknown = {}): Promise<AgentHostOutcome> => {
+    if (!isPlainObject(runOptions)) configFail('run options must be an object');
+    const unknown = Object.keys(runOptions).filter((key) => key !== 'program' && key !== 'state');
+    if (unknown.length > 0) configFail('run options have unknown fields', { unknown });
+    const programOption = runOptions.program;
+    if (programOption !== undefined && programOption !== null && !isProgram(programOption)) {
+      configFail('program must be null or a compiled program');
+    }
+    const program = programOption === undefined ? config.program : (programOption as CompiledProgram | null);
+    const instructions = program === null ? [] : program.instructions;
+    let state = (runOptions.state === undefined ? emptyState() : runOptions.state) as LoopState;
+    if (!isPlainObject(state)) configFail('state must be an object');
+    let journal: AgentHostAuthority = Object.freeze({ position: 0, digest: HOST_GENESIS });
+    const trace: AgentHostTraceEntry[] = [];
+    let delegated = 0;
+    let commits = 0;
+
+    while (state.done !== true && state.pc < instructions.length) {
+      const pc = state.pc;
+      const step = instructions[pc]!;
+      const stepDigest = hash(step);
+      const interpreted = interpretStep(state, step, program);
+      if (interpreted.fault !== null) {
+        return finish(false, 'failed', interpreted.fault, interpreted.state, trace, journal, delegated, commits);
+      }
+      const gates = runGates({
+        state: interpreted.state,
+        effect: interpreted.effect as Record<string, unknown>,
+        limits: limitsForGates,
+        policy: config.policy,
+      });
+      if (!gates.ok) {
+        return finish(false, 'refused', gates.first!.code, interpreted.state, trace, journal, delegated, commits);
+      }
+      const effect = interpreted.effect as Record<string, unknown>;
+      const routed = effect.type === 'tool' || effect.type === 'run' ? 'delegated' : 'local';
+      let value: JsonValue = null;
+      let authority: AgentHostAuthority | null = null;
+      let opId: string | null = null;
+      if (routed === 'delegated') {
+        if (config.limits.maxDelegations !== undefined && delegated >= config.limits.maxDelegations) {
+          return finish(false, 'refused', HOST_ERRORS.DELEGATION_BUDGET, interpreted.state, trace, journal, delegated, commits);
+        }
+        delegated += 1;
+        opId = hash({ runId: config.runId, pc, stepDigest });
+        const cached = delegateCache.get(opId);
+        const result = cached ?? await invokeDelegate({ opId, runId: config.runId, pc, step, effect });
+        if (cached === undefined) delegateCache.set(opId, result);
+        if (!result.ok) {
+          return finish(false, 'failed', result.code, interpreted.state, trace, journal, delegated, commits);
+        }
+        value = result.value ?? null;
+        authority = result.authority ?? null;
+      }
+      const nextState: LoopState = routed === 'delegated'
+        ? { ...interpreted.state, values: { ...interpreted.state.values, [`step.${pc}`]: value } }
+        : interpreted.state;
+      // commitBatch cannot refuse here by construction: expectedPosition is the
+      // journal position and the batch always carries the step, so the CAS
+      // precondition holds. Conflict semantics stay tested in loop.test.ts.
+      const receipt = commitBatch({
+        state: journal,
+        expectedPosition: journal.position,
+        batch: [{ pc, stepDigest, route: routed, effect, value }],
+        idempotencyKey: hash({ runId: config.runId, pc, stepDigest }),
+        seen: commitSeen,
+      }) as Extract<ReturnType<typeof commitBatch>, { ok: true }>;
+      commits += 1;
+      let entryAuthority: AgentHostAuthority | null = null;
+      if (authority !== null) {
+        if (authority.position < receipt.position) {
+          return finish(false, 'failed', HOST_ERRORS.AUTHORITY_STALE, nextState, trace, journal, delegated, commits);
+        }
+        entryAuthority = authority;
+        journal = authority;
+      } else {
+        journal = Object.freeze({ position: receipt.position, digest: receipt.digest });
+      }
+      trace.push(Object.freeze({
+        pc,
+        stepDigest,
+        effectType: effect.type as string,
+        route: routed,
+        opId,
+        value,
+        position: receipt.position,
+        digest: receipt.digest,
+        authority: entryAuthority,
+      }));
+      state = nextState;
+    }
+    return finish(true, 'completed', null, state, trace, journal, delegated, commits);
+  };
+
+  return Object.freeze({
+    contract: 'operon.agent.host' as const,
+    runId: config.runId,
+    hasMemory: config.memory !== null,
+    run,
+    recall: async (input: unknown): Promise<MemoryRecallOutcome | null> => (
+      config.memory === null ? null : config.memory.recall(input)
+    ),
+    propose: async (input: unknown): Promise<MemoryProposeOutcome | null> => (
+      config.memory === null ? null : config.memory.propose(input)
+    ),
+  });
+}

@@ -22,7 +22,7 @@ import {
   createCdpBrowserProvider,
   findBrowserExecutable,
   launchBrowserProcess,
-} from '@agentix-e/operon-browser';
+} from '@agentix-e/operon-browser/page-control';
 import {
   BROWSER_TASK_ARM_SCHEMA,
   BROWSER_TASK_MAX_RETAINED_IMAGES,

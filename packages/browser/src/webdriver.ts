@@ -321,11 +321,19 @@ export interface WebDriverBrowserProvider extends Omit<BrowserProvider, 'open'> 
  * host concern; a browser launched this way does not need CDP or a debugging
  * port, and any browser with a W3C driver is supported.
  */
+// Strip trailing slashes without a backtracking regex: the endpoint is
+// caller-controlled input, and `/\/+$/` is polynomial on long slash runs.
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 0x2f) end -= 1;
+  return value.slice(0, end);
+}
+
 export function createWebDriverBrowserProvider(
   options: WebDriverBrowserProviderOptions,
 ): WebDriverBrowserProvider {
   if (!isRecord(options)) throw new TypeError('WebDriver provider options must be an object');
-  const endpoint = typeof options.endpoint === 'string' ? options.endpoint.replace(/\/+$/, '') : '';
+  const endpoint = typeof options.endpoint === 'string' ? trimTrailingSlashes(options.endpoint) : '';
   if (endpoint === '') throw new TypeError('WebDriver endpoint must be a non-empty string');
   const browserName = options.browserName ?? DEFAULT_BROWSER;
   if (typeof browserName !== 'string' || browserName === '') {

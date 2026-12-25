@@ -79,6 +79,42 @@ for (const pkg of PACKAGES) {
   }
 }
 
+// Browser-safety: the agent kernel and the browser runtime entry must stay
+// free of Node builtins, so an Operon agent host runs unchanged in a tab or a
+// worker. The gate walks the module graph rather than trusting the entry file.
+const importClauseRe = /(?:from\s+|import\s*\(\s*|import\s+)['"]([^'"]+)['"]/g;
+function moduleGraph(entry) {
+  const seen = new Set();
+  const stack = [entry];
+  while (stack.length > 0) {
+    const file = stack.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const source = readFileSync(file, 'utf8');
+    for (const match of source.matchAll(importClauseRe)) {
+      const spec = match[1];
+      if (!spec.startsWith('./') && !spec.startsWith('../')) continue;
+      const target = resolve(dirname(file), spec.replace(/\.js$/, '.ts'));
+      if (existsSync(target)) stack.push(target);
+    }
+  }
+  return seen;
+}
+function assertBrowserSafe(entry, label) {
+  for (const file of moduleGraph(entry)) {
+    const source = readFileSync(file, 'utf8');
+    for (const match of source.matchAll(importClauseRe)) {
+      if (match[1].startsWith('node:')) {
+        failures.push(`${label}: ${file.slice(root.length + 1)} imports Node builtin ${match[1]}`);
+      }
+    }
+  }
+}
+assertBrowserSafe(join(root, 'packages', 'browser', 'src', 'index.ts'), 'browser runtime');
+for (const file of readdirSync(join(root, 'packages', 'agent', 'src'), { recursive: true }).filter((f) => f.endsWith('.ts'))) {
+  assertBrowserSafe(join(root, 'packages', 'agent', 'src', file), 'agent browser-safe');
+}
+
 // Benchmark harnesses are allowed to consume the product through its public
 // package entry points only. A benchmark that reaches into `packages/*/src`,
 // or imports the private sandbox/workflow/node/cluster/federation packages,
@@ -88,6 +124,7 @@ const BENCHMARK_ALLOWED_PRODUCT = new Set([
   '@agentix-e/operon-skills',
   '@agentix-e/operon-agent',
   '@agentix-e/operon-browser',
+  '@agentix-e/operon-browser/page-control',
   '@agentix-e/operon-specs',
 ]);
 const benchmarkRoot = join(root, 'benchmarks');
@@ -120,7 +157,7 @@ const expectedDeps = {
   sandbox: ["@agentix-e/operon-specs"],
   skills: ["@agentix-e/operon-specs"],
   agent: ["@agentix-e/operon-specs"],
-  browser: ["@agentix-e/operon-specs"],
+  browser: ["@agentix-e/operon-agent", "@agentix-e/operon-specs"],
   gateway: ["@agentix-e/operon-specs"],
   node: ["@agentix-e/db-node", "@agentix-e/operon-specs"],
   cluster: ["@agentix-e/db-cluster", "@agentix-e/operon-specs"],
@@ -337,11 +374,8 @@ const required = {
     'createStaffProxy',
     'createStaffProxyClient',
   ],
-  browser: ['BrowserError', 'BROWSER_ERRORS', 'BROWSER_PROVIDER_CONTRACT', 'BROWSER_SNAPSHOT_SCHEMA',
-    'BROWSER_ACTIONS', 'BROWSER_KEYS', 'BROWSER_LIMITS', 'createBrowserRuntime',
-    'browserObservationDigest', 'verifyBrowserTrace', 'handleCdpMessage', 'createCdpClient',
-    'buildObservationNodes', 'createCdpPageSession', 'createCdpBrowserProvider',
-    'findBrowserExecutable', 'browserArgs', 'launchBrowserProcess', 'BROWSER_BINARY_NAMES'],
+  browser: ['BrowserError', 'BROWSER_ERRORS', 'createBrowserAgentRuntime',
+    'createBrowserMemoryProvider', 'createWebStorageStore', 'createGatewayDelegateTransport'],
   workflow: ['WorkflowError', 'WORKFLOW_ERRORS', 'validateDefinition', 'compileDefinition', 'collectCalls',
     'evaluate', 'evaluateArg', 'evaluationOrLiteral', 'initialState', 'stepOnce', 'runProgram',
     'createJournal', 'createRuntime', 'createLeaseRegistry', 'createWorker', 'createWorkflowClient',
@@ -405,6 +439,12 @@ for (const [pkg, names] of Object.entries(required)) {
   for (const name of names) {
     if (!(name in mod)) failures.push(`packages/${pkg}: missing export ${name}`);
   }
+}
+
+const pageControl = await import(pathToFileURL(join(root, 'packages', 'browser', 'dist', 'page-control.js')).href);
+for (const name of ['createBrowserRuntime', 'createCdpBrowserProvider', 'createWebDriverBrowserProvider',
+  'launchBrowserProcess', 'launchWebDriverProcess']) {
+  if (!(name in pageControl)) failures.push(`packages/browser/page-control: missing export ${name}`);
 }
 
 if (failures.length > 0) {

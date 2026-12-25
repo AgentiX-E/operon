@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import {
   BROWSER_ACTIONS, BROWSER_KEYS, BROWSER_LIMITS, BROWSER_PROVIDER_CONTRACT, BROWSER_SNAPSHOT_SCHEMA,
   findBrowserExecutable, findWebDriverExecutable,
-} from '../dist/index.js';
+} from '../dist/page-control.js';
 
 const output = (value, code) => {
   process.stdout.write(`${JSON.stringify(value)}\n`);

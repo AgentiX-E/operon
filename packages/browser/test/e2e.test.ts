@@ -10,7 +10,7 @@ import {
   findBrowserExecutable,
   launchBrowserProcess,
   type LaunchedBrowser,
-} from '../dist/index.js';
+} from '../dist/page-control.js';
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
