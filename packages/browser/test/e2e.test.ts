@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
-import { BROWSER_ERRORS, findBrowserNodes } from '@agentix-e/operon-specs';
+import { BROWSER_ERRORS, BROWSER_LIMITS, findBrowserNodes } from '@agentix-e/operon-specs';
 import {
   BrowserError,
   createBrowserRuntime,
@@ -308,6 +308,60 @@ test('real Chromium E2E: tabs open, switch and close across isolated page sessio
     assert.equal(runner.verifyTrace().ok, true);
     assert.equal(runner.stats().actions, 6);
     assert.equal(runner.stats().failures, 2);
+    await runner.close();
+  } finally {
+    if (provider !== null) await provider.dispose();
+    if (browser !== null) await browser.close();
+    await fixture.close();
+  }
+});
+
+test('real Chromium E2E: screenshot captures a bounded PNG of the current viewport', async (t) => {
+  const executable = findBrowserExecutable();
+  if (executable === null) {
+    t.skip('NOT RUN: no Chromium or Chrome executable found; set OPERON_BROWSER_BIN');
+    return;
+  }
+  const fixture = await startFixture();
+  let browser: LaunchedBrowser | null = null;
+  let provider: ReturnType<typeof createCdpBrowserProvider> | null = null;
+  try {
+    browser = await launchBrowserProcess({ executable, noSandbox: true, timeoutMs: 60000 });
+    provider = createCdpBrowserProvider({ endpoint: browser.endpoint });
+    const runtime = createBrowserRuntime({
+      provider,
+      allowedOrigins: [fixture.origin],
+      maxActions: 5,
+      actionTimeoutMs: 15000,
+    });
+    const runner = await runtime.open({ viewport: { width: 800, height: 600 } });
+    await runner.act({ kind: 'navigate', url: `${fixture.origin}/` });
+    const home = await runner.act({ kind: 'screenshot' });
+    const homeShot = home.screenshot;
+    assert.equal(homeShot?.mime, 'image/png');
+    assert.equal(homeShot?.width, 800);
+    assert.equal(homeShot?.height, 600);
+    assert.equal(homeShot?.bytes, Buffer.from(homeShot?.data ?? '', 'base64').length);
+    assert.equal(Buffer.from(homeShot?.data ?? '', 'base64').subarray(0, 8).equals(
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    ), true);
+    assert.equal(home.observation.url, `${fixture.origin}/`);
+    assert.equal((homeShot?.bytes ?? 0) <= BROWSER_LIMITS.maxScreenshotBytes, true);
+    assert.equal(Object.isFrozen(homeShot), true);
+
+    await runner.act({ kind: 'navigate', url: `${fixture.origin}/form` });
+    const form = await runner.act({ kind: 'screenshot' });
+    const formShot = form.screenshot;
+    assert.equal(form.observation.title, 'Form');
+    assert.notEqual(formShot?.data, homeShot?.data);
+    assert.equal(formShot?.bytes, Buffer.from(formShot?.data ?? '', 'base64').length);
+
+    assert.equal(runner.stats().actions, 4);
+    assert.equal(runner.stats().failures, 0);
+    const entry = runner.trace()[3];
+    assert.equal(entry?.action, `screenshot 800x600 image/png ${formShot?.bytes}b`);
+    assert.equal(entry?.ok, true);
+    assert.equal(runner.verifyTrace().ok, true);
     await runner.close();
   } finally {
     if (provider !== null) await provider.dispose();

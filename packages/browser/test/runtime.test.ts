@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BROWSER_ERRORS, BROWSER_LIMITS, BROWSER_SNAPSHOT_SCHEMA,
-  type BrowserAction, type BrowserObservation, type BrowserOpenOptions, type BrowserProvider, type BrowserSession,
+  BROWSER_ERRORS, BROWSER_LIMITS, BROWSER_SCREENSHOT_SCHEMA, BROWSER_SNAPSHOT_SCHEMA,
+  type BrowserAction, type BrowserObservation, type BrowserOpenOptions, type BrowserProvider,
+  type BrowserScreenshot, type BrowserSession,
 } from '@agentix-e/operon-specs';
 import {
   BrowserError, createBrowserRuntime, browserObservationDigest, verifyBrowserTrace, toBrowserError,
@@ -29,6 +30,7 @@ interface FixtureOptions {
   readonly act?: (action: BrowserAction) => unknown;
   readonly open?: (options: BrowserOpenOptions) => unknown;
   readonly close?: () => unknown;
+  readonly screenshot?: () => unknown;
 }
 
 function createFixture(options: FixtureOptions = {}) {
@@ -45,6 +47,13 @@ function createFixture(options: FixtureOptions = {}) {
     async observe(): Promise<BrowserObservation> {
       return await current() as BrowserObservation;
     },
+    ...(options.screenshot === undefined
+      ? {}
+      : {
+        async screenshot(): Promise<BrowserScreenshot> {
+          return await options.screenshot?.() as BrowserScreenshot;
+        },
+      }),
     async close(): Promise<void> {
       closes += 1;
       if (options.close !== undefined) await options.close();
@@ -812,6 +821,137 @@ test('a failed retry after healing is reported once and clears element reference
   assert.equal(entry?.healed, null);
   await assert.rejects(runner.act({ kind: 'click', ref: 'e2' }), (error: BrowserError) => {
     assert.equal(error.code, BROWSER_ERRORS.REF_STALE);
+    return true;
+  });
+});
+
+
+function shot(overrides: Partial<BrowserScreenshot> = {}): BrowserScreenshot {
+  return {
+    schema: BROWSER_SCREENSHOT_SCHEMA,
+    mime: 'image/png',
+    width: 2,
+    height: 2,
+    bytes: 3,
+    data: 'AAAA',
+    ...overrides,
+  } as BrowserScreenshot;
+}
+
+test('screenshot returns a bounded frozen image with a fresh observation and a trace summary', async () => {
+  const fixture = createFixture({
+    observation: () => baseObservation({ url: 'https://example.com/visual' }),
+    screenshot: () => shot(),
+  });
+  const runner = await createBrowserRuntime({ provider: fixture.provider }).open();
+  const applied = await runner.act({ kind: 'screenshot' });
+  assert.deepEqual(applied.screenshot, shot());
+  assert.equal(Object.isFrozen(applied.screenshot), true);
+  assert.equal(applied.observation.url, 'https://example.com/visual');
+  assert.equal(applied.digest, browserObservationDigest(applied.observation));
+  assert.equal(applied.index, 0);
+  assert.deepEqual(runner.stats(), { actions: 1, observations: 1, failures: 0, secretsTyped: 0, healed: 0 });
+  const entry = runner.trace()[0];
+  assert.equal(entry?.action, 'screenshot 2x2 image/png 3b');
+  assert.equal(entry?.ok, true);
+  assert.equal(entry?.observationDigest, applied.digest);
+  assert.equal(runner.verifyTrace().ok, true);
+  assert.equal(JSON.stringify(runner.trace()).includes('AAAA'), false);
+  await runner.close();
+});
+
+test('screenshot needs provider support and rejects malformed or oversized captures', async () => {
+  const unsupported = createBrowserRuntime({ provider: createFixture().provider });
+  const unsupportedRunner = await unsupported.open();
+  await assert.rejects(unsupportedRunner.act({ kind: 'screenshot' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.SCREENSHOT_UNSUPPORTED);
+    assert.match(error.message, /does not implement screenshot/);
+    return true;
+  });
+  assert.deepEqual(unsupportedRunner.stats(), { actions: 0, observations: 0, failures: 0, secretsTyped: 0, healed: 0 });
+  assert.deepEqual(unsupportedRunner.trace(), []);
+
+  const cases: unknown[] = [
+    null,
+    shot({ schema: 'other' as never }),
+    shot({ mime: 'image/webp' as never }),
+    shot({ bytes: 2 }),
+    shot({ bytes: BROWSER_LIMITS.maxScreenshotBytes + 1 }),
+    { ...shot(), data: 'not base64!' },
+  ];
+  for (const payload of cases) {
+    const fixture = createFixture({ screenshot: () => payload });
+    const runner = await createBrowserRuntime({ provider: fixture.provider }).open();
+    await assert.rejects(runner.act({ kind: 'screenshot' }), (error: BrowserError) => {
+      assert.equal(error.code, BROWSER_ERRORS.PROVIDER_FAILED);
+      assert.match(error.message, /browser screenshot invalid/);
+      return true;
+    });
+    assert.deepEqual(runner.stats(), { actions: 1, observations: 0, failures: 1, secretsTyped: 0, healed: 0 });
+    const entry = runner.trace()[0];
+    assert.equal(entry?.action, 'screenshot');
+    assert.equal(entry?.ok, false);
+    assert.equal(entry?.error, BROWSER_ERRORS.PROVIDER_FAILED);
+    assert.equal(runner.verifyTrace().ok, true);
+    await runner.close();
+  }
+
+  const broken = createFixture({ screenshot: () => { throw new Error('grab failed'); } });
+  const brokenRunner = await createBrowserRuntime({ provider: broken.provider }).open();
+  await assert.rejects(brokenRunner.act({ kind: 'screenshot' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.PROVIDER_FAILED);
+    assert.match(error.message, /browser screenshot failed: grab failed/);
+    return true;
+  });
+
+  const typed = createFixture({
+    screenshot: () => { throw new BrowserError(BROWSER_ERRORS.CDP_ERROR, 'capture broke'); },
+  });
+  const typedRunner = await createBrowserRuntime({ provider: typed.provider }).open();
+  await assert.rejects(typedRunner.act({ kind: 'screenshot' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.CDP_ERROR);
+    return true;
+  });
+
+  // A capture whose follow-up observation fails still counts as a failed action.
+  const unobservable = createFixture({
+    observation: () => { throw new Error('observe boom'); },
+    screenshot: () => shot(),
+  });
+  const unobservableRunner = await createBrowserRuntime({ provider: unobservable.provider }).open();
+  await assert.rejects(unobservableRunner.act({ kind: 'screenshot' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.PROVIDER_FAILED);
+    return true;
+  });
+  assert.deepEqual(unobservableRunner.stats(), { actions: 1, observations: 0, failures: 1, secretsTyped: 0, healed: 0 });
+});
+
+test('screenshot respects the action budget, staleness and a closed session', async () => {
+  const fixture = createFixture({ screenshot: () => shot() });
+  const runner = await createBrowserRuntime({ provider: fixture.provider, maxActions: 1 }).open();
+  await runner.act({ kind: 'screenshot' });
+  await assert.rejects(runner.act({ kind: 'screenshot' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.ACTION_LIMIT);
+    assert.match(error.message, /1-action limit/);
+    return true;
+  });
+  assert.equal(runner.stats().actions, 1);
+  assert.equal(runner.trace().length, 1);
+
+  const slow = createFixture({ screenshot: () => new Promise<never>(() => {}) });
+  const slowRunner = await createBrowserRuntime({ provider: slow.provider, actionTimeoutMs: 20 }).open();
+  await assert.rejects(slowRunner.act({ kind: 'screenshot' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.TIMEOUT);
+    assert.match(error.message, /browser screenshot timed out after 20 ms/);
+    return true;
+  });
+  assert.equal(slowRunner.stats().failures, 1);
+
+  const closing = createFixture({ screenshot: () => shot() });
+  const closingRunner = await createBrowserRuntime({ provider: closing.provider }).open();
+  await closingRunner.close();
+  await assert.rejects(closingRunner.act({ kind: 'screenshot' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.SESSION_CLOSED);
     return true;
   });
 });

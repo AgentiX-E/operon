@@ -14,12 +14,14 @@ import {
   browserActionProblem,
   browserObservationProblem,
   browserOrigin,
+  browserScreenshotProblem,
   clipBrowserText,
   type BrowserAction,
   type BrowserNode,
   type BrowserObservation,
   type BrowserOpenOptions,
   type BrowserProvider,
+  type BrowserScreenshot,
   type BrowserScrollDirection,
   type BrowserSession,
   type BrowserViewport,
@@ -74,6 +76,8 @@ export interface BrowserObserved {
 
 export interface BrowserActed extends BrowserObserved {
   readonly index: number;
+  /** Present only for a validated `screenshot` action: one bounded viewport image. */
+  readonly screenshot?: BrowserScreenshot;
 }
 
 export interface BrowserStats {
@@ -435,6 +439,39 @@ export function createBrowserRuntime(options: BrowserRuntimeOptions): BrowserRun
           const valid = action as BrowserAction;
           if (actions >= maxActions) {
             throw new BrowserError(BROWSER_ERRORS.ACTION_LIMIT, `browser session reached the ${maxActions}-action limit`);
+          }
+          if (valid.kind === 'screenshot') {
+            const capture = session.screenshot;
+            if (typeof capture !== 'function') {
+              throw new BrowserError(
+                BROWSER_ERRORS.SCREENSHOT_UNSUPPORTED,
+                'browser provider does not implement screenshot()',
+              );
+            }
+            actions += 1;
+            try {
+              const rawShot = await timeoutGuard(
+                Promise.resolve().then(() => capture.call(session)),
+                actionTimeoutMs,
+                'screenshot',
+              );
+              const problem = browserScreenshotProblem(rawShot);
+              if (problem !== null) {
+                throw new BrowserError(BROWSER_ERRORS.PROVIDER_FAILED, `browser screenshot invalid: ${problem}`);
+              }
+              const shot = Object.freeze({ ...(rawShot as BrowserScreenshot) });
+              const rawObs = await timeoutGuard(Promise.resolve().then(() => session.observe()), actionTimeoutMs, 'observe');
+              const observed = acceptObservation(rawObs);
+              const summary = `screenshot ${shot.width}x${shot.height} ${shot.mime} ${shot.bytes}b`;
+              const entry = record(summary, true, observed.observation.url, observed.digest, null, null);
+              return { observation: observed.observation, digest: observed.digest, index: entry.index, screenshot: shot };
+            } catch (error) {
+              failures += 1;
+              clearRefs();
+              const mapped = toBrowserError(error, BROWSER_ERRORS.PROVIDER_FAILED, 'browser screenshot failed');
+              record('screenshot', false, null, null, mapped.code, null);
+              throw mapped;
+            }
           }
           let providerAction: BrowserAction;
           let summary: string;

@@ -1990,17 +1990,20 @@ export function denialSkillLensVerdict(
 // ── Browser axis: provider-neutral page control contract ─────────────────
 // A browser provider owns one headless browser; the contract moves page state
 // as bounded text observations with per-observation element references.
-// Closed vocabularies: six actions, eight keys, two scroll directions. There
-// is no script-evaluation action: arbitrary page JavaScript is outside the
+// Closed vocabularies: eight actions, eight keys, two scroll directions and
+// two image mime types for the bounded screenshot fallback. There is no
+// script-evaluation action: arbitrary page JavaScript is outside the
 // vocabulary so a host can reason about what a step may do.
 
 export const BROWSER_PROVIDER_CONTRACT = 'operon.browser.provider/1' as const;
 export const BROWSER_SNAPSHOT_SCHEMA = 'operon.browser.snapshot/1' as const;
 
 export const BROWSER_ACTIONS = Object.freeze([
-  'navigate', 'click', 'type', 'press', 'scroll', 'back', 'tab',
+  'navigate', 'click', 'type', 'press', 'scroll', 'back', 'tab', 'screenshot',
 ] as const);
 export const BROWSER_TAB_OPS = Object.freeze(['open', 'switch', 'close'] as const);
+export const BROWSER_SCREENSHOT_SCHEMA = 'operon.browser.screenshot/1' as const;
+export const BROWSER_SCREENSHOT_MIMES = Object.freeze(['image/png', 'image/jpeg'] as const);
 export const BROWSER_KEYS = Object.freeze([
   'Enter', 'Tab', 'Escape', 'Backspace', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight',
 ] as const);
@@ -2015,6 +2018,8 @@ export const BROWSER_LIMITS = Object.freeze({
   maxTextLength: 1000,
   maxScrollPx: 5000,
   maxTabs: 8,
+  /** Ceiling on decoded image bytes for one screenshot fallback capture. */
+  maxScreenshotBytes: 262144,
   minViewport: { width: 320, height: 240 },
   maxViewport: { width: 1920, height: 1200 },
 } as const);
@@ -2038,12 +2043,14 @@ export const BROWSER_ERRORS = Object.freeze({
   CDP_ERROR: 'E_BROWSER_CDP_ERROR',
   ELEMENT_MISSING: 'E_BROWSER_ELEMENT_MISSING',
   NOT_INTERACTABLE: 'E_BROWSER_NOT_INTERACTABLE',
+  SCREENSHOT_UNSUPPORTED: 'E_BROWSER_SCREENSHOT_UNSUPPORTED',
 } as const);
 
 export type BrowserActionKind = (typeof BROWSER_ACTIONS)[number];
 export type BrowserKey = (typeof BROWSER_KEYS)[number];
 export type BrowserScrollDirection = (typeof BROWSER_SCROLL_DIRECTIONS)[number];
 export type BrowserTabOp = (typeof BROWSER_TAB_OPS)[number];
+export type BrowserScreenshotMime = (typeof BROWSER_SCREENSHOT_MIMES)[number];
 
 export interface BrowserNavigateAction {
   readonly kind: 'navigate';
@@ -2087,6 +2094,9 @@ export interface BrowserTabCloseAction {
   readonly index: number;
 }
 export type BrowserTabAction = BrowserTabOpenAction | BrowserTabSwitchAction | BrowserTabCloseAction;
+export interface BrowserScreenshotAction {
+  readonly kind: 'screenshot';
+}
 export type BrowserAction =
   | BrowserNavigateAction
   | BrowserClickAction
@@ -2094,7 +2104,8 @@ export type BrowserAction =
   | BrowserPressAction
   | BrowserScrollAction
   | BrowserBackAction
-  | BrowserTabAction;
+  | BrowserTabAction
+  | BrowserScreenshotAction;
 
 export interface BrowserNode {
   readonly ref: string;
@@ -2114,6 +2125,21 @@ export interface BrowserObservation {
   readonly truncated: boolean;
 }
 
+/**
+ * One bounded viewport image for the vision fallback. `data` is plain base64
+ * (no `data:` prefix) whose decoded length must equal `bytes`; the runtime
+ * never widens these bounds, so a host turns it into a provider image
+ * attachment only after this validation passes.
+ */
+export interface BrowserScreenshot {
+  readonly schema: typeof BROWSER_SCREENSHOT_SCHEMA;
+  readonly mime: BrowserScreenshotMime;
+  readonly width: number;
+  readonly height: number;
+  readonly bytes: number;
+  readonly data: string;
+}
+
 export interface BrowserViewport {
   readonly width: number;
   readonly height: number;
@@ -2128,6 +2154,8 @@ export interface BrowserOpenOptions {
 export interface BrowserSession {
   act(action: BrowserAction): Promise<BrowserObservation>;
   observe(): Promise<BrowserObservation>;
+  /** Optional bounded viewport capture used by the `screenshot` action. */
+  screenshot?(): Promise<BrowserScreenshot>;
   close(): Promise<void>;
 }
 
@@ -2144,6 +2172,7 @@ const BROWSER_ACTION_FIELDS: Readonly<Record<string, readonly string[]>> = Objec
   scroll: ['kind', 'direction', 'amount'],
   back: ['kind'],
   tab: ['kind', 'op', 'url', 'index'],
+  screenshot: ['kind'],
 });
 const BROWSER_REF_PATTERN = /^e[1-9]\d{0,5}$/;
 const BROWSER_SECRET_PATTERN = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
@@ -2296,6 +2325,38 @@ export function browserActionProblem(action: unknown): string | null {
     }
     return null;
   }
+  return null;
+}
+
+const BROWSER_SCREENSHOT_FIELDS = Object.freeze(['schema', 'mime', 'width', 'height', 'bytes', 'data']);
+const BROWSER_BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/** Validate one provider screenshot payload; `null` means valid. */
+export function browserScreenshotProblem(raw: unknown): string | null {
+  if (!isPlainObject(raw)) return 'screenshot must be an object';
+  for (const key of Object.keys(raw).sort()) {
+    if (!BROWSER_SCREENSHOT_FIELDS.includes(key)) return `screenshot has unexpected field ${key}`;
+  }
+  if (raw.schema !== BROWSER_SCREENSHOT_SCHEMA) return `screenshot schema must be ${BROWSER_SCREENSHOT_SCHEMA}`;
+  if (typeof raw.mime !== 'string' || !(BROWSER_SCREENSHOT_MIMES as readonly string[]).includes(raw.mime)) {
+    return 'screenshot mime must be image/png or image/jpeg';
+  }
+  const { width, height, bytes, data } = raw;
+  if (!Number.isInteger(width) || (width as number) < 1 || (width as number) > BROWSER_LIMITS.maxViewport.width) {
+    return `screenshot width must be an integer 1..${BROWSER_LIMITS.maxViewport.width}`;
+  }
+  if (!Number.isInteger(height) || (height as number) < 1 || (height as number) > BROWSER_LIMITS.maxViewport.height) {
+    return `screenshot height must be an integer 1..${BROWSER_LIMITS.maxViewport.height}`;
+  }
+  if (!Number.isInteger(bytes) || (bytes as number) < 1 || (bytes as number) > BROWSER_LIMITS.maxScreenshotBytes) {
+    return `screenshot bytes must be an integer 1..${BROWSER_LIMITS.maxScreenshotBytes}`;
+  }
+  if (typeof data !== 'string' || data.length === 0 || data.length % 4 !== 0 || !BROWSER_BASE64_PATTERN.test(data)) {
+    return 'screenshot data must be a non-empty base64 string';
+  }
+  const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+  const decoded = (data.length / 4) * 3 - padding;
+  if (decoded !== bytes) return 'screenshot bytes must equal the decoded image length';
   return null;
 }
 

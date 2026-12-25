@@ -14,6 +14,7 @@ import {
   BROWSER_ERRORS,
   BROWSER_LIMITS,
   BROWSER_PROVIDER_CONTRACT,
+  BROWSER_SCREENSHOT_SCHEMA,
   BROWSER_SNAPSHOT_SCHEMA,
   clipBrowserText,
   type BrowserAction,
@@ -22,6 +23,7 @@ import {
   type BrowserObservation,
   type BrowserOpenOptions,
   type BrowserProvider,
+  type BrowserScreenshot,
   type BrowserSession,
   type BrowserViewport,
 } from '@agentix-e/operon-specs';
@@ -33,6 +35,9 @@ const DEFAULT_SCROLL_PX = 600;
 const CDP_STALE_NODE_CODE = -32000;
 const SETTLE_MS = 40;
 const LOAD_POLL_MS = 15;
+const SCREENSHOT_JPEG_QUALITY = 80;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const SCREENSHOT_BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 
 type CdpParams = Record<string, unknown>;
 
@@ -330,6 +335,15 @@ const KEY_DEFINITIONS: Readonly<Record<BrowserKey, { readonly code: string; read
 const PAGE_INFO_EXPRESSION = 'JSON.stringify({ url: window.location.href, title: document.title, '
   + 'text: document.body === null ? \'\' : document.body.innerText })';
 
+/** Read width and height from a PNG IHDR header; null when the bytes are not a PNG. */
+function pngDimensions(bytes: Buffer): { width: number; height: number } | null {
+  if (bytes.length < 24 || !bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) return null;
+  const width = bytes.readUInt32BE(16);
+  const height = bytes.readUInt32BE(20);
+  if (width < 1 || height < 1) return null;
+  return { width, height };
+}
+
 function sleepFor(ms: number): Promise<void> {
   return new Promise<void>((resolve) => {
     setTimeout(resolve, ms);
@@ -530,6 +544,54 @@ export function createCdpPageSession(options: CdpPageSessionOptions): BrowserSes
     }
   };
 
+  const captureImage = async (format: 'png' | 'jpeg'): Promise<{ data: string; bytes: Buffer }> => {
+    const params: CdpParams = { format, fromSurface: true, captureBeyondViewport: false };
+    if (format === 'jpeg') params.quality = SCREENSHOT_JPEG_QUALITY;
+    const response = await send('Page.captureScreenshot', params);
+    const data = response.data;
+    if (typeof data !== 'string' || data === '' || !SCREENSHOT_BASE64_PATTERN.test(data)) {
+      throw new BrowserError(BROWSER_ERRORS.CDP_ERROR, 'CDP Page.captureScreenshot returned invalid image data');
+    }
+    return { data, bytes: Buffer.from(data, 'base64') };
+  };
+
+  // One bounded viewport capture: PNG first, JPEG at a fixed quality when the
+  // PNG exceeds the byte cap; an image that still does not fit is refused.
+  const screenshot = async (): Promise<BrowserScreenshot> => {
+    ensureOpen();
+    const png = await captureImage('png');
+    const dimensions = pngDimensions(png.bytes);
+    if (dimensions === null) {
+      throw new BrowserError(BROWSER_ERRORS.CDP_ERROR, 'CDP Page.captureScreenshot did not return a PNG image');
+    }
+    const maxBytes = BROWSER_LIMITS.maxScreenshotBytes;
+    if (png.bytes.length <= maxBytes) {
+      return Object.freeze({
+        schema: BROWSER_SCREENSHOT_SCHEMA,
+        mime: 'image/png',
+        width: dimensions.width,
+        height: dimensions.height,
+        bytes: png.bytes.length,
+        data: png.data,
+      });
+    }
+    const jpeg = await captureImage('jpeg');
+    if (jpeg.bytes[0] !== 0xff || jpeg.bytes[1] !== 0xd8) {
+      throw new BrowserError(BROWSER_ERRORS.CDP_ERROR, 'CDP Page.captureScreenshot did not return a JPEG image');
+    }
+    if (jpeg.bytes.length > maxBytes) {
+      throw new BrowserError(BROWSER_ERRORS.CDP_ERROR, `screenshot exceeds ${maxBytes} bytes even as JPEG`);
+    }
+    return Object.freeze({
+      schema: BROWSER_SCREENSHOT_SCHEMA,
+      mime: 'image/jpeg',
+      width: dimensions.width,
+      height: dimensions.height,
+      bytes: jpeg.bytes.length,
+      data: jpeg.data,
+    });
+  };
+
   const observe = async (): Promise<BrowserObservation> => {
     ensureOpen();
     const info = await readPageInfo();
@@ -551,6 +613,10 @@ export function createCdpPageSession(options: CdpPageSessionOptions): BrowserSes
   return {
     async observe(): Promise<BrowserObservation> {
       return observe();
+    },
+
+    async screenshot(): Promise<BrowserScreenshot> {
+      return screenshot();
     },
 
     async act(action: BrowserAction): Promise<BrowserObservation> {

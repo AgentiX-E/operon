@@ -11,7 +11,10 @@ export { BrowserError, BROWSER_ERRORS, toBrowserError } from './errors.js';
 export { BROWSER_TRACE_GENESIS } from './hash.js';
 export {
   BROWSER_PROVIDER_CONTRACT, BROWSER_SNAPSHOT_SCHEMA, BROWSER_ACTIONS, BROWSER_KEYS,
-  BROWSER_LIMITS,
+  BROWSER_LIMITS, BROWSER_SCREENSHOT_SCHEMA, BROWSER_SCREENSHOT_MIMES,
+} from '@agentix-e/operon-specs';
+export type {
+  BrowserScreenshot, BrowserScreenshotMime, BrowserScreenshotAction,
 } from '@agentix-e/operon-specs';
 export {
   createBrowserRuntime, browserObservationDigest, verifyBrowserTrace,
