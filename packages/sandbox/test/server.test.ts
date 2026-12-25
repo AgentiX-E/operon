@@ -137,7 +137,9 @@ test('sandbox http rejects unknown routes, wrong methods and malformed bodies', 
 test('sandbox http maps gateway refusals to status codes', async () => {
   const cases: Array<[string, number]> = [
     [SANDBOX_ERRORS.DISABLED, 503],
+    [SANDBOX_ERRORS.UNAVAILABLE, 503],
     [SANDBOX_ERRORS.REQUEST_INVALID, 400],
+    [SANDBOX_ERRORS.TIER_NOT_PRODUCTION, 400],
     [SANDBOX_ERRORS.PROVIDER_UNKNOWN, 404],
     [SANDBOX_ERRORS.REGISTRY_FROZEN, 409],
     [SANDBOX_ERRORS.CRASH, 502],

@@ -5,15 +5,24 @@
 //   { "draft": { "goal", "steps" } | "definition": { ... },
 //     "mode": "compile" | "run", "input": ..., "values": ...,
 //     "registry": { "tools": [...], "skills": [...] }, "limits": { ... },
-//     "maxRounds": 3, "maxEdits": 10 }
+//     "maxRounds": 3, "maxEdits": 10,
+//     "execute": { "sandboxModule", "workflowModule"?, "runId"? } }
 // One JSON result on stdout. Exit 0 on success, 1 on a named stage refusal,
 // 2 on a malformed job. No step is interpreted before validation, repair,
 // capability resolution and compilation have all succeeded.
+//
+// `execute` opts into crossing the port boundary: every `run` effect is sent
+// to the sandbox port loaded from `sandboxModule` (an ESM file exporting
+// `createSandbox()`), and `wait`/`listen` inspect the workflow port from
+// `workflowModule` (`createWorkflow()`). Without `execute` the loop stays
+// pure and reports effects without performing them.
 
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   planToDefinition, diagnose, repairDefinition, resolveCapabilities, compileDraft,
-  interpretStep, runGates,
+  interpretStep, runGates, executeEffect,
 } from '../dist/index.js';
 
 const output = (value, code) => {
@@ -31,10 +40,82 @@ try {
 }
 if (job !== undefined) {
   if (job === null || typeof job !== 'object' || Array.isArray(job)) invalid('job must be an object');
-  else run(job);
+  else await run(job);
 }
 
-function run(input) {
+async function loadModule(path, kind) {
+  if (typeof path !== 'string' || path.length === 0) {
+    output({ ok: false, code: 'E_AGENT_PORT_INVALID', message: `${kind} module path must be a non-empty string` }, 2);
+    return null;
+  }
+  try {
+    return await import(pathToFileURL(resolve(path)).href);
+  } catch (err) {
+    output({ ok: false, code: 'E_AGENT_PORT_INVALID', message: `${kind} module failed to load: ${err.message}` }, 2);
+    return null;
+  }
+}
+
+async function loadPorts(execute) {
+  if (execute === null || typeof execute !== 'object' || Array.isArray(execute)) {
+    invalid('execute must be an object');
+    return null;
+  }
+  const sandboxModule = await loadModule(execute.sandboxModule, 'sandbox');
+  if (sandboxModule === null) return null;
+  if (typeof sandboxModule.createSandbox !== 'function') {
+    output({ ok: false, code: 'E_AGENT_PORT_INVALID', message: 'sandbox module must export createSandbox()' }, 2);
+    return null;
+  }
+  const sandbox = await sandboxModule.createSandbox();
+  if (sandbox === null || typeof sandbox !== 'object' || typeof sandbox.run !== 'function') {
+    output({ ok: false, code: 'E_AGENT_PORT_INVALID', message: 'createSandbox() must return a port with run(request)' }, 2);
+    return null;
+  }
+  let workflow;
+  if (execute.workflowModule === undefined) {
+    workflow = {
+      inspect: async () => {
+        throw { code: 'E_WORKFLOW_PORT_MISSING', message: 'wait and listen effects need a workflowModule' };
+      },
+    };
+  } else {
+    const workflowModule = await loadModule(execute.workflowModule, 'workflow');
+    if (workflowModule === null) return null;
+    if (typeof workflowModule.createWorkflow !== 'function') {
+      output({ ok: false, code: 'E_AGENT_PORT_INVALID', message: 'workflow module must export createWorkflow()' }, 2);
+      return null;
+    }
+    workflow = await workflowModule.createWorkflow();
+    if (workflow === null || typeof workflow !== 'object' || typeof workflow.inspect !== 'function') {
+      output({ ok: false, code: 'E_AGENT_PORT_INVALID', message: 'createWorkflow() must return a port with inspect(runId)' }, 2);
+      return null;
+    }
+  }
+  return {
+    sandbox,
+    workflow,
+    runId: typeof execute.runId === 'string' && execute.runId.length > 0 ? execute.runId : undefined,
+  };
+}
+
+function executionRecord(execution) {
+  const record = { kind: execution.kind };
+  if (execution.result !== undefined) {
+    record.sandbox = {
+      exitCode: execution.result.exitCode,
+      stdout: Buffer.from(execution.result.stdoutBytes).toString('utf8'),
+      stderr: Buffer.from(execution.result.stderrBytes).toString('utf8'),
+      ...(execution.result.artifacts === undefined ? {} : { artifacts: execution.result.artifacts }),
+      ...(execution.result.providerId === undefined ? {} : { providerId: execution.result.providerId }),
+      ...(execution.result.checks === undefined ? {} : { checks: execution.result.checks }),
+    };
+  }
+  if (execution.state !== undefined) record.workflow = execution.state;
+  return record;
+}
+
+async function run(input) {
   const hasDraft = input.draft !== undefined;
   const hasDefinition = input.definition !== undefined;
   if (hasDraft === hasDefinition) {
@@ -95,6 +176,13 @@ function run(input) {
     return;
   }
 
+  let ports = null;
+  if (input.execute !== undefined) {
+    ports = await loadPorts(input.execute);
+    if (ports === null) return;
+  }
+  const executions = [];
+
   let state = {
     pc: 0,
     values: input.values ?? (input.input === undefined ? {} : { input: input.input }),
@@ -119,9 +207,21 @@ function run(input) {
       return;
     }
     state = out.state;
+    if (ports !== null) {
+      const execution = await executeEffect(ports, out.effect, { runId: ports.runId });
+      if (!execution.ok) {
+        output({
+          ok: false, stage: 'execute', code: execution.code, message: execution.message,
+          digest: program.digest, state, repairs,
+        }, 1);
+        return;
+      }
+      executions.push(executionRecord(execution));
+    }
   }
   output({
     ok: true, mode, digest: program.digest, instructions: program.instructions.length,
     diagnostics, repairs, state, effects: state.effects.length,
+    ...(ports === null ? {} : { executions }),
   }, 0);
 }

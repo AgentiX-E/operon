@@ -77,6 +77,15 @@ const DOMAIN_STATUS: Readonly<Record<string, number>> = Object.freeze({
   E_DISCLOSURE_ANCHOR_INVALID: 400,
   E_DISCLOSURE_QUOTE_MISSING: 400,
   E_DISCLOSURE_BODY_EMPTY: 400,
+  // Sandbox refusals reach the cluster through injected ports; the transport
+  // maps the code to a status without importing the private sandbox package.
+  E_SANDBOX_REQUEST_INVALID: 400,
+  E_SANDBOX_TIER_NOT_PRODUCTION: 400,
+  E_SANDBOX_PROVIDER_UNKNOWN: 404,
+  E_REGISTRY_FROZEN: 409,
+  E_SANDBOX_CRASH: 502,
+  E_SANDBOX_UNAVAILABLE: 503,
+  SB_DISABLED: 503,
 });
 
 export const PROBLEM_STATUS = CLUSTER_STATUS;

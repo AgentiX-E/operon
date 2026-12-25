@@ -2,8 +2,14 @@
 
 export { SandboxError, SANDBOX_ERRORS } from './errors.js';
 export { hash, canonical } from './hash.js';
-export { TIERS, assertTier, resolveAdmission } from './tiers.js';
-export type { Tier, AdmissionArgs, AdmissionResult } from './tiers.js';
+export {
+  TIERS, ISOLATION_TIERS, ISOLATION_TO_PROVIDER_TIER,
+  assertTier, assertIsolationTier, providerTierForIsolation,
+  resolveAdmission, resolveIsolationAdmission,
+} from './tiers.js';
+export type {
+  Tier, IsolationTier, AdmissionArgs, AdmissionResult, IsolationAdmissionResult,
+} from './tiers.js';
 export { createProviderRegistry } from './registry.js';
 export type { SandboxProvider, ProviderRegistry } from './registry.js';
 export { validateRunRequest, RUN_REQUEST_FIELDS } from './request.js';
@@ -35,8 +41,10 @@ export { createApprovalAuthority } from './approval.js';
 export type { ApprovalToken, MintArgs, RedeemArgs, RedeemReceipt, ApprovalAuthority } from './approval.js';
 export { scriptedChannel, queuedChannel } from './hitl.js';
 export type { ScriptedChannel, QueuedChannel } from './hitl.js';
-export { createSandboxGateway } from './gateway.js';
+export { createSandboxGateway, runResultToJson } from './gateway.js';
 export type { SandboxGatewayOptions, SandboxGatewayResult, SandboxGateway } from './gateway.js';
+export { createSandboxPortGroup } from './ports.js';
+export type { SandboxPortGroup, SandboxPortGroupOptions, SandboxPortContext } from './ports.js';
 export { createSandboxSession } from './session.js';
 export type { SandboxSessionOptions } from './session.js';
 export {

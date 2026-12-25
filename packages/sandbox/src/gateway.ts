@@ -39,6 +39,27 @@ export interface SandboxGateway {
   run(request: unknown): Promise<SandboxGatewayResult>;
 }
 
+/**
+ * The JSON form of a gateway result. Bytes travel twice: decoded text for
+ * humans and base64 for callers that must reconstruct the exact octets, so a
+ * transport never has to guess an encoding.
+ */
+export function runResultToJson(result: SandboxGatewayResult): Record<string, unknown> {
+  return {
+    exitCode: result.exitCode,
+    stdout: Buffer.from(result.stdoutBytes).toString('utf8'),
+    stderr: Buffer.from(result.stderrBytes).toString('utf8'),
+    stdoutBytes: Buffer.from(result.stdoutBytes).toString('base64'),
+    stderrBytes: Buffer.from(result.stderrBytes).toString('base64'),
+    artifacts: result.artifacts,
+    sbomDigest: result.sbomDigest,
+    attestation: result.attestation,
+    providerId: result.providerId,
+    checks: result.checks,
+    timings: result.timings as Record<string, unknown>,
+  };
+}
+
 const toBytes = (value: unknown): Uint8Array => {
   if (value === undefined || value === null) return new Uint8Array(0);
   return Buffer.from(value as Uint8Array);

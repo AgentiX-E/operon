@@ -78,3 +78,21 @@ test('canonical JSON sorts keys at every level and digestOf is stable', () => {
   assert.notEqual(digestOf({ a: 1 }), digestOf({ a: 2 }));
   assert.match(digestOf({ a: 1 }), /^[0-9a-f]{64}$/);
 });
+
+test('sandbox domain refusals cross the port boundary with their codes intact', () => {
+  const cases: Array<[string, number]> = [
+    ['E_SANDBOX_REQUEST_INVALID', 400],
+    ['E_SANDBOX_TIER_NOT_PRODUCTION', 400],
+    ['E_SANDBOX_PROVIDER_UNKNOWN', 404],
+    ['E_REGISTRY_FROZEN', 409],
+    ['E_SANDBOX_CRASH', 502],
+    ['E_SANDBOX_UNAVAILABLE', 503],
+    ['SB_DISABLED', 503],
+  ];
+  for (const [code, status] of cases) {
+    const problem = problemOf({ code });
+    assert.equal(problem.code, code);
+    assert.equal(problem.status, status);
+    assert.equal(problem.retryable, false);
+  }
+});

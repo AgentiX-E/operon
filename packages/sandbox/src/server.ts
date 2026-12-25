@@ -11,6 +11,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { SandboxError, SANDBOX_ERRORS } from './errors.js';
 import { TIERS, resolveAdmission } from './tiers.js';
 import type { AdmissionResult } from './tiers.js';
+import { runResultToJson } from './gateway.js';
 import type { SandboxGateway } from './gateway.js';
 import type { ProviderRegistry } from './registry.js';
 
@@ -59,14 +60,17 @@ interface ResolvedOptions {
   readonly maxBodyBytes: number;
 }
 
-const statusFor = (code: string): number => {
-  if (code === SANDBOX_ERRORS.DISABLED) return 503;
-  if (code === SANDBOX_ERRORS.REQUEST_INVALID) return 400;
-  if (code === SANDBOX_ERRORS.PROVIDER_UNKNOWN) return 404;
-  if (code === SANDBOX_ERRORS.REGISTRY_FROZEN) return 409;
-  if (code === SANDBOX_ERRORS.CRASH) return 502;
-  return 500;
-};
+const STATUS_BY_CODE: Readonly<Record<string, number>> = Object.freeze({
+  [SANDBOX_ERRORS.DISABLED]: 503,
+  [SANDBOX_ERRORS.UNAVAILABLE]: 503,
+  [SANDBOX_ERRORS.REQUEST_INVALID]: 400,
+  [SANDBOX_ERRORS.TIER_NOT_PRODUCTION]: 400,
+  [SANDBOX_ERRORS.PROVIDER_UNKNOWN]: 404,
+  [SANDBOX_ERRORS.REGISTRY_FROZEN]: 409,
+  [SANDBOX_ERRORS.CRASH]: 502,
+});
+
+const statusFor = (code: string): number => STATUS_BY_CODE[code] ?? 500;
 
 const ROUTES: Readonly<Record<string, RouteSpec>> = Object.freeze({
   '/sandbox/health': {
@@ -92,20 +96,7 @@ const ROUTES: Readonly<Record<string, RouteSpec>> = Object.freeze({
   '/sandbox/run': {
     method: 'POST',
     async handle(options, body) {
-      const result = await options.gateway.run(body);
-      return {
-        exitCode: result.exitCode,
-        stdout: Buffer.from(result.stdoutBytes).toString('utf8'),
-        stderr: Buffer.from(result.stderrBytes).toString('utf8'),
-        stdoutBytes: Buffer.from(result.stdoutBytes).toString('base64'),
-        stderrBytes: Buffer.from(result.stderrBytes).toString('base64'),
-        artifacts: result.artifacts,
-        sbomDigest: result.sbomDigest,
-        attestation: result.attestation,
-        providerId: result.providerId,
-        checks: result.checks,
-        timings: result.timings as Json,
-      };
+      return runResultToJson(await options.gateway.run(body));
     },
   },
 });

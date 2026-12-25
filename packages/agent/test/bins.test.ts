@@ -16,6 +16,16 @@ interface CodeOutput { code: string }
 interface DispatchOkOutput { delivered: number; pending: number }
 interface DispatchFailOutput { delivered: number; code: string; pending: number }
 interface SkillGateOutput { ok: boolean }
+interface ExecutedOutput {
+  ok: boolean;
+  executions: Array<{
+    kind: string;
+    sandbox?: { exitCode: number; stdout: string; stderr: string; providerId: string };
+    workflow?: { runId: string; state: string };
+  }>;
+}
+interface ExecuteFailureOutput { stage: string; code: string; message: string }
+interface PortInvalidOutput { code: string }
 interface SearchOutput { result: { hits: Array<{ id: string }> } }
 interface InduceOutput { result: { admitted: string[] } }
 interface IngestOutput { result: { kind: string } }
@@ -179,4 +189,92 @@ test('skill-worker serves gates, search, induction and ingestion from real input
   const bad = runBin<CodeOutput>('skills/bin/skill-worker', '{oops');
   assert.equal(bad.status, 2);
   assert.equal(bad.json.code, 'E_SKILL_JOB_INVALID');
+});
+
+test('agent-worker executes run effects through the injected sandbox port', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-ports-'));
+  const okModule = join(dir, 'sandbox-ok.mjs');
+  writeFileSync(okModule, 'export function createSandbox() {\n  const enc = new TextEncoder();\n  return { run: async (req) => ({ exitCode: 0, stdoutBytes: enc.encode(`ran ${req.command.join(" ")}`), stderrBytes: new Uint8Array(), providerId: "test", checks: { effectiveTier: "J+D", degraded: false, providerId: "test" } }) };\n}\n');
+  const downModule = join(dir, 'sandbox-down.mjs');
+  writeFileSync(downModule, 'export function createSandbox() {\n  return { run: async () => { throw { code: "E_TEST_DOWN", message: "provider down" }; } };\n}\n');
+  const noFactory = join(dir, 'no-factory.mjs');
+  writeFileSync(noFactory, 'export const other = 1;\n');
+  const badPort = join(dir, 'bad-port.mjs');
+  writeFileSync(badPort, 'export function createSandbox() { return {}; }\n');
+  const workflowModule = join(dir, 'workflow.mjs');
+  writeFileSync(workflowModule, 'export function createWorkflow() {\n  return { inspect: async (runId) => ({ runId, state: "running" }) };\n}\n');
+  const noWorkflowFactory = join(dir, 'no-workflow.mjs');
+  writeFileSync(noWorkflowFactory, 'export const other = 1;\n');
+  const badWorkflow = join(dir, 'bad-workflow.mjs');
+  writeFileSync(badWorkflow, 'export function createWorkflow() { return {}; }\n');
+  try {
+    const runDefinition = {
+      document: definition.document,
+      do: [{ id: 'ru', kind: 'run', ref: 'child', command: ['echo', 'hi'], opId: 'op-1' }],
+    };
+    const executed = runBin<ExecutedOutput>('agent/bin/agent-worker', {
+      definition: runDefinition, mode: 'run', execute: { sandboxModule: okModule },
+    });
+    assert.equal(executed.status, 0);
+    assert.equal(executed.json.ok, true);
+    assert.deepEqual(executed.json.executions, [{
+      kind: 'sandbox',
+      sandbox: {
+        exitCode: 0, stdout: 'ran echo hi', stderr: '', providerId: 'test',
+        checks: { effectiveTier: 'J+D', degraded: false, providerId: 'test' },
+      },
+    }]);
+
+    const down = runBin<ExecuteFailureOutput>('agent/bin/agent-worker', {
+      definition: runDefinition, mode: 'run', execute: { sandboxModule: downModule },
+    });
+    assert.equal(down.status, 1);
+    assert.equal(down.json.stage, 'execute');
+    assert.equal(down.json.code, 'E_TEST_DOWN');
+    assert.equal(down.json.message, 'provider down');
+
+    const noCommand = runBin<ExecuteFailureOutput>('agent/bin/agent-worker', {
+      definition: { document: definition.document, do: [{ id: 'ru', kind: 'run' }] },
+      mode: 'run',
+      execute: { sandboxModule: okModule },
+    });
+    assert.equal(noCommand.status, 1);
+    assert.equal(noCommand.json.stage, 'execute');
+    assert.equal(noCommand.json.code, 'E_EFFECT_INVALID');
+
+    const waitDefinition = { document: definition.document, do: [{ id: 'w', kind: 'wait' }] };
+    const waited = runBin<ExecutedOutput>('agent/bin/agent-worker', {
+      definition: waitDefinition, mode: 'run',
+      execute: { sandboxModule: okModule, workflowModule, runId: 'run-1' },
+    });
+    assert.equal(waited.status, 0);
+    assert.deepEqual(waited.json.executions[0], {
+      kind: 'workflow', workflow: { runId: 'run-1', state: 'running' },
+    });
+
+    const unwired = runBin<ExecuteFailureOutput>('agent/bin/agent-worker', {
+      definition: waitDefinition, mode: 'run', execute: { sandboxModule: okModule, runId: 'run-1' },
+    });
+    assert.equal(unwired.status, 1);
+    assert.equal(unwired.json.code, 'E_WORKFLOW_PORT_MISSING');
+
+    const portRefusals: Array<[unknown, number, string]> = [
+      [true, 2, 'E_AGENT_JOB_INVALID'],
+      [{}, 2, 'E_AGENT_PORT_INVALID'],
+      [{ sandboxModule: join(dir, 'missing.mjs') }, 2, 'E_AGENT_PORT_INVALID'],
+      [{ sandboxModule: noFactory }, 2, 'E_AGENT_PORT_INVALID'],
+      [{ sandboxModule: badPort }, 2, 'E_AGENT_PORT_INVALID'],
+      [{ sandboxModule: okModule, workflowModule: noWorkflowFactory }, 2, 'E_AGENT_PORT_INVALID'],
+      [{ sandboxModule: okModule, workflowModule: badWorkflow }, 2, 'E_AGENT_PORT_INVALID'],
+    ];
+    for (const [execute, status, code] of portRefusals) {
+      const refused = runBin<PortInvalidOutput>('agent/bin/agent-worker', {
+        definition: runDefinition, mode: 'run', execute,
+      });
+      assert.equal(refused.status, status, JSON.stringify(execute));
+      assert.equal(refused.json.code, code, JSON.stringify(execute));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
