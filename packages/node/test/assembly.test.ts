@@ -270,7 +270,7 @@ test('the assembly root validates the sandbox admission port and its result shap
     sandboxTier: 'S3',
     sandboxAdmission: {
       available: ['J+D'],
-      resolve: (args) => {
+      resolve: (args: { declared: string; available: string[]; profile: 'production' | 'development' }) => {
         assert.equal(args.profile, 'production');
         assert.equal(args.declared, 'S3');
         assert.deepEqual(args.available, ['J+D']);
