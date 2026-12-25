@@ -7,16 +7,17 @@
 // `@agentix-e/operon-browser/page-control`.
 //
 // Runtime:     createBrowserAgentRuntime
-// Memory:      createBrowserMemoryProvider, createWebStorageStore
+// Memory:      createBrowserMemoryProvider, createWebStorageStore, createHttpMemoryRemote
 // Transport:   createGatewayDelegateTransport
 // Errors:      BrowserError, BROWSER_ERRORS
 
 export { BrowserError, BROWSER_ERRORS } from './errors.js';
 export { createBrowserAgentRuntime } from './agent.js';
 export type { BrowserAgentRuntime, BrowserAgentRuntimeOptions } from './agent.js';
-export { createBrowserMemoryProvider, createWebStorageStore } from './memory.js';
+export { createBrowserMemoryProvider, createWebStorageStore, createHttpMemoryRemote } from './memory.js';
 export type {
-  BrowserMemoryProviderOptions, BrowserMemoryRemote, BrowserMemoryStore, WebStorageLike,
+  BrowserHttpMemoryRemote, BrowserHttpMemoryRemoteOptions, BrowserMemoryProviderOptions, BrowserMemoryRemote,
+  BrowserMemoryStore, WebStorageLike,
 } from './memory.js';
 export { createGatewayDelegateTransport } from './transport.js';
 export type { BrowserDelegate, FetchLike, GatewayTransportOptions } from './transport.js';

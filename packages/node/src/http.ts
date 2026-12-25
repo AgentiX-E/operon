@@ -13,11 +13,15 @@ import { createServer as createHttpServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { STORAGE_ERRORS } from '@agentix-e/operon-specs';
+import { MEMORY_SCHEMA_VERSIONS, MEMORY_TICKET_ERRORS, STORAGE_ERRORS } from '@agentix-e/operon-specs';
 import type { Position, StorageIdempotency, StoragePort, StorageRequest } from '@agentix-e/operon-specs';
 import { NODE_ERRORS, NodeError } from './errors.js';
 import { nodeDelegateRequestInvalid } from './delegate.js';
 import type { NodeAgentDelegate, NodeAgentDelegateRequest, NodeAgentDelegateResult } from './delegate.js';
+import {
+  nodeMemoryProposeRequestInvalid, nodeMemoryRecallRequestInvalid, nodeMemoryTicketRequestInvalid,
+} from './memory.js';
+import type { NodeMemoryHost } from './memory.js';
 import type { NodeHttpServer, NodeTlsMaterial } from './types.js';
 
 export const NODE_HTTP_DEFAULTS = Object.freeze({
@@ -26,8 +30,15 @@ export const NODE_HTTP_DEFAULTS = Object.freeze({
   maxBodyBytes: 1048576,
 });
 
+export const NODE_MEMORY_PATHS = Object.freeze({
+  recall: '/node/memory/recall',
+  propose: '/node/memory/propose',
+  tickets: '/node/memory/tickets',
+});
+
 export const NODE_HTTP_ROUTES = Object.freeze([
   'GET /node/position', 'POST /node/append', 'POST /node/agent/delegate',
+  'POST /node/memory/recall', 'POST /node/memory/propose', 'POST /node/memory/tickets',
 ]);
 
 const DELEGATE_PATH = '/node/agent/delegate';
@@ -48,10 +59,62 @@ interface NodeServerOptions {
   readonly maxBodyBytes?: number;
   /** The host's agent delegate port, mounted at POST /node/agent/delegate. */
   readonly agentDelegate?: unknown;
+  /** The host's durable memory host, mounted under /node/memory/*. */
+  readonly memory?: unknown;
 }
 
 const isDelegatePort = (value: unknown): value is NodeAgentDelegate =>
   isObject(value) && typeof (value as Partial<NodeAgentDelegate>).delegate === 'function';
+
+const isMemoryHost = (value: unknown): value is NodeMemoryHost => isObject(value)
+  && isObject(value.provider)
+  && typeof (value.provider as { recall?: unknown }).recall === 'function'
+  && typeof (value.provider as { propose?: unknown }).propose === 'function'
+  && typeof (value as { issueTicket?: unknown }).issueTicket === 'function';
+
+/** A recall answer is items or one known ticket failure code, never both. */
+function recallResultProblem(result: unknown): string | null {
+  if (!isObject(result)) return 'the memory provider returned a non-object recall result';
+  const items = result.items;
+  const skipped = result.skipped;
+  if (Array.isArray(items)) {
+    if (skipped !== undefined) return 'a recall result carries items or skipped, not both';
+    for (const item of items) {
+      if (!isObject(item) || typeof item.id !== 'string' || typeof item.text !== 'string') {
+        return 'a memory item needs string id and text';
+      }
+    }
+    return null;
+  }
+  if (isObject(skipped) && typeof skipped.code === 'string'
+    && (MEMORY_TICKET_ERRORS as readonly string[]).includes(skipped.code)) {
+    return null;
+  }
+  return 'a recall result needs items or a known ticket failure code';
+}
+
+/** A propose receipt carries boolean admitted and optional string id/reason. */
+function proposeResultProblem(result: unknown): string | null {
+  if (!isObject(result)) return 'the memory provider returned a non-object propose result';
+  if (typeof result.admitted !== 'boolean') return 'a propose result needs a boolean admitted';
+  if (result.id !== undefined && result.id !== null && typeof result.id !== 'string') {
+    return 'a propose result id must be a string or null';
+  }
+  if (result.reason !== undefined && result.reason !== null && typeof result.reason !== 'string') {
+    return 'a propose result reason must be a string or null';
+  }
+  return null;
+}
+
+/** An issued ticket is a bounded `operon.memory.ticket/1` reference. */
+function ticketResultProblem(ticket: unknown): string | null {
+  if (!isObject(ticket)) return 'the memory host returned a non-object ticket';
+  if (ticket.schema !== MEMORY_SCHEMA_VERSIONS.TICKET) {
+    return 'a ticket carries the operon.memory.ticket/1 schema';
+  }
+  if (typeof ticket.token !== 'string' || ticket.token.length === 0) return 'a ticket needs a non-empty token';
+  return null;
+}
 
 /** A delegate receipt is closed: success carries an authority, refusal a code. */
 function receiptProblem(result: unknown): string | null {
@@ -126,7 +189,7 @@ function refuse(res: ServerResponse, status: number, code: string, message: stri
 
 export function createNodeServer({
   storage, host = NODE_HTTP_DEFAULTS.host, port = NODE_HTTP_DEFAULTS.port, tls = null,
-  maxBodyBytes = NODE_HTTP_DEFAULTS.maxBodyBytes, agentDelegate = null,
+  maxBodyBytes = NODE_HTTP_DEFAULTS.maxBodyBytes, agentDelegate = null, memory = null,
 }: NodeServerOptions = {}): NodeHttpServer {
   if (!isStorage(storage)) {
     throw new TypeError('node server requires a storage with position() and append()');
@@ -137,7 +200,11 @@ export function createNodeServer({
   if (agentDelegate !== null && !isDelegatePort(agentDelegate)) {
     throw configError('agentDelegate provides delegate(request, sessionId)');
   }
+  if (memory !== null && !isMemoryHost(memory)) {
+    throw configError('memory provides provider.recall, provider.propose and issueTicket');
+  }
   const delegatePort: NodeAgentDelegate | null = agentDelegate === null ? null : agentDelegate as NodeAgentDelegate;
+  const memoryHost: NodeMemoryHost | null = memory === null ? null : memory as NodeMemoryHost;
   const secure = tlsMaterial(tls);
   const listener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
@@ -191,6 +258,78 @@ export function createNodeServer({
         }
         send(res, 200, result);
         return;
+      }
+      if (path === NODE_MEMORY_PATHS.recall || path === NODE_MEMORY_PATHS.propose
+        || path === NODE_MEMORY_PATHS.tickets) {
+        if (req.method !== 'POST') {
+          refuse(res, 405, NODE_ERRORS.METHOD_NOT_ALLOWED, 'memory routes only accept POST');
+          return;
+        }
+        if (memoryHost === null) {
+          refuse(res, 501, NODE_ERRORS.MEMORY_UNWIRED, 'no memory host is wired');
+          return;
+        }
+        const raw = await readBody(req, maxBodyBytes);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          refuse(res, 400, NODE_ERRORS.MEMORY_INPUT, 'memory body is not valid JSON');
+          return;
+        }
+        const memorySession = req.headers['x-operon-session'];
+        if (typeof memorySession !== 'string' || memorySession.trim().length === 0) {
+          refuse(res, 400, NODE_ERRORS.MEMORY_INPUT, 'memory routes need an x-operon-session header');
+          return;
+        }
+        try {
+          if (path === NODE_MEMORY_PATHS.recall) {
+            const invalid = nodeMemoryRecallRequestInvalid(parsed);
+            if (invalid !== null) {
+              refuse(res, 400, NODE_ERRORS.MEMORY_INPUT, invalid);
+              return;
+            }
+            const recalled = await memoryHost.provider.recall(parsed);
+            const problem = recallResultProblem(recalled);
+            if (problem !== null) {
+              refuse(res, 502, NODE_ERRORS.MEMORY_FAILED, problem);
+              return;
+            }
+            send(res, 200, recalled);
+            return;
+          }
+          if (path === NODE_MEMORY_PATHS.propose) {
+            const invalid = nodeMemoryProposeRequestInvalid(parsed);
+            if (invalid !== null) {
+              refuse(res, 400, NODE_ERRORS.MEMORY_INPUT, invalid);
+              return;
+            }
+            const admitted = await memoryHost.provider.propose(parsed);
+            const problem = proposeResultProblem(admitted);
+            if (problem !== null) {
+              refuse(res, 502, NODE_ERRORS.MEMORY_FAILED, problem);
+              return;
+            }
+            send(res, 200, admitted);
+            return;
+          }
+          const invalid = nodeMemoryTicketRequestInvalid(parsed);
+          if (invalid !== null) {
+            refuse(res, 400, NODE_ERRORS.MEMORY_INPUT, invalid);
+            return;
+          }
+          const ticket = await memoryHost.issueTicket(parsed);
+          const problem = ticketResultProblem(ticket);
+          if (problem !== null) {
+            refuse(res, 502, NODE_ERRORS.MEMORY_FAILED, problem);
+            return;
+          }
+          send(res, 200, { ok: true, ticket });
+          return;
+        } catch {
+          refuse(res, 502, NODE_ERRORS.MEMORY_FAILED, 'the memory host raised');
+          return;
+        }
       }
       if (path === '/node/append') {
         if (req.method !== 'POST') {

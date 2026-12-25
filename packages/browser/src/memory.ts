@@ -14,7 +14,8 @@ import type {
   MemoryProposeRequest, MemoryProvider, MemoryRecallRequest,
 } from '@agentix-e/operon-agent';
 import { hash } from '@agentix-e/operon-agent';
-import { BROWSER_ERRORS, BrowserError } from './errors.js';
+import { BROWSER_ERRORS, BrowserError, toBrowserError } from './errors.js';
+import type { FetchLike } from './transport.js';
 
 const ENTRIES_KEY = 'entries';
 
@@ -165,7 +166,11 @@ export function createBrowserMemoryProvider(options: unknown): MemoryProvider {
     if (existing !== undefined) return { admitted: false, id: existing.id, reason: 'duplicate' };
     const id = request.entry.id ?? `mem-${hash({ text, index: entries.length }).slice(0, 16)}`;
     await source.write(ENTRIES_KEY, [...entries, { id, text }]);
-    if (share && far !== null && typeof far.propose === 'function') return await far.propose(request);
+    // A shared proposal keeps the near id on the far side too, so a later
+    // merged recall dedupes the two copies by id instead of keeping both.
+    if (share && far !== null && typeof far.propose === 'function') {
+      return await far.propose({ ...request, entry: { id, text } });
+    }
     return { admitted: true, id, reason: 'stored-local' };
   };
 
@@ -176,5 +181,80 @@ export function createBrowserMemoryProvider(options: unknown): MemoryProvider {
     ownerOf: () => owner,
     recall,
     propose,
+  });
+}
+
+export interface BrowserHttpMemoryRemoteOptions {
+  readonly baseUrl: string;
+  readonly session: string;
+  readonly fetch?: FetchLike;
+}
+
+export interface BrowserHttpMemoryRemote extends BrowserMemoryRemote {
+  recall(request: MemoryRecallRequest): Promise<unknown>;
+  propose(request: MemoryProposeRequest): Promise<unknown>;
+}
+
+const MEMORY_RECALL_PATH = '/node/memory/recall';
+const MEMORY_PROPOSE_PATH = '/node/memory/propose';
+
+/**
+ * Adapt the node host's `/node/memory/*` routes to the browser remote port.
+ * Each call posts one closed recall/propose envelope with the opaque
+ * `x-operon-session` handle (never a bearer token). Every transport, status
+ * or envelope failure throws `E_BROWSER_MEMORY_TRANSPORT`, so the memory
+ * runtime degrades with no partial far items instead of reading a refusal as
+ * an empty remote memory.
+ */
+export function createHttpMemoryRemote(options: unknown): BrowserHttpMemoryRemote {
+  if (!isPlainObject(options)) configFail('http memory remote needs an options object');
+  const unknown = Object.keys(options).filter((key) => !['baseUrl', 'session', 'fetch'].includes(key));
+  if (unknown.length > 0) configFail('http memory remote options have unknown fields', { unknown });
+  const baseUrl = options.baseUrl;
+  if (typeof baseUrl !== 'string' || baseUrl.trim().length === 0) {
+    configFail('http memory remote baseUrl must be a non-empty string');
+  }
+  const base = (baseUrl as string).replace(/\/+$/, '');
+  if (base.length === 0) configFail('http memory remote baseUrl must name a host');
+  const session = options.session;
+  if (typeof session !== 'string' || session.trim().length === 0) {
+    configFail('http memory remote session must be a non-empty string');
+  }
+  const fetchOption = options.fetch;
+  if (fetchOption !== undefined && typeof fetchOption !== 'function') {
+    configFail('http memory remote fetch must be a function');
+  }
+  const caller = (fetchOption
+    ?? ((url: string, init: Parameters<FetchLike>[1]) => globalThis.fetch(url, init))) as FetchLike;
+
+  const post = async (path: string, body: unknown): Promise<unknown> => {
+    let response: { readonly ok: boolean; json(): Promise<unknown> };
+    try {
+      response = await caller(`${base}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-operon-session': session as string },
+        body: JSON.stringify(body),
+      });
+    } catch (error) {
+      throw toBrowserError(error, BROWSER_ERRORS.MEMORY_TRANSPORT, 'memory transport failed');
+    }
+    if (!response.ok) {
+      throw new BrowserError(BROWSER_ERRORS.MEMORY_TRANSPORT, 'memory transport answered a refusal');
+    }
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch (error) {
+      throw toBrowserError(error, BROWSER_ERRORS.MEMORY_TRANSPORT, 'memory transport returned malformed JSON');
+    }
+    if (!isPlainObject(payload)) {
+      throw new BrowserError(BROWSER_ERRORS.MEMORY_TRANSPORT, 'memory transport returned a non-object envelope');
+    }
+    return payload;
+  };
+
+  return Object.freeze({
+    recall: (request: MemoryRecallRequest) => post(MEMORY_RECALL_PATH, request),
+    propose: (request: MemoryProposeRequest) => post(MEMORY_PROPOSE_PATH, request),
   });
 }

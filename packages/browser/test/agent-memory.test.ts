@@ -142,9 +142,13 @@ test('propose stays private by default and shares only when the host opted in', 
   assert.deepEqual(explicit, { admitted: true, id: 'custom-id', reason: 'stored-local' });
 
   const sharing = createBrowserMemoryProvider({ store: memoryStore(), remote, share: true });
-  const shared = await sharing.propose!({ entry: { id: null, text: 'gamma note' } } as MemoryProposeRequest);
-  assert.deepEqual(shared, { admitted: true, id: null, reason: 'stored-remote' });
+  const shared = await sharing.propose!({ entry: { id: null, text: 'gamma note' } } as MemoryProposeRequest) as
+    { admitted: boolean; id: string; reason: string };
+  assert.equal(shared.admitted, true);
+  assert.equal(shared.reason, 'stored-remote');
+  assert.match(shared.id, /^mem-/);
   assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0]!.entry, { id: shared.id, text: 'gamma note' });
   const localOnly = createBrowserMemoryProvider({ store: memoryStore(), remote: { recall: () => ({ items: [] }) }, share: true });
   const kept = await localOnly.propose!({ entry: { id: null, text: 'delta note' } } as MemoryProposeRequest);
   assert.equal((kept as { reason: string }).reason, 'stored-local');
