@@ -49,13 +49,13 @@ const byBranch = (branch: string, position: number): AgentHostDelegateResult => 
 });
 
 test('a nested fork runs inside its local branch and folds its remote leaves into the aggregate', async () => {
-  const { calls, delegate } = recordingDelegate((request) => {
+  const { calls, delegate } = recordingDelegate((request: AgentHostDelegateRequest) => {
     const branch = String((request.step as Record<string, unknown>).branch);
-    const path = (request.step as Record<string, unknown>).path;
+    const path = (request.step as Record<string, unknown>).path as readonly string[] | undefined;
     if (branch === 'inner-tool') {
       return {
         ok: true,
-        value: { from: 'tool', branch, ...(path === undefined ? {} : { path }) },
+        value: { from: 'tool', branch, ...(path === undefined ? {} : { path: [...path] }) },
         authority: { position: 3, digest: 'd-inner-tool' },
       };
     }
@@ -438,7 +438,7 @@ test('nested failures close the fork with its folded authority and stale nested 
   const denied = await createAgentHost({
     runId: 'nested-denied',
     program: program([forkStep(branches)]),
-    delegate: (request) => {
+    delegate: (request: AgentHostDelegateRequest) => {
       const branch = String((request.step as Record<string, unknown>).branch);
       return branch === 'inner-tool'
         ? { ok: false, code: 'E_REMOTE_DENIED' }
@@ -455,7 +455,7 @@ test('nested failures close the fork with its folded authority and stale nested 
   const stale = await createAgentHost({
     runId: 'nested-stale',
     program: program([forkStep(branches)]),
-    delegate: (request) => {
+    delegate: (request: AgentHostDelegateRequest) => {
       const branch = String((request.step as Record<string, unknown>).branch);
       return branch === 'inner-tool'
         ? { ok: true, value: 1, authority: { position: 0, digest: 'zero' } }
@@ -469,7 +469,7 @@ test('nested failures close the fork with its folded authority and stale nested 
   const bare = await createAgentHost({
     runId: 'nested-bare',
     program: program([forkStep(branches)]),
-    delegate: (request) => {
+    delegate: (request: AgentHostDelegateRequest) => {
       const branch = String((request.step as Record<string, unknown>).branch);
       return branch === 'inner-tool' ? { ok: true } : { ok: true, value: 'outer' };
     },
