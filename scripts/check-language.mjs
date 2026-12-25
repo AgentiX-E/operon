@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const packagesRoot = join(root, 'packages');
-const MIGRATED = new Set(['specs', 'workflow', 'sandbox', 'gateway', 'skills', 'agent', 'node', 'cluster', 'federation', 'playground']);
+const MIGRATED = new Set(['specs', 'workflow', 'sandbox', 'gateway', 'skills', 'agent', 'browser', 'node', 'cluster', 'federation', 'playground']);
 const PENDING = new Set([]);
 const SUPPRESSIONS = /@ts-(?:nocheck|ignore|expect-error)\b/;
 

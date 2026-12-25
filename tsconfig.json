@@ -11,6 +11,9 @@
       "path": "./packages/sandbox"
     },
     {
+      "path": "./packages/browser"
+    },
+    {
       "path": "./packages/gateway"
     },
     {
