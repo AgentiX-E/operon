@@ -121,6 +121,7 @@ const config = {
   maxTextChars,
   actionTimeoutMs,
   healSelectors,
+  noSandbox: true,
   systemPromptSha256: createHash('sha256').update(arm.BROWSER_TASK_SYSTEM_PROMPT).digest('hex'),
   tools: [arm.BROWSER_TASK_TOOL_OBSERVE, arm.BROWSER_TASK_TOOL_ACT],
 };
@@ -184,7 +185,7 @@ if (missing.length > 0) {
   let launched = null;
   let provider = null;
   try {
-    launched = await browser.launchBrowserProcess({ executable, timeoutMs: launchTimeoutMs });
+    launched = await browser.launchBrowserProcess({ executable, timeoutMs: launchTimeoutMs, noSandbox: true });
     provider = browser.createCdpBrowserProvider({ endpoint: launched.endpoint });
     const client = pkg.createToolCallClient({
       provider: 'deepseek',
