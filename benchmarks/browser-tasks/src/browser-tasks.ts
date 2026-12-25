@@ -10,7 +10,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { BrowserObservation } from '@agentix-e/operon-specs';
 
-export const BROWSER_TASK_SCHEMA = 'operon.benchmark.browser-tasks/v1';
+export const BROWSER_TASK_SCHEMA = 'operon.benchmark.browser-tasks/v2';
 export const BROWSER_TASK_SITE_PASSWORD = 'task-site-passphrase';
 export const BROWSER_TASK_MAX_STEPS = 16;
 export const BROWSER_TASK_HOME_PATH = '/';
@@ -68,6 +68,12 @@ export const BROWSER_TASKS: readonly BrowserTask[] = Object.freeze([
     instruction: 'Add the Desk Lamp and the Travel Mug to the cart, then check out.',
     maxSteps: 14,
     check: Object.freeze({ urlIncludes: '/checkout', includes: Object.freeze(['Order confirmed: 2 items']) }),
+  }),
+  Object.freeze({
+    id: 'heal-continue',
+    instruction: 'Open Docs, follow the Continue session link, then press the Continue button and verify the healed confirmation page is shown.',
+    maxSteps: 10,
+    check: Object.freeze({ urlIncludes: '/healed', includes: Object.freeze(['Healed confirmation']) }),
   }),
   Object.freeze({
     id: 'back-catalog',
@@ -272,7 +278,26 @@ export function renderTaskSite(input: TaskSiteInput): TaskSiteResponse {
     return {
       status: 200,
       headers: HTML_HEADERS,
-      html: page('Docs', `<h1>Docs</h1><p>Documentation index</p>${NAV}`),
+      html: page('Docs', `<h1>Docs</h1><p>Documentation index</p><a href="/heal">Continue session</a>${NAV}`),
+    };
+  }
+  if (path === '/heal') {
+    return {
+      status: 200,
+      headers: HTML_HEADERS,
+      html: page('Continue session',
+        '<h1>Continue session</h1>'
+        + '<button id="go" onclick="window.location.href=\'/healed\'">Continue</button>'
+        + '<script>setTimeout(function(){var old=document.getElementById(\'go\');'
+        + 'if(old){old.replaceWith(old.cloneNode(true));}},600);</script>'
+        + NAV),
+    };
+  }
+  if (path === '/healed') {
+    return {
+      status: 200,
+      headers: HTML_HEADERS,
+      html: page('Healed', `<h1>Healed confirmation</h1><p>Session continued.</p>${NAV}`),
     };
   }
   if (path === '/terms') {

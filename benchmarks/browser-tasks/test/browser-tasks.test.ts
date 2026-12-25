@@ -43,11 +43,11 @@ function site(input: Partial<TaskSiteInput> & { url: string }): { status: number
 }
 
 test('the closed task set is frozen, uniquely identified and bounded', () => {
-  assert.equal(BROWSER_TASK_SCHEMA, 'operon.benchmark.browser-tasks/v1');
+  assert.equal(BROWSER_TASK_SCHEMA, 'operon.benchmark.browser-tasks/v2');
   assert.equal(BROWSER_TASK_MAX_STEPS > 0, true);
   assert.equal(BROWSER_TASK_HOME_PATH, '/');
   assert.equal(Object.isFrozen(BROWSER_TASKS), true);
-  assert.equal(BROWSER_TASKS.length, 7);
+  assert.equal(BROWSER_TASKS.length, 8);
   assert.equal(new Set(BROWSER_TASKS.map((task) => task.id)).size, BROWSER_TASKS.length);
   for (const task of BROWSER_TASKS) {
     assert.equal(Object.isFrozen(task), true);
@@ -163,6 +163,11 @@ test('the task site renders every page deterministically from cookies and form i
 
   const docs = site({ url: '/docs' });
   assert.match(docs.html, /Documentation index/);
+  const heal = site({ url: '/heal' });
+  assert.match(heal.html, /Continue/);
+  assert.match(heal.html, /cloneNode/);
+  const healed = site({ url: '/healed' });
+  assert.match(healed.html, /Healed confirmation/);
   const terms = site({ url: '/terms' });
   assert.match(terms.html, /Terms of Service/);
   assert.match(terms.html, /<h1>Terms<\/h1>/);
