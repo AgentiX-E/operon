@@ -855,7 +855,7 @@ test('the canvas page draws its code only on the panel and validates the posted 
   assert.match(canvas.html, /<canvas id="panel" width="320" height="120" aria-label="Code panel"><\/canvas>/);
   assert.match(canvas.html, /action="\/canvas-ok"/);
   assert.match(canvas.html, /name="code"/);
-  const withoutScript = canvas.html.replace(/<script>[\s\S]*?<\/script>/g, '');
+  const withoutScript = canvas.html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
   assert.equal(withoutScript.includes(BROWSER_TASK_CANVAS_CODE), false);
   assert.equal(canvas.html.includes(`fillText("${BROWSER_TASK_CANVAS_CODE}",24,88)`), true);
 
