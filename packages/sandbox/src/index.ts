@@ -44,7 +44,10 @@ export type { ScriptedChannel, QueuedChannel } from './hitl.js';
 export { createSandboxGateway, runResultToJson } from './gateway.js';
 export type { SandboxGatewayOptions, SandboxGatewayResult, SandboxGateway } from './gateway.js';
 export { createSandboxPortGroup } from './ports.js';
-export type { SandboxPortGroup, SandboxPortGroupOptions, SandboxPortContext } from './ports.js';
+export type {
+  SandboxPortGroup, SandboxPortGroupOptions, SandboxPortContext,
+  SandboxArtifactStore, SandboxEgressPort, SandboxAuditEntry,
+} from './ports.js';
 export { createSandboxSession } from './session.js';
 export type { SandboxSessionOptions } from './session.js';
 export {

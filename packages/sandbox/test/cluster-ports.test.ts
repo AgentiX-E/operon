@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createCluster, createClusterServer } from '@agentix-e/operon-cluster';
 import {
-  createProviderRegistry, createSandboxGateway, createSandboxPortGroup, SANDBOX_ERRORS,
+  createApprovalAuthority, createProviderRegistry, createSandboxGateway, createSandboxPortGroup,
+  SANDBOX_ERRORS,
 } from '../dist/index.js';
 
 interface EnvelopeBody {
@@ -13,7 +17,13 @@ interface EnvelopeBody {
   status?: number;
 }
 
-function buildCluster(options: { enabled?: boolean } = {}) {
+interface ClusterOptions {
+  enabled?: boolean;
+  approvals?: ReturnType<typeof createApprovalAuthority>;
+  claimDir?: string;
+}
+
+function buildCluster(options: ClusterOptions = {}) {
   const registry = createProviderRegistry();
   registry.register('p', {
     run: async (request: unknown) => {
@@ -29,7 +39,15 @@ function buildCluster(options: { enabled?: boolean } = {}) {
     available: ['J+D'],
     enabled: options.enabled !== false,
   });
-  const sandbox = createSandboxPortGroup({ gateway, registry });
+  const sandbox = createSandboxPortGroup({
+    gateway,
+    registry,
+    materialize: (digest: string) => ({ digest, files: [`pkg/${digest}`] }),
+    artifacts: { get: (digest: string) => (digest === 'd1' ? { bytes: 'AAA' } : undefined) },
+    egress: { authorize: (args: unknown) => ({ allowed: true, args }) },
+    approvals: options.approvals,
+    claimDir: options.claimDir,
+  });
   return createCluster({
     ports: { sandbox: { ...sandbox } },
     // `admin` implies `read`, and `audit` is granted alongside it so the
@@ -56,6 +74,10 @@ const post = (url: string, path: string, payload: unknown) => fetch(`${url}${pat
   headers: { ...auth, 'content-type': 'application/json' },
   body: JSON.stringify(payload),
 });
+const resultOf = async (response: Response): Promise<Record<string, unknown>> => {
+  const body = await response.json() as EnvelopeBody;
+  return body.results?.[0] as Record<string, unknown>;
+};
 
 test('cluster sandbox routes dispatch to the injected port group over a real socket', async () => {
   await withCluster(buildCluster(), async (url) => {
@@ -82,12 +104,6 @@ test('cluster sandbox routes dispatch to the injected port group over a real soc
     const resolved = await post(url, '/sandbox/resolve', { isolationTier: 'S2' });
     assert.equal(resolved.status, 200);
     assert.equal(((await resolved.json() as EnvelopeBody).results?.[0] as Record<string, unknown>).providerTier, 'J+D');
-
-    // Operations the gateway cannot back stay explicitly unwired rather than
-    // pretending to succeed.
-    const unwired = await post(url, '/sandbox/packages/materialize', { digest: 'x' });
-    assert.equal(unwired.status, 500);
-    assert.equal((await unwired.json() as EnvelopeBody).code, 'E_CLUSTER_NOT_WIRED');
   });
 });
 
@@ -113,29 +129,129 @@ test('cluster sandbox refusals keep their domain codes and transport statuses', 
   });
 });
 
-test('every sandbox route the gateway cannot back stays explicitly unwired', async () => {
-  const ops: Array<readonly [string, string, boolean]> = [
-    ['GET', '/sandbox/run/op-1', false],
-    ['POST', '/sandbox/hosted/run', true],
-    ['POST', '/sandbox/packages/materialize', true],
-    ['GET', '/sandbox/artifacts/abc123', false],
-    ['POST', '/sandbox/policies/egress/check', true],
-    ['POST', '/sandbox/approvals/int-1', true],
-    ['GET', '/sandbox/audit', false],
-    ['POST', '/sandbox/replay', true],
-    ['GET', '/sandbox/stream', false],
+test('no sandbox route is left unwired and unwired optional ports keep named refusals', async () => {
+  const ops: Array<readonly [string, string, unknown]> = [
+    ['GET', '/sandbox/run/op-1', null],
+    ['POST', '/sandbox/hosted/run', { opId: 'op-h', command: ['echo', 'hi'] }],
+    ['POST', '/sandbox/packages/materialize', { digest: 'sha256:abc' }],
+    ['GET', '/sandbox/artifacts/d1', null],
+    ['POST', '/sandbox/policies/egress/check', { runId: 'r1', url: 'https://example.com' }],
+    ['GET', '/sandbox/audit', null],
+    ['POST', '/sandbox/replay', { opId: 'op-1' }],
+    ['GET', '/sandbox/stream', null],
   ];
   await withCluster(buildCluster(), async (url) => {
-    for (const [method, path, hasBody] of ops) {
+    const run = await post(url, '/sandbox/run', { opId: 'op-1', command: ['echo', 'hi'] });
+    assert.equal(run.status, 200);
+
+    for (const [method, path, body] of ops) {
       const response = await fetch(`${url}${path}`, {
         method,
-        headers: { ...auth, ...(hasBody ? { 'content-type': 'application/json' } : {}) },
-        ...(hasBody ? { body: JSON.stringify({ opId: 'op-1' }) } : {}),
+        headers: { ...auth, ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) },
+        ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
       });
-      assert.equal(response.status, 500, `${method} ${path}`);
-      const body = await response.json() as EnvelopeBody;
-      assert.equal(body.code, 'E_CLUSTER_NOT_WIRED', `${method} ${path}`);
+      assert.equal(response.status, 200, `${method} ${path}`);
+      assert.notEqual(response.headers.get('content-type'), 'application/problem+json', `${method} ${path}`);
     }
+
+    const status = await fetch(`${url}/sandbox/run/op-1`, { headers: auth });
+    const view = await resultOf(status);
+    assert.equal(view.opId, 'op-1');
+    assert.equal(view.state, 'completed');
+    assert.equal((view.result as Record<string, unknown>).stdout, 'ran echo hi');
+
+    const replayed = await resultOf(await post(url, '/sandbox/replay', { opId: 'op-1' }));
+    assert.equal(replayed.replayed, true);
+    assert.deepEqual(replayed.result, view.result);
+
+    const materialized = await resultOf(await post(url, '/sandbox/packages/materialize', { digest: 'sha256:abc' }));
+    assert.deepEqual(materialized, {
+      materialized: true, digest: 'sha256:abc', result: { digest: 'sha256:abc', files: ['pkg/sha256:abc'] },
+    });
+    assert.deepEqual(await resultOf(await fetch(`${url}/sandbox/artifacts/d1`, { headers: auth })), {
+      digest: 'd1', artifact: { bytes: 'AAA' },
+    });
+    assert.deepEqual(await resultOf(await post(url, '/sandbox/policies/egress/check', {
+      runId: 'r1', url: 'https://example.com',
+    })), { decision: { allowed: true, args: { runId: 'r1', url: 'https://example.com' } } });
+
+    const audit = await resultOf(await fetch(`${url}/sandbox/audit`, { headers: auth }));
+    assert.equal(audit.head, 6);
+    assert.equal((audit.entries as unknown[]).length, 6);
+
+    const stream = await fetch(`${url}/sandbox/stream`, { headers: auth });
+    assert.equal(stream.headers.get('content-type'), 'text/event-stream');
+    const frames = await stream.text();
+    assert.match(frames, /id: 6\nevent: sandbox\.audit\ndata: \{/);
+    assert.match(frames, /"op":"sandbox\.materialize"/);
+
+    const unknown = await fetch(`${url}/sandbox/run/missing`, { headers: auth });
+    assert.equal(unknown.status, 404);
+    assert.equal((await unknown.json() as EnvelopeBody).code, SANDBOX_ERRORS.RUN_UNKNOWN);
+
+    const hosted = await post(url, '/sandbox/hosted/run', { opId: 'op-h2', command: ['x'], network: 'egress' });
+    assert.equal(hosted.status, 403);
+    assert.equal((await hosted.json() as EnvelopeBody).code, SANDBOX_ERRORS.HOSTED_FORBIDDEN);
+
+    const unknownArtifact = await fetch(`${url}/sandbox/artifacts/missing`, { headers: auth });
+    assert.equal(unknownArtifact.status, 404);
+    assert.equal((await unknownArtifact.json() as EnvelopeBody).code, SANDBOX_ERRORS.ARTIFACT_UNKNOWN);
+  });
+
+  const base = createSandboxPortGroup({
+    gateway: createSandboxGateway({
+      registry: (() => {
+        const registry = createProviderRegistry();
+        registry.register('p', { run: async () => ({ exitCode: 0 }) });
+        registry.freeze();
+        return registry;
+      })(),
+      providerId: 'p',
+      declaredTier: 'J+D',
+      available: ['J+D'],
+    }),
+  });
+  const cluster = createCluster({
+    ports: { sandbox: { ...base } },
+    verify: () => ({ sub: 'u-1', tenant: null, scopes: ['admin', 'audit'] }),
+  });
+  await withCluster(cluster, async (url) => {
+    const unwired: Array<readonly [string, string, unknown, string]> = [
+      ['POST', '/sandbox/packages/materialize', { digest: 'd' }, SANDBOX_ERRORS.MATERIALIZER_UNWIRED],
+      ['GET', '/sandbox/artifacts/d', null, SANDBOX_ERRORS.ARTIFACT_STORE_UNWIRED],
+      ['POST', '/sandbox/policies/egress/check', { runId: 'r', url: 'https://example.com' }, SANDBOX_ERRORS.EGRESS_UNWIRED],
+      ['POST', '/sandbox/approvals/int-1', {}, SANDBOX_ERRORS.APPROVAL_UNWIRED],
+    ];
+    for (const [method, path, body, code] of unwired) {
+      const response = await fetch(`${url}${path}`, {
+        method,
+        headers: { ...auth, ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) },
+        ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
+      });
+      assert.equal(response.status, 503, `${method} ${path}`);
+      assert.equal((await response.json() as EnvelopeBody).code, code, `${method} ${path}`);
+    }
+  });
+});
+
+test('the approval route redeems a one-time token and maps replay and mismatch', async () => {
+  const approvals = createApprovalAuthority({ secret: 'secret' });
+  const claimDir = mkdtempSync(join(tmpdir(), 'operon-cluster-claims-'));
+  await withCluster(buildCluster({ approvals, claimDir }), async (url) => {
+    const token = approvals.mint({ interruptId: 'int-1', commandDigest: 'cmd', expiresAtTick: 5, nonce: 'n1' });
+    const body = { token, commandDigest: 'cmd', nowTick: 1 };
+    const approved = await post(url, '/sandbox/approvals/int-1', body);
+    assert.equal(approved.status, 200);
+    assert.deepEqual(await resultOf(approved), { ok: true, interruptId: 'int-1', nonce: 'n1' });
+
+    const replay = await post(url, '/sandbox/approvals/int-1', body);
+    assert.equal(replay.status, 409);
+    assert.equal((await replay.json() as EnvelopeBody).code, SANDBOX_ERRORS.APPROVAL_REPLAY);
+
+    const other = approvals.mint({ interruptId: 'int-2', commandDigest: 'cmd', expiresAtTick: 5, nonce: 'n2' });
+    const mismatch = await post(url, '/sandbox/approvals/int-1', { token: other, commandDigest: 'cmd', nowTick: 1 });
+    assert.equal(mismatch.status, 403);
+    assert.equal((await mismatch.json() as EnvelopeBody).code, SANDBOX_ERRORS.APPROVAL_MISMATCH);
   });
 });
 
