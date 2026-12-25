@@ -38,6 +38,9 @@
       "path": "./benchmarks/bfcl-web-search"
     },
     {
+      "path": "./benchmarks/browser-tasks"
+    },
+    {
       "path": "./examples/host"
     }
   ]
