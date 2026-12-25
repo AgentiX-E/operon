@@ -123,6 +123,7 @@ const config = {
   healSelectors,
   noSandbox: true,
   systemPromptSha256: createHash('sha256').update(arm.BROWSER_TASK_SYSTEM_PROMPT).digest('hex'),
+  toolsSha256: createHash('sha256').update(JSON.stringify(arm.BROWSER_TASK_TOOLS)).digest('hex'),
   tools: [arm.BROWSER_TASK_TOOL_OBSERVE, arm.BROWSER_TASK_TOOL_ACT],
 };
 

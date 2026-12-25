@@ -6,11 +6,16 @@
 // network access or third-party state; every task is judged by exact page
 // state (URL and rendered text), never by model self-report.
 import { createServer } from 'node:http';
-export const BROWSER_TASK_SCHEMA = 'operon.benchmark.browser-tasks/v2';
+export const BROWSER_TASK_SCHEMA = 'operon.benchmark.browser-tasks/v3';
 export const BROWSER_TASK_SITE_PASSWORD = 'task-site-passphrase';
 export const BROWSER_TASK_MAX_STEPS = 16;
 export const BROWSER_TASK_HOME_PATH = '/';
 const CATALOG = ['Desk Lamp', 'Travel Mug', 'Notebook'];
+const REPORTS = Object.freeze([
+    Object.freeze({ slug: 'alpha', name: 'Alpha', confidence: 11 }),
+    Object.freeze({ slug: 'beta', name: 'Beta', confidence: 22 }),
+    Object.freeze({ slug: 'gamma', name: 'Gamma', confidence: 33 }),
+]);
 const USER_NAME = 'ada';
 export const BROWSER_TASKS = Object.freeze([
     Object.freeze({
@@ -61,6 +66,16 @@ export const BROWSER_TASKS = Object.freeze([
         maxSteps: 10,
         check: Object.freeze({ urlIncludes: '/shop', includes: Object.freeze(['Catalog', 'Travel Mug']) }),
     }),
+    Object.freeze({
+        id: 'tabs-reports',
+        instruction: 'Open Reports, open the Beta report in a new tab, open the Gamma report in another new tab, switch back to the Beta tab and close it, then switch back to the Reports tab and confirm the reports index is shown.',
+        maxSteps: 12,
+        check: Object.freeze({
+            urlIncludes: '/reports',
+            includes: Object.freeze(['Reports index', 'Alpha report', 'Beta report']),
+            excludes: Object.freeze(['Beta confidence 22', 'Gamma confidence 33']),
+        }),
+    }),
 ]);
 /** Judge one task against the final observation and runtime counters. */
 export function judgeBrowserTask(task, input) {
@@ -94,7 +109,7 @@ function page(title, body) {
     return '<!doctype html><html><head><meta charset="utf-8">'
         + `<title>${escapeHtml(title)}</title></head><body>${body}</body></html>`;
 }
-const NAV = '<nav><a href="/shop">Shop</a> <a href="/docs">Docs</a> <a href="/account">Account</a></nav>';
+const NAV = '<nav><a href="/shop">Shop</a> <a href="/reports">Reports</a> <a href="/docs">Docs</a> <a href="/account">Account</a></nav>';
 function parseCookies(header) {
     const cookies = new Map();
     for (const part of header.split(';')) {
@@ -145,10 +160,25 @@ function renderAccount(signedIn, error) {
 }
 function renderHome() {
     return page('Home', '<h1>Home</h1>'
-        + `<nav><a href="/shop">Shop</a> <a href="/docs">Docs</a> <a href="/account">Account</a></nav>`
+        + `<nav><a href="/shop">Shop</a> <a href="/reports">Reports</a> <a href="/docs">Docs</a> <a href="/account">Account</a></nav>`
         + '<p>Welcome to the Operon task shop.</p>'
         + '<div style="height:2400px" aria-hidden="true"></div>'
         + '<footer><a href="/terms">Terms</a></footer>');
+}
+function renderReportsIndex() {
+    const links = REPORTS.map((report) => `<li><a href="/reports/${report.slug}">${report.name} report</a></li>`).join('');
+    return page('Reports', `<h1>Reports index</h1><ul>${links}</ul>${NAV}`);
+}
+function renderReport(name, confidence) {
+    const title = `${name} report`;
+    return page(title, `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(name)} confidence ${confidence}</p>${NAV}`);
+}
+function renderReportRoute(path) {
+    for (const report of REPORTS) {
+        if (path === `/reports/${report.slug}`)
+            return renderReport(report.name, report.confidence);
+    }
+    return null;
 }
 function renderShop(cartCount) {
     const items = CATALOG.map((name) => (`<li><span>${escapeHtml(name)}</span> <a href="/cart?add=${encodeURIComponent(name)}">Add ${escapeHtml(name)} to cart</a></li>`)).join('');
@@ -252,6 +282,12 @@ export function renderTaskSite(input) {
             html: page('Terms', `<h1>Terms</h1><p>Terms of Service</p>${NAV}`),
         };
     }
+    if (path === '/reports') {
+        return { status: 200, headers: HTML_HEADERS, html: renderReportsIndex() };
+    }
+    const report = renderReportRoute(path);
+    if (report !== null)
+        return { status: 200, headers: HTML_HEADERS, html: report };
     return notFound();
 }
 /** Start the task site on an ephemeral loopback port. */

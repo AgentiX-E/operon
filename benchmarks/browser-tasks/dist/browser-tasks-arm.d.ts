@@ -1,5 +1,5 @@
 import type { BrowserObservation } from '@agentix-e/operon-specs';
-export declare const BROWSER_TASK_ARM_SCHEMA = "operon.benchmark.browser-tasks-arm/v1";
+export declare const BROWSER_TASK_ARM_SCHEMA = "operon.benchmark.browser-tasks-arm/v2";
 export declare const BROWSER_TASK_TOOL_OBSERVE = "browser_observe";
 export declare const BROWSER_TASK_TOOL_ACT = "browser_act";
 export declare const BROWSER_TASK_SYSTEM_PROMPT: string;
