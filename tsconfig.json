@@ -48,6 +48,9 @@
     },
     {
       "path": "./benchmarks/restbench"
+    },
+    {
+      "path": "./benchmarks/competitor-suites"
     }
   ]
 }

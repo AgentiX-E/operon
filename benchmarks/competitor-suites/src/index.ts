@@ -1,0 +1,45 @@
+// @agentix-e/operon-bench-competitor-suites -- benchmark-side export surface.
+//
+// Adapters for the official test sets of the replicated competitor
+// capabilities (SkillLens, SkillOpt, Resource2Skill) and for the RRSI / Oak lab
+// suites, plus the unified report shell. Nothing here is exported from a
+// product package.
+
+export {
+  COMPETITOR_SUITE_ERRORS, CompetitorSuiteError, isPlainObject, canonicalJson,
+  sha256Hex, digestOf, requireString, requireUniqueIds,
+} from './contract.js';
+export type { CompetitorJsonValue } from './contract.js';
+export {
+  SKILL_LENS_BENCHMARKS, SKILL_LENS_SOURCE, SKILL_LENS_METRICS,
+  isSkillLensBenchmark, normalizeSkillLensPool, buildSkillLensManifest, skillLensPoolPath,
+} from './skilllens.js';
+export type { SkillLensBenchmark, SkillLensPool, SkillLensManifest } from './skilllens.js';
+export {
+  SKILL_OPT_DATASETS, SKILL_OPT_SPLITS, SKILL_OPT_SPLIT_DIRECTORIES, SKILL_OPT_SOURCE,
+  isSkillOptDataset, isSkillOptSplit, normalizeSkillOptManifest, normalizeSkillOptSplit,
+  assertSkillOptDisjoint, skillOptManifestPath, skillOptItemsPath,
+} from './skillopt.js';
+export type { SkillOptDataset, SkillOptSplit, SkillOptManifest, SkillOptSplitPool } from './skillopt.js';
+export {
+  RESOURCE2SKILL_DOMAINS, RESOURCE2SKILL_TIERS, RESOURCE2SKILL_SOURCE,
+  isResource2SkillDomain, normalizeResource2SkillIndex, normalizeResource2SkillCapabilities,
+  normalizeResource2SkillSmokeFixture, resource2SkillIndexPath, resource2SkillCapabilitiesPath,
+  resource2SkillSmokeFixturePath,
+} from './resource2skill.js';
+export type {
+  Resource2SkillDomain, Resource2SkillTier, Resource2SkillSkill, Resource2SkillIndex,
+  Resource2SkillCapabilities, Resource2SkillSmokeFixture,
+} from './resource2skill.js';
+export {
+  RRSI_LAB_SUITES, OAK_LAB_SUITES, COMPETITOR_SOURCE_REGISTRY,
+  labSuiteNames, isLabSuiteSource, normalizeLabSuiteResult,
+} from './rrsi-oak.js';
+export type { LabSuiteSource, LabSuiteCase, LabSuiteResult } from './rrsi-oak.js';
+export {
+  COMPETITOR_REPORT_SCHEMA, WILSON_Z_95, normalizeCompetitorRecord, wilsonInterval,
+  buildCompetitorReport, exactSignTest, pairedSuiteDelta, renderCompetitorReport,
+} from './report.js';
+export type {
+  CompetitorCaseRecord, CompetitorSuiteSummary, CompetitorReport, PairedSuiteDelta,
+} from './report.js';
