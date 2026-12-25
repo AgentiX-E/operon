@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BROWSER_SNAPSHOT_SCHEMA, type BrowserObservation } from '@agentix-e/operon-specs';
+import {
+  BROWSER_SCREENSHOT_SCHEMA, BROWSER_SNAPSHOT_SCHEMA, type BrowserObservation, type BrowserScreenshot,
+} from '@agentix-e/operon-specs';
 import { API_SKILL_ERRORS } from '@agentix-e/operon-skills';
 import {
   BROWSER_TASKS,
@@ -16,14 +18,22 @@ import {
 } from '../dist/browser-tasks.js';
 import {
   BROWSER_TASK_ARM_SCHEMA,
+  BROWSER_TASK_MAX_RETAINED_IMAGES,
+  BROWSER_TASK_OMITTED_IMAGE_TEXT,
+  BROWSER_TASK_SCREENSHOT_PROMPT,
+  BROWSER_TASK_SCREENSHOT_PROMPT_ADDENDUM,
+  BROWSER_TASK_SCREENSHOT_TOOLS,
   BROWSER_TASK_SYSTEM_PROMPT,
   BROWSER_TASK_TOOLS,
   BROWSER_TASK_TOOL_ACT,
   BROWSER_TASK_TOOL_OBSERVE,
   browserObservationPayload,
+  browserTaskPrompt,
+  browserTaskTools,
   runBrowserTasksArm,
   type BrowserTaskExecutor,
   type BrowserTaskExecutorSnapshot,
+  type BrowserTaskToolOutput,
 } from '../dist/browser-tasks-arm.js';
 
 function observation(overrides: Partial<BrowserObservation> = {}): BrowserObservation {
@@ -64,7 +74,7 @@ test('the closed task set is frozen, uniquely identified and bounded', () => {
 });
 
 test('the closed tool schema exposes the tab action with open, switch and close', () => {
-  assert.equal(BROWSER_TASK_ARM_SCHEMA, 'operon.benchmark.browser-tasks-arm/v2');
+  assert.equal(BROWSER_TASK_ARM_SCHEMA, 'operon.benchmark.browser-tasks-arm/v3');
   const act = BROWSER_TASK_TOOLS[1] as {
     function: { parameters: { properties: Record<string, { enum?: readonly string[]; type?: string }> } };
   };
@@ -75,6 +85,29 @@ test('the closed tool schema exposes the tab action with open, switch and close'
   assert.equal(properties.url?.type, 'string');
   assert.equal(BROWSER_TASK_SYSTEM_PROMPT.includes('zero-based'), true);
   assert.equal(BROWSER_TASK_SYSTEM_PROMPT.includes('new tab'), true);
+
+  // Vision fallback surface: a third closed kind only when screenshot is on.
+  assert.equal(BROWSER_TASK_MAX_RETAINED_IMAGES, 1);
+  assert.deepEqual(browserTaskTools(), BROWSER_TASK_TOOLS);
+  assert.deepEqual(browserTaskTools({ screenshot: false }), BROWSER_TASK_TOOLS);
+  assert.notEqual(BROWSER_TASK_SCREENSHOT_TOOLS, BROWSER_TASK_TOOLS);
+  const shotAct = BROWSER_TASK_SCREENSHOT_TOOLS[1] as {
+    function: { parameters: { properties: Record<string, { enum?: readonly string[] }> } };
+  };
+  assert.deepEqual(shotAct.function.parameters.properties.kind?.enum,
+    ['navigate', 'click', 'type', 'press', 'scroll', 'back', 'tab', 'screenshot']);
+  assert.equal(BROWSER_TASK_SCREENSHOT_PROMPT,
+    `${BROWSER_TASK_SYSTEM_PROMPT} ${BROWSER_TASK_SCREENSHOT_PROMPT_ADDENDUM}`);
+  assert.equal(browserTaskPrompt(), BROWSER_TASK_SYSTEM_PROMPT);
+  assert.equal(browserTaskPrompt({}), BROWSER_TASK_SYSTEM_PROMPT);
+  assert.deepEqual(browserTaskTools({}), BROWSER_TASK_TOOLS);
+  assert.equal(browserTaskPrompt({ screenshot: false }), BROWSER_TASK_SYSTEM_PROMPT);
+  assert.equal(browserTaskPrompt({ screenshot: true }), BROWSER_TASK_SCREENSHOT_PROMPT);
+  assert.equal(BROWSER_TASK_SCREENSHOT_PROMPT.includes('screenshot'), true);
+  assert.equal(BROWSER_TASK_SYSTEM_PROMPT.includes('screenshot'), false);
+  assert.throws(() => browserTaskTools({ screenshot: 'yes' } as never), /screenshot must be a boolean/);
+  assert.throws(() => browserTaskPrompt(null as never), /options must be an object/);
+  assert.throws(() => browserTaskTools([] as never), /options must be an object/);
 });
 
 test('judgeBrowserTask evaluates URL, text, exclusions and typed secrets', () => {
@@ -302,16 +335,17 @@ function snapshotOf(
 }
 
 function scriptedExecutor(options: {
-  readonly responses: ReadonlyArray<(tool: string, args: string) => string>;
+  readonly responses: ReadonlyArray<(tool: string, args: string) => string | BrowserTaskToolOutput>;
   readonly snapshot: () => BrowserTaskExecutorSnapshot;
   readonly closes?: string[];
 }) {
   let index = 0;
   const seen: Array<{ tool: string; args: string }> = [];
   const executor: BrowserTaskExecutor = {
-    async handle(tool: string, args: string): Promise<string> {
+    async handle(tool: string, args: string): Promise<string | BrowserTaskToolOutput> {
       seen.push({ tool, args });
-      const respond = options.responses[Math.min(index, options.responses.length - 1)] as (tool: string, args: string) => string;
+      const respond = options.responses[Math.min(index, options.responses.length - 1)] as (
+        tool: string, args: string) => string | BrowserTaskToolOutput;
       index += 1;
       return respond(tool, args);
     },
@@ -393,8 +427,10 @@ test('a task passes after observe, act and a final message, judging the observed
   assert.equal(report.results.length, 1);
   assert.deepEqual(report.results[0], {
     id: 'task-1', passed: true, errorType: null, failures: [], steps: 3, toolCalls: 2, toolErrors: 0,
-    actions: 2, observations: 2, healed: 1, secretsTyped: 1,
+    actions: 2, observations: 2, healed: 1, secretsTyped: 1, screenshots: 0, imagesSent: 0,
   });
+  assert.equal(report.screenshots, 0);
+  assert.equal(report.imagesSent, 0);
   assert.deepEqual(closes, ['closed']);
   // The system prompt, the task instruction and the tool results travel in order.
   assert.equal(client.requests.length, 3);
@@ -671,4 +707,130 @@ test('the arm tolerates malformed call entries, unparsable error text and non-Er
   });
   assert.equal(failed.failed, 1);
   assert.deepEqual(failed.failures[0]?.failures, ['plain failure']);
+});
+
+function screenshot(overrides: Partial<BrowserScreenshot> = {}): BrowserScreenshot {
+  const bytes = Buffer.from('fake-png-bytes');
+  return {
+    schema: BROWSER_SCREENSHOT_SCHEMA,
+    mime: 'image/png',
+    width: 800,
+    height: 600,
+    bytes: bytes.length,
+    data: bytes.toString('base64'),
+    ...overrides,
+  } as BrowserScreenshot;
+}
+
+test('the arm attaches one bounded screenshot image and keeps only the latest in history', async () => {
+  const first = screenshot();
+  const second = screenshot({
+    mime: 'image/jpeg',
+    data: Buffer.from('second-png').toString('base64'),
+    bytes: Buffer.from('second-png').length,
+  });
+  const client = scriptedClient([
+    { calls: [{ name: BROWSER_TASK_TOOL_ACT, arguments: '{"kind":"screenshot"}' }], content: null },
+    { calls: [{ name: BROWSER_TASK_TOOL_ACT, arguments: '{"kind":"screenshot"}' }], content: null },
+    { calls: [], content: 'Done.' },
+  ]);
+  const report = await runBrowserTasksArm({
+    client,
+    tasks: [task()],
+    screenshot: true,
+    createExecutor: async () => scriptedExecutor({
+      responses: [
+        () => ({ content: browserObservationPayload(PASSING_OBSERVATION), image: first }),
+        () => ({ content: browserObservationPayload(PASSING_OBSERVATION), image: second }),
+      ],
+      snapshot: () => snapshotOf(PASSING_OBSERVATION, { actions: 2, observations: 2 }),
+    }).executor,
+  });
+  assert.equal(report.passed, 1);
+  assert.equal(report.toolCalls, 2);
+  assert.equal(report.toolErrors, 0);
+  assert.equal(report.screenshots, 2);
+  assert.equal(report.imagesSent, 2);
+  assert.equal(report.results[0]?.screenshots, 2);
+  assert.equal(report.results[0]?.imagesSent, 2);
+  assert.equal(client.requests[0]?.messages[0]?.content, BROWSER_TASK_SCREENSHOT_PROMPT);
+  assert.deepEqual(client.requests[0]?.tools, BROWSER_TASK_SCREENSHOT_TOOLS);
+  assert.equal(client.requests[0]?.messages.length, 2);
+
+  const round2 = client.requests[1]?.messages ?? [];
+  const tool = round2.find((message) => message.role === 'tool') as { content: string } | undefined;
+  assert.equal(tool?.content, browserObservationPayload(PASSING_OBSERVATION));
+  assert.equal(tool?.content.includes('base64'), false);
+  const user = round2.find((message) => message.role === 'user' && Array.isArray(message.content)) as
+    { content: Array<Record<string, unknown>> } | undefined;
+  assert.equal(String(user?.content[0]?.text).startsWith('Screenshot of the current viewport (image/png, 800x600, 14 bytes)'), true);
+  assert.deepEqual(user?.content[1], { type: 'image_url', image_url: { url: `data:image/png;base64,${first.data}` } });
+
+  const round3 = client.requests[2]?.messages ?? [];
+  const parts = round3.flatMap((message) => (Array.isArray(message.content) ? message.content : []));
+  const imageParts = parts.filter((part) => (part as { type?: string }).type === 'image_url') as
+    Array<{ image_url: { url: string } }>;
+  assert.equal(imageParts.length, 1);
+  assert.equal(imageParts[0]?.image_url.url, `data:image/jpeg;base64,${second.data}`);
+  const placeholders = parts.filter((part) => (part as { text?: string }).text === BROWSER_TASK_OMITTED_IMAGE_TEXT);
+  assert.equal(placeholders.length, 1);
+});
+
+test('the arm accepts a plain object tool output without an image', async () => {
+  const client = scriptedClient([
+    { calls: [{ name: BROWSER_TASK_TOOL_ACT, arguments: '{"kind":"click","ref":"e1"}' }], content: null },
+    { calls: [], content: 'Done.' },
+  ]);
+  const report = await runBrowserTasksArm({
+    client,
+    tasks: [task()],
+    screenshot: true,
+    createExecutor: async () => scriptedExecutor({
+      responses: [() => ({ content: browserObservationPayload(PASSING_OBSERVATION) })],
+      snapshot: () => snapshotOf(PASSING_OBSERVATION, { actions: 1, observations: 1 }),
+    }).executor,
+  });
+  assert.equal(report.passed, 1);
+  assert.equal(report.screenshots, 0);
+  assert.equal(report.imagesSent, 0);
+  const sent = client.requests[1]?.messages ?? [];
+  assert.equal(sent.some((message) => Array.isArray(message.content)), false);
+});
+
+test('the arm rejects malformed executor outputs and enforces the screenshot option', async () => {
+  const createExecutor = (result: unknown) => async (): Promise<BrowserTaskExecutor> => ({
+    async handle(): Promise<string | BrowserTaskToolOutput> {
+      return result as string | BrowserTaskToolOutput;
+    },
+    snapshot: () => snapshotOf(PASSING_OBSERVATION),
+  });
+  const cases: Array<[unknown, boolean, RegExp]> = [
+    [{ content: 5 }, true, /must be a string or an object with string content/],
+    [null, true, /must be a string or an object with string content/],
+    [{ content: '{}', image: { schema: 'x' } }, true, /invalid screenshot image/],
+    [{ content: '{}', image: screenshot() }, false, /while screenshot mode is disabled/],
+  ];
+  for (const [result, option, pattern] of cases) {
+    const report = await runBrowserTasksArm({
+      client: scriptedClient([
+        { calls: [{ name: BROWSER_TASK_TOOL_ACT, arguments: '{"kind":"screenshot"}' }], content: null },
+        { calls: [], content: 'Done.' },
+      ]),
+      tasks: [task()],
+      screenshot: option,
+      createExecutor: createExecutor(result),
+    });
+    assert.equal(report.failed, 1);
+    assert.equal(report.failures[0]?.errorType, 'browser_task:request_error');
+    assert.match(report.failures[0]?.failures[0] ?? '', pattern);
+  }
+  await assert.rejects(
+    runBrowserTasksArm({
+      client: scriptedClient([]),
+      tasks: [task()],
+      screenshot: 'yes',
+      createExecutor: createExecutor('{}'),
+    }),
+    /screenshot must be a boolean/,
+  );
 });

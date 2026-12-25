@@ -80,6 +80,16 @@ on:
         required: false
         default: 'true'
         type: string
+      provider:
+        description: 'LLM provider: deepseek (text models) or zhipu (vision models such as glm-4.6v-flash)'
+        required: false
+        default: 'deepseek'
+        type: string
+      screenshot:
+        description: 'Ablation switch: expose the closed screenshot action and forward the viewport image to the model (true/false)'
+        required: false
+        default: 'false'
+        type: string
 
 permissions:
   contents: read
@@ -100,11 +110,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Require org DeepSeek secret
+      - name: Require org LLM secret
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          OPERON_LLM_PROVIDER: ${{ inputs.provider }}
         run: |
-          if [ -z "$DEEPSEEK_API_KEY" ]; then
+          if [ "$OPERON_LLM_PROVIDER" = "zhipu" ]; then
+            if [ -z "$ZHIPU_API_KEY" ]; then
+              echo "ZHIPU_API_KEY secret is not available to this runner" >&2
+              exit 1
+            fi
+          elif [ -z "$DEEPSEEK_API_KEY" ]; then
             echo "DEEPSEEK_API_KEY secret is not available to this runner" >&2
             exit 1
           fi
@@ -123,7 +140,9 @@ jobs:
       - name: Run budgeted browser-task arm
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          OPERON_LLM_BASE_URL: https://api.deepseek.com/v1
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          OPERON_LLM_PROVIDER: ${{ inputs.provider }}
+          OPERON_LLM_BASE_URL: ${{ inputs.provider == 'zhipu' && 'https://open.bigmodel.cn/api/paas/v4' || 'https://api.deepseek.com/v1' }}
           OPERON_LLM_MODEL: ${{ inputs.model }}
           OPERON_LLM_TEMPERATURE: ${{ inputs.temperature }}
           OPERON_LLM_MAX_TOKENS_PER_CALL: ${{ inputs.max_tokens_per_call }}
@@ -137,6 +156,7 @@ jobs:
           BROWSER_TASKS_MAX_TEXT_CHARS: ${{ inputs.max_text_chars }}
           BROWSER_TASKS_ACTION_TIMEOUT_MS: ${{ inputs.action_timeout_ms }}
           BROWSER_TASKS_HEAL_SELECTORS: ${{ inputs.heal_selectors }}
+          BROWSER_TASKS_SCREENSHOT: ${{ inputs.screenshot }}
         run: node scripts/browser-tasks-benchmark.mjs --out browser-tasks-report.json
 
       - name: Publish benchmark summary
@@ -151,15 +171,15 @@ jobs:
             const report = JSON.parse(fs.readFileSync('browser-tasks-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}; suite ${report.schema}`,
-              `model ${cfg.model}; temperature ${cfg.temperature}; limit ${cfg.limit}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; actions ${cfg.maxActions}; nodes ${cfg.maxNodes}; text ${cfg.maxTextChars}; heal_selectors ${cfg.healSelectors}; launch timeout ${cfg.launchTimeoutMs}; no_sandbox ${cfg.noSandbox}; system prompt SHA-256 ${cfg.systemPromptSha256}; tools SHA-256 ${cfg.toolsSha256}`, '');
+              `provider ${cfg.provider}; model ${cfg.model}; temperature ${cfg.temperature}; limit ${cfg.limit}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; actions ${cfg.maxActions}; nodes ${cfg.maxNodes}; text ${cfg.maxTextChars}; heal_selectors ${cfg.healSelectors}; screenshot ${cfg.screenshot}; max_retained_images ${cfg.maxRetainedImages}; launch timeout ${cfg.launchTimeoutMs}; no_sandbox ${cfg.noSandbox}; system prompt SHA-256 ${cfg.systemPromptSha256}; tools SHA-256 ${cfg.toolsSha256}`, '');
             if (report.arm) {
               const arm = report.arm;
-              lines.push('| task | passed | error | steps | tool calls | tool errors | actions | observations | healed | secrets typed |',
-                '|---|---|---|---|---|---|---|---|---|---|');
+              lines.push('| task | passed | error | steps | tool calls | tool errors | actions | observations | healed | secrets typed | screenshots | images sent |',
+                '|---|---|---|---|---|---|---|---|---|---|---|---|');
               for (const result of arm.results) {
-                lines.push(`| ${result.id} | ${result.passed} | ${result.errorType ?? '—'} | ${result.steps} | ${result.toolCalls} | ${result.toolErrors} | ${result.actions} | ${result.observations} | ${result.healed} | ${result.secretsTyped} |`);
+                lines.push(`| ${result.id} | ${result.passed} | ${result.errorType ?? '—'} | ${result.steps} | ${result.toolCalls} | ${result.toolErrors} | ${result.actions} | ${result.observations} | ${result.healed} | ${result.secretsTyped} | ${result.screenshots} | ${result.imagesSent} |`);
               }
-              lines.push('', `totals: attempted ${arm.attempted}, passed ${arm.passed}, accuracy ${arm.accuracy === null ? 'n/a' : arm.accuracy.toFixed(4)}, steps ${arm.steps}, tool calls ${arm.toolCalls}, tool errors ${arm.toolErrors}`, '');
+              lines.push('', `totals: attempted ${arm.attempted}, passed ${arm.passed}, accuracy ${arm.accuracy === null ? 'n/a' : arm.accuracy.toFixed(4)}, steps ${arm.steps}, tool calls ${arm.toolCalls}, tool errors ${arm.toolErrors}, screenshots ${arm.screenshots}, images sent ${arm.imagesSent}`, '');
               for (const failure of arm.failures) {
                 lines.push(`- failure ${failure.id}: ${failure.errorType}; ${failure.failures.join('; ')}`);
               }

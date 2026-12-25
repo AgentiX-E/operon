@@ -182,7 +182,9 @@
       "max_nodes": "120",
       "max_text_chars": "1500",
       "action_timeout_ms": "15000",
-      "heal_selectors": "true"
+      "heal_selectors": "true",
+      "provider": "deepseek",
+      "screenshot": "false"
     }
   },
   "floors": {

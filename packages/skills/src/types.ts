@@ -167,9 +167,37 @@ export interface OpenAIFunctionTool {
   };
 }
 
+/** One text block of a multimodal chat message. */
+export interface ToolCallTextPart {
+  type: 'text';
+  text: string;
+}
+
+/** One inline image block; only bounded base64 data URLs are accepted. */
+export interface ToolCallImagePart {
+  type: 'image_url';
+  image_url: { url: string };
+}
+
+export type ToolCallContentPart = ToolCallTextPart | ToolCallImagePart;
+
 export interface ToolCallMessage {
   role: string;
   content: string;
+  reasoning_content?: string;
+  tool_calls?: Array<Record<string, unknown>>;
+  tool_call_id?: string;
+}
+
+/**
+ * One message accepted by `ToolCallClient.call`. Unlike dataset/runner
+ * messages its content may also be a bounded array of text and inline image
+ * parts, so a host can forward validated screenshots to a vision provider
+ * through the same provider-agnostic client.
+ */
+export interface ToolCallInputMessage {
+  role: string;
+  content: string | readonly ToolCallContentPart[];
   reasoning_content?: string;
   tool_calls?: Array<Record<string, unknown>>;
   tool_call_id?: string;
@@ -216,7 +244,7 @@ export interface ToolCallClient {
   provider: string;
   model: string;
   call(request?: {
-    messages?: ToolCallMessage[];
+    messages?: ToolCallInputMessage[];
     tools?: unknown[];
     toolChoice?: 'auto' | 'none' | 'required';
     maxTokens?: number;

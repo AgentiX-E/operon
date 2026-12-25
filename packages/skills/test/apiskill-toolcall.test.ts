@@ -4,9 +4,10 @@ import { createServer } from 'node:http';
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
-  API_SKILL_ERRORS, PlannerError, API_SKILL_TOOL_CALL_SCHEMA,
-  normalizeOpenAITools, createToolCallClient, ingestApiSkill, toMcpTools,
+  API_SKILL_ERRORS, PlannerError, API_SKILL_TOOL_CALL_SCHEMA, TOOL_CALL_CONTENT_LIMITS,
+  normalizeOpenAITools, createToolCallClient, ingestApiSkill, toMcpTools, toolCallContentProblem,
 } from '../dist/index.js';
+import type { ToolCallInputMessage } from '../dist/index.js';
 
 type ErrorShape = { code?: string; message?: string };
 const codeOf = (error: unknown): string | undefined => (error as ErrorShape).code;
@@ -660,4 +661,88 @@ test('toolcall fails fast on a 4xx, retries a repeated network failure and uses 
   });
   assert.equal((await recovered.call(request)).content, 'ok');
   assert.equal(recovered.stats().retries, 1);
+});
+
+test('tool-calling client validates bounded multimodal content parts before the network', async () => {
+  assert.equal(toolCallContentProblem('plain text'), null);
+  assert.equal(toolCallContentProblem([{ type: 'text', text: 'look' }]), null);
+  assert.equal(toolCallContentProblem([
+    { type: 'text', text: 'look' },
+    { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+  ]), null);
+  assert.equal(toolCallContentProblem([
+    { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,/9j/4AAQ' } },
+  ]), null);
+  const limits = TOOL_CALL_CONTENT_LIMITS;
+  assert.equal(limits.maxParts, 16);
+  assert.equal(limits.maxTextChars, 200000);
+  assert.equal(limits.maxImageDataUrlChars, 360000);
+  for (const bad of [null, 5, {}, [], [null], ['x'], [{ type: 'text' }], [{ type: 'text', text: '' }],
+    [{ type: 'text', text: 5 }], [{ type: 'text', text: 'x', extra: 1 }],
+    [{ type: 'text', text: 'x'.repeat(limits.maxTextChars + 1) }],
+    [{ type: 'audio', audio: 'x' }], [{ type: 'image_url' }], [{ type: 'image_url', image_url: 'x' }],
+    [{ type: 'image_url', image_url: { url: 5 } }],
+    [{ type: 'image_url', image_url: { url: 'https://example.com/a.png' } }],
+    [{ type: 'image_url', image_url: { url: 'data:image/gif;base64,R0lGOD' } }],
+    [{ type: 'image_url', image_url: { url: 'data:image/png;base64,not base64' } }],
+    [{ type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'A'.repeat(limits.maxImageDataUrlChars) } }],
+    [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' }, detail: 'high' }],
+    [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA', detail: 'high' } }],
+    Array.from({ length: limits.maxParts + 1 }, () => ({ type: 'text', text: 'x' })),
+  ]) {
+    assert.equal(typeof toolCallContentProblem(bad), 'string', JSON.stringify(bad));
+  }
+  assert.equal(toolCallContentProblem([
+    { type: 'text', text: 'x'.repeat(limits.maxTextChars) },
+    { type: 'image_url', image_url: { url: 'data:image/png;base64,' + Buffer.alloc(262144, 1).toString('base64') } },
+  ]), null);
+
+  const client = createToolCallClient({ model: 'm', baseUrl: 'https://api.example.com/v1' });
+  const tools = [tool()];
+  const valid = [{ type: 'text', text: 'look' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } }];
+  const rejects = [
+    { messages: [{ role: 'user', content: [] }] },
+    { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://example.com/a.png' } }] }] },
+    { messages: [{ role: 'user', content: [{ type: 'text', text: 5 }] }] },
+    { messages: [{ role: 'tool', content: valid }] },
+    { messages: [{ role: 'user', content: valid, tool_call_id: '' }, { role: 'tool', content: valid }] },
+  ];
+  for (const partial of rejects) {
+    await assert.rejects(() => client.call(asToolCallRequest({ ...partial, tools })), isCode(API_SKILL_ERRORS.INPUT));
+  }
+  assert.equal(client.stats().requests, 0);
+});
+
+test('tool-calling client sends multimodal content parts verbatim over real HTTP', async () => {
+  const captured: CapturedRequest[] = [];
+  const server = await serve(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    captured.push({ method: req.method, url: req.url, headers: req.headers, body: JSON.parse(body) as CapturedBody });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'seen' } }],
+      usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 } }));
+  });
+  try {
+    const client = createToolCallClient({
+      provider: 'zhipu', model: 'glm-4.6v-flash', baseUrl: server.baseUrl, apiKey: 'zhipu-secret', maxTokens: 64,
+    });
+    const image = `data:image/png;base64,${Buffer.alloc(64, 7).toString('base64')}`;
+    const messages: ToolCallInputMessage[] = [
+      { role: 'system', content: 'be brief' },
+      { role: 'user', content: [{ type: 'text', text: 'what is on screen?' },
+        { type: 'image_url', image_url: { url: image } }] },
+      { role: 'assistant', content: '' },
+      { role: 'tool', tool_call_id: 'call_1', content: '{"ok":true}' },
+      { role: 'user', content: [{ type: 'text', text: 'and now?' }] },
+    ];
+    const response = await client.call({ messages, tools: [tool()] });
+    assert.equal(response.content, 'seen');
+    assert.equal(captured.length, 1);
+    assert.deepEqual(captured[0]?.body.messages, messages);
+    assert.equal(captured[0]?.body.model, 'glm-4.6v-flash');
+    assert.equal(captured[0]?.body.max_tokens, 64);
+  } finally {
+    await server.close();
+  }
 });
