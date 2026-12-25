@@ -6,6 +6,7 @@ import {
 import { API_SKILL_ERRORS } from '@agentix-e/operon-skills';
 import {
   BROWSER_TASKS,
+  BROWSER_TASK_CANVAS_CODE,
   BROWSER_TASK_HOME_PATH,
   BROWSER_TASK_MAX_STEPS,
   BROWSER_TASK_SCHEMA,
@@ -16,6 +17,12 @@ import {
   type BrowserTask,
   type TaskSiteInput,
 } from '../dist/browser-tasks.js';
+import {
+  createBrowserRuntime,
+  createCdpBrowserProvider,
+  findBrowserExecutable,
+  launchBrowserProcess,
+} from '@agentix-e/operon-browser';
 import {
   BROWSER_TASK_ARM_SCHEMA,
   BROWSER_TASK_MAX_RETAINED_IMAGES,
@@ -53,11 +60,11 @@ function site(input: Partial<TaskSiteInput> & { url: string }): { status: number
 }
 
 test('the closed task set is frozen, uniquely identified and bounded', () => {
-  assert.equal(BROWSER_TASK_SCHEMA, 'operon.benchmark.browser-tasks/v4');
+  assert.equal(BROWSER_TASK_SCHEMA, 'operon.benchmark.browser-tasks/v5');
   assert.equal(BROWSER_TASK_MAX_STEPS > 0, true);
   assert.equal(BROWSER_TASK_HOME_PATH, '/');
   assert.equal(Object.isFrozen(BROWSER_TASKS), true);
-  assert.equal(BROWSER_TASKS.length, 9);
+  assert.equal(BROWSER_TASKS.length, 10);
   assert.equal(new Set(BROWSER_TASKS.map((task) => task.id)).size, BROWSER_TASKS.length);
   for (const task of BROWSER_TASKS) {
     assert.equal(Object.isFrozen(task), true);
@@ -71,6 +78,11 @@ test('the closed task set is frozen, uniquely identified and bounded', () => {
   assert.notEqual(tabs, undefined);
   assert.deepEqual(tabs?.check.includes, ['Reports index', 'Alpha report', 'Beta report']);
   assert.deepEqual(tabs?.check.excludes, ['Beta confidence 22', 'Gamma confidence 33']);
+  const canvasTask = BROWSER_TASKS.find((task) => task.id === 'canvas-code');
+  assert.notEqual(canvasTask, undefined);
+  assert.equal(BROWSER_TASK_CANVAS_CODE, '5173');
+  assert.deepEqual(canvasTask?.check, { urlIncludes: '/canvas-accepted', includes: ['Canvas code accepted'] });
+  assert.equal(canvasTask?.maxSteps, 10);
 });
 
 test('the closed tool schema exposes the tab action with open, switch and close', () => {
@@ -833,4 +845,97 @@ test('the arm rejects malformed executor outputs and enforces the screenshot opt
     }),
     /screenshot must be a boolean/,
   );
+});
+
+
+test('the canvas page draws its code only on the panel and validates the posted code', () => {
+  const canvas = site({ url: '/canvas' });
+  assert.equal(canvas.status, 200);
+  assert.match(canvas.html, /<title>Canvas<\/title>/);
+  assert.match(canvas.html, /<canvas id="panel" width="320" height="120" aria-label="Code panel"><\/canvas>/);
+  assert.match(canvas.html, /action="\/canvas-ok"/);
+  assert.match(canvas.html, /name="code"/);
+  const withoutScript = canvas.html.replace(/<script>[\s\S]*?<\/script>/g, '');
+  assert.equal(withoutScript.includes(BROWSER_TASK_CANVAS_CODE), false);
+  assert.equal(canvas.html.includes(`fillText("${BROWSER_TASK_CANVAS_CODE}",24,88)`), true);
+
+  const accepted = site({ url: '/canvas-accepted' });
+  assert.equal(accepted.status, 200);
+  assert.match(accepted.html, /Canvas code accepted/);
+
+  const good = renderTaskSite({ method: 'POST', url: '/canvas-ok', cookie: '', body: `code=${BROWSER_TASK_CANVAS_CODE}` });
+  assert.equal(good.status, 303);
+  assert.equal(good.headers.location, '/canvas-accepted');
+  assert.equal(good.html, '');
+
+  const wrong = renderTaskSite({ method: 'POST', url: '/canvas-ok', cookie: '', body: 'code=0000' });
+  assert.equal(wrong.status, 200);
+  assert.match(wrong.html, /Incorrect code/);
+  assert.match(wrong.html, /Canvas code/);
+  const empty = renderTaskSite({ method: 'POST', url: '/canvas-ok', cookie: '', body: '' });
+  assert.equal(empty.status, 200);
+  assert.match(empty.html, /Incorrect code/);
+  assert.equal(renderTaskSite({ method: 'POST', url: '/canvas', cookie: '', body: '' }).status, 404);
+  assert.equal(site({ url: '/canvas/missing' }).status, 404);
+  assert.match(site({ url: '/' }).html, /href="\/canvas"/);
+});
+
+test('real Chromium: the canvas code is absent from text observations and the path is deterministic', async (t) => {
+  const executable = findBrowserExecutable();
+  if (executable === null) {
+    t.skip('NOT RUN: no Chromium or Chrome executable found; set OPERON_BROWSER_BIN');
+    return;
+  }
+  const siteServer = await startTaskSite();
+  let launched: Awaited<ReturnType<typeof launchBrowserProcess>> | null = null;
+  let provider: ReturnType<typeof createCdpBrowserProvider> | null = null;
+  try {
+    launched = await launchBrowserProcess({ executable, noSandbox: true, timeoutMs: 60000 });
+    provider = createCdpBrowserProvider({ endpoint: launched.endpoint });
+    const runtime = createBrowserRuntime({
+      provider,
+      allowedOrigins: [siteServer.origin],
+      maxActions: 20,
+      maxNodes: 120,
+      maxTextChars: 1500,
+      actionTimeoutMs: 15000,
+    });
+    const runner = await runtime.open({ viewport: { width: 1024, height: 768 } });
+    const home = (await runner.act({ kind: 'navigate', url: `${siteServer.origin}/` })).observation;
+    assert.match(home.text, /Operon task shop/);
+    const canvasLink = home.nodes.find((node) => node.role === 'link' && node.name === 'Canvas');
+    assert.notEqual(canvasLink, undefined);
+
+    const opened = (await runner.act({ kind: 'click', ref: canvasLink!.ref })).observation;
+    assert.equal(opened.title, 'Canvas');
+    assert.match(opened.text, /four-digit code/);
+    assert.equal(opened.text.includes(BROWSER_TASK_CANVAS_CODE), false);
+    assert.equal(JSON.stringify(opened.nodes).includes(BROWSER_TASK_CANVAS_CODE), false);
+    assert.match(JSON.stringify(opened.nodes), /Code panel/);
+
+    const shot = await runner.act({ kind: 'screenshot' });
+    assert.notEqual(shot.screenshot, undefined);
+    assert.equal(shot.screenshot?.mime, 'image/png');
+    assert.equal((shot.screenshot?.bytes ?? 0) > 0, true);
+    assert.equal(shot.observation.title, 'Canvas');
+
+    const codeRef = opened.nodes.find((node) => node.role === 'textbox' && node.name === 'Code')?.ref
+      ?? opened.nodes.find((node) => node.role === 'textbox')?.ref;
+    assert.notEqual(codeRef, undefined);
+    const typed = (await runner.act({ kind: 'type', ref: codeRef!, text: BROWSER_TASK_CANVAS_CODE })).observation;
+    const submitRef = typed.nodes.find((node) => node.role === 'button' && node.name === 'Submit code')?.ref;
+    assert.notEqual(submitRef, undefined);
+    const submitted = (await runner.act({ kind: 'click', ref: submitRef! })).observation;
+    assert.match(submitted.url, /\/canvas-accepted$/);
+    assert.match(submitted.text, /Canvas code accepted/);
+    const task = BROWSER_TASKS.find((entry) => entry.id === 'canvas-code');
+    assert.notEqual(task, undefined);
+    const judged = judgeBrowserTask(task!, { observation: submitted, secretsTyped: 0 });
+    assert.equal(judged.passed, true);
+    await runner.close();
+  } finally {
+    if (provider !== null) await provider.dispose();
+    if (launched !== null) await launched.close();
+    await siteServer.close();
+  }
 });

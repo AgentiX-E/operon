@@ -10,10 +10,12 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { BrowserObservation } from '@agentix-e/operon-specs';
 
-export const BROWSER_TASK_SCHEMA = 'operon.benchmark.browser-tasks/v4';
+export const BROWSER_TASK_SCHEMA = 'operon.benchmark.browser-tasks/v5';
 export const BROWSER_TASK_SITE_PASSWORD = 'task-site-passphrase';
 export const BROWSER_TASK_MAX_STEPS = 16;
 export const BROWSER_TASK_HOME_PATH = '/';
+/** Four-digit code drawn only onto the canvas panel of `/canvas`. */
+export const BROWSER_TASK_CANVAS_CODE = '5173';
 
 const CATALOG = ['Desk Lamp', 'Travel Mug', 'Notebook'] as const;
 const REPORTS = Object.freeze([
@@ -87,6 +89,12 @@ export const BROWSER_TASKS: readonly BrowserTask[] = Object.freeze([
     check: Object.freeze({ urlIncludes: '/shop', includes: Object.freeze(['Catalog', 'Travel Mug']) }),
   }),
   Object.freeze({
+    id: 'canvas-code',
+    instruction: 'Open Canvas from the navigation, read the four-digit code drawn on the canvas panel, enter it in the Code field and submit the form, then confirm the accepted page is shown.',
+    maxSteps: 10,
+    check: Object.freeze({ urlIncludes: '/canvas-accepted', includes: Object.freeze(['Canvas code accepted']) }),
+  }),
+  Object.freeze({
     id: 'tabs-reports',
     instruction: 'Open Reports, open the Beta report in a new tab, open the Gamma report in another new tab, switch back to the Beta tab and close it, then switch back to the Reports tab and confirm the reports index is shown.',
     maxSteps: 12,
@@ -143,7 +151,7 @@ function page(title: string, body: string): string {
     + `<title>${escapeHtml(title)}</title></head><body>${body}</body></html>`;
 }
 
-const NAV = '<nav><a href="/shop">Shop</a> <a href="/reports">Reports</a> <a href="/docs">Docs</a> <a href="/account">Account</a></nav>';
+const NAV = '<nav><a href="/shop">Shop</a> <a href="/reports">Reports</a> <a href="/canvas">Canvas</a> <a href="/docs">Docs</a> <a href="/account">Account</a></nav>';
 
 function parseCookies(header: string): Map<string, string> {
   const cookies = new Map<string, string>();
@@ -196,7 +204,7 @@ function renderAccount(signedIn: boolean, error: string | null): string {
 function renderHome(): string {
   return page('Home',
     '<h1>Home</h1>'
-    + `<nav><a href="/shop">Shop</a> <a href="/reports">Reports</a> <a href="/docs">Docs</a> <a href="/account">Account</a></nav>`
+    + `<nav><a href="/shop">Shop</a> <a href="/reports">Reports</a> <a href="/canvas">Canvas</a> <a href="/docs">Docs</a> <a href="/account">Account</a></nav>`
     + '<p>Welcome to the Operon task shop.</p>'
     + '<div style="height:2400px" aria-hidden="true"></div>'
     + '<footer><a href="/terms">Terms</a></footer>');
@@ -240,6 +248,22 @@ function renderSearch(query: string): string {
   return page('Search results', `<h1>Search results</h1><p>Query: ${escapeHtml(query)}</p>${body}${NAV}`);
 }
 
+function renderCanvasPage(incorrect: boolean): string {
+  const notice = incorrect ? '<p>Incorrect code</p>' : '';
+  const draw = '<script>(function(){var panel=document.getElementById("panel");'
+    + 'var ink=panel.getContext("2d");ink.fillStyle="#ffffff";ink.fillRect(0,0,panel.width,panel.height);'
+    + 'ink.fillStyle="#000000";ink.font="bold 72px monospace";'
+    + `ink.fillText("${BROWSER_TASK_CANVAS_CODE}",24,88);})();</script>`;
+  return page('Canvas',
+    '<h1>Canvas code</h1><p>Enter the four-digit code shown on the panel.</p>'
+    + '<canvas id="panel" width="320" height="120" aria-label="Code panel"></canvas>'
+    + draw
+    + '<form action="/canvas-ok" method="post">'
+    + '<label>Code <input name="code" aria-label="Code"></label>'
+    + '<button type="submit">Submit code</button></form>'
+    + notice + NAV);
+}
+
 export interface TaskSiteInput {
   readonly method: string;
   readonly url: string;
@@ -268,6 +292,13 @@ export function renderTaskSite(input: TaskSiteInput): TaskSiteResponse {
   const url = new URL(input.url, 'http://task-site.local');
   const path = url.pathname;
   if (input.method === 'POST') {
+    if (path === '/canvas-ok') {
+      const code = new URLSearchParams(input.body).get('code') ?? '';
+      if (code === BROWSER_TASK_CANVAS_CODE) {
+        return { status: 303, headers: { ...HTML_HEADERS, location: '/canvas-accepted' }, html: '' };
+      }
+      return { status: 200, headers: HTML_HEADERS, html: renderCanvasPage(true) };
+    }
     if (path !== '/login') return notFound();
     const form = new URLSearchParams(input.body);
     const user = form.get('user') ?? '';
@@ -341,6 +372,16 @@ export function renderTaskSite(input: TaskSiteInput): TaskSiteResponse {
   }
   if (path === '/reports') {
     return { status: 200, headers: HTML_HEADERS, html: renderReportsIndex() };
+  }
+  if (path === '/canvas') {
+    return { status: 200, headers: HTML_HEADERS, html: renderCanvasPage(false) };
+  }
+  if (path === '/canvas-accepted') {
+    return {
+      status: 200,
+      headers: HTML_HEADERS,
+      html: page('Canvas accepted', `<h1>Canvas accepted</h1><p>Canvas code accepted</p>${NAV}`),
+    };
   }
   const report = renderReportRoute(path);
   if (report !== null) return { status: 200, headers: HTML_HEADERS, html: report };
