@@ -15,7 +15,7 @@
 import { createAgentHost, createMemoryRuntime } from '@agentix-e/operon-agent';
 import type {
   AgentHostBudget, AgentHostOutcome, AgentHostPolicy, AgentHostRunOptions, AgentHostRuntime,
-  CompiledProgram, MemoryProposeOutcome, MemoryRecallOutcome, MemoryRuntime,
+  AguiEvent, CompiledProgram, MemoryProposeOutcome, MemoryRecallOutcome, MemoryRuntime,
 } from '@agentix-e/operon-agent';
 import { createBrowserMemoryProvider } from './memory.js';
 import type { BrowserMemoryProviderOptions } from './memory.js';
@@ -33,6 +33,8 @@ export interface BrowserAgentRuntimeOptions {
   readonly memory?: BrowserMemoryProviderOptions | null;
   readonly limits?: AgentHostBudget;
   readonly policy?: AgentHostPolicy | null;
+  /** Observer for namespaced fork branch events (passed to the agent host). */
+  readonly onEvent?: ((event: AguiEvent) => void) | null;
 }
 
 export interface BrowserAgentRuntime {
@@ -61,7 +63,7 @@ function configFail(message: string): never {
  */
 export function createBrowserAgentRuntime(options: unknown): BrowserAgentRuntime {
   if (!isPlainObject(options)) configFail('browser agent runtime needs an options object');
-  const allowed = ['runId', 'program', 'delegate', 'transport', 'memory', 'limits', 'policy'];
+  const allowed = ['runId', 'program', 'delegate', 'transport', 'memory', 'limits', 'policy', 'onEvent'];
   const unknown = Object.keys(options).filter((key) => !allowed.includes(key));
   if (unknown.length > 0) configFail('browser agent runtime options have unknown fields');
   const hasDelegate = options.delegate !== undefined;
@@ -85,6 +87,7 @@ export function createBrowserAgentRuntime(options: unknown): BrowserAgentRuntime
     memory,
     limits: options.limits,
     policy: options.policy,
+    onEvent: options.onEvent ?? null,
   });
   return Object.freeze({
     contract: 'operon.browser.agent' as const,

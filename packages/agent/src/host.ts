@@ -31,7 +31,7 @@ import { MEMORY_ERRORS } from '@agentix-e/operon-specs';
 import type { JsonValue } from '@agentix-e/operon-specs';
 import { commitBatch, interpretStep, runGates } from './loop.js';
 import { hash } from './hash.js';
-import type { CompiledProgram, LoopState } from './types.js';
+import type { AguiEvent, CompiledProgram, LoopState } from './types.js';
 import type { MemoryRecallOutcome, MemoryProposeOutcome, MemoryRuntime } from './memory.js';
 
 export const HOST_ERRORS = Object.freeze({
@@ -101,6 +101,14 @@ export interface AgentHostOptions {
   readonly memory?: MemoryRuntime | null;
   readonly limits?: AgentHostBudget;
   readonly policy?: AgentHostPolicy | null;
+  /**
+   * Observer for branch lifecycle events. While a fork tree runs, every
+   * branch — local or remote, top-level or nested — emits `RUN_STARTED` with
+   * its fork-path `namespace`, then `STATE_SNAPSHOT` and `RUN_FINISHED`
+   * (`completed`, or `failed` for a refused remote branch). Parallel branches
+   * interleave; a throwing observer aborts the run before the fork commits.
+   */
+  readonly onEvent?: ((event: AguiEvent) => void) | null;
 }
 
 export interface AgentHostRunOptions {
@@ -154,6 +162,7 @@ interface HostConfig {
   readonly memory: MemoryRuntime | null;
   readonly limits: AgentHostBudget;
   readonly policy: AgentHostPolicy | null;
+  readonly onEvent: ((event: AguiEvent) => void) | null;
 }
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -190,7 +199,7 @@ function parseBudget(raw: unknown): AgentHostBudget {
 function parseConfig(options: unknown): HostConfig {
   if (!isPlainObject(options)) configFail('createAgentHost needs an options object');
   const unknown = Object.keys(options)
-    .filter((key) => !['runId', 'program', 'delegate', 'memory', 'limits', 'policy'].includes(key));
+    .filter((key) => !['runId', 'program', 'delegate', 'memory', 'limits', 'policy', 'onEvent'].includes(key));
   if (unknown.length > 0) configFail('createAgentHost options have unknown fields', { unknown });
   const runId = options.runId;
   if (typeof runId !== 'string' || runId.trim().length === 0) configFail('runId must be a non-empty string');
@@ -209,6 +218,10 @@ function parseConfig(options: unknown): HostConfig {
   if (rawPolicy !== null && (!isPlainObject(rawPolicy) || typeof rawPolicy.allow !== 'function')) {
     configFail('policy must expose an allow function');
   }
+  const rawOnEvent = options.onEvent ?? null;
+  if (rawOnEvent !== null && typeof rawOnEvent !== 'function') {
+    configFail('onEvent must be a function');
+  }
   return {
     runId,
     program,
@@ -216,6 +229,7 @@ function parseConfig(options: unknown): HostConfig {
     memory: memory as MemoryRuntime | null,
     limits: parseBudget(options.limits),
     policy: rawPolicy as AgentHostPolicy | null,
+    onEvent: rawOnEvent as ((event: AguiEvent) => void) | null,
   };
 }
 
@@ -569,6 +583,10 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
         const results = new Map<string, ParsedDelegateResult>();
         const memoryRuntime = config.memory;
 
+        const emitEvent = (event: AguiEvent): void => {
+          if (config.onEvent !== null) config.onEvent(event);
+        };
+
         const recallMemory = (request: ForkMemoryRequest): Promise<MemoryRecallOutcome | null> => Promise.resolve()
           .then(() => (memoryRuntime as MemoryRuntime).recall(request))
           .catch((): MemoryRecallOutcome => Object.freeze({
@@ -604,15 +622,26 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
             ? Promise.resolve(null)
             : recallMemory(plan.memory);
           const executeBranch = async (branch: ForkBranch): Promise<Record<string, JsonValue>> => {
+            const namespace = [...forkPath, branch.id];
             if (branch.side === 'remote') {
+              emitEvent({ type: 'RUN_STARTED', runId: config.runId, namespace });
               const result = await dispatchRemote(forkPath, branch.id, branch.effect);
-              return {
+              const record = {
                 id: branch.id,
                 side: 'remote',
                 opId: remoteBranchOpId(config.runId, pc, stepDigest, forkPath, branch.id),
                 value: result.ok ? (result.value ?? null) : null,
-              };
+              } as Record<string, JsonValue>;
+              emitEvent({
+                type: 'STATE_SNAPSHOT', runId: config.runId, namespace, snapshot: record as unknown as JsonValue,
+              });
+              emitEvent({
+                type: 'RUN_FINISHED', runId: config.runId, namespace,
+                status: result.ok ? 'completed' : 'failed',
+              });
+              return record;
             }
+            emitEvent({ type: 'RUN_STARTED', runId: config.runId, namespace });
             let branchState = emptyState();
             for (let index = 0; index < branch.steps.length; index += 1) {
               const entry = branch.steps[index]!;
@@ -633,7 +662,12 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
               effects: branchState.effects,
               steps: branchState.steps,
             } as unknown as JsonValue;
-            return { id: branch.id, side: 'local', value };
+            const record = { id: branch.id, side: 'local', value } as Record<string, JsonValue>;
+            emitEvent({
+              type: 'STATE_SNAPSHOT', runId: config.runId, namespace, snapshot: record as unknown as JsonValue,
+            });
+            emitEvent({ type: 'RUN_FINISHED', runId: config.runId, namespace, status: 'completed' });
+            return record;
           };
           const branchValues: Array<Record<string, JsonValue>> = [];
           if (plan.mode === 'parallel') {

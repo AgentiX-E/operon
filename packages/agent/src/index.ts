@@ -7,7 +7,7 @@
 // Verdict:   parseVerdict, DecisionGuard
 // AskUser:   createAskEnvelope, validateAskEnvelope, answerAsk, AskSession,
 //            presentationRows, presentationDigest
-// AG-UI:     toEvents, foldAgUiEvents, applyJsonPatch
+// AG-UI:     toEvents, foldAgUiEvents, applyJsonPatch, forkViews
 // History:   BehaviorLog, redact, redactionComplete
 // Review:    ReviewStore
 // Access:    createPreplanGate, AccessGateError
@@ -28,7 +28,10 @@ export {
   createAskEnvelope, validateAskEnvelope, answerAsk, AskSession, AskError,
 } from './askuser.js';
 export { presentationRows, presentationDigest, freeTextProblem } from '@agentix-e/operon-specs';
-export { toEvents, foldAgUiEvents, applyJsonPatch, AguiError, AGUI_ERRORS } from './agui.js';
+export {
+  toEvents, foldAgUiEvents, applyJsonPatch, forkViews, AguiError, AGUI_ERRORS, AGUI_NAMESPACE_LIMITS,
+} from './agui.js';
+export type { AguiForkView, FoldedAgUiView, FoldedNamespace, FoldedMessage } from './agui.js';
 export { BehaviorLog, redact, redactionComplete } from './history.js';
 export { ReviewStore, ReviewError } from './review.js';
 export { createOutboxEntry, planOutbox, dispatchOutbox, OUTBOX_ERRORS } from './outbox.js';
