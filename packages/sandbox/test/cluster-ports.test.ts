@@ -31,8 +31,10 @@ function buildCluster(options: { enabled?: boolean } = {}) {
   });
   const sandbox = createSandboxPortGroup({ gateway, registry });
   return createCluster({
-    ports: { sandbox },
-    verify: (token: string) => (token === 'admin' ? { sub: 'u-1', tenant: null, scopes: ['admin'] } : null),
+    ports: { sandbox: { ...sandbox } },
+    // `admin` implies `read`, and `audit` is granted alongside it so the
+    // unwired operation table can address every /sandbox/* route.
+    verify: (token: string) => (token === 'admin' ? { sub: 'u-1', tenant: null, scopes: ['admin', 'audit'] } : null),
   });
 }
 
@@ -108,6 +110,32 @@ test('cluster sandbox refusals keep their domain codes and transport statuses', 
 
     const anonymous = await fetch(`${url}/sandbox/health`);
     assert.equal(anonymous.status, 401);
+  });
+});
+
+test('every sandbox route the gateway cannot back stays explicitly unwired', async () => {
+  const ops: Array<readonly [string, string, boolean]> = [
+    ['GET', '/sandbox/run/op-1', false],
+    ['POST', '/sandbox/hosted/run', true],
+    ['POST', '/sandbox/packages/materialize', true],
+    ['GET', '/sandbox/artifacts/abc123', false],
+    ['POST', '/sandbox/policies/egress/check', true],
+    ['POST', '/sandbox/approvals/int-1', true],
+    ['GET', '/sandbox/audit', false],
+    ['POST', '/sandbox/replay', true],
+    ['GET', '/sandbox/stream', false],
+  ];
+  await withCluster(buildCluster(), async (url) => {
+    for (const [method, path, hasBody] of ops) {
+      const response = await fetch(`${url}${path}`, {
+        method,
+        headers: { ...auth, ...(hasBody ? { 'content-type': 'application/json' } : {}) },
+        ...(hasBody ? { body: JSON.stringify({ opId: 'op-1' }) } : {}),
+      });
+      assert.equal(response.status, 500, `${method} ${path}`);
+      const body = await response.json() as EnvelopeBody;
+      assert.equal(body.code, 'E_CLUSTER_NOT_WIRED', `${method} ${path}`);
+    }
   });
 });
 

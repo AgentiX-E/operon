@@ -54,8 +54,40 @@ export interface AssemblyOptions {
   storage: StoragePort;
   clock?: 'logical' | 'injected';
   sandboxTier?: 'S0' | 'S1' | 'S2' | 'S3' | 'S4';
+  sandboxAdmission?: SandboxAdmissionOptions;
   onReady?: (info: { capabilities: Readonly<Record<CapabilityBit, boolean>>; clock: string; sandboxTier: string }) => void | Promise<void>;
   onClose?: () => void | Promise<void>;
+}
+
+export interface SandboxAdmissionArgs {
+  readonly declared: string;
+  readonly available: string[];
+  readonly profile: 'production' | 'development';
+}
+
+export interface SandboxTierAdmission {
+  readonly declaredTier: string;
+  readonly effectiveTier: string;
+  readonly degraded: boolean;
+  readonly profile: string;
+  readonly isolationTier: string;
+  readonly providerTier: string;
+}
+
+/**
+ * Injection point for the sandbox package's tier admission. The node assembly
+ * root never imports the private sandbox package: the host passes the
+ * implementation (for example `resolveIsolationAdmission`) and the assembly
+ * calls it once with the requested `sandboxTier` before the first request.
+ */
+export interface SandboxAdmissionPort {
+  readonly resolve: (args: SandboxAdmissionArgs) => SandboxTierAdmission;
+}
+
+export interface SandboxAdmissionOptions {
+  readonly resolve: SandboxAdmissionPort['resolve'];
+  readonly available: readonly string[];
+  readonly profile?: 'production' | 'development';
 }
 
 export interface OperonAssembly {
@@ -64,6 +96,7 @@ export interface OperonAssembly {
   readonly storage: StoragePort;
   readonly clock: 'logical' | 'injected';
   readonly sandboxTier: 'S0' | 'S1' | 'S2' | 'S3' | 'S4';
+  readonly sandboxAdmission: Readonly<SandboxTierAdmission> | null;
   readonly state: 'created' | 'ready' | 'closed';
   ready(): Promise<Readonly<Record<CapabilityBit, boolean>>>;
   close(): Promise<boolean>;

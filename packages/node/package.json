@@ -31,6 +31,9 @@
     "@agentix-e/db-node": "3.1.1",
     "@agentix-e/operon-specs": "0.1.0"
   },
+  "devDependencies": {
+    "@agentix-e/operon-sandbox": "0.1.0"
+  },
   "files": [
     "dist",
     "bin"
