@@ -1,5 +1,7 @@
 // @agentix-e/operon-federation -- public structure types.
 
+import type { ProtectedResourceInput } from '@agentix-e/operon-specs';
+
 export interface FederationReference {
   readonly epoch: number;
   readonly lsn: number;
@@ -163,6 +165,11 @@ export interface FederationServerOptions {
   maxBodyBytes?: number;
   /** The host's agent delegate port, mounted at POST /federation/agent/delegate. */
   readonly agentDelegate?: unknown;
+  /**
+   * Optional RFC 9728 protected-resource description served at
+   * `GET /.well-known/oauth-protected-resource` for discovery metadata.
+   */
+  readonly protectedResource?: ProtectedResourceInput | null;
 }
 
 export interface BoundAddress {

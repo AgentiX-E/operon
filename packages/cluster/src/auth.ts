@@ -17,6 +17,28 @@ const IMPLIED: Readonly<Record<string, readonly string[]>> = Object.freeze({
   platform: Object.freeze(['read', 'admin', 'audit']),
 });
 
+const SCOPE_DESCRIPTIONS: Readonly<Record<(typeof SCOPES)[number], string>> = Object.freeze({
+  read: 'read-only projections, streams, diagnostics and evaluations',
+  admin: 'writes, approvals, registrations and configuration changes',
+  audit: 'audit trails, denial ledgers and decision replay',
+  platform: 'cross-tenant administration',
+});
+
+export interface ScopeCatalogEntry {
+  readonly scope: (typeof SCOPES)[number];
+  readonly description: string;
+  readonly implies: readonly string[];
+}
+
+/** The cluster scope vocabulary: each scope, what it grants and what it implies. */
+export const SCOPE_CATALOG: readonly ScopeCatalogEntry[] = Object.freeze(
+  SCOPES.map((scope): ScopeCatalogEntry => Object.freeze({
+    scope,
+    description: SCOPE_DESCRIPTIONS[scope],
+    implies: IMPLIED[scope]!,
+  })),
+);
+
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 

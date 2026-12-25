@@ -12,6 +12,8 @@ import {
   SKILL_REVIEW_EVENTS, SKILL_REVIEW_PROVIDER_CONTRACT, SKILL_REVIEW_PROVIDER_ERRORS,
 } from '@agentix-e/operon-specs';
 import { hash, canonical } from './hash.js';
+import { buildSkillManifest } from './manifest.js';
+import type { SkillManifest } from './manifest.js';
 import { applyEdit } from './refine.js';
 import { isObject } from './apiskill/internal.js';
 import type {
@@ -51,6 +53,7 @@ interface SubmitResult {
   readonly reviewId: string | null;
   readonly revision: string | number;
   readonly digest: string;
+  readonly manifest: SkillManifest;
   readonly steps: number;
   readonly carried: number;
   readonly orphaned: number;
@@ -376,6 +379,7 @@ export function createSkillReview(
 
   function submit(skill: Skill, options: SubmitOptions = {}): Readonly<SubmitResult> {
     const files = skillReviewFiles(skill);
+    const manifest = buildSkillManifest(files);
     const nextRevision = options.revision;
     if (!isRevision(nextRevision)) {
       throw new SkillReviewError(REVIEW_ERRORS.DECISION_INVALID,
@@ -396,6 +400,7 @@ export function createSkillReview(
       reviewId: id,
       revision: opened.revision,
       digest: opened.digest,
+      manifest,
       steps: reviewed.steps.length,
       carried: opened.carried,
       orphaned: opened.orphaned,

@@ -4,7 +4,7 @@
 //           RETRYABLE_CODES, problemOf
 // Content:  canonical, digestOf
 // Envelope: ENVELOPE_KEYS, createEnvelope, isEnvelope
-// Auth:     SCOPES, readHeader, authenticate, authorize
+// Auth:     SCOPES, SCOPE_CATALOG, readHeader, authenticate, authorize
 // CAS:      readExpectedLsn (format check only; comparison stays in commitCAS)
 // Keys:     createIdempotencyStore
 // Routes:   CLUSTER_ROUTES, resolveRoute, splitTarget
@@ -19,7 +19,7 @@ export {
 } from './errors.js';
 export { canonical, digestOf } from './hash.js';
 export { ENVELOPE_KEYS, createEnvelope, isEnvelope } from './envelope.js';
-export { SCOPES, readHeader, authenticate, authorize } from './auth.js';
+export { SCOPES, SCOPE_CATALOG, readHeader, authenticate, authorize } from './auth.js';
 export { readExpectedLsn } from './cas.js';
 export { createIdempotencyStore } from './idempotency.js';
 export { CLUSTER_ROUTES, resolveRoute, splitTarget } from './routes.js';

@@ -2,11 +2,14 @@
 // CAS format check -> idempotency -> injected port -> five-key envelope or
 // problem document. Every refusal is returned as a response, never thrown.
 
-import { buildBearerChallenge, isScopeToken } from '@agentix-e/operon-specs';
+import {
+  OAUTH_PROTECTED_RESOURCE_PATH, buildBearerChallenge, isScopeToken, normalizeProtectedResourceMetadata,
+} from '@agentix-e/operon-specs';
+import type { ProtectedResourceMetadata } from '@agentix-e/operon-specs';
 import { ClusterError, CLUSTER_ERRORS, PROBLEM_CONTENT_TYPE, problemOf } from './errors.js';
 import { digestOf } from './hash.js';
 import { createEnvelope } from './envelope.js';
-import { authenticate, authorize, readHeader } from './auth.js';
+import { SCOPE_CATALOG, authenticate, authorize, readHeader } from './auth.js';
 import { readExpectedLsn } from './cas.js';
 import { createIdempotencyStore } from './idempotency.js';
 import { createClusterFence, FENCING_TOKEN_HEADER } from './fence.js';
@@ -23,6 +26,26 @@ const fail = (code: string, message: string, details?: Record<string, unknown>):
   new ClusterError(code, message, details);
 
 const CLUSTER_AUTH_REALM = 'operon-cluster';
+
+const CLUSTER_PRIMITIVE_SCOPES: readonly string[] = Object.freeze(
+  SCOPE_CATALOG.map((entry) => entry.scope),
+);
+
+/**
+ * Validate the optional RFC 9728 configuration. When the host omits
+ * `scopesSupported`, the document advertises the cluster scope catalogue, so
+ * a generic OAuth client learns the exact scope vocabulary the route table
+ * enforces.
+ */
+function protectedResourceDocument(input: unknown): ProtectedResourceMetadata | null {
+  if (input === undefined || input === null) return null;
+  const normalized = normalizeProtectedResourceMetadata(input);
+  if (normalized === null) {
+    throw fail(CLUSTER_ERRORS.CONFIG, 'protectedResource must be a closed RFC 9728 resource description');
+  }
+  if (normalized.scopes_supported !== undefined) return normalized;
+  return Object.freeze({ ...normalized, scopes_supported: CLUSTER_PRIMITIVE_SCOPES });
+}
 
 /**
  * RFC 6750 challenge for authentication and route-scope refusals. Descriptions
@@ -99,6 +122,7 @@ export function createCluster(options: ClusterOptions = {}): Cluster {
   if (!isPlainObject(rawOptions)) throw fail(CLUSTER_ERRORS.CONFIG, 'cluster options must be an object');
   const {
     ports, verify, position = () => 0, multiTenant = false, idempotency, fence,
+    protectedResource,
   } = options;
   if (!isPlainObject(ports)) throw fail(CLUSTER_ERRORS.CONFIG, 'ports must be an object');
   if (typeof verify !== 'function') throw fail(CLUSTER_ERRORS.CONFIG, 'verify must be a function');
@@ -122,6 +146,7 @@ export function createCluster(options: ClusterOptions = {}): Cluster {
   }
   const fenceGuard = writeFence as ClusterFence;
   const portTable = ports as Readonly<Record<string, Readonly<Record<string, PortHandler>>>>;
+  const discovery = protectedResourceDocument(protectedResource);
 
   async function dispatch(request: ClusterRequest): Promise<ClusterResponse> {
     if (!isPlainObject(request) || typeof request.method !== 'string' || request.method.length === 0
@@ -129,6 +154,16 @@ export function createCluster(options: ClusterOptions = {}): Cluster {
       throw fail(CLUSTER_ERRORS.REQUEST_INVALID, 'request needs method and path');
     }
     const { pathname, query, queryString } = splitTarget(request.path);
+    // The RFC 9728 discovery document is unauthenticated by design: a client
+    // reads it before it holds a token. Every other path, including the same
+    // path on a non-GET method, falls through to the route table.
+    if (discovery !== null && request.method === 'GET' && pathname === OAUTH_PROTECTED_RESOURCE_PATH) {
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: discovery,
+      };
+    }
     const { route, params } = resolveRoute(request.method, pathname);
     const headers: Record<string, unknown> = isPlainObject(request.headers) ? request.headers : {};
     const body = request.body === undefined ? null : request.body;

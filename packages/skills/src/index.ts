@@ -20,6 +20,11 @@ export {
 } from '@agentix-e/operon-specs';
 export { hash, canonical, hashCanonicalJson } from './hash.js';
 export {
+  SKILL_MANIFEST_SCHEMA, SKILL_MANIFEST_LIMITS, SKILL_MANIFEST_ERRORS, SkillManifestError,
+  fileDigest, buildSkillManifest, verifySkillManifestDigest, verifySkillManifestFiles,
+} from './manifest.js';
+export type { SkillManifest, SkillManifestEntry, SkillManifestFileInput } from './manifest.js';
+export {
   SKILL_DELEGATE_ERRORS, createSkillDelegateExecutor,
 } from './delegate.js';
 export type {

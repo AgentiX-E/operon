@@ -12,6 +12,10 @@ import { createServer as createHttpServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
+import {
+  OAUTH_PROTECTED_RESOURCE_PATH, normalizeProtectedResourceMetadata,
+} from '@agentix-e/operon-specs';
+import type { ProtectedResourceMetadata } from '@agentix-e/operon-specs';
 import { FederationError, FEDERATION_ERRORS } from './errors.js';
 import {
   federationDelegateRequestInvalid,
@@ -41,6 +45,7 @@ export const FEDERATION_HTTP_ROUTES = Object.freeze([
 ]);
 
 const DELEGATE_PATH = '/federation/agent/delegate';
+const DISCOVERY_METHOD = 'GET';
 
 const METHODS: Readonly<Record<string, string>> = Object.freeze({
   '/federation/site': 'GET',
@@ -142,6 +147,7 @@ export function createFederationServer(options: FederationServerOptions = {}): F
   const {
     site, host = FEDERATION_HTTP_DEFAULTS.host, port = FEDERATION_HTTP_DEFAULTS.port, tls = null,
     maxBodyBytes = FEDERATION_HTTP_DEFAULTS.maxBodyBytes, agentDelegate = null,
+    protectedResource = null,
   } = options;
   const rawSite: unknown = site;
   if (!isObject(rawSite) || !SITE_CONTRACT.every((method) => typeof rawSite[method] === 'function')) {
@@ -156,11 +162,21 @@ export function createFederationServer(options: FederationServerOptions = {}): F
   const federationSite = rawSite as unknown as FederationSite;
   const delegatePort: FederationAgentDelegate | null =
     agentDelegate === null ? null : agentDelegate as FederationAgentDelegate;
+  const discovery: ProtectedResourceMetadata | null = protectedResource === null
+    ? null
+    : normalizeProtectedResourceMetadata(protectedResource);
+  if (protectedResource !== null && discovery === null) {
+    throw configError('protectedResource must be a closed RFC 9728 resource description');
+  }
   const secure = tlsMaterial(tls);
   const listener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
       const path = req.url!.split('?')[0]!;
-      const method = METHODS[path];
+      // The RFC 9728 document is mounted only when a host configured one; an
+      // unconfigured path stays an unknown route, like any other.
+      const method = path === OAUTH_PROTECTED_RESOURCE_PATH && discovery !== null
+        ? DISCOVERY_METHOD
+        : METHODS[path];
       if (method === undefined) {
         refuse(res, 404, FEDERATION_ERRORS.ROUTE_UNKNOWN, `unknown route ${req.method} ${path}`);
         return;
@@ -170,7 +186,8 @@ export function createFederationServer(options: FederationServerOptions = {}): F
         return;
       }
       if (method === 'GET') {
-        if (path === '/federation/site') send(res, 200, { ok: true, site: federationSite.read() });
+        if (path === OAUTH_PROTECTED_RESOURCE_PATH) send(res, 200, discovery);
+        else if (path === '/federation/site') send(res, 200, { ok: true, site: federationSite.read() });
         else send(res, 200, { ok: true, entries: federationSite.entries() });
         return;
       }

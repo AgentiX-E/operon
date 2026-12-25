@@ -164,7 +164,7 @@ const expectedDeps = {
   gateway: ["@agentix-e/operon-specs"],
   node: ["@agentix-e/db-node", "@agentix-e/operon-specs"],
   cluster: ["@agentix-e/db-cluster", "@agentix-e/operon-specs"],
-  federation: ["@agentix-e/db-federation"],
+  federation: ["@agentix-e/db-federation", "@agentix-e/operon-specs"],
   playground: ["@agentix-e/operon-specs"],
 };
 for (const [pkg, expected] of Object.entries(expectedDeps)) {
@@ -346,6 +346,8 @@ const required = {
     'createStaffProxyClient',
     'createSkillDelegateExecutor',
     'SKILL_DELEGATE_ERRORS',
+    'SKILL_MANIFEST_SCHEMA', 'SKILL_MANIFEST_LIMITS', 'SKILL_MANIFEST_ERRORS', 'SkillManifestError',
+    'fileDigest', 'buildSkillManifest', 'verifySkillManifestDigest', 'verifySkillManifestFiles',
   ],
   browser: ['BrowserError', 'BROWSER_ERRORS', 'createBrowserAgentRuntime',
     'createBrowserMemoryProvider', 'createWebStorageStore', 'createGatewayDelegateTransport',
@@ -381,7 +383,7 @@ const required = {
     'loadTlsMaterial', 'startServe'],
   cluster: ['ClusterError', 'CLUSTER_ERRORS', 'PROBLEM_STATUS', 'PROBLEM_CONTENT_TYPE', 'RETRYABLE_CODES',
     'problemOf', 'canonical', 'digestOf', 'ENVELOPE_KEYS', 'createEnvelope', 'isEnvelope', 'SCOPES',
-    'readHeader', 'authenticate', 'authorize', 'readExpectedLsn', 'createIdempotencyStore',
+    'SCOPE_CATALOG', 'readHeader', 'authenticate', 'authorize', 'readExpectedLsn', 'createIdempotencyStore',
     'CLUSTER_ROUTES', 'resolveRoute', 'splitTarget', 'parseCursor', 'resumeEvents', 'encodeSseFrame',
     'encodeSseEvents', 'FENCING_TOKEN_HEADER', 'parseClusterFencingToken', 'createClusterFence',
     'createCluster', 'createAccessControl', 'CLUSTER_HTTP_DEFAULTS', 'createClusterServer',

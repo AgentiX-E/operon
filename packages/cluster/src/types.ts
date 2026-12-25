@@ -5,7 +5,7 @@ import type { Server as HttpServer } from 'node:http';
 import type { Server as HttpsServer } from 'node:https';
 import type {
   AccessDenialRecord, AccessMappings, AccessProjection, DenialLedgerEntry,
-  DenialSkillLensVerdict, DenialSkillOptSignal, DenialSpan,
+  DenialSkillLensVerdict, DenialSkillOptSignal, DenialSpan, ProtectedResourceInput,
 } from '@agentix-e/operon-specs';
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -152,6 +152,12 @@ export interface ClusterOptions {
   readonly multiTenant?: boolean | undefined;
   readonly idempotency?: IdempotencyStore | undefined;
   readonly fence?: ClusterFence | undefined;
+  /**
+   * Optional RFC 9728 protected-resource description served at
+   * `GET /.well-known/oauth-protected-resource`. When `scopesSupported` is
+   * omitted the document advertises the cluster scope catalogue (`SCOPES`).
+   */
+  readonly protectedResource?: ProtectedResourceInput | null | undefined;
 }
 
 export interface Cluster {
