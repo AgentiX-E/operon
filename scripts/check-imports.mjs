@@ -341,6 +341,8 @@ const required = {
     'STAFF_PROXY_RETRY_DEFAULTS',
     'createStaffProxy',
     'createStaffProxyClient',
+    'createSkillDelegateExecutor',
+    'SKILL_DELEGATE_ERRORS',
   ],
   browser: ['BrowserError', 'BROWSER_ERRORS', 'createBrowserAgentRuntime',
     'createBrowserMemoryProvider', 'createWebStorageStore', 'createGatewayDelegateTransport',

@@ -20,6 +20,13 @@ export {
 } from '@agentix-e/operon-specs';
 export { hash, canonical, hashCanonicalJson } from './hash.js';
 export {
+  SKILL_DELEGATE_ERRORS, createSkillDelegateExecutor,
+} from './delegate.js';
+export type {
+  SkillDelegateAuthorization, SkillDelegateExecutor, SkillDelegateOptions,
+  SkillDelegateResult, SkillDelegateTool,
+} from './delegate.js';
+export {
   API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError, ProxyError, PlannerError,
   HitlHttpError,
   ingestApiSkill, classifyEnvironment, normalizePathTemplate,

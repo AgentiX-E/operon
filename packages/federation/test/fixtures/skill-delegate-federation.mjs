@@ -1,0 +1,128 @@
+// Child process for the federated skill delegate E2E: one federation site
+// listening over mutual TLS whose delegate port runs registered API skills
+// on the home site against a real loopback HTTP API.
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import {
+  createFederationAgentDelegate, createFederationServer, createSite,
+} from '@agentix-e/operon-federation';
+import {
+  createSkillDelegateExecutor, ingestApiSkill, composeSkill,
+} from '@agentix-e/operon-skills';
+
+const dir = process.env.OPERON_E2E_DIR;
+const tlsDir = process.env.OPERON_E2E_TLS_DIR;
+const label = process.env.OPERON_E2E_LABEL ?? 'home';
+const role = process.env.OPERON_E2E_ROLE ?? 'home';
+const epoch = Number(process.env.OPERON_E2E_EPOCH ?? '1');
+const pem = (name) => readFileSync(join(tlsDir, name), 'utf8');
+
+const ORDER_SPEC = {
+  openapi: '3.0.3',
+  info: { title: 'Orders API' },
+  servers: [{ url: 'https://sandbox.api.example.com', description: 'sandbox' }],
+  paths: {
+    '/orders': {
+      post: {
+        operationId: 'createOrder',
+        summary: 'Create an order',
+        requestBody: {
+          content: {
+            'application/json': {
+              schema: { type: 'object', required: ['item'], properties: { item: { type: 'string' } } },
+              example: { item: 'widget' },
+            },
+          },
+        },
+        responses: { 201: { description: 'created', content: { 'application/json': { example: { id: 'ord-9' } } } } },
+      },
+    },
+    '/orders/{orderId}/pay': {
+      post: {
+        operationId: 'payOrder',
+        summary: 'Pay an order',
+        parameters: [{ name: 'orderId', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: { content: { 'application/json': { example: { amount: 5 } } } },
+        responses: { 200: { description: 'paid', content: { 'application/json': { example: { id: 'pay-9' } } } } },
+      },
+    },
+  },
+};
+
+const catalog = ingestApiSkill({ openapi: [ORDER_SPEC], overrides: { prod: 'https://api.example.com/' } });
+const skill = composeSkill({
+  catalog,
+  task: 'create an order and then pay the order',
+  inputs: { item: { type: 'string' }, amount: { type: 'string' } },
+});
+
+let hits = 0;
+const orders = createServer((req, res) => {
+  req.resume();
+  req.on('end', () => {
+    hits += 1;
+    writeFileSync(join(dir, `${label}.skill-hits.txt`), String(hits));
+    const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+    if (req.method === 'POST' && path === '/orders') {
+      res.writeHead(201, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ id: 'ord-9' }));
+      return;
+    }
+    if (req.method === 'POST' && path === '/orders/ord-9/pay') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ id: 'pay-9' }));
+      return;
+    }
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end('{}');
+  });
+});
+await new Promise((resolve) => orders.listen(0, '127.0.0.1', resolve));
+const base = `http://127.0.0.1:${orders.address().port}`;
+
+const transport = {
+  invoke: async (request) => {
+    const params = request.parameters?.path ?? {};
+    const path = String(request.path).replace(/\{([^}]+)\}/g, (_, name) => encodeURIComponent(String(params[name])));
+    const url = new URL(path, base);
+    for (const [key, value] of Object.entries(request.parameters?.query ?? {})) {
+      url.searchParams.set(key, String(value));
+    }
+    const body = request.body !== null && typeof request.body === 'object' && Object.keys(request.body).length > 0
+      ? JSON.stringify(request.body) : null;
+    const response = await fetch(url, {
+      method: String(request.method),
+      ...(body === null ? {} : { headers: { 'content-type': 'application/json' } }),
+      ...(body === null ? {} : { body }),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text === '' ? null : JSON.parse(text) };
+  },
+};
+
+const skillDelegate = createSkillDelegateExecutor({
+  tools: [{ tool: 'orders.create', skill, catalog, inputs: { item: 'widget' }, transport }],
+  authorize: (input) => input.sessionId === 'sess-federation' && input.args.item !== 'forbidden',
+});
+
+const site = createSite({ role, epoch, file: join(dir, `${label}.json`) });
+const delegate = createFederationAgentDelegate({
+  site,
+  execute: async (request, sessionId) => {
+    const result = await skillDelegate(request, sessionId);
+    if (result.ok) appendFileSync(join(dir, `${label}.executions`), `${request.opId}\n`);
+    return result;
+  },
+});
+const server = createFederationServer({
+  site,
+  tls: { key: pem('server.key'), cert: pem('server.pem'), ca: pem('ca.pem') },
+  agentDelegate: delegate,
+});
+const address = await server.listen();
+process.stdout.write(`${JSON.stringify({ url: address.url, label, role })}\n`);
+process.on('SIGTERM', () => {
+  orders.close();
+  server.closeNow().then(() => process.exit(0));
+});
