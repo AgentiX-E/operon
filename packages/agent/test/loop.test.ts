@@ -184,6 +184,25 @@ test('interpretStep defaults a bare state and missing optional fields', () => {
   assert.equal(noStatePosition.digest, hash({ prev: 'GENESIS', batch: [{ a: 1 }] }));
 });
 
+test('interpretStep carries fork mode and memory hints only when present', () => {
+  const parallel = interpretStep({}, {
+    kind: 'fork', branches: ['a'], mode: 'parallel',
+    memory: { query: 'q', ticket: { schema: 'operon.memory.ticket/1', token: 't' } },
+  });
+  assert.deepEqual(parallel.effect, {
+    type: 'fork', branches: ['a'], mode: 'parallel',
+    memory: { query: 'q', ticket: { schema: 'operon.memory.ticket/1', token: 't' } },
+  });
+  const serial = interpretStep({}, { kind: 'fork', branches: [], mode: 'serial' });
+  assert.deepEqual(serial.effect, { type: 'fork', branches: [], mode: 'serial' });
+  const invalidMode = interpretStep({}, { kind: 'fork', mode: 'other', memory: 'x' });
+  assert.deepEqual(invalidMode.effect, { type: 'fork', branches: [], mode: 'other', memory: 'x' });
+  const nullMemory = interpretStep({}, { kind: 'fork', memory: null });
+  assert.deepEqual(nullMemory.effect, { type: 'fork', branches: [], memory: null });
+  const arrayMemory = interpretStep({}, { kind: 'fork', memory: [] });
+  assert.deepEqual(arrayMemory.effect, { type: 'fork', branches: [], memory: [] });
+});
+
 test('interpretStep carries the sandbox execution fields on a run effect', () => {
   const full = interpretStep({}, {
     kind: 'run', ref: 'job', command: ['echo', 'hi'], runtime: 'node', opId: 'op-1',

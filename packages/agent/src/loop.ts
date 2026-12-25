@@ -96,9 +96,12 @@ export function interpretStep(state: unknown, step: unknown, program: CompiledPr
     case 'for':
       effect = { type: 'for', each: record.each ?? null, body: clone(record.body ?? []) };
       break;
-    case 'fork':
+    case 'fork': {
       effect = { type: 'fork', branches: clone(record.branches ?? []) };
+      if (record.mode !== undefined) effect.mode = record.mode;
+      if (record.memory !== undefined) effect.memory = clone(record.memory);
       break;
+    }
     default: // 'do'
       effect = { type: 'do', steps: clone(record.steps ?? []) };
       break;

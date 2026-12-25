@@ -18,6 +18,7 @@
 // The kernel never imports a runtime builtin: it is safe to bundle for a
 // browser tab or a worker.
 
+import { MEMORY_ERRORS } from '@agentix-e/operon-specs';
 import type { JsonValue } from '@agentix-e/operon-specs';
 import { commitBatch, interpretStep, runGates } from './loop.js';
 import { hash } from './hash.js';
@@ -30,6 +31,8 @@ export const HOST_ERRORS = Object.freeze({
   DELEGATE_RESULT: 'E_AGENT_HOST_DELEGATE_RESULT',
   DELEGATION_BUDGET: 'E_AGENT_HOST_DELEGATION_BUDGET',
   AUTHORITY_STALE: 'E_AGENT_HOST_AUTHORITY_STALE',
+  FORK_INPUT: 'E_AGENT_HOST_FORK_INPUT',
+  FORK_MEMORY: 'E_AGENT_HOST_FORK_MEMORY',
 });
 
 export const HOST_GENESIS = 'GENESIS';
@@ -96,7 +99,7 @@ export interface AgentHostTraceEntry {
   readonly pc: number;
   readonly stepDigest: string;
   readonly effectType: string;
-  readonly route: 'local' | 'delegated';
+  readonly route: 'local' | 'delegated' | 'fork';
   readonly opId: string | null;
   readonly value: JsonValue;
   readonly position: number;
@@ -248,6 +251,90 @@ const emptyState = (): LoopState => ({
   done: false,
 });
 
+interface ForkLocalBranch {
+  readonly id: string;
+  readonly side: 'local';
+  readonly value: JsonValue;
+  readonly steps: number;
+}
+
+interface ForkRemoteBranch {
+  readonly id: string;
+  readonly side: 'remote';
+  readonly effect: Record<string, unknown>;
+  readonly toolCalls: number;
+}
+
+type ForkBranch = ForkLocalBranch | ForkRemoteBranch;
+
+interface ForkMemoryRequest {
+  readonly query: string;
+  readonly ticket?: Record<string, unknown>;
+}
+
+interface ForkPlan {
+  readonly mode: 'parallel' | 'serial';
+  readonly branches: readonly ForkBranch[];
+  readonly memory: ForkMemoryRequest | null;
+}
+
+function parseForkBranch(raw: unknown): ForkBranch | null {
+  if (!isPlainObject(raw)) return null;
+  if (Object.keys(raw).some((key) => !['id', 'side', 'steps', 'effect'].includes(key))) return null;
+  const id = raw.id;
+  if (typeof id !== 'string' || id.trim().length === 0) return null;
+  if (raw.side === 'local') {
+    if ('effect' in raw || !Array.isArray(raw.steps) || raw.steps.length === 0) return null;
+    let branchState = emptyState();
+    for (const subStep of raw.steps) {
+      if (!isPlainObject(subStep) || (subStep.kind !== 'set' && subStep.kind !== 'emit')) return null;
+      branchState = interpretStep(branchState, subStep, null).state;
+    }
+    const value = {
+      values: branchState.values,
+      effects: branchState.effects,
+      steps: branchState.steps,
+    } as unknown as JsonValue;
+    return { id, side: 'local', value, steps: branchState.steps };
+  }
+  if (raw.side === 'remote') {
+    if ('steps' in raw || !isPlainObject(raw.effect)) return null;
+    if (raw.effect.type !== 'tool' && raw.effect.type !== 'run') return null;
+    return { id, side: 'remote', effect: raw.effect, toolCalls: raw.effect.type === 'tool' ? 1 : 0 };
+  }
+  return null;
+}
+
+function parseForkMemory(raw: unknown): ForkMemoryRequest | null | 'invalid' {
+  if (raw === null || raw === undefined) return null;
+  if (!isPlainObject(raw)) return 'invalid';
+  if (Object.keys(raw).some((key) => key !== 'query' && key !== 'ticket')) return 'invalid';
+  const query = raw.query;
+  if (typeof query !== 'string' || query.trim().length === 0) return 'invalid';
+  const ticket = raw.ticket;
+  if (ticket === undefined) return { query };
+  if (!isPlainObject(ticket)) return 'invalid';
+  return { query, ticket };
+}
+
+function parseForkEffect(effect: Record<string, unknown>): ForkPlan | null {
+  const mode = effect.mode === undefined ? 'parallel' : effect.mode;
+  if (mode !== 'parallel' && mode !== 'serial') return null;
+  const rawBranches = effect.branches;
+  if (!Array.isArray(rawBranches) || rawBranches.length === 0) return null;
+  const branches: ForkBranch[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawBranches) {
+    const branch = parseForkBranch(raw);
+    if (branch === null || seen.has(branch.id)) return null;
+    seen.add(branch.id);
+    branches.push(branch);
+  }
+  const memory = parseForkMemory(effect.memory);
+  if (memory === 'invalid') return null;
+  return { mode, branches, memory };
+}
+
 function finish(
   ok: boolean,
   status: AgentHostStatus,
@@ -337,6 +424,135 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
         return finish(false, 'refused', gates.first!.code, interpreted.state, trace, journal, delegated, commits);
       }
       const effect = interpreted.effect as Record<string, unknown>;
+      if (effect.type === 'fork') {
+        const fork = parseForkEffect(effect);
+        if (fork === null) {
+          return finish(false, 'failed', HOST_ERRORS.FORK_INPUT, interpreted.state, trace, journal, delegated, commits);
+        }
+        if (fork.memory !== null && config.memory === null) {
+          return finish(false, 'failed', HOST_ERRORS.FORK_MEMORY, interpreted.state, trace, journal, delegated, commits);
+        }
+        const localSteps = fork.branches.reduce((sum, branch) => sum + (branch.side === 'local' ? branch.steps : 0), 0);
+        const branchToolCalls = fork.branches.reduce((sum, branch) => sum + (branch.side === 'remote' ? branch.toolCalls : 0), 0);
+        const branchGates = runGates({
+          state: { steps: interpreted.state.steps + localSteps, toolCalls: interpreted.state.toolCalls + branchToolCalls },
+          limits: limitsForGates,
+        });
+        if (!branchGates.ok) {
+          return finish(false, 'refused', branchGates.first!.code, interpreted.state, trace, journal, delegated, commits);
+        }
+        const remoteBranches = fork.branches.filter((branch): branch is ForkRemoteBranch => branch.side === 'remote');
+        if (config.limits.maxDelegations !== undefined && delegated + remoteBranches.length > config.limits.maxDelegations) {
+          return finish(false, 'refused', HOST_ERRORS.DELEGATION_BUDGET, interpreted.state, trace, journal, delegated, commits);
+        }
+        const nextDelegated = delegated + remoteBranches.length;
+        const memoryRuntime = config.memory;
+        const memoryTask: Promise<MemoryRecallOutcome | null> = fork.memory === null
+          ? Promise.resolve(null)
+          : Promise.resolve()
+            .then(() => (memoryRuntime as MemoryRuntime).recall(fork.memory))
+            .catch((): MemoryRecallOutcome => Object.freeze({
+              ok: false as const,
+              degraded: true as const,
+              code: MEMORY_ERRORS.PROVIDER_FAILED,
+              cause: null,
+            }));
+        const remoteResults = new Map<string, { readonly opId: string; readonly result: ParsedDelegateResult }>();
+        const dispatchRemote = async (branch: ForkRemoteBranch): Promise<void> => {
+          const opId = hash({ runId: config.runId, pc, stepDigest, branch: branch.id, side: 'remote' });
+          const cached = delegateCache.get(opId);
+          const result = cached ?? await invokeDelegate({
+            opId,
+            runId: config.runId,
+            pc,
+            step: { ...step, branch: branch.id },
+            effect: branch.effect,
+          });
+          if (cached === undefined) delegateCache.set(opId, result);
+          remoteResults.set(branch.id, { opId, result });
+        };
+        if (fork.mode === 'parallel') {
+          await Promise.all(remoteBranches.map((branch) => dispatchRemote(branch)));
+        } else {
+          for (const branch of remoteBranches) await dispatchRemote(branch);
+        }
+        const memoryOutcome = await memoryTask;
+        let maxAuthority: AgentHostAuthority | null = null;
+        for (const branch of remoteBranches) {
+          const outcome = remoteResults.get(branch.id)!;
+          if (!outcome.result.ok) continue;
+          const authority = outcome.result.authority ?? null;
+          if (authority === null) continue;
+          if (authority.position < authorityFloor) {
+            return finish(false, 'failed', HOST_ERRORS.AUTHORITY_STALE, interpreted.state, trace, journal, nextDelegated, commits);
+          }
+          if (maxAuthority === null || authority.position > maxAuthority.position) maxAuthority = authority;
+        }
+        const partialJournal = maxAuthority ?? journal;
+        for (const branch of remoteBranches) {
+          const outcome = remoteResults.get(branch.id)!;
+          if (!outcome.result.ok) {
+            return finish(false, 'failed', outcome.result.code, interpreted.state, trace, partialJournal, nextDelegated, commits);
+          }
+        }
+        const branchValues: Array<Record<string, JsonValue>> = [];
+        for (const branch of fork.branches) {
+          if (branch.side === 'local') {
+            branchValues.push({ id: branch.id, side: 'local', value: branch.value });
+          } else {
+            const outcome = remoteResults.get(branch.id)!;
+            const result = outcome.result as Extract<ParsedDelegateResult, { ok: true }>;
+            branchValues.push({
+              id: branch.id,
+              side: 'remote',
+              opId: outcome.opId,
+              value: result.value === undefined ? null : result.value,
+            });
+          }
+        }
+        const aggregate = {
+          schema: 'operon.agent.fork/1',
+          mode: fork.mode,
+          branches: branchValues,
+          memory: memoryOutcome as unknown as JsonValue,
+        } as unknown as JsonValue;
+        const nextState: LoopState = {
+          ...interpreted.state,
+          values: { ...interpreted.state.values, [`step.${pc}`]: aggregate },
+          steps: interpreted.state.steps + localSteps,
+          toolCalls: interpreted.state.toolCalls + branchToolCalls,
+        };
+        const receipt = commitBatch({
+          state: journal,
+          expectedPosition: journal.position,
+          batch: [{ pc, stepDigest, route: 'fork', effect, value: aggregate }],
+          idempotencyKey: hash({ runId: config.runId, pc, stepDigest }),
+          seen: commitSeen,
+        }) as Extract<ReturnType<typeof commitBatch>, { ok: true }>;
+        commits += 1;
+        let entryAuthority: AgentHostAuthority | null = null;
+        if (maxAuthority !== null) {
+          entryAuthority = maxAuthority;
+          authorityFloor = maxAuthority.position;
+          journal = maxAuthority;
+        } else {
+          journal = Object.freeze({ position: receipt.position, digest: receipt.digest });
+        }
+        trace.push(Object.freeze({
+          pc,
+          stepDigest,
+          effectType: effect.type as string,
+          route: 'fork',
+          opId: null,
+          value: aggregate,
+          position: receipt.position,
+          digest: receipt.digest,
+          authority: entryAuthority,
+        }));
+        delegated = nextDelegated;
+        state = nextState;
+        continue;
+      }
       const routed = effect.type === 'tool' || effect.type === 'run' ? 'delegated' : 'local';
       let value: JsonValue = null;
       let authority: AgentHostAuthority | null = null;
