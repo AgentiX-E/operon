@@ -48,6 +48,8 @@ export interface EncodableStream {
 
 export interface GatewayLike {
   handle(input?: GatewayRequest): GatewayResponse;
+  /** Async dispatch for routes that await a host port (the agent delegate route). */
+  handleAsync?(input?: GatewayRequest): Promise<GatewayResponse>;
   /** Optional host commit barrier awaited before a POST is answered. */
   settle?(): Promise<void> | void;
 }
@@ -176,7 +178,10 @@ export function createGatewayServer(input: GatewayServerOptions = {}): GatewaySe
           }
         }
       }
-      const result = handleGateway.handle({ method: req.method, path, headers: req.headers as Record<string, string | undefined>, body });
+      const request: GatewayRequest = { method: req.method, path, headers: req.headers as Record<string, string | undefined>, body };
+      const result = typeof handleGateway.handleAsync === 'function'
+        ? await handleGateway.handleAsync(request)
+        : handleGateway.handle(request);
       // A POST may have queued an append on the host's storage port; the
       // response is written only after the host's commit barrier settles. A
       // failed commit throws and becomes the 500 below, never a silent 2xx.

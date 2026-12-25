@@ -48,6 +48,7 @@ export const GATEWAY_ROUTES = Object.freeze([
   Object.freeze({ method: 'GET', path: '/gateway/stream' }),
   Object.freeze({ method: 'GET', path: '/gateway/snapshot/{viewId}' }),
   Object.freeze({ method: 'POST', path: '/gateway/drafts' }),
+  Object.freeze({ method: 'POST', path: '/gateway/agent/delegate' }),
 ] as const);
 
 export const DRAFT_ERRORS = Object.freeze({
@@ -58,6 +59,24 @@ export const DRAFT_ERRORS = Object.freeze({
 
 export const DRAFT_KEY_MAX = 240;
 export const DRAFT_VALUE_MAX = 262144;
+
+export const DELEGATE_ERRORS = Object.freeze({
+  UNWIRED: 'E_GATEWAY_DELEGATE_UNWIRED',
+  INPUT: 'E_GATEWAY_DELEGATE_INPUT',
+  FAILED: 'E_GATEWAY_DELEGATE_FAILED',
+} as const);
+
+export interface AgentDelegateRequest {
+  readonly opId: string;
+  readonly runId: string;
+  readonly pc: number;
+  readonly step: Readonly<Record<string, unknown>>;
+  readonly effect: Readonly<Record<string, unknown>>;
+}
+
+export interface AgentDelegatePort {
+  delegate(request: AgentDelegateRequest, sessionId: string): Promise<unknown> | unknown;
+}
 
 export interface DraftState {
   revision: number;
@@ -129,6 +148,7 @@ export interface GatewayOptions {
   drafts?: unknown;
   sessions?: unknown;
   settle?: unknown;
+  agentDelegate?: unknown;
 }
 
 export interface OpenStreamInput {
@@ -152,6 +172,26 @@ const DRAFT_KEY_CHARS = /^[A-Za-z0-9._:%~!*'()-]+$/;
 const validDraftKey = (key: unknown): key is string => typeof key === 'string'
   && key.length >= 1 && key.length <= DRAFT_KEY_MAX && DRAFT_KEY_CHARS.test(key);
 const isPlainObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isHex64 = (value: string): boolean => {
+  if (value.length !== 64) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    const digit = (code >= 48 && code <= 57) || (code >= 97 && code <= 102);
+    if (!digit) return false;
+  }
+  return true;
+};
+
+/** Validate the closed delegate envelope structurally; return a refusal reason or null. */
+function delegateRequestInvalid(body: Record<string, unknown>): string | null {
+  if (typeof body.opId !== 'string' || !isHex64(body.opId)) return 'opId is 64 lowercase hex characters';
+  if (typeof body.runId !== 'string' || body.runId.trim().length === 0) return 'runId is a non-empty string';
+  if (typeof body.pc !== 'number' || !Number.isInteger(body.pc) || body.pc < 0) return 'pc is a non-negative integer';
+  if (!isPlainObject(body.step)) return 'step is an object';
+  if (!isPlainObject(body.effect)) return 'effect is an object';
+  return null;
+}
+
 
 const sortedCapabilities = [...CAPABILITIES].sort();
 
@@ -193,11 +233,12 @@ export class Gateway {
   #drafts: DraftsPort | null;
   #sessionsPort: SessionsPort | null;
   #settle: (() => Promise<void> | void) | null;
+  #agentDelegate: AgentDelegatePort | null;
 
   constructor(options: GatewayOptions = {}) {
     const {
       views, bus, state = null, enabled, capabilities = null, retain = 64,
-      actions = null, drafts = null, sessions = null, settle = null,
+      actions = null, drafts = null, sessions = null, settle = null, agentDelegate = null,
     } = options;
     if (!views) throw fail(STREAM_ERRORS.CONFIG, 'a gateway needs a view registry', {});
     if (!bus) throw fail(STREAM_ERRORS.CONFIG, 'a gateway needs a linkage bus', {});
@@ -212,6 +253,10 @@ export class Gateway {
     if (settle !== null && typeof settle !== 'function') {
       throw fail(STREAM_ERRORS.CONFIG, 'a gateway settle hook is a function when present', {});
     }
+    if (agentDelegate !== null && (typeof agentDelegate !== 'object' || Array.isArray(agentDelegate)
+      || typeof (agentDelegate as AgentDelegatePort).delegate !== 'function')) {
+      throw fail(STREAM_ERRORS.CONFIG, 'an agent delegate port provides delegate(request, sessionId)', {});
+    }
     const active = capabilities === null ? (enabled ?? true) : gatewayEnabledFrom(capabilities);
     this.views = views;
     this.bus = bus;
@@ -222,6 +267,7 @@ export class Gateway {
     this.#drafts = drafts === null ? null : (drafts as DraftsPort);
     this.#sessionsPort = sessions === null ? null : (sessions as SessionsPort);
     this.#settle = settle === null ? null : (settle as () => Promise<void> | void);
+    this.#agentDelegate = agentDelegate === null ? null : (agentDelegate as AgentDelegatePort);
   }
 
   /**
@@ -303,6 +349,18 @@ export class Gateway {
     };
   }
 
+  /**
+   * Async router for host-authoritative effects. Only the delegate route
+   * needs a port round trip; every other route keeps the synchronous answer
+   * of `handle()` so the browser-facing read paths never wait on host work.
+   */
+  async handleAsync(request: GatewayRequest = {}): Promise<GatewayResponse> {
+    if (request.method === 'POST' && request.path === '/gateway/agent/delegate') {
+      return this.#delegateHandler(request);
+    }
+    return this.handle(request);
+  }
+
   handle({ method, path, headers = {}, body = null }: GatewayRequest = {}): GatewayResponse {
     if (!this.enabled) return { status: 404, body: { code: STREAM_ERRORS.DISABLED } };
     if (typeof path !== 'string' || !path.startsWith('/gateway/')) return { status: 404, body: { code: STREAM_ERRORS.ROUTE } };
@@ -322,6 +380,10 @@ export class Gateway {
     }
 
     if (!sessionId) return { status: 400, body: { code: STREAM_ERRORS.SESSION } };
+
+    if (method === 'POST' && path === '/gateway/agent/delegate') {
+      return { status: 501, body: { code: DELEGATE_ERRORS.UNWIRED, detail: 'use handleAsync for the delegate route' } };
+    }
 
     if (method === 'POST' && path === '/gateway/drafts') {
       if (!this.#sessionLive(sessionId)) {
@@ -356,6 +418,47 @@ export class Gateway {
       return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
     }
     return { status: 404, body: { code: STREAM_ERRORS.ROUTE } };
+  }
+
+  /**
+   * The server-authoritative delegate route. The browser sends one host
+   * request keyed by its idempotency `opId`; the gateway resolves the session
+   * handle, validates the envelope, and forwards to the host's delegate port.
+   * A missing port is a wiring refusal, never a silent success.
+   */
+  async #delegateHandler({ headers = {}, body = null }: GatewayRequest): Promise<GatewayResponse> {
+    if (!this.enabled) return { status: 404, body: { code: STREAM_ERRORS.DISABLED } };
+    if (headers.authorization || headers.Authorization) {
+      return { status: 401, body: { code: STREAM_ERRORS.TOKEN, detail: 'the gateway takes a session handle, never a token' } };
+    }
+    const sessionId = headers['x-operon-session'];
+    if (!sessionId) return { status: 400, body: { code: STREAM_ERRORS.SESSION } };
+    if (!this.#sessionLive(sessionId)) return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
+    const port = this.#agentDelegate;
+    if (port === null) return { status: 501, body: { code: DELEGATE_ERRORS.UNWIRED } };
+    if (!isPlainObject(body)) {
+      return { status: 400, body: { code: DELEGATE_ERRORS.INPUT, detail: 'a delegate request is a JSON object' } };
+    }
+    const allowed = ['effect', 'opId', 'pc', 'runId', 'step'];
+    const keys = Object.keys(body).sort();
+    if (keys.length !== allowed.length || keys.some((key, index) => key !== allowed[index])) {
+      return { status: 400, body: { code: DELEGATE_ERRORS.INPUT, detail: 'a delegate request carries opId, runId, pc, step and effect', keys } };
+    }
+    const invalid = delegateRequestInvalid(body);
+    if (invalid !== null) return { status: 400, body: { code: DELEGATE_ERRORS.INPUT, detail: invalid } };
+    let result: unknown;
+    try {
+      result = await port.delegate(body as unknown as AgentDelegateRequest, sessionId);
+    } catch {
+      return { status: 502, body: { code: DELEGATE_ERRORS.FAILED, detail: 'the delegate port raised' } };
+    }
+    if (!isPlainObject(result) || typeof result.ok !== 'boolean') {
+      return { status: 502, body: { code: DELEGATE_ERRORS.FAILED, detail: 'the delegate port returned a non-envelope result' } };
+    }
+    if (result.ok === false && (typeof result.code !== 'string' || result.code.trim().length === 0)) {
+      return { status: 502, body: { code: DELEGATE_ERRORS.FAILED, detail: 'a refused delegate result carries a non-empty code' } };
+    }
+    return { status: 200, body: result };
   }
 
   /**

@@ -510,6 +510,7 @@ test('gateway configuration validates ports, retain and the capability echo', ()
   assert.equal(new Gateway({ views, bus, enabled: true }).enabled, true);
   assert.deepEqual(GATEWAY_ROUTES.map((r) => `${r.method} ${r.path}`), [
     'POST /gateway/actions', 'GET /gateway/stream', 'GET /gateway/snapshot/{viewId}', 'POST /gateway/drafts',
+    'POST /gateway/agent/delegate',
   ]);
   // A drafts port must expose all three operations; a partial object is a wiring bug.
   for (const bad of ['x', 5, {}, { list() {} }, { list() {}, set() {} }, { list() {}, set() {}, delete: 'no' }]) {

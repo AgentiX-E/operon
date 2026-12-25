@@ -28,10 +28,12 @@ export type {
 } from './actions.js';
 export {
   Gateway, foldEvents, STREAM_ERRORS, GATEWAY_ROUTES, DRAFT_ERRORS, DRAFT_KEY_MAX, DRAFT_VALUE_MAX,
+  DELEGATE_ERRORS,
 } from './stream.js';
 export type {
   DraftState, DraftsPort, SessionsPort, Capabilities, StreamSnapshot, SnapshotStream, ResumeStream,
   GatewayStream, GatewayRequest, GatewayResponse, GatewayOptions, OpenStreamInput, FoldableEvent,
+  AgentDelegateRequest, AgentDelegatePort,
 } from './stream.js';
 export { GATEWAY_HTTP_DEFAULTS, createGatewayServer, encodeFrame, encodeStream } from './http.js';
 export type { BoundAddress, FrameInput, EncodableStream, GatewayLike, GatewayServerOptions, GatewayServer, LoadedTls } from './http.js';

@@ -46,6 +46,8 @@ export interface HostOptions {
   decisions?: unknown;
   /** A nine-method StoragePort that carries all three stores instead of files. */
   storage?: unknown;
+  /** A gateway agent-delegate port (`delegate(request, sessionId)`) for the browser route. */
+  agentDelegate?: unknown;
 }
 
 export interface HostDraftsPort {
@@ -85,6 +87,7 @@ export function createHost(input: HostOptions = {}): HostAssembly {
     frames = [],
     drafts: providedDrafts = null,
     sessions: providedSessions = null,
+    agentDelegate = null,
     decisions: providedDecisions = null,
     storage: providedStorage = null,
   } = input;
@@ -152,7 +155,7 @@ export function createHost(input: HostOptions = {}): HostAssembly {
   // The host session store is the authority for liveness: the gateway never
   // serves a stream or snapshot for a revoked or expired handle.
   const gateway = new Gateway({
-    views, bus, state, enabled, capabilities, retain, actions, drafts, sessions,
+    views, bus, state, enabled, capabilities, retain, actions, drafts, sessions, agentDelegate,
     settle: portStores === null ? null : () => portStores.flush(),
   });
 

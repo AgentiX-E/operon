@@ -1348,3 +1348,49 @@ test('the host accepts injected session, decision and draft stores without a dir
     assert.throws(() => createHost({ ...base, sessions, decisions, drafts: { list() {} } }), isCode(HOST_ERRORS.INPUT));
   });
 });
+
+test('the assembled host forwards the agent delegate route to its injected port under a live session', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-host-'));
+  try {
+    const received: Array<{ request: unknown; session: string }> = [];
+    const host = createHost({
+      dir,
+      policies: [],
+      views: new ViewRegistry(),
+      bus: new LinkageBus(),
+      agentDelegate: {
+        delegate: (request: unknown, session: string) => {
+          received.push({ request, session });
+          return { ok: true, value: { answer: 7 }, authority: { position: 3, digest: 'srv-3' } };
+        },
+      },
+    });
+    const session = host.openSession({ sub: 'u1', roles: ['operator'], tenant: 't1' });
+    const body = {
+      opId: 'b'.repeat(64),
+      runId: 'run-http',
+      pc: 0,
+      step: { pc: 0, id: 's0', kind: 'call', tool: 'lookup' },
+      effect: { type: 'tool', tool: 'lookup', args: {} },
+    };
+    const response = await host.gateway.handleAsync({
+      method: 'POST',
+      path: '/gateway/agent/delegate',
+      headers: { 'x-operon-session': session.handle },
+      body,
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { ok: true, value: { answer: 7 }, authority: { position: 3, digest: 'srv-3' } });
+    assert.deepEqual(received, [{ request: body, session: session.handle }]);
+    host.sessions.revoke(session.handle);
+    const gone = await host.gateway.handleAsync({
+      method: 'POST',
+      path: '/gateway/agent/delegate',
+      headers: { 'x-operon-session': session.handle },
+      body,
+    });
+    assert.equal(gone.status, 404);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
