@@ -101,6 +101,10 @@ test('createBrowserRuntime rejects malformed options', () => {
     () => createBrowserRuntime({ provider: createFixture().provider, secrets: { token: 'x'.repeat(1001) } }),
     /secret token must be at most 1000 characters/,
   );
+  assert.throws(
+    () => createBrowserRuntime({ provider: createFixture().provider, healSelectors: 'yes' as never }),
+    /browser healSelectors must be a boolean/,
+  );
   for (const field of ['maxActions', 'maxNodes', 'maxTextChars', 'actionTimeoutMs'] as const) {
     assert.throws(
       () => createBrowserRuntime({ provider: createFixture().provider, [field]: 0 }),
@@ -202,7 +206,7 @@ test('observe normalizes observations: redaction, bounds, truncation and digest'
   assert.equal(Object.isFrozen(first.observation), true);
   assert.equal(Object.isFrozen(first.observation.nodes), true);
   assert.equal(Object.isFrozen(first.observation.nodes[0]), true);
-  assert.deepEqual(runner.stats(), { actions: 0, observations: 1, failures: 0, secretsTyped: 0 });
+  assert.deepEqual(runner.stats(), { actions: 0, observations: 1, failures: 0, secretsTyped: 0, healed: 0 });
 
   // Without a cap the same provider observation keeps all nodes and value packs.
   const wideFixture = createFixture({
@@ -292,7 +296,7 @@ test('act validates actions and enforces origin policy before any provider call'
     (error: BrowserError) => error.code === BROWSER_ERRORS.ORIGIN_NOT_ALLOWED,
   );
   assert.equal(fixture.actions.length, 0);
-  assert.deepEqual(runner.stats(), { actions: 0, observations: 0, failures: 0, secretsTyped: 0 });
+  assert.deepEqual(runner.stats(), { actions: 0, observations: 0, failures: 0, secretsTyped: 0, healed: 0 });
 
   await runner.act({ kind: 'navigate', url: 'https://example.com/start' });
   assert.deepEqual(fixture.actions[0], { kind: 'navigate', url: 'https://example.com/start' });
@@ -334,7 +338,7 @@ test('act enforces fresh element references and clears them after a failed actio
   await runner2.observe();
   const ok = await runner2.act({ kind: 'click', ref: 'e1' });
   assert.equal(ok.index, 1);
-  assert.deepEqual(runner2.stats(), { actions: 2, observations: 3, failures: 1, secretsTyped: 0 });
+  assert.deepEqual(runner2.stats(), { actions: 2, observations: 3, failures: 1, secretsTyped: 0, healed: 0 });
   const trace = runner2.trace();
   assert.equal(trace[0]?.ok, false);
   assert.equal(trace[0]?.error, BROWSER_ERRORS.PROVIDER_FAILED);
@@ -552,4 +556,249 @@ test('toBrowserError keeps typed refusals and wraps other thrown values', () => 
   const stringWrapped = toBrowserError('raw', BROWSER_ERRORS.PROVIDER_FAILED, 'outer');
   assert.match(stringWrapped.message, /outer: raw/);
   assert.equal(BROWSER_TRACE_GENESIS.length, 64);
+});
+
+interface ScriptedSessionScript {
+  readonly observes: ReadonlyArray<() => unknown>;
+  readonly acts: ReadonlyArray<(action: BrowserAction) => unknown>;
+}
+
+function scriptedSession(script: ScriptedSessionScript) {
+  const seenActions: BrowserAction[] = [];
+  let observes = 0;
+  let acts = 0;
+  const session: BrowserSession = {
+    async observe(): Promise<BrowserObservation> {
+      const handler = script.observes[Math.min(observes, script.observes.length - 1)] as () => unknown;
+      observes += 1;
+      return await handler() as BrowserObservation;
+    },
+    async act(action: BrowserAction): Promise<BrowserObservation> {
+      seenActions.push(action);
+      const handler = script.acts[Math.min(acts, script.acts.length - 1)] as (entry: BrowserAction) => unknown;
+      acts += 1;
+      return await handler(action) as BrowserObservation;
+    },
+    async close(): Promise<void> {},
+  };
+  const provider: BrowserProvider = { open: async () => session };
+  return { provider, seenActions, counts: () => ({ observes, acts }) };
+}
+
+test('heals a missing click once by role and name and traces the fresh reference', async () => {
+  const shifted = () => baseObservation({
+    url: 'https://example.com/next',
+    text: 'continued',
+    nodes: [
+      { ref: 'e1', depth: 0, role: 'link', name: 'Home' },
+      { ref: 'e2', depth: 0, role: 'link', name: 'Docs' },
+      { ref: 'e3', depth: 0, role: 'button', name: 'Continue' },
+    ],
+  });
+  const fixture = scriptedSession({
+    observes: [
+      () => baseObservation({
+        nodes: [
+          { ref: 'e1', depth: 0, role: 'link', name: 'Docs' },
+          { ref: 'e2', depth: 0, role: 'button', name: 'Continue' },
+        ],
+      }),
+      shifted,
+    ],
+    acts: [
+      () => { throw new BrowserError(BROWSER_ERRORS.ELEMENT_MISSING, 'detached from document'); },
+      shifted,
+    ],
+  });
+  const runner = await createBrowserRuntime({ provider: fixture.provider }).open();
+  await runner.observe();
+  const acted = await runner.act({ kind: 'click', ref: 'e2' });
+  assert.equal(acted.index, 0);
+  assert.equal(acted.observation.url, 'https://example.com/next');
+  assert.deepEqual(fixture.seenActions, [
+    { kind: 'click', ref: 'e2' },
+    { kind: 'click', ref: 'e3' },
+  ]);
+  assert.deepEqual(fixture.counts(), { observes: 2, acts: 2 });
+  assert.deepEqual(runner.stats(), { actions: 1, observations: 2, failures: 0, secretsTyped: 0, healed: 1 });
+  const trace = runner.trace();
+  assert.equal(trace.length, 1);
+  assert.equal(trace[0]?.ok, true);
+  assert.equal(trace[0]?.action, 'click e2');
+  assert.equal(trace[0]?.healed, 'e3');
+  assert.equal(trace[0]?.observationDigest, acted.digest);
+  assert.deepEqual(runner.verifyTrace(), { ok: true, brokenIndex: null, head: trace[0]?.digest });
+  const tamperedHealed = trace.map((entry) => ({ ...entry, healed: 'e1' }));
+  assert.deepEqual(verifyBrowserTrace(tamperedHealed), { ok: false, brokenIndex: 0, head: BROWSER_TRACE_GENESIS });
+  const tamperedNull = trace.map((entry) => ({ ...entry, healed: null }));
+  assert.deepEqual(verifyBrowserTrace(tamperedNull), { ok: false, brokenIndex: 0, head: BROWSER_TRACE_GENESIS });
+  await runner.close();
+});
+
+test('heals a non-interactable type action and preserves secret redaction accounting', async () => {
+  const fixture = scriptedSession({
+    observes: [
+      () => baseObservation({ nodes: [{ ref: 'e1', depth: 0, role: 'textbox', name: 'Password' }] }),
+      () => baseObservation({
+        nodes: [
+          { ref: 'e1', depth: 0, role: 'link', name: 'Help' },
+          { ref: 'e2', depth: 0, role: 'textbox', name: 'Password' },
+        ],
+      }),
+    ],
+    acts: [
+      () => { throw new BrowserError(BROWSER_ERRORS.NOT_INTERACTABLE, 'no layout box'); },
+      () => baseObservation({
+        text: 'echo hunter2 back',
+        nodes: [{ ref: 'e1', depth: 0, role: 'textbox', name: 'Password' }],
+      }),
+    ],
+  });
+  const runner = await createBrowserRuntime({
+    provider: fixture.provider,
+    secrets: { password: 'hunter2' },
+  }).open();
+  await runner.observe();
+  const acted = await runner.act({ kind: 'type', ref: 'e1', secret: 'password' });
+  assert.deepEqual(fixture.seenActions, [
+    { kind: 'type', ref: 'e1', text: 'hunter2' },
+    { kind: 'type', ref: 'e2', text: 'hunter2' },
+  ]);
+  assert.equal(acted.observation.text, 'echo <secret:password> back');
+  assert.deepEqual(runner.stats(), { actions: 1, observations: 2, failures: 0, secretsTyped: 1, healed: 1 });
+  const trace = runner.trace();
+  assert.equal(trace[0]?.action, 'type e1 secret:password(7)');
+  assert.equal(trace[0]?.healed, 'e2');
+  assert.equal(JSON.stringify(trace).includes('hunter2'), false);
+  await runner.close();
+});
+
+test('disabling healSelectors keeps the strict single-attempt behaviour', async () => {
+  const fixture = scriptedSession({
+    observes: [() => baseObservation()],
+    acts: [() => { throw new BrowserError(BROWSER_ERRORS.ELEMENT_MISSING, 'detached'); }],
+  });
+  const runner = await createBrowserRuntime({ provider: fixture.provider, healSelectors: false }).open();
+  await runner.observe();
+  await assert.rejects(runner.act({ kind: 'click', ref: 'e1' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.ELEMENT_MISSING);
+    return true;
+  });
+  assert.deepEqual(fixture.counts(), { observes: 1, acts: 1 });
+  assert.deepEqual(runner.stats(), { actions: 1, observations: 1, failures: 1, secretsTyped: 0, healed: 0 });
+  const entry = runner.trace()[0];
+  assert.equal(entry?.ok, false);
+  assert.equal(entry?.healed, null);
+  assert.equal(entry?.error, BROWSER_ERRORS.ELEMENT_MISSING);
+  await assert.rejects(runner.act({ kind: 'click', ref: 'e1' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.REF_STALE);
+    return true;
+  });
+  await runner.close();
+});
+
+test('healing refuses to guess when the descriptor is ambiguous or absent', async () => {
+  const ambiguous = scriptedSession({
+    observes: [
+      () => baseObservation({ nodes: [{ ref: 'e1', depth: 0, role: 'link', name: 'Next' }] }),
+      () => baseObservation({
+        nodes: [
+          { ref: 'e1', depth: 0, role: 'link', name: 'Next' },
+          { ref: 'e2', depth: 0, role: 'link', name: 'Next' },
+        ],
+      }),
+    ],
+    acts: [() => { throw new BrowserError(BROWSER_ERRORS.ELEMENT_MISSING, 'detached'); }],
+  });
+  const ambiguousRunner = await createBrowserRuntime({ provider: ambiguous.provider }).open();
+  await ambiguousRunner.observe();
+  await assert.rejects(ambiguousRunner.act({ kind: 'click', ref: 'e1' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.ELEMENT_MISSING);
+    return true;
+  });
+  assert.deepEqual(ambiguous.counts(), { observes: 2, acts: 1 });
+  assert.deepEqual(ambiguousRunner.stats(), { actions: 1, observations: 1, failures: 1, secretsTyped: 0, healed: 0 });
+  assert.equal(ambiguousRunner.trace()[0]?.healed, null);
+
+  const absent = scriptedSession({
+    observes: [
+      () => baseObservation({ nodes: [{ ref: 'e1', depth: 0, role: 'link', name: 'Next' }] }),
+      () => baseObservation({ nodes: [{ ref: 'e1', depth: 0, role: 'link', name: 'Docs' }] }),
+    ],
+    acts: [() => { throw new BrowserError(BROWSER_ERRORS.NOT_INTERACTABLE, 'no box'); }],
+  });
+  const absentRunner = await createBrowserRuntime({ provider: absent.provider }).open();
+  await absentRunner.observe();
+  await assert.rejects(absentRunner.act({ kind: 'click', ref: 'e1' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.NOT_INTERACTABLE);
+    return true;
+  });
+  assert.deepEqual(absent.counts(), { observes: 2, acts: 1 });
+  assert.equal(absentRunner.stats().healed, 0);
+});
+
+test('healing gives up without masking the original failure when the probe is unusable', async () => {
+  const probes: ReadonlyArray<{ readonly label: string; readonly probe: () => unknown; readonly origin?: readonly string[] }> = [
+    { label: 'probe threw', probe: () => { throw new Error('page crashed'); } },
+    { label: 'probe invalid', probe: () => ({ schema: 'bad' }) },
+    {
+      label: 'probe left origin',
+      probe: () => baseObservation({ url: 'https://tracker.test/landing' }),
+      origin: ['https://example.com'],
+    },
+  ];
+  for (const item of probes) {
+    const fixture = scriptedSession({
+      observes: [() => baseObservation({ url: 'https://example.com/' }), item.probe],
+      acts: [() => { throw new BrowserError(BROWSER_ERRORS.ELEMENT_MISSING, item.label); }],
+    });
+    const runner = await createBrowserRuntime({
+      provider: fixture.provider,
+      ...(item.origin === undefined ? {} : { allowedOrigins: item.origin }),
+    }).open();
+    await runner.observe();
+    await assert.rejects(runner.act({ kind: 'click', ref: 'e1' }), (error: BrowserError) => {
+      assert.equal(error.code, BROWSER_ERRORS.ELEMENT_MISSING);
+      assert.equal(error.message, item.label);
+      return true;
+    });
+    assert.deepEqual(fixture.counts(), { observes: 2, acts: 1 });
+    assert.deepEqual(runner.stats(), { actions: 1, observations: 1, failures: 1, secretsTyped: 0, healed: 0 });
+    assert.equal(runner.trace()[0]?.healed, null);
+  }
+});
+
+test('a failed retry after healing is reported once and clears element references', async () => {
+  const fixture = scriptedSession({
+    observes: [
+      () => baseObservation({ nodes: [{ ref: 'e1', depth: 0, role: 'button', name: 'Continue' }] }),
+      () => baseObservation({
+        nodes: [
+          { ref: 'e1', depth: 0, role: 'link', name: 'Home' },
+          { ref: 'e2', depth: 0, role: 'button', name: 'Continue' },
+        ],
+      }),
+    ],
+    acts: [
+      () => { throw new BrowserError(BROWSER_ERRORS.ELEMENT_MISSING, 'detached'); },
+      () => { throw new BrowserError(BROWSER_ERRORS.NOT_INTERACTABLE, 'still detached'); },
+    ],
+  });
+  const runner = await createBrowserRuntime({ provider: fixture.provider }).open();
+  await runner.observe();
+  await assert.rejects(runner.act({ kind: 'click', ref: 'e1' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.NOT_INTERACTABLE);
+    assert.equal(error.message, 'still detached');
+    return true;
+  });
+  assert.deepEqual(fixture.seenActions, [{ kind: 'click', ref: 'e1' }, { kind: 'click', ref: 'e2' }]);
+  assert.deepEqual(runner.stats(), { actions: 1, observations: 1, failures: 1, secretsTyped: 0, healed: 0 });
+  const entry = runner.trace()[0];
+  assert.equal(entry?.ok, false);
+  assert.equal(entry?.error, BROWSER_ERRORS.NOT_INTERACTABLE);
+  assert.equal(entry?.healed, null);
+  await assert.rejects(runner.act({ kind: 'click', ref: 'e2' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.REF_STALE);
+    return true;
+  });
 });

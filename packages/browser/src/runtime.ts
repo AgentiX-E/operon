@@ -41,6 +41,11 @@ export interface BrowserRuntimeOptions {
   readonly maxNodes?: number;
   readonly maxTextChars?: number;
   readonly actionTimeoutMs?: number;
+  /**
+   * Re-resolve a fresh element reference once by its (role, name) descriptor
+   * after a missing or non-interactable interaction failure; default true.
+   */
+  readonly healSelectors?: boolean;
 }
 
 export interface BrowserTraceEntry {
@@ -50,6 +55,8 @@ export interface BrowserTraceEntry {
   readonly url: string | null;
   readonly observationDigest: string | null;
   readonly error: string | null;
+  /** Fresh reference a healed interaction was re-targeted to; null otherwise. */
+  readonly healed: string | null;
   readonly prevDigest: string;
   readonly digest: string;
 }
@@ -74,6 +81,13 @@ export interface BrowserStats {
   readonly observations: number;
   readonly failures: number;
   readonly secretsTyped: number;
+  /** Interactions that succeeded only after re-resolving their reference. */
+  readonly healed: number;
+}
+
+interface RefDescriptor {
+  readonly role: string;
+  readonly name: string;
 }
 
 export interface BrowserRunner {
@@ -95,6 +109,12 @@ function intOption(name: string, value: unknown, fallback: number, min: number, 
     throw new TypeError(`browser ${name} must be an integer ${min}..${max}`);
   }
   return value as number;
+}
+
+function boolOption(name: string, value: unknown, fallback: boolean): boolean {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'boolean') throw new TypeError(`browser ${name} must be a boolean`);
+  return value;
 }
 
 function normalizeOrigins(raw: unknown): Set<string> | null {
@@ -186,6 +206,7 @@ function traceDigestOf(entry: Omit<BrowserTraceEntry, 'digest'>): string {
     url: entry.url,
     observationDigest: entry.observationDigest,
     error: entry.error,
+    healed: entry.healed,
     prevDigest: entry.prevDigest,
   });
 }
@@ -201,6 +222,7 @@ export function verifyBrowserTrace(entries: readonly BrowserTraceEntry[]): Brows
       url: entry.url,
       observationDigest: entry.observationDigest,
       error: entry.error,
+      healed: entry.healed,
       prevDigest: prev,
     });
     if (entry.index !== index || entry.prevDigest !== prev || entry.digest !== expected) {
@@ -276,6 +298,7 @@ export function createBrowserRuntime(options: BrowserRuntimeOptions): BrowserRun
   const maxNodes = intOption('maxNodes', options.maxNodes, BROWSER_LIMITS.maxNodes, 1, 1000);
   const maxTextChars = intOption('maxTextChars', options.maxTextChars, BROWSER_LIMITS.maxTextChars, 1, 100000);
   const actionTimeoutMs = intOption('actionTimeoutMs', options.actionTimeoutMs, BROWSER_LIMITS.actionTimeoutMs, 1, 120000);
+  const healSelectors = boolOption('healSelectors', options.healSelectors, true);
 
   return {
     async open(openOptions?: BrowserOpenOptions): Promise<BrowserRunner> {
@@ -304,7 +327,9 @@ export function createBrowserRuntime(options: BrowserRuntimeOptions): BrowserRun
       let observations = 0;
       let failures = 0;
       let secretsTyped = 0;
+      let healedCount = 0;
       let lastRefs = new Set<string>();
+      let lastDescriptors = new Map<string, RefDescriptor>();
       const entries: BrowserTraceEntry[] = [];
       let head = BROWSER_TRACE_GENESIS;
 
@@ -318,35 +343,65 @@ export function createBrowserRuntime(options: BrowserRuntimeOptions): BrowserRun
         url: string | null,
         observationDigest: string | null,
         error: string | null,
+        healed: string | null,
       ): BrowserTraceEntry => {
         const index = entries.length;
         const digest = traceDigestOf({
-          index, action, ok, url, observationDigest, error, prevDigest: head,
+          index, action, ok, url, observationDigest, error, healed, prevDigest: head,
         });
         const entry: BrowserTraceEntry = Object.freeze({
-          index, action, ok, url, observationDigest, error, prevDigest: head, digest,
+          index, action, ok, url, observationDigest, error, healed, prevDigest: head, digest,
         });
         entries.push(entry);
         head = digest;
         return entry;
       };
 
+      const clearRefs = (): void => {
+        lastRefs = new Set<string>();
+        lastDescriptors = new Map<string, RefDescriptor>();
+      };
+
+      const ensureAllowedOrigin = (url: string): void => {
+        if (allowedOrigins === null || url === 'about:blank') return;
+        const origin = browserOrigin(url);
+        if (origin === null || !allowedOrigins.has(origin)) {
+          throw new BrowserError(
+            BROWSER_ERRORS.NAVIGATION_BLOCKED,
+            `navigation left allowed origins: ${url}`,
+          );
+        }
+      };
+
       const acceptObservation = (raw: unknown): BrowserObserved => {
         const problem = browserObservationProblem(raw);
         if (problem !== null) throw new BrowserError(BROWSER_ERRORS.OBSERVATION_INVALID, problem);
         const observation = normalizeObservation(raw as BrowserObservation, maxNodes, maxTextChars, secrets);
-        if (allowedOrigins !== null && observation.url !== 'about:blank') {
-          const origin = browserOrigin(observation.url);
-          if (origin === null || !allowedOrigins.has(origin)) {
-            throw new BrowserError(
-              BROWSER_ERRORS.NAVIGATION_BLOCKED,
-              `navigation left allowed origins: ${observation.url}`,
-            );
-          }
-        }
+        ensureAllowedOrigin(observation.url);
         observations += 1;
         lastRefs = new Set(observation.nodes.map((node) => node.ref));
+        lastDescriptors = new Map(observation.nodes.map((node) => [node.ref, { role: node.role, name: node.name }]));
         return { observation, digest: browserObservationDigest(observation) };
+      };
+
+      /** Re-resolve one descriptor on a fresh observation; null when ambiguous or unavailable. */
+      const healRef = async (ref: string): Promise<string | null> => {
+        // Only fresh references are healable, so the descriptor is always present.
+        const descriptor = lastDescriptors.get(ref) as RefDescriptor;
+        let observation: BrowserObservation;
+        try {
+          const raw = await timeoutGuard(Promise.resolve().then(() => session.observe()), actionTimeoutMs, 'observe');
+          if (browserObservationProblem(raw) !== null) return null;
+          observation = normalizeObservation(raw as BrowserObservation, maxNodes, maxTextChars, secrets);
+          ensureAllowedOrigin(observation.url);
+        } catch {
+          return null;
+        }
+        const matches = observation.nodes.filter(
+          (node) => node.role === descriptor.role && node.name === descriptor.name,
+        );
+        if (matches.length !== 1) return null;
+        return (matches[0] as BrowserNode).ref;
       };
 
       const requireRef = (ref: string): void => {
@@ -380,6 +435,7 @@ export function createBrowserRuntime(options: BrowserRuntimeOptions): BrowserRun
           let providerAction: BrowserAction;
           let summary: string;
           let typedSecret: string | null = null;
+          let healTarget: { readonly ref: string; readonly retarget: (ref: string) => BrowserAction } | null = null;
           if (valid.kind === 'navigate') {
             const origin = browserOrigin(valid.url);
             if (allowedOrigins !== null && (origin === null || !allowedOrigins.has(origin))) {
@@ -390,21 +446,25 @@ export function createBrowserRuntime(options: BrowserRuntimeOptions): BrowserRun
           } else if (valid.kind === 'click') {
             requireRef(valid.ref);
             providerAction = { kind: 'click', ref: valid.ref };
+            healTarget = { ref: valid.ref, retarget: (ref) => ({ kind: 'click', ref }) };
             summary = summaryOf(valid);
           } else if (valid.kind === 'type') {
             requireRef(valid.ref);
+            let text: string;
             if (valid.secret !== undefined) {
               const value = secrets.get(valid.secret);
               if (value === undefined) {
                 throw new BrowserError(BROWSER_ERRORS.SECRET_UNKNOWN, `unknown browser secret ${valid.secret}`);
               }
-              providerAction = { kind: 'type', ref: valid.ref, text: value };
-              summary = summaryOf(valid, undefined, { name: valid.secret, length: value.length });
+              text = value;
               typedSecret = valid.secret;
+              summary = summaryOf(valid, undefined, { name: valid.secret, length: value.length });
             } else {
-              providerAction = { kind: 'type', ref: valid.ref, text: valid.text as string };
+              text = valid.text as string;
               summary = summaryOf(valid);
             }
+            providerAction = { kind: 'type', ref: valid.ref, text };
+            healTarget = { ref: valid.ref, retarget: (ref) => ({ kind: 'type', ref, text }) };
           } else if (valid.kind === 'press') {
             providerAction = { kind: 'press', key: valid.key };
             summary = summaryOf(valid);
@@ -418,22 +478,40 @@ export function createBrowserRuntime(options: BrowserRuntimeOptions): BrowserRun
             summary = summaryOf(valid);
           }
 
-          actions += 1;
-          try {
+          const attempt = async (next: BrowserAction): Promise<BrowserObserved> => {
             const raw = await timeoutGuard(
-              Promise.resolve().then(() => session.act(providerAction)),
+              Promise.resolve().then(() => session.act(next)),
               actionTimeoutMs,
               'act',
             );
-            const observed = acceptObservation(raw);
+            return acceptObservation(raw);
+          };
+
+          actions += 1;
+          try {
+            let observed: BrowserObserved;
+            let healedRef: string | null = null;
+            try {
+              observed = await attempt(providerAction);
+            } catch (error) {
+              const mapped = toBrowserError(error, BROWSER_ERRORS.PROVIDER_FAILED, 'browser act failed');
+              const healable = mapped.code === BROWSER_ERRORS.ELEMENT_MISSING
+                || mapped.code === BROWSER_ERRORS.NOT_INTERACTABLE;
+              if (!(healSelectors && healTarget !== null && healable)) throw mapped;
+              const freshRef = await healRef(healTarget.ref);
+              if (freshRef === null) throw mapped;
+              observed = await attempt(healTarget.retarget(freshRef));
+              healedRef = freshRef;
+            }
             if (typedSecret !== null) secretsTyped += 1;
-            const entry = record(summary, true, observed.observation.url, observed.digest, null);
+            if (healedRef !== null) healedCount += 1;
+            const entry = record(summary, true, observed.observation.url, observed.digest, null, healedRef);
             return { observation: observed.observation, digest: observed.digest, index: entry.index };
           } catch (error) {
             failures += 1;
-            lastRefs = new Set<string>();
+            clearRefs();
             const mapped = toBrowserError(error, BROWSER_ERRORS.PROVIDER_FAILED, 'browser act failed');
-            record(summary, false, null, null, mapped.code);
+            record(summary, false, null, null, mapped.code, null);
             throw mapped;
           }
         },
@@ -447,7 +525,7 @@ export function createBrowserRuntime(options: BrowserRuntimeOptions): BrowserRun
         },
 
         stats(): BrowserStats {
-          return Object.freeze({ actions, observations, failures, secretsTyped });
+          return Object.freeze({ actions, observations, failures, secretsTyped, healed: healedCount });
         },
 
         async close(): Promise<void> {
