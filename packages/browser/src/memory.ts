@@ -214,7 +214,10 @@ export function createHttpMemoryRemote(options: unknown): BrowserHttpMemoryRemot
   if (typeof baseUrl !== 'string' || baseUrl.trim().length === 0) {
     configFail('http memory remote baseUrl must be a non-empty string');
   }
-  const base = (baseUrl as string).replace(/\/+$/, '');
+  const rawBase = baseUrl as string;
+  let baseEnd = rawBase.length;
+  while (baseEnd > 0 && rawBase.charAt(baseEnd - 1) === '/') baseEnd -= 1;
+  const base = rawBase.slice(0, baseEnd);
   if (base.length === 0) configFail('http memory remote baseUrl must name a host');
   const session = options.session;
   if (typeof session !== 'string' || session.trim().length === 0) {

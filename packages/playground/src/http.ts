@@ -79,7 +79,10 @@ export function normaliseBaseUrl(baseUrl: string): string {
     fail(PLAYGROUND_ERRORS.CONFIG, 'base URL must not embed credentials');
   }
   if (url.search || url.hash) fail(PLAYGROUND_ERRORS.CONFIG, 'base URL must not carry a query or fragment');
-  return url.href.replace(/\/+$/, '');
+  const href = url.href;
+  let end = href.length;
+  while (end > 0 && href.charAt(end - 1) === '/') end -= 1;
+  return href.slice(0, end);
 }
 
 /** A session handle or a credential-shaped value? A credential is refused. */
