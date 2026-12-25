@@ -131,22 +131,22 @@ test('propose stays private by default and shares only when the host opted in', 
     },
   };
   const privateProvider = createBrowserMemoryProvider({ store, remote });
-  const first = await privateProvider.propose({ entry: { id: null, text: 'alpha note' } } as MemoryProposeRequest);
+  const first = await privateProvider.propose!({ entry: { id: null, text: 'alpha note' } } as MemoryProposeRequest);
   assert.equal((first as { admitted: boolean }).admitted, true);
   assert.equal((first as { reason: string }).reason, 'stored-local');
   assert.equal((first as { id: string }).id.startsWith('mem-'), true);
   assert.equal(calls.length, 0);
-  const duplicate = await privateProvider.propose({ entry: { id: null, text: 'alpha note' } } as MemoryProposeRequest);
+  const duplicate = await privateProvider.propose!({ entry: { id: null, text: 'alpha note' } } as MemoryProposeRequest);
   assert.deepEqual(duplicate, { admitted: false, id: (first as { id: string }).id, reason: 'duplicate' });
-  const explicit = await privateProvider.propose({ entry: { id: 'custom-id', text: 'beta note' } } as MemoryProposeRequest);
+  const explicit = await privateProvider.propose!({ entry: { id: 'custom-id', text: 'beta note' } } as MemoryProposeRequest);
   assert.deepEqual(explicit, { admitted: true, id: 'custom-id', reason: 'stored-local' });
 
   const sharing = createBrowserMemoryProvider({ store: memoryStore(), remote, share: true });
-  const shared = await sharing.propose({ entry: { id: null, text: 'gamma note' } } as MemoryProposeRequest);
+  const shared = await sharing.propose!({ entry: { id: null, text: 'gamma note' } } as MemoryProposeRequest);
   assert.deepEqual(shared, { admitted: true, id: null, reason: 'stored-remote' });
   assert.equal(calls.length, 1);
   const localOnly = createBrowserMemoryProvider({ store: memoryStore(), remote: { recall: () => ({ items: [] }) }, share: true });
-  const kept = await localOnly.propose({ entry: { id: null, text: 'delta note' } } as MemoryProposeRequest);
+  const kept = await localOnly.propose!({ entry: { id: null, text: 'delta note' } } as MemoryProposeRequest);
   assert.equal((kept as { reason: string }).reason, 'stored-local');
 });
 

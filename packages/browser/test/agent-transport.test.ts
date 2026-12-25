@@ -34,7 +34,7 @@ test('transport posts the session header and fails closed on bad responses', asy
   const respond = (outcome: unknown) => createGatewayDelegateTransport({
     endpoint: 'https://gateway.test/delegate',
     session: 'sess-abc',
-    fetch: (url, options) => {
+    fetch: (url: string, options: { method: string; headers: Record<string, string>; body: string }) => {
       assert.equal(url, 'https://gateway.test/delegate');
       init = options;
       return Promise.resolve(
@@ -67,13 +67,13 @@ test('transport posts the session header and fails closed on bad responses', asy
 });
 
 test('a browser runtime delegates through a real gateway HTTP server and adopts its authority', { timeout: 20000 }, async () => {
-  const received: Array<{ url?: string; session?: string; body: Record<string, unknown> }> = [];
+  const received: Array<{ url: string | undefined; session: string | undefined; body: Record<string, unknown> }> = [];
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
     req.on('end', () => {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
-      received.push({ url: req.url, session: req.headers['x-operon-session'] as string, body });
+      received.push({ url: req.url, session: req.headers['x-operon-session'] as string | undefined, body });
       if (req.url === '/delegate/ok') {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ ok: true, value: { sum: 3 }, authority: { position: 4, digest: 'srv-4' } }));
@@ -103,14 +103,14 @@ test('a browser runtime delegates through a real gateway HTTP server and adopts 
     const ok = await run(`${base}/delegate/ok`);
     assert.equal(ok.ok, true);
     assert.equal(ok.status, 'completed');
-    assert.deepEqual(ok.trace[0].value, { sum: 3 });
+    assert.deepEqual(ok.trace[0]!.value, { sum: 3 });
     assert.deepEqual(ok.journal, { position: 4, digest: 'srv-4' });
     assert.equal(received.length, 1);
-    assert.equal(received[0].session, 'sess-http');
-    assert.equal(received[0].body.runId, 'run-http');
-    assert.equal(received[0].body.pc, 0);
-    assert.equal(typeof received[0].body.opId, 'string');
-    assert.deepEqual(received[0].body.effect, { type: 'tool', tool: 'add', args: { a: 1, b: 2 } });
+    assert.equal(received[0]!.session, 'sess-http');
+    assert.equal(received[0]!.body.runId, 'run-http');
+    assert.equal(received[0]!.body.pc, 0);
+    assert.equal(typeof received[0]!.body.opId, 'string');
+    assert.deepEqual(received[0]!.body.effect, { type: 'tool', tool: 'add', args: { a: 1, b: 2 } });
 
     const rejected = await run(`${base}/delegate/reject`);
     assert.equal(rejected.ok, false);

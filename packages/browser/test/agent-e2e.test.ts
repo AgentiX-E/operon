@@ -80,7 +80,7 @@ test('real Chrome without CDP runs the browser agent runtime, delegates and reca
     t.skip('NOT RUN: no Chromium or Chrome executable found; set OPERON_BROWSER_BIN');
     return;
   }
-  const delegated: Array<{ session?: string; runId?: string }> = [];
+  const delegated: Array<{ session: string | undefined; runId: string | undefined }> = [];
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (url.pathname === '/') {
@@ -93,7 +93,7 @@ test('real Chrome without CDP runs the browser agent runtime, delegates and reca
       req.on('data', (chunk: Buffer) => chunks.push(chunk));
       req.on('end', () => {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { runId?: string };
-        delegated.push({ session: req.headers['x-operon-session'] as string, runId: body.runId });
+        delegated.push({ session: req.headers['x-operon-session'] as string | undefined, runId: body.runId });
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ ok: true, value: { sum: 3 }, authority: { position: 5, digest: 'srv-5' } }));
       });

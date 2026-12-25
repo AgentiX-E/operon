@@ -5,7 +5,7 @@ import {
   createMemoryRuntime, createReferenceMemoryProvider,
 } from '../dist/index.js';
 import type {
-  AgentHostDelegateRequest, AgentHostDelegateResult, AgentHostRuntime, CompiledProgram,
+  AgentHostDelegateRequest, AgentHostDelegateResult, AgentHostRunOptions, AgentHostRuntime, CompiledProgram,
 } from '../dist/index.js';
 
 const codeOf = (error: unknown): string | undefined => (error as { code?: string }).code;
@@ -53,13 +53,14 @@ test('createAgentHost validates its configuration surface', () => {
 
 test('run validates options and state', async () => {
   const host = createAgentHost({ runId: 'r', delegate: allowAll });
+  const runUnchecked = (options: unknown): Promise<unknown> => host.run(options as AgentHostRunOptions);
   for (const bad of [null, 'x', 7, []]) {
-    await assert.rejects(host.run(bad), (error) => error instanceof AgentHostError && codeOf(error) === HOST_ERRORS.CONFIG);
+    await assert.rejects(runUnchecked(bad), (error) => error instanceof AgentHostError && codeOf(error) === HOST_ERRORS.CONFIG);
   }
-  await assert.rejects(host.run({ extra: true }), (error) => codeOf(error) === HOST_ERRORS.CONFIG);
-  await assert.rejects(host.run({ program: { digest: '', instructions: [] } }), (error) => codeOf(error) === HOST_ERRORS.CONFIG);
-  await assert.rejects(host.run({ state: 'x' }), (error) => codeOf(error) === HOST_ERRORS.CONFIG);
-  await assert.rejects(host.run({ state: [] }), (error) => codeOf(error) === HOST_ERRORS.CONFIG);
+  await assert.rejects(runUnchecked({ extra: true }), (error) => codeOf(error) === HOST_ERRORS.CONFIG);
+  await assert.rejects(runUnchecked({ program: { digest: '', instructions: [] } }), (error) => codeOf(error) === HOST_ERRORS.CONFIG);
+  await assert.rejects(runUnchecked({ state: 'x' }), (error) => codeOf(error) === HOST_ERRORS.CONFIG);
+  await assert.rejects(runUnchecked({ state: [] }), (error) => codeOf(error) === HOST_ERRORS.CONFIG);
 });
 
 test('a local run interprets, gates and commits every step with a deterministic trace', async () => {
@@ -79,12 +80,12 @@ test('a local run interprets, gates and commits every step with a deterministic 
   assert.equal(first.counts.delegated, 0);
   assert.equal(first.counts.commits, 2);
   assert.equal(first.trace.length, 2);
-  assert.equal(first.trace[0].route, 'local');
-  assert.equal(first.trace[0].effectType, 'set');
-  assert.equal(first.trace[0].opId, null);
-  assert.equal(first.trace[0].authority, null);
-  assert.equal(first.trace[1].effectType, 'event');
-  assert.equal(first.trace[1].value, null);
+  assert.equal(first.trace[0]!.route, 'local');
+  assert.equal(first.trace[0]!.effectType, 'set');
+  assert.equal(first.trace[0]!.opId, null);
+  assert.equal(first.trace[0]!.authority, null);
+  assert.equal(first.trace[1]!.effectType, 'event');
+  assert.equal(first.trace[1]!.value, null);
   assert.deepEqual(first.state.values, { s0: { a: 1 } });
   assert.equal(first.state.done, true);
   assert.equal(first.journal.position, 2);
@@ -118,21 +119,21 @@ test('a delegated effect reaches the delegate once, rebases the journal on serve
   assert.equal(outcome.counts.delegated, 2);
   assert.equal(outcome.counts.commits, 4);
   assert.equal(requests.length, 2);
-  assert.equal(requests[0].runId, 'run-dual');
-  assert.equal(requests[0].pc, 1);
-  assert.equal(requests[0].effect.type, 'tool');
-  assert.equal(typeof requests[0].opId, 'string');
-  assert.equal(requests[0].opId.length, 64);
-  assert.notEqual(requests[0].opId, requests[1].opId);
-  assert.equal(outcome.trace[0].route, 'local');
-  assert.equal(outcome.trace[1].route, 'delegated');
-  assert.equal(outcome.trace[1].opId, requests[0].opId);
-  assert.deepEqual(outcome.trace[1].value, { hits: 2 });
-  assert.equal(outcome.trace[1].position, 2);
-  assert.deepEqual(outcome.trace[1].authority, { position: 10, digest: 'server-10' });
-  assert.equal(outcome.trace[2].effectType, 'run');
-  assert.equal(outcome.trace[2].position, 11);
-  assert.equal(outcome.trace[2].authority, null);
+  assert.equal(requests[0]!.runId, 'run-dual');
+  assert.equal(requests[0]!.pc, 1);
+  assert.equal(requests[0]!.effect.type, 'tool');
+  assert.equal(typeof requests[0]!.opId, 'string');
+  assert.equal(requests[0]!.opId.length, 64);
+  assert.notEqual(requests[0]!.opId, requests[1]!.opId);
+  assert.equal(outcome.trace[0]!.route, 'local');
+  assert.equal(outcome.trace[1]!.route, 'delegated');
+  assert.equal(outcome.trace[1]!.opId, requests[0]!.opId);
+  assert.deepEqual(outcome.trace[1]!.value, { hits: 2 });
+  assert.equal(outcome.trace[1]!.position, 2);
+  assert.deepEqual(outcome.trace[1]!.authority, { position: 10, digest: 'server-10' });
+  assert.equal(outcome.trace[2]!.effectType, 'run');
+  assert.equal(outcome.trace[2]!.position, 11);
+  assert.equal(outcome.trace[2]!.authority, null);
   assert.deepEqual(outcome.state.values, { s0: 1, 'step.1': { hits: 2 }, 'step.2': { ran: true }, s3: 2 });
   assert.equal(outcome.journal.position, 12);
   const replay = await host.run();
@@ -175,9 +176,9 @@ test('an explicit null authority is treated as absent', async () => {
   });
   const outcome = await host.run();
   assert.equal(outcome.ok, true);
-  assert.equal(outcome.trace[0].authority, null);
+  assert.equal(outcome.trace[0]!.authority, null);
   assert.equal(outcome.journal.position, 1);
-  assert.equal(outcome.trace[0].value, 7);
+  assert.equal(outcome.trace[0]!.value, 7);
   const valueless = createAgentHost({
     runId: 'r',
     program: program([step(0, 'call', { tool: 't' })]),
@@ -185,7 +186,7 @@ test('an explicit null authority is treated as absent', async () => {
   });
   const blank = await valueless.run();
   assert.equal(blank.ok, true);
-  assert.equal(blank.trace[0].value, null);
+  assert.equal(blank.trace[0]!.value, null);
   assert.equal(blank.state.values['step.0'], null);
 });
 

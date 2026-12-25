@@ -82,7 +82,7 @@ test('memory is nearest-first and proposals stay in the browser store', async ()
   if (recalled === null || !recalled.ok) return;
   assert.equal(recalled.counts.local, 1);
   assert.equal(recalled.counts.total, 1);
-  assert.equal(recalled.items[0].text, 'alpha local note');
+  assert.equal(recalled.items[0]!.text, 'alpha local note');
   const outcome = await runtime.run();
   assert.equal(outcome.ok, true);
   assert.equal(outcome.counts.delegated, 1);
