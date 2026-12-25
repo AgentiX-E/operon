@@ -8,7 +8,7 @@ import {
 } from '../dist/index.js';
 import {
   createMemoryWhitelistStore, createEgressPolicy, SandboxError,
-} from '../../sandbox/dist/index.js';
+} from '@agentix-e/operon-sandbox';
 
 type StoredEntry = Record<string, unknown> & { tenant?: string; methods?: string[] };
 const entriesOf = (store: { read(): { entries: unknown[] } }): StoredEntry[] => store.read().entries as StoredEntry[];

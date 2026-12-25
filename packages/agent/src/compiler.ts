@@ -70,7 +70,7 @@ export function planToDefinition(draft: unknown, overrides: DocumentOverrides = 
       throw new CompileError(COMPILER_ERRORS.E_PLAN_SCHEMA, `draft.steps[${index}] must be an object`);
     }
     const out: Record<string, unknown> = { id: step.id ?? `step-${index + 1}`, kind: step.kind ?? 'call' };
-    for (const key of ['tool', 'args', 'event', 'value', 'use'] as const) {
+    for (const key of ['tool', 'args', 'event', 'value', 'use', 'command', 'runtime', 'opId', 'skillDigest', 'limits'] as const) {
       if (step[key] !== undefined) out[key] = clone(step[key]);
     }
     return out;

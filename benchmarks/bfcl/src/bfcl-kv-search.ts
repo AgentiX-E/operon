@@ -23,9 +23,9 @@
 
 import { parseBfclCallString } from './bfcl-call-string.js';
 import { Bm25Plus, sliceAtMost, tokenize } from './bfcl-exec-kv.js';
-import { isObject } from './internal.js';
+import { isObject } from './support.js';
 import { PyFloat, resultString } from './py-runtime.js';
-import type { ParsedBfclCall } from '../types.js';
+import type { ParsedBfclCall } from './types.js';
 
 /** The subset of `MemoryAPI_kv` the search enricher drives. */
 export interface BfclKvSearchStore {

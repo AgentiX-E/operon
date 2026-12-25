@@ -5,6 +5,8 @@
 import { DecisionGuard, parseVerdict } from './verdict.js';
 import { planToDefinition, compileDraft, diagnose, repairDefinition, resolveCapabilities, replan } from './compiler.js';
 import { interpretStep, runGates, commitBatch } from './loop.js';
+import { executeEffect } from './execute.js';
+import type { EffectExecutionOptions } from './execute.js';
 import { createAskEnvelope, validateAskEnvelope, AskSession } from './askuser.js';
 import { toEvents, foldAgUiEvents, applyJsonPatch } from './agui.js';
 import { ReviewStore } from './review.js';
@@ -99,6 +101,11 @@ export function createAgent(config: unknown): FrozenAgent {
     interpretStep,
     runGates,
     commitBatch,
+    executeEffect: (effect: unknown, options?: EffectExecutionOptions) => executeEffect(
+      { sandbox: sandbox as AgentConfig['sandbox'], workflow: workflow as AgentConfig['workflow'] },
+      effect,
+      options ?? {},
+    ),
     parseVerdict,
     judge(text: string, options: Record<string, unknown> = {}): Record<string, unknown> {
       const parsed = parseVerdict(text);

@@ -24,10 +24,10 @@
 // the state views model Python dicts (unordered keys), and `PyFloat` keeps
 // float values tagged.
 
-import { inputError, isObject } from './internal.js';
+import { inputError, isObject } from './support.js';
 import { PyFloat, PyRaw } from './py-runtime.js';
 import { createBfclWorld } from './bfcl-exec.js';
-import type { BfclMultiTurnCategory, BfclMultiTurnEvaluation } from '../types.js';
+import type { BfclMultiTurnCategory, BfclMultiTurnEvaluation } from './types.js';
 
 export const BFCL_MULTI_TURN_SCHEMA = 'operon.apiskill.bfcl-multi-turn/v1';
 export const BFCL_MULTI_TURN_CATEGORIES: readonly BfclMultiTurnCategory[] = Object.freeze([

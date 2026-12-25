@@ -9,7 +9,7 @@
 // turns, which is why each `BfclWorld` owns its own instances and why
 // `initialConfig` is deep-copied per instance before `_loadScenario`.
 
-import { inputError, isObject } from './internal.js';
+import { inputError, isObject } from './support.js';
 import { parseBfclCallString } from './bfcl-call-string.js';
 import { copyPyValue } from './py-runtime.js';
 import type { BfclWorldServices } from './bfcl-exec-base.js';
@@ -24,7 +24,7 @@ import { TradingBot } from './bfcl-exec-trading.js';
 import { TravelAPI } from './bfcl-exec-travel.js';
 import { TwitterAPI } from './bfcl-exec-twitter.js';
 import { VehicleControlAPI } from './bfcl-exec-vehicle.js';
-import type { ParsedBfclCall } from '../types.js';
+import type { ParsedBfclCall } from './types.js';
 
 const hasOwn = (object: object, key: PropertyKey): boolean => (
   Object.prototype.hasOwnProperty.call(object, key)

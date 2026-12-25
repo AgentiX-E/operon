@@ -12,7 +12,7 @@ import {
 import type { StaffProxy } from '../dist/index.js';
 import {
   createMemoryWhitelistStore, createEgressPolicy, createEgressRule,
-} from '../../sandbox/dist/index.js';
+} from '@agentix-e/operon-sandbox';
 
 const codeOf = (err: unknown): string | undefined => (err as { code?: string }).code;
 const isCode = (code: string) => (err: unknown): boolean => err instanceof Error && codeOf(err) === code;

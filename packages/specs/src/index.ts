@@ -434,19 +434,40 @@ export interface StoragePort {
 
 // ── Ports injected into an assembly ──────────────────────────────────────
 
+// The sandbox port is the same eleven-field closed request the user plane
+// accepts (`/sandbox/run`) and the same byte-shaped result the gateway emits.
+// Keeping one shape here means a provider cannot be handed a field that the
+// gateway would refuse, and a caller cannot read a field the gateway never
+// produced.
+export interface SandboxArtifactRef {
+  path: string;
+  digest: string;
+}
+
 export interface SandboxRunRequest {
+  opId: string;
+  skillDigest?: string | null;
+  runtime?: string;
+  intent?: unknown;
+  capabilities?: readonly string[];
   command: string[];
-  cwd?: string;
-  env?: Record<string, string>;
-  tier?: 'S0' | 'S1' | 'S2' | 'S3' | 'S4';
-  timeoutMs?: number;
+  stdinBytes?: Uint8Array | null;
+  mounts?: ReadonlyArray<Record<string, unknown>>;
+  limits?: Record<string, unknown>;
+  network?: string;
+  closureEpoch?: number;
 }
 
 export interface SandboxRunResult {
   exitCode: number;
-  stdout: string;
-  stderr: string;
-  artifacts?: Array<{ path: string; digest: string }>;
+  stdoutBytes: Uint8Array;
+  stderrBytes: Uint8Array;
+  artifacts?: ReadonlyArray<SandboxArtifactRef>;
+  sbomDigest?: string;
+  attestation?: string;
+  providerId?: string;
+  checks?: { effectiveTier: string; degraded: boolean; providerId?: string | undefined };
+  timings?: unknown;
 }
 
 export interface SandboxProvider {

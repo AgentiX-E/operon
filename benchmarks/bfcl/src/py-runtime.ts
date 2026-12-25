@@ -19,7 +19,7 @@
 // Values are plain JSON types, with `PyFloat` boxes for Python floats and
 // `PyRaw` for pre-rendered result strings.
 
-import { inputError, isObject } from './internal.js';
+import { inputError, isObject } from './support.js';
 
 const MASK32 = 0xffffffffn;
 

@@ -10,7 +10,7 @@
 // floats, so they are boxed with `PyFloat` to keep `1.0` distinct from `1`.
 
 import { BfclApiClass, signatures } from './bfcl-exec-base.js';
-import { isObject } from './internal.js';
+import { isObject } from './support.js';
 import { PyFloat, pyJsonDumps, pyStr } from './py-runtime.js';
 
 export const BFCL_MEMORY_KV_MAX_CORE_MEMORY_SIZE = 7;

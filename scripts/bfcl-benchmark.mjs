@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const pkg = await import(pathToFileURL(path.join(ROOT, 'packages', 'skills', 'dist', 'index.js')).href);
+const bfcl = await import(pathToFileURL(path.join(ROOT, 'benchmarks', 'bfcl', 'dist', 'index.js')).href);
 
 const args = process.argv.slice(2);
 const option = (name, fallback = null) => {
@@ -136,7 +137,7 @@ const maxRequests = positiveInt('maxRequests', option('--max-requests', process.
 const maxTotalTokens = positiveInt('maxTotalTokens', option('--max-total-tokens', process.env.OPERON_LLM_MAX_TOTAL_TOKENS ?? '500000'));
 const rawSystemPrompt = option('--system-prompt', process.env.OPERON_BFCL_SYSTEM_PROMPT ?? '');
 const systemPrompt = rawSystemPrompt === '@tool_discipline'
-  ? pkg.BFCL_TOOL_DISCIPLINE_PROMPT
+  ? bfcl.BFCL_TOOL_DISCIPLINE_PROMPT
   : rawSystemPrompt.trim() === '' ? null : rawSystemPrompt;
 const rawToolChoice = option('--tool-choice', process.env.OPERON_BFCL_TOOL_CHOICE ?? '').trim();
 if (rawToolChoice !== '' && !['auto', 'none', 'required'].includes(rawToolChoice)) {
@@ -254,13 +255,13 @@ if (apiKey.trim() === '') {
       ...budget,
       ...(toolChoice === null ? {} : { toolChoice }),
     });
-    return pkg.runBfclArm({
+    return bfcl.runBfclArm({
       client, items, categories: uniqueCategories, limitPerCategory: limit, systemPrompt, toolChoice,
     });
   };
   const promptArm = async () => {
     const client = pkg.createChatClient({ ...budget, responseFormat: false });
-    return pkg.runBfclPromptArm({
+    return bfcl.runBfclPromptArm({
       client, items, categories: uniqueCategories, limitPerCategory: limit, systemPrompt,
     });
   };

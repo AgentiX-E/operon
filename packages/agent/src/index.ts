@@ -20,6 +20,8 @@ export {
   replan, CompileError, COMPILER_ERRORS,
 } from './compiler.js';
 export { interpretStep, runGates, commitBatch, LOOP_ERRORS } from './loop.js';
+export { executeEffect, EFFECT_ERRORS } from './execute.js';
+export type { EffectExecution, EffectExecutionOptions } from './execute.js';
 export { parseVerdict, DecisionGuard, VERDICT_ERRORS } from './verdict.js';
 export {
   createAskEnvelope, validateAskEnvelope, answerAsk, AskSession, AskError,

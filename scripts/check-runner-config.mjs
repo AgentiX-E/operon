@@ -261,6 +261,13 @@ async function checkProductDefaults(config) {
     fail('EMBEDDING_DEFAULTS retry defaults do not match retry.embed in runner-config.json');
   }
   const { createHash } = await import('node:crypto');
+  let bfcl;
+  try {
+    bfcl = await import(pathToFileURL(path.join(ROOT, 'benchmarks', 'bfcl', 'dist', 'index.js')).href);
+  } catch (error) {
+    fail(`BFCL prompt constants unavailable; build the benchmarks first (${String(error)})`);
+    return;
+  }
   const presetConstants = {
     tool_discipline: 'BFCL_TOOL_DISCIPLINE_PROMPT',
     memory_vector_protocol: 'BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT',
@@ -274,7 +281,7 @@ async function checkProductDefaults(config) {
   };
   for (const [name, constant] of Object.entries(presetConstants)) {
     const preset = config.presets?.[name];
-    const prompt = pkg[constant];
+    const prompt = bfcl[constant];
     if (preset === undefined || typeof prompt !== 'string' || prompt === '') {
       fail(`preset ${name} is missing from runner-config.json or ${constant} is not exported`);
       continue;

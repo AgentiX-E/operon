@@ -183,3 +183,18 @@ test('interpretStep defaults a bare state and missing optional fields', () => {
   assert.equal(noStatePosition.ok, true);
   assert.equal(noStatePosition.digest, hash({ prev: 'GENESIS', batch: [{ a: 1 }] }));
 });
+
+test('interpretStep carries the sandbox execution fields on a run effect', () => {
+  const full = interpretStep({}, {
+    kind: 'run', ref: 'job', command: ['echo', 'hi'], runtime: 'node', opId: 'op-1',
+    skillDigest: 'skill-1', limits: { timeoutMs: 250 },
+  });
+  assert.deepEqual(full.effect, {
+    type: 'run', ref: 'job', command: ['echo', 'hi'], runtime: 'node', opId: 'op-1',
+    skillDigest: 'skill-1', limits: { timeoutMs: 250 },
+  });
+  const rejected = interpretStep({}, { kind: 'run', command: 'not-array', runtime: 7, opId: null, skillDigest: 1, limits: [] });
+  assert.deepEqual(rejected.effect, { type: 'run', ref: null });
+  const nullLimits = interpretStep({}, { kind: 'run', limits: null });
+  assert.deepEqual(nullLimits.effect, { type: 'run', ref: null });
+});

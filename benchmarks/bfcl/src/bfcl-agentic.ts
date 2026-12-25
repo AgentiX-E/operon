@@ -8,9 +8,9 @@
 // as word characters, so the boundary scan works on code points with the same
 // definition instead of the ASCII-only JavaScript `\b`.
 
-import { inputError, isObject } from './internal.js';
+import { inputError, isObject } from './support.js';
 import { pyStr } from './py-runtime.js';
-import type { BfclAgenticEvaluation } from '../types.js';
+import type { BfclAgenticEvaluation } from './types.js';
 
 export const BFCL_AGENTIC_SCHEMA = 'operon.apiskill.bfcl-agentic/v1';
 export const BFCL_AGENTIC_ANSWER_NOT_FOUND = 'agentic:answer_not_found';

@@ -23,14 +23,14 @@ export interface SandboxGatewayResult {
   exitCode: number;
   stdoutBytes: Uint8Array;
   stderrBytes: Uint8Array;
-  artifacts: unknown;
-  sbomDigest: unknown;
-  attestation: unknown;
-  providerId: string | undefined;
+  artifacts: ReadonlyArray<{ path: string; digest: string }>;
+  sbomDigest: string;
+  attestation: string;
+  providerId: string;
   checks: {
     effectiveTier: string;
     degraded: boolean;
-    providerId: string | undefined;
+    providerId: string;
   };
   timings: unknown;
 }
@@ -44,24 +44,42 @@ const toBytes = (value: unknown): Uint8Array => {
   return Buffer.from(value as Uint8Array);
 };
 
+function normalizeArtifacts(value: unknown): ReadonlyArray<{ path: string; digest: string }> {
+  if (!Array.isArray(value)) return Object.freeze([]);
+  return Object.freeze(value.map((entry) => {
+    const record = (entry ?? {}) as Record<string, unknown>;
+    return Object.freeze({
+      path: typeof record.path === 'string' ? record.path : '',
+      digest: typeof record.digest === 'string' ? record.digest : '',
+    });
+  }));
+}
+
 export function createSandboxGateway({
   registry,
   providerId,
-  declaredTier = 'J',
-  available = ['J'],
+  declaredTier = 'J+D',
+  available = ['J+D'],
   profile = 'production',
   enabled = true,
   clock = () => ({ queueTick: 0, runTick: 0 }),
 }: SandboxGatewayOptions = {}): SandboxGateway {
   if (!registry) throw new TypeError('sandbox gateway requires a provider registry');
+  if (typeof providerId !== 'string' || providerId.length === 0) {
+    throw new TypeError('sandbox gateway requires a providerId');
+  }
   assertTier(declaredTier);
+  // Admission is checked at assembly time as well as at resolve time: a
+  // production gateway declared as J is a configuration error, not a request
+  // that fails on every call.
+  resolveAdmission({ declared: declaredTier, available, profile });
 
   return {
     async run(request) {
       if (!enabled) throw new SandboxError(SANDBOX_ERRORS.DISABLED, 'sandbox is disabled');
       const validated = validateRunRequest(request);
       const admission = resolveAdmission({ declared: declaredTier, available, profile });
-      const provider = registry.get(providerId as string);
+      const provider = registry.get(providerId);
       let result: Record<string, unknown>;
       try {
         result = await provider.run(validated);
@@ -73,9 +91,9 @@ export function createSandboxGateway({
         exitCode: typeof result.exitCode === 'number' ? result.exitCode : 1,
         stdoutBytes: toBytes(result.stdout),
         stderrBytes: toBytes(result.stderr),
-        artifacts: result.artifacts ?? [],
-        sbomDigest: (result.sbomDigest as string | undefined) ?? '',
-        attestation: (result.attestation as string | undefined) ?? '',
+        artifacts: normalizeArtifacts(result.artifacts),
+        sbomDigest: typeof result.sbomDigest === 'string' ? result.sbomDigest : '',
+        attestation: typeof result.attestation === 'string' ? result.attestation : '',
         providerId,
         checks: {
           effectiveTier: admission.effectiveTier,

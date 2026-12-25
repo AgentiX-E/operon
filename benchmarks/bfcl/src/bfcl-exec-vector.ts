@@ -11,10 +11,10 @@
 // endpoint or the deterministic hashed fallback; calls are asynchronous and
 // must be driven through `BfclWorld.executeAsync`.
 
-import { createHashedEmbedding } from './embedding.js';
+import { createHashedEmbedding } from '@agentix-e/operon-skills';
 import { BfclApiClass, signatures } from './bfcl-exec-base.js';
 import type { BfclWorldServices } from './bfcl-exec-base.js';
-import { isObject } from './internal.js';
+import { isObject } from './support.js';
 import { PyFloat, pyJsonDumps, pyStr } from './py-runtime.js';
 
 export const BFCL_MEMORY_VECTOR_MAX_CORE_MEMORY_SIZE = 7;

@@ -7,7 +7,7 @@ import {
 } from '../dist/index.js';
 import {
   createMemoryWhitelistStore, createEgressPolicy, SandboxError,
-} from '../../sandbox/dist/index.js';
+} from '@agentix-e/operon-sandbox';
 
 const isCode = (code: string) => (err: unknown) => (err as { code?: unknown }).code === code;
 

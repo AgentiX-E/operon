@@ -28,7 +28,8 @@
 // scenario unusable and its scored entries as not-run.
 
 import { createHash } from 'node:crypto';
-import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.js';
+import { API_SKILL_ERRORS } from '@agentix-e/operon-skills';
+import { deepFreeze, inputError, isObject } from './support.js';
 import { createBfclWorld } from './bfcl-exec.js';
 import { createBfclManagedArchivalPacker } from './bfcl-vector-packing.js';
 import { createBfclManagedKvPacker } from './bfcl-kv-packing.js';
@@ -45,14 +46,14 @@ import type { BfclMemoryVectorSnapshot } from './bfcl-exec-vector.js';
 import { evaluateBfclAgentic } from './bfcl-agentic.js';
 import { decodeBfclModelStep } from './bfcl-multi-turn-run.js';
 import { BFCL_TOOL_DISCIPLINE_PROMPT } from './bfcl-run.js';
-import { toolCallArgumentText, TOOL_CHOICES } from './toolcall.js';
+import { toolCallArgumentText, TOOL_CHOICES } from '@agentix-e/operon-skills';
 import type {
   BfclAgenticArmReport, BfclAgenticEntryEvaluation, BfclAgenticFailure,
   BfclAgenticPrereqStats, BfclAgenticRunItem, BfclAgenticScenarioPrereqStats,
   BfclAgenticMemoryEntries, BfclAgenticScenarioStats, BfclCategoryRunStats, BfclMemoryBackend, BfclMemoryKvState,
   BfclMemoryScenario, BfclMemoryVectorState, BfclMemoryVectorStoreState, BfclToolChoice,
-  ToolCallMessage, ToolCallStats,
-} from '../types.js';
+} from './types.js';
+import type { ToolCallMessage, ToolCallStats } from '@agentix-e/operon-skills';
 
 export const BFCL_AGENTIC_RUN_SCHEMA = 'operon.apiskill.bfcl-agentic-run/v1';
 export const BFCL_AGENTIC_MAX_STEPS = 20;

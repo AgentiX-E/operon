@@ -17,16 +17,18 @@
 // leaves remaining items as not-run; per-item transport failures become failed
 // items without aborting the run.
 
-import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.js';
+import { API_SKILL_ERRORS } from '@agentix-e/operon-skills';
+import { deepFreeze, inputError, isObject } from './support.js';
 import { createHash } from 'node:crypto';
 import { BFCL_API_CLASSES, createBfclWorld } from './bfcl-exec.js';
 import { BFCL_MULTI_TURN_CATEGORIES, evaluateBfclMultiTurn } from './bfcl-multi-turn.js';
 import { parsePyJson, pyRepr } from './py-runtime.js';
-import { TOOL_CHOICES, toolCallArgumentText } from './toolcall.js';
+import { TOOL_CHOICES, toolCallArgumentText } from '@agentix-e/operon-skills';
 import type {
   BfclCategoryRunStats, BfclMultiTurnArmReport, BfclMultiTurnCategory,
-  BfclMultiTurnEvaluation, BfclMultiTurnRunItem, ToolCallMessage, ToolCallStats,
-} from '../types.js';
+  BfclMultiTurnEvaluation, BfclMultiTurnRunItem,
+} from './types.js';
+import type { ToolCallMessage, ToolCallStats } from '@agentix-e/operon-skills';
 
 export const BFCL_MULTI_TURN_RUN_SCHEMA = 'operon.apiskill.bfcl-multi-turn-run/v1';
 export const BFCL_MULTI_TURN_MAX_STEPS = 20;

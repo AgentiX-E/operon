@@ -19,7 +19,12 @@ function registryWith(providers: Record<string, SandboxProvider>) {
 test('sandbox gateway refuses disabled state, bad config and invalid requests before providers', async () => {
   const provider = { run: async () => ({ exitCode: 0 }) };
   assert.throws(() => createSandboxGateway({}), TypeError);
+  assert.throws(() => createSandboxGateway({ registry: registryWith({ a: provider }) }), TypeError);
   assert.throws(() => createSandboxGateway({ registry: registryWith({ a: provider }), providerId: 'a', declaredTier: 'J+R' }), RangeError);
+  assert.throws(
+    () => createSandboxGateway({ registry: registryWith({ a: provider }), providerId: 'a', declaredTier: 'J' }),
+    isCode(SANDBOX_ERRORS.TIER_NOT_PRODUCTION),
+  );
 
   let calls = 0;
   const counted = { run: async () => { calls += 1; return { exitCode: 0 }; } };
@@ -35,12 +40,13 @@ test('sandbox gateway refuses disabled state, bad config and invalid requests be
   await assert.rejects(gateway.run({ opId: 'x', command: [1] }), isCode(SANDBOX_ERRORS.REQUEST_INVALID));
   await assert.rejects(gateway.run(null), isCode(SANDBOX_ERRORS.REQUEST_INVALID));
 
-  const productionJ = createSandboxGateway({ registry: registryWith({ a: counted }), providerId: 'a', declaredTier: 'J' });
-  await assert.rejects(productionJ.run(request()), isCode(SANDBOX_ERRORS.TIER_NOT_PRODUCTION));
-
   const missingProvider = createSandboxGateway({ registry: registryWith({ a: counted }), providerId: 'ghost', declaredTier: 'J+D', available: ['J+D'] });
   await assert.rejects(missingProvider.run(request()), isCode(SANDBOX_ERRORS.PROVIDER_UNKNOWN));
   assert.equal(calls, 0);
+
+  const defaulted = createSandboxGateway({ registry: registryWith({ a: counted }), providerId: 'a' });
+  assert.equal((await defaulted.run(request())).checks.effectiveTier, 'J+D');
+  assert.equal(calls, 1);
 });
 
 test('request validation fills closed defaults and freezes collections', async () => {
@@ -178,4 +184,26 @@ test('gateway preserves sandbox refusals and wraps provider crashes', async () =
     available: ['J+D'],
   });
   await assert.rejects(crashing.run(request()), (err) => err instanceof SandboxError && err.code === SANDBOX_ERRORS.CRASH && err.details.providerId === 'p');
+});
+
+test('gateway normalizes malformed artifact entries instead of forwarding them', async () => {
+  const gateway = createSandboxGateway({
+    registry: registryWith({
+      p: {
+        run: async () => ({
+          exitCode: 0,
+          artifacts: [{ path: 'a', digest: 'd' }, { path: 7, digest: null }, null],
+        }),
+      },
+    }),
+    providerId: 'p',
+    declaredTier: 'J+D',
+    available: ['J+D'],
+  });
+  const result = await gateway.run(request());
+  assert.deepEqual(result.artifacts, [
+    { path: 'a', digest: 'd' },
+    { path: '', digest: '' },
+    { path: '', digest: '' },
+  ]);
 });

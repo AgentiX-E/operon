@@ -19,6 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const pkg = await import(pathToFileURL(path.join(ROOT, 'packages', 'skills', 'dist', 'index.js')).href);
+const bfcl = await import(pathToFileURL(path.join(ROOT, 'benchmarks', 'bfcl', 'dist', 'index.js')).href);
 
 const args = process.argv.slice(2);
 const option = (name, fallback = null) => {
@@ -222,17 +223,17 @@ const maxTotalTokens = positiveInt(
   'maxTotalTokens', option('--max-total-tokens', process.env.OPERON_LLM_MAX_TOTAL_TOKENS ?? '6000000'),
 );
 const rawSystemPrompt = option('--system-prompt', process.env.OPERON_BFCL_SYSTEM_PROMPT ?? '');
-const systemPrompt = pkg.resolveBfclSystemPrompt(rawSystemPrompt);
+const systemPrompt = bfcl.resolveBfclSystemPrompt(rawSystemPrompt);
 const rawVectorPacking = option('--vector-packing', process.env.OPERON_BFCL_VECTOR_PACKING ?? 'false').trim();
 if (rawVectorPacking !== 'true' && rawVectorPacking !== 'false') {
   console.error('--vector-packing must be true or false');
   process.exit(2);
 }
 const vectorPacking = rawVectorPacking === 'true';
-const managedPromptSelected = systemPrompt === pkg.BFCL_MEMORY_VECTOR_MANAGED_PROMPT
-  || systemPrompt === pkg.BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT
-  || systemPrompt === pkg.BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT
-  || systemPrompt === pkg.BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT;
+const managedPromptSelected = systemPrompt === bfcl.BFCL_MEMORY_VECTOR_MANAGED_PROMPT
+  || systemPrompt === bfcl.BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT
+  || systemPrompt === bfcl.BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT
+  || systemPrompt === bfcl.BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT;
 if (vectorPacking !== managedPromptSelected) {
   console.error('vector packing must be enabled exactly when system_prompt is @memory_vector_managed, @memory_vector_managed_exact, @memory_vector_managed_exact_format or @memory_vector_managed_scoped_format');
   process.exit(2);
@@ -259,9 +260,9 @@ if (kvSearchRank === 'value' && !kvSearchValues) {
   console.error('--kv-search-rank value requires --kv-search-values true');
   process.exit(2);
 }
-const kvSearchPromptSelected = systemPrompt === pkg.BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT
-  || systemPrompt === pkg.BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT;
-const kvManagedPromptSelected = systemPrompt === pkg.BFCL_MEMORY_KV_MANAGED_PROMPT
+const kvSearchPromptSelected = systemPrompt === bfcl.BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT
+  || systemPrompt === bfcl.BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT;
+const kvManagedPromptSelected = systemPrompt === bfcl.BFCL_MEMORY_KV_MANAGED_PROMPT
   || kvSearchPromptSelected;
 if (kvPacking !== kvManagedPromptSelected) {
   console.error('kv packing must be enabled exactly when system_prompt is @memory_kv_managed, @memory_kv_managed_search or @memory_kv_managed_search_exact');
@@ -401,7 +402,7 @@ if (apiKey.trim() === '') {
     maxDelayMs,
     ...(toolChoice === null ? {} : { toolChoice }),
   });
-  const arm = await pkg.runBfclAgenticArm({
+  const arm = await bfcl.runBfclAgenticArm({
     client,
     items,
     scenarios,

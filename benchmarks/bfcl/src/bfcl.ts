@@ -31,8 +31,8 @@
 // response invalid instead of throwing: a bad model answer is a score of zero,
 // not a harness crash.
 
-import { inputError, isObject } from './internal.js';
-import type { BfclCategory, BfclEvaluation } from '../types.js';
+import { inputError, isObject } from './support.js';
+import type { BfclCategory, BfclEvaluation } from './types.js';
 
 export const BFCL_EVALUATOR_SCHEMA = 'operon.apiskill.bfcl/v1';
 export const BFCL_CATEGORIES: readonly BfclCategory[] = Object.freeze([

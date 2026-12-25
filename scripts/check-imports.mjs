@@ -10,7 +10,7 @@
 // 3. The documented export surface exists at runtime, sandbox stays private
 //    and every declared bin is present.
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -70,24 +70,62 @@ for (const pkg of PACKAGES) {
     if (/(?:searxng|serpapi|search_engine_query|fetch_url_content)/i.test(source)) {
       failures.push(`${rel}: product source must not embed an evaluation search provider`);
     }
+    if (/\b(?:BFCL_[A-Z0-9_]+|Bfcl[A-Z]\w*|PyFloat|PyRaw|pyJsonDumps|pyAdd|pySub|pyMul|pyDiv|pyRound|dpsToPrec|mpmathLogRepr|parseBfclCallString)\b|py-runtime/.test(source)) {
+      failures.push(`${rel}: product source must not embed BFCL evaluation fixtures`);
+    }
     if (pkg === 'specs' && /process\.env/.test(source)) {
       failures.push(`${rel}: specs must not read the environment`);
     }
   }
 }
 
+// Benchmark harnesses are allowed to consume the product through its public
+// package entry points only. A benchmark that reaches into `packages/*/src`,
+// or imports the private sandbox/workflow/node/cluster/federation packages,
+// has escaped the product/benchmark boundary even if no product file imports
+// it back.
+const BENCHMARK_ALLOWED_PRODUCT = new Set([
+  '@agentix-e/operon-skills',
+  '@agentix-e/operon-agent',
+  '@agentix-e/operon-browser',
+  '@agentix-e/operon-specs',
+]);
+const benchmarkRoot = join(root, 'benchmarks');
+for (const entry of readdirSync(benchmarkRoot, { withFileTypes: true })) {
+  if (!entry.isDirectory()) continue;
+  const srcDir = join(benchmarkRoot, entry.name, 'src');
+  if (!existsSync(srcDir)) continue;
+  for (const file of readdirSync(srcDir, { recursive: true }).filter((f) => f.endsWith('.ts'))) {
+    const source = readFileSync(join(srcDir, file), 'utf8');
+    const rel = `benchmarks/${entry.name}/src/${file}`;
+    for (const match of source.matchAll(importRe)) {
+      const spec = match[1];
+      if (spec.startsWith('node:') || spec.startsWith('./')) continue;
+      if (spec.startsWith('@agentix-e/')) {
+        if (!BENCHMARK_ALLOWED_PRODUCT.has(spec)) {
+          failures.push(`${rel}: benchmark may not import private or assembly package ${spec}`);
+        }
+        continue;
+      }
+      if (spec.startsWith('../../') && /^(\.\.\/\.\.\/[a-z0-9-]+\/dist\/)/.test(spec)) continue;
+      if (spec.startsWith('@agentix-e/operon-')) continue;
+      failures.push(`${rel}: benchmark imports a non-public path (${spec})`);
+    }
+  }
+}
+
 const expectedDeps = {
   specs: [],
-  workflow: ['@agentix-e/operon-specs'],
-  sandbox: ['@agentix-e/operon-specs'],
-  skills: ['@agentix-e/operon-sandbox', '@agentix-e/operon-specs'],
-  agent: ['@agentix-e/operon-sandbox', '@agentix-e/operon-specs', '@agentix-e/operon-workflow'],
-  browser: ['@agentix-e/operon-specs'],
-  gateway: ['@agentix-e/operon-specs'],
-  node: ['@agentix-e/db-node', '@agentix-e/operon-agent', '@agentix-e/operon-specs'],
-  cluster: ['@agentix-e/db-cluster', '@agentix-e/operon-agent', '@agentix-e/operon-specs'],
-  federation: ['@agentix-e/db-federation', '@agentix-e/operon-agent', '@agentix-e/operon-specs'],
-  playground: ['@agentix-e/operon-specs'],
+  workflow: ["@agentix-e/operon-specs"],
+  sandbox: ["@agentix-e/operon-specs"],
+  skills: ["@agentix-e/operon-specs"],
+  agent: ["@agentix-e/operon-specs"],
+  browser: ["@agentix-e/operon-specs"],
+  gateway: ["@agentix-e/operon-specs"],
+  node: ["@agentix-e/db-node", "@agentix-e/operon-specs"],
+  cluster: ["@agentix-e/db-cluster", "@agentix-e/operon-specs"],
+  federation: ["@agentix-e/db-federation"],
+  playground: ["@agentix-e/operon-specs"],
 };
 for (const [pkg, expected] of Object.entries(expectedDeps)) {
   const manifest = manifests.get(pkg);
@@ -105,11 +143,12 @@ for (const [pkg, expected] of Object.entries(expectedDeps)) {
   }
 }
 
-// A declared db-stack dependency is only a lane, not consumption: the storage
-// primitives must actually be imported by the package that claims them.
+// A declared workspace dependency must be a real import: a dependency that
+// only exists in package.json (or only in tests through a relative path)
+// misstates the public package graph and fails to install for consumers.
 for (const pkg of PACKAGES) {
   for (const dependency of Object.keys(manifests.get(pkg).dependencies ?? {})) {
-    if (!dependency.startsWith('@agentix-e/db-')) continue;
+    if (!dependency.startsWith('@agentix-e/')) continue;
     const used = [...imported.get(pkg)].some((spec) => spec === dependency || spec.startsWith(`${dependency}/`));
     if (!used) failures.push(`packages/${pkg}/package.json: declared ${dependency} is never imported by its source`);
   }
@@ -171,56 +210,133 @@ const required = {
     'createOutboxEntry', 'planOutbox', 'dispatchOutbox', 'OUTBOX_ERRORS',
     'createPreplanGate', 'AccessGateError', 'createMemoryRuntime', 'fromAnswer',
     'createReferenceMemoryProvider', 'MemoryError'],
-  skills: ['evaluateGates', 'SkillWiki', 'AliasLedger', 'buildIndex', 'search', 'ingest', 'induceSkill', 'hashCanonicalJson',
-    'applyEdit', 'refineSkill', 'dueDistill', 'refineSignal', 'createSkillReview', 'skillReviewFiles',
-    'SkillReviewError', 'SKILL_REVIEW_FILE', 'SKILL_REVIEW_STATES',
-    'SKILL_REVIEW_PROVIDER_CONTRACT', 'SKILL_REVIEW_EVENTS', 'SKILL_REVIEW_PROVIDER_ERRORS',
+  skills: [
+    'evaluateGates',
+    'SkillWiki',
+    'AliasLedger',
+    'buildIndex',
+    'search',
+    'ingest',
+    'induceSkill',
+    'hashCanonicalJson',
+    'applyEdit',
+    'refineSkill',
+    'dueDistill',
+    'refineSignal',
+    'createSkillReview',
+    'skillReviewFiles',
+    'SkillReviewError',
+    'SKILL_REVIEW_FILE',
+    'SKILL_REVIEW_STATES',
+    'SKILL_REVIEW_PROVIDER_CONTRACT',
+    'SKILL_REVIEW_EVENTS',
+    'SKILL_REVIEW_PROVIDER_ERRORS',
     'SKILL_REVIEW_SKIP_REASONS',
-    'HitlHttpError', 'A2A_SIGNATURE_ALGORITHMS', 'signA2AAgentCard', 'verifyA2AAgentCard',
-    'jcsStringify', 'jcsBytes', 'rankCatalogOperations', 'evaluateRestBenchRecall',
-    'SKILL_TRANSFER_SCHEMA', 'evaluateSkillTransfer', 'API_SKILL_FACT_SCHEMA',
-    'reduceApiSkillFacts', 'materializeApiSkillWhitelist',
-    'HITL_HTTP_DEFAULTS', 'createHitlHttpClient',
-    'HITL_TASK_KINDS', 'HITL_TASK_STATUSES', 'HITL_HUB_DEFAULTS', 'HITL_DECISION_RULES', 'createHitlHub',
-    'ACCESS_MAPPING_SCHEMA', 'ACCESS_MAPPING_PURPOSE', 'ACCESS_MAPPING_TASK_KIND', 'ACCESS_MAPPING_EFFECTS',
-    'requestMappingTask', 'mappingAnswerValidator', 'submitMappingAnswer',
-    'ACCESS_DISCLOSURE_SCHEMA', 'ACCESS_RELEASE_PURPOSE', 'AccessDisclosureError', 'normalizeAccessMapping',
-    'buildAccessDisclosure', 'assertAccessDisclosure', 'validateDisclosureAnnotations',
-    'requestAccessReleaseTask', 'accessReleaseValidator',
-    'denialSpanOf', 'skillOptSignalFromDenials', 'skillLensVerdictFromDenials',
-    'ASK_DECISION_SCHEMA', 'buildAskTask', 'openAskTask', 'askDecisionValidator', 'askTaskView',
-    'HITL_SERVER_DEFAULTS', 'encodeHitlEvent', 'createHitlHttpServer',
-    'CONNECT_TRANSPORT_DEFAULTS', 'createConnectTransport',
-    'HTTP_TRANSPORT_DEFAULTS', 'HTTP_TRANSPORT_METRICS_SCHEMA', 'createHttpTransport',
-    'API_SKILL_TOOL_CALL_SCHEMA', 'TOOL_CALL_DEFAULTS', 'TOOL_CHOICES', 'normalizeOpenAITools',
-    'createToolCallClient', 'toolCallArgumentText',
-    'BFCL_EVALUATOR_SCHEMA', 'BFCL_CATEGORIES', 'evaluateBfclResponse',
-    'BFCL_RUN_SCHEMA', 'runBfclArm',
-    'BFCL_MULTI_TURN_SCHEMA', 'BFCL_MULTI_TURN_CATEGORIES', 'pyValueEquals', 'isEmptyExecuteResponse',
-    'evaluateBfclMultiTurn', 'evaluateBfclMultiTurnIrrelevance',
-    'BFCL_MULTI_TURN_RUN_SCHEMA', 'BFCL_MULTI_TURN_MAX_STEPS', 'BFCL_MULTI_TURN_MISSED_PROMPT',
-    'decodeBfclModelStep', 'runBfclMultiTurnArm',
-    'BFCL_API_CLASSES', 'BFCL_STATELESS_CLASSES', 'BfclWorld', 'createBfclWorld', 'BfclApiClass',
-    'parseBfclCallString', 'dpsToPrec', 'toStr', 'mpmathLogRepr', 'mpmathInternals',
-    'createTradingBotDefaultState', 'BFCL_LONG_CONTEXT', 'BFCL_BASE_COSTS',
-    'PyFloat', 'PyRaw', 'pyFloat', 'num', 'pyFloatRepr', 'pyStringRepr', 'pyRepr', 'pyStr', 'pyJsonDumps',
-    'resultString', 'parsePyJson', 'parsePyJsonLines', 'PyRandom', 'pyAdd', 'pySub', 'pyMul',
-    'pyDiv', 'pyRound', 'copyPyValue',
-    'catalogGrantImpact', 'createApiSkillLifecycle',
-    'API_SKILL_CHAT_SCHEMA', 'CHAT_DEFAULTS', 'createChatClient', 'createChatPlanner', 'extractJsonObject',
-    'API_SKILL_PLANNER_MAX_REPAIR_ROUNDS', 'API_SKILL_PLANNER_REPAIR_REMINDER',
-    'RESTBENCH_BENCHMARK_SCHEMA', 'scoreRestBenchTask', 'restBenchRecordsToTasks', 'summarizeRestBench',
-    'skillSolutionPaths', 'bootstrapPairedDelta',
-    'API_SKILL_JUDGE_SCHEMA', 'JUDGE_VERDICTS', 'JUDGE_MODES', 'buildJudgeMessages', 'parseJudgeVerdict',
+    'HitlHttpError',
+    'A2A_SIGNATURE_ALGORITHMS',
+    'signA2AAgentCard',
+    'verifyA2AAgentCard',
+    'jcsStringify',
+    'jcsBytes',
+    'rankCatalogOperations',
+    'evaluateRestBenchRecall',
+    'SKILL_TRANSFER_SCHEMA',
+    'evaluateSkillTransfer',
+    'API_SKILL_FACT_SCHEMA',
+    'reduceApiSkillFacts',
+    'materializeApiSkillWhitelist',
+    'HITL_HTTP_DEFAULTS',
+    'createHitlHttpClient',
+    'HITL_TASK_KINDS',
+    'HITL_TASK_STATUSES',
+    'HITL_HUB_DEFAULTS',
+    'HITL_DECISION_RULES',
+    'createHitlHub',
+    'ACCESS_MAPPING_SCHEMA',
+    'ACCESS_MAPPING_PURPOSE',
+    'ACCESS_MAPPING_TASK_KIND',
+    'ACCESS_MAPPING_EFFECTS',
+    'requestMappingTask',
+    'mappingAnswerValidator',
+    'submitMappingAnswer',
+    'ACCESS_DISCLOSURE_SCHEMA',
+    'ACCESS_RELEASE_PURPOSE',
+    'AccessDisclosureError',
+    'normalizeAccessMapping',
+    'buildAccessDisclosure',
+    'assertAccessDisclosure',
+    'validateDisclosureAnnotations',
+    'requestAccessReleaseTask',
+    'accessReleaseValidator',
+    'denialSpanOf',
+    'skillOptSignalFromDenials',
+    'skillLensVerdictFromDenials',
+    'ASK_DECISION_SCHEMA',
+    'buildAskTask',
+    'openAskTask',
+    'askDecisionValidator',
+    'askTaskView',
+    'HITL_SERVER_DEFAULTS',
+    'encodeHitlEvent',
+    'createHitlHttpServer',
+    'CONNECT_TRANSPORT_DEFAULTS',
+    'createConnectTransport',
+    'HTTP_TRANSPORT_DEFAULTS',
+    'HTTP_TRANSPORT_METRICS_SCHEMA',
+    'createHttpTransport',
+    'API_SKILL_TOOL_CALL_SCHEMA',
+    'TOOL_CALL_DEFAULTS',
+    'TOOL_CHOICES',
+    'normalizeOpenAITools',
+    'createToolCallClient',
+    'toolCallArgumentText',
+    'catalogGrantImpact',
+    'createApiSkillLifecycle',
+    'API_SKILL_CHAT_SCHEMA',
+    'CHAT_DEFAULTS',
+    'createChatClient',
+    'createChatPlanner',
+    'extractJsonObject',
+    'API_SKILL_PLANNER_MAX_REPAIR_ROUNDS',
+    'API_SKILL_PLANNER_REPAIR_REMINDER',
+    'RESTBENCH_BENCHMARK_SCHEMA',
+    'scoreRestBenchTask',
+    'restBenchRecordsToTasks',
+    'summarizeRestBench',
+    'skillSolutionPaths',
+    'bootstrapPairedDelta',
+    'API_SKILL_JUDGE_SCHEMA',
+    'JUDGE_VERDICTS',
+    'JUDGE_MODES',
+    'buildJudgeMessages',
+    'parseJudgeVerdict',
     'evaluateRestBenchWithJudge',
-    'SKILL_PREFERENCE_SCHEMA', 'JUDGE_PORT_VERSION', 'JUDGE_PORT_VERDICTS', 'JUDGE_PORT_EVAL_SCHEMA',
-    'JUDGE_AUDIT_DEFAULTS', 'JUDGE_CALIBRATION_SCHEMA', 'JudgeError', 'judgePortDigest',
-    'adoptJudgePort', 'createHeuristicJudgePort',
-    'evaluateRestBenchWithJudgePort', 'wilsonUpper', 'auditJudgeEvaluation', 'measureJudgeCalibration',
-    'API_SKILL_ANSWER_SCHEMA', 'ANSWER_DEFAULTS', 'CATALOG_HTTP_EXECUTOR_DEFAULTS',
-    'RESTBENCH_ANSWER_PROMPT', 'createCatalogHttpExecutor', 'runRestBenchAnswerEpisode',
-    'API_SKILL_STAFF_PROXY_SCHEMA', 'API_SKILL_STAFF_PROXY_METRICS_SCHEMA', 'STAFF_PROXY_RETRY_DEFAULTS',
-    'createStaffProxy', 'createStaffProxyClient'],
+    'SKILL_PREFERENCE_SCHEMA',
+    'JUDGE_PORT_VERSION',
+    'JUDGE_PORT_VERDICTS',
+    'JUDGE_PORT_EVAL_SCHEMA',
+    'JUDGE_AUDIT_DEFAULTS',
+    'JUDGE_CALIBRATION_SCHEMA',
+    'JudgeError',
+    'judgePortDigest',
+    'adoptJudgePort',
+    'createHeuristicJudgePort',
+    'evaluateRestBenchWithJudgePort',
+    'wilsonUpper',
+    'auditJudgeEvaluation',
+    'measureJudgeCalibration',
+    'API_SKILL_ANSWER_SCHEMA',
+    'ANSWER_DEFAULTS',
+    'CATALOG_HTTP_EXECUTOR_DEFAULTS',
+    'RESTBENCH_ANSWER_PROMPT',
+    'createCatalogHttpExecutor',
+    'runRestBenchAnswerEpisode',
+    'API_SKILL_STAFF_PROXY_SCHEMA',
+    'API_SKILL_STAFF_PROXY_METRICS_SCHEMA',
+    'STAFF_PROXY_RETRY_DEFAULTS',
+    'createStaffProxy',
+    'createStaffProxyClient',
+  ],
   browser: ['BrowserError', 'BROWSER_ERRORS', 'BROWSER_PROVIDER_CONTRACT', 'BROWSER_SNAPSHOT_SCHEMA',
     'BROWSER_ACTIONS', 'BROWSER_KEYS', 'BROWSER_LIMITS', 'createBrowserRuntime',
     'browserObservationDigest', 'verifyBrowserTrace', 'handleCdpMessage', 'createCdpClient',
@@ -235,7 +351,7 @@ const required = {
     'createMemoryWhitelistStore', 'createFileWhitelistStore', 'normalizeHost', 'normalizeUrl', 'isPrivateHost',
     'isPrivateAddress', 'createEgressRule', 'createEgressPolicy', 'createEgressGuard', 'EGRESS_DECISIONS',
     'createApprovalAuthority', 'scriptedChannel',
-    'queuedChannel', 'createSandboxGateway'],
+    'queuedChannel', 'createSandboxGateway', 'createSandboxSession'],
   gateway: ['canonical', 'digestOf', 'ViewRegistry', 'VIEW_ERRORS', 'LinkageBus', 'BUS_ERRORS',
     'arbitrate', 'ARBITER_ERRORS', 'RENDER_CAPABILITIES', 'subjectFromSession', 'createActionPath',
     'createDispatcher', 'ACTION_ERRORS', 'redactHeaders', 'Gateway', 'foldEvents', 'STREAM_ERRORS',

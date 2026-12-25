@@ -7,9 +7,10 @@ import type { AddressInfo } from 'node:net';
 import {
   API_SKILL_ERRORS, BFCL_MULTI_TURN_RUN_SCHEMA, BFCL_MULTI_TURN_MAX_STEPS,
   BFCL_MULTI_TURN_MISSED_PROMPT, PyFloat,
-  createBfclWorld, createToolCallClient, decodeBfclModelStep, pyRepr,
-  runBfclMultiTurnArm, toolCallArgumentText,
+  createBfclWorld, decodeBfclModelStep, pyRepr,
+  runBfclMultiTurnArm,
 } from '../dist/index.js';
+import { createToolCallClient, toolCallArgumentText } from '@agentix-e/operon-skills';
 
 const isInput = (error: unknown): boolean =>
   (error as { code?: string }).code === API_SKILL_ERRORS.INPUT;

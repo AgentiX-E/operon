@@ -5,9 +5,9 @@ import { createHash } from 'node:crypto';
 import type { IncomingHttpHeaders, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
-  API_SKILL_ERRORS, BFCL_RUN_SCHEMA, BFCL_TOOL_DISCIPLINE_PROMPT, PlannerError,
-  createToolCallClient, runBfclArm,
+  API_SKILL_ERRORS, BFCL_RUN_SCHEMA, BFCL_TOOL_DISCIPLINE_PROMPT, runBfclArm,
 } from '../dist/index.js';
+import { PlannerError, createToolCallClient } from '@agentix-e/operon-skills';
 
 const isCode = (code: string) => (error: unknown): boolean =>
   (error as { code?: string }).code === code;

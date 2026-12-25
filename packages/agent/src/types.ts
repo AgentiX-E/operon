@@ -10,6 +10,7 @@ import type {
   planToDefinition, compileDraft, diagnose, repairDefinition, resolveCapabilities, replan,
 } from './compiler.js';
 import type { interpretStep, runGates, commitBatch } from './loop.js';
+import type { EffectExecution, EffectExecutionOptions } from './execute.js';
 import type { parseVerdict } from './verdict.js';
 import type { createAskEnvelope, validateAskEnvelope, AskSession } from './askuser.js';
 import type { toEvents, foldAgUiEvents, applyJsonPatch } from './agui.js';
@@ -77,6 +78,7 @@ export interface FrozenAgent {
   interpretStep: typeof interpretStep;
   runGates: typeof runGates;
   commitBatch: typeof commitBatch;
+  executeEffect(effect: unknown, options?: EffectExecutionOptions): Promise<EffectExecution>;
   parseVerdict: typeof parseVerdict;
   judge(text: string, options?: Record<string, unknown>): Record<string, unknown>;
   ask: { create: typeof createAskEnvelope; validate: typeof validateAskEnvelope; open(envelope: AskEnvelope): AskSession };

@@ -6,7 +6,7 @@ import {
   evaluateSkill, buildReleaseChangeSet, createReleaseHub, requestRelease, decideRelease,
   buildAccessDisclosure, AccessDisclosureError, ACCESS_RELEASE_PURPOSE,
 } from '../dist/index.js';
-import { createMemoryWhitelistStore } from '../../sandbox/dist/index.js';
+import { createMemoryWhitelistStore } from '@agentix-e/operon-sandbox';
 
 const isInput = (error: unknown) => (error as { code?: unknown } | null | undefined)?.code === API_SKILL_ERRORS.INPUT;
 const isDisclosure = (code: string) => (error: unknown) => error instanceof AccessDisclosureError && error.code === code;

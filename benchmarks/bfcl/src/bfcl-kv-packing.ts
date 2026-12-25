@@ -28,9 +28,9 @@
 
 import { parseBfclCallString } from './bfcl-call-string.js';
 import { splitBfclArchivalText } from './bfcl-vector-packing.js';
-import { isObject } from './internal.js';
+import { isObject } from './support.js';
 import { resultString } from './py-runtime.js';
-import type { ParsedBfclCall } from '../types.js';
+import type { ParsedBfclCall } from './types.js';
 
 export const BFCL_MANAGED_KV_ENTRY_LIMIT = 2000;
 export const BFCL_MANAGED_KV_MIN_SPLIT_ROOM = 16;

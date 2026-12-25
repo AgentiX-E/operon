@@ -16,8 +16,8 @@
 // GitHub workflow runs it against a self-hosted SearXNG instance.
 
 import { createHash } from 'node:crypto';
-import { parseBfclCallString, resultString } from '@agentix-e/operon-skills';
-import type { ParsedBfclCall } from '@agentix-e/operon-skills';
+import { parseBfclCallString, resultString } from '../../bfcl/dist/index.js';
+import type { ParsedBfclCall } from '../../bfcl/dist/index.js';
 
 const isObject = (value: unknown): value is Record<string, unknown> => (
   value !== null && typeof value === 'object' && !Array.isArray(value)

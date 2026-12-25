@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { API_SKILL_ERRORS, resultString } from '@agentix-e/operon-skills';
+import { API_SKILL_ERRORS } from '@agentix-e/operon-skills';
+import { resultString } from '../../bfcl/dist/index.js';
 import {
   BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT, BFCL_WEB_SEARCH_ARM_SCHEMA, BFCL_WEB_SEARCH_FETCH_DISCIPLINE_PROMPT,
   BFCL_WEB_SEARCH_FINALIZE_NUDGE_PROMPT, BFCL_WEB_SEARCH_MAX_STEPS, BFCL_WEB_SEARCH_TOOL_ERROR_KINDS,
-  buildBfclWebSearchItems, checkAgenticAnswer,
+  buildBfclWebSearchItems, checkAgenticAnswer, createBfclWebSearchPorts,
   classifyToolError, runBfclWebSearchArm, standardizeAgenticAnswer,
 } from '../dist/bfcl-web-search-arm.js';
 
@@ -89,6 +90,12 @@ test('checkAgenticAnswer applies word-boundary matching to the standardized resp
   assert.deepEqual(checkAgenticAnswer('uses C++ here', ['C++']), { valid: false, errorType: 'agentic:answer_not_found' });
   assert.deepEqual(checkAgenticAnswer('formula a+b works', ['(a+b)']), { valid: true, errorType: null });
   assert.deepEqual(checkAgenticAnswer('', ['42']), { valid: false, errorType: 'agentic:answer_not_found' });
+});
+
+test('checkAgenticAnswer follows Unicode word boundaries for non-ASCII answers', () => {
+  assert.deepEqual(checkAgenticAnswer('The musician is Beyoncé', ['Beyoncé']), { valid: true, errorType: null });
+  assert.deepEqual(checkAgenticAnswer('The final answer is ČSSR', ['ČSSR']), { valid: true, errorType: null });
+  assert.deepEqual(checkAgenticAnswer('The musician is Beyonce', ['Beyoncé']), { valid: false, errorType: 'agentic:answer_not_found' });
 });
 
 test('BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT matches the upstream constant', () => {
@@ -647,4 +654,11 @@ test('finalizeNudge lets an item that answers after the reminder pass and never 
   });
   assert.equal(shortReport.passed, 1);
   assert.equal(short.requests[1]!.messages.length, 4);
+});
+
+test('BFCL web_search ports satisfy the agent contract and refuse command execution', async () => {
+  const ports = createBfclWebSearchPorts('bfcl-1');
+  assert.deepEqual(await ports.workflow.start(), { runId: 'bfcl-1', position: 0, digest: 'GENESIS' });
+  assert.deepEqual(await ports.workflow.inspect(), { runId: 'bfcl-1', state: 'running' });
+  await assert.rejects(ports.sandbox.run(), /not part of the BFCL web_search protocol/);
 });

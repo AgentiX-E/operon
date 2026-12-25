@@ -9,8 +9,8 @@
 // evaluating arbitrary code.
 
 import { PyFloat } from './py-runtime.js';
-import { inputError } from './internal.js';
-import type { ParsedBfclCall } from '../types.js';
+import { inputError } from './support.js';
+import type { ParsedBfclCall } from './types.js';
 
 class Scanner {
   text: string;

@@ -13,7 +13,10 @@
 // engine itself; the provider lives in `bfcl-web-search.ts` and is wired by
 // the benchmark script. Nothing here is exported from any product package.
 
-import { API_SKILL_ERRORS, decodeBfclModelStep, resultString, toolCallArgumentText } from '@agentix-e/operon-skills';
+import { API_SKILL_ERRORS, toolCallArgumentText } from '@agentix-e/operon-skills';
+import { BehaviorLog, createAgent } from '@agentix-e/operon-agent';
+import type { LoopState } from '@agentix-e/operon-agent';
+import { decodeBfclModelStep, evaluateBfclAgentic, resultString, standardizeAgenticText } from '../../bfcl/dist/index.js';
 
 const isObject = (value: unknown): value is Record<string, unknown> => (
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -135,6 +138,8 @@ export interface BfclWebSearchArmReport {
   traceFailures: boolean;
   /** Whether the budget nudge was enabled for this arm (ablation switch). */
   finalizeNudge: boolean;
+  /** Product loop package that interprets every round and enforces the step budget. */
+  loop: 'operon-agent';
   failures: BfclWebSearchFailureEntry[];
   budgetError: string | null;
   client: Record<string, unknown>;
@@ -147,31 +152,22 @@ export interface BfclWebSearchAnswerCheck {
 }
 
 /**
- * Upstream `standardize_string`: drop `,./-_*^()`, lowercase, unify quotes.
+ * Upstream `standardize_string`: drop ``,./-_*^()`, lowercase, unify quotes.
+ * Delegates to the benchmark-side BFCL fixture parity implementation so the
+ * arm and the evaluator share one Unicode word-boundary checker.
  */
 export function standardizeAgenticAnswer(input: string): string {
-  return input.replace(/[.,\/\-_*^()]/g, '').toLowerCase().replace(/'/g, '"');
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return standardizeAgenticText(input);
 }
 
 /**
  * Upstream `agentic_checker`: a response is valid when any possible answer is
- * found as a word in the standardized response.
+ * found as a word in the standardized response. The Unicode word-boundary
+ * scan lives in `evaluateBfclAgentic` and is reused here verbatim.
  */
 export function checkAgenticAnswer(modelResponse: unknown, possibleAnswers: readonly string[]): BfclWebSearchAnswerCheck {
-  const raw = Array.isArray(modelResponse) ? modelResponse[0] : modelResponse;
-  const text = typeof raw === 'string' ? raw : String(raw);
-  const standardized = standardizeAgenticAnswer(text);
-  for (const answer of possibleAnswers) {
-    const expected = standardizeAgenticAnswer(answer);
-    if (new RegExp(`\\b${escapeRegExp(expected)}\\b`).test(standardized)) {
-      return { valid: true, errorType: null };
-    }
-  }
-  return { valid: false, errorType: 'agentic:answer_not_found' };
+  const evaluation = evaluateBfclAgentic({ modelResponse, possibleAnswers: [...possibleAnswers] });
+  return { valid: evaluation.valid, errorType: evaluation.errorType };
 }
 
 function emptyToolErrorKinds(): Record<BfclWebSearchToolErrorKind, number> {
@@ -377,6 +373,26 @@ interface ItemOutcome {
   trace: BfclWebSearchTraceEntry[] | null;
 }
 
+/**
+ * The BFCL web_search protocol has no workflow engine and no shell commands:
+ * tool calls are executed by the injected BFCL executor. These ports satisfy
+ * the product agent's required-port contract without pretending that a
+ * command ran. The sandbox port refuses explicitly so a protocol drift that
+ * starts asking for command execution surfaces instead of silently passing.
+ */
+export function createBfclWebSearchPorts(runId: string) {
+  const workflow = {
+    start: async () => Object.freeze({ runId, position: 0, digest: 'GENESIS' }),
+    inspect: async () => Object.freeze({ runId, state: 'running' }),
+  };
+  const sandbox = {
+    run: async (): Promise<never> => {
+      throw new Error('sandbox command execution is not part of the BFCL web_search protocol');
+    },
+  };
+  return Object.freeze({ workflow, sandbox });
+}
+
 async function runItem(
   item: BfclWebSearchItem,
   client: BfclWebSearchClient,
@@ -400,6 +416,18 @@ async function runItem(
     toolErrorKinds[classifyToolError(message)] += 1;
     lastToolError = preview(message, MAX_TOOL_ERROR_PREVIEW_CHARS);
   };
+  // Every tool round is interpreted by the product agent loop and gated by
+  // the product budget gate; the arm only owns the chat protocol and the
+  // injected tool executor. The behaviour history is append-only evidence.
+  const ports = createBfclWebSearchPorts(item.id);
+  const run = await ports.workflow.start();
+  const inspected = await ports.workflow.inspect();
+  if (inspected.runId !== run.runId) {
+    throw new Error('BFCL web_search workflow port returned an inconsistent run id');
+  }
+  const history = new BehaviorLog();
+  const agent = createAgent({ workflow: ports.workflow, sandbox: ports.sandbox, history });
+  let loopState: LoopState = { pc: 0, values: {}, effects: [], steps: 0, toolCalls: 0, done: false };
   const nudgeAt = maxSteps - 2;
   let nudged = false;
   for (;;) {
@@ -413,6 +441,12 @@ async function runItem(
     steps += 1;
     messages.push(assistantMessage(calls, content, reasoningContent));
     if (calls.length === 0) {
+      const finalStep = agent.interpretStep(loopState, { kind: 'emit', event: 'final_answer', args: { answer: content ?? '' } }, null);
+      if (finalStep.fault === null) loopState = finalStep.state;
+      history.append({
+        runId: item.id, generation: 1, parentLsn: history.head().digest,
+        kind: 'step', taskPath: item.id, outcome: 'final_answer', tick: steps, actor: 'bfcl-web-search-arm',
+      });
       const check = checkAgenticAnswer(content ?? '', item.groundTruth);
       return {
         valid: check.valid,
@@ -428,10 +462,19 @@ async function runItem(
         trace: traceFailures ? trace : null,
       };
     }
+    const roundTools = calls.map((call) => callName(call));
+    const roundStep = {
+      kind: 'do',
+      steps: calls.map((call, at) => ({
+        kind: 'call', tool: roundTools[at]!, args: { raw: toolCallArgumentText(call) ?? '{}' },
+      })),
+    };
+    const interpreted = agent.interpretStep(loopState, roundStep, null);
+    if (interpreted.fault === null) loopState = interpreted.state;
     toolCalls += calls.length;
     const callStrings = decodeCalls(calls);
     for (let at = 0; at < calls.length; at += 1) {
-      const name = callName(calls[at]);
+      const name = roundTools[at]!;
       const argText = toolCallArgumentText(calls[at]) ?? '{}';
       const callKey = `${name}\u0000${argText}`;
       if (seenCalls.has(callKey)) repeatCalls += 1;
@@ -457,7 +500,14 @@ async function runItem(
       });
     }
     executed += 1;
-    if (executed > maxSteps) {
+    const gates = agent.runGates({ state: loopState, effect: interpreted.effect, limits: { maxSteps } });
+    history.append({
+      runId: item.id, generation: 1, parentLsn: history.head().digest,
+      kind: 'step', taskPath: item.id, tool: roundTools.join(','),
+      outcome: gates.ok ? 'tool_round' : String(gates.first?.code),
+      tick: executed, actor: 'bfcl-web-search-arm',
+    });
+    if (!gates.ok) {
       return {
         valid: false,
         errorType: 'agentic:step_limit',
@@ -596,6 +646,7 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     toolErrorKinds,
     traceFailures,
     finalizeNudge,
+    loop: 'operon-agent',
     failures,
     budgetError,
     client: client.stats(),

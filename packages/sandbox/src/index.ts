@@ -37,3 +37,5 @@ export { scriptedChannel, queuedChannel } from './hitl.js';
 export type { ScriptedChannel, QueuedChannel } from './hitl.js';
 export { createSandboxGateway } from './gateway.js';
 export type { SandboxGatewayOptions, SandboxGatewayResult, SandboxGateway } from './gateway.js';
+export { createSandboxSession } from './session.js';
+export type { SandboxSessionOptions } from './session.js';

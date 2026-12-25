@@ -23,9 +23,9 @@
 //   the upstream JSON shape.
 
 import { parseBfclCallString } from './bfcl-call-string.js';
-import { isObject } from './internal.js';
+import { isObject } from './support.js';
 import { PyFloat, resultString } from './py-runtime.js';
-import type { ParsedBfclCall } from '../types.js';
+import type { ParsedBfclCall } from './types.js';
 
 export const BFCL_MANAGED_ARCHIVAL_ENTRY_LIMIT = 2000;
 export const BFCL_MANAGED_ARCHIVAL_MIN_SPLIT_ROOM = 16;

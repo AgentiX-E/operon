@@ -75,9 +75,18 @@ export function interpretStep(state: unknown, step: unknown, program: CompiledPr
     case 'raise':
       effect = { type: 'raise', error: record.error ?? 'E_UNSPECIFIED' };
       break;
-    case 'run':
-      effect = { type: 'run', ref: record.ref ?? record.tool ?? null };
+    case 'run': {
+      const extra: Record<string, unknown> = {};
+      if (Array.isArray(record.command)) extra.command = clone(record.command);
+      if (typeof record.runtime === 'string') extra.runtime = record.runtime;
+      if (typeof record.opId === 'string') extra.opId = record.opId;
+      if (typeof record.skillDigest === 'string') extra.skillDigest = record.skillDigest;
+      if (record.limits !== null && typeof record.limits === 'object' && !Array.isArray(record.limits)) {
+        extra.limits = clone(record.limits);
+      }
+      effect = { type: 'run', ref: record.ref ?? record.tool ?? null, ...extra };
       break;
+    }
     case 'switch':
       effect = { type: 'switch', on: record.on ?? null, cases: clone(record.cases ?? []) };
       break;

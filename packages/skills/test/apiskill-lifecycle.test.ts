@@ -7,7 +7,7 @@ import {
   evaluatedFact, releaseRequestedFact, releaseApprovedFact,
   materializeApiSkillWhitelist,
 } from '../dist/index.js';
-import { createMemoryWhitelistStore } from '../../sandbox/dist/index.js';
+import { createMemoryWhitelistStore } from '@agentix-e/operon-sandbox';
 
 type StoredEntry = Record<string, unknown> & {
   host?: string; port?: number; methods?: string[]; tenant?: string;

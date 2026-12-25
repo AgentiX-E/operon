@@ -5,10 +5,22 @@
     "rootDir": "src",
     "outDir": "dist",
     "tsBuildInfoFile": "dist/.tsbuildinfo",
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
   "references": [
-    { "path": "../../packages/skills" }
+    {
+      "path": "../../packages/skills"
+    },
+    {
+      "path": "../bfcl"
+    },
+    {
+      "path": "../../packages/agent"
+    }
   ],
-  "include": ["src/**/*.ts"]
+  "include": [
+    "src/**/*.ts"
+  ]
 }

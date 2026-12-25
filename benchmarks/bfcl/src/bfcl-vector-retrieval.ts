@@ -23,9 +23,9 @@
 // and returns the serialized tool result when it handles a retrieve call.
 
 import { parseBfclCallString } from './bfcl-call-string.js';
-import { isObject } from './internal.js';
+import { isObject } from './support.js';
 import { PyFloat, resultString } from './py-runtime.js';
-import type { ParsedBfclCall } from '../types.js';
+import type { ParsedBfclCall } from './types.js';
 
 export const BFCL_LEXICAL_RERANK_CANDIDATES = 25;
 

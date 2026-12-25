@@ -10,14 +10,16 @@
 // ceilings; per-item transport or schema failures are recorded as failed items
 // and never abort the remaining run.
 
-import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.js';
+import { API_SKILL_ERRORS } from '@agentix-e/operon-skills';
+import { deepFreeze, inputError, isObject } from './support.js';
 import { createHash } from 'node:crypto';
 import { BFCL_CATEGORIES, evaluateBfclResponse } from './bfcl.js';
-import { TOOL_CHOICES } from './toolcall.js';
+import { TOOL_CHOICES } from '@agentix-e/operon-skills';
 import type {
   BfclArmReport, BfclCategory, BfclCategoryRunStats, BfclPromptArmReport, BfclPromptModeCall,
-  BfclRunItem, ChatMessage, ChatStats, ToolCallMessage, ToolCallStats,
-} from '../types.js';
+  BfclRunItem,
+} from './types.js';
+import type { ChatMessage, ChatStats, ToolCallMessage, ToolCallStats } from '@agentix-e/operon-skills';
 
 export const BFCL_RUN_SCHEMA = 'operon.apiskill.bfcl-run/v1';
 // Measured tool-discipline prompt: opt-in guidance for hosts and harnesses

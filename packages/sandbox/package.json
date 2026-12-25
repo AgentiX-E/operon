@@ -28,11 +28,11 @@
       "default": "./dist/index.js"
     }
   },
-  "dependencies": {
-    "@agentix-e/operon-specs": "0.1.0"
-  },
   "files": [
     "dist",
     "bin"
-  ]
+  ],
+  "dependencies": {
+    "@agentix-e/operon-specs": "0.1.0"
+  }
 }

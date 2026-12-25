@@ -19,6 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const pkg = await import(pathToFileURL(path.join(ROOT, 'packages', 'skills', 'dist', 'index.js')).href);
+const bfcl = await import(pathToFileURL(path.join(ROOT, 'benchmarks', 'bfcl', 'dist', 'index.js')).href);
 const bench = await import(pathToFileURL(path.join(ROOT, 'benchmarks', 'bfcl-web-search', 'dist', 'bfcl-web-search.js')).href);
 const arm = await import(pathToFileURL(path.join(ROOT, 'benchmarks', 'bfcl-web-search', 'dist', 'bfcl-web-search-arm.js')).href);
 
