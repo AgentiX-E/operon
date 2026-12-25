@@ -68,6 +68,7 @@ const limit = positiveInt('--limit', option('--limit', process.env.BROWSER_TASKS
 const model = option('--model', process.env.OPERON_LLM_MODEL ?? 'deepseek-reasoner').trim();
 const baseUrl = option('--base-url', process.env.OPERON_LLM_BASE_URL ?? 'https://api.deepseek.com/v1').trim();
 const timeoutMs = positiveInt('--timeout-ms', option('--timeout-ms', process.env.OPERON_LLM_TIMEOUT_MS ?? '120000'));
+const launchTimeoutMs = positiveInt('--launch-timeout-ms', option('--launch-timeout-ms', process.env.BROWSER_TASKS_LAUNCH_TIMEOUT_MS ?? '60000'));
 const maxTokens = positiveInt('--max-tokens', option('--max-tokens', process.env.OPERON_LLM_MAX_TOKENS_PER_CALL ?? '1024'));
 const temperature = Number(option('--temperature', process.env.OPERON_LLM_TEMPERATURE ?? '0'));
 if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
@@ -106,6 +107,7 @@ const config = {
   model,
   baseUrl,
   timeoutMs,
+  launchTimeoutMs,
   maxTokensPerCall: maxTokens,
   temperature,
   maxRequests,
@@ -182,7 +184,7 @@ if (missing.length > 0) {
   let launched = null;
   let provider = null;
   try {
-    launched = await browser.launchBrowserProcess({ executable });
+    launched = await browser.launchBrowserProcess({ executable, timeoutMs: launchTimeoutMs });
     provider = browser.createCdpBrowserProvider({ endpoint: launched.endpoint });
     const client = pkg.createToolCallClient({
       provider: 'deepseek',

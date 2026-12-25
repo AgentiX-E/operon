@@ -116,7 +116,7 @@ test('real Chromium E2E: observe, click, type, submit, secret redaction, back, s
   let browser: LaunchedBrowser | null = null;
   let provider: ReturnType<typeof createCdpBrowserProvider> | null = null;
   try {
-    browser = await launchBrowserProcess({ executable, noSandbox: true });
+    browser = await launchBrowserProcess({ executable, noSandbox: true, timeoutMs: 60000 });
     provider = createCdpBrowserProvider({ endpoint: browser.endpoint });
 
     const raw = await provider.open({});
@@ -227,7 +227,7 @@ test('real Chromium E2E: a detached element reference is healed once by role and
   let browser: LaunchedBrowser | null = null;
   let provider: ReturnType<typeof createCdpBrowserProvider> | null = null;
   try {
-    browser = await launchBrowserProcess({ executable, noSandbox: true });
+    browser = await launchBrowserProcess({ executable, noSandbox: true, timeoutMs: 60000 });
     provider = createCdpBrowserProvider({ endpoint: browser.endpoint });
     const runtime = createBrowserRuntime({
       provider,
