@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
 
-const PACKAGES = ['specs', 'agent', 'skills', 'workflow', 'sandbox', 'gateway', 'node', 'cluster', 'federation', 'playground'];
+const PACKAGES = ['specs', 'agent', 'skills', 'workflow', 'sandbox', 'browser', 'gateway', 'node', 'cluster', 'federation', 'playground'];
 const importRe = /(?:from\s+|import\s*\()\s*['"]([^'"]+)['"]/g;
 const manifests = new Map(PACKAGES.map((pkg) => [
   pkg,
@@ -82,6 +82,7 @@ const expectedDeps = {
   sandbox: ['@agentix-e/operon-specs'],
   skills: ['@agentix-e/operon-sandbox', '@agentix-e/operon-specs'],
   agent: ['@agentix-e/operon-sandbox', '@agentix-e/operon-specs', '@agentix-e/operon-workflow'],
+  browser: ['@agentix-e/operon-specs'],
   gateway: ['@agentix-e/operon-specs'],
   node: ['@agentix-e/db-node', '@agentix-e/operon-agent', '@agentix-e/operon-specs'],
   cluster: ['@agentix-e/db-cluster', '@agentix-e/operon-agent', '@agentix-e/operon-specs'],
@@ -114,7 +115,7 @@ for (const pkg of PACKAGES) {
   }
 }
 
-for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'node', 'cluster', 'federation', 'playground']) {
+for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'browser', 'node', 'cluster', 'federation', 'playground']) {
   const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
   if (pkg === 'workflow' && manifest.private === true) {
     failures.push('packages/workflow/package.json: must not be private');
@@ -220,6 +221,11 @@ const required = {
     'RESTBENCH_ANSWER_PROMPT', 'createCatalogHttpExecutor', 'runRestBenchAnswerEpisode',
     'API_SKILL_STAFF_PROXY_SCHEMA', 'API_SKILL_STAFF_PROXY_METRICS_SCHEMA', 'STAFF_PROXY_RETRY_DEFAULTS',
     'createStaffProxy', 'createStaffProxyClient'],
+  browser: ['BrowserError', 'BROWSER_ERRORS', 'BROWSER_PROVIDER_CONTRACT', 'BROWSER_SNAPSHOT_SCHEMA',
+    'BROWSER_ACTIONS', 'BROWSER_KEYS', 'BROWSER_LIMITS', 'createBrowserRuntime',
+    'browserObservationDigest', 'verifyBrowserTrace', 'handleCdpMessage', 'createCdpClient',
+    'buildObservationNodes', 'createCdpPageSession', 'createCdpBrowserProvider',
+    'findBrowserExecutable', 'browserArgs', 'launchBrowserProcess', 'BROWSER_BINARY_NAMES'],
   workflow: ['WorkflowError', 'WORKFLOW_ERRORS', 'validateDefinition', 'compileDefinition', 'collectCalls',
     'evaluate', 'evaluateArg', 'evaluationOrLiteral', 'initialState', 'stepOnce', 'runProgram',
     'createJournal', 'createRuntime', 'createLeaseRegistry', 'createWorker', 'createWorkflowClient',

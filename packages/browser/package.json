@@ -1,0 +1,37 @@
+{
+  "name": "@agentix-e/operon-browser",
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AgentiX-E/operon.git",
+    "directory": "packages/browser"
+  },
+  "homepage": "https://github.com/AgentiX-E/operon#readme",
+  "bugs": {
+    "url": "https://github.com/AgentiX-E/operon/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "description": "Operon browser axis: provider-neutral page-control runtime with bounded observations, element references, secret redaction and a chained action trace, plus a dependency-free Chrome DevTools Protocol provider and headless browser launcher.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "operon-browser": "./bin/operon-browser"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@agentix-e/operon-specs": "0.1.0"
+  },
+  "files": [
+    "dist",
+    "bin"
+  ]
+}

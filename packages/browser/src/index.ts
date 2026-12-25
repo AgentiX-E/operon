@@ -1,0 +1,36 @@
+// @agentix-e/operon-browser -- public export surface.
+//
+// Runtime:  createBrowserRuntime, browserObservationDigest, verifyBrowserTrace
+// CDP:      createCdpBrowserProvider, createCdpPageSession, createCdpClient,
+//           handleCdpMessage, buildObservationNodes
+// Launch:   findBrowserExecutable, launchBrowserProcess, browserArgs,
+//           BROWSER_BINARY_NAMES
+// Errors:   BrowserError, BROWSER_ERRORS, BROWSER_PROVIDER_CONTRACT
+
+export { BrowserError, BROWSER_ERRORS, toBrowserError } from './errors.js';
+export { BROWSER_TRACE_GENESIS } from './hash.js';
+export {
+  BROWSER_PROVIDER_CONTRACT, BROWSER_SNAPSHOT_SCHEMA, BROWSER_ACTIONS, BROWSER_KEYS,
+  BROWSER_LIMITS,
+} from '@agentix-e/operon-specs';
+export {
+  createBrowserRuntime, browserObservationDigest, verifyBrowserTrace,
+} from './runtime.js';
+export type {
+  BrowserRuntimeOptions, BrowserRunner, BrowserRuntime, BrowserTraceEntry, BrowserTraceReport,
+  BrowserObserved, BrowserActed, BrowserStats,
+} from './runtime.js';
+export {
+  handleCdpMessage, createCdpClient, buildObservationNodes, createCdpPageSession,
+  createCdpBrowserProvider,
+} from './cdp.js';
+export type {
+  CdpClient, CdpTransport, CdpSocket, CdpPendingCall, CdpPageSessionOptions, ObservationNodes,
+  CdpBrowserProvider, CdpBrowserProviderOptions,
+} from './cdp.js';
+export {
+  findBrowserExecutable, browserArgs, launchBrowserProcess, BROWSER_BINARY_NAMES,
+} from './launch.js';
+export type {
+  FindBrowserOptions, BrowserArgsOptions, BrowserLaunchOptions, LaunchedBrowser,
+} from './launch.js';

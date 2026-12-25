@@ -1986,3 +1986,369 @@ export function denialSkillLensVerdict(
     writesToSelectRound: false,
   });
 }
+
+// ── Browser axis: provider-neutral page control contract ─────────────────
+// A browser provider owns one headless browser; the contract moves page state
+// as bounded text observations with per-observation element references.
+// Closed vocabularies: six actions, eight keys, two scroll directions. There
+// is no script-evaluation action: arbitrary page JavaScript is outside the
+// vocabulary so a host can reason about what a step may do.
+
+export const BROWSER_PROVIDER_CONTRACT = 'operon.browser.provider/1' as const;
+export const BROWSER_SNAPSHOT_SCHEMA = 'operon.browser.snapshot/1' as const;
+
+export const BROWSER_ACTIONS = Object.freeze([
+  'navigate', 'click', 'type', 'press', 'scroll', 'back',
+] as const);
+export const BROWSER_KEYS = Object.freeze([
+  'Enter', 'Tab', 'Escape', 'Backspace', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight',
+] as const);
+export const BROWSER_SCROLL_DIRECTIONS = Object.freeze(['up', 'down'] as const);
+
+export const BROWSER_LIMITS = Object.freeze({
+  maxNodes: 200,
+  maxTextChars: 4000,
+  maxNameChars: 160,
+  maxActions: 40,
+  actionTimeoutMs: 5000,
+  maxTextLength: 1000,
+  maxScrollPx: 5000,
+  minViewport: { width: 320, height: 240 },
+  maxViewport: { width: 1920, height: 1200 },
+} as const);
+
+export const BROWSER_ERRORS = Object.freeze({
+  ACTION_INVALID: 'E_BROWSER_ACTION_INVALID',
+  ACTION_LIMIT: 'E_BROWSER_ACTION_LIMIT',
+  REF_STALE: 'E_BROWSER_REF_STALE',
+  SECRET_UNKNOWN: 'E_BROWSER_SECRET_UNKNOWN',
+  ORIGIN_NOT_ALLOWED: 'E_BROWSER_ORIGIN_NOT_ALLOWED',
+  SCHEME_NOT_ALLOWED: 'E_BROWSER_SCHEME_NOT_ALLOWED',
+  NAVIGATION_BLOCKED: 'E_BROWSER_NAVIGATION_BLOCKED',
+  OBSERVATION_INVALID: 'E_BROWSER_OBSERVATION_INVALID',
+  SESSION_CLOSED: 'E_BROWSER_SESSION_CLOSED',
+  TIMEOUT: 'E_BROWSER_TIMEOUT',
+  PROVIDER_FAILED: 'E_BROWSER_PROVIDER_FAILED',
+  BINARY_NOT_FOUND: 'E_BROWSER_BINARY_NOT_FOUND',
+  LAUNCH_FAILED: 'E_BROWSER_LAUNCH_FAILED',
+  LAUNCH_TIMEOUT: 'E_BROWSER_LAUNCH_TIMEOUT',
+  CONNECT_FAILED: 'E_BROWSER_CONNECT_FAILED',
+  CDP_ERROR: 'E_BROWSER_CDP_ERROR',
+  ELEMENT_MISSING: 'E_BROWSER_ELEMENT_MISSING',
+  NOT_INTERACTABLE: 'E_BROWSER_NOT_INTERACTABLE',
+} as const);
+
+export type BrowserActionKind = (typeof BROWSER_ACTIONS)[number];
+export type BrowserKey = (typeof BROWSER_KEYS)[number];
+export type BrowserScrollDirection = (typeof BROWSER_SCROLL_DIRECTIONS)[number];
+
+export interface BrowserNavigateAction {
+  readonly kind: 'navigate';
+  readonly url: string;
+}
+export interface BrowserClickAction {
+  readonly kind: 'click';
+  readonly ref: string;
+}
+export interface BrowserTypeAction {
+  readonly kind: 'type';
+  readonly ref: string;
+  readonly text?: string;
+  readonly secret?: string;
+}
+export interface BrowserPressAction {
+  readonly kind: 'press';
+  readonly key: BrowserKey;
+}
+export interface BrowserScrollAction {
+  readonly kind: 'scroll';
+  readonly direction: BrowserScrollDirection;
+  readonly amount?: number;
+}
+export interface BrowserBackAction {
+  readonly kind: 'back';
+}
+export type BrowserAction =
+  | BrowserNavigateAction
+  | BrowserClickAction
+  | BrowserTypeAction
+  | BrowserPressAction
+  | BrowserScrollAction
+  | BrowserBackAction;
+
+export interface BrowserNode {
+  readonly ref: string;
+  readonly depth: number;
+  readonly role: string;
+  readonly name: string;
+  readonly value?: string;
+  readonly disabled?: boolean;
+}
+
+export interface BrowserObservation {
+  readonly schema: typeof BROWSER_SNAPSHOT_SCHEMA;
+  readonly url: string;
+  readonly title: string;
+  readonly nodes: readonly BrowserNode[];
+  readonly text: string;
+  readonly truncated: boolean;
+}
+
+export interface BrowserViewport {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface BrowserOpenOptions {
+  readonly viewport?: BrowserViewport;
+  readonly maxNodes?: number;
+  readonly maxTextChars?: number;
+}
+
+export interface BrowserSession {
+  act(action: BrowserAction): Promise<BrowserObservation>;
+  observe(): Promise<BrowserObservation>;
+  close(): Promise<void>;
+}
+
+export interface BrowserProvider {
+  open(options: BrowserOpenOptions): Promise<BrowserSession>;
+  dispose?(): Promise<void>;
+}
+
+const BROWSER_ACTION_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  navigate: ['kind', 'url'],
+  click: ['kind', 'ref'],
+  type: ['kind', 'ref', 'text', 'secret'],
+  press: ['kind', 'key'],
+  scroll: ['kind', 'direction', 'amount'],
+  back: ['kind'],
+});
+const BROWSER_REF_PATTERN = /^e[1-9]\d{0,5}$/;
+const BROWSER_SECRET_PATTERN = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+const BROWSER_NODE_FIELDS = Object.freeze(['ref', 'depth', 'role', 'name', 'value', 'disabled']);
+
+interface BrowserLocation {
+  readonly protocol: 'http' | 'https';
+  readonly host: string;
+  readonly port: string | null;
+  readonly origin: string;
+  readonly credentials: boolean;
+}
+
+// `specs` stays dependency- and lib-free, so location parsing is a closed
+// scheme/authority reader rather than `new URL`. It accepts only http(s) with
+// a non-empty host, optional 1..65535 port and no whitespace.
+const BROWSER_URL_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#\s]+)(?:[/?#].*)?$/;
+const BROWSER_HOST_PATTERN = /^(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._~-]+)$/;
+
+function parseBrowserLocation(raw: unknown): BrowserLocation | null {
+  if (typeof raw !== 'string') return null;
+  const match = BROWSER_URL_PATTERN.exec(raw);
+  if (match === null) return null;
+  // The pattern is anchored with two mandatory groups, so both are present on a match.
+  const scheme = (match[1] as string).toLowerCase();
+  if (scheme !== 'http' && scheme !== 'https') return null;
+  const authority = match[2] as string;
+  const at = authority.lastIndexOf('@');
+  const credentials = at !== -1;
+  const hostport = credentials ? authority.slice(at + 1) : authority;
+  let host = hostport;
+  let port: string | null = null;
+  const close = hostport.startsWith('[') ? hostport.indexOf(']') : -1;
+  if (hostport.startsWith('[')) {
+    if (close === -1) return null;
+    host = hostport.slice(0, close + 1);
+    const rest = hostport.slice(close + 1);
+    if (rest !== '') {
+      if (!rest.startsWith(':')) return null;
+      port = rest.slice(1);
+    }
+  } else {
+    const colon = hostport.indexOf(':');
+    if (colon !== -1) {
+      host = hostport.slice(0, colon);
+      port = hostport.slice(colon + 1);
+    }
+  }
+  if (!BROWSER_HOST_PATTERN.test(host)) return null;
+  host = host.toLowerCase();
+  if (port !== null) {
+    if (!/^\d{1,5}$/.test(port)) return null;
+    const numeric = Number(port);
+    if (numeric < 1 || numeric > 65535) return null;
+  }
+  const defaultPort = scheme === 'https' ? '443' : '80';
+  const normalizedPort = port === null || port === defaultPort ? null : port;
+  const origin = `${scheme}://${host}${normalizedPort === null ? '' : `:${normalizedPort}`}`;
+  return { protocol: scheme, host, port: normalizedPort, origin, credentials };
+}
+
+function browserRefProblem(value: unknown): string | null {
+  if (typeof value !== 'string' || !BROWSER_REF_PATTERN.test(value)) {
+    return 'element ref must be a node reference such as e12; that node never appeared in the last observation';
+  }
+  return null;
+}
+
+/** Validate one closed browser action; `null` means valid. */
+export function browserActionProblem(action: unknown): string | null {
+  if (!isPlainObject(action)) return 'action must be an object';
+  const kind = action.kind;
+  if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(BROWSER_ACTION_FIELDS, kind)) {
+    return `unknown action kind ${JSON.stringify(kind)}`;
+  }
+  // hasOwnProperty above proved the table has an entry for this kind.
+  const allowed = BROWSER_ACTION_FIELDS[kind] as readonly string[];
+  for (const key of Object.keys(action).sort()) {
+    if (!allowed.includes(key)) return `unexpected field ${key}`;
+  }
+  if (kind === 'navigate') {
+    const url = action.url;
+    if (typeof url !== 'string' || url === '') return 'navigate url must be a non-empty string';
+    const location = parseBrowserLocation(url);
+    if (location !== null) {
+      return location.credentials ? 'navigate url must not carry credentials' : null;
+    }
+    const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(url)?.[1]?.toLowerCase();
+    if (scheme === undefined) return 'navigate url must be a valid URL';
+    if (scheme !== 'http' && scheme !== 'https') return 'navigate url must use http or https';
+    if (url.includes('@')) return 'navigate url must not carry credentials';
+    return 'navigate url must be a valid URL';
+  }
+  if (kind === 'click') return browserRefProblem(action.ref);
+  if (kind === 'type') {
+    const refProblem = browserRefProblem(action.ref);
+    if (refProblem !== null) return refProblem;
+    const hasText = action.text !== undefined;
+    const hasSecret = action.secret !== undefined;
+    if (hasText === hasSecret) return 'type action needs exactly one of text or secret';
+    if (hasText) {
+      if (typeof action.text !== 'string') return 'type text must be a string';
+      if (action.text.length > BROWSER_LIMITS.maxTextLength) {
+        return `type text must be at most ${BROWSER_LIMITS.maxTextLength} characters`;
+      }
+      return null;
+    }
+    if (typeof action.secret !== 'string' || !BROWSER_SECRET_PATTERN.test(action.secret)) {
+      return 'type secret name must start with a letter and use letters, digits, underscore, dot or dash';
+    }
+    return null;
+  }
+  if (kind === 'press') {
+    const key = action.key;
+    if (typeof key !== 'string' || !(BROWSER_KEYS as readonly string[]).includes(key)) {
+      return `unknown key ${JSON.stringify(key)}`;
+    }
+    return null;
+  }
+  if (kind === 'scroll') {
+    const direction = action.direction;
+    if (typeof direction !== 'string' || !(BROWSER_SCROLL_DIRECTIONS as readonly string[]).includes(direction)) {
+      return 'scroll direction must be up or down';
+    }
+    if (action.amount !== undefined) {
+      const amount = action.amount;
+      if (!Number.isInteger(amount) || (amount as number) < 1 || (amount as number) > BROWSER_LIMITS.maxScrollPx) {
+        return `scroll amount must be an integer 1..${BROWSER_LIMITS.maxScrollPx}`;
+      }
+    }
+    return null;
+  }
+  return null;
+}
+
+/** Validate one provider observation; `null` means valid. */
+export function browserObservationProblem(raw: unknown): string | null {
+  if (!isPlainObject(raw)) return 'observation must be an object';
+  if (raw.schema !== BROWSER_SNAPSHOT_SCHEMA) return `observation schema must be ${BROWSER_SNAPSHOT_SCHEMA}`;
+  const url = raw.url;
+  if (typeof url !== 'string') return 'observation url must be a string';
+  if (url !== 'about:blank' && parseBrowserLocation(url) === null) {
+    return 'observation url must be about:blank or an http(s) URL';
+  }
+  if (typeof raw.title !== 'string') return 'observation title must be a string';
+  if (typeof raw.text !== 'string') return 'observation text must be a string';
+  if (typeof raw.truncated !== 'boolean') return 'observation truncated must be a boolean';
+  if (!Array.isArray(raw.nodes)) return 'observation nodes must be an array';
+  const seen = new Set<string>();
+  for (const [index, node] of raw.nodes.entries()) {
+    if (!isPlainObject(node)) return `observation node ${index} must be an object`;
+    for (const key of Object.keys(node).sort()) {
+      if (!BROWSER_NODE_FIELDS.includes(key)) return `observation node ${index} has unexpected field ${key}`;
+    }
+    if (typeof node.ref !== 'string' || !BROWSER_REF_PATTERN.test(node.ref)) {
+      return `observation node ${index} ref must look like e12`;
+    }
+    if (seen.has(node.ref)) return `observation node ${index} has duplicate node ref ${node.ref}`;
+    seen.add(node.ref);
+    if (!Number.isInteger(node.depth) || (node.depth as number) < 0) {
+      return `observation node ${index} depth must be a non-negative integer`;
+    }
+    if (typeof node.role !== 'string' || node.role === '') {
+      return `observation node ${index} role must be a non-empty string`;
+    }
+    if (typeof node.name !== 'string') return `observation node ${index} name must be a string`;
+    if (node.value !== undefined && typeof node.value !== 'string') {
+      return `observation node ${index} value must be a string`;
+    }
+    if (node.disabled !== undefined && typeof node.disabled !== 'boolean') {
+      return `observation node ${index} disabled must be a boolean`;
+    }
+  }
+  return null;
+}
+
+/** Clip text to a UTF-16 budget without leaving a lone high surrogate. */
+export function clipBrowserText(value: unknown, maxChars: number): { text: string; truncated: boolean } {
+  if (typeof value !== 'string') throw new TypeError('browser text must be a string');
+  if (!Number.isInteger(maxChars) || maxChars < 0) {
+    throw new TypeError('clipBrowserText maxChars must be a non-negative integer');
+  }
+  if (value.length <= maxChars) return { text: value, truncated: false };
+  let end = maxChars;
+  if (end > 0) {
+    const last = value.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  }
+  return { text: value.slice(0, end), truncated: true };
+}
+
+/** Origin of an http(s) URL, or `null` for any other input. */
+export function browserOrigin(raw: unknown): string | null {
+  return parseBrowserLocation(raw)?.origin ?? null;
+}
+
+export interface BrowserNodeMatch {
+  readonly node: BrowserNode;
+  readonly path: readonly BrowserNode[];
+}
+
+/** Search an observation's nodes for a case-insensitive substring. */
+export function findBrowserNodes(
+  nodes: readonly BrowserNode[],
+  query: string,
+  limit = 5,
+): BrowserNodeMatch[] {
+  if (!Array.isArray(nodes)) throw new TypeError('browser nodes must be an array');
+  if (typeof query !== 'string' || query === '') throw new TypeError('browser query must be a non-empty string');
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+    throw new TypeError('browser limit must be an integer 1..50');
+  }
+  const needle = query.toLowerCase();
+  const stack: BrowserNode[] = [];
+  const matches: BrowserNodeMatch[] = [];
+  for (const node of nodes) {
+    if (node.depth < stack.length) stack.length = node.depth;
+    const path = stack.slice();
+    const haystack = node.value === undefined
+      ? `${node.role}\n${node.name}`
+      : `${node.role}\n${node.name}\n${node.value}`;
+    if (haystack.toLowerCase().includes(needle)) {
+      matches.push(Object.freeze({ node, path: Object.freeze(path) }));
+      if (matches.length >= limit) break;
+    }
+    stack.push(node);
+  }
+  return matches;
+}

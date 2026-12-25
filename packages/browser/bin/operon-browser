@@ -1,0 +1,44 @@
+#!/usr/bin/env node
+// bin/operon-browser -- browser-axis probe.
+//
+// One JSON object on stdin, one JSON result on stdout:
+//   { "op": "probe" }     report the contract and resolved browser executable
+//   { "op": "contract" }  report the closed browser vocabulary
+// Malformed jobs exit 2; named refusals exit 1; success 0.
+
+import { readFileSync } from 'node:fs';
+import {
+  BROWSER_ACTIONS, BROWSER_KEYS, BROWSER_LIMITS, BROWSER_PROVIDER_CONTRACT, BROWSER_SNAPSHOT_SCHEMA,
+  findBrowserExecutable,
+} from '../dist/index.js';
+
+const output = (value, code) => {
+  process.stdout.write(`${JSON.stringify(value)}\n`);
+  process.exitCode = code;
+};
+const invalid = (message) => output({ ok: false, code: 'E_BROWSER_JOB_INVALID', message }, 2);
+
+let job;
+try {
+  job = JSON.parse(readFileSync(0, 'utf8'));
+} catch (error) {
+  invalid(`job is not valid JSON: ${error.message}`);
+}
+if (job !== undefined) {
+  if (job === null || typeof job !== 'object' || Array.isArray(job)) {
+    invalid('job must be an object');
+  } else if (job.op === 'probe') {
+    output({ ok: true, contract: BROWSER_PROVIDER_CONTRACT, executable: findBrowserExecutable() }, 0);
+  } else if (job.op === 'contract') {
+    output({
+      ok: true,
+      contract: BROWSER_PROVIDER_CONTRACT,
+      schema: BROWSER_SNAPSHOT_SCHEMA,
+      actions: [...BROWSER_ACTIONS],
+      keys: [...BROWSER_KEYS],
+      limits: { ...BROWSER_LIMITS },
+    }, 0);
+  } else {
+    invalid(`unknown op ${JSON.stringify(job.op)}`);
+  }
+}
