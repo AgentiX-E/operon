@@ -202,8 +202,43 @@ test('independent federation sites run a delegated skill on home and replay it a
     assert.equal(denied.ok, false);
     assert.equal(denied.code, 'E_SKILL_DELEGATE_DENIED');
     assert.equal(hitsOf(dir, 'mirror'), 0);
+
+    // A namespaced registration executes once on the promoted home.
+    const namespaced = await createBrowserAgentRuntime({
+      runId: 'run-federation-skill-ns',
+      program: {
+        dsl: 'federation-skill-ns',
+        digest: 'federation-skill-ns-1',
+        instructions: [{ pc: 0, id: 'n0', kind: 'call', tool: 'orders-api/orders.create', args: { amount: '5' } }],
+      },
+      transport: mirrorTransport,
+    }).run();
+    assert.equal(namespaced.ok, true, JSON.stringify(namespaced));
+    assert.equal(namespaced.counts.commits, 1);
+    assert.equal(hitsOf(dir, 'mirror'), 2);
+    assert.equal(readFileSync(join(dir, 'mirror.executions'), 'utf8').trim().split('\n').length, 1);
+
+    // Step-up and approval refusals keep their named codes and append nothing.
+    for (const [runId, item, code] of [
+      ['run-federation-skill-scoped', 'scoped', 'E_SKILL_DELEGATE_INSUFFICIENT_SCOPE'],
+      ['run-federation-skill-approval', 'approval', 'E_SKILL_DELEGATE_APPROVAL_REQUIRED'],
+    ] as const) {
+      const refused = await createBrowserAgentRuntime({
+        runId,
+        program: {
+          dsl: runId,
+          digest: `${runId}-1`,
+          instructions: [{ pc: 0, id: 'r0', kind: 'call', tool: 'orders.create', args: { item } }],
+        },
+        transport: mirrorTransport,
+      }).run();
+      assert.equal(refused.ok, false);
+      assert.equal(refused.code, code);
+      assert.equal(refused.counts.commits, 0);
+    }
+    assert.equal(hitsOf(dir, 'mirror'), 2);
     const mirrorEntries = await request(`${mirrorUrl}/federation/entries`);
-    assert.equal((mirrorEntries.json.entries as unknown[]).length, 1);
+    assert.equal((mirrorEntries.json.entries as unknown[]).length, 2);
   } finally {
     for (const child of children.reverse()) await child.stop();
     rmSync(dir, { recursive: true, force: true });

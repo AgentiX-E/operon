@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   API_SKILL_ERRORS, SKILL_DELEGATE_ERRORS, createSkillDelegateExecutor,
-  ingestApiSkill, composeSkill,
+  ingestApiSkill, composeSkill, hash,
 } from '../dist/index.js';
 
 const isInput = (err: unknown): boolean =>
@@ -191,6 +191,8 @@ test('the authorization gate sees merged args and session, and its refusals are 
   assert.equal(seen.length, 0);
   assert.deepEqual(calls[0], {
     tool: 'orders.create',
+    source: null,
+    digest: hash({ skill: SKILL, catalog: CATALOG }),
     args: { item: 'widget', amount: '5' },
     effect: request.effect,
     request,

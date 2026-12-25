@@ -99,8 +99,15 @@ const transport = {
 };
 
 const skillDelegate = createSkillDelegateExecutor({
-  tools: [{ tool: 'orders.create', skill, catalog, inputs: { item: 'widget' }, transport }],
-  authorize: (input) => input.sessionId === 'sess-cluster' && input.args.item !== 'forbidden',
+  tools: [
+    { tool: 'orders.create', skill, catalog, inputs: { item: 'widget' }, transport },
+    { tool: 'orders.create', source: 'orders-api', skill, catalog, inputs: { item: 'widget' }, transport },
+  ],
+  authorize: (input) => {
+    if (input.args.item === 'scoped') return { scope: ['orders:write'], resource: 'https://api.example.com' };
+    if (input.args.item === 'approval') return { approval: true, reason: 'manual review' };
+    return input.sessionId === 'sess-cluster' && input.args.item !== 'forbidden';
+  },
 });
 
 const storage = createNodeStorage({ file: join(dir, 'journal.json') });

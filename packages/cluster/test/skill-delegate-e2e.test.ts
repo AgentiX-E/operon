@@ -175,6 +175,53 @@ test('independent cluster and gateway processes execute a delegated skill once a
     assert.equal(denied.code, 'E_SKILL_DELEGATE_DENIED');
     assert.equal(denied.counts.commits, 0);
     assert.equal(hitsOf(dir), 2);
+
+    // A namespaced registration shares the bare tool name behind source/tool
+    // and executes once through the same cluster and gateway processes.
+    const namespaced = await createBrowserAgentRuntime({
+      runId: 'run-cluster-skill-ns',
+      program: {
+        dsl: 'cluster-skill-ns',
+        digest: 'cluster-skill-ns-1',
+        instructions: [{ pc: 0, id: 'n0', kind: 'call', tool: 'orders-api/orders.create', args: { amount: '5' } }],
+      },
+      transport,
+    }).run();
+    assert.equal(namespaced.ok, true, JSON.stringify(namespaced));
+    assert.equal(namespaced.counts.delegated, 1);
+    assert.equal(namespaced.counts.commits, 1);
+    const namespacedValue = namespaced.trace[0]!.value as Record<string, unknown>;
+    assert.equal(namespacedValue.schema, 'operon.apiskill.runtime/v1');
+    assert.equal(namespacedValue.calls, 2);
+    assert.equal(hitsOf(dir), 4);
+
+    // Step-up and approval refusals keep their named codes across the wire and
+    // never run the skill, append a journal entry or touch the API.
+    const scoped = await createBrowserAgentRuntime({
+      runId: 'run-cluster-skill-scoped',
+      program: {
+        dsl: 'cluster-skill-scoped',
+        digest: 'cluster-skill-scoped-1',
+        instructions: [{ pc: 0, id: 's0', kind: 'call', tool: 'orders.create', args: { item: 'scoped' } }],
+      },
+      transport,
+    }).run();
+    assert.equal(scoped.ok, false);
+    assert.equal(scoped.code, 'E_SKILL_DELEGATE_INSUFFICIENT_SCOPE');
+    assert.equal(scoped.counts.commits, 0);
+    const approval = await createBrowserAgentRuntime({
+      runId: 'run-cluster-skill-approval',
+      program: {
+        dsl: 'cluster-skill-approval',
+        digest: 'cluster-skill-approval-1',
+        instructions: [{ pc: 0, id: 'p0', kind: 'call', tool: 'orders.create', args: { item: 'approval' } }],
+      },
+      transport,
+    }).run();
+    assert.equal(approval.ok, false);
+    assert.equal(approval.code, 'E_SKILL_DELEGATE_APPROVAL_REQUIRED');
+    assert.equal(approval.counts.commits, 0);
+    assert.equal(hitsOf(dir), 4);
   } finally {
     if (gateway !== null) await gateway.stop();
     await cluster.stop();
