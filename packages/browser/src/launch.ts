@@ -19,7 +19,7 @@ export const BROWSER_BINARY_NAMES = Object.freeze([
 ] as const);
 
 const DEVTOOLS_LISTENING = /DevTools listening on (ws:\/\/\S+)/;
-const DEFAULT_LAUNCH_TIMEOUT_MS = 15000;
+const DEFAULT_LAUNCH_TIMEOUT_MS = 30000;
 const DEFAULT_VIEWPORT: BrowserViewport = Object.freeze({ width: 1280, height: 800 });
 const BROWSER_FLAGS = Object.freeze([
   '--headless=new',
