@@ -151,7 +151,7 @@ jobs:
             const report = JSON.parse(fs.readFileSync('browser-tasks-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `model ${cfg.model}; temperature ${cfg.temperature}; limit ${cfg.limit}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; actions ${cfg.maxActions}; nodes ${cfg.maxNodes}; text ${cfg.maxTextChars}; heal_selectors ${cfg.healSelectors}; launch timeout ${cfg.launchTimeoutMs}; system prompt SHA-256 ${cfg.systemPromptSha256}`, '');
+              `model ${cfg.model}; temperature ${cfg.temperature}; limit ${cfg.limit}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; actions ${cfg.maxActions}; nodes ${cfg.maxNodes}; text ${cfg.maxTextChars}; heal_selectors ${cfg.healSelectors}; launch timeout ${cfg.launchTimeoutMs}; no_sandbox ${cfg.noSandbox}; system prompt SHA-256 ${cfg.systemPromptSha256}`, '');
             if (report.arm) {
               const arm = report.arm;
               lines.push('| task | passed | error | steps | tool calls | tool errors | actions | observations | healed | secrets typed |',
