@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs';
 import {
   BROWSER_ACTIONS, BROWSER_KEYS, BROWSER_LIMITS, BROWSER_PROVIDER_CONTRACT, BROWSER_SNAPSHOT_SCHEMA,
-  findBrowserExecutable,
+  findBrowserExecutable, findWebDriverExecutable,
 } from '../dist/index.js';
 
 const output = (value, code) => {
@@ -28,7 +28,17 @@ if (job !== undefined) {
   if (job === null || typeof job !== 'object' || Array.isArray(job)) {
     invalid('job must be an object');
   } else if (job.op === 'probe') {
-    output({ ok: true, contract: BROWSER_PROVIDER_CONTRACT, executable: findBrowserExecutable() }, 0);
+    output({
+      ok: true,
+      contract: BROWSER_PROVIDER_CONTRACT,
+      executable: findBrowserExecutable(),
+      drivers: {
+        chrome: findWebDriverExecutable({ browser: 'chrome' }),
+        firefox: findWebDriverExecutable({ browser: 'firefox' }),
+        safari: findWebDriverExecutable({ browser: 'safari' }),
+        edge: findWebDriverExecutable({ browser: 'edge' }),
+      },
+    }, 0);
   } else if (job.op === 'contract') {
     output({
       ok: true,

@@ -7,9 +7,12 @@ import { BROWSER_ERRORS } from '@agentix-e/operon-specs';
 import {
   BROWSER_BINARY_NAMES,
   BrowserError,
+  WEBDRIVER_DRIVER_NAMES,
   browserArgs,
   findBrowserExecutable,
+  findWebDriverExecutable,
   launchBrowserProcess,
+  launchWebDriverProcess,
 } from '../dist/index.js';
 
 function scratchDir(prefix: string): string {
@@ -203,6 +206,158 @@ test('launchBrowserProcess names timeout and early-exit failures', async () => {
       assert.match(error.message, /exited before listening \(code null, signal SIGTERM\)/);
       return true;
     });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('findWebDriverExecutable honours OPERON_WEBDRIVER_BIN then driver names', () => {
+  const dir = scratchDir('operon-webdriver-find-');
+  try {
+    const explicit = executableScript(dir, 'explicit-driver', '');
+    const chrome = executableScript(dir, 'chromedriver', '');
+    const firefox = executableScript(dir, 'geckodriver', '');
+    assert.deepEqual(WEBDRIVER_DRIVER_NAMES.chrome, ['chromedriver']);
+    assert.deepEqual(WEBDRIVER_DRIVER_NAMES.firefox, ['geckodriver']);
+    assert.deepEqual(WEBDRIVER_DRIVER_NAMES.safari, ['safaridriver']);
+    assert.deepEqual(WEBDRIVER_DRIVER_NAMES.edge, ['msedgedriver']);
+    assert.equal(findWebDriverExecutable({
+      env: { OPERON_WEBDRIVER_BIN: explicit, PATH: '' },
+    }), explicit);
+    assert.equal(findWebDriverExecutable({
+      env: { OPERON_WEBDRIVER_BIN: join(dir, 'missing'), PATH: dir },
+    }), chrome);
+    assert.equal(findWebDriverExecutable({ browser: 'firefox', env: { PATH: dir } }), firefox);
+    assert.equal(findWebDriverExecutable({ browser: 'edge', env: { PATH: dir } }), null);
+    assert.equal(findWebDriverExecutable({ browser: 'unknown', env: { PATH: dir } }), null);
+    assert.equal(findWebDriverExecutable({ env: { PATH: '' } }), null);
+    assert.equal(findWebDriverExecutable({
+      env: { PATH: '' },
+      names: ['explicit-driver'],
+      browser: 'chrome',
+    }), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('launchWebDriverProcess starts a driver, waits for readiness and cleans up', async () => {
+  const dir = scratchDir('operon-webdriver-launch-');
+  try {
+    const driverBody = [
+      "const http = require('node:http');",
+      "const port = Number((process.argv.find((a) => a.startsWith('--port=')) || '').slice('--port='.length));",
+      'let calls = 0;',
+      "http.createServer((req, res) => {",
+      "  res.setHeader('content-type', 'application/json');",
+      "  if (req.url === '/status') { calls += 1; res.end(JSON.stringify({ value: { ready: calls > 1 } })); return; }",
+      "  res.end(JSON.stringify({ value: null }));",
+      "}).listen(port, '127.0.0.1');",
+    ].join('\n');
+    const driver = executableScript(dir, 'chromedriver', driverBody);
+    const launched = await launchWebDriverProcess({ executable: driver, extraArgs: ['--verbose'] });
+    try {
+      assert.equal(launched.executable, driver);
+      assert.equal(typeof launched.port, 'number');
+      assert.equal(launched.endpoint, `http://127.0.0.1:${launched.port}`);
+      assert.equal(typeof launched.pid, 'number');
+      assert.deepEqual([...launched.args], [`--port=${launched.port}`, '--verbose']);
+      const status = await fetch(`${launched.endpoint}/status`).then((response) => response.json()) as {
+        value: { ready: boolean };
+      };
+      assert.equal(status.value.ready, true);
+    } finally {
+      await launched.close();
+      await launched.close();
+    }
+    assert.throws(() => process.kill(launched.pid as number, 0));
+
+    const fixed = await launchWebDriverProcess({
+      env: { OPERON_WEBDRIVER_BIN: driver, PATH: process.env.PATH ?? '' },
+      port: 39123,
+    });
+    assert.equal(fixed.endpoint, 'http://127.0.0.1:39123');
+    assert.equal(fixed.args[0], '--port=39123');
+    await fixed.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('launchWebDriverProcess reports missing, unlaunchable, exiting and silent drivers', async () => {
+  await assert.rejects(launchWebDriverProcess({ browser: 'chrome', env: { PATH: '' } }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.BINARY_NOT_FOUND);
+    assert.match(error.message, /set OPERON_WEBDRIVER_BIN/);
+    return true;
+  });
+  const dir = scratchDir('operon-webdriver-fail-');
+  try {
+    const plain = join(dir, 'plain-driver');
+    writeFileSync(plain, 'not executable');
+    await assert.rejects(launchWebDriverProcess({ executable: plain }), (error: BrowserError) => {
+      assert.equal(error.code, BROWSER_ERRORS.LAUNCH_FAILED);
+      assert.match(error.message, /is not executable/);
+      return true;
+    });
+    const crashing = executableScript(dir, 'crashing-driver', "process.stderr.write('driver exploded\\n'); process.exit(3);");
+    await assert.rejects(
+      launchWebDriverProcess({ executable: crashing, timeoutMs: 2000 }),
+      (error: BrowserError) => {
+        assert.equal(error.code, BROWSER_ERRORS.LAUNCH_FAILED);
+        assert.match(error.message, /exited before reporting ready/);
+        assert.match(error.message, /driver exploded/);
+        return true;
+      },
+    );
+    const silent = executableScript(dir, 'silent-driver', [
+      "const http = require('node:http');",
+      "const port = Number((process.argv.find((a) => a.startsWith('--port=')) || '').slice('--port='.length));",
+      "http.createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ value: { ready: false } })); }).listen(port, '127.0.0.1');",
+      "process.stderr.write('still waiting\\n');",
+    ].join('\n'));
+    await assert.rejects(
+      launchWebDriverProcess({ executable: silent, timeoutMs: 300 }),
+      (error: BrowserError) => {
+        assert.equal(error.code, BROWSER_ERRORS.LAUNCH_TIMEOUT);
+        assert.match(error.message, /did not report ready within 300 ms/);
+        return true;
+      },
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('launchWebDriverProcess tolerates a driver whose readiness probe fails transiently', async () => {
+  const dir = scratchDir('operon-webdriver-ready-');
+  try {
+    const driver = executableScript(dir, 'flaky-driver', [
+      "const http = require('node:http');",
+      "const port = Number((process.argv.find((a) => a.startsWith('--port=')) || '').slice('--port='.length));",
+      'let n = 0;',
+      'http.createServer((req, res) => {',
+      "  if (req.url === '/status') {",
+      '    n += 1;',
+      "    if (n === 1) { res.writeHead(503); res.end('down'); return; }",
+      '    if (n === 2) { req.socket.destroy(); return; }',
+      "    res.setHeader('content-type', 'application/json');",
+      "    if (n === 3) { res.end(JSON.stringify({ value: {} })); return; }",
+      "    res.end(JSON.stringify({ value: { ready: true } }));",
+      '    return;',
+      '  }',
+      "  res.end(JSON.stringify({ value: null }));",
+      "}).listen(port, '127.0.0.1');",
+    ].join('\n'));
+    const launched = await launchWebDriverProcess({ executable: driver, timeoutMs: 5000 });
+    try {
+      assert.equal(typeof launched.port, 'number');
+      const status = await fetch(`${launched.endpoint}/status`).then((response) => response.json()) as {
+        value: { ready: boolean };
+      };
+      assert.equal(status.value.ready, true);
+    } finally {
+      await launched.close();
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

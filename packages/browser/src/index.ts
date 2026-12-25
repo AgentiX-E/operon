@@ -32,8 +32,16 @@ export type {
   CdpBrowserProvider, CdpBrowserProviderOptions,
 } from './cdp.js';
 export {
+  createWebDriverBrowserProvider, WEBDRIVER_SNAPSHOT_SCRIPT,
+} from './webdriver.js';
+export type {
+  WebDriverBrowserProvider, WebDriverBrowserProviderOptions,
+} from './webdriver.js';
+export {
   findBrowserExecutable, browserArgs, launchBrowserProcess, BROWSER_BINARY_NAMES,
+  findWebDriverExecutable, launchWebDriverProcess, WEBDRIVER_DRIVER_NAMES,
 } from './launch.js';
 export type {
   FindBrowserOptions, BrowserArgsOptions, BrowserLaunchOptions, LaunchedBrowser,
+  FindWebDriverOptions, WebDriverLaunchOptions, LaunchedWebDriver,
 } from './launch.js';

@@ -15,7 +15,7 @@
   "engines": {
     "node": ">=20"
   },
-  "description": "Operon browser axis: provider-neutral page-control runtime with bounded observations, element references, secret redaction and a chained action trace, plus a dependency-free Chrome DevTools Protocol provider and headless browser launcher.",
+  "description": "Operon browser axis: provider-neutral page-control runtime with bounded observations, element references, secret redaction and a chained action trace, plus a dependency-free Chrome DevTools Protocol provider, a W3C WebDriver provider for CDP-disabled Chrome and other browsers, and headless browser and driver launchers.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
