@@ -1998,8 +1998,9 @@ export const BROWSER_PROVIDER_CONTRACT = 'operon.browser.provider/1' as const;
 export const BROWSER_SNAPSHOT_SCHEMA = 'operon.browser.snapshot/1' as const;
 
 export const BROWSER_ACTIONS = Object.freeze([
-  'navigate', 'click', 'type', 'press', 'scroll', 'back',
+  'navigate', 'click', 'type', 'press', 'scroll', 'back', 'tab',
 ] as const);
+export const BROWSER_TAB_OPS = Object.freeze(['open', 'switch', 'close'] as const);
 export const BROWSER_KEYS = Object.freeze([
   'Enter', 'Tab', 'Escape', 'Backspace', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight',
 ] as const);
@@ -2013,6 +2014,7 @@ export const BROWSER_LIMITS = Object.freeze({
   actionTimeoutMs: 5000,
   maxTextLength: 1000,
   maxScrollPx: 5000,
+  maxTabs: 8,
   minViewport: { width: 320, height: 240 },
   maxViewport: { width: 1920, height: 1200 },
 } as const);
@@ -2041,6 +2043,7 @@ export const BROWSER_ERRORS = Object.freeze({
 export type BrowserActionKind = (typeof BROWSER_ACTIONS)[number];
 export type BrowserKey = (typeof BROWSER_KEYS)[number];
 export type BrowserScrollDirection = (typeof BROWSER_SCROLL_DIRECTIONS)[number];
+export type BrowserTabOp = (typeof BROWSER_TAB_OPS)[number];
 
 export interface BrowserNavigateAction {
   readonly kind: 'navigate';
@@ -2068,13 +2071,30 @@ export interface BrowserScrollAction {
 export interface BrowserBackAction {
   readonly kind: 'back';
 }
+export interface BrowserTabOpenAction {
+  readonly kind: 'tab';
+  readonly op: 'open';
+  readonly url: string;
+}
+export interface BrowserTabSwitchAction {
+  readonly kind: 'tab';
+  readonly op: 'switch';
+  readonly index: number;
+}
+export interface BrowserTabCloseAction {
+  readonly kind: 'tab';
+  readonly op: 'close';
+  readonly index: number;
+}
+export type BrowserTabAction = BrowserTabOpenAction | BrowserTabSwitchAction | BrowserTabCloseAction;
 export type BrowserAction =
   | BrowserNavigateAction
   | BrowserClickAction
   | BrowserTypeAction
   | BrowserPressAction
   | BrowserScrollAction
-  | BrowserBackAction;
+  | BrowserBackAction
+  | BrowserTabAction;
 
 export interface BrowserNode {
   readonly ref: string;
@@ -2123,6 +2143,7 @@ const BROWSER_ACTION_FIELDS: Readonly<Record<string, readonly string[]>> = Objec
   press: ['kind', 'key'],
   scroll: ['kind', 'direction', 'amount'],
   back: ['kind'],
+  tab: ['kind', 'op', 'url', 'index'],
 });
 const BROWSER_REF_PATTERN = /^e[1-9]\d{0,5}$/;
 const BROWSER_SECRET_PATTERN = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
@@ -2252,6 +2273,26 @@ export function browserActionProblem(action: unknown): string | null {
       if (!Number.isInteger(amount) || (amount as number) < 1 || (amount as number) > BROWSER_LIMITS.maxScrollPx) {
         return `scroll amount must be an integer 1..${BROWSER_LIMITS.maxScrollPx}`;
       }
+    }
+    return null;
+  }
+  if (kind === 'tab') {
+    const op = action.op;
+    if (typeof op !== 'string' || !(BROWSER_TAB_OPS as readonly string[]).includes(op)) {
+      return 'tab op must be open, switch or close';
+    }
+    if (op === 'open') {
+      if (action.index !== undefined) return 'tab open does not take an index';
+      const url = action.url;
+      if (typeof url !== 'string' || url === '') return 'tab open url must be a non-empty string';
+      const location = parseBrowserLocation(url);
+      if (location === null) return 'tab open url must be a valid http or https URL';
+      return location.credentials ? 'tab open url must not carry credentials' : null;
+    }
+    if (action.url !== undefined) return `tab ${op} does not take a url`;
+    const index = action.index;
+    if (!Number.isInteger(index) || (index as number) < 0 || (index as number) > BROWSER_LIMITS.maxTabs - 1) {
+      return `tab index must be an integer 0..${BROWSER_LIMITS.maxTabs - 1}`;
     }
     return null;
   }

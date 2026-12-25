@@ -343,14 +343,25 @@ export function createCdpPageSession(options: CdpPageSessionOptions): BrowserSes
   const loadTimeoutMs = options.loadTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
   const settleMs = options.settleMs ?? SETTLE_MS;
   const loadPollMs = options.loadPollMs ?? LOAD_POLL_MS;
+  interface CdpTab {
+    readonly targetId: string;
+    readonly sessionId: string;
+    refs: Map<string, number>;
+  }
   let closed = false;
-  let refs = new Map<string, number>();
+  const tabs: CdpTab[] = [{
+    targetId: options.targetId,
+    sessionId: options.sessionId,
+    refs: new Map<string, number>(),
+  }];
+  let current = 0;
 
   const ensureOpen = (): void => {
     if (closed) throw new BrowserError(BROWSER_ERRORS.SESSION_CLOSED, 'browser page session is closed');
   };
+  const currentTab = (): CdpTab => tabs[current] as CdpTab;
   const send = (method: string, params: CdpParams): Promise<Record<string, unknown>> =>
-    options.client.send(method, params, options.sessionId);
+    options.client.send(method, params, currentTab().sessionId);
 
   const evaluate = async (expression: string): Promise<unknown> => {
     const response = await send('Runtime.evaluate', { expression, returnByValue: true });
@@ -414,7 +425,7 @@ export function createCdpPageSession(options: CdpPageSessionOptions): BrowserSes
   };
 
   const clickRef = async (ref: string): Promise<void> => {
-    const backendNodeId = refs.get(ref);
+    const backendNodeId = currentTab().refs.get(ref);
     if (backendNodeId === undefined) {
       throw new BrowserError(BROWSER_ERRORS.ELEMENT_MISSING, `element ref ${ref} is not in the current page snapshot`);
     }
@@ -469,12 +480,62 @@ export function createCdpPageSession(options: CdpPageSessionOptions): BrowserSes
     await waitForLoad();
   };
 
+  const configureTab = async (sessionId: string): Promise<void> => {
+    await options.client.send('Emulation.setDeviceMetricsOverride', {
+      width: viewport.width,
+      height: viewport.height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    }, sessionId);
+    await options.client.send('Page.enable', {}, sessionId);
+    await options.client.send('Accessibility.enable', {}, sessionId);
+  };
+
+  const openTab = async (url: string): Promise<void> => {
+    const created = await options.client.send('Target.createTarget', { url });
+    const targetId = String(created.targetId);
+    const attached = await options.client.send('Target.attachToTarget', { targetId, flatten: true });
+    const sessionId = String(attached.sessionId);
+    await configureTab(sessionId);
+    tabs.push({ targetId, sessionId, refs: new Map<string, number>() });
+    current = tabs.length - 1;
+  };
+
+  const switchTab = async (index: number): Promise<void> => {
+    const tab = tabs[index];
+    if (tab === undefined) {
+      throw new BrowserError(BROWSER_ERRORS.CDP_ERROR, `tab index ${index} does not exist; ${tabs.length} tabs are open`);
+    }
+    if (index !== current) {
+      await options.client.send('Target.activateTarget', { targetId: tab.targetId });
+      current = index;
+    }
+  };
+
+  const closeTab = async (index: number): Promise<void> => {
+    const tab = tabs[index];
+    if (tab === undefined) {
+      throw new BrowserError(BROWSER_ERRORS.CDP_ERROR, `tab index ${index} does not exist; ${tabs.length} tabs are open`);
+    }
+    if (tabs.length === 1) {
+      throw new BrowserError(BROWSER_ERRORS.CDP_ERROR, 'cannot close the last remaining tab');
+    }
+    await options.client.send('Target.closeTarget', { targetId: tab.targetId });
+    tabs.splice(index, 1);
+    if (index < current) {
+      current -= 1;
+    } else if (index === current) {
+      current = Math.min(index, tabs.length - 1);
+      await options.client.send('Target.activateTarget', { targetId: currentTab().targetId });
+    }
+  };
+
   const observe = async (): Promise<BrowserObservation> => {
     ensureOpen();
     const info = await readPageInfo();
     const tree = await send('Accessibility.getFullAXTree', {});
     const built = buildObservationNodes(tree.nodes, maxNodes);
-    refs = new Map(built.refs);
+    currentTab().refs = new Map(built.refs);
     const title = clipBrowserText(info.title, BROWSER_LIMITS.maxNameChars);
     const text = clipBrowserText(info.text, maxTextChars);
     return Object.freeze({
@@ -496,6 +557,19 @@ export function createCdpPageSession(options: CdpPageSessionOptions): BrowserSes
       ensureOpen();
       if (action.kind === 'navigate') {
         await goto(action.url);
+        return observe();
+      }
+      if (action.kind === 'tab') {
+        if (action.op === 'open') {
+          await openTab(action.url);
+          await settle();
+        } else if (action.op === 'switch') {
+          await switchTab(action.index);
+          await settle();
+        } else {
+          await closeTab(action.index);
+          await settle();
+        }
         return observe();
       }
       if (action.kind === 'click') {
@@ -534,7 +608,9 @@ export function createCdpPageSession(options: CdpPageSessionOptions): BrowserSes
     async close(): Promise<void> {
       if (closed) return;
       closed = true;
-      await options.client.send('Target.closeTarget', { targetId: options.targetId });
+      for (const tab of tabs) {
+        await options.client.send('Target.closeTarget', { targetId: tab.targetId });
+      }
     },
   };
 }

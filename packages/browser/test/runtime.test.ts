@@ -295,6 +295,10 @@ test('act validates actions and enforces origin policy before any provider call'
     runner.act({ kind: 'navigate', url: 'https://elsewhere.test/' }),
     (error: BrowserError) => error.code === BROWSER_ERRORS.ORIGIN_NOT_ALLOWED,
   );
+  await assert.rejects(
+    runner.act({ kind: 'tab', op: 'open', url: 'https://elsewhere.test/' }),
+    (error: BrowserError) => error.code === BROWSER_ERRORS.ORIGIN_NOT_ALLOWED,
+  );
   assert.equal(fixture.actions.length, 0);
   assert.deepEqual(runner.stats(), { actions: 0, observations: 0, failures: 0, secretsTyped: 0, healed: 0 });
 
@@ -394,6 +398,9 @@ test('act maps every closed action to the provider and summarizes it in the trac
   await runner.act({ kind: 'scroll', direction: 'down' });
   await runner.act({ kind: 'scroll', direction: 'up', amount: 120 });
   await runner.act({ kind: 'back' });
+  await runner.act({ kind: 'tab', op: 'open', url: 'https://example.com/b' });
+  await runner.act({ kind: 'tab', op: 'switch', index: 0 });
+  await runner.act({ kind: 'tab', op: 'close', index: 1 });
   assert.deepEqual(fixture.actions, [
     { kind: 'navigate', url: 'https://example.com/a' },
     { kind: 'click', ref: 'e1' },
@@ -402,6 +409,9 @@ test('act maps every closed action to the provider and summarizes it in the trac
     { kind: 'scroll', direction: 'down', amount: 600 },
     { kind: 'scroll', direction: 'up', amount: 120 },
     { kind: 'back' },
+    { kind: 'tab', op: 'open', url: 'https://example.com/b' },
+    { kind: 'tab', op: 'switch', index: 0 },
+    { kind: 'tab', op: 'close', index: 1 },
   ]);
   assert.deepEqual(runner.trace().map((entry) => entry.action), [
     'navigate https://example.com/a',
@@ -411,8 +421,11 @@ test('act maps every closed action to the provider and summarizes it in the trac
     'scroll down 600',
     'scroll up 120',
     'back',
+    'tab open https://example.com/b',
+    'tab switch 0',
+    'tab close 1',
   ]);
-  assert.deepEqual(runner.trace().map((entry) => entry.index), [0, 1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(runner.trace().map((entry) => entry.index), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 });
 
 test('act enforces the action budget and blocks observations that leave allowed origins', async () => {

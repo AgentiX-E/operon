@@ -610,3 +610,81 @@ test('CDP provider validates options and lifecycle before connecting', async () 
   });
   assert.equal(BROWSER_TRACE_GENESIS.length, 64);
 });
+
+test('page session opens, switches and closes tabs with isolated references', async () => {
+  let targets = 0;
+  let sessions = 0;
+  const scripted = scriptedClient(baseHandlers({
+    'Target.createTarget': () => ({ targetId: `T${targets += 1}` }),
+    'Target.attachToTarget': () => ({ sessionId: `S${sessions += 1}` }),
+    'Emulation.setDeviceMetricsOverride': () => ({}),
+    'Page.enable': () => ({}),
+    'Accessibility.enable': () => ({}),
+    'Target.activateTarget': () => ({}),
+    'Target.closeTarget': () => ({}),
+    'DOM.scrollIntoViewIfNeeded': () => ({}),
+    'DOM.getBoxModel': () => ({ model: { content: [0, 0, 10, 0, 10, 10, 0, 10] } }),
+    'Input.dispatchMouseEvent': () => ({}),
+  }));
+  const session = createCdpPageSession({
+    client: scripted.client,
+    targetId: 'TARGET',
+    sessionId: 'SESSION',
+    settleMs: 0,
+    loadPollMs: 1,
+    loadTimeoutMs: 50,
+  });
+  await session.observe();
+  const opened = await session.act({ kind: 'tab', op: 'open', url: 'https://example.test/two' });
+  assert.equal(opened.url, 'https://example.test/');
+  const create = scripted.calls.find((call) => call.method === 'Target.createTarget');
+  assert.deepEqual(create?.params, { url: 'https://example.test/two' });
+  assert.equal(create?.sessionId, undefined);
+  const attach = scripted.calls.find((call) => call.method === 'Target.attachToTarget');
+  assert.deepEqual(attach?.params, { targetId: 'T1', flatten: true });
+  assert.equal(scripted.calls.find((call) => call.method === 'Emulation.setDeviceMetricsOverride')?.sessionId, 'S1');
+  assert.equal(scripted.calls.filter((call) => call.method === 'Accessibility.getFullAXTree').at(-1)?.sessionId, 'S1');
+  await session.act({ kind: 'click', ref: 'e1' });
+  assert.equal(scripted.calls.filter((call) => call.method === 'Input.dispatchMouseEvent').at(-1)?.sessionId, 'S1');
+
+  const actsBefore = scripted.calls.filter((call) => call.method === 'Target.activateTarget').length;
+  await session.act({ kind: 'tab', op: 'switch', index: 1 });
+  assert.equal(scripted.calls.filter((call) => call.method === 'Target.activateTarget').length, actsBefore);
+  await session.act({ kind: 'tab', op: 'switch', index: 0 });
+  assert.deepEqual(
+    scripted.calls.filter((call) => call.method === 'Target.activateTarget').at(-1)?.params,
+    { targetId: 'TARGET' },
+  );
+  assert.equal(scripted.calls.filter((call) => call.method === 'Accessibility.getFullAXTree').at(-1)?.sessionId, 'SESSION');
+  await session.act({ kind: 'click', ref: 'e1' });
+  assert.equal(scripted.calls.filter((call) => call.method === 'Input.dispatchMouseEvent').at(-1)?.sessionId, 'SESSION');
+
+  await assert.rejects(
+    session.act({ kind: 'tab', op: 'switch', index: 5 }),
+    (error: BrowserError) => error.code === BROWSER_ERRORS.CDP_ERROR && /does not exist/.test(error.message),
+  );
+  await session.act({ kind: 'tab', op: 'close', index: 0 });
+  assert.deepEqual(
+    scripted.calls.filter((call) => call.method === 'Target.closeTarget').map((call) => call.params),
+    [{ targetId: 'TARGET' }],
+  );
+  assert.deepEqual(
+    scripted.calls.filter((call) => call.method === 'Target.activateTarget').at(-1)?.params,
+    { targetId: 'T1' },
+  );
+  assert.equal(scripted.calls.filter((call) => call.method === 'Accessibility.getFullAXTree').at(-1)?.sessionId, 'S1');
+
+  await session.act({ kind: 'tab', op: 'open', url: 'https://example.test/three' });
+  await session.act({ kind: 'tab', op: 'close', index: 0 });
+  assert.equal(scripted.calls.filter((call) => call.method === 'Accessibility.getFullAXTree').at(-1)?.sessionId, 'S2');
+  await assert.rejects(
+    session.act({ kind: 'tab', op: 'close', index: 4 }),
+    (error: BrowserError) => error.code === BROWSER_ERRORS.CDP_ERROR,
+  );
+  await assert.rejects(
+    session.act({ kind: 'tab', op: 'close', index: 0 }),
+    (error: BrowserError) => error.code === BROWSER_ERRORS.CDP_ERROR && /last remaining tab/.test(error.message),
+  );
+  await session.close();
+  assert.equal(scripted.calls.filter((call) => call.method === 'Target.closeTarget').length, 3);
+});

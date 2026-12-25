@@ -7,7 +7,8 @@ const zero = specs.BROWSER_ERRORS;
 test('browser contract exposes frozen closed vocabularies', () => {
   assert.equal(specs.BROWSER_PROVIDER_CONTRACT, 'operon.browser.provider/1');
   assert.equal(specs.BROWSER_SNAPSHOT_SCHEMA, 'operon.browser.snapshot/1');
-  assert.deepEqual([...specs.BROWSER_ACTIONS], ['navigate', 'click', 'type', 'press', 'scroll', 'back']);
+  assert.deepEqual([...specs.BROWSER_ACTIONS], ['navigate', 'click', 'type', 'press', 'scroll', 'back', 'tab']);
+  assert.deepEqual([...specs.BROWSER_TAB_OPS], ['open', 'switch', 'close']);
   assert.deepEqual([...specs.BROWSER_KEYS], [
     'Enter', 'Tab', 'Escape', 'Backspace', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight',
   ]);
@@ -20,6 +21,7 @@ test('browser contract exposes frozen closed vocabularies', () => {
     actionTimeoutMs: 5000,
     maxTextLength: 1000,
     maxScrollPx: 5000,
+    maxTabs: 8,
     minViewport: { width: 320, height: 240 },
     maxViewport: { width: 1920, height: 1200 },
   });
@@ -92,6 +94,20 @@ test('browserActionProblem accepts every closed action shape', () => {
   assert.equal(specs.browserActionProblem({ kind: 'scroll', direction: 'up', amount: 5000 }), null);
   assert.equal(specs.browserActionProblem({ kind: 'back' }), null);
 });
+
+  assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'open', url: 'https://example.com/a' }), null);
+  assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'switch', index: 0 }), null);
+  assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'close', index: 7 }), null);
+  assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'clone', index: 0 }), 'tab op must be open, switch or close');
+  assert.equal(specs.browserActionProblem({ kind: 'tab', op: 5 }), 'tab op must be open, switch or close');
+  assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'open', url: 'https://x.test/', index: 1 }), 'tab open does not take an index');
+  assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'open' }), 'tab open url must be a non-empty string');
+  assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'open', url: 'javascript:alert(1)' }), 'tab open url must be a valid http or https URL');
+  assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'open', url: 'https://u:p@x.test/' }), 'tab open url must not carry credentials');
+  assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'switch', index: 0, url: 'https://x.test/' }), 'tab switch does not take a url');
+  assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'close', index: 8 }), 'tab index must be an integer 0..7');
+  assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'switch', index: -1 }), 'tab index must be an integer 0..7');
+  assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'switch', index: 1.5 }), 'tab index must be an integer 0..7');
 
 test('browserActionProblem rejects malformed actions with attributable messages', () => {
   assert.match(specs.browserActionProblem(null) ?? '', /action must be an object/);
