@@ -197,7 +197,7 @@ export function createGatewayServer(input: GatewayServerOptions = {}): GatewaySe
         res.end(encodeStream(result.body as unknown as EncodableStream));
         return;
       }
-      res.writeHead(result.status, { 'content-type': 'application/json' });
+      res.writeHead(result.status, { ...result.headers, 'content-type': 'application/json' });
       res.end(JSON.stringify(result.body));
     } catch {
       res.writeHead(500, { 'content-type': 'application/json' });

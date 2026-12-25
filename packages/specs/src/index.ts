@@ -2479,3 +2479,218 @@ export function findBrowserNodes(
   }
   return matches;
 }
+
+// ── OAuth-style authorization boundary (RFC 6750 / RFC 8707 / RFC 9728) ─────
+
+export const OAUTH_PROTECTED_RESOURCE_PATH = '/.well-known/oauth-protected-resource' as const;
+
+export const AUTH_CHALLENGE_ERRORS = Object.freeze([
+  'invalid_request', 'invalid_token', 'insufficient_scope',
+] as const);
+
+export type AuthChallengeError = (typeof AUTH_CHALLENGE_ERRORS)[number];
+
+export const AUTH_CHALLENGE_LIMITS = Object.freeze({
+  realmChars: 64,
+  descriptionChars: 256,
+  scopeTokens: 16,
+  scopeTokenChars: 128,
+  resourceUrlChars: 2048,
+  authorizationServers: 8,
+});
+
+// RFC 6749 §3.3 NQCHAR: visible ASCII except double quote and backslash.
+const AUTH_VISIBLE_TOKEN = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
+// A quoted description additionally permits spaces.
+const AUTH_DESCRIPTION_TEXT = /^[\x20\x21\x23-\x5b\x5d-\x7e]+$/;
+// An absolute http(s) resource identifier: optional path and query, never a
+// fragment, credentials, whitespace, quote or backslash.
+const AUTH_RESOURCE_URL = /^(https?):\/\/([^/?#@\s\\"]+)(\/[^?#\s\\"]*)?(\?[^#\s\\"]*)?$/;
+
+const PROTECTED_RESOURCE_FIELDS: readonly string[] = Object.freeze([
+  'resource', 'authorizationServers', 'scopesSupported', 'resourceDocumentation',
+]);
+const BEARER_CHALLENGE_FIELDS: readonly string[] = Object.freeze([
+  'realm', 'error', 'errorDescription', 'scope', 'resourceMetadata',
+]);
+
+/** RFC 6749 §3.3 scope-token: 1..128 visible ASCII without double quote or backslash. */
+export function isScopeToken(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0
+    && value.length <= AUTH_CHALLENGE_LIMITS.scopeTokenChars && AUTH_VISIBLE_TOKEN.test(value);
+}
+
+/** Validate a closed 1..16 list of unique scope tokens, or `null`. */
+export function normalizeScopes(input: unknown): readonly string[] | null {
+  if (!Array.isArray(input) || input.length === 0 || input.length > AUTH_CHALLENGE_LIMITS.scopeTokens) {
+    return null;
+  }
+  const seen = new Set<string>();
+  const scopes: string[] = [];
+  for (const item of input) {
+    if (!isScopeToken(item) || seen.has(item)) return null;
+    seen.add(item);
+    scopes.push(item);
+  }
+  return Object.freeze(scopes);
+}
+
+interface ParsedResourceUrl {
+  readonly resource: string;
+  readonly origin: string;
+  readonly path: string;
+  readonly query: string;
+}
+
+function parseResourceUrl(value: unknown): ParsedResourceUrl | null {
+  if (typeof value !== 'string' || value.length === 0
+    || value.length > AUTH_CHALLENGE_LIMITS.resourceUrlChars) {
+    return null;
+  }
+  const match = AUTH_RESOURCE_URL.exec(value);
+  if (match === null) return null;
+  const scheme = match[1] as string;
+  const authority = match[2] as string;
+  const location = parseBrowserLocation(`${scheme}://${authority}`);
+  if (location === null) return null;
+  return Object.freeze({
+    resource: value, origin: location.origin, path: match[3] ?? '', query: match[4] ?? '',
+  });
+}
+
+/**
+ * RFC 9728 §3.1 metadata URL for a protected resource identifier: the
+ * well-known path is inserted between the origin and the resource path.
+ */
+export function protectedResourceMetadataUrl(resource: unknown): string | null {
+  const parsed = parseResourceUrl(resource);
+  if (parsed === null) return null;
+  const path = parsed.path === '' || parsed.path === '/' ? '' : parsed.path;
+  return `${parsed.origin}${OAUTH_PROTECTED_RESOURCE_PATH}${path}${parsed.query}`;
+}
+
+export interface BearerChallengeInput {
+  readonly realm: string;
+  readonly error?: AuthChallengeError;
+  readonly errorDescription?: string;
+  readonly scope?: readonly string[];
+  readonly resourceMetadata?: string;
+}
+
+/**
+ * Render one RFC 6750 `WWW-Authenticate` bearer challenge in a fixed parameter
+ * order (`realm`, `error`, `error_description`, `scope`, `resource_metadata`).
+ * `scope` is only meaningful with `insufficient_scope` and is space-delimited.
+ */
+export function buildBearerChallenge(input: BearerChallengeInput): string {
+  const raw: unknown = input;
+  if (!isPlainObject(raw) || Array.isArray(raw)) throw new TypeError('bearer challenge must be an object');
+  for (const key of Object.keys(raw)) {
+    if (!BEARER_CHALLENGE_FIELDS.includes(key)) throw new TypeError(`bearer challenge has unknown field ${key}`);
+  }
+  const realm = raw.realm;
+  if (typeof realm !== 'string' || realm.length === 0 || realm.length > AUTH_CHALLENGE_LIMITS.realmChars
+    || !AUTH_VISIBLE_TOKEN.test(realm)) {
+    throw new TypeError('bearer challenge realm must be 1..64 visible ASCII characters without quotes or backslash');
+  }
+  const parts: string[] = [`realm="${realm}"`];
+  const error = raw.error;
+  if (error !== undefined) {
+    if (typeof error !== 'string' || !(AUTH_CHALLENGE_ERRORS as readonly string[]).includes(error)) {
+      throw new TypeError(`bearer challenge error must be one of ${AUTH_CHALLENGE_ERRORS.join(', ')}`);
+    }
+    parts.push(`error="${error}"`);
+  }
+  const description = raw.errorDescription;
+  if (description !== undefined) {
+    if (typeof description !== 'string' || description.length === 0
+      || description.length > AUTH_CHALLENGE_LIMITS.descriptionChars
+      || !AUTH_DESCRIPTION_TEXT.test(description)) {
+      throw new TypeError('bearer challenge errorDescription must be 1..256 printable ASCII without quotes or backslash');
+    }
+    parts.push(`error_description="${description}"`);
+  }
+  const scope = raw.scope;
+  if (scope !== undefined) {
+    if (raw.error !== 'insufficient_scope') {
+      throw new TypeError('bearer challenge scope is only valid with insufficient_scope');
+    }
+    const scopes = normalizeScopes(scope);
+    if (scopes === null) throw new TypeError('bearer challenge scope must be 1..16 unique scope tokens');
+    parts.push(`scope="${scopes.join(' ')}"`);
+  }
+  const metadata = raw.resourceMetadata;
+  if (metadata !== undefined) {
+    if (parseResourceUrl(metadata) === null) {
+      throw new TypeError('bearer challenge resourceMetadata must be an absolute http(s) URL');
+    }
+    parts.push(`resource_metadata="${metadata}"`);
+  }
+  return `Bearer ${parts.join(', ')}`;
+}
+
+export interface ProtectedResourceInput {
+  readonly resource: string;
+  readonly authorizationServers?: readonly string[];
+  readonly scopesSupported?: readonly string[];
+  readonly resourceDocumentation?: string;
+}
+
+export interface ProtectedResourceMetadata {
+  readonly resource: string;
+  readonly authorization_servers?: readonly string[];
+  readonly scopes_supported?: readonly string[];
+  readonly bearer_methods_supported: readonly string[];
+  readonly resource_documentation?: string;
+}
+
+/**
+ * Validate a closed protected-resource configuration into the RFC 9728 wire
+ * document (`bearer_methods_supported` is always `["header"]`), or `null`.
+ */
+export function normalizeProtectedResourceMetadata(input: unknown): ProtectedResourceMetadata | null {
+  if (!isPlainObject(input) || Array.isArray(input)) return null;
+  for (const key of Object.keys(input)) {
+    if (!PROTECTED_RESOURCE_FIELDS.includes(key)) return null;
+  }
+  const resource = parseResourceUrl(input.resource);
+  if (resource === null) return null;
+  const serversRaw = input.authorizationServers;
+  let servers: readonly string[] | undefined;
+  if (serversRaw !== undefined) {
+    if (!Array.isArray(serversRaw) || serversRaw.length === 0
+      || serversRaw.length > AUTH_CHALLENGE_LIMITS.authorizationServers) {
+      return null;
+    }
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const item of serversRaw) {
+      const parsed = parseResourceUrl(item);
+      if (parsed === null || seen.has(parsed.resource)) return null;
+      seen.add(parsed.resource);
+      list.push(parsed.resource);
+    }
+    servers = Object.freeze(list);
+  }
+  const scopesRaw = input.scopesSupported;
+  let scopes: readonly string[] | undefined;
+  if (scopesRaw !== undefined) {
+    const parsedScopes = normalizeScopes(scopesRaw);
+    if (parsedScopes === null) return null;
+    scopes = parsedScopes;
+  }
+  const documentationRaw = input.resourceDocumentation;
+  let documentation: string | undefined;
+  if (documentationRaw !== undefined) {
+    const parsed = parseResourceUrl(documentationRaw);
+    if (parsed === null) return null;
+    documentation = parsed.resource;
+  }
+  return Object.freeze({
+    resource: resource.resource,
+    ...(servers === undefined ? {} : { authorization_servers: servers }),
+    ...(scopes === undefined ? {} : { scopes_supported: scopes }),
+    bearer_methods_supported: Object.freeze(['header']),
+    ...(documentation === undefined ? {} : { resource_documentation: documentation }),
+  });
+}

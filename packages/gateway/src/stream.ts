@@ -20,7 +20,11 @@
 // falls back to a snapshot with a reason, and the snapshot endpoint and the
 // stream end at the same digest.
 
-import { CAPABILITIES } from '@agentix-e/operon-specs';
+import {
+  CAPABILITIES, OAUTH_PROTECTED_RESOURCE_PATH, buildBearerChallenge, normalizeProtectedResourceMetadata,
+  normalizeScopes, protectedResourceMetadataUrl,
+} from '@agentix-e/operon-specs';
+import type { AuthChallengeError, ProtectedResourceInput, ProtectedResourceMetadata } from '@agentix-e/operon-specs';
 import { digestOf } from './hash.js';
 import { VIEW_ERRORS } from './views.js';
 import type { ViewRegistry } from './views.js';
@@ -43,12 +47,15 @@ export const STREAM_ERRORS = {
   INTERNAL: 'E_GATEWAY_INTERNAL',
 } as const;
 
+export const GATEWAY_AUTH_REALM = 'operon-gateway' as const;
+
 export const GATEWAY_ROUTES = Object.freeze([
   Object.freeze({ method: 'POST', path: '/gateway/actions' }),
   Object.freeze({ method: 'GET', path: '/gateway/stream' }),
   Object.freeze({ method: 'GET', path: '/gateway/snapshot/{viewId}' }),
   Object.freeze({ method: 'POST', path: '/gateway/drafts' }),
   Object.freeze({ method: 'POST', path: '/gateway/agent/delegate' }),
+  Object.freeze({ method: 'GET', path: OAUTH_PROTECTED_RESOURCE_PATH }),
 ] as const);
 
 export const DRAFT_ERRORS = Object.freeze({
@@ -150,6 +157,7 @@ export interface GatewayOptions {
   sessions?: unknown;
   settle?: unknown;
   agentDelegate?: unknown;
+  protectedResource?: ProtectedResourceInput | null | undefined;
 }
 
 export interface OpenStreamInput {
@@ -228,6 +236,8 @@ export class Gateway {
   readonly state: unknown;
   readonly enabled: boolean;
   readonly retain: number;
+  readonly protectedResource: ProtectedResourceMetadata | null;
+  readonly resourceMetadataUrl: string | null;
 
   #sessions = new Map<string, SessionWindow>();
   #actions: ActionPath | null;
@@ -240,6 +250,7 @@ export class Gateway {
     const {
       views, bus, state = null, enabled, capabilities = null, retain = 64,
       actions = null, drafts = null, sessions = null, settle = null, agentDelegate = null,
+      protectedResource = null,
     } = options;
     if (!views) throw fail(STREAM_ERRORS.CONFIG, 'a gateway needs a view registry', {});
     if (!bus) throw fail(STREAM_ERRORS.CONFIG, 'a gateway needs a linkage bus', {});
@@ -258,12 +269,20 @@ export class Gateway {
       || typeof (agentDelegate as AgentDelegatePort).delegate !== 'function')) {
       throw fail(STREAM_ERRORS.CONFIG, 'an agent delegate port provides delegate(request, sessionId)', {});
     }
+    const metadata = protectedResource === null
+      ? null
+      : normalizeProtectedResourceMetadata(protectedResource);
+    if (protectedResource !== null && metadata === null) {
+      throw fail(STREAM_ERRORS.CONFIG, 'protectedResource must be a closed RFC 9728 resource description', {});
+    }
     const active = capabilities === null ? (enabled ?? true) : gatewayEnabledFrom(capabilities);
     this.views = views;
     this.bus = bus;
     this.state = state;
     this.enabled = active;
     this.retain = retain;
+    this.protectedResource = metadata;
+    this.resourceMetadataUrl = metadata === null ? null : protectedResourceMetadataUrl(metadata.resource);
     this.#actions = actions;
     this.#drafts = drafts === null ? null : (drafts as DraftsPort);
     this.#sessionsPort = sessions === null ? null : (sessions as SessionsPort);
@@ -362,12 +381,59 @@ export class Gateway {
     return this.handle(request);
   }
 
+  /** RFC 6750 challenge headers anchored to this gateway's metadata document. */
+  #challenge(
+    error: AuthChallengeError, errorDescription?: string, scope?: readonly string[],
+  ): Record<string, string> {
+    const metadataUrl = this.resourceMetadataUrl;
+    return {
+      'www-authenticate': buildBearerChallenge({
+        realm: GATEWAY_AUTH_REALM,
+        error,
+        ...(errorDescription === undefined ? {} : { errorDescription }),
+        ...(scope === undefined ? {} : { scope }),
+        ...(metadataUrl === null ? {} : { resourceMetadata: metadataUrl }),
+      }),
+    };
+  }
+
+  /** Attach a bearer challenge to a token refusal or a scoped action denial. */
+  #actionResponse(response: { status: number; body: Record<string, unknown> }): GatewayResponse {
+    if (response.status === 401) {
+      return {
+        status: response.status,
+        body: response.body,
+        headers: this.#challenge('invalid_token', 'the gateway takes a session handle, never a token'),
+      };
+    }
+    if (response.status === 403) {
+      const scopes = normalizeScopes(response.body.requiredScopes);
+      if (scopes !== null) {
+        return {
+          status: response.status,
+          body: response.body,
+          headers: this.#challenge('insufficient_scope', undefined, scopes),
+        };
+      }
+    }
+    return { status: response.status, body: response.body };
+  }
+
   handle({ method, path, headers = {}, body = null }: GatewayRequest = {}): GatewayResponse {
     if (!this.enabled) return { status: 404, body: { code: STREAM_ERRORS.DISABLED } };
-    if (typeof path !== 'string' || !path.startsWith('/gateway/')) return { status: 404, body: { code: STREAM_ERRORS.ROUTE } };
+    if (typeof path !== 'string' || !path.startsWith('/gateway/')) {
+      if (method === 'GET' && path === OAUTH_PROTECTED_RESOURCE_PATH && this.protectedResource !== null) {
+        return { status: 200, body: this.protectedResource as unknown as Record<string, unknown> };
+      }
+      return { status: 404, body: { code: STREAM_ERRORS.ROUTE } };
+    }
 
     if (headers.authorization || headers.Authorization) {
-      return { status: 401, body: { code: STREAM_ERRORS.TOKEN, detail: 'the gateway takes a session handle, never a token' } };
+      return {
+        status: 401,
+        body: { code: STREAM_ERRORS.TOKEN, detail: 'the gateway takes a session handle, never a token' },
+        headers: this.#challenge('invalid_token', 'the gateway takes a session handle, never a token'),
+      };
     }
 
     const sessionId = headers['x-operon-session'];
@@ -430,7 +496,11 @@ export class Gateway {
   async #delegateHandler({ headers = {}, body = null }: GatewayRequest): Promise<GatewayResponse> {
     if (!this.enabled) return { status: 404, body: { code: STREAM_ERRORS.DISABLED } };
     if (headers.authorization || headers.Authorization) {
-      return { status: 401, body: { code: STREAM_ERRORS.TOKEN, detail: 'the gateway takes a session handle, never a token' } };
+      return {
+        status: 401,
+        body: { code: STREAM_ERRORS.TOKEN, detail: 'the gateway takes a session handle, never a token' },
+        headers: this.#challenge('invalid_token', 'the gateway takes a session handle, never a token'),
+      };
     }
     const sessionId = headers['x-operon-session'];
     if (!sessionId) return { status: 400, body: { code: STREAM_ERRORS.SESSION } };
@@ -533,7 +603,7 @@ export class Gateway {
       return { status: 400, body: { code: STREAM_ERRORS.NOT_AUTHORITY, detail: 'the browser may not supply a decision' } };
     }
     if (!this.#actions) return { status: 500, body: { code: ACTION_ERRORS.UNWIRED, detail: 'no policy engine and dispatcher are wired into this gateway' } };
-    return this.#actions.post({ headers, body });
+    return this.#actionResponse(this.#actions.post({ headers, body }));
   }
 
   /**

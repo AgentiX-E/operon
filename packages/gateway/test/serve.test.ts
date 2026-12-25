@@ -401,7 +401,7 @@ test('the gateway binary still reports its route manifest without arguments', ()
   const manifest = runSync([]);
   assert.equal(manifest.status, 0);
   assert.equal(manifest.json.capability, 'gateway');
-  assert.equal((manifest.json.routes as unknown[]).length, 5);
+  assert.equal((manifest.json.routes as unknown[]).length, 6);
 });
 
 const TLS_DIR = fileURLToPath(new URL('./fixtures/tls/', import.meta.url));

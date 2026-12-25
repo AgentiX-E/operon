@@ -2,6 +2,7 @@
 // CAS format check -> idempotency -> injected port -> five-key envelope or
 // problem document. Every refusal is returned as a response, never thrown.
 
+import { buildBearerChallenge, isScopeToken } from '@agentix-e/operon-specs';
 import { ClusterError, CLUSTER_ERRORS, PROBLEM_CONTENT_TYPE, problemOf } from './errors.js';
 import { digestOf } from './hash.js';
 import { createEnvelope } from './envelope.js';
@@ -21,11 +22,55 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 const fail = (code: string, message: string, details?: Record<string, unknown>): ClusterError =>
   new ClusterError(code, message, details);
 
+const CLUSTER_AUTH_REALM = 'operon-cluster';
+
+/**
+ * RFC 6750 challenge for authentication and route-scope refusals. Descriptions
+ * are fixed strings so a port-supplied message can never make the header
+ * malformed, and a scope attribute appears only for a valid scope token.
+ */
+function authChallenge(error: unknown): Record<string, string> | null {
+  if (!(error instanceof ClusterError)) return null;
+  if (error.code === CLUSTER_ERRORS.UNAUTHENTICATED) {
+    return { 'www-authenticate': buildBearerChallenge({ realm: CLUSTER_AUTH_REALM }) };
+  }
+  if (error.code === CLUSTER_ERRORS.AUTH_SCHEME) {
+    return {
+      'www-authenticate': buildBearerChallenge({
+        realm: CLUSTER_AUTH_REALM,
+        error: 'invalid_request',
+        errorDescription: 'authorization must use the Bearer scheme',
+      }),
+    };
+  }
+  if (error.code === CLUSTER_ERRORS.TOKEN_INVALID) {
+    return {
+      'www-authenticate': buildBearerChallenge({
+        realm: CLUSTER_AUTH_REALM,
+        error: 'invalid_token',
+        errorDescription: 'token verification failed',
+      }),
+    };
+  }
+  if (error.code === CLUSTER_ERRORS.FORBIDDEN) {
+    const scope = error.details.scope;
+    return {
+      'www-authenticate': buildBearerChallenge({
+        realm: CLUSTER_AUTH_REALM,
+        error: 'insufficient_scope',
+        ...(isScopeToken(scope) ? { scope: [scope] } : {}),
+      }),
+    };
+  }
+  return null;
+}
+
 function problemResponse(error: unknown): ClusterResponse {
   const problem = problemOf(error);
+  const challenge = authChallenge(error);
   return {
     status: problem.status,
-    headers: { 'content-type': PROBLEM_CONTENT_TYPE },
+    headers: { 'content-type': PROBLEM_CONTENT_TYPE, ...(challenge ?? {}) },
     body: problem,
   };
 }

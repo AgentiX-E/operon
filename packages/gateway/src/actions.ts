@@ -8,6 +8,7 @@
 // performs the side effect. A fabricated id resolves to nothing; an id replayed
 // from another action resolves to a decision about that other action.
 
+import { normalizeScopes } from '@agentix-e/operon-specs';
 import { subjectFromSession } from './subject.js';
 import type { Subject } from './subject.js';
 import { gatewayError as fail } from './errors.js';
@@ -35,6 +36,8 @@ export interface Decision {
   action?: string | undefined;
   reason?: string | null | undefined;
   accessRequestId?: string | null | undefined;
+  /** Scopes a deny/escalate decision names as the gap; echoed only when valid. */
+  requiredScopes?: readonly string[] | undefined;
   [key: string]: unknown;
 }
 
@@ -239,6 +242,15 @@ export function createActionPath(input: ActionPathOptions = {}): ActionPath {
       }
 
       if (decision.effect !== 'permit') {
+        const rawRequired = decision.requiredScopes;
+        let requiredScopes: readonly string[] | undefined;
+        if (rawRequired !== undefined) {
+          const scopes = normalizeScopes(rawRequired);
+          if (scopes === null) {
+            throw fail(ACTION_ERRORS.INPUT, 'a non-permit decision requiredScopes must be 1..16 unique scope tokens', {});
+          }
+          requiredScopes = scopes;
+        }
         return {
           status: 403,
           body: {
@@ -246,6 +258,7 @@ export function createActionPath(input: ActionPathOptions = {}): ActionPath {
             effect: decision.effect,
             reason: decision.reason ?? null,
             accessRequestId: decision.accessRequestId ?? null,
+            ...(requiredScopes === undefined ? {} : { requiredScopes }),
           },
         };
       }
