@@ -160,6 +160,8 @@
       "max_content_chars": "8000",
       "fetch_cache": "false",
       "fetch_url_normalization": "false",
+      "fetch_retries": "0",
+      "fetch_retry_delay_ms": "500",
       "trace_failures": "true",
       "fetch_discipline": "false",
       "finalize_nudge": "true"

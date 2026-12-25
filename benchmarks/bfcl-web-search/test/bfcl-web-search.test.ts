@@ -188,6 +188,18 @@ test('web search executor validates provider, snippet flag, cache and timeout', 
   assert.throws(() => createBfclWebSearchExecutor({ provider, showSnippet: true, cache: {} } as never), /cache must be a Map/);
   assert.throws(() => createBfclWebSearchExecutor({ provider, showSnippet: true, timeoutMs: 0 } as never), /timeoutMs must be a positive integer/);
   assert.throws(() => createBfclWebSearchExecutor({ provider, showSnippet: true, fetchText: 5 } as never), /fetchText must be a function/);
+  for (const fetchRetries of [-1, 1.5, '2']) {
+    assert.throws(
+      () => createBfclWebSearchExecutor({ provider, showSnippet: true, fetchRetries } as never),
+      /fetchRetries must be a non-negative integer/,
+    );
+  }
+  for (const fetchRetryDelayMs of [-1, 1.5, '5']) {
+    assert.throws(
+      () => createBfclWebSearchExecutor({ provider, showSnippet: true, fetchRetryDelayMs } as never),
+      /fetchRetryDelayMs must be a non-negative integer/,
+    );
+  }
 });
 
 test('web search executor returns BFCL-shaped tool results, caches queries and omits snippets when configured', async () => {
@@ -215,6 +227,7 @@ test('web search executor returns BFCL-shaped tool results, caches queries and o
   assert.deepEqual(queries[0], { keywords: 'alpha beta', maxResults: 1, region: 'us-en' });
   assert.deepEqual(executor.stats(), {
     searches: 1, cacheHits: 1, fetchUrlRequests: 0, fetchCacheHits: 0, fetchCacheNormalizedHits: 0,
+    fetchRetries: 0, fetchRetryRecoveries: 0,
     errors: 0, errorKinds: zeroKinds, errorSamples: [],
   });
 
@@ -311,6 +324,7 @@ test('web search executor handles fetch_url_content modes, validation and failur
   assert.match(truncated.content, /Hello & welcome here\./);
   assert.deepEqual(executor.stats(), {
     searches: 0, cacheHits: 0, fetchUrlRequests: 3, fetchCacheHits: 0, fetchCacheNormalizedHits: 0,
+    fetchRetries: 0, fetchRetryRecoveries: 0,
     errors: 0, errorKinds: zeroKinds, errorSamples: [],
   });
 
@@ -465,6 +479,73 @@ test('fetch failures are bucketed by HTTP status, transport throw and body read 
     'An error occurred while fetching https://b.test: body reset',
     'An error occurred while fetching https://d.test: plain reset',
   ]);
+});
+
+test('bounded fetch retries recover retryable statuses and transport errors and stop at the budget', async () => {
+  const sequence: Array<'429' | 'throw' | '503' | '403' | 'ok'> = ['429', 'throw', 'ok'];
+  let calls = 0;
+  const recovering = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    fetchRetries: 2,
+    fetchRetryDelayMs: 0,
+    fetchText: async () => {
+      const mode = sequence[calls];
+      calls += 1;
+      if (mode === '429') return { ok: false, status: 429, text: async () => 'limited' };
+      if (mode === 'throw') throw new Error('socket reset');
+      return { ok: true, status: 200, text: async () => 'recovered' };
+    },
+  });
+  assert.equal(
+    await recovering.handle('fetch_url_content("https://retry.test")'),
+    resultString({ content: 'recovered' }),
+  );
+  assert.equal(calls, 3);
+  const recoveredStats = recovering.stats();
+  assert.equal(recoveredStats.fetchRetries, 2);
+  assert.equal(recoveredStats.fetchRetryRecoveries, 1);
+  assert.equal(recoveredStats.errors, 0);
+  assert.equal(recoveredStats.fetchUrlRequests, 1);
+
+  let exhaustedCalls = 0;
+  const exhausted = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    fetchRetries: 1,
+    fetchRetryDelayMs: 1,
+    fetchText: async () => {
+      exhaustedCalls += 1;
+      return { ok: false, status: 503, text: async () => 'busy' };
+    },
+  });
+  assert.equal(
+    await exhausted.handle('fetch_url_content("https://busy.test")'),
+    resultString({ error: 'An error occurred while fetching https://busy.test: HTTP status 503' }),
+  );
+  assert.equal(exhaustedCalls, 2);
+  assert.equal(exhausted.stats().fetchRetries, 1);
+  assert.equal(exhausted.stats().fetchRetryRecoveries, 0);
+  assert.equal(exhausted.stats().errorKinds.fetch_http_status, 1);
+
+  let forbiddenCalls = 0;
+  const forbidden = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    fetchRetries: 2,
+    fetchRetryDelayMs: 0,
+    fetchText: async () => {
+      forbiddenCalls += 1;
+      return { ok: false, status: 403, text: async () => 'blocked' };
+    },
+  });
+  assert.equal(
+    await forbidden.handle('fetch_url_content("https://blocked.test")'),
+    resultString({ error: 'An error occurred while fetching https://blocked.test: HTTP status 403' }),
+  );
+  assert.equal(forbiddenCalls, 1);
+  assert.equal(forbidden.stats().fetchRetries, 0);
+  assert.equal(forbidden.stats().fetchRetryRecoveries, 0);
 });
 
 test('invalid fetch arguments are counted separately from invalid search arguments', async () => {

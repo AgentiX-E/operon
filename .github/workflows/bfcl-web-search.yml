@@ -91,6 +91,16 @@ on:
         required: false
         default: 'false'
         type: string
+      fetch_retries:
+        description: 'Ablation switch: bounded retries for fetch_url_content on retryable HTTP status (429/500/502/503/504) or transport errors (non-negative integer); 0 keeps the upstream single attempt'
+        required: false
+        default: '0'
+        type: string
+      fetch_retry_delay_ms:
+        description: 'Base delay in milliseconds for exponential fetch retry backoff (doubled per retry, capped at 8000)'
+        required: false
+        default: '500'
+        type: string
       trace_failures:
         description: 'Record a bounded per-failure tool-call trace (step, tool name, arguments truncated to 120 characters, at most 64 entries) and a repeat-call count in the report'
         required: false
@@ -252,6 +262,8 @@ jobs:
           OPERON_WEB_SEARCH_MAX_CONTENT_CHARS: ${{ inputs.max_content_chars }}
           OPERON_WEB_SEARCH_FETCH_CACHE: ${{ inputs.fetch_cache }}
           OPERON_WEB_SEARCH_FETCH_URL_NORMALIZATION: ${{ inputs.fetch_url_normalization }}
+          OPERON_WEB_SEARCH_FETCH_RETRIES: ${{ inputs.fetch_retries }}
+          OPERON_WEB_SEARCH_FETCH_RETRY_DELAY_MS: ${{ inputs.fetch_retry_delay_ms }}
           OPERON_WEB_SEARCH_TRACE_FAILURES: ${{ inputs.trace_failures }}
           OPERON_WEB_SEARCH_FETCH_DISCIPLINE: ${{ inputs.fetch_discipline }}
           OPERON_WEB_SEARCH_FINALIZE_NUDGE: ${{ inputs.finalize_nudge }}
@@ -270,7 +282,7 @@ jobs:
             const report = JSON.parse(fs.readFileSync('bfcl-web-search-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; max_content_chars ${cfg.maxContentChars}; fetch_cache ${cfg.fetchCache}; fetch_url_normalization ${cfg.fetchUrlNormalization}; trace_failures ${cfg.traceFailures}; fetch_discipline ${cfg.fetchDiscipline}; finalize_nudge ${cfg.finalizeNudge}; searxng ${cfg.searxngUrl} engine ${cfg.searchEngine}; response format prompt SHA-256 ${cfg.responseFormatPromptSha256}`, '');
+              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; max_content_chars ${cfg.maxContentChars}; fetch_cache ${cfg.fetchCache}; fetch_url_normalization ${cfg.fetchUrlNormalization}; fetch_retries ${cfg.fetchRetries}; fetch_retry_delay_ms ${cfg.fetchRetryDelayMs}; trace_failures ${cfg.traceFailures}; fetch_discipline ${cfg.fetchDiscipline}; finalize_nudge ${cfg.finalizeNudge}; searxng ${cfg.searxngUrl} engine ${cfg.searchEngine}; response format prompt SHA-256 ${cfg.responseFormatPromptSha256}`, '');
             if (report.arms) {
               const fmt = (obj) => Object.entries(obj ?? {}).filter(([, v]) => v > 0).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
               lines.push('| category | total | attempted | passed | failed | notRun | accuracy | steps | tool calls | searches | cache hits | fetches | fetch cache hits | normalized cache hits | tool errors | error types |',
