@@ -7,11 +7,24 @@
 // the model's own claim. The executor and client are injected, so this module
 // holds no browser, no network and no credentials.
 import { API_SKILL_ERRORS, toolCallArgumentText } from '@agentix-e/operon-skills';
+import { browserScreenshotProblem } from '@agentix-e/operon-specs';
 import { BROWSER_TASKS, judgeBrowserTask, } from './browser-tasks.js';
 const isObject = (value) => (value !== null && typeof value === 'object' && !Array.isArray(value));
-export const BROWSER_TASK_ARM_SCHEMA = 'operon.benchmark.browser-tasks-arm/v2';
+export const BROWSER_TASK_ARM_SCHEMA = 'operon.benchmark.browser-tasks-arm/v3';
 export const BROWSER_TASK_TOOL_OBSERVE = 'browser_observe';
 export const BROWSER_TASK_TOOL_ACT = 'browser_act';
+/**
+ * How many screenshots stay as inline image parts in the chat history. The
+ * provider request repeats the whole history on every call, so only the latest
+ * screenshot is retained: older image parts are replaced by a short text
+ * placeholder before each request. The value bounds image tokens per call to
+ * one screenshot regardless of task length.
+ */
+export const BROWSER_TASK_MAX_RETAINED_IMAGES = 1;
+export const BROWSER_TASK_OMITTED_IMAGE_TEXT = '[earlier screenshot omitted to bound context]';
+export const BROWSER_TASK_SCREENSHOT_PROMPT_ADDENDUM = 'browser_act also accepts kind "screenshot" with no '
+    + 'other fields to capture the current viewport; the image arrives in the next user message, only the most '
+    + 'recent screenshot is kept in history and each screenshot costs one action.';
 export const BROWSER_TASK_SYSTEM_PROMPT = 'You operate a headless web browser through exactly two tools. '
     + 'browser_observe returns the current page as JSON {url, title, nodes, text, truncated}; each node has a stable '
     + 'reference e1..eN with role, name and optional value. browser_act performs one closed action: navigate (url), '
@@ -23,47 +36,74 @@ export const BROWSER_TASK_SYSTEM_PROMPT = 'You operate a headless web browser th
     + 'valid only for the most recent observation; if a call fails, observe again before retrying. Secrets are typed '
     + 'by name: pass "secret":"<name>" instead of a value when a task names a secret. When the task is complete, '
     + 'reply with a short final message and no tool call.';
-export const BROWSER_TASK_TOOLS = Object.freeze([
-    Object.freeze({
-        type: 'function',
-        function: {
-            name: BROWSER_TASK_TOOL_OBSERVE,
-            description: 'Return the current page observation {url, title, nodes, text, truncated}.',
-            parameters: Object.freeze({ type: 'object', properties: Object.freeze({}) }),
-        },
-    }),
-    Object.freeze({
-        type: 'function',
-        function: {
-            name: BROWSER_TASK_TOOL_ACT,
-            description: 'Perform exactly one browser action and return the resulting page observation.',
-            parameters: Object.freeze({
-                type: 'object',
-                properties: Object.freeze({
-                    kind: Object.freeze({
-                        type: 'string',
-                        enum: Object.freeze(['navigate', 'click', 'type', 'press', 'scroll', 'back', 'tab']),
-                    }),
-                    op: Object.freeze({ type: 'string', enum: Object.freeze(['open', 'switch', 'close']) }),
-                    url: Object.freeze({ type: 'string' }),
-                    index: Object.freeze({ type: 'integer', minimum: 0, maximum: 7 }),
-                    ref: Object.freeze({ type: 'string' }),
-                    text: Object.freeze({ type: 'string' }),
-                    secret: Object.freeze({ type: 'string' }),
-                    key: Object.freeze({
-                        type: 'string',
-                        enum: Object.freeze([
-                            'Enter', 'Tab', 'Escape', 'Backspace', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight',
-                        ]),
-                    }),
-                    direction: Object.freeze({ type: 'string', enum: Object.freeze(['up', 'down']) }),
-                    amount: Object.freeze({ type: 'integer' }),
-                }),
-                required: Object.freeze(['kind']),
-            }),
-        },
-    }),
+const BASE_ACT_KINDS = Object.freeze([
+    'navigate', 'click', 'type', 'press', 'scroll', 'back', 'tab',
 ]);
+function surfaceScreenshot(options) {
+    if (options === undefined)
+        return false;
+    if (!isObject(options))
+        throw new TypeError('browser task surface options must be an object');
+    const value = options.screenshot === undefined ? false : options.screenshot;
+    if (typeof value !== 'boolean')
+        throw new TypeError('screenshot must be a boolean');
+    return value;
+}
+/** System prompt for a closed arm; `screenshot: true` adds the vision fallback. */
+export function browserTaskPrompt(options) {
+    return surfaceScreenshot(options)
+        ? `${BROWSER_TASK_SYSTEM_PROMPT} ${BROWSER_TASK_SCREENSHOT_PROMPT_ADDENDUM}`
+        : BROWSER_TASK_SYSTEM_PROMPT;
+}
+/**
+ * Closed two-tool schema. `screenshot: true` adds the `screenshot` kind to
+ * `browser_act`; the parameter set is otherwise identical, so the tools hash
+ * pins exactly whether the vision fallback was exposed.
+ */
+export function browserTaskTools(options) {
+    const kinds = surfaceScreenshot(options) ? [...BASE_ACT_KINDS, 'screenshot'] : [...BASE_ACT_KINDS];
+    return Object.freeze([
+        Object.freeze({
+            type: 'function',
+            function: {
+                name: BROWSER_TASK_TOOL_OBSERVE,
+                description: 'Return the current page observation {url, title, nodes, text, truncated}.',
+                parameters: Object.freeze({ type: 'object', properties: Object.freeze({}) }),
+            },
+        }),
+        Object.freeze({
+            type: 'function',
+            function: {
+                name: BROWSER_TASK_TOOL_ACT,
+                description: 'Perform exactly one browser action and return the resulting page observation.',
+                parameters: Object.freeze({
+                    type: 'object',
+                    properties: Object.freeze({
+                        kind: Object.freeze({ type: 'string', enum: Object.freeze(kinds) }),
+                        op: Object.freeze({ type: 'string', enum: Object.freeze(['open', 'switch', 'close']) }),
+                        url: Object.freeze({ type: 'string' }),
+                        index: Object.freeze({ type: 'integer', minimum: 0, maximum: 7 }),
+                        ref: Object.freeze({ type: 'string' }),
+                        text: Object.freeze({ type: 'string' }),
+                        secret: Object.freeze({ type: 'string' }),
+                        key: Object.freeze({
+                            type: 'string',
+                            enum: Object.freeze([
+                                'Enter', 'Tab', 'Escape', 'Backspace', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight',
+                            ]),
+                        }),
+                        direction: Object.freeze({ type: 'string', enum: Object.freeze(['up', 'down']) }),
+                        amount: Object.freeze({ type: 'integer' }),
+                    }),
+                    required: Object.freeze(['kind']),
+                }),
+            },
+        }),
+    ]);
+}
+export const BROWSER_TASK_TOOLS = browserTaskTools();
+export const BROWSER_TASK_SCREENSHOT_TOOLS = browserTaskTools({ screenshot: true });
+export const BROWSER_TASK_SCREENSHOT_PROMPT = browserTaskPrompt({ screenshot: true });
 function toolErrorText(content) {
     if (!content.startsWith('{'))
         return null;
@@ -141,19 +181,88 @@ function validateExecutorFactory(value) {
     }
     return value;
 }
-async function runTask(task, client, createExecutor) {
+function normalizeToolOutput(raw, screenshot) {
+    if (typeof raw === 'string')
+        return { content: raw, image: null };
+    if (!isObject(raw) || typeof raw.content !== 'string') {
+        throw new TypeError('executor result must be a string or an object with string content');
+    }
+    if (raw.image === undefined || raw.image === null)
+        return { content: raw.content, image: null };
+    if (!screenshot) {
+        throw new TypeError('executor returned a screenshot image while screenshot mode is disabled');
+    }
+    const problem = browserScreenshotProblem(raw.image);
+    if (problem !== null)
+        throw new TypeError(`executor returned an invalid screenshot image: ${problem}`);
+    return { content: raw.content, image: raw.image };
+}
+function countImages(messages) {
+    let count = 0;
+    for (const message of messages) {
+        if (!Array.isArray(message.content))
+            continue;
+        for (const part of message.content) {
+            if (part.type === 'image_url')
+                count += 1;
+        }
+    }
+    return count;
+}
+/**
+ * Copy the history for one provider request. Only the most recent
+ * `BROWSER_TASK_MAX_RETAINED_IMAGES` image parts are kept; any earlier image
+ * part becomes a text placeholder, so repeated history replay cannot multiply
+ * image tokens across calls.
+ */
+function prepareMessages(messages) {
+    const total = countImages(messages);
+    const keep = Math.max(0, total - BROWSER_TASK_MAX_RETAINED_IMAGES);
+    let seen = 0;
+    return messages.map((message) => {
+        if (!Array.isArray(message.content))
+            return { ...message };
+        const content = message.content.map((part) => {
+            if (part.type !== 'image_url')
+                return { ...part };
+            seen += 1;
+            return seen <= keep
+                ? { type: 'text', text: BROWSER_TASK_OMITTED_IMAGE_TEXT }
+                : { ...part, image_url: { ...part.image_url } };
+        });
+        return { ...message, content };
+    });
+}
+function screenshotMessage(image) {
+    return {
+        role: 'user',
+        content: [
+            {
+                type: 'text',
+                text: `Screenshot of the current viewport (${image.mime}, ${image.width}x${image.height}, `
+                    + `${image.bytes} bytes). The previous tool result still describes the current page observation.`,
+            },
+            { type: 'image_url', image_url: { url: `data:${image.mime};base64,${image.data}` } },
+        ],
+    };
+}
+async function runTask(task, client, createExecutor, screenshot) {
     const executor = await createExecutor(task);
     if (!isObject(executor) || typeof executor.handle !== 'function' || typeof executor.snapshot !== 'function') {
         throw new TypeError('createExecutor must resolve an executor with handle and snapshot');
     }
+    const prompt = browserTaskPrompt({ screenshot });
+    const tools = screenshot ? BROWSER_TASK_SCREENSHOT_TOOLS : BROWSER_TASK_TOOLS;
     const messages = [
-        { role: 'system', content: BROWSER_TASK_SYSTEM_PROMPT },
+        { role: 'system', content: prompt },
         { role: 'user', content: task.instruction },
     ];
     let steps = 0;
     let toolCalls = 0;
     let toolErrors = 0;
     let executed = 0;
+    let screenshots = 0;
+    let imagesSent = 0;
     const settled = (passed, errorType, failures) => {
         const snapshot = executor.snapshot();
         return {
@@ -168,11 +277,15 @@ async function runTask(task, client, createExecutor) {
             observations: snapshot.stats.observations,
             healed: snapshot.stats.healed,
             secretsTyped: snapshot.stats.secretsTyped,
+            screenshots,
+            imagesSent,
         };
     };
     try {
         for (;;) {
-            const { calls, content, reasoningContent } = normalizeResponse(await client.call({ messages: messages.map((entry) => ({ ...entry })), tools: BROWSER_TASK_TOOLS }));
+            const outgoing = prepareMessages(messages);
+            imagesSent += countImages(outgoing);
+            const { calls, content, reasoningContent } = normalizeResponse(await client.call({ messages: outgoing, tools }));
             steps += 1;
             messages.push(assistantMessage(calls, content, reasoningContent));
             if (calls.length === 0) {
@@ -187,11 +300,15 @@ async function runTask(task, client, createExecutor) {
             for (let at = 0; at < calls.length; at += 1) {
                 const name = callName(calls[at]);
                 const argsText = toolCallArgumentText(calls[at]) ?? '{}';
-                const result = await executor.handle(name, argsText);
-                const errorText = toolErrorText(result);
+                const output = normalizeToolOutput(await executor.handle(name, argsText), screenshot);
+                const errorText = toolErrorText(output.content);
                 if (errorText !== null)
                     toolErrors += 1;
-                messages.push({ role: 'tool', tool_call_id: callId(calls[at], at), content: result });
+                messages.push({ role: 'tool', tool_call_id: callId(calls[at], at), content: output.content });
+                if (output.image !== null) {
+                    screenshots += 1;
+                    messages.push(screenshotMessage(output.image));
+                }
             }
             executed += 1;
             if (executed > task.maxSteps) {
@@ -219,6 +336,9 @@ export async function runBrowserTasksArm(options) {
     const client = validateClient(options.client);
     const createExecutor = validateExecutorFactory(options.createExecutor);
     const tasks = validateTasks(options.tasks);
+    const screenshot = options.screenshot === undefined ? false : options.screenshot;
+    if (typeof screenshot !== 'boolean')
+        throw new TypeError('screenshot must be a boolean');
     let maxStepsCap = Number.POSITIVE_INFINITY;
     if (options.maxSteps !== undefined) {
         const value = options.maxSteps;
@@ -241,6 +361,8 @@ export async function runBrowserTasksArm(options) {
     let steps = 0;
     let toolCalls = 0;
     let toolErrors = 0;
+    let screenshots = 0;
+    let imagesSent = 0;
     const results = [];
     const failures = [];
     for (const task of planned) {
@@ -250,7 +372,7 @@ export async function runBrowserTasksArm(options) {
         }
         let outcome;
         try {
-            outcome = await runTask(task, client, createExecutor);
+            outcome = await runTask(task, client, createExecutor, screenshot);
         }
         catch (error) {
             if (budgetExhausted(error)) {
@@ -272,12 +394,16 @@ export async function runBrowserTasksArm(options) {
                 observations: 0,
                 healed: 0,
                 secretsTyped: 0,
+                screenshots: 0,
+                imagesSent: 0,
             };
         }
         attempted += 1;
         steps += outcome.steps;
         toolCalls += outcome.toolCalls;
         toolErrors += outcome.toolErrors;
+        screenshots += outcome.screenshots;
+        imagesSent += outcome.imagesSent;
         const entry = {
             id: outcome.id,
             passed: outcome.passed,
@@ -290,6 +416,8 @@ export async function runBrowserTasksArm(options) {
             observations: outcome.observations,
             healed: outcome.healed,
             secretsTyped: outcome.secretsTyped,
+            screenshots: outcome.screenshots,
+            imagesSent: outcome.imagesSent,
         };
         results.push(entry);
         if (outcome.passed)
@@ -312,6 +440,8 @@ export async function runBrowserTasksArm(options) {
         steps,
         toolCalls,
         toolErrors,
+        screenshots,
+        imagesSent,
         results,
         failures,
         budgetError,

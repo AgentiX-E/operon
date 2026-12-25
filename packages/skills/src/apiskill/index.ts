@@ -112,8 +112,8 @@ export {
   RESTBENCH_ANSWER_PROMPT, createCatalogHttpExecutor, runRestBenchAnswerEpisode,
 } from './answer.js';
 export {
-  API_SKILL_TOOL_CALL_SCHEMA, TOOL_CALL_DEFAULTS, TOOL_CHOICES, normalizeOpenAITools, createToolCallClient,
-  toolCallArgumentText,
+  API_SKILL_TOOL_CALL_SCHEMA, TOOL_CALL_DEFAULTS, TOOL_CHOICES, TOOL_CALL_CONTENT_LIMITS, normalizeOpenAITools,
+  createToolCallClient, toolCallArgumentText, toolCallContentProblem,
 } from './toolcall.js';
 export {
   BFCL_EVALUATOR_SCHEMA, BFCL_CATEGORIES, evaluateBfclResponse,

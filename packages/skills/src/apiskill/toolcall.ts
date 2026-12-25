@@ -36,6 +36,74 @@ export const TOOL_CALL_DEFAULTS = Object.freeze({
 });
 export const TOOL_CHOICES: ReadonlyArray<string> = Object.freeze(['auto', 'none', 'required']);
 
+// Bounds for multimodal message content. The image data URL bound covers the
+// product screenshot ceiling (262,144 bytes of PNG/JPEG base64 plus the
+// `data:image/png;base64,` prefix), so a runtime-validated screenshot always
+// fits while an unbounded blob cannot be pushed into a provider request.
+export const TOOL_CALL_CONTENT_LIMITS = Object.freeze({
+  maxParts: 16,
+  maxTextChars: 200000,
+  maxImageDataUrlChars: 360000,
+});
+
+const INLINE_IMAGE_DATA_URL = /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+function unexpectedKey(object: Record<string, unknown>, allowed: readonly string[]): string | null {
+  for (const key of Object.keys(object)) {
+    if (!allowed.includes(key)) return key;
+  }
+  return null;
+}
+
+/**
+ * Validate one tool-call message content value: either a plain string or a
+ * bounded array of `text` and inline `image_url` parts. Images are limited to
+ * `image/png` or `image/jpeg` base64 data URLs inside the product screenshot
+ * byte ceiling; remote `http(s)` URLs and foreign media types are rejected so
+ * a host never relays an unbounded or externally fetched payload. Returns a
+ * human-readable reason, or null when the content is acceptable.
+ */
+export function toolCallContentProblem(content: unknown): string | null {
+  if (typeof content === 'string') return null;
+  if (!Array.isArray(content)) return 'message content must be a string or an array of content parts';
+  if (content.length === 0) return 'message content parts must not be empty';
+  if (content.length > TOOL_CALL_CONTENT_LIMITS.maxParts) {
+    return `message content exceeds ${TOOL_CALL_CONTENT_LIMITS.maxParts} parts`;
+  }
+  for (let at = 0; at < content.length; at += 1) {
+    const part = content[at];
+    if (!isObject(part)) return `content part ${at} must be an object`;
+    if (part.type === 'text') {
+      const extra = unexpectedKey(part, ['type', 'text']);
+      if (extra !== null) return `text content part ${at} has unexpected field ${extra}`;
+      if (typeof part.text !== 'string' || part.text === '') {
+        return `text content part ${at} needs a non-empty text string`;
+      }
+      if (part.text.length > TOOL_CALL_CONTENT_LIMITS.maxTextChars) {
+        return `text content part ${at} exceeds ${TOOL_CALL_CONTENT_LIMITS.maxTextChars} characters`;
+      }
+      continue;
+    }
+    if (part.type === 'image_url') {
+      const extra = unexpectedKey(part, ['type', 'image_url']);
+      if (extra !== null) return `image content part ${at} has unexpected field ${extra}`;
+      const image = part.image_url;
+      if (!isObject(image)) return `image content part ${at} needs an image_url object`;
+      const extraImage = unexpectedKey(image, ['url']);
+      if (extraImage !== null) return `image content part ${at} has unexpected field ${extraImage}`;
+      if (typeof image.url !== 'string' || !INLINE_IMAGE_DATA_URL.test(image.url)) {
+        return `image content part ${at} must be a base64 data URL of image/png or image/jpeg`;
+      }
+      if (image.url.length > TOOL_CALL_CONTENT_LIMITS.maxImageDataUrlChars) {
+        return `image content part ${at} exceeds ${TOOL_CALL_CONTENT_LIMITS.maxImageDataUrlChars} characters`;
+      }
+      continue;
+    }
+    return `content part ${at} has unsupported type ${String(part.type)}`;
+  }
+  return null;
+}
+
 type ToolChoice = 'auto' | 'none' | 'required';
 
 interface FetchResponse extends ResponseLike {
@@ -385,10 +453,18 @@ export function createToolCallClient(options: ToolCallClientOptions = {}): ToolC
       throw inputError('tool call needs a non-empty array of { role, content } messages');
     }
     const messageList: readonly unknown[] = messages;
-    if (!messageList.every((message) => isObject(message)
-      && typeof message.role === 'string' && message.role.trim() !== ''
-      && typeof message.content === 'string')) {
-      throw inputError('tool call needs a non-empty array of { role, content } messages');
+    for (const message of messageList) {
+      if (!isObject(message) || typeof message.role !== 'string' || message.role.trim() === '') {
+        throw inputError('tool call needs a non-empty array of { role, content } messages');
+      }
+      if (message.role === 'tool') {
+        if (typeof message.content !== 'string') {
+          throw inputError('tool messages must have string content');
+        }
+        continue;
+      }
+      const problem = toolCallContentProblem(message.content);
+      if (problem !== null) throw inputError(problem);
     }
     if (!Array.isArray(request.tools)) {
       throw inputError('tool call needs a tools array');

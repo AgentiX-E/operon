@@ -65,8 +65,14 @@ function retryOption(name, raw, fallback, minimum) {
 }
 
 const limit = positiveInt('--limit', option('--limit', process.env.BROWSER_TASKS_LIMIT ?? '10'));
+const llmProvider = option('--provider', process.env.OPERON_LLM_PROVIDER ?? 'deepseek').trim();
+if (llmProvider !== 'deepseek' && llmProvider !== 'zhipu') {
+  console.error('--provider must be deepseek or zhipu');
+  process.exit(2);
+}
+const defaultBaseUrl = llmProvider === 'zhipu' ? 'https://open.bigmodel.cn/api/paas/v4' : 'https://api.deepseek.com/v1';
 const model = option('--model', process.env.OPERON_LLM_MODEL ?? 'deepseek-reasoner').trim();
-const baseUrl = option('--base-url', process.env.OPERON_LLM_BASE_URL ?? 'https://api.deepseek.com/v1').trim();
+const baseUrl = option('--base-url', process.env.OPERON_LLM_BASE_URL ?? defaultBaseUrl).trim();
 const timeoutMs = positiveInt('--timeout-ms', option('--timeout-ms', process.env.OPERON_LLM_TIMEOUT_MS ?? '120000'));
 const launchTimeoutMs = positiveInt('--launch-timeout-ms', option('--launch-timeout-ms', process.env.BROWSER_TASKS_LAUNCH_TIMEOUT_MS ?? '60000'));
 const maxTokens = positiveInt('--max-tokens', option('--max-tokens', process.env.OPERON_LLM_MAX_TOKENS_PER_CALL ?? '1024'));
@@ -98,8 +104,17 @@ const healSelectors = boolFlag(
   '--heal-selectors',
   option('--heal-selectors', process.env.BROWSER_TASKS_HEAL_SELECTORS ?? 'true'),
 );
+const screenshot = boolFlag(
+  '--screenshot',
+  option('--screenshot', process.env.BROWSER_TASKS_SCREENSHOT ?? 'false'),
+);
 const outFile = option('--out', null);
-const apiKey = process.env.DEEPSEEK_API_KEY ?? '';
+const deepseekKey = process.env.DEEPSEEK_API_KEY ?? '';
+const zhipuKey = process.env.ZHIPU_API_KEY ?? '';
+const apiKey = llmProvider === 'zhipu' ? zhipuKey : deepseekKey;
+const apiKeyEnv = llmProvider === 'zhipu' ? 'ZHIPU_API_KEY' : 'DEEPSEEK_API_KEY';
+const systemPrompt = arm.browserTaskPrompt({ screenshot });
+const tools = arm.browserTaskTools({ screenshot });
 
 const config = {
   scheduler: 'loopback-task-site',
@@ -121,9 +136,12 @@ const config = {
   maxTextChars,
   actionTimeoutMs,
   healSelectors,
+  provider: llmProvider,
+  screenshot,
+  maxRetainedImages: arm.BROWSER_TASK_MAX_RETAINED_IMAGES,
   noSandbox: true,
-  systemPromptSha256: createHash('sha256').update(arm.BROWSER_TASK_SYSTEM_PROMPT).digest('hex'),
-  toolsSha256: createHash('sha256').update(JSON.stringify(arm.BROWSER_TASK_TOOLS)).digest('hex'),
+  systemPromptSha256: createHash('sha256').update(systemPrompt).digest('hex'),
+  toolsSha256: createHash('sha256').update(JSON.stringify(tools)).digest('hex'),
   tools: [arm.BROWSER_TASK_TOOL_OBSERVE, arm.BROWSER_TASK_TOOL_ACT],
 };
 
@@ -143,6 +161,15 @@ function makeExecutor(runner) {
             action = JSON.parse(argsText);
           } catch {
             return JSON.stringify({ error: 'E_BROWSER_ACTION_INVALID: arguments are not valid JSON' });
+          }
+          if (action !== null && typeof action === 'object' && action.kind === 'screenshot') {
+            if (!screenshot) {
+              return JSON.stringify({
+                error: 'E_BROWSER_ACTION_INVALID: screenshot is disabled in this arm (screenshot=false)',
+              });
+            }
+            const acted = await runner.act(action);
+            return { content: absorb(acted), image: acted.screenshot };
           }
           return absorb(await runner.act(action));
         }
@@ -168,7 +195,7 @@ function makeExecutor(runner) {
 const tasks = bench.BROWSER_TASKS.slice(0, limit);
 const executable = browser.findBrowserExecutable();
 const missing = [];
-if (apiKey.trim() === '') missing.push('DEEPSEEK_API_KEY');
+if (apiKey.trim() === '') missing.push(apiKeyEnv);
 if (executable === null) missing.push('Chromium executable (OPERON_BROWSER_BIN)');
 
 let report;
@@ -189,7 +216,7 @@ if (missing.length > 0) {
     launched = await browser.launchBrowserProcess({ executable, timeoutMs: launchTimeoutMs, noSandbox: true });
     provider = browser.createCdpBrowserProvider({ endpoint: launched.endpoint });
     const client = pkg.createToolCallClient({
-      provider: 'deepseek',
+      provider: llmProvider,
       model,
       baseUrl,
       apiKey,
@@ -217,7 +244,7 @@ if (missing.length > 0) {
       await runner.act({ kind: 'navigate', url: `${site.origin}${bench.BROWSER_TASK_HOME_PATH}` });
       return makeExecutor(runner);
     };
-    const armReport = await arm.runBrowserTasksArm({ client, tasks, createExecutor, maxSteps });
+    const armReport = await arm.runBrowserTasksArm({ client, tasks, createExecutor, maxSteps, screenshot });
     report = {
       schema: bench.BROWSER_TASK_SCHEMA,
       status: 'completed',
@@ -233,8 +260,10 @@ if (missing.length > 0) {
 }
 
 const serialized = `${JSON.stringify(report, null, 2)}\n`;
-if (apiKey.trim() !== '' && serialized.includes(apiKey.trim())) {
-  throw new Error('refusing to write report: API key appeared in serialized output');
+for (const key of [deepseekKey, zhipuKey]) {
+  if (key.trim() !== '' && serialized.includes(key.trim())) {
+    throw new Error('refusing to write report: API key appeared in serialized output');
+  }
 }
 if (outFile !== null) fs.writeFileSync(outFile, serialized);
 process.stdout.write(serialized);
