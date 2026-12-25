@@ -64,6 +64,7 @@ export const DELEGATE_ERRORS = Object.freeze({
   UNWIRED: 'E_GATEWAY_DELEGATE_UNWIRED',
   INPUT: 'E_GATEWAY_DELEGATE_INPUT',
   FAILED: 'E_GATEWAY_DELEGATE_FAILED',
+  TRANSPORT: 'E_GATEWAY_DELEGATE_TRANSPORT',
 } as const);
 
 export interface AgentDelegateRequest {

@@ -205,6 +205,45 @@ test('a stale server authority receipt is a conflict, not a silent rollback', as
   assert.deepEqual(outcome.journal, { position: 0, digest: HOST_GENESIS });
 });
 
+test('a server authority is monotonic in its own sequence, not compared to local step counts', async () => {
+  const sequence = [4, 4, 9];
+  let call = 0;
+  const host = createAgentHost({
+    runId: 'run-local-first',
+    program: program([
+      step(0, 'set', { value: 1 }),
+      step(1, 'set', { value: 2 }),
+      step(2, 'call', { tool: 'a' }),
+      step(3, 'call', { tool: 'b' }),
+      step(4, 'call', { tool: 'c' }),
+    ]),
+    delegate: () => ({ ok: true, value: call, authority: { position: sequence[call++] ?? 9, digest: `d${call}` } }),
+  });
+  const outcome = await host.run();
+  assert.equal(outcome.ok, true);
+  assert.equal(outcome.counts.delegated, 3);
+  assert.deepEqual(outcome.trace[2]!.authority, { position: 4, digest: 'd1' });
+  assert.deepEqual(outcome.trace[3]!.authority, { position: 4, digest: 'd2' });
+  assert.deepEqual(outcome.trace[4]!.authority, { position: 9, digest: 'd3' });
+  assert.equal(outcome.journal.position, 9);
+
+  const positions = [5, 3];
+  let index = 0;
+  const stale = createAgentHost({
+    runId: 'run-stale-second',
+    program: program([step(0, 'call', { tool: 'a' }), step(1, 'call', { tool: 'b' })]),
+    delegate: () => {
+      const position = positions[index++]!;
+      return { ok: true, value: index, authority: { position, digest: `s${position}` } };
+    },
+  });
+  const refused = await stale.run();
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, HOST_ERRORS.AUTHORITY_STALE);
+  assert.equal(refused.counts.commits, 2);
+  assert.equal(refused.journal.position, 5);
+});
+
 test('budget, policy and verdict gates refuse without committing; faults fail the run', async () => {
   const two = program([step(0, 'set', { value: 1 }), step(1, 'call', { tool: 't' })]);
   const refused = async (

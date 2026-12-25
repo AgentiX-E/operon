@@ -7,6 +7,7 @@
 // Stream:   Gateway (incl. settle), foldEvents, STREAM_ERRORS, GATEWAY_ROUTES,
 //           DRAFT_ERRORS, DRAFT_KEY_MAX, DRAFT_VALUE_MAX
 // HTTP:     GATEWAY_HTTP_DEFAULTS, createGatewayServer, encodeFrame, encodeStream
+// Remote:   createRemoteAgentDelegate, REMOTE_DELEGATE_DEFAULTS
 // Serve:    SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig,
 //           resolveServeOptions, loadTlsMaterial, startServe
 // Content:  canonical, digestOf
@@ -44,3 +45,7 @@ export {
 export type {
   ParsedServeArgs, TlsPaths, ServeOptions, ServeServer, ServeSignals, ServeStdout, StartServeInput, ServeRunning,
 } from './serve.js';
+export {
+  createRemoteAgentDelegate, REMOTE_DELEGATE_DEFAULTS,
+} from './remote-delegate.js';
+export type { RemoteAgentDelegateOptions, RemoteDelegateTls } from './remote-delegate.js';

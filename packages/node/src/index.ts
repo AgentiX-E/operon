@@ -26,6 +26,13 @@ export { createNodeStorage } from './storage.js';
 export { CLOCKS, SANDBOX_TIERS, validateStoragePort, createAssembly } from './assembly.js';
 export { NODE_HTTP_DEFAULTS, NODE_HTTP_ROUTES, createNodeServer } from './http.js';
 export {
+  createNodeAgentDelegate, nodeDelegateRequestInvalid, NODE_DELEGATE_KIND,
+} from './delegate.js';
+export type {
+  NodeAgentDelegate, NodeAgentDelegateAuthority, NodeAgentDelegateExecute,
+  NodeAgentDelegateOptions, NodeAgentDelegateRequest, NodeAgentDelegateResult,
+} from './delegate.js';
+export {
   SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions,
   loadTlsMaterial, startServe,
 } from './serve.js';

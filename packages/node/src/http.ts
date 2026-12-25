@@ -16,6 +16,8 @@ import type { AddressInfo } from 'node:net';
 import { STORAGE_ERRORS } from '@agentix-e/operon-specs';
 import type { Position, StorageIdempotency, StoragePort, StorageRequest } from '@agentix-e/operon-specs';
 import { NODE_ERRORS, NodeError } from './errors.js';
+import { nodeDelegateRequestInvalid } from './delegate.js';
+import type { NodeAgentDelegate, NodeAgentDelegateRequest, NodeAgentDelegateResult } from './delegate.js';
 import type { NodeHttpServer, NodeTlsMaterial } from './types.js';
 
 export const NODE_HTTP_DEFAULTS = Object.freeze({
@@ -24,7 +26,11 @@ export const NODE_HTTP_DEFAULTS = Object.freeze({
   maxBodyBytes: 1048576,
 });
 
-export const NODE_HTTP_ROUTES = Object.freeze(['GET /node/position', 'POST /node/append']);
+export const NODE_HTTP_ROUTES = Object.freeze([
+  'GET /node/position', 'POST /node/append', 'POST /node/agent/delegate',
+]);
+
+const DELEGATE_PATH = '/node/agent/delegate';
 
 type ServerStorage = Pick<StoragePort, 'position' | 'append'>;
 
@@ -40,6 +46,26 @@ interface NodeServerOptions {
   readonly port?: number;
   readonly tls?: TlsInput | null;
   readonly maxBodyBytes?: number;
+  /** The host's agent delegate port, mounted at POST /node/agent/delegate. */
+  readonly agentDelegate?: unknown;
+}
+
+const isDelegatePort = (value: unknown): value is NodeAgentDelegate =>
+  isObject(value) && typeof (value as Partial<NodeAgentDelegate>).delegate === 'function';
+
+/** A delegate receipt is closed: success carries an authority, refusal a code. */
+function receiptProblem(result: unknown): string | null {
+  if (!isObject(result) || typeof result.ok !== 'boolean') return 'the delegate port returned a non-envelope result';
+  if (result.ok === false) {
+    return typeof result.code === 'string' && result.code.trim().length > 0
+      ? null : 'a refused delegate result carries a non-empty code';
+  }
+  const authority = result.authority;
+  if (!isObject(authority) || typeof authority.position !== 'number' || !Number.isInteger(authority.position)
+    || authority.position < 0 || typeof authority.digest !== 'string' || authority.digest.length === 0) {
+    return 'a successful delegate result carries an authority position and digest';
+  }
+  return null;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -100,7 +126,7 @@ function refuse(res: ServerResponse, status: number, code: string, message: stri
 
 export function createNodeServer({
   storage, host = NODE_HTTP_DEFAULTS.host, port = NODE_HTTP_DEFAULTS.port, tls = null,
-  maxBodyBytes = NODE_HTTP_DEFAULTS.maxBodyBytes,
+  maxBodyBytes = NODE_HTTP_DEFAULTS.maxBodyBytes, agentDelegate = null,
 }: NodeServerOptions = {}): NodeHttpServer {
   if (!isStorage(storage)) {
     throw new TypeError('node server requires a storage with position() and append()');
@@ -108,6 +134,10 @@ export function createNodeServer({
   if (!Number.isInteger(maxBodyBytes) || maxBodyBytes < 1) {
     throw configError('maxBodyBytes must be a positive integer');
   }
+  if (agentDelegate !== null && !isDelegatePort(agentDelegate)) {
+    throw configError('agentDelegate provides delegate(request, sessionId)');
+  }
+  const delegatePort: NodeAgentDelegate | null = agentDelegate === null ? null : agentDelegate as NodeAgentDelegate;
   const secure = tlsMaterial(tls);
   const listener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
@@ -118,6 +148,48 @@ export function createNodeServer({
           return;
         }
         send(res, 200, { ok: true, storage: await storage.position() });
+        return;
+      }
+      if (path === DELEGATE_PATH) {
+        if (req.method !== 'POST') {
+          refuse(res, 405, NODE_ERRORS.METHOD_NOT_ALLOWED, 'delegate only accepts POST');
+          return;
+        }
+        if (delegatePort === null) {
+          refuse(res, 501, NODE_ERRORS.DELEGATE_UNWIRED, 'no agent delegate port is wired');
+          return;
+        }
+        const raw = await readBody(req, maxBodyBytes);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          refuse(res, 400, NODE_ERRORS.DELEGATE_INPUT, 'delegate body is not valid JSON');
+          return;
+        }
+        const invalid = nodeDelegateRequestInvalid(parsed);
+        if (invalid !== null) {
+          refuse(res, 400, NODE_ERRORS.DELEGATE_INPUT, invalid);
+          return;
+        }
+        const session = req.headers['x-operon-session'];
+        if (typeof session !== 'string' || session.trim().length === 0) {
+          refuse(res, 400, NODE_ERRORS.DELEGATE_INPUT, 'delegate needs an x-operon-session header');
+          return;
+        }
+        let result: NodeAgentDelegateResult;
+        try {
+          result = await delegatePort.delegate(parsed as NodeAgentDelegateRequest, session);
+        } catch {
+          refuse(res, 502, NODE_ERRORS.DELEGATE_FAILED, 'the delegate port raised');
+          return;
+        }
+        const problem = receiptProblem(result);
+        if (problem !== null) {
+          refuse(res, 502, NODE_ERRORS.DELEGATE_FAILED, problem);
+          return;
+        }
+        send(res, 200, result);
         return;
       }
       if (path === '/node/append') {

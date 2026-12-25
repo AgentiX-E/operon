@@ -308,6 +308,13 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
     let state = (runOptions.state === undefined ? emptyState() : runOptions.state) as LoopState;
     if (!isPlainObject(state)) configFail('state must be an object');
     let journal: AgentHostAuthority = Object.freeze({ position: 0, digest: HOST_GENESIS });
+    // The authority sequence is the server's own monotonic journal, not the
+    // browser's local step counter: a run may commit local steps the server
+    // never sees, so comparing an authority position to a local receipt would
+    // reject the first delegated step after any local step. The first receipt
+    // must record at least position 1 (the delegated effect itself), and every
+    // later receipt may not move behind the last accepted authority.
+    let authorityFloor = 1;
     const trace: AgentHostTraceEntry[] = [];
     let delegated = 0;
     let commits = 0;
@@ -365,10 +372,11 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
       commits += 1;
       let entryAuthority: AgentHostAuthority | null = null;
       if (authority !== null) {
-        if (authority.position < receipt.position) {
+        if (authority.position < authorityFloor) {
           return finish(false, 'failed', HOST_ERRORS.AUTHORITY_STALE, nextState, trace, journal, delegated, commits);
         }
         entryAuthority = authority;
+        authorityFloor = authority.position;
         journal = authority;
       } else {
         journal = Object.freeze({ position: receipt.position, digest: receipt.digest });

@@ -43,6 +43,9 @@ export const CLUSTER_ROUTES: readonly ClusterRoute[] = Object.freeze([
   route('POST', '/workflows/schedules/{ref}/resume', 'schedules.resume', 'admin'),
   // §14.3 Agents, sessions, runs, questions and steering
   route('POST', '/agents', 'agents.create', 'admin'),
+  // One closed browser-host delegate envelope per server-authoritative effect;
+  // the operation key inside the envelope owns idempotency, not a header.
+  route('POST', '/agents/{id}/delegate', 'agents.delegate', 'admin', { idempotent: false }),
   route('GET', '/agents/{id}', 'agents.get', 'read'),
   route('POST', '/agents/{id}/sessions', 'sessions.create', 'admin'),
   route('GET', '/agents/{id}/sessions/{sid}', 'sessions.get', 'read'),
