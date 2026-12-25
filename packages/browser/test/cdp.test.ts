@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BROWSER_ERRORS, BROWSER_SNAPSHOT_SCHEMA } from '@agentix-e/operon-specs';
+import {
+  BROWSER_ERRORS, BROWSER_LIMITS, BROWSER_SCREENSHOT_SCHEMA, BROWSER_SNAPSHOT_SCHEMA,
+} from '@agentix-e/operon-specs';
 import {
   BROWSER_TRACE_GENESIS,
   BrowserError,
@@ -11,6 +13,7 @@ import {
   handleCdpMessage,
 } from '../dist/index.js';
 import type { CdpClient, CdpPendingCall, CdpTransport } from '../dist/index.js';
+import type { BrowserScreenshot, BrowserSession } from '@agentix-e/operon-specs';
 
 interface PendingCall extends CdpPendingCall {
   resolved: Record<string, unknown> | null;
@@ -687,4 +690,105 @@ test('page session opens, switches and closes tabs with isolated references', as
   );
   await session.close();
   assert.equal(scripted.calls.filter((call) => call.method === 'Target.closeTarget').length, 3);
+});
+
+
+function pngBytes(width: number, height: number, size = 24): Buffer {
+  const bytes = Buffer.alloc(size);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes, 0);
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return bytes;
+}
+
+async function screenshotOf(session: BrowserSession): Promise<BrowserScreenshot> {
+  assert.equal(typeof session.screenshot, 'function');
+  return await (session.screenshot as () => Promise<BrowserScreenshot>)();
+}
+
+test('page session captures the viewport as a bounded PNG screenshot', async () => {
+  const data = pngBytes(1024, 768).toString('base64');
+  const { session, calls } = sessionWith(baseHandlers({
+    'Page.captureScreenshot': () => ({ data }),
+  }));
+  const shot = await screenshotOf(session);
+  assert.deepEqual(shot, {
+    schema: BROWSER_SCREENSHOT_SCHEMA,
+    mime: 'image/png',
+    width: 1024,
+    height: 768,
+    bytes: 24,
+    data,
+  });
+  assert.equal(Object.isFrozen(shot), true);
+  assert.deepEqual(calls.at(-1), {
+    method: 'Page.captureScreenshot',
+    params: { format: 'png', fromSurface: true, captureBeyondViewport: false },
+    sessionId: 'SESSION',
+  });
+});
+
+test('page session falls back to JPEG when the PNG exceeds the byte cap', async () => {
+  const oversized = pngBytes(800, 600, BROWSER_LIMITS.maxScreenshotBytes + 1).toString('base64');
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const { session, calls } = sessionWith(baseHandlers({
+    'Page.captureScreenshot': (params) => (params.format === 'png'
+      ? { data: oversized }
+      : { data: jpeg.toString('base64') }),
+  }));
+  const shot = await screenshotOf(session);
+  assert.deepEqual(shot, {
+    schema: BROWSER_SCREENSHOT_SCHEMA,
+    mime: 'image/jpeg',
+    width: 800,
+    height: 600,
+    bytes: 6,
+    data: jpeg.toString('base64'),
+  });
+  const captures = calls.filter((call) => call.method === 'Page.captureScreenshot');
+  assert.deepEqual(captures.map((call) => call.params), [
+    { format: 'png', fromSurface: true, captureBeyondViewport: false },
+    { format: 'jpeg', fromSurface: true, captureBeyondViewport: false, quality: 80 },
+  ]);
+});
+
+test('page session rejects malformed and oversized screenshot payloads', async () => {
+  const oversized = pngBytes(800, 600, BROWSER_LIMITS.maxScreenshotBytes + 1).toString('base64');
+  const oversizedJpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(BROWSER_LIMITS.maxScreenshotBytes)]);
+  const cases: Array<{ response: Record<string, unknown>[]; pattern: RegExp }> = [
+    { response: [{}], pattern: /invalid image data/ },
+    { response: [{ data: '' }], pattern: /invalid image data/ },
+    { response: [{ data: '!!!!' }], pattern: /invalid image data/ },
+    { response: [{ data: 5 }], pattern: /invalid image data/ },
+    { response: [{ data: Buffer.from('short').toString('base64') }], pattern: /PNG image/ },
+    { response: [{ data: pngBytes(0, 600).toString('base64') }], pattern: /PNG image/ },
+    { response: [{ data: oversized }, { data: oversizedJpeg.toString('base64') }], pattern: /exceeds/ },
+    { response: [{ data: oversized }, { data: Buffer.from('nope').toString('base64') }], pattern: /JPEG image/ },
+    { response: [{ data: oversized }, { data: '!!!!' }], pattern: /invalid image data/ },
+  ];
+  for (const item of cases) {
+    let index = 0;
+    const { session } = sessionWith(baseHandlers({
+      'Page.captureScreenshot': () => {
+        const response = item.response[Math.min(index, item.response.length - 1)] as Record<string, unknown>;
+        index += 1;
+        return response;
+      },
+    }));
+    await assert.rejects(screenshotOf(session), (error: BrowserError) => {
+      assert.equal(error.code, BROWSER_ERRORS.CDP_ERROR);
+      assert.match(error.message, item.pattern);
+      return true;
+    });
+  }
+});
+
+test('page session refuses screenshots after closing', async () => {
+  const { session } = sessionWith(baseHandlers({ 'Target.closeTarget': () => ({}) }));
+  await session.close();
+  await assert.rejects(screenshotOf(session), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.SESSION_CLOSED);
+    assert.match(error.message, /closed/);
+    return true;
+  });
 });

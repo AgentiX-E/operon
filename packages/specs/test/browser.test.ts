@@ -7,7 +7,11 @@ const zero = specs.BROWSER_ERRORS;
 test('browser contract exposes frozen closed vocabularies', () => {
   assert.equal(specs.BROWSER_PROVIDER_CONTRACT, 'operon.browser.provider/1');
   assert.equal(specs.BROWSER_SNAPSHOT_SCHEMA, 'operon.browser.snapshot/1');
-  assert.deepEqual([...specs.BROWSER_ACTIONS], ['navigate', 'click', 'type', 'press', 'scroll', 'back', 'tab']);
+  assert.deepEqual([...specs.BROWSER_ACTIONS], [
+    'navigate', 'click', 'type', 'press', 'scroll', 'back', 'tab', 'screenshot',
+  ]);
+  assert.equal(specs.BROWSER_SCREENSHOT_SCHEMA, 'operon.browser.screenshot/1');
+  assert.deepEqual([...specs.BROWSER_SCREENSHOT_MIMES], ['image/png', 'image/jpeg']);
   assert.deepEqual([...specs.BROWSER_TAB_OPS], ['open', 'switch', 'close']);
   assert.deepEqual([...specs.BROWSER_KEYS], [
     'Enter', 'Tab', 'Escape', 'Backspace', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight',
@@ -22,6 +26,7 @@ test('browser contract exposes frozen closed vocabularies', () => {
     maxTextLength: 1000,
     maxScrollPx: 5000,
     maxTabs: 8,
+    maxScreenshotBytes: 262144,
     minViewport: { width: 320, height: 240 },
     maxViewport: { width: 1920, height: 1200 },
   });
@@ -46,6 +51,7 @@ test('browser contract exposes frozen closed vocabularies', () => {
   assert.equal(zero.CDP_ERROR, 'E_BROWSER_CDP_ERROR');
   assert.equal(zero.ELEMENT_MISSING, 'E_BROWSER_ELEMENT_MISSING');
   assert.equal(zero.NOT_INTERACTABLE, 'E_BROWSER_NOT_INTERACTABLE');
+  assert.equal(zero.SCREENSHOT_UNSUPPORTED, 'E_BROWSER_SCREENSHOT_UNSUPPORTED');
 });
 
 test('clipBrowserText bounds text without splitting a surrogate pair', () => {
@@ -93,8 +99,7 @@ test('browserActionProblem accepts every closed action shape', () => {
   assert.equal(specs.browserActionProblem({ kind: 'scroll', direction: 'down' }), null);
   assert.equal(specs.browserActionProblem({ kind: 'scroll', direction: 'up', amount: 5000 }), null);
   assert.equal(specs.browserActionProblem({ kind: 'back' }), null);
-});
-
+  assert.equal(specs.browserActionProblem({ kind: 'screenshot' }), null);
   assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'open', url: 'https://example.com/a' }), null);
   assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'switch', index: 0 }), null);
   assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'close', index: 7 }), null);
@@ -108,6 +113,7 @@ test('browserActionProblem accepts every closed action shape', () => {
   assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'close', index: 8 }), 'tab index must be an integer 0..7');
   assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'switch', index: -1 }), 'tab index must be an integer 0..7');
   assert.equal(specs.browserActionProblem({ kind: 'tab', op: 'switch', index: 1.5 }), 'tab index must be an integer 0..7');
+});
 
 test('browserActionProblem rejects malformed actions with attributable messages', () => {
   assert.match(specs.browserActionProblem(null) ?? '', /action must be an object/);
@@ -133,6 +139,38 @@ test('browserActionProblem rejects malformed actions with attributable messages'
   assert.match(specs.browserActionProblem({ kind: 'scroll', direction: 'down', amount: 0 }) ?? '', /amount/);
   assert.match(specs.browserActionProblem({ kind: 'scroll', direction: 'down', amount: 2.5 }) ?? '', /amount/);
   assert.match(specs.browserActionProblem({ kind: 'scroll', direction: 'down', amount: 5001 }) ?? '', /amount/);
+  assert.match(specs.browserActionProblem({ kind: 'screenshot', ref: 'e1' }) ?? '', /unexpected field ref/);
+  assert.match(specs.browserActionProblem({ kind: 'screenshot', url: 'https://x.test/' }) ?? '', /unexpected field url/);
+});
+
+test('browserScreenshotProblem bounds image payloads', () => {
+  const good = {
+    schema: specs.BROWSER_SCREENSHOT_SCHEMA,
+    mime: 'image/png',
+    width: 1280,
+    height: 800,
+    bytes: 3,
+    data: 'AAAA',
+  };
+  assert.equal(specs.browserScreenshotProblem(good), null);
+  assert.equal(specs.browserScreenshotProblem({ ...good, mime: 'image/jpeg' }), null);
+  assert.equal(specs.browserScreenshotProblem({ ...good, width: 1, height: 1 }), null);
+  assert.equal(specs.browserScreenshotProblem({ ...good, bytes: 262144, data: `${'A'.repeat(349526)}==` }), null);
+  assert.match(specs.browserScreenshotProblem(null) ?? '', /screenshot must be an object/);
+  assert.match(specs.browserScreenshotProblem({ ...good, schema: 'other' }) ?? '', /schema/);
+  assert.match(specs.browserScreenshotProblem({ ...good, mime: 'image/webp' }) ?? '', /mime/);
+  assert.match(specs.browserScreenshotProblem({ ...good, width: 0 }) ?? '', /width/);
+  assert.match(specs.browserScreenshotProblem({ ...good, width: 1921 }) ?? '', /width/);
+  assert.match(specs.browserScreenshotProblem({ ...good, width: 1.5 }) ?? '', /width/);
+  assert.match(specs.browserScreenshotProblem({ ...good, height: 1201 }) ?? '', /height/);
+  assert.match(specs.browserScreenshotProblem({ ...good, bytes: 0 }) ?? '', /bytes/);
+  assert.match(specs.browserScreenshotProblem({ ...good, bytes: 262145 }) ?? '', /bytes/);
+  assert.match(specs.browserScreenshotProblem({ ...good, data: '' }) ?? '', /data/);
+  assert.match(specs.browserScreenshotProblem({ ...good, data: 'not base64!' }) ?? '', /data/);
+  assert.match(specs.browserScreenshotProblem({ ...good, data: 'AAA' }) ?? '', /data/);
+  assert.match(specs.browserScreenshotProblem({ ...good, data: 'AA==' , bytes: 3 }) ?? '', /bytes/);
+  assert.match(specs.browserScreenshotProblem({ ...good, data: 'AAAA', bytes: 2 }) ?? '', /bytes/);
+  assert.match(specs.browserScreenshotProblem({ ...good, extra: 1 }) ?? '', /unexpected field extra/);
 });
 
 test('browserObservationProblem accepts a well-formed observation', () => {
