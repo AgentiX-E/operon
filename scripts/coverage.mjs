@@ -25,8 +25,14 @@ for (const pkg of packages) {
   }
 }
 
-for (const file of readdirSync(join(root, 'benchmarks', 'bfcl-web-search', 'test')).sort()) {
-  if (file.endsWith('.test.ts')) testFiles.push(join(root, 'benchmarks', 'bfcl-web-search', 'test', file));
+const benchmarkRoots = readdirSync(join(root, 'benchmarks'), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory() && existsSync(join(root, 'benchmarks', entry.name, 'test')))
+  .map((entry) => `benchmarks/${entry.name}/`)
+  .sort();
+for (const bench of benchmarkRoots) {
+  for (const file of readdirSync(join(root, bench, 'test')).sort()) {
+    if (file.endsWith('.test.ts')) testFiles.push(join(root, bench, 'test', file));
+  }
 }
 for (const file of readdirSync(join(root, 'examples', 'host', 'test')).sort()) {
   if (file.endsWith('.test.ts')) testFiles.push(join(root, 'examples', 'host', 'test', file));
@@ -47,7 +53,7 @@ if (run.status !== 0) {
 }
 
 const srcRoot = join(root, 'packages') + '/';
-const benchDistRoot = join(root, 'benchmarks', 'bfcl-web-search', 'dist') + '/';
+const benchDistRoots = benchmarkRoots.map((bench) => join(root, bench, 'dist') + '/');
 const exampleDistRoot = join(root, 'examples', 'host', 'dist') + '/';
 const files = new Map();
 for (const file of readdirSync(rawDir).filter((f) => f.endsWith('.json'))) {
@@ -56,16 +62,16 @@ for (const file of readdirSync(rawDir).filter((f) => f.endsWith('.json'))) {
     if (!script.url || !script.url.startsWith('file://')) continue;
     const pathname = decodeURIComponent(new URL(script.url).pathname);
     const inPackages = pathname.startsWith(srcRoot);
-    const inBenchmark = pathname.startsWith(benchDistRoot);
+    const inBenchmark = benchDistRoots.some((rootPath) => pathname.startsWith(rootPath));
     const inExample = pathname.startsWith(exampleDistRoot);
     if (!inPackages && !inBenchmark && !inExample) continue;
     const rel = pathname.slice(root.length + 1);
     const distMatch = /^(packages\/[^/]+)\/dist\/(.+)\.js$/.exec(rel);
-    const benchMatch = /^benchmarks\/bfcl-web-search\/dist\/(.+)\.js$/.exec(rel);
+    const benchMatch = /^benchmarks\/([^/]+)\/dist\/(.+)\.js$/.exec(rel);
     const exampleMatch = /^examples\/host\/dist\/(.+)\.js$/.exec(rel);
     const tsSource = distMatch
       ? join(root, distMatch[1], 'src', `${distMatch[2]}.ts`)
-      : benchMatch ? join(root, 'benchmarks', 'bfcl-web-search', 'src', `${benchMatch[1]}.ts`)
+      : benchMatch ? join(root, 'benchmarks', benchMatch[1], 'src', `${benchMatch[2]}.ts`)
         : exampleMatch ? join(root, 'examples', 'host', 'src', `${exampleMatch[1]}.ts`) : null;
     const isTsModule = tsSource !== null && existsSync(tsSource);
     const sourceEntry = (inPackages && /^packages\/[^/]+\/src\/.+\.mjs$/.test(rel)) || isTsModule;
@@ -75,7 +81,7 @@ for (const file of readdirSync(rawDir).filter((f) => f.endsWith('.json'))) {
     // the source-file census stays one entry per module.
     const display = isTsModule
       ? (distMatch ? `${distMatch[1]}/src/${distMatch[2]}.ts`
-        : benchMatch ? `benchmarks/bfcl-web-search/src/${benchMatch[1]}.ts`
+        : benchMatch ? `benchmarks/${benchMatch[1]}/src/${benchMatch[2]}.ts`
           : `examples/host/src/${exampleMatch[1]}.ts`)
       : rel;
     if (!files.has(display)) files.set(display, { path: rel, spans: [], runs: [], functions: new Map(), blocks: new Map() });

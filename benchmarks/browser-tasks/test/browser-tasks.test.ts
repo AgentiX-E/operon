@@ -1,0 +1,606 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { BROWSER_SNAPSHOT_SCHEMA, type BrowserObservation } from '@agentix-e/operon-specs';
+import { API_SKILL_ERRORS } from '@agentix-e/operon-skills';
+import {
+  BROWSER_TASKS,
+  BROWSER_TASK_HOME_PATH,
+  BROWSER_TASK_MAX_STEPS,
+  BROWSER_TASK_SCHEMA,
+  BROWSER_TASK_SITE_PASSWORD,
+  judgeBrowserTask,
+  renderTaskSite,
+  startTaskSite,
+  type BrowserTask,
+  type TaskSiteInput,
+} from '../dist/browser-tasks.js';
+import {
+  BROWSER_TASK_ARM_SCHEMA,
+  BROWSER_TASK_SYSTEM_PROMPT,
+  BROWSER_TASK_TOOLS,
+  BROWSER_TASK_TOOL_ACT,
+  BROWSER_TASK_TOOL_OBSERVE,
+  browserObservationPayload,
+  runBrowserTasksArm,
+  type BrowserTaskExecutor,
+  type BrowserTaskExecutorSnapshot,
+} from '../dist/browser-tasks-arm.js';
+
+function observation(overrides: Partial<BrowserObservation> = {}): BrowserObservation {
+  return {
+    schema: BROWSER_SNAPSHOT_SCHEMA,
+    url: 'http://task-site.local/',
+    title: 'Home',
+    nodes: [],
+    text: 'Home page',
+    truncated: false,
+    ...overrides,
+  } as BrowserObservation;
+}
+
+function site(input: Partial<TaskSiteInput> & { url: string }): { status: number; html: string; headers: Readonly<Record<string, string>> } {
+  return renderTaskSite({ method: 'GET', cookie: '', body: '', ...input });
+}
+
+test('the closed task set is frozen, uniquely identified and bounded', () => {
+  assert.equal(BROWSER_TASK_SCHEMA, 'operon.benchmark.browser-tasks/v1');
+  assert.equal(BROWSER_TASK_MAX_STEPS > 0, true);
+  assert.equal(BROWSER_TASK_HOME_PATH, '/');
+  assert.equal(Object.isFrozen(BROWSER_TASKS), true);
+  assert.equal(BROWSER_TASKS.length, 7);
+  assert.equal(new Set(BROWSER_TASKS.map((task) => task.id)).size, BROWSER_TASKS.length);
+  for (const task of BROWSER_TASKS) {
+    assert.equal(Object.isFrozen(task), true);
+    assert.equal(Object.isFrozen(task.check), true);
+    assert.equal(task.instruction.length > 0, true);
+    assert.equal(Number.isInteger(task.maxSteps) && task.maxSteps >= 1, true);
+  }
+  assert.equal(BROWSER_TASK_SYSTEM_PROMPT.includes('browser_observe'), true);
+  assert.equal(BROWSER_TASK_TOOLS.length, 2);
+});
+
+test('judgeBrowserTask evaluates URL, text, exclusions and typed secrets', () => {
+  const task: BrowserTask = {
+    id: 'judged',
+    instruction: 'x',
+    maxSteps: 3,
+    check: { urlIncludes: '/shop', includes: ['Catalog'], excludes: ['Forbidden'], secretsTyped: 1 },
+  };
+  const ok = judgeBrowserTask(task, {
+    observation: observation({ url: 'http://site/shop', text: 'Catalog page' }),
+    secretsTyped: 1,
+  });
+  assert.deepEqual(ok, { passed: true, failures: [] });
+
+  const failed = judgeBrowserTask(task, {
+    observation: observation({ url: 'http://site/home', text: 'Forbidden Catalog' }),
+    secretsTyped: 0,
+  });
+  assert.equal(failed.passed, false);
+  assert.deepEqual(failed.failures, [
+    'url http://site/home does not include /shop',
+    'page text must not include Forbidden',
+    'expected at least 1 typed secret, saw 0',
+  ]);
+
+  const missingText = judgeBrowserTask(
+    { id: 't', instruction: 'x', maxSteps: 1, check: { includes: ['Missing'] } },
+    { observation: observation({ text: 'nothing here' }), secretsTyped: 0 },
+  );
+  assert.deepEqual(missingText.failures, ['page text does not include Missing']);
+
+  const empty = judgeBrowserTask(
+    { id: 't', instruction: 'x', maxSteps: 1, check: {} },
+    { observation: null, secretsTyped: 0 },
+  );
+  assert.equal(empty.passed, false);
+  assert.deepEqual(empty.failures, ['no observation was recorded']);
+
+  const noChecks = judgeBrowserTask(
+    { id: 't', instruction: 'x', maxSteps: 1, check: {} },
+    { observation: observation(), secretsTyped: 0 },
+  );
+  assert.equal(noChecks.passed, true);
+});
+
+test('the task site renders every page deterministically from cookies and form input', () => {
+  const home = site({ url: '/' });
+  assert.equal(home.status, 200);
+  assert.match(home.html, /<title>Home<\/title>/);
+  assert.match(home.html, /href="\/shop"/);
+  assert.match(home.html, /href="\/terms"/);
+  assert.match(home.html, /2400px/);
+
+  const shop = site({ url: '/shop' });
+  assert.match(shop.html, /<title>Shop<\/title>/);
+  assert.match(shop.html, /Catalog/);
+  assert.match(shop.html, /Desk Lamp/);
+  assert.match(shop.html, /Travel Mug/);
+  assert.match(shop.html, /Notebook/);
+  assert.match(shop.html, /Cart items: 0/);
+  assert.match(shop.html, /action="\/search"/);
+
+  const search = site({ url: '/search?q=lamp' });
+  assert.match(search.html, /<title>Search results<\/title>/);
+  assert.match(search.html, /Query: lamp/);
+  assert.match(search.html, /<li>Desk Lamp<\/li>/);
+  const none = site({ url: '/search?q=zzz' });
+  assert.match(none.html, /No results\./);
+  const blank = site({ url: '/search' });
+  assert.match(blank.html, /Query: /);
+
+  const emptyCart = site({ url: '/cart' });
+  assert.match(emptyCart.html, /Cart \(0\)/);
+  assert.match(emptyCart.html, /Your cart is empty/);
+  assert.equal(site({ url: '/cart' }).headers['set-cookie'], undefined);
+
+  const added = site({ url: '/cart?add=Desk%20Lamp' });
+  assert.match(added.html, /Cart \(1\)/);
+  assert.match(added.html, /<li>Desk Lamp<\/li>/);
+  const cookie = added.headers['set-cookie'] ?? '';
+  assert.match(cookie, /^cart=/);
+
+  const catalogCount = site({ url: '/shop', cookie });
+  assert.match(catalogCount.html, /Cart items: 1/);
+  const two = site({ url: '/cart?add=Travel%20Mug', cookie });
+  assert.match(two.html, /Cart \(2\)/);
+  assert.match(two.html, /<li>Travel Mug<\/li>/);
+
+  const unknownAdd = site({ url: '/cart?add=Unknown', cookie });
+  assert.equal(unknownAdd.headers['set-cookie'], undefined);
+  assert.match(unknownAdd.html, /Cart \(1\)/);
+
+  const checkoutEmpty = site({ url: '/checkout' });
+  assert.match(checkoutEmpty.html, /Cart is empty/);
+  const checkout = site({ url: '/checkout', cookie: two.headers['set-cookie'] ?? '' });
+  assert.match(checkout.html, /Order confirmed: 2 items/);
+
+  const accountOut = site({ url: '/account' });
+  assert.match(accountOut.html, /<h1>Sign in<\/h1>/);
+  assert.match(accountOut.html, /action="\/login"/);
+  const accountIn = site({ url: '/account', cookie: 'user=ada' });
+  assert.match(accountIn.html, /Signed in as ada/);
+
+  const docs = site({ url: '/docs' });
+  assert.match(docs.html, /Documentation index/);
+  const terms = site({ url: '/terms' });
+  assert.match(terms.html, /Terms of Service/);
+  assert.match(terms.html, /<h1>Terms<\/h1>/);
+});
+
+test('the task site rejects unknown routes, non-GET methods and bad logins', () => {
+  assert.equal(site({ url: '/missing' }).status, 404);
+  assert.equal(site({ url: '/', method: 'PUT' }).status, 404);
+  assert.equal(site({ url: '/login', method: 'POST' }).headers['set-cookie'], undefined);
+  const postUnknown = renderTaskSite({ method: 'POST', url: '/cart', cookie: '', body: '' });
+  assert.equal(postUnknown.status, 404);
+
+  const bad = renderTaskSite({ method: 'POST', url: '/login', cookie: '', body: 'user=ada&password=wrong' });
+  assert.equal(bad.status, 200);
+  assert.match(bad.html, /Invalid credentials/);
+  assert.equal(bad.headers['set-cookie'], undefined);
+
+  const good = renderTaskSite({
+    method: 'POST',
+    url: '/login',
+    cookie: '',
+    body: `user=ada&password=${encodeURIComponent(BROWSER_TASK_SITE_PASSWORD)}`,
+  });
+  assert.equal(good.status, 200);
+  assert.match(good.html, /Signed in as ada/);
+  assert.equal(good.headers['set-cookie'], 'user=ada; Path=/');
+
+  const emptyBody = renderTaskSite({ method: 'POST', url: '/login', cookie: '', body: '' });
+  assert.match(emptyBody.html, /Invalid credentials/);
+});
+
+test('malformed cart cookies are treated as an empty cart', () => {
+  const invalidJson = site({ url: '/cart', cookie: 'cart=%7Bbad' });
+  assert.match(invalidJson.html, /Cart \(0\)/);
+  const nonArray = site({ url: '/cart', cookie: `cart=${encodeURIComponent(JSON.stringify({ a: 1 }))}` });
+  assert.match(nonArray.html, /Cart \(0\)/);
+  const nonString = site({ url: '/cart', cookie: `cart=${encodeURIComponent(JSON.stringify([1, 2]))}` });
+  assert.match(nonString.html, /Cart \(0\)/);
+  const emptyValue = site({ url: '/cart', cookie: 'cart=' });
+  assert.match(emptyValue.html, /Cart \(0\)/);
+  const skipped = site({ url: '/cart', cookie: 'flag; =bad; cart=%5B%5D' });
+  assert.match(skipped.html, /Cart \(0\)/);
+});
+
+test('startTaskSite serves the handler over a real loopback connection', async () => {
+  const server = await startTaskSite();
+  try {
+    assert.match(server.origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+    const home = await fetch(`${server.origin}/`);
+    assert.equal(home.status, 200);
+    assert.match(await home.text(), /Operon task shop/);
+
+    const added = await fetch(`${server.origin}/cart?add=Notebook`);
+    const setCookie = added.headers.get('set-cookie') ?? '';
+    assert.match(setCookie, /^cart=/);
+    assert.match(await added.text(), /Cart \(1\)/);
+
+    const login = await fetch(`${server.origin}/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: `user=ada&password=${encodeURIComponent(BROWSER_TASK_SITE_PASSWORD)}`,
+    });
+    assert.equal(login.headers.get('set-cookie'), 'user=ada; Path=/');
+    assert.match(await login.text(), /Signed in as ada/);
+
+    const missing = await fetch(`${server.origin}/nope`);
+    assert.equal(missing.status, 404);
+
+    // Markup in a query parameter is escaped on the page.
+    const escaped = await fetch(`${server.origin}/search?q=%3Cb%3E%26%22`);
+    const escapedHtml = await escaped.text();
+    assert.match(escapedHtml, /&#60;b&#62;&#38;&#34;/);
+    assert.equal(escapedHtml.includes('<b>'), false);
+
+    // A request that carries a cookie header is parsed by the server wrapper.
+    const cart = await fetch(`${server.origin}/cart`, { headers: { cookie: `cart=${encodeURIComponent('["Notebook"]')}` } });
+    assert.match(await cart.text(), /Cart \(1\)/);
+  } finally {
+    await server.close();
+  }
+});
+
+function snapshotOf(
+  obs: BrowserObservation | null,
+  stats: Partial<BrowserTaskExecutorSnapshot['stats']> = {},
+): BrowserTaskExecutorSnapshot {
+  return {
+    observation: obs,
+    stats: { actions: 1, observations: 1, failures: 0, secretsTyped: 0, healed: 0, ...stats },
+  };
+}
+
+function scriptedExecutor(options: {
+  readonly responses: ReadonlyArray<(tool: string, args: string) => string>;
+  readonly snapshot: () => BrowserTaskExecutorSnapshot;
+  readonly closes?: string[];
+}) {
+  let index = 0;
+  const seen: Array<{ tool: string; args: string }> = [];
+  const executor: BrowserTaskExecutor = {
+    async handle(tool: string, args: string): Promise<string> {
+      seen.push({ tool, args });
+      const respond = options.responses[Math.min(index, options.responses.length - 1)] as (tool: string, args: string) => string;
+      index += 1;
+      return respond(tool, args);
+    },
+    snapshot: options.snapshot,
+    async close(): Promise<void> {
+      if (options.closes !== undefined) options.closes.push('closed');
+    },
+  };
+  return { executor, seen };
+}
+
+function scriptedClient(responses: ReadonlyArray<unknown>) {
+  const requests: Array<{ messages: Array<Record<string, unknown>>; tools: readonly Record<string, unknown>[] }> = [];
+  let index = 0;
+  return {
+    requests,
+    async call(request: { messages: Array<Record<string, unknown>>; tools: readonly Record<string, unknown>[] }): Promise<unknown> {
+      requests.push(request);
+      const response = responses[Math.min(index, responses.length - 1)];
+      index += 1;
+      return typeof response === 'function' ? await (response as () => unknown)() : response;
+    },
+    stats(): Record<string, unknown> {
+      return { calls: index };
+    },
+  };
+}
+
+function task(overrides: Partial<BrowserTask> = {}): BrowserTask {
+  return {
+    id: 'task-1',
+    instruction: 'Complete the task.',
+    maxSteps: 4,
+    check: { urlIncludes: '/shop', includes: ['Catalog'] },
+    ...overrides,
+  };
+}
+
+const PASSING_OBSERVATION = observation({ url: 'http://task-site.local/shop', text: 'Catalog page' });
+
+test('a task passes after observe, act and a final message, judging the observed page', async () => {
+  const closes: string[] = [];
+  const executors: BrowserTaskExecutor[] = [];
+  const client = scriptedClient([
+    { calls: [{ name: BROWSER_TASK_TOOL_OBSERVE, arguments: '{}' }], content: null },
+    { calls: [{ name: BROWSER_TASK_TOOL_ACT, arguments: '{"kind":"click","ref":"e1"}' }], content: null },
+    { calls: [], content: 'Done.' },
+  ]);
+  const report = await runBrowserTasksArm({
+    client,
+    tasks: [task()],
+    createExecutor: async () => {
+      const made = scriptedExecutor({
+        responses: [
+          () => browserObservationPayload(observation()),
+          () => browserObservationPayload(PASSING_OBSERVATION),
+        ],
+        snapshot: () => snapshotOf(PASSING_OBSERVATION, { actions: 2, observations: 2, secretsTyped: 1, healed: 1 }),
+        closes,
+      });
+      executors.push(made.executor);
+      return made.executor;
+    },
+  });
+  assert.equal(report.schema, BROWSER_TASK_ARM_SCHEMA);
+  assert.equal(report.status, 'completed');
+  assert.deepEqual(
+    { selected: report.selected, attempted: report.attempted, passed: report.passed, failed: report.failed, notRun: report.notRun },
+    { selected: 1, attempted: 1, passed: 1, failed: 0, notRun: 0 },
+  );
+  assert.equal(report.accuracy, 1);
+  assert.equal(report.coverage, 1);
+  assert.equal(report.steps, 3);
+  assert.equal(report.toolCalls, 2);
+  assert.equal(report.toolErrors, 0);
+  assert.deepEqual(report.failures, []);
+  assert.equal(report.budgetError, null);
+  assert.deepEqual(report.client, { calls: 3 });
+  assert.equal(report.results.length, 1);
+  assert.deepEqual(report.results[0], {
+    id: 'task-1', passed: true, errorType: null, failures: [], steps: 3, toolCalls: 2, toolErrors: 0,
+    actions: 2, observations: 2, healed: 1, secretsTyped: 1,
+  });
+  assert.deepEqual(closes, ['closed']);
+  // The system prompt, the task instruction and the tool results travel in order.
+  assert.equal(client.requests.length, 3);
+  const firstMessages = client.requests[0]?.messages ?? [];
+  assert.equal(firstMessages[0]?.role, 'system');
+  assert.equal(firstMessages[0]?.content, BROWSER_TASK_SYSTEM_PROMPT);
+  assert.equal(firstMessages[1]?.content, 'Complete the task.');
+  assert.deepEqual(client.requests[0]?.tools, BROWSER_TASK_TOOLS);
+  const lastMessages = client.requests[2]?.messages ?? [];
+  assert.equal(lastMessages.some((message) => message.role === 'assistant' && Array.isArray(message.tool_calls)), true);
+  assert.equal(lastMessages.filter((message) => message.role === 'tool').length, 2);
+  assert.equal(executors.length, 1);
+});
+
+test('a failed check and a step limit both become failed results with reasons', async () => {
+  const checkClient = scriptedClient([{ calls: [], content: 'I think it is done.' }]);
+  const checkFailed = await runBrowserTasksArm({
+    client: checkClient,
+    tasks: [task()],
+    createExecutor: async () => scriptedExecutor({
+      responses: [() => '{}'],
+      snapshot: () => snapshotOf(observation({ url: 'http://task-site.local/', text: 'Home' })),
+    }).executor,
+  });
+  assert.equal(checkFailed.passed, 0);
+  assert.equal(checkFailed.failed, 1);
+  assert.equal(checkFailed.accuracy, 0);
+  assert.equal(checkFailed.failures[0]?.errorType, 'task:check_failed');
+  assert.equal(checkFailed.failures[0]?.failures.length, 2);
+
+  const looping = scriptedClient([
+    { calls: [{ name: BROWSER_TASK_TOOL_OBSERVE, arguments: '{}' }], content: null },
+  ]);
+  const stepLimited = await runBrowserTasksArm({
+    client: looping,
+    tasks: [task({ maxSteps: 1 })],
+    createExecutor: async () => scriptedExecutor({
+      responses: [() => '{"url":"http://task-site.local/shop"}'],
+      snapshot: () => snapshotOf(PASSING_OBSERVATION),
+    }).executor,
+  });
+  assert.equal(stepLimited.failed, 1);
+  const failure = stepLimited.failures[0];
+  assert.equal(failure?.errorType, 'agentic:step_limit');
+  assert.deepEqual(failure?.failures, ['model was forced to quit after 1 steps']);
+  // Upstream semantics: the tool round at the limit still runs and the next
+  // response triggers the stop, so two rounds were dispatched at maxSteps 1.
+  assert.equal(failure?.toolCalls, 2);
+  assert.equal(failure?.steps, 2);
+});
+
+test('the arm caps per-task steps and counts tool errors returned to the model', async () => {
+  let seen: Array<{ tool: string; args: string }> = [];
+  const client = scriptedClient([
+    {
+      calls: [
+        { name: BROWSER_TASK_TOOL_ACT, arguments: 'not json' },
+        { name: 'unknown_tool', arguments: '{}' },
+      ],
+      content: '  ',
+      reasoning_content: 'thinking about the page',
+    },
+    { calls: [], content: 'Done.' },
+  ]);
+  const report = await runBrowserTasksArm({
+    client,
+    tasks: [task({ maxSteps: 10 })],
+    maxSteps: 2,
+    createExecutor: async () => {
+      const made = scriptedExecutor({
+        responses: [
+          () => JSON.stringify({ error: 'E_BROWSER_ACTION_INVALID: arguments are not valid JSON' }),
+          () => 'plain text result',
+          () => '{}',
+        ],
+        snapshot: () => snapshotOf(PASSING_OBSERVATION),
+      });
+      seen = made.seen;
+      return made.executor;
+    },
+  });
+  assert.deepEqual(seen.map((entry) => `${entry.tool}:${entry.args}`), ['browser_act:{}', 'unknown_tool:{}']);
+  assert.equal(report.passed, 1);
+  assert.equal(report.toolCalls, 2);
+  assert.equal(report.toolErrors, 1);
+  const sent = client.requests[1]?.messages ?? [];
+  const assistant = sent.find((message) => Array.isArray(message.tool_calls));
+  assert.equal(assistant?.reasoning_content, 'thinking about the page');
+  assert.deepEqual(
+    (assistant?.tool_calls as Array<Record<string, unknown>>).map((call) => call.id),
+    ['call_1', 'call_2'],
+  );
+});
+
+test('budget exhaustion stops the arm, other errors fail one task and the rest run', async () => {
+  const budgetError = Object.assign(new Error('chat budget spent'), { code: API_SKILL_ERRORS.BUDGET });
+  let call = 0;
+  const client = {
+    async call(): Promise<unknown> {
+      call += 1;
+      if (call === 1) throw new TypeError('broken response');
+      throw budgetError;
+    },
+    stats: () => ({ calls: call }),
+  };
+  const report = await runBrowserTasksArm({
+    client,
+    tasks: [task({ id: 'first' }), task({ id: 'second' }), task({ id: 'third' })],
+    createExecutor: async () => scriptedExecutor({
+      responses: [() => '{}'],
+      snapshot: () => snapshotOf(PASSING_OBSERVATION),
+    }).executor,
+  });
+  assert.equal(report.status, 'budget-exhausted');
+  assert.equal(report.budgetError, 'chat budget spent');
+  assert.equal(report.notRun, 2);
+  assert.equal(report.attempted, 1);
+  assert.equal(report.failed, 1);
+  assert.equal(report.accuracy, 0);
+  assert.equal(report.coverage, 1 / 3);
+  assert.equal(report.failures[0]?.errorType, 'browser_task:request_error');
+  assert.deepEqual(report.failures[0]?.failures, ['broken response']);
+});
+
+test('a budget error on the first task leaves every task not-run and accuracy null', async () => {
+  const budgetError = Object.assign(new Error('out of tokens'), { code: API_SKILL_ERRORS.BUDGET });
+  const client = {
+    async call(): Promise<unknown> {
+      throw budgetError;
+    },
+    stats: () => ({}),
+  };
+  const report = await runBrowserTasksArm({
+    client,
+    tasks: [task({ id: 'only' })],
+    createExecutor: async () => scriptedExecutor({
+      responses: [() => '{}'],
+      snapshot: () => snapshotOf(PASSING_OBSERVATION),
+    }).executor,
+  });
+  assert.equal(report.attempted, 0);
+  assert.equal(report.accuracy, null);
+  assert.equal(report.coverage, 0);
+  assert.equal(report.notRun, 1);
+});
+
+test('the arm validates options, tasks and executors', async () => {
+  const client = scriptedClient([{ calls: [], content: 'Done.' }]);
+  const createExecutor = async () => scriptedExecutor({
+    responses: [() => '{}'],
+    snapshot: () => snapshotOf(PASSING_OBSERVATION),
+  }).executor;
+  await assert.rejects(runBrowserTasksArm(null), /needs an options object/);
+  await assert.rejects(runBrowserTasksArm({ client: null, createExecutor }), /needs a client with call and stats/);
+  await assert.rejects(runBrowserTasksArm({ client, createExecutor: null }), /needs a createExecutor function/);
+  await assert.rejects(runBrowserTasksArm({ client, createExecutor, tasks: [] }), /non-empty array/);
+  await assert.rejects(runBrowserTasksArm({ client, createExecutor, tasks: ['x'] }), /each task needs id/);
+  await assert.rejects(
+    runBrowserTasksArm({ client, createExecutor, tasks: [task({ maxSteps: 0 })] }),
+    /each task needs id, instruction, maxSteps and check/,
+  );
+  await assert.rejects(runBrowserTasksArm({ client, createExecutor, tasks: [task()], maxSteps: 0 }), /maxSteps must be a positive integer/);
+
+  const invalidExecutor = await runBrowserTasksArm({
+    client: scriptedClient([{ calls: [{ name: BROWSER_TASK_TOOL_OBSERVE, arguments: '{}' }], content: null }]),
+    tasks: [task()],
+    createExecutor: async () => ({ handle: null, snapshot: () => snapshotOf(null) }) as unknown as BrowserTaskExecutor,
+  });
+  assert.equal(invalidExecutor.failed, 1);
+  assert.match(invalidExecutor.failures[0]?.failures[0] ?? '', /must resolve an executor with handle and snapshot/);
+
+  // Omitting tasks runs the closed set; a scripted final message fails every judge cheaply.
+  const defaulted = await runBrowserTasksArm({
+    client: scriptedClient([{ calls: [], content: 'nothing' }]),
+    createExecutor: async () => scriptedExecutor({
+      responses: [() => '{}'],
+      snapshot: () => snapshotOf(null),
+    }).executor,
+  });
+  assert.equal(defaulted.selected, BROWSER_TASKS.length);
+  assert.equal(defaulted.failed, BROWSER_TASKS.length);
+});
+
+test('browserObservationPayload and executor helpers keep the closed payload shape', () => {
+  const payload = JSON.parse(browserObservationPayload(PASSING_OBSERVATION)) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(payload).sort(), ['nodes', 'text', 'title', 'truncated', 'url']);
+  assert.equal(payload.url, 'http://task-site.local/shop');
+
+  // A response object without calls or content is treated as an empty final message.
+  const client = scriptedClient([{ role: 'assistant' }, { calls: [], content: 'Done.' }]);
+  return runBrowserTasksArm({
+    client,
+    tasks: [task()],
+    createExecutor: async () => scriptedExecutor({
+      responses: [() => '{}'],
+      snapshot: () => snapshotOf(PASSING_OBSERVATION),
+    }).executor,
+  }).then((report) => {
+    assert.equal(report.passed, 1);
+    assert.equal(report.steps, 1);
+    assert.equal(client.requests.length, 1);
+  });
+});
+
+test('the arm tolerates malformed call entries, unparsable error text and non-Error throws', async () => {
+  const client = scriptedClient([
+    {
+      calls: [
+        { id: 'given-1', name: BROWSER_TASK_TOOL_OBSERVE, arguments: '{}' },
+        { arguments: '{}' },
+      ],
+      content: null,
+      reasoningContent: 'camel reasoning',
+    },
+    { calls: [], content: 'Done.' },
+  ]);
+  const report = await runBrowserTasksArm({
+    client,
+    tasks: [task()],
+    createExecutor: async () => scriptedExecutor({
+      responses: [
+        () => '{"error":5}',
+        () => '{broken',
+      ],
+      snapshot: () => snapshotOf(PASSING_OBSERVATION),
+    }).executor,
+  });
+  assert.equal(report.passed, 1);
+  assert.equal(report.toolCalls, 2);
+  assert.equal(report.toolErrors, 0);
+  const sent = client.requests[1]?.messages ?? [];
+  const assistant = sent.find((message) => Array.isArray(message.tool_calls));
+  assert.equal(assistant?.reasoning_content, 'camel reasoning');
+  assert.deepEqual(
+    (assistant?.tool_calls as Array<Record<string, unknown>>).map((call) => call.id),
+    ['given-1', 'call_2'],
+  );
+
+  const plainThrown = {
+    async call(): Promise<unknown> {
+      throw 'plain failure';
+    },
+    stats: () => ({}),
+  };
+  const failed = await runBrowserTasksArm({
+    client: plainThrown,
+    tasks: [task()],
+    createExecutor: async () => scriptedExecutor({
+      responses: [() => '{}'],
+      snapshot: () => snapshotOf(PASSING_OBSERVATION),
+    }).executor,
+  });
+  assert.equal(failed.failed, 1);
+  assert.deepEqual(failed.failures[0]?.failures, ['plain failure']);
+});
