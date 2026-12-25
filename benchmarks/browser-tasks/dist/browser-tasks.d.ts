@@ -1,5 +1,5 @@
 import type { BrowserObservation } from '@agentix-e/operon-specs';
-export declare const BROWSER_TASK_SCHEMA = "operon.benchmark.browser-tasks/v2";
+export declare const BROWSER_TASK_SCHEMA = "operon.benchmark.browser-tasks/v3";
 export declare const BROWSER_TASK_SITE_PASSWORD = "task-site-passphrase";
 export declare const BROWSER_TASK_MAX_STEPS = 16;
 export declare const BROWSER_TASK_HOME_PATH = "/";

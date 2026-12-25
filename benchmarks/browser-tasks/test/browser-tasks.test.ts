@@ -43,11 +43,11 @@ function site(input: Partial<TaskSiteInput> & { url: string }): { status: number
 }
 
 test('the closed task set is frozen, uniquely identified and bounded', () => {
-  assert.equal(BROWSER_TASK_SCHEMA, 'operon.benchmark.browser-tasks/v2');
+  assert.equal(BROWSER_TASK_SCHEMA, 'operon.benchmark.browser-tasks/v3');
   assert.equal(BROWSER_TASK_MAX_STEPS > 0, true);
   assert.equal(BROWSER_TASK_HOME_PATH, '/');
   assert.equal(Object.isFrozen(BROWSER_TASKS), true);
-  assert.equal(BROWSER_TASKS.length, 8);
+  assert.equal(BROWSER_TASKS.length, 9);
   assert.equal(new Set(BROWSER_TASKS.map((task) => task.id)).size, BROWSER_TASKS.length);
   for (const task of BROWSER_TASKS) {
     assert.equal(Object.isFrozen(task), true);
@@ -57,6 +57,24 @@ test('the closed task set is frozen, uniquely identified and bounded', () => {
   }
   assert.equal(BROWSER_TASK_SYSTEM_PROMPT.includes('browser_observe'), true);
   assert.equal(BROWSER_TASK_TOOLS.length, 2);
+  const tabs = BROWSER_TASKS.find((task) => task.id === 'tabs-reports');
+  assert.notEqual(tabs, undefined);
+  assert.deepEqual(tabs?.check.includes, ['Reports index', 'Alpha report', 'Beta report']);
+  assert.deepEqual(tabs?.check.excludes, ['Beta confidence 22', 'Gamma confidence 33']);
+});
+
+test('the closed tool schema exposes the tab action with open, switch and close', () => {
+  assert.equal(BROWSER_TASK_ARM_SCHEMA, 'operon.benchmark.browser-tasks-arm/v2');
+  const act = BROWSER_TASK_TOOLS[1] as {
+    function: { parameters: { properties: Record<string, { enum?: readonly string[]; type?: string }> } };
+  };
+  const properties = act.function.parameters.properties;
+  assert.deepEqual(properties.kind?.enum, ['navigate', 'click', 'type', 'press', 'scroll', 'back', 'tab']);
+  assert.deepEqual(properties.op?.enum, ['open', 'switch', 'close']);
+  assert.equal(properties.index?.type, 'integer');
+  assert.equal(properties.url?.type, 'string');
+  assert.equal(BROWSER_TASK_SYSTEM_PROMPT.includes('zero-based'), true);
+  assert.equal(BROWSER_TASK_SYSTEM_PROMPT.includes('new tab'), true);
 });
 
 test('judgeBrowserTask evaluates URL, text, exclusions and typed secrets', () => {
@@ -171,10 +189,27 @@ test('the task site renders every page deterministically from cookies and form i
   const terms = site({ url: '/terms' });
   assert.match(terms.html, /Terms of Service/);
   assert.match(terms.html, /<h1>Terms<\/h1>/);
+
+  const reports = site({ url: '/reports' });
+  assert.match(reports.html, /<title>Reports<\/title>/);
+  assert.match(reports.html, /<h1>Reports index<\/h1>/);
+  assert.match(reports.html, /href="\/reports\/alpha"/);
+  assert.match(reports.html, /href="\/reports\/beta"/);
+  assert.match(reports.html, /href="\/reports\/gamma"/);
+  const alphaReport = site({ url: '/reports/alpha' });
+  assert.match(alphaReport.html, /<h1>Alpha report<\/h1>/);
+  assert.match(alphaReport.html, /Alpha confidence 11/);
+  const betaReport = site({ url: '/reports/beta' });
+  assert.match(betaReport.html, /<h1>Beta report<\/h1>/);
+  assert.match(betaReport.html, /Beta confidence 22/);
+  const gammaReport = site({ url: '/reports/gamma' });
+  assert.match(gammaReport.html, /<h1>Gamma report<\/h1>/);
+  assert.match(gammaReport.html, /Gamma confidence 33/);
 });
 
 test('the task site rejects unknown routes, non-GET methods and bad logins', () => {
   assert.equal(site({ url: '/missing' }).status, 404);
+  assert.equal(site({ url: '/reports/delta' }).status, 404);
   assert.equal(site({ url: '/', method: 'PUT' }).status, 404);
   assert.equal(site({ url: '/login', method: 'POST' }).headers['set-cookie'], undefined);
   const postUnknown = renderTaskSite({ method: 'POST', url: '/cart', cookie: '', body: '' });
@@ -366,6 +401,28 @@ test('a task passes after observe, act and a final message, judging the observed
   assert.equal(lastMessages.some((message) => message.role === 'assistant' && Array.isArray(message.tool_calls)), true);
   assert.equal(lastMessages.filter((message) => message.role === 'tool').length, 2);
   assert.equal(executors.length, 1);
+});
+
+test('the arm forwards a tab action call to the executor unchanged', async () => {
+  const client = scriptedClient([
+    { calls: [{ name: BROWSER_TASK_TOOL_ACT, arguments: { kind: 'tab', op: 'open', url: 'http://task-site.local/reports/beta' } }], content: null },
+    { calls: [{ name: BROWSER_TASK_TOOL_ACT, arguments: { kind: 'tab', op: 'switch', index: 0 } }], content: null },
+    { calls: [], content: 'Done.' },
+  ]);
+  const made = scriptedExecutor({
+    responses: [() => browserObservationPayload(observation()), () => browserObservationPayload(PASSING_OBSERVATION)],
+    snapshot: () => snapshotOf(PASSING_OBSERVATION, { actions: 2, observations: 2 }),
+  });
+  const report = await runBrowserTasksArm({
+    client,
+    tasks: [task()],
+    createExecutor: async () => made.executor,
+  });
+  assert.equal(report.passed, 1);
+  assert.deepEqual(made.seen, [
+    { tool: BROWSER_TASK_TOOL_ACT, args: '{"kind":"tab","op":"open","url":"http://task-site.local/reports/beta"}' },
+    { tool: BROWSER_TASK_TOOL_ACT, args: '{"kind":"tab","op":"switch","index":0}' },
+  ]);
 });
 
 test('a failed check and a step limit both become failed results with reasons', async () => {

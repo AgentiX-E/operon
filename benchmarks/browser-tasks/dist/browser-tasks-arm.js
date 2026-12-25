@@ -9,14 +9,17 @@
 import { API_SKILL_ERRORS, toolCallArgumentText } from '@agentix-e/operon-skills';
 import { BROWSER_TASKS, judgeBrowserTask, } from './browser-tasks.js';
 const isObject = (value) => (value !== null && typeof value === 'object' && !Array.isArray(value));
-export const BROWSER_TASK_ARM_SCHEMA = 'operon.benchmark.browser-tasks-arm/v1';
+export const BROWSER_TASK_ARM_SCHEMA = 'operon.benchmark.browser-tasks-arm/v2';
 export const BROWSER_TASK_TOOL_OBSERVE = 'browser_observe';
 export const BROWSER_TASK_TOOL_ACT = 'browser_act';
 export const BROWSER_TASK_SYSTEM_PROMPT = 'You operate a headless web browser through exactly two tools. '
     + 'browser_observe returns the current page as JSON {url, title, nodes, text, truncated}; each node has a stable '
     + 'reference e1..eN with role, name and optional value. browser_act performs one closed action: navigate (url), '
     + 'click (ref), type (ref plus text or a secret name), press (key: Enter, Tab, Escape, Backspace, ArrowDown, '
-    + 'ArrowUp, ArrowLeft or ArrowRight), scroll (direction up or down with optional amount) or back. References are '
+    + 'ArrowUp, ArrowLeft or ArrowRight), scroll (direction up or down with optional amount), back or tab (op open '
+    + 'with a url to open that url in a new tab, or op switch or close with a zero-based index; tabs are numbered '
+    + 'from 0 in the order they were opened, the initial page is tab 0 and at most 8 tabs may be open). URLs are '
+    + 'absolute http(s) URLs from the observation. References are '
     + 'valid only for the most recent observation; if a call fails, observe again before retrying. Secrets are typed '
     + 'by name: pass "secret":"<name>" instead of a value when a task names a secret. When the task is complete, '
     + 'reply with a short final message and no tool call.';
@@ -39,9 +42,11 @@ export const BROWSER_TASK_TOOLS = Object.freeze([
                 properties: Object.freeze({
                     kind: Object.freeze({
                         type: 'string',
-                        enum: Object.freeze(['navigate', 'click', 'type', 'press', 'scroll', 'back']),
+                        enum: Object.freeze(['navigate', 'click', 'type', 'press', 'scroll', 'back', 'tab']),
                     }),
+                    op: Object.freeze({ type: 'string', enum: Object.freeze(['open', 'switch', 'close']) }),
                     url: Object.freeze({ type: 'string' }),
+                    index: Object.freeze({ type: 'integer', minimum: 0, maximum: 7 }),
                     ref: Object.freeze({ type: 'string' }),
                     text: Object.freeze({ type: 'string' }),
                     secret: Object.freeze({ type: 'string' }),

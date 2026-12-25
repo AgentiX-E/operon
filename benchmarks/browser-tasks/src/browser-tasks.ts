@@ -10,12 +10,17 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { BrowserObservation } from '@agentix-e/operon-specs';
 
-export const BROWSER_TASK_SCHEMA = 'operon.benchmark.browser-tasks/v2';
+export const BROWSER_TASK_SCHEMA = 'operon.benchmark.browser-tasks/v3';
 export const BROWSER_TASK_SITE_PASSWORD = 'task-site-passphrase';
 export const BROWSER_TASK_MAX_STEPS = 16;
 export const BROWSER_TASK_HOME_PATH = '/';
 
 const CATALOG = ['Desk Lamp', 'Travel Mug', 'Notebook'] as const;
+const REPORTS = Object.freeze([
+  Object.freeze({ slug: 'alpha', name: 'Alpha', confidence: 11 }),
+  Object.freeze({ slug: 'beta', name: 'Beta', confidence: 22 }),
+  Object.freeze({ slug: 'gamma', name: 'Gamma', confidence: 33 }),
+]);
 const USER_NAME = 'ada';
 
 export interface BrowserTaskCheck {
@@ -81,6 +86,16 @@ export const BROWSER_TASKS: readonly BrowserTask[] = Object.freeze([
     maxSteps: 10,
     check: Object.freeze({ urlIncludes: '/shop', includes: Object.freeze(['Catalog', 'Travel Mug']) }),
   }),
+  Object.freeze({
+    id: 'tabs-reports',
+    instruction: 'Open Reports, open the Beta report in a new tab, open the Gamma report in another new tab, switch back to the Beta tab and close it, then switch back to the Reports tab and confirm the reports index is shown.',
+    maxSteps: 12,
+    check: Object.freeze({
+      urlIncludes: '/reports',
+      includes: Object.freeze(['Reports index', 'Alpha report', 'Beta report']),
+      excludes: Object.freeze(['Beta confidence 22', 'Gamma confidence 33']),
+    }),
+  }),
 ]);
 
 export interface BrowserTaskJudgeInput {
@@ -128,7 +143,7 @@ function page(title: string, body: string): string {
     + `<title>${escapeHtml(title)}</title></head><body>${body}</body></html>`;
 }
 
-const NAV = '<nav><a href="/shop">Shop</a> <a href="/docs">Docs</a> <a href="/account">Account</a></nav>';
+const NAV = '<nav><a href="/shop">Shop</a> <a href="/reports">Reports</a> <a href="/docs">Docs</a> <a href="/account">Account</a></nav>';
 
 function parseCookies(header: string): Map<string, string> {
   const cookies = new Map<string, string>();
@@ -181,10 +196,27 @@ function renderAccount(signedIn: boolean, error: string | null): string {
 function renderHome(): string {
   return page('Home',
     '<h1>Home</h1>'
-    + `<nav><a href="/shop">Shop</a> <a href="/docs">Docs</a> <a href="/account">Account</a></nav>`
+    + `<nav><a href="/shop">Shop</a> <a href="/reports">Reports</a> <a href="/docs">Docs</a> <a href="/account">Account</a></nav>`
     + '<p>Welcome to the Operon task shop.</p>'
     + '<div style="height:2400px" aria-hidden="true"></div>'
     + '<footer><a href="/terms">Terms</a></footer>');
+}
+
+function renderReportsIndex(): string {
+  const links = REPORTS.map((report) => `<li><a href="/reports/${report.slug}">${report.name} report</a></li>`).join('');
+  return page('Reports', `<h1>Reports index</h1><ul>${links}</ul>${NAV}`);
+}
+
+function renderReport(name: string, confidence: number): string {
+  const title = `${name} report`;
+  return page(title, `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(name)} confidence ${confidence}</p>${NAV}`);
+}
+
+function renderReportRoute(path: string): string | null {
+  for (const report of REPORTS) {
+    if (path === `/reports/${report.slug}`) return renderReport(report.name, report.confidence);
+  }
+  return null;
 }
 
 function renderShop(cartCount: number): string {
@@ -307,6 +339,11 @@ export function renderTaskSite(input: TaskSiteInput): TaskSiteResponse {
       html: page('Terms', `<h1>Terms</h1><p>Terms of Service</p>${NAV}`),
     };
   }
+  if (path === '/reports') {
+    return { status: 200, headers: HTML_HEADERS, html: renderReportsIndex() };
+  }
+  const report = renderReportRoute(path);
+  if (report !== null) return { status: 200, headers: HTML_HEADERS, html: report };
   return notFound();
 }
 
