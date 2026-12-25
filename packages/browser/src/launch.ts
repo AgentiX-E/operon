@@ -141,9 +141,11 @@ function waitForEndpoint(
     };
     const onExit = (code: number | null, signal: NodeJS.Signals | null): void => {
       cleanup();
+      const detail = buffer.trim();
+      const tail = detail === '' ? '' : `: ${detail.slice(-500)}`;
       reject(new BrowserError(
         BROWSER_ERRORS.LAUNCH_FAILED,
-        `browser process exited before listening (code ${String(code)}, signal ${String(signal)})`,
+        `browser process exited before listening (code ${String(code)}, signal ${String(signal)})${tail}`,
       ));
     };
     const cleanup = (): void => {

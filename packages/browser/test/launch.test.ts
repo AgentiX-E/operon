@@ -151,6 +151,7 @@ test('launchBrowserProcess starts a fixture process, parses its endpoint and cle
 
 test('launchBrowserProcess resolves the binary through explicit and default environments', async () => {
   const dir = scratchDir('operon-browser-env-');
+  const previous = process.env.OPERON_BROWSER_BIN;
   try {
     const script = executableScript(dir, 'env-browser', [
       "process.stderr.write('DevTools listening on ws://127.0.0.1:4323/devtools/browser/env\\n');",
@@ -160,15 +161,14 @@ test('launchBrowserProcess resolves the binary through explicit and default envi
     assert.equal(explicit.executable, script);
     await explicit.close();
 
-    // With no environment override the launcher falls back to the process
-    // environment: a real browser may launch or the platform lacks one.
-    const fallback = await launchBrowserProcess({ timeoutMs: 1000 }).catch((error: unknown) => error);
-    if (fallback instanceof BrowserError) {
-      assert.equal(fallback.code, BROWSER_ERRORS.BINARY_NOT_FOUND);
-    } else {
-      await (fallback as { close(): Promise<void> }).close();
-    }
+    // With no environment override the launcher falls back to process.env.
+    process.env.OPERON_BROWSER_BIN = script;
+    const fallback = await launchBrowserProcess({ timeoutMs: 2000 });
+    assert.equal(fallback.executable, script);
+    await fallback.close();
   } finally {
+    if (previous === undefined) delete process.env.OPERON_BROWSER_BIN;
+    else process.env.OPERON_BROWSER_BIN = previous;
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -187,6 +187,13 @@ test('launchBrowserProcess names timeout and early-exit failures', async () => {
     await assert.rejects(launchBrowserProcess({ executable: exiting, timeoutMs: 1000 }), (error: BrowserError) => {
       assert.equal(error.code, BROWSER_ERRORS.LAUNCH_FAILED);
       assert.match(error.message, /exited before listening \(code 3, signal null\)/);
+      return true;
+    });
+
+    const noisy = executableScript(dir, 'noisy-browser', "process.stderr.write('fatal: sandbox namespaces unavailable\\n'); process.exit(4);");
+    await assert.rejects(launchBrowserProcess({ executable: noisy, timeoutMs: 1000 }), (error: BrowserError) => {
+      assert.equal(error.code, BROWSER_ERRORS.LAUNCH_FAILED);
+      assert.match(error.message, /exited before listening \(code 4, signal null\): fatal: sandbox namespaces unavailable/);
       return true;
     });
 

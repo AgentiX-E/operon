@@ -107,7 +107,7 @@ test('real Chromium E2E: observe, click, type, submit, secret redaction, back, s
   let browser: LaunchedBrowser | null = null;
   let provider: ReturnType<typeof createCdpBrowserProvider> | null = null;
   try {
-    browser = await launchBrowserProcess({ executable });
+    browser = await launchBrowserProcess({ executable, noSandbox: true });
     provider = createCdpBrowserProvider({ endpoint: browser.endpoint });
 
     const raw = await provider.open({});
