@@ -855,7 +855,14 @@ test('the canvas page draws its code only on the panel and validates the posted 
   assert.match(canvas.html, /<canvas id="panel" width="320" height="120" aria-label="Code panel"><\/canvas>/);
   assert.match(canvas.html, /action="\/canvas-ok"/);
   assert.match(canvas.html, /name="code"/);
-  const withoutScript = canvas.html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
+  // Slice the single inline script block out instead of rewriting markup
+  // with a regular expression: the assertion is about where the code appears,
+  // not about sanitising untrusted HTML.
+  const scriptOpen = canvas.html.indexOf('<script>');
+  const scriptClose = canvas.html.indexOf('</script>', scriptOpen);
+  assert.equal(scriptOpen !== -1 && scriptClose !== -1, true);
+  assert.equal(canvas.html.indexOf('<script>', scriptOpen + 1), -1);
+  const withoutScript = canvas.html.slice(0, scriptOpen) + canvas.html.slice(scriptClose + '</script>'.length);
   assert.equal(withoutScript.includes(BROWSER_TASK_CANVAS_CODE), false);
   assert.equal(canvas.html.includes(`fillText("${BROWSER_TASK_CANVAS_CODE}",24,88)`), true);
 
