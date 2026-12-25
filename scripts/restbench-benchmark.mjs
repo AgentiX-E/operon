@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const pkg = await import(pathToFileURL(path.join(ROOT, 'packages', 'skills', 'dist', 'index.js')).href);
+const bench = await import(pathToFileURL(path.join(ROOT, 'benchmarks', 'restbench', 'dist', 'index.js')).href);
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
@@ -68,7 +69,7 @@ function load(name) {
   const oas = JSON.parse(fs.readFileSync(path.join(datasetRoot, files.oas), 'utf8'));
   const records = JSON.parse(fs.readFileSync(path.join(datasetRoot, files.tasks), 'utf8'));
   const catalog = pkg.ingestApiSkill({ openapi: [oas] });
-  const tasks = pkg.restBenchRecordsToTasks(records);
+  const tasks = bench.restBenchRecordsToTasks(records);
   if (catalog.operations.length !== files.expectedOperations || tasks.length !== files.expectedTasks) {
     throw new Error(`${name}: expected ${files.expectedOperations} operations and ${files.expectedTasks} tasks, got ${catalog.operations.length} and ${tasks.length}`);
   }
@@ -80,7 +81,7 @@ function deterministic(catalog, tasks) {
   let errors = 0;
   for (const task of tasks) {
     try {
-      predictions[task.id] = pkg.skillSolutionPaths(pkg.composeSkill({ catalog, task: task.instruction }), catalog);
+      predictions[task.id] = bench.skillSolutionPaths(pkg.composeSkill({ catalog, task: task.instruction }), catalog);
     } catch {
       errors += 1;
       predictions[task.id] = [];
@@ -92,7 +93,7 @@ function deterministic(catalog, tasks) {
 function singleOperation(catalog, tasks) {
   const predictions = {};
   for (const task of tasks) {
-    const ranked = pkg.rankCatalogOperations(catalog, task.instruction);
+    const ranked = bench.rankCatalogOperations(catalog, task.instruction);
     const top = ranked[0]?.operationId;
     const op = catalog.operations.find((candidate) => candidate.operationId === top);
     predictions[task.id] = op ? [`${op.method.toUpperCase()} ${op.pathTemplate}`] : [];
@@ -103,14 +104,14 @@ function singleOperation(catalog, tasks) {
 function retrievalRecall(catalog, tasks, scoring) {
   const recall = {};
   for (const k of [5, 10, 20]) {
-    const r = pkg.evaluateRestBenchRecall({ catalog, tasks, topK: k, scoring });
+    const r = bench.evaluateRestBenchRecall({ catalog, tasks, topK: k, scoring });
     recall[k] = { meanRecallAtK: round6(r.meanRecallAtK), allGoldAtKRate: round6(r.allGoldAtKRate), mrr: round6(r.mrr) };
   }
   return recall;
 }
 
 function summarize(catalog, tasks, predictions) {
-  const summary = pkg.summarizeRestBench({ tasks, predictions });
+  const summary = bench.summarizeRestBench({ tasks, predictions });
   const retrieval = {
     lexical: retrievalRecall(catalog, tasks, 'lexical'),
     bm25: retrievalRecall(catalog, tasks, 'bm25'),
@@ -162,7 +163,7 @@ function envBool(name, fallback) {
 }
 
 function armSummary(catalog, tasks, predictions) {
-  const summary = pkg.summarizeRestBench({ tasks, predictions });
+  const summary = bench.summarizeRestBench({ tasks, predictions });
   return {
     total: summary.total,
     exactTemplate: summary.exactTemplate,
@@ -182,8 +183,8 @@ function armSummary(catalog, tasks, predictions) {
 async function judgeSlice(client, tasks, predictions, mode) {
   if (!judgePrefilter) {
     const verdicts = mode === null
-      ? await pkg.evaluateRestBenchWithJudge({ chat: client, tasks, predictions })
-      : await pkg.evaluateRestBenchWithJudge({ chat: client, tasks, predictions, mode });
+      ? await bench.evaluateRestBenchWithJudge({ chat: client, tasks, predictions })
+      : await bench.evaluateRestBenchWithJudge({ chat: client, tasks, predictions, mode });
     return {
       verdicts,
       judge: {
@@ -192,8 +193,8 @@ async function judgeSlice(client, tasks, predictions, mode) {
       },
     };
   }
-  const port = pkg.createHeuristicJudgePort({ chat: client });
-  const report = await pkg.evaluateRestBenchWithJudgePort({
+  const port = bench.createHeuristicJudgePort({ chat: client });
+  const report = await bench.evaluateRestBenchWithJudgePort({
     port,
     tasks,
     predictions,
@@ -326,7 +327,7 @@ async function llmArm(datasets) {
       plannerRepairRounds += result.repairRounds;
       if (result.source === 'planner') {
         try {
-          const paths = pkg.skillSolutionPaths(result.skill, data.catalog);
+          const paths = bench.skillSolutionPaths(result.skill, data.catalog);
           plannerAccepted += 1;
           plannerRepaired += result.repairs.length;
           if (result.repairRounds > 0) plannerReflected += 1;
@@ -344,7 +345,7 @@ async function llmArm(datasets) {
     const hybridSummary = armSummary(data.catalog, slice, hybridPredictions);
     const baseSummary = armSummary(data.catalog, slice, base.predictions);
     const deltaOf = (summary) => {
-      const result = pkg.bootstrapPairedDelta(
+      const result = bench.bootstrapPairedDelta(
         summary.scores.map((taskScore, index) => taskScore.sequenceF1 - baseSummary.scores[index].sequenceF1),
         { resamples: 1000, seed: `apibench-llm:${name}` },
       );
@@ -382,7 +383,7 @@ async function llmArm(datasets) {
     const pathsOf = (value) => {
       if (!Array.isArray(value) || value.length === 0) return [];
       try {
-        return pkg.normalizeRestBenchSolution(value);
+        return bench.normalizeRestBenchSolution(value);
       } catch {
         return value.map(String);
       }
@@ -469,9 +470,9 @@ async function embedArm(datasets) {
     let taskDetails = null;
     for (const topK of [5, 10, 20]) {
       for (const scoring of ['lexical', 'bm25']) {
-        scores[scoring][topK] = pkg.evaluateRestBenchRecall({ catalog, tasks, topK, scoring });
+        scores[scoring][topK] = bench.evaluateRestBenchRecall({ catalog, tasks, topK, scoring });
       }
-      const report = await pkg.evaluateRestBenchHybridRecall({ catalog, tasks, embed, topK });
+      const report = await bench.evaluateRestBenchHybridRecall({ catalog, tasks, embed, topK });
       scores.hybrid[topK] = report;
       if (topK === 20) {
         taskDetails = report.tasks.map((task) => ({ ...task, ranked: task.ranked.slice(0, 5) }));
@@ -565,7 +566,7 @@ async function answerArm(datasets) {
       continue;
     }
     const slice = data.tasks.slice(0, answerLimit);
-    const executor = pkg.createCatalogHttpExecutor({
+    const executor = bench.createCatalogHttpExecutor({
       catalog: data.catalog,
       baseUrl,
       ...(Object.keys(authHeaders).length > 0 ? { headers: authHeaders } : {}),
@@ -578,7 +579,7 @@ async function answerArm(datasets) {
     let abort = null;
     for (const task of slice) {
       try {
-        const episode = await pkg.runRestBenchAnswerEpisode({
+        const episode = await bench.runRestBenchAnswerEpisode({
           client,
           catalog: data.catalog,
           task,
@@ -671,9 +672,9 @@ for (const [name, data] of Object.entries(datasets)) {
   const full = summarize(data.catalog, data.tasks, base.predictions);
   const singlePredictions = singleOperation(data.catalog, data.tasks);
   const single = summarize(data.catalog, data.tasks, singlePredictions);
-  const baseScores = pkg.summarizeRestBench({ tasks: data.tasks, predictions: base.predictions }).tasks;
-  const singleScores = pkg.summarizeRestBench({ tasks: data.tasks, predictions: singlePredictions }).tasks;
-  const sequenceDelta = pkg.bootstrapPairedDelta(
+  const baseScores = bench.summarizeRestBench({ tasks: data.tasks, predictions: base.predictions }).tasks;
+  const singleScores = bench.summarizeRestBench({ tasks: data.tasks, predictions: singlePredictions }).tasks;
+  const sequenceDelta = bench.bootstrapPairedDelta(
     baseScores.map((taskScore, index) => taskScore.sequenceF1 - singleScores[index].sequenceF1),
     { resamples: 2000, seed: `apibench-sequence:${name}` },
   );

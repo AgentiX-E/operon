@@ -79,6 +79,7 @@ async function main() {
   const operonRoot = resolveOperonRoot();
   if (operonRoot === null) throw new Error('no Operon package checkout found; set OPERON_ROOT');
   const pkg = await import(pathToFileURL(path.join(operonRoot, 'packages', 'skills', 'dist', 'index.js')).href);
+  const bench = await import(pathToFileURL(path.join(operonRoot, 'benchmarks', 'restbench', 'dist', 'index.js')).href);
 
   // Verify pinned dataset bytes before selecting tasks.
   const datasets = {};
@@ -92,7 +93,7 @@ async function main() {
     }
     datasets[name] = {
       spec,
-      tasks: pkg.restBenchRecordsToTasks(readJson(path.join(datasetRoot, spec.tasksFile))),
+      tasks: bench.restBenchRecordsToTasks(readJson(path.join(datasetRoot, spec.tasksFile))),
     };
   }
 
@@ -110,14 +111,14 @@ async function main() {
     slice.forEach((task, index) => {
       const baseId = `${name}:${task.id}`;
       if (index < swapPerDataset) swapTaskIds.add(baseId);
-      const gold = pkg.normalizeRestBenchSolution(task.solution).map((entry) => `${entry.method} ${entry.path}`);
+      const gold = bench.normalizeRestBenchSolution(task.solution).map((entry) => `${entry.method} ${entry.path}`);
       const negative = gold.length >= 2
         ? gold.slice(0, -1)
         : [`${gold[0].split(' ')[0]} /__unrelated`];
-      if (!pkg.scoreRestBenchTask({ solution: task.solution, prediction: gold }).exactShape) {
+      if (!bench.scoreRestBenchTask({ solution: task.solution, prediction: gold }).exactShape) {
         throw new Error(`${baseId}: gold prediction is not exactShape`);
       }
-      if (pkg.scoreRestBenchTask({ solution: task.solution, prediction: negative }).exactShape) {
+      if (bench.scoreRestBenchTask({ solution: task.solution, prediction: negative }).exactShape) {
         throw new Error(`${baseId}: negative prediction unexpectedly exactShape`);
       }
       for (const [suffix, prediction, truth] of [['pos', gold, true], ['neg', negative, false]]) {
@@ -171,23 +172,23 @@ async function main() {
   });
   const seedClient = pkg.createChatClient(clientOptions(seedSpec));
   const candidateClient = pkg.createChatClient(clientOptions(candidateSpec));
-  const seedPort = pkg.createHeuristicJudgePort({ chat: seedClient });
+  const seedPort = bench.createHeuristicJudgePort({ chat: seedClient });
   const candidatePort = judgePortFromMicrogliaProgram(program, {
     chat: candidateClient,
     expectedDigest: prereg.program.digest,
     tieTolerance: candidateSpec.tieTolerance,
   });
 
-  const seedReport = await pkg.evaluateRestBenchWithJudgePort({
+  const seedReport = await bench.evaluateRestBenchWithJudgePort({
     port: seedPort, tasks: evalTasks, predictions, mode: 'path', prefilter: seedSpec.prefilter,
   });
-  const candidateReport = await pkg.evaluateRestBenchWithJudgePort({
+  const candidateReport = await bench.evaluateRestBenchWithJudgePort({
     port: candidatePort, tasks: evalTasks, predictions, mode: 'path', prefilter: candidateSpec.prefilter,
   });
 
   const swapTasks = evalTasks.filter((task) => swapTaskIds.has(task.id.split('#')[0]));
   const swapPredictions = Object.fromEntries(swapTasks.map((task) => [task.id, predictions[task.id]]));
-  const swapReport = await pkg.evaluateRestBenchWithJudgePort({
+  const swapReport = await bench.evaluateRestBenchWithJudgePort({
     port: candidatePort, tasks: swapTasks, predictions: swapPredictions, mode: 'path',
     prefilter: candidateSpec.prefilter, swapCheck: true,
   });
@@ -236,7 +237,7 @@ async function main() {
     const candidateHits = taskItems.reduce((sum, item) => sum + item.candidateHit, 0) / taskItems.length;
     return { taskId, delta: candidateHits - seedHits };
   });
-  const delta = pkg.bootstrapPairedDelta(taskDeltas.map((entry) => entry.delta), {
+  const delta = bench.bootstrapPairedDelta(taskDeltas.map((entry) => entry.delta), {
     resamples: 10000, seed: 'judge-paired-20261221', alpha: prereg.endpoints.alpha,
   });
 
