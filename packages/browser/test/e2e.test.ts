@@ -264,6 +264,58 @@ test('real Chromium E2E: a detached element reference is healed once by role and
   }
 });
 
+test('real Chromium E2E: tabs open, switch and close across isolated page sessions', async (t) => {
+  const executable = findBrowserExecutable();
+  if (executable === null) {
+    t.skip('NOT RUN: no Chromium or Chrome executable found; set OPERON_BROWSER_BIN');
+    return;
+  }
+  const fixture = await startFixture();
+  const origin = fixture.origin;
+  let browser: LaunchedBrowser | null = null;
+  let provider: ReturnType<typeof createCdpBrowserProvider> | null = null;
+  try {
+    browser = await launchBrowserProcess({ executable, noSandbox: true, timeoutMs: 60000 });
+    provider = createCdpBrowserProvider({ endpoint: browser.endpoint });
+    const runtime = createBrowserRuntime({
+      provider,
+      allowedOrigins: [origin],
+      maxActions: 12,
+      actionTimeoutMs: 15000,
+    });
+    const runner = await runtime.open({ viewport: { width: 1024, height: 768 } });
+    const home = (await runner.act({ kind: 'navigate', url: `${origin}/` })).observation;
+    assert.equal(home.title, 'Operon Fixture');
+
+    const second = (await runner.act({ kind: 'tab', op: 'open', url: `${origin}/form` })).observation;
+    assert.equal(second.title, 'Form');
+    assert.match(second.text, /Form page/);
+
+    const backToFirst = (await runner.act({ kind: 'tab', op: 'switch', index: 0 })).observation;
+    assert.equal(backToFirst.title, 'Operon Fixture');
+    assert.match(backToFirst.text, /Home/);
+
+    await assert.rejects(
+      runner.act({ kind: 'tab', op: 'switch', index: 5 }),
+      (error: BrowserError) => error.code === BROWSER_ERRORS.CDP_ERROR,
+    );
+    const closedSecond = (await runner.act({ kind: 'tab', op: 'close', index: 1 })).observation;
+    assert.equal(closedSecond.title, 'Operon Fixture');
+    await assert.rejects(
+      runner.act({ kind: 'tab', op: 'close', index: 0 }),
+      (error: BrowserError) => error.code === BROWSER_ERRORS.CDP_ERROR,
+    );
+    assert.equal(runner.verifyTrace().ok, true);
+    assert.equal(runner.stats().actions, 6);
+    assert.equal(runner.stats().failures, 2);
+    await runner.close();
+  } finally {
+    if (provider !== null) await provider.dispose();
+    if (browser !== null) await browser.close();
+    await fixture.close();
+  }
+});
+
 test('CDP provider reports connection failures and handshake timeouts', async () => {
   const closedPort = await new Promise<number>((resolve) => {
     const server = createNetServer();

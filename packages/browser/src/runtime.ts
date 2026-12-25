@@ -190,6 +190,10 @@ function summaryOf(action: BrowserAction, amount?: number, secret?: { name: stri
   }
   if (action.kind === 'press') return `press ${action.key}`;
   if (action.kind === 'scroll') return `scroll ${action.direction} ${amount as number}`;
+  if (action.kind === 'tab') {
+    if (action.op === 'open') return `tab open ${action.url}`;
+    return `tab ${action.op} ${action.index}`;
+  }
   return 'back';
 }
 
@@ -473,6 +477,17 @@ export function createBrowserRuntime(options: BrowserRuntimeOptions): BrowserRun
             const amount = valid.amount ?? SCROLL_DEFAULT_PX;
             providerAction = { kind: 'scroll', direction, amount };
             summary = summaryOf(valid, amount);
+          } else if (valid.kind === 'tab') {
+            if (valid.op === 'open') {
+              const origin = browserOrigin(valid.url);
+              if (allowedOrigins !== null && (origin === null || !allowedOrigins.has(origin))) {
+                throw new BrowserError(BROWSER_ERRORS.ORIGIN_NOT_ALLOWED, `origin of ${valid.url} is not allowed`);
+              }
+              providerAction = { kind: 'tab', op: 'open', url: valid.url };
+            } else {
+              providerAction = { kind: 'tab', op: valid.op, index: valid.index };
+            }
+            summary = summaryOf(valid);
           } else {
             providerAction = { kind: 'back' };
             summary = summaryOf(valid);
