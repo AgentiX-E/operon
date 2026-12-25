@@ -5,15 +5,16 @@
 // credentials stay with the executor — never in model-visible arguments.
 
 import {
-  API_SKILL_ERRORS, ApiSkillError, inputError, isObject, deepFreeze, mapTemplateParams,
-} from './internal.js';
-import {
-  buildEndpointUrl, extractJsonObject, normalizeHttpHeaders, positiveIntOption,
-} from './chat.js';
-import { plannerCatalogView } from './planner.js';
+  API_SKILL_ERRORS, ApiSkillError, extractJsonObject, plannerCatalogView,
+} from '@agentix-e/operon-skills';
+import type { ChatMessage } from '@agentix-e/operon-skills';
 import type {
-  CatalogObservation, CatalogHttpExecutor, ChatMessage, AnswerEpisodeStep, AnswerEpisodeRecord,
-} from '../types.js';
+  CatalogObservation, CatalogHttpExecutor, AnswerEpisodeStep, AnswerEpisodeRecord,
+} from './types.js';
+import {
+  inputError, isObject, deepFreeze, mapTemplateParams, buildEndpointUrl, normalizeHttpHeaders,
+  positiveIntOption,
+} from './support.js';
 
 export const API_SKILL_ANSWER_SCHEMA = 'operon.apiskill.answer/v1';
 export const ANSWER_DEFAULTS = Object.freeze({

@@ -5,8 +5,8 @@
 // skill fails and the bare agent succeeds is negative transfer and is counted
 // separately from the tasks that simply stay failed.
 
-import { inputError, isObject, deepFreeze } from './internal.js';
-import type { SkillTransferOutcome } from '../types.js';
+import type { SkillTransferOutcome } from './types.js';
+import { inputError, isObject, deepFreeze } from './support.js';
 
 export const SKILL_TRANSFER_SCHEMA = 'operon.apiskill.transfer/v1';
 

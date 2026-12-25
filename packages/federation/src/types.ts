@@ -161,6 +161,8 @@ export interface FederationServerOptions {
   port?: number;
   tls?: Partial<FederationTlsMaterial> | null;
   maxBodyBytes?: number;
+  /** The host's agent delegate port, mounted at POST /federation/agent/delegate. */
+  readonly agentDelegate?: unknown;
 }
 
 export interface BoundAddress {

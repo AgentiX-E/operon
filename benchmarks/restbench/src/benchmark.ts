@@ -8,12 +8,11 @@
 // resamples per-task deltas with a seeded generator so a reported interval is
 // recomputable from the published seed.
 
-import { inputError, isObject, deepFreeze } from './internal.js';
-import { normalizeRestBenchSolution } from './restbench.js';
-import { positiveIntOption } from './chat.js';
 import type {
   RestBenchTaskScore, RestBenchTask, RestBenchLengthStratum, RestBenchSummary, PairedDeltaSummary,
-} from '../types.js';
+} from './types.js';
+import { inputError, isObject, deepFreeze, positiveIntOption } from './support.js';
+import { normalizeRestBenchSolution } from './restbench.js';
 
 export const RESTBENCH_BENCHMARK_SCHEMA = 'operon.apiskill.benchmark/v1';
 

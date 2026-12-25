@@ -45,6 +45,9 @@
     },
     {
       "path": "./examples/host"
+    },
+    {
+      "path": "./benchmarks/restbench"
     }
   ]
 }

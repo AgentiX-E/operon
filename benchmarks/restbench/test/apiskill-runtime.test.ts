@@ -8,6 +8,8 @@ import {
   fromArazzo, executeSkill, runArazzo,
   API_SKILL_RUNTIME_SCHEMA, ARAZZO_RUNTIME_DEFAULT_MAX_TRANSITIONS,
   API_SKILL_A2A_SCHEMA, A2A_PROTOCOL_VERSION, toA2ASkills,
+} from '@agentix-e/operon-skills';
+import {
   normalizeRestBenchPath, normalizeRestBenchSolution, isSubsequence, evaluateRestBench,
 } from '../dist/index.js';
 

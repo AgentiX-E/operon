@@ -420,11 +420,6 @@ async function runItem(
   // the product budget gate; the arm only owns the chat protocol and the
   // injected tool executor. The behaviour history is append-only evidence.
   const ports = createBfclWebSearchPorts(item.id);
-  const run = await ports.workflow.start();
-  const inspected = await ports.workflow.inspect();
-  if (inspected.runId !== run.runId) {
-    throw new Error('BFCL web_search workflow port returned an inconsistent run id');
-  }
   const history = new BehaviorLog();
   const agent = createAgent({ workflow: ports.workflow, sandbox: ports.sandbox, history });
   let loopState: LoopState = { pc: 0, values: {}, effects: [], steps: 0, toolCalls: 0, done: false };

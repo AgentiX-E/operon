@@ -7,10 +7,12 @@
 // is an ordinary chat client behind the same budget as the planner, and tasks
 // with no prediction are scored incorrect without spending a model call.
 
-import { API_SKILL_ERRORS, PlannerError, inputError, isObject, deepFreeze } from './internal.js';
+import {
+  API_SKILL_ERRORS, PlannerError, extractJsonObject,
+} from '@agentix-e/operon-skills';
+import type { JudgeVerdict, RestBenchJudgeReport } from './types.js';
+import { inputError, isObject, deepFreeze } from './support.js';
 import { normalizeRestBenchSolution } from './restbench.js';
-import { extractJsonObject } from './chat.js';
-import type { JudgeVerdict, RestBenchJudgeReport } from '../types.js';
 
 export const API_SKILL_JUDGE_SCHEMA = 'operon.apiskill.judge/v1';
 type JudgeVerdictName = 'correct' | 'incorrect';

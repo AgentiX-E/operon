@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { API_SKILL_ERRORS, createHashedEmbedding } from '@agentix-e/operon-skills';
 import {
-  API_SKILL_ERRORS, RRF_K, reciprocalRankFusion, rankCatalogOperationsHybrid,
-  evaluateRestBenchHybridRecall, createHashedEmbedding,
+  RRF_K, reciprocalRankFusion, rankCatalogOperationsHybrid,
+  evaluateRestBenchHybridRecall,
 } from '../dist/index.js';
 
 const isCode = (code: string) => (err: unknown): boolean => (err as { code?: string }).code === code;

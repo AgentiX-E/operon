@@ -8,17 +8,19 @@
 // and the audit gate in this module decides whether a release may cite it.
 
 import { JUDGE_ERRORS } from '@agentix-e/operon-specs';
-import { ApiSkillError, inputError, isObject, deepFreeze } from './internal.js';
-import { canonical, hash } from '../hash.js';
+import {
+  ApiSkillError, canonical, hash,
+} from '@agentix-e/operon-skills';
+import type {
+  JudgeCalibrationReport, JudgeDecision, JudgePort, JudgePortEvaluationReport,
+} from './types.js';
+import { inputError, isObject, deepFreeze } from './support.js';
 import {
   JUDGE_VERDICTS, JUDGE_MODES, JUDGE_PROMPTS, buildJudgeMessages, parseJudgeVerdict,
   resolveJudgeMode, validateJudgeTasks, judgePredictionOf,
 } from './judge.js';
 import { normalizeRestBenchSolution } from './restbench.js';
 import { scoreRestBenchTask } from './benchmark.js';
-import type {
-  JudgeCalibrationReport, JudgeDecision, JudgePort, JudgePortEvaluationReport,
-} from '../types.js';
 
 export const JUDGE_PORT_VERSION = 'operon.apiskill.judge-port/1';
 type JudgePortVerdict = JudgeDecision['verdict'];

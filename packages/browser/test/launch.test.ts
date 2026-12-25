@@ -290,6 +290,12 @@ test('launchWebDriverProcess reports missing, unlaunchable, exiting and silent d
     assert.match(error.message, /set OPERON_WEBDRIVER_BIN/);
     return true;
   });
+  // No executable and no env override: lookup reads the inherited environment
+  // and an unknown browser name still reports the binary as missing.
+  await assert.rejects(launchWebDriverProcess({ browser: 'unknown-browser' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.BINARY_NOT_FOUND);
+    return true;
+  });
   const dir = scratchDir('operon-webdriver-fail-');
   try {
     const plain = join(dir, 'plain-driver');
@@ -320,6 +326,19 @@ test('launchWebDriverProcess reports missing, unlaunchable, exiting and silent d
       (error: BrowserError) => {
         assert.equal(error.code, BROWSER_ERRORS.LAUNCH_TIMEOUT);
         assert.match(error.message, /did not report ready within 300 ms/);
+        return true;
+      },
+    );
+    const quiet = executableScript(dir, 'quiet-driver', [
+      "const http = require('node:http');",
+      "const port = Number((process.argv.find((a) => a.startsWith('--port=')) || '').slice('--port='.length));",
+      "http.createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ value: { ready: false } })); }).listen(port, '127.0.0.1');",
+    ].join('\n'));
+    await assert.rejects(
+      launchWebDriverProcess({ executable: quiet, timeoutMs: 150 }),
+      (error: BrowserError) => {
+        assert.equal(error.code, BROWSER_ERRORS.LAUNCH_TIMEOUT);
+        assert.equal(error.message.endsWith(' did not report ready within 150 ms'), true);
         return true;
       },
     );

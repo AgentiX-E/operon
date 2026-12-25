@@ -73,6 +73,9 @@ for (const pkg of PACKAGES) {
     if (/\b(?:BFCL_[A-Z0-9_]+|Bfcl[A-Z]\w*|PyFloat|PyRaw|pyJsonDumps|pyAdd|pySub|pyMul|pyDiv|pyRound|dpsToPrec|mpmathLogRepr|parseBfclCallString)\b|py-runtime/.test(source)) {
       failures.push(`${rel}: product source must not embed BFCL evaluation fixtures`);
     }
+    if (pkg === 'skills' && /\b(?:evaluateRestBench\w*|scoreRestBenchTask|summarizeRestBench|restBenchRecordsToTasks|skillSolutionPaths|bootstrapPairedDelta|runRestBenchAnswerEpisode|createCatalogHttpExecutor|evaluateSkillTransfer|buildJudgeMessages|parseJudgeVerdict|adoptJudgePort|createHeuristicJudgePort|auditJudgeEvaluation|measureJudgeCalibration)\b/.test(source)) {
+      failures.push(`${rel}: product source must not embed RESTBench evaluation harnesses (owned by benchmarks/restbench)`);
+    }
     if (pkg === 'specs' && /process\.env/.test(source)) {
       failures.push(`${rel}: specs must not read the environment`);
     }
@@ -275,10 +278,6 @@ const required = {
     'verifyA2AAgentCard',
     'jcsStringify',
     'jcsBytes',
-    'rankCatalogOperations',
-    'evaluateRestBenchRecall',
-    'SKILL_TRANSFER_SCHEMA',
-    'evaluateSkillTransfer',
     'API_SKILL_FACT_SCHEMA',
     'reduceApiSkillFacts',
     'materializeApiSkillWhitelist',
@@ -336,38 +335,7 @@ const required = {
     'extractJsonObject',
     'API_SKILL_PLANNER_MAX_REPAIR_ROUNDS',
     'API_SKILL_PLANNER_REPAIR_REMINDER',
-    'RESTBENCH_BENCHMARK_SCHEMA',
-    'scoreRestBenchTask',
-    'restBenchRecordsToTasks',
-    'summarizeRestBench',
-    'skillSolutionPaths',
-    'bootstrapPairedDelta',
-    'API_SKILL_JUDGE_SCHEMA',
-    'JUDGE_VERDICTS',
-    'JUDGE_MODES',
-    'buildJudgeMessages',
-    'parseJudgeVerdict',
-    'evaluateRestBenchWithJudge',
     'SKILL_PREFERENCE_SCHEMA',
-    'JUDGE_PORT_VERSION',
-    'JUDGE_PORT_VERDICTS',
-    'JUDGE_PORT_EVAL_SCHEMA',
-    'JUDGE_AUDIT_DEFAULTS',
-    'JUDGE_CALIBRATION_SCHEMA',
-    'JudgeError',
-    'judgePortDigest',
-    'adoptJudgePort',
-    'createHeuristicJudgePort',
-    'evaluateRestBenchWithJudgePort',
-    'wilsonUpper',
-    'auditJudgeEvaluation',
-    'measureJudgeCalibration',
-    'API_SKILL_ANSWER_SCHEMA',
-    'ANSWER_DEFAULTS',
-    'CATALOG_HTTP_EXECUTOR_DEFAULTS',
-    'RESTBENCH_ANSWER_PROMPT',
-    'createCatalogHttpExecutor',
-    'runRestBenchAnswerEpisode',
     'API_SKILL_STAFF_PROXY_SCHEMA',
     'API_SKILL_STAFF_PROXY_METRICS_SCHEMA',
     'STAFF_PROXY_RETRY_DEFAULTS',
@@ -410,7 +378,8 @@ const required = {
     'encodeSseEvents', 'FENCING_TOKEN_HEADER', 'parseClusterFencingToken', 'createClusterFence',
     'createCluster', 'createAccessControl', 'CLUSTER_HTTP_DEFAULTS', 'createClusterServer',
     'SERVE_DEFAULTS', 'SERVE_SIGNALS', 'parseServeArgs', 'loadServeConfig', 'resolveServeOptions', 'startServe'],
-  federation: ['FederationError', 'FEDERATION_ERRORS', 'canonical', 'hash', 'createReference',
+  federation: ['FederationError', 'FEDERATION_ERRORS', 'FEDERATION_DELEGATE_KIND', 'createFederationAgentDelegate',
+    'federationDelegateRequestInvalid', 'canonical', 'hash', 'createReference',
     'verifyReference', 'decisionDigest', 'assertParity', 'createSite', 'SITE_ROLES', 'SITE_CONTRACT',
     'createSiteFence', 'createCausalClock', 'createFederation',
     'FEDERATION_HTTP_DEFAULTS', 'FEDERATION_HTTP_ROUTES', 'createFederationServer',
@@ -432,6 +401,33 @@ const required = {
     'summarizeExtractors', 'createImportEntry', 'EDIT_OPS', 'EDIT_STEP_BOUND', 'DEFAULT_TRIALS',
     'SUPPRESS_AFTER', 'decideAcceptance', 'createImproveEntry'],
 };
+// RESTBench evaluation harnesses moved to benchmarks/restbench; none of these
+// symbols may reappear on the product export surface.
+const forbiddenProductExports = {
+  skills: [
+    'normalizeRestBenchPath', 'normalizeRestBenchSolution', 'isSubsequence', 'evaluateRestBench',
+    'rankCatalogOperations', 'evaluateRestBenchRecall', 'RESTBENCH_BENCHMARK_SCHEMA',
+    'scoreRestBenchTask', 'restBenchRecordsToTasks', 'summarizeRestBench', 'skillSolutionPaths',
+    'bootstrapPairedDelta', 'API_SKILL_JUDGE_SCHEMA', 'JUDGE_VERDICTS', 'JUDGE_MODES',
+    'buildJudgeMessages', 'parseJudgeVerdict', 'evaluateRestBenchWithJudge', 'JUDGE_PORT_VERSION',
+    'JUDGE_PORT_VERDICTS', 'JUDGE_PORT_EVAL_SCHEMA', 'JUDGE_AUDIT_DEFAULTS',
+    'JUDGE_CALIBRATION_SCHEMA', 'JudgeError', 'judgePortDigest', 'adoptJudgePort',
+    'createHeuristicJudgePort', 'evaluateRestBenchWithJudgePort', 'wilsonUpper', 'auditJudgeEvaluation',
+    'measureJudgeCalibration', 'API_SKILL_ANSWER_SCHEMA', 'ANSWER_DEFAULTS',
+    'CATALOG_HTTP_EXECUTOR_DEFAULTS', 'RESTBENCH_ANSWER_PROMPT', 'createCatalogHttpExecutor',
+    'runRestBenchAnswerEpisode', 'SKILL_TRANSFER_SCHEMA', 'evaluateSkillTransfer', 'RRF_K',
+    'reciprocalRankFusion', 'rankCatalogOperationsHybrid', 'evaluateRestBenchHybridRecall',
+  ],
+};
+for (const [pkg, names] of Object.entries(forbiddenProductExports)) {
+  const manifest = manifests.get(pkg);
+  const entry = manifest.exports?.['.']?.default ?? manifest.main;
+  const mod = await import(pathToFileURL(join(root, 'packages', pkg, entry)).href);
+  for (const name of names) {
+    if (name in mod) failures.push(`packages/${pkg}: evaluation harness export must live in benchmarks/restbench (${name})`);
+  }
+}
+
 for (const [pkg, names] of Object.entries(required)) {
   const manifest = manifests.get(pkg);
   const entry = manifest.exports?.['.']?.default ?? manifest.main;

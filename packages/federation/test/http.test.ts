@@ -51,6 +51,8 @@ interface TestBody {
   entries?: Array<{ content?: unknown; reference?: ReferenceBody }>;
   reference?: ReferenceBody;
   result?: ResultBody;
+  value?: unknown;
+  authority?: { position?: number; digest?: string };
 }
 
 interface TestResponse {
@@ -89,6 +91,7 @@ test('createFederationServer validates the site contract, body limit and TLS mat
   assert.deepEqual(FEDERATION_HTTP_ROUTES, [
     'GET /federation/site', 'GET /federation/entries', 'POST /federation/append',
     'POST /federation/accept', 'POST /federation/promote', 'POST /federation/mirror',
+    'POST /federation/agent/delegate',
   ]);
   const site = createSite();
   assert.throws(() => createFederationServer(), TypeError);
@@ -105,6 +108,9 @@ test('createFederationServer validates the site contract, body limit and TLS mat
   for (const tls of ['x', [], { key: ' ', cert: 'c' }, { key: 'k', cert: '' },
     { key: 'k', cert: 'c', ca: ' ' }, { key: 'k', cert: 'c', ca: 9 }]) {
     assert.throws(() => serverOf({ site, tls }), configError);
+  }
+  for (const agentDelegate of [5, {}, { delegate: null }]) {
+    assert.throws(() => createFederationServer({ site, agentDelegate } as never), configError);
   }
 });
 
@@ -339,5 +345,106 @@ test('an HTTPS append with anonymous TLS (ca omitted) still appends to the site 
     assert.equal(site.read().lsn, 1);
   } finally {
     await server.close();
+  }
+});
+
+test('the delegate route enforces wiring, envelope, session and receipt shape', async () => {
+  const site = createSite();
+  const requestBody = {
+    opId: 'a'.repeat(64),
+    runId: 'run-1',
+    pc: 0,
+    step: { pc: 0, id: 's0', kind: 'call' },
+    effect: { type: 'tool', tool: 'add', args: {} },
+  };
+  const unwired = await listen(site);
+  try {
+    const get = await request(`${unwired.address.url}/federation/agent/delegate`);
+    assert.equal(get.status, 405);
+    assert.equal(get.json().code, FEDERATION_ERRORS.METHOD_NOT_ALLOWED);
+    const missing = await request(`${unwired.address.url}/federation/agent/delegate`, {
+      method: 'POST', headers: { 'x-operon-session': 'sess-1' }, body: JSON.stringify(requestBody),
+    });
+    assert.equal(missing.status, 501);
+    assert.equal(missing.json().code, FEDERATION_ERRORS.DELEGATE_UNWIRED);
+  } finally {
+    await unwired.server.close();
+  }
+
+  const calls: Array<{ body: unknown; session: unknown }> = [];
+  let next: unknown = { ok: true, value: { done: true }, authority: { position: 1, digest: 'a'.repeat(64) } };
+  let raise = false;
+  const port = {
+    delegate: async (body: unknown, session: unknown) => {
+      calls.push({ body, session });
+      if (raise) throw new Error('boom');
+      return next;
+    },
+  };
+  const wired = await listen(site, { agentDelegate: port });
+  try {
+    const malformed = await request(`${wired.address.url}/federation/agent/delegate`, {
+      method: 'POST', headers: { 'x-operon-session': 'sess-1' }, body: '{',
+    });
+    assert.equal(malformed.status, 400);
+    assert.equal(malformed.json().code, FEDERATION_ERRORS.DELEGATE_INPUT);
+
+    const empty = await request(`${wired.address.url}/federation/agent/delegate`, {
+      method: 'POST', headers: { 'x-operon-session': 'sess-1' }, body: '',
+    });
+    assert.equal(empty.status, 400);
+    assert.equal(empty.json().code, FEDERATION_ERRORS.DELEGATE_INPUT);
+
+    const invalid = await request(`${wired.address.url}/federation/agent/delegate`, {
+      method: 'POST', headers: { 'x-operon-session': 'sess-1' }, body: JSON.stringify({}),
+    });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.json().code, FEDERATION_ERRORS.DELEGATE_INPUT);
+
+    const noSession = await request(`${wired.address.url}/federation/agent/delegate`, {
+      method: 'POST', body: JSON.stringify(requestBody),
+    });
+    assert.equal(noSession.status, 400);
+    assert.equal(noSession.json().code, FEDERATION_ERRORS.DELEGATE_INPUT);
+
+    const success = await request(`${wired.address.url}/federation/agent/delegate`, {
+      method: 'POST', headers: { 'x-operon-session': 'sess-1' }, body: JSON.stringify(requestBody),
+    });
+    assert.equal(success.status, 200);
+    assert.equal(success.json().ok, true);
+    assert.deepEqual(success.json().authority, { position: 1, digest: 'a'.repeat(64) });
+    assert.equal(calls.length, 1);
+
+    next = { ok: false, code: 'E_TOOL_DENIED' };
+    const refusal = await request(`${wired.address.url}/federation/agent/delegate`, {
+      method: 'POST', headers: { 'x-operon-session': 'sess-1' }, body: JSON.stringify(requestBody),
+    });
+    assert.equal(refusal.status, 200);
+    assert.deepEqual(refusal.json(), { ok: false, code: 'E_TOOL_DENIED' });
+
+    for (const bad of [
+      null,
+      { ok: 'yes' },
+      { ok: false, code: ' ' },
+      { ok: true, authority: { position: 1, digest: '' } },
+      { ok: true, authority: { position: -1, digest: 'a' } },
+      { ok: true, authority: null },
+    ]) {
+      next = bad;
+      const res = await request(`${wired.address.url}/federation/agent/delegate`, {
+        method: 'POST', headers: { 'x-operon-session': 'sess-1' }, body: JSON.stringify(requestBody),
+      });
+      assert.equal(res.status, 502, JSON.stringify(bad));
+      assert.equal(res.json().code, FEDERATION_ERRORS.DELEGATE_FAILED);
+    }
+
+    raise = true;
+    const thrown = await request(`${wired.address.url}/federation/agent/delegate`, {
+      method: 'POST', headers: { 'x-operon-session': 'sess-1' }, body: JSON.stringify(requestBody),
+    });
+    assert.equal(thrown.status, 502);
+    assert.equal(thrown.json().code, FEDERATION_ERRORS.DELEGATE_FAILED);
+  } finally {
+    await wired.server.close();
   }
 });

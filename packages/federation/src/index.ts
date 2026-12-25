@@ -3,6 +3,8 @@
 // References: createReference, verifyReference, decisionDigest, assertParity
 // Sites:      createSite, SITE_ROLES, SITE_CONTRACT
 // Edge:       createFederation
+// Delegation: createFederationAgentDelegate, federationDelegateRequestInvalid,
+//             FEDERATION_DELEGATE_KIND
 // Fence:      createSiteFence
 // Clock:      createCausalClock
 // HTTP/serve: FEDERATION_HTTP_DEFAULTS, FEDERATION_HTTP_ROUTES,
@@ -17,6 +19,14 @@ export {
   createReference, verifyReference, decisionDigest, assertParity,
 } from './reference.js';
 export { createSite, SITE_ROLES, SITE_CONTRACT } from './site.js';
+export {
+  createFederationAgentDelegate, federationDelegateRequestInvalid, FEDERATION_DELEGATE_KIND,
+} from './delegate.js';
+export type {
+  FederationAgentDelegate, FederationAgentDelegateAuthority, FederationAgentDelegateExecute,
+  FederationAgentDelegateOptions, FederationAgentDelegateRequest, FederationAgentDelegateResult,
+  FederationAgentDelegateValue,
+} from './delegate.js';
 export { createSiteFence } from './fence.js';
 export { createCausalClock } from './causal.js';
 export { createFederation } from './federation.js';

@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  API_SKILL_ERRORS, ingestApiSkill, rankCatalogOperations, evaluateRestBenchRecall,
-} from '../dist/index.js';
+import { API_SKILL_ERRORS, ingestApiSkill } from '@agentix-e/operon-skills';
+import { rankCatalogOperations, evaluateRestBenchRecall } from '../dist/index.js';
 
 type ErrorShape = { code?: string };
 const codeOf = (error: unknown): string | undefined => (error as ErrorShape).code;

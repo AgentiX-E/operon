@@ -29,11 +29,6 @@ export {
   signA2AAgentCard, verifyA2AAgentCard,
 } from './a2a.js';
 export { jcsStringify, jcsBytes } from './jcs.js';
-export {
-  normalizeRestBenchPath, normalizeRestBenchSolution, isSubsequence, evaluateRestBench,
-  rankCatalogOperations, evaluateRestBenchRecall,
-} from './restbench.js';
-export { SKILL_TRANSFER_SCHEMA, evaluateSkillTransfer } from './transfer.js';
 export { API_SKILL_ENVIRONMENTS, resolveTarget } from './environment.js';
 export {
   API_SKILL_EVALUATION_SCHEMA, API_SKILL_RELEASE_SCHEMA, API_SKILL_EVALUATION_TRANSPORT, ReleaseError,
@@ -88,29 +83,9 @@ export {
   createChatClient, createChatPlanner, extractJsonObject,
 } from './chat.js';
 export {
-  RESTBENCH_BENCHMARK_SCHEMA, scoreRestBenchTask, restBenchRecordsToTasks, summarizeRestBench,
-  skillSolutionPaths, bootstrapPairedDelta,
-} from './benchmark.js';
-export {
-  API_SKILL_JUDGE_SCHEMA, JUDGE_VERDICTS, JUDGE_MODES, buildJudgeMessages, parseJudgeVerdict, evaluateRestBenchWithJudge,
-} from './judge.js';
-export {
-  JUDGE_PORT_VERSION, JUDGE_PORT_VERDICTS, JUDGE_PORT_EVAL_SCHEMA, JUDGE_AUDIT_DEFAULTS,
-  JUDGE_CALIBRATION_SCHEMA,
-  JudgeError, judgePortDigest, adoptJudgePort, createHeuristicJudgePort,
-  evaluateRestBenchWithJudgePort, wilsonUpper, auditJudgeEvaluation, measureJudgeCalibration,
-} from './judge-port.js';
-export {
   API_SKILL_EMBEDDING_SCHEMA, EMBEDDING_DEFAULTS, createEmbeddingClient,
   createHashedEmbedding, cosineSimilarity,
 } from './embedding.js';
-export {
-  RRF_K, reciprocalRankFusion, rankCatalogOperationsHybrid, evaluateRestBenchHybridRecall,
-} from './hybrid.js';
-export {
-  API_SKILL_ANSWER_SCHEMA, ANSWER_DEFAULTS, CATALOG_HTTP_EXECUTOR_DEFAULTS,
-  RESTBENCH_ANSWER_PROMPT, createCatalogHttpExecutor, runRestBenchAnswerEpisode,
-} from './answer.js';
 export {
   API_SKILL_TOOL_CALL_SCHEMA, TOOL_CALL_DEFAULTS, TOOL_CHOICES, TOOL_CALL_CONTENT_LIMITS, normalizeOpenAITools,
   createToolCallClient, toolCallArgumentText, toolCallContentProblem,

@@ -3,9 +3,9 @@
 // of the prediction (Correct Path Rate), test exact sequence equality, and
 // aggregate the per-task delta against the gold solution length.
 
-import { inputError, isObject, deepFreeze } from './internal.js';
-import { deriveSemantics } from './semantics.js';
-import type { RestBenchPath } from '../types.js';
+import { deriveSemantics } from '@agentix-e/operon-skills';
+import type { RestBenchPath } from './types.js';
+import { inputError, isObject, deepFreeze } from './support.js';
 
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 

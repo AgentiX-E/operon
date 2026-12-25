@@ -4,12 +4,15 @@ import { createServer } from 'node:http';
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
-  API_SKILL_ERRORS, ApiSkillError, API_SKILL_ANSWER_SCHEMA, ANSWER_DEFAULTS,
+  API_SKILL_ERRORS, ApiSkillError, createChatClient, ingestApiSkill,
+} from '@agentix-e/operon-skills';
+import type { CatalogHttpExecutor } from '../dist/index.js';
+import {
+  API_SKILL_ANSWER_SCHEMA, ANSWER_DEFAULTS,
   CATALOG_HTTP_EXECUTOR_DEFAULTS, RESTBENCH_ANSWER_PROMPT,
-  createChatClient, ingestApiSkill, createCatalogHttpExecutor, runRestBenchAnswerEpisode,
+  createCatalogHttpExecutor, runRestBenchAnswerEpisode,
   evaluateRestBenchWithJudge,
 } from '../dist/index.js';
-import type { CatalogHttpExecutor } from '../dist/index.js';
 
 type ErrorShape = { code?: string; message?: string };
 const codeOf = (error: unknown): string | undefined => (error as ErrorShape).code;

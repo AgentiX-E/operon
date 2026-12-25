@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { API_SKILL_ERRORS, ApiSkillError } from '@agentix-e/operon-skills';
 import {
-  API_SKILL_ERRORS, ApiSkillError, RESTBENCH_BENCHMARK_SCHEMA,
+  RESTBENCH_BENCHMARK_SCHEMA,
   scoreRestBenchTask, restBenchRecordsToTasks, summarizeRestBench, skillSolutionPaths, bootstrapPairedDelta,
 } from '../dist/index.js';
 

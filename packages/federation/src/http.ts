@@ -13,6 +13,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { FederationError, FEDERATION_ERRORS } from './errors.js';
+import {
+  federationDelegateRequestInvalid,
+} from './delegate.js';
+import type {
+  FederationAgentDelegate, FederationAgentDelegateRequest,
+} from './delegate.js';
 import { SITE_CONTRACT } from './site.js';
 import type {
   BoundAddress, FederationHttpServer, FederationServerOptions, FederationSite, FederationTlsMaterial,
@@ -31,7 +37,10 @@ export const FEDERATION_HTTP_ROUTES = Object.freeze([
   'POST /federation/accept',
   'POST /federation/promote',
   'POST /federation/mirror',
+  'POST /federation/agent/delegate',
 ]);
+
+const DELEGATE_PATH = '/federation/agent/delegate';
 
 const METHODS: Readonly<Record<string, string>> = Object.freeze({
   '/federation/site': 'GET',
@@ -40,11 +49,29 @@ const METHODS: Readonly<Record<string, string>> = Object.freeze({
   '/federation/accept': 'POST',
   '/federation/promote': 'POST',
   '/federation/mirror': 'POST',
+  [DELEGATE_PATH]: 'POST',
 });
 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isPem = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
 const configError = (message: string): FederationError => new FederationError(FEDERATION_ERRORS.CONFIG, message);
+const isDelegatePort = (value: unknown): value is FederationAgentDelegate =>
+  isObject(value) && typeof (value as Partial<FederationAgentDelegate>).delegate === 'function';
+
+/** A delegate receipt is closed: success carries an authority, refusal a code. */
+function receiptProblem(result: unknown): string | null {
+  if (!isObject(result) || typeof result.ok !== 'boolean') return 'the delegate port returned a non-envelope result';
+  if (result.ok === false) {
+    return typeof result.code === 'string' && result.code.trim().length > 0
+      ? null : 'a refused delegate result carries a non-empty code';
+  }
+  const authority = result.authority;
+  if (!isObject(authority) || typeof authority.position !== 'number' || !Number.isInteger(authority.position)
+    || authority.position < 0 || typeof authority.digest !== 'string' || authority.digest.length === 0) {
+    return 'a successful delegate result carries an authority position and digest';
+  }
+  return null;
+}
 
 const STATUS: Readonly<Record<string, number>> = Object.freeze({
   [FEDERATION_ERRORS.SCHEMA]: 400,
@@ -114,7 +141,7 @@ function refuse(res: ServerResponse, status: number, code: string, message: stri
 export function createFederationServer(options: FederationServerOptions = {}): FederationHttpServer {
   const {
     site, host = FEDERATION_HTTP_DEFAULTS.host, port = FEDERATION_HTTP_DEFAULTS.port, tls = null,
-    maxBodyBytes = FEDERATION_HTTP_DEFAULTS.maxBodyBytes,
+    maxBodyBytes = FEDERATION_HTTP_DEFAULTS.maxBodyBytes, agentDelegate = null,
   } = options;
   const rawSite: unknown = site;
   if (!isObject(rawSite) || !SITE_CONTRACT.every((method) => typeof rawSite[method] === 'function')) {
@@ -123,7 +150,12 @@ export function createFederationServer(options: FederationServerOptions = {}): F
   if (!Number.isInteger(maxBodyBytes) || maxBodyBytes < 1) {
     throw configError('maxBodyBytes must be a positive integer');
   }
+  if (agentDelegate !== null && !isDelegatePort(agentDelegate)) {
+    throw configError('agentDelegate provides delegate(request, sessionId)');
+  }
   const federationSite = rawSite as unknown as FederationSite;
+  const delegatePort: FederationAgentDelegate | null =
+    agentDelegate === null ? null : agentDelegate as FederationAgentDelegate;
   const secure = tlsMaterial(tls);
   const listener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
@@ -140,6 +172,43 @@ export function createFederationServer(options: FederationServerOptions = {}): F
       if (method === 'GET') {
         if (path === '/federation/site') send(res, 200, { ok: true, site: federationSite.read() });
         else send(res, 200, { ok: true, entries: federationSite.entries() });
+        return;
+      }
+      if (path === DELEGATE_PATH) {
+        if (delegatePort === null) {
+          refuse(res, 501, FEDERATION_ERRORS.DELEGATE_UNWIRED, 'no agent delegate port is wired');
+          return;
+        }
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonObject(req, maxBodyBytes);
+        } catch (error) {
+          refuse(res, 400, FEDERATION_ERRORS.DELEGATE_INPUT, (error as Error).message);
+          return;
+        }
+        const invalid = federationDelegateRequestInvalid(body);
+        if (invalid !== null) {
+          refuse(res, 400, FEDERATION_ERRORS.DELEGATE_INPUT, invalid);
+          return;
+        }
+        const session = req.headers['x-operon-session'];
+        if (typeof session !== 'string' || session.trim().length === 0) {
+          refuse(res, 400, FEDERATION_ERRORS.DELEGATE_INPUT, 'delegate needs an x-operon-session header');
+          return;
+        }
+        let result: unknown;
+        try {
+          result = await delegatePort.delegate(body as unknown as FederationAgentDelegateRequest, session);
+        } catch {
+          refuse(res, 502, FEDERATION_ERRORS.DELEGATE_FAILED, 'the delegate port raised');
+          return;
+        }
+        const problem = receiptProblem(result);
+        if (problem !== null) {
+          refuse(res, 502, FEDERATION_ERRORS.DELEGATE_FAILED, problem);
+          return;
+        }
+        send(res, 200, result);
         return;
       }
       const body = await readJsonObject(req, maxBodyBytes);
