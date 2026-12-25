@@ -55,8 +55,8 @@ test('nested branch events carry their full fork-path namespace in declaration o
         ],
       },
     ]),
-    delegate: (request) => successFor(request, 2),
-    onEvent: (event) => {
+    delegate: (request: AgentHostDelegateRequest) => successFor(request, 2),
+    onEvent: (event: AguiEvent) => {
       events.push(event);
     },
   });
@@ -89,14 +89,15 @@ test('nested branch events carry their full fork-path namespace in declaration o
   const innerLocal = field<Record<string, unknown>>(events[5]!, 'snapshot');
   assert.equal(innerLocal.id, 'inner-local');
   assert.equal(innerLocal.side, 'local');
-  assert.deepEqual(field(innerLocal, 'value').values, { deep: 2 });
-  assert.equal(field(innerLocal, 'value').steps, 1);
+  const innerLocalValue = field<Record<string, unknown>>(innerLocal, 'value');
+  assert.deepEqual(innerLocalValue.values, { deep: 2 });
+  assert.equal(innerLocalValue.steps, 1);
   const outer = field<Record<string, unknown>>(events[7]!, 'snapshot');
   assert.equal(outer.id, 'outer-local');
   const outerValues = field<Record<string, unknown>>(field(outer, 'value'), 'values');
   assert.equal(outerValues.seed, 1);
   assert.equal(field<Record<string, unknown>>(outerValues['fork.1'], 'schema'), 'operon.agent.fork/1');
-  assert.deepEqual(field(events[10]!, 'snapshot').value, { from: 'remote-a' });
+  assert.deepEqual(field<Record<string, unknown>>(field(events[10]!, 'snapshot'), 'value'), { from: 'remote-a' });
   for (const index of [3, 6, 8, 11]) assert.equal(events[index]!.status, 'completed');
 });
 
@@ -117,12 +118,12 @@ test('a parallel branch streams RUN_STARTED before it settles and reports a fail
         ],
       },
     ]),
-    delegate: async (request) => {
+    delegate: async (request: AgentHostDelegateRequest) => {
       const branch = String((request.step as Record<string, unknown>).branch);
       if (branch === 'slow') return slowGate;
       return successFor(request, 2);
     },
-    onEvent: (event) => {
+    onEvent: (event: AguiEvent) => {
       events.push(event);
     },
   });
@@ -170,11 +171,11 @@ test('a throwing observer aborts the run before the fork commits', async () => {
         ],
       },
     ]),
-    delegate: (request) => {
+    delegate: (request: AgentHostDelegateRequest) => {
       delegateCalls += 1;
       return successFor(request, 2);
     },
-    onEvent: (event) => {
+    onEvent: (event: AguiEvent) => {
       if (event.type === 'STATE_SNAPSHOT') throw new Error('observer boom');
     },
   });
