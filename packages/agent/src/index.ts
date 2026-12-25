@@ -35,7 +35,7 @@ export { createOutboxEntry, planOutbox, dispatchOutbox, OUTBOX_ERRORS } from './
 export { hash, canonical } from './hash.js';
 export { createPreplanGate, AccessGateError } from './access.js';
 export { createMemoryRuntime, fromAnswer, createReferenceMemoryProvider, MemoryError } from './memory.js';
-export { createAgentHost, AgentHostError, HOST_ERRORS, HOST_GENESIS } from './host.js';
+export { createAgentHost, AgentHostError, HOST_ERRORS, HOST_GENESIS, MAX_FORK_DEPTH } from './host.js';
 export type {
   MemoryProvider, MemoryRecallRequest, MemoryProposeRequest, MemoryTicketReference,
   MemoryRecallOutcome, MemoryEnvelope, MemoryDegraded, MemoryItem, MemoryCounts,

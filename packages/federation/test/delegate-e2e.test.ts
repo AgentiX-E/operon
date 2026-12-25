@@ -206,3 +206,102 @@ test('independent federation and gateway processes replicate a delegate receipt 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const FORK_PROGRAM = {
+  dsl: 'federation-fork-e2e',
+  digest: 'federation-fork-e2e-1',
+  instructions: [
+    {
+      pc: 0,
+      id: 'f0',
+      kind: 'fork',
+      mode: 'parallel',
+      branches: [
+        {
+          id: 'outer-local',
+          side: 'local',
+          steps: [
+            { kind: 'set', id: 'note', value: 'federation-local' },
+            {
+              kind: 'fork',
+              mode: 'serial',
+              branches: [
+                { id: 'nested-tool', side: 'remote', effect: { type: 'tool', tool: 'add', args: { a: 3, b: 4 } } },
+                { id: 'nested-local', side: 'local', steps: [{ kind: 'set', id: 'inner', value: 9 }] },
+              ],
+            },
+          ],
+        },
+        { id: 'outer-run', side: 'remote', effect: { type: 'run', command: ['echo', 'federation'] } },
+      ],
+    },
+  ],
+};
+
+test('independent federation sites schedule nested fork branches over mTLS and replay them after promotion', { timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-federation-fork-e2e-'));
+  const children: Started[] = [];
+  try {
+    const home = await start(FEDERATION_SCRIPT, { OPERON_E2E_DIR: dir, OPERON_E2E_LABEL: 'home', OPERON_E2E_ROLE: 'home' });
+    children.push(home);
+    const mirror = await start(FEDERATION_SCRIPT, { OPERON_E2E_DIR: dir, OPERON_E2E_LABEL: 'mirror', OPERON_E2E_ROLE: 'mirror' });
+    children.push(mirror);
+    const homeUrl = home.ready.url as string;
+    const mirrorUrl = mirror.ready.url as string;
+    const homeGateway = await start(GATEWAY_SCRIPT, { OPERON_E2E_FEDERATION_URL: homeUrl });
+    children.push(homeGateway);
+    const mirrorGateway = await start(GATEWAY_SCRIPT, { OPERON_E2E_FEDERATION_URL: mirrorUrl });
+    children.push(mirrorGateway);
+    const homeTransport = { endpoint: `${homeGateway.ready.url as string}/gateway/agent/delegate`, session: 'sess-federation' };
+    const mirrorTransport = { endpoint: `${mirrorGateway.ready.url as string}/gateway/agent/delegate`, session: 'sess-federation' };
+
+    const outcome = await createBrowserAgentRuntime({ runId: 'run-fork-e2e', program: FORK_PROGRAM, transport: homeTransport }).run();
+    assert.equal(outcome.ok, true, JSON.stringify(outcome));
+    assert.equal(outcome.status, 'completed');
+    assert.equal(outcome.counts.delegated, 2);
+    assert.equal(outcome.state.steps, 4);
+    assert.equal(outcome.trace.length, 1);
+    assert.equal(outcome.trace[0]!.route, 'fork');
+    assert.equal(outcome.trace[0]!.authority?.position, 2);
+    assert.equal(outcome.journal.position, 2);
+
+    const aggregate = outcome.trace[0]!.value as Record<string, unknown>;
+    const branches = aggregate.branches as Array<Record<string, unknown>>;
+    assert.deepEqual(branches.map((branch) => branch.id), ['outer-local', 'outer-run']);
+    const outerValue = branches[0]!.value as Record<string, unknown>;
+    const nested = (outerValue.values as Record<string, unknown>)['fork.1'] as Record<string, unknown>;
+    const nestedBranches = nested.branches as Array<Record<string, unknown>>;
+    assert.deepEqual(nestedBranches[0]!.value, { tool: 'add', args: { a: 3, b: 4 }, origin: 'home' });
+    assert.deepEqual(nestedBranches[1]!.value, { values: { inner: 9 }, effects: [{ type: 'set', id: 'inner', value: 9 }], steps: 1 });
+    assert.deepEqual(branches[1]!.value, { origin: 'home' });
+
+    const executions = readFileSync(join(dir, 'home.executions'), 'utf8').trim().split('\n');
+    assert.equal(executions.length, 2);
+    assert.notEqual(executions[0], executions[1]);
+    assert.equal(existsSync(join(dir, 'mirror.executions')), false);
+
+    const homeEntries = await request(`${homeUrl}/federation/entries`);
+    assert.equal(homeEntries.status, 200);
+    const entries = homeEntries.json.entries as Array<{ reference: Record<string, unknown>; content: Record<string, unknown> }>;
+    assert.equal(entries.length, 2);
+    for (const entry of entries) {
+      const accepted = await request(`${mirrorUrl}/federation/accept`, 'POST', entry);
+      assert.equal(accepted.status, 200);
+      assert.equal((accepted.json.result as { applied?: boolean }).applied, true);
+    }
+    const promoted = await request(`${mirrorUrl}/federation/promote`, 'POST', { epoch: 2 });
+    assert.equal(promoted.status, 200);
+    assert.deepEqual(promoted.json.result, { role: 'home', epoch: 2, maxEpoch: 2, lsn: 2 });
+
+    const replay = await createBrowserAgentRuntime({ runId: 'run-fork-e2e', program: FORK_PROGRAM, transport: mirrorTransport }).run();
+    assert.equal(replay.ok, true, JSON.stringify(replay));
+    assert.deepEqual(replay.trace[0]!.value, outcome.trace[0]!.value);
+    assert.deepEqual(replay.journal, outcome.journal);
+    assert.equal(existsSync(join(dir, 'mirror.executions')), false, 'promotion replay must not execute fork branches again');
+    const mirrorEntries = await request(`${mirrorUrl}/federation/entries`);
+    assert.equal((mirrorEntries.json.entries as unknown[]).length, 2);
+  } finally {
+    for (const child of children.reverse()) await child.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

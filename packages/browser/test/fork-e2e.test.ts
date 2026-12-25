@@ -74,6 +74,13 @@ const page = `<!doctype html>
                   steps: [
                     { kind: 'set', id: 'local-value', value: 'alpha local' },
                     { kind: 'emit', event: 'browser.local', args: { side: 'local' } },
+                    {
+                      kind: 'fork', mode: 'serial',
+                      branches: [
+                        { id: 'nested-remote', side: 'remote', effect: { type: 'tool', tool: 'inner', args: { k: 1 } } },
+                        { id: 'nested-local', side: 'local', steps: [{ kind: 'set', id: 'nested-value', value: 'nested' }] },
+                      ],
+                    },
                   ],
                 },
                 { id: 'remote-tool', side: 'remote', effect: { type: 'tool', tool: 'lookup', args: { q: 'alpha' } } },
@@ -193,17 +200,18 @@ test('real Chrome runs a bilateral fork with combined dual memory over real HTTP
     });
     assert.equal(dump.code, 0, dump.stderr);
     const out = dump.stdout;
-    assert.match(out, /proposed=true;server=srv-1;status=completed;code=null;delegated=2;steps=4;journal=[1-9]\d*;trace=2/);
-    assert.match(out, /local-note:local:.*"local-value":"alpha local"/);
+    assert.match(out, /proposed=true;server=srv-1;status=completed;code=null;delegated=3;steps=6;journal=[1-9]\d*;trace=2/);
+    assert.match(out, /local-note:local:.*"local-value":"alpha local".*"nested-value":"nested"/);
+    assert.match(out, /"branch":"nested-remote","args":\{"k":1\}/);
     assert.match(out, /remote-tool:remote:\{"from":"tool","branch":"remote-tool","args":\{"q":"alpha"\}\}/);
     assert.match(out, /remote-run:remote:\{"from":"run","branch":"remote-run","command":\["echo","alpha"\]\}/);
     assert.match(out, /memory=\{"ok":true,"schema":"operon\.memory\.envelope\/1","query":"alpha","items":\[\{"id":"[^"]+","text":"alpha shared browser note","origin":"local"/);
     assert.match(out, /"counts":\{"local":1,"remote":1,"total":2,"unusable":0,"duplicates":1,"truncated":0\}/);
-    assert.deepEqual(executions.sort(), ['remote-run', 'remote-tool']);
+    assert.deepEqual(executions.sort(), ['nested-remote', 'remote-run', 'remote-tool']);
     const journal = await storage.read({ after: 0 as Position });
     const records = journal.records as Array<{ body?: { kind?: unknown } }>;
     const effects = records.filter((record) => record.body !== null && typeof record.body === 'object' && record.body.kind === 'agent.effect');
-    assert.equal(effects.length, 2);
+    assert.equal(effects.length, 3);
   } finally {
     await nodeServer.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));

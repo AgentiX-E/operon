@@ -145,3 +145,85 @@ test('a cluster process hosts the delegate route and the browser loop closes ove
     await cluster.stop();
   }
 });
+
+const FORK_PROGRAM = {
+  dsl: 'cluster-fork-e2e',
+  digest: 'cluster-fork-e2e-1',
+  instructions: [
+    {
+      pc: 0,
+      id: 'f0',
+      kind: 'fork',
+      mode: 'parallel',
+      branches: [
+        {
+          id: 'outer-local',
+          side: 'local',
+          steps: [
+            { kind: 'set', id: 'note', value: 'cluster-local' },
+            {
+              kind: 'fork',
+              mode: 'serial',
+              branches: [
+                { id: 'nested-tool', side: 'remote', effect: { type: 'tool', tool: 'add', args: { a: 1, b: 2 } } },
+                { id: 'nested-local', side: 'local', steps: [{ kind: 'set', id: 'inner', value: 7 }] },
+              ],
+            },
+          ],
+        },
+        { id: 'outer-run', side: 'remote', effect: { type: 'run', command: ['echo', 'cluster'] } },
+      ],
+    },
+  ],
+};
+
+test('independent cluster and gateway processes schedule nested fork branches over mTLS with replay-stable receipts', { timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-cluster-fork-e2e-'));
+  const cluster = await start(CLUSTER_SCRIPT, { OPERON_E2E_DIR: dir });
+  let gateway: Started | null = null;
+  try {
+    gateway = await start(GATEWAY_SCRIPT, { OPERON_E2E_CLUSTER_URL: cluster.ready.url as string, OPERON_E2E_TOKEN: 'svc-token' });
+    const transport = {
+      endpoint: `${gateway.ready.url as string}/gateway/agent/delegate`,
+      session: gateway.ready.session as string,
+    };
+    const outcome = await createBrowserAgentRuntime({ runId: 'run-cluster-fork', program: FORK_PROGRAM, transport }).run();
+    assert.equal(outcome.ok, true, JSON.stringify(outcome));
+    assert.equal(outcome.status, 'completed');
+    assert.equal(outcome.counts.delegated, 2);
+    // One top-level fork step plus three local steps (set, nested fork, inner set).
+    assert.equal(outcome.state.steps, 4);
+    assert.equal(outcome.state.toolCalls, 1);
+    assert.equal(outcome.trace.length, 1);
+    assert.equal(outcome.trace[0]!.route, 'fork');
+    assert.equal(outcome.trace[0]!.authority?.position, 2);
+    assert.equal(outcome.journal.position, 2);
+
+    const aggregate = outcome.trace[0]!.value as Record<string, unknown>;
+    assert.equal(aggregate.schema, 'operon.agent.fork/1');
+    const branches = aggregate.branches as Array<Record<string, unknown>>;
+    assert.deepEqual(branches.map((branch) => branch.id), ['outer-local', 'outer-run']);
+    const outerValue = branches[0]!.value as Record<string, unknown>;
+    assert.equal((outerValue.values as Record<string, unknown>).note, 'cluster-local');
+    const nested = (outerValue.values as Record<string, unknown>)['fork.1'] as Record<string, unknown>;
+    assert.equal(nested.mode, 'serial');
+    const nestedBranches = nested.branches as Array<Record<string, unknown>>;
+    assert.deepEqual(nestedBranches.map((branch) => branch.id), ['nested-tool', 'nested-local']);
+    const nestedValue = nestedBranches[0]!.value as Record<string, unknown>;
+    assert.equal(nestedValue.tool, 'add');
+    assert.deepEqual(nestedValue.args, { a: 1, b: 2 });
+    assert.deepEqual(nestedBranches[1]!.value, { values: { inner: 7 }, effects: [{ type: 'set', id: 'inner', value: 7 }], steps: 1 });
+    const outerRunValue = branches[1]!.value as Record<string, unknown>;
+    assert.deepEqual([nestedValue.effects, outerRunValue.effects].sort(), [1, 2]);
+
+    // A second runtime replays the same path-scoped operation keys: the
+    // cluster journal returns the committed receipts without re-executing.
+    const replay = await createBrowserAgentRuntime({ runId: 'run-cluster-fork', program: FORK_PROGRAM, transport }).run();
+    assert.equal(replay.ok, true, JSON.stringify(replay));
+    assert.deepEqual(replay.trace[0]!.value, outcome.trace[0]!.value);
+    assert.deepEqual(replay.journal, outcome.journal);
+  } finally {
+    if (gateway !== null) await gateway.stop();
+    await cluster.stop();
+  }
+});
