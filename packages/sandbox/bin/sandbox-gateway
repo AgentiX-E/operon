@@ -1,8 +1,65 @@
 #!/usr/bin/env node
-// Report the sandbox tier ladder as JSON. The gateway process itself is an
-// assembly concern; this entry keeps the coordinate and its capability table
-// observable without starting a network listener.
+// Sandbox gateway process.
+//
+// Without flags the entry prints the tier ladder and exits. With `--serve` it
+// starts the real HTTP surface and loads provider implementations from an
+// injected ESM module (providers are never bundled: isolation technology is a
+// deployment choice, not a product dependency). Example:
+//
+//   sandbox-gateway --serve --provider-module ./my-provider.mjs \
+//     --provider-id local-jd --tier J+D --port 7800
+//
+// The module must export `createProvider()` returning `{ run(request) }`.
+// Exactly one JSON line is written to stdout once the listener is bound.
 
-import { TIERS } from '../dist/tiers.js';
+import { pathToFileURL } from 'node:url';
+import {
+  TIERS, createProviderRegistry, createSandboxGateway, startSandboxHttpServer,
+} from '../dist/index.js';
 
-process.stdout.write(`${JSON.stringify({ tiers: TIERS })}\n`);
+const args = process.argv.slice(2);
+const flag = (name, fallback) => {
+  const index = args.indexOf(`--${name}`);
+  return index >= 0 && index + 1 < args.length ? args[index + 1] : fallback;
+};
+const emit = (value, code = 0) => {
+  process.stdout.write(`${JSON.stringify(value)}\n`);
+  process.exitCode = code;
+};
+
+if (!args.includes('--serve')) {
+  emit({ tiers: TIERS });
+} else {
+  const modulePath = flag('provider-module', process.env.OPERON_SANDBOX_PROVIDER_MODULE);
+  const providerId = flag('provider-id', process.env.OPERON_SANDBOX_PROVIDER_ID ?? 'default');
+  const declaredTier = flag('tier', process.env.OPERON_SANDBOX_TIER ?? 'J+D');
+  const host = flag('host', process.env.OPERON_SANDBOX_HOST ?? '127.0.0.1');
+  const port = Number(flag('port', process.env.OPERON_SANDBOX_PORT ?? '0'));
+  if (typeof modulePath !== 'string' || modulePath === '') {
+    emit({ ok: false, code: 'E_SANDBOX_PROVIDER_REQUIRED', message: '--serve requires --provider-module' }, 1);
+  } else {
+    try {
+      const loaded = await import(pathToFileURL(modulePath).href);
+      if (typeof loaded.createProvider !== 'function') {
+        throw new TypeError('provider module must export createProvider()');
+      }
+      const registry = createProviderRegistry();
+      registry.register(providerId, loaded.createProvider());
+      registry.freeze();
+      const gateway = createSandboxGateway({
+        registry, providerId, declaredTier, available: [declaredTier],
+      });
+      const server = await startSandboxHttpServer({
+        gateway, registry, declaredTier, available: [declaredTier], host, port,
+      });
+      emit({ ok: true, url: server.url, port: server.port, providers: registry.list(), declaredTier });
+      const shutdown = () => {
+        void server.close().then(() => process.exit(0));
+      };
+      process.once('SIGTERM', shutdown);
+      process.once('SIGINT', shutdown);
+    } catch (error) {
+      emit({ ok: false, code: error.code ?? 'E_SANDBOX_SERVE_FAILED', message: error.message }, 1);
+    }
+  }
+}

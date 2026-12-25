@@ -39,3 +39,8 @@ export { createSandboxGateway } from './gateway.js';
 export type { SandboxGatewayOptions, SandboxGatewayResult, SandboxGateway } from './gateway.js';
 export { createSandboxSession } from './session.js';
 export type { SandboxSessionOptions } from './session.js';
+export {
+  createSandboxHttpHandler, startSandboxHttpServer,
+  SANDBOX_HTTP_DEFAULTS, SANDBOX_HTTP_ERRORS,
+} from './server.js';
+export type { SandboxHttpOptions, SandboxHttpServer } from './server.js';
