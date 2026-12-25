@@ -109,6 +109,13 @@ function boolFlag(name, raw) {
   return value === '1' || value === 'true';
 }
 const fetchCache = boolFlag('--fetch-cache', option('--fetch-cache', process.env.OPERON_WEB_SEARCH_FETCH_CACHE ?? '0'));
+const fetchRetries = retryOption('fetchRetries', process.env.OPERON_WEB_SEARCH_FETCH_RETRIES, 0, 0);
+const fetchRetryDelayMs = retryOption(
+  'fetchRetryDelayMs',
+  process.env.OPERON_WEB_SEARCH_FETCH_RETRY_DELAY_MS,
+  500,
+  0,
+);
 const fetchUrlNormalization = boolFlag(
   '--fetch-url-normalization',
   option('--fetch-url-normalization', process.env.OPERON_WEB_SEARCH_FETCH_URL_NORMALIZATION ?? '0'),
@@ -160,6 +167,8 @@ const config = {
   maxContentChars,
   fetchCache,
   fetchUrlNormalization,
+  fetchRetries,
+  fetchRetryDelayMs,
   traceFailures,
   fetchDiscipline,
   finalizeNudge,
@@ -194,6 +203,8 @@ if (missing.length > 0) {
       showSnippet: items[0].showSnippet,
       timeoutMs,
       maxContentChars,
+      fetchRetries,
+      fetchRetryDelayMs,
       ...(fetchCache ? { fetchCache: new Map(), fetchUrlNormalization } : {}),
     });
     const client = pkg.createToolCallClient({

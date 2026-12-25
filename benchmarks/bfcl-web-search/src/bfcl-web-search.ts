@@ -123,6 +123,17 @@ export interface BfclWebSearchExecutorOptions {
    * explicit marker and the cap is recorded in the report configuration.
    */
   maxContentChars?: number;
+  /**
+   * Optional number of retries for a `fetch_url_content` call whose HTTP
+   * status is retryable (429/500/502/503/504) or whose transport throws.
+   * Omitted keeps the upstream single-attempt behaviour; an ablation switch.
+   */
+  fetchRetries?: number;
+  /**
+   * Base delay for the exponential fetch backoff (doubled per retry, capped
+   * at `MAX_FETCH_RETRY_DELAY_MS`); defaults to 500 ms.
+   */
+  fetchRetryDelayMs?: number;
 }
 
 /** Diagnostic buckets for executor-side tool errors. */
@@ -144,6 +155,10 @@ export interface BfclWebSearchStats {
   fetchCacheHits: number;
   /** Subset of fetchCacheHits served only after canonicalizing the URL. */
   fetchCacheNormalizedHits: number;
+  /** Extra `fetch_url_content` attempts made by the bounded retry switch. */
+  fetchRetries: number;
+  /** Fetch requests that returned `ok` only after at least one retry. */
+  fetchRetryRecoveries: number;
   errors: number;
   /** Error counts per bucket; keys always present, zero when unused. */
   errorKinds: Record<BfclWebSearchErrorKind, number>;
@@ -216,6 +231,9 @@ export function normalizeFetchUrl(rawUrl: string): string {
 const DEFAULT_TIMEOUT_MS = 20000;
 const DEFAULT_MAX_RETRIES = 2;
 const DEFAULT_BASE_DELAY_MS = 250;
+const DEFAULT_FETCH_RETRY_DELAY_MS = 500;
+const MAX_FETCH_RETRY_DELAY_MS = 8000;
+const RETRYABLE_FETCH_STATUSES = new Set([429, 500, 502, 503, 504]);
 const BROWSER_HEADERS: Record<string, string> = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
     + 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Safari/537.36',
@@ -624,12 +642,26 @@ export function createBfclWebSearchExecutor(
     throw new TypeError('web search maxContentChars must be a non-negative integer');
   }
   const maxContentChars = rawMaxContentChars;
+  const rawFetchRetries = options.fetchRetries === undefined ? 0 : options.fetchRetries;
+  if (typeof rawFetchRetries !== 'number' || !Number.isInteger(rawFetchRetries) || rawFetchRetries < 0) {
+    throw new TypeError('web search fetchRetries must be a non-negative integer');
+  }
+  const fetchRetries = rawFetchRetries;
+  const rawFetchRetryDelayMs = options.fetchRetryDelayMs === undefined
+    ? DEFAULT_FETCH_RETRY_DELAY_MS
+    : options.fetchRetryDelayMs;
+  if (typeof rawFetchRetryDelayMs !== 'number' || !Number.isInteger(rawFetchRetryDelayMs)
+    || rawFetchRetryDelayMs < 0) {
+    throw new TypeError('web search fetchRetryDelayMs must be a non-negative integer');
+  }
+  const fetchRetryDelayMs = rawFetchRetryDelayMs;
   const errorKinds: Record<BfclWebSearchErrorKind, number> = {
     invalid_arguments: 0, search_failure: 0, fetch_invalid_url: 0, fetch_http_status: 0, fetch_transport: 0,
   };
   const errorSamples: string[] = [];
   const stats: BfclWebSearchStats = {
     searches: 0, cacheHits: 0, fetchUrlRequests: 0, fetchCacheHits: 0, fetchCacheNormalizedHits: 0,
+    fetchRetries: 0, fetchRetryRecoveries: 0,
     errors: 0, errorKinds, errorSamples,
   };
 
@@ -682,16 +714,33 @@ export function createBfclWebSearchExecutor(
     return recordError(kind, `An error occurred while fetching ${url}: ${reason}`);
   }
 
+  function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => { setTimeout(resolve, ms); });
+  }
+
   async function fetchAndRender(url: string, mode: string): Promise<string> {
-    let response: BfclTextResponse;
-    try {
-      response = await fetchText(url, BROWSER_HEADERS);
-    } catch (error) {
-      return fetchFailure(url, 'fetch_transport', error instanceof Error ? error.message : String(error));
+    let retries = 0;
+    let response: BfclTextResponse | null = null;
+    let transportError = '';
+    for (;;) {
+      try {
+        response = await fetchText(url, BROWSER_HEADERS);
+        transportError = '';
+      } catch (error) {
+        response = null;
+        transportError = error instanceof Error ? error.message : String(error);
+      }
+      const retryable = response === null || RETRYABLE_FETCH_STATUSES.has(response.status);
+      if (!retryable || retries >= fetchRetries) break;
+      retries += 1;
+      stats.fetchRetries += 1;
+      await sleep(Math.min(fetchRetryDelayMs * 2 ** (retries - 1), MAX_FETCH_RETRY_DELAY_MS));
     }
+    if (response === null) return fetchFailure(url, 'fetch_transport', transportError);
     if (!response.ok) {
       return fetchFailure(url, 'fetch_http_status', `HTTP status ${response.status}`);
     }
+    if (retries > 0) stats.fetchRetryRecoveries += 1;
     let body: string;
     try {
       body = await response.text();
