@@ -72,6 +72,15 @@ async function startFixture(): Promise<Fixture> {
         + '<div style="height:2400px"></div><p>Bottom marker</p></body></html>');
       return;
     }
+    if (url.pathname === '/heal') {
+      response.end('<!doctype html><html><head><title>Heal</title></head><body><h1>Heal page</h1>'
+        + '<button id="arm" onclick="setTimeout(function(){var old=document.getElementById(\'go\');'
+        + 'var fresh=old.cloneNode(true); old.replaceWith(fresh);'
+        + 'document.getElementById(\'state\').textContent=\'swapped\';}, 600)">Arm</button>'
+        + '<button id="go" onclick="document.getElementById(\'state\').textContent=\'clicked\'">Continue</button>'
+        + '<p id="state">idle</p></body></html>');
+      return;
+    }
     if (url.pathname === '/offsite') {
       response.end(`<!doctype html><html><head><title>Offsite</title></head><body>`
         + `<a href="${secondOrigin}/landing">Leave</a></body></html>`);
@@ -196,11 +205,58 @@ test('real Chromium E2E: observe, click, type, submit, secret redaction, back, s
     assert.equal(trace[8]?.error, BROWSER_ERRORS.NAVIGATION_BLOCKED);
     assert.equal(trace.filter((entry) => entry.ok).length, 10);
     assert.equal(runner.verifyTrace().ok, true);
-    assert.deepEqual(runner.stats(), { actions: 11, observations: 10, failures: 1, secretsTyped: 1 });
+    assert.deepEqual(runner.stats(), { actions: 11, observations: 10, failures: 1, secretsTyped: 1, healed: 0 });
     assert.equal(JSON.stringify(trace).includes('opensesame'), false);
 
     await runner.close();
     assert.equal(runner.verifyTrace().ok, true);
+  } finally {
+    if (provider !== null) await provider.dispose();
+    if (browser !== null) await browser.close();
+    await fixture.close();
+  }
+});
+
+test('real Chromium E2E: a detached element reference is healed once by role and name', async (t) => {
+  const executable = findBrowserExecutable();
+  if (executable === null) {
+    t.skip('NOT RUN: no Chromium or Chrome executable found; set OPERON_BROWSER_BIN');
+    return;
+  }
+  const fixture = await startFixture();
+  let browser: LaunchedBrowser | null = null;
+  let provider: ReturnType<typeof createCdpBrowserProvider> | null = null;
+  try {
+    browser = await launchBrowserProcess({ executable, noSandbox: true });
+    provider = createCdpBrowserProvider({ endpoint: browser.endpoint });
+    const runtime = createBrowserRuntime({
+      provider,
+      allowedOrigins: [fixture.origin],
+      maxNodes: 80,
+      maxTextChars: 800,
+      actionTimeoutMs: 15000,
+    });
+    const runner = await runtime.open({ viewport: { width: 1024, height: 768 } });
+    const heal = (await runner.act({ kind: 'navigate', url: `${fixture.origin}/heal` })).observation;
+    assert.equal(heal.title, 'Heal');
+    assert.match(heal.text, /idle/);
+
+    const armed = (await runner.act({ kind: 'click', ref: requireRef(heal.nodes, 'Arm', 'button') })).observation;
+    assert.match(armed.text, /idle/);
+    const staleRef = requireRef(armed.nodes, 'Continue', 'button');
+    // The page replaces the Continue node while the reference is still fresh.
+    await new Promise<void>((resolve) => setTimeout(resolve, 900));
+    const healed = await runner.act({ kind: 'click', ref: staleRef });
+    assert.match(healed.observation.text, /clicked/);
+    const trace = runner.trace();
+    const last = trace[trace.length - 1];
+    assert.equal(last?.ok, true);
+    assert.equal(last?.action, `click ${staleRef}`);
+    assert.equal(typeof last?.healed, 'string');
+    assert.equal(runner.stats().healed, 1);
+    assert.equal(runner.stats().failures, 0);
+    assert.equal(runner.verifyTrace().ok, true);
+    await runner.close();
   } finally {
     if (provider !== null) await provider.dispose();
     if (browser !== null) await browser.close();

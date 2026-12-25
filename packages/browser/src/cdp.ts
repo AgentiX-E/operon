@@ -30,6 +30,7 @@ import { BrowserError } from './errors.js';
 const DEFAULT_COMMAND_TIMEOUT_MS = 5000;
 const DEFAULT_VIEWPORT: BrowserViewport = Object.freeze({ width: 1280, height: 800 });
 const DEFAULT_SCROLL_PX = 600;
+const CDP_STALE_NODE_CODE = -32000;
 const SETTLE_MS = 40;
 const LOAD_POLL_MS = 15;
 
@@ -417,8 +418,20 @@ export function createCdpPageSession(options: CdpPageSessionOptions): BrowserSes
     if (backendNodeId === undefined) {
       throw new BrowserError(BROWSER_ERRORS.ELEMENT_MISSING, `element ref ${ref} is not in the current page snapshot`);
     }
-    await send('DOM.scrollIntoViewIfNeeded', { backendNodeId });
-    const box = await send('DOM.getBoxModel', { backendNodeId });
+    let box: Record<string, unknown>;
+    try {
+      await send('DOM.scrollIntoViewIfNeeded', { backendNodeId });
+      box = await send('DOM.getBoxModel', { backendNodeId });
+    } catch (error) {
+      if (error instanceof BrowserError && error.code === BROWSER_ERRORS.CDP_ERROR
+        && error.details.code === CDP_STALE_NODE_CODE) {
+        throw new BrowserError(
+          BROWSER_ERRORS.ELEMENT_MISSING,
+          `element ref ${ref} is no longer attached to the page`,
+        );
+      }
+      throw error;
+    }
     const model = box.model;
     const quad = isRecord(model) ? model.content : undefined;
     if (!Array.isArray(quad) || quad.length < 8) {

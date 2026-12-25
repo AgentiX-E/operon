@@ -498,6 +498,19 @@ test('page session clicks elements from the latest observation using real input 
     assert.equal(error.code, BROWSER_ERRORS.CDP_ERROR);
     return true;
   });
+
+  const stale = sessionWith(baseHandlers({
+    'DOM.scrollIntoViewIfNeeded': () => ({}),
+    'DOM.getBoxModel': () => {
+      throw new BrowserError(BROWSER_ERRORS.CDP_ERROR, 'No node with given id', { code: -32000 });
+    },
+  }));
+  await stale.session.observe();
+  await assert.rejects(stale.session.act({ kind: 'click', ref: 'e1' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.ELEMENT_MISSING);
+    assert.match(error.message, /element ref e1 is no longer attached to the page/);
+    return true;
+  });
 });
 
 test('page session types text and presses keys with definitions', async () => {
