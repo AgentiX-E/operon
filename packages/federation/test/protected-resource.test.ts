@@ -7,6 +7,7 @@ import {
 import type { FederationServerOptions } from '../dist/index.js';
 
 const asValue = <T>(value: unknown): T => value as unknown as T;
+const json = async (response: Response) => asValue<Record<string, unknown>>(await response.json());
 const resource = 'https://west.example/operon';
 const serverOf = (options: unknown) => createFederationServer(asValue<FederationServerOptions>(options));
 
@@ -34,7 +35,7 @@ test('an unconfigured federation server keeps the discovery path unknown', async
   try {
     const response = await fetch(`${address.url}${OAUTH_PROTECTED_RESOURCE_PATH}`);
     assert.equal(response.status, 404);
-    assert.equal((await response.json()).code, FEDERATION_ERRORS.ROUTE_UNKNOWN);
+    assert.equal((await json(response)).code, FEDERATION_ERRORS.ROUTE_UNKNOWN);
   } finally {
     await server.close();
   }
@@ -54,7 +55,7 @@ test('a configured federation server serves the RFC 9728 document on GET only', 
     const response = await fetch(`${address.url}${OAUTH_PROTECTED_RESOURCE_PATH}?probe=1`);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), 'application/json');
-    assert.deepEqual(await response.json(), {
+    assert.deepEqual(await json(response), {
       resource,
       authorization_servers: ['https://auth.example'],
       scopes_supported: ['read', 'admin'],
@@ -62,10 +63,10 @@ test('a configured federation server serves the RFC 9728 document on GET only', 
     });
     const posted = await fetch(`${address.url}${OAUTH_PROTECTED_RESOURCE_PATH}`, { method: 'POST' });
     assert.equal(posted.status, 405);
-    assert.equal((await posted.json()).code, FEDERATION_ERRORS.METHOD_NOT_ALLOWED);
+    assert.equal((await json(posted)).code, FEDERATION_ERRORS.METHOD_NOT_ALLOWED);
     const site = await fetch(`${address.url}/federation/site`);
     assert.equal(site.status, 200);
-    assert.equal((await site.json()).ok, true);
+    assert.equal((await json(site)).ok, true);
   } finally {
     await server.close();
   }
