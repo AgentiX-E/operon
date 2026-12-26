@@ -74,8 +74,42 @@ export interface NodeMemoryHost {
   issueTicket(input?: unknown): Promise<NodeMemoryTicketReference>;
 }
 
+export interface NodeMemoryBackendRecall {
+  readonly query: string;
+  readonly limit: number;
+  readonly owner: string | null;
+  readonly deviceId: string | null;
+  readonly context: JsonValue;
+}
+
+export interface NodeMemoryBackendPropose {
+  readonly id: string | null;
+  readonly text: string;
+  readonly owner: string | null;
+  readonly deviceId: string | null;
+  readonly context: JsonValue;
+}
+
+export interface NodeMemoryDecision {
+  readonly admitted: boolean;
+  readonly id: string | null;
+  readonly reason: string;
+}
+
+/**
+ * Content backend injected into the node memory host. The host keeps the
+ * envelope, ticket authority and journal bookkeeping; the backend stores and
+ * ranks the entries themselves (the built-in journal backend, or a host-linked
+ * session memory backend).
+ */
+export interface NodeMemoryBackend {
+  recall(request: NodeMemoryBackendRecall): Promise<readonly NodeMemoryItem[]> | readonly NodeMemoryItem[];
+  propose(request: NodeMemoryBackendPropose): Promise<NodeMemoryDecision> | NodeMemoryDecision;
+}
+
 export interface NodeMemoryHostOptions {
   readonly storage: Pick<StoragePort, 'append' | 'read'>;
+  readonly backend?: NodeMemoryBackend;
   readonly epoch?: number;
   readonly name?: string;
   readonly owner?: string | null;
@@ -86,6 +120,7 @@ export interface NodeMemoryHostOptions {
 
 interface MemoryHostConfig {
   readonly storage: Pick<StoragePort, 'append' | 'read'>;
+  readonly backend: NodeMemoryBackend | null;
   readonly epoch: number;
   readonly name: string;
   readonly owner: string | null;
@@ -113,7 +148,7 @@ interface MemoryJournal {
 }
 
 const OPTION_KEYS = Object.freeze([
-  'storage', 'epoch', 'name', 'owner', 'deviceId', 'now', 'token',
+  'backend', 'storage', 'epoch', 'name', 'owner', 'deviceId', 'now', 'token',
 ] as const);
 const RECALL_KEYS = Object.freeze([
   'context', 'contract', 'deviceId', 'limit', 'owner', 'query', 'schema', 'scope', 'ticket',
@@ -239,8 +274,14 @@ function parseOptions(options: unknown): MemoryHostConfig {
   if (typeof now !== 'function') throw configError('node memory host now must be a function');
   const token = options.token ?? (() => `tkt-${randomUUID()}`);
   if (typeof token !== 'function') throw configError('node memory host token must be a function');
+  const backend = options.backend ?? null;
+  if (backend !== null && (!isPlainObject(backend)
+    || typeof backend.recall !== 'function' || typeof backend.propose !== 'function')) {
+    throw configError('node memory host backend provides recall(request) and propose(request)');
+  }
   return {
     storage: storage as Pick<StoragePort, 'append' | 'read'>,
+    backend: backend as NodeMemoryBackend | null,
     epoch,
     name,
     owner,
@@ -317,42 +358,88 @@ function rankEntries(entries: Iterable<LoadedEntry>, query: string, limit: numbe
 }
 
 /**
+ * The built-in journal backend: entries are journal records, recall ranks them
+ * lexically, and proposals dedupe by text or id before appending.
+ */
+function journalBackend(config: MemoryHostConfig): NodeMemoryBackend {
+  return {
+    recall: async (request) => {
+      const journal = await loadJournal(config.storage);
+      return rankEntries(journal.byId.values(), request.query, request.limit);
+    },
+    propose: async (request) => {
+      const journal = await loadJournal(config.storage);
+      const text = request.text;
+      const sameText = journal.byText.get(text);
+      if (sameText !== undefined) return { admitted: false, id: sameText.id, reason: 'duplicate' };
+      const id = request.id ?? `mem-${hash({ text, count: journal.byId.size }).slice(0, 16)}`;
+      if (journal.byId.has(id)) return { admitted: false, id, reason: 'duplicate' };
+      const receipt = await appendRecord(
+        config,
+        { kind: NODE_MEMORY_KINDS.ENTRY, id, text },
+        `memory.entry:${id}`,
+      );
+      if (receipt.replayed) return { admitted: false, id, reason: 'duplicate' };
+      return { admitted: true, id, reason: 'stored' };
+    },
+  };
+}
+
+/** Redeem a local-scope ticket; returns a skipped code or null when release is allowed. */
+async function redeemTicket(request: NodeMemoryRecallRequest, config: MemoryHostConfig): Promise<string | null> {
+  const ticket = request.ticket;
+  if (ticket === null) return MEMORY_ERRORS.TICKET_MISSING;
+  const journal = await loadJournal(config.storage);
+  const record = journal.tickets.get(ticket.token);
+  if (record === undefined) return MEMORY_ERRORS.TICKET_INVALID;
+  if (record.deviceId !== null && record.deviceId !== config.deviceId) {
+    return MEMORY_ERRORS.TICKET_INVALID;
+  }
+  if (record.query !== null && record.query !== request.query) {
+    return MEMORY_ERRORS.TICKET_INVALID;
+  }
+  if (record.expiresAt !== null && config.now() >= record.expiresAt) {
+    return MEMORY_ERRORS.TICKET_EXPIRED;
+  }
+  if (journal.redeemed.has(ticket.token)) return MEMORY_ERRORS.TICKET_REPLAYED;
+  const receipt = await appendRecord(
+    config,
+    { kind: NODE_MEMORY_KINDS.REDEEM, token: ticket.token },
+    `${NODE_MEMORY_KINDS.REDEEM}:${ticket.token}`,
+  );
+  if (receipt.replayed) return MEMORY_ERRORS.TICKET_REPLAYED;
+  return null;
+}
+
+/**
  * Create the server-side memory host. Options validate once at construction;
  * every provider call reads the journal so a fresh host over the same storage
- * observes all previously committed entries, tickets and redemptions.
+ * observes all previously committed entries, tickets and redemptions. Content
+ * is delegated to the injected backend (the journal backend when omitted).
  */
 export function createNodeMemoryHost(options: unknown): NodeMemoryHost {
   const config = parseOptions(options);
+  const backend = config.backend ?? journalBackend(config);
 
   const recall = async (raw: unknown): Promise<unknown> => {
     if (nodeMemoryRecallRequestInvalid(raw) !== null) return skipped(MEMORY_ERRORS.TICKET_INVALID);
     const request = raw as NodeMemoryRecallRequest;
-    if (request.scope === 'remote') {
-      const journal = await loadJournal(config.storage);
-      return { items: rankEntries(journal.byId.values(), request.query, request.limit) };
+    if (request.scope === 'local') {
+      const denied = await redeemTicket(request, config);
+      if (denied !== null) return skipped(denied);
     }
-    const ticket = request.ticket;
-    if (ticket === null) return skipped(MEMORY_ERRORS.TICKET_MISSING);
-    const journal = await loadJournal(config.storage);
-    const record = journal.tickets.get(ticket.token);
-    if (record === undefined) return skipped(MEMORY_ERRORS.TICKET_INVALID);
-    if (record.deviceId !== null && record.deviceId !== config.deviceId) {
-      return skipped(MEMORY_ERRORS.TICKET_INVALID);
+    try {
+      const items = await backend.recall({
+        query: request.query,
+        limit: request.limit,
+        owner: request.owner,
+        deviceId: request.deviceId,
+        context: request.context,
+      });
+      return { items };
+    } catch {
+      return skipped(MEMORY_ERRORS.PROVIDER_FAILED);
     }
-    if (record.query !== null && record.query !== request.query) {
-      return skipped(MEMORY_ERRORS.TICKET_INVALID);
-    }
-    if (record.expiresAt !== null && config.now() >= record.expiresAt) {
-      return skipped(MEMORY_ERRORS.TICKET_EXPIRED);
-    }
-    if (journal.redeemed.has(ticket.token)) return skipped(MEMORY_ERRORS.TICKET_REPLAYED);
-    const receipt = await appendRecord(
-      config,
-      { kind: NODE_MEMORY_KINDS.REDEEM, token: ticket.token },
-      `${NODE_MEMORY_KINDS.REDEEM}:${ticket.token}`,
-    );
-    if (receipt.replayed) return skipped(MEMORY_ERRORS.TICKET_REPLAYED);
-    return { items: rankEntries(journal.byId.values(), request.query, request.limit) };
   };
 
   const propose = async (raw: unknown): Promise<unknown> => {
@@ -360,20 +447,17 @@ export function createNodeMemoryHost(options: unknown): NodeMemoryHost {
       return { admitted: false, id: null, reason: 'invalid-entry' };
     }
     const request = raw as NodeMemoryProposeRequest;
-    const journal = await loadJournal(config.storage);
-    const text = request.entry.text;
-    const sameText = journal.byText.get(text);
-    if (sameText !== undefined) return { admitted: false, id: sameText.id, reason: 'duplicate' };
-    const id = request.entry.id
-      ?? `mem-${hash({ text, count: journal.byId.size }).slice(0, 16)}`;
-    if (journal.byId.has(id)) return { admitted: false, id, reason: 'duplicate' };
-    const receipt = await appendRecord(
-      config,
-      { kind: NODE_MEMORY_KINDS.ENTRY, id, text },
-      `memory.entry:${id}`,
-    );
-    if (receipt.replayed) return { admitted: false, id, reason: 'duplicate' };
-    return { admitted: true, id, reason: 'stored' };
+    try {
+      return await backend.propose({
+        id: request.entry.id,
+        text: request.entry.text,
+        owner: request.owner,
+        deviceId: request.deviceId,
+        context: request.context,
+      });
+    } catch {
+      return { admitted: false, id: request.entry.id, reason: 'provider-failed' };
+    }
   };
 
   const issueTicket = async (input: unknown = {}): Promise<NodeMemoryTicketReference> => {

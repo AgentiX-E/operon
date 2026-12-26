@@ -7,7 +7,9 @@
 //               StorageError, canonical, hash
 // Memory:       createNodeMemoryHost (durable far-side provider + tickets),
 //               NODE_MEMORY_KINDS, nodeMemoryRecallRequestInvalid,
-//               nodeMemoryProposeRequestInvalid, nodeMemoryTicketRequestInvalid
+//               nodeMemoryProposeRequestInvalid, nodeMemoryTicketRequestInvalid,
+//               createCortexMemoryBackend (injected session-memory backend),
+//               CORTEX_MEMORY_DEFAULTS
 // Assembly:     CLOCKS, SANDBOX_TIERS, validateStoragePort, createAssembly
 // HTTP/serve:   NODE_HTTP_DEFAULTS, NODE_HTTP_ROUTES, NODE_MEMORY_PATHS, createNodeServer,
 //               SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig,
@@ -45,7 +47,13 @@ export {
   nodeMemoryProposeRequestInvalid, nodeMemoryTicketRequestInvalid,
 } from './memory.js';
 export type {
+  NodeMemoryBackend, NodeMemoryBackendPropose, NodeMemoryBackendRecall, NodeMemoryDecision,
   NodeMemoryHost, NodeMemoryHostOptions, NodeMemoryItem, NodeMemoryProposeRequest,
   NodeMemoryProviderFields, NodeMemoryRecallRequest, NodeMemoryTicketReference,
 } from './memory.js';
+export { createCortexMemoryBackend, CORTEX_MEMORY_DEFAULTS } from './memory-cortex.js';
+export type {
+  CortexMemoryBackendOptions, CortexMemoryHit, CortexMemoryIngestReport, CortexMemorySession,
+  CortexMemorySessionLike, CortexMemoryTurn,
+} from './memory-cortex.js';
 export type * from './types.js';

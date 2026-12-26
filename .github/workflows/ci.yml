@@ -37,3 +37,29 @@ jobs:
       - name: Check type declarations parse
         run: |
           node -e "const fs=require('fs'); for (const p of ['packages/specs/dist/index.d.ts','packages/agent/dist/index.d.ts','packages/skills/dist/index.d.ts','packages/workflow/dist/index.d.ts','packages/sandbox/dist/index.d.ts','packages/gateway/dist/index.d.ts','packages/browser/dist/index.d.ts','packages/node/dist/index.d.ts','packages/cluster/dist/index.d.ts','packages/federation/dist/index.d.ts','packages/playground/dist/index.d.ts']) { const t=fs.readFileSync(p,'utf8'); if (!t.includes('export')) { console.error('empty declarations', p); process.exit(1); } }"
+
+  cortex-memory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Check out cortex at the pinned commit
+        uses: actions/checkout@v4
+        with:
+          repository: AgentiX-E/cortex
+          ref: bf9a48fc9b47022f5db1aab0db2cecf8ca7a2fe5
+          path: cortex-src
+      - name: Build cortex-core and cortex-memory
+        working-directory: cortex-src
+        run: |
+          npm install -g pnpm@9.15.0
+          pnpm install --frozen-lockfile
+          pnpm --filter @agentix-e/cortex-core --filter @agentix-e/cortex-memory build
+      - name: Run real-cortex memory host evidence
+        run: |
+          ln -sfn "$PWD/cortex-src/packages/cortex-memory" node_modules/@agentix-e/cortex-memory
+          node scripts/cortex-memory-evidence.mjs

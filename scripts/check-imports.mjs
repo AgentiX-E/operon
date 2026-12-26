@@ -18,6 +18,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
 
 const PACKAGES = ['specs', 'agent', 'skills', 'workflow', 'sandbox', 'browser', 'gateway', 'node', 'cluster', 'federation', 'playground'];
+// Packages that are both runtime and host implementation: they own a host-side
+// memory server and may inject a cortex-backed provider through a seam.
+const HOST_PACKAGES = new Set(['browser', 'node', 'cluster', 'federation']);
 const importRe = /(?:from\s+|import\s*\()\s*['"]([^'"]+)['"]/g;
 const manifests = new Map(PACKAGES.map((pkg) => [
   pkg,
@@ -64,8 +67,16 @@ for (const pkg of PACKAGES) {
         failures.push(`${rel}: playground is a browser client and must not import ${spec}`);
       }
     }
-    if (/(?:operon-lab|db-stack|micro-kinetic|cortex)/i.test(source)) {
+    if (/(?:operon-lab|db-stack|micro-kinetic)/i.test(source)) {
       failures.push(`${rel}: must not reference the lab or a domain engine`);
+    }
+    // Hosts (browser/node/cluster/federation) may carry the cortex adapter; the
+    // provider-contract packages (specs/agent/skills/...) stay cortex-free, and
+    // even a host names cortex only in its dedicated memory adapter module and
+    // the index that re-exports the adapter.
+    const cortexAdapter = HOST_PACKAGES.has(pkg) && (file === 'memory-cortex.ts' || file === 'index.ts');
+    if (!cortexAdapter && /cortex/i.test(source)) {
+      failures.push(`${rel}: must not reference a domain engine outside the host memory adapter`);
     }
     if (/(?:searxng|serpapi|search_engine_query|fetch_url_content)/i.test(source)) {
       failures.push(`${rel}: product source must not embed an evaluation search provider`);
@@ -381,6 +392,7 @@ const required = {
     'NODE_HTTP_DEFAULTS', 'NODE_HTTP_ROUTES', 'NODE_MEMORY_PATHS', 'createNodeServer',
     'createNodeMemoryHost', 'NODE_MEMORY_KINDS', 'nodeMemoryRecallRequestInvalid',
     'nodeMemoryProposeRequestInvalid', 'nodeMemoryTicketRequestInvalid',
+    'createCortexMemoryBackend', 'CORTEX_MEMORY_DEFAULTS',
     'SERVE_DEFAULTS', 'SERVE_SIGNALS', 'parseServeArgs', 'loadServeConfig', 'resolveServeOptions',
     'loadTlsMaterial', 'startServe'],
   cluster: ['ClusterError', 'CLUSTER_ERRORS', 'PROBLEM_STATUS', 'PROBLEM_CONTENT_TYPE', 'RETRYABLE_CODES',
