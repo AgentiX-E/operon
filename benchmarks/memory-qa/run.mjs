@@ -12,8 +12,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createChatClient, createEmbeddingClient } from '../../packages/skills/dist/index.js';
 import {
-  MEMORY_QA_JUDGE_AUDIT_PROBES, MEMORY_QA_SOURCES, parseJsonText, parseLocomo,
-  parseLongMemEval, runMemoryQa, verifySourceBytes,
+  MEMORY_QA_JUDGE_AUDIT_PROBES, MEMORY_QA_SOURCES, createMemoryQaEmbeddingCache, parseJsonText,
+  parseLocomo, parseLongMemEval, runMemoryQa, verifySourceBytes,
 } from './dist/index.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -82,8 +82,8 @@ function loadPinned(filePath, sourceName) {
 }
 
 const readerPrompt = option('--reader-prompt', 'default');
-if (readerPrompt !== 'default' && readerPrompt !== 'strict') {
-  throw new Error('--reader-prompt must be default or strict');
+if (readerPrompt !== 'default' && readerPrompt !== 'strict' && readerPrompt !== 'temporal') {
+  throw new Error('--reader-prompt must be default, strict or temporal');
 }
 const retrievalMode = option('--retrieval-mode', 'lexical');
 if (retrievalMode !== 'lexical' && retrievalMode !== 'hybrid') {
@@ -92,13 +92,15 @@ if (retrievalMode !== 'lexical' && retrievalMode !== 'hybrid') {
 const retrievalAblation = boolOption('--retrieval-ablation', false);
 let embedder = null;
 let embeddingClient = null;
+let embeddingCache = null;
+const embeddingModel = option('--embedding-model', process.env.OPERON_EMBED_MODEL ?? 'embedding-3');
 if (retrievalMode === 'hybrid' || retrievalAblation) {
   const zhipuKey = process.env.ZHIPU_API_KEY;
   if (typeof zhipuKey !== 'string' || zhipuKey.trim() === '') {
     throw new Error('ZHIPU_API_KEY is required for hybrid retrieval on the runner');
   }
   embeddingClient = createEmbeddingClient({
-    model: option('--embedding-model', process.env.OPERON_EMBED_MODEL ?? 'embedding-3'),
+    model: embeddingModel,
     baseUrl: option('--embedding-base-url', process.env.OPERON_EMBED_BASE_URL ?? 'https://open.bigmodel.cn/api/paas/v4'),
     apiKey: zhipuKey,
     maxBatch: intOption('--embedding-max-batch', 64, 1, 2048),
@@ -109,7 +111,18 @@ if (retrievalMode === 'hybrid' || retrievalAblation) {
     maxTotalTokens: intOption('--embedding-max-total-tokens', 1000000, 1, 100000000),
     maxResponseBytes: 8388608,
   });
-  embedder = { embed: async (texts) => await embeddingClient.embed([...texts]) };
+  const providerEmbedder = { embed: async (texts) => await embeddingClient.embed([...texts]) };
+  const embeddingStorePath = option('--embedding-cache', null);
+  if (embeddingStorePath === null) {
+    embedder = providerEmbedder;
+  } else {
+    embeddingCache = createMemoryQaEmbeddingCache({
+      embedder: providerEmbedder,
+      storePath: path.resolve(embeddingStorePath),
+      model: embeddingModel,
+    });
+    embedder = embeddingCache.embedder;
+  }
 }
 const options = {
   chat,
@@ -129,9 +142,13 @@ const baseline = boolOption('--baseline', true);
 
 if (locomoPath !== null) {
   const { parsed } = loadPinned(locomoPath, 'locomo');
+  const locomoCategories = option('--locomo-categories', '1,2,3,4,5')
+    .split(',')
+    .map((piece) => Number(piece.trim()));
   options.locomo = {
     conversations: parseLocomo(parsed),
     limit: intOption('--locomo-limit', 20, 1, 1000),
+    categories: locomoCategories,
     baseline,
   };
 }
@@ -148,12 +165,18 @@ if (longmemevalPath !== null) {
 const report = await runMemoryQa(options);
 fs.mkdirSync(path.dirname(outputPath), { recursive: true });
 fs.writeFileSync(outputPath, `${JSON.stringify(report, null, 2)}\n`);
+const embeddingCacheStats = embeddingCache === null ? null : embeddingCache.stats();
+const embeddingCacheFlush = embeddingCache === null ? null : embeddingCache.flush();
 const summary = {
   schema: report.schema,
   retrieval: {
     mode: retrievalMode,
     ablation: retrievalAblation,
     embedding: embeddingClient === null ? null : embeddingClient.stats(),
+  },
+  embeddingCache: embeddingCacheStats === null ? null : {
+    stats: embeddingCacheStats,
+    flush: embeddingCacheFlush,
   },
   datasetPins: {
     locomo: MEMORY_QA_SOURCES.locomo.sha256,

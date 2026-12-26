@@ -6,13 +6,23 @@
 // here is exported from a product package.
 
 export {
-  MEMORY_QA_SOURCES, datasetError, inputError, sha256Hex, verifySourceBytes, parseJsonText,
+  MEMORY_QA_SOURCES, LOCOMO_CATEGORY_LIST, normalizeLoCoMoCategories, datasetError, inputError,
+  sha256Hex, verifySourceBytes, parseJsonText,
   parseLocomo, parseLongMemEval, selectLoCoMoQa, selectLongMemEvalSubset,
   conversationEntries, longMemEvalEntries,
 } from './datasets.js';
+export {
+  MEMORY_QA_EMBEDDING_STORE_SCHEMA, MEMORY_QA_EMBEDDING_STORE_MAX_ENTRIES,
+  createMemoryQaEmbeddingCache,
+} from './embed-cache.js';
+export type {
+  MemoryQaEmbeddingCache, MemoryQaEmbeddingCacheOptions, MemoryQaEmbeddingCacheStats,
+  MemoryQaEmbeddingFlushResult,
+} from './embed-cache.js';
 export type { MemoryQaSource, LoCoMoSample, LongMemEvalSelection } from './datasets.js';
 export {
   MEMORY_QA_ABSTENTION_PATTERN, MEMORY_QA_READER_SYSTEM, MEMORY_QA_READER_STRICT_SYSTEM,
+  MEMORY_QA_READER_TEMPORAL_SYSTEM,
   MEMORY_QA_READER_PROMPTS, MEMORY_QA_READER_PROMPT_NAMES, MEMORY_QA_JUDGE_TEMPLATES,
   isMemoryQaReaderPrompt, normalizeLoCoMoAnswer, loCoMoTokenF1, loCoMoExactMatch,
   scoreLoCoMoAnswer, wilsonInterval, summarizeBinary, pairedExactMcNemar,

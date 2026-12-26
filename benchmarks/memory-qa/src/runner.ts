@@ -9,7 +9,8 @@
 
 import { createFederationMemory, createSite } from '@agentix-e/operon-federation';
 import {
-  conversationEntries, inputError, longMemEvalEntries, selectLoCoMoQa, selectLongMemEvalSubset,
+  LOCOMO_CATEGORY_LIST, conversationEntries, inputError, longMemEvalEntries,
+  normalizeLoCoMoCategories, selectLoCoMoQa, selectLongMemEvalSubset,
 } from './datasets.js';
 import {
   MEMORY_QA_ABSTENTION_PATTERN, buildLongMemEvalJudgePrompt, buildReaderMessages,
@@ -22,8 +23,8 @@ import type {
   BinarySummary, LoCoMoCategorySummary, LoCoMoConversation, LoCoMoItemRecord, LoCoMoQa,
   LoCoMoReaderPromptAblationSummary, LoCoMoSummary, LongMemEvalCase, LongMemEvalItemRecord,
   LongMemEvalReaderPromptAblationSummary, LongMemEvalSummary, JudgeGoldAcceptanceSummary,
-  LoCoMoRetrievalAblationSummary, LongMemEvalRetrievalAblationSummary, MemoryQaChat,
-  MemoryQaEmbedder, MemoryQaReaderPrompt, MemoryQaReport, MemoryQaRetrievalMode,
+  LoCoMoRetrievalAblationSummary, LongMemEvalRetrievalAblationSummary, MemoryQaCategory,
+  MemoryQaChat, MemoryQaEmbedder, MemoryQaReaderPrompt, MemoryQaReport, MemoryQaRetrievalMode,
 } from './types.js';
 
 export const MEMORY_QA_REPORT_SCHEMA = 'operon.benchmark.memory-qa/v1';
@@ -68,6 +69,7 @@ function nowOption(value: unknown): () => string {
 interface LoCoMoArmOptions {
   readonly conversations: readonly LoCoMoConversation[];
   readonly limit: number;
+  readonly categories: readonly MemoryQaCategory[];
   readonly baseline: boolean;
 }
 
@@ -106,6 +108,9 @@ function parseLoCoMoArm(raw: unknown): LoCoMoArmOptions {
   return Object.freeze({
     conversations: conversations as readonly LoCoMoConversation[],
     limit: integerOption(raw.limit, 'locomo.limit', 30, 1, 1000),
+    categories: raw.categories === undefined
+      ? LOCOMO_CATEGORY_LIST
+      : normalizeLoCoMoCategories(raw.categories),
     baseline: booleanOption(raw.baseline, 'locomo.baseline'),
   });
 }
@@ -149,7 +154,7 @@ function embedderOption(value: unknown): MemoryQaEmbedder | null {
 function readerPromptOption(value: unknown): MemoryQaReaderPrompt {
   if (value === undefined) return 'default';
   if (!isMemoryQaReaderPrompt(value)) {
-    throw inputError('readerPrompt must be default or strict');
+    throw inputError('readerPrompt must be default, strict or temporal');
   }
   return value;
 }
@@ -192,6 +197,8 @@ function parseOptions(raw: unknown): ParsedOptions {
   });
 }
 
+// Pair the default prompt with the strict evidence-discipline variant and
+// every other variant (strict or temporal) back against the default prompt.
 function alternateReaderPrompt(variant: MemoryQaReaderPrompt): MemoryQaReaderPrompt {
   return variant === 'default' ? 'strict' : 'default';
 }
@@ -240,7 +247,7 @@ async function runLoCoMoArm(
   options: ParsedOptions,
   arm: LoCoMoArmOptions,
 ): Promise<LoCoMoSummary> {
-  const samples = selectLoCoMoQa(arm.conversations, arm.limit);
+  const samples = selectLoCoMoQa(arm.conversations, arm.limit, arm.categories);
   const groups = new Map<string, { readonly conversation: LoCoMoConversation; readonly items: LoCoMoQa[] }>();
   for (const sample of samples) {
     const existing = groups.get(sample.conversation.id);
@@ -833,6 +840,7 @@ export async function runMemoryQa(rawOptions: unknown): Promise<MemoryQaReport> 
         : Object.freeze({
           limit: options.locomo.limit,
           conversations: options.locomo.conversations.length,
+          categories: options.locomo.categories,
           baseline: options.locomo.baseline,
         }),
       longmemeval: options.longmemeval === null

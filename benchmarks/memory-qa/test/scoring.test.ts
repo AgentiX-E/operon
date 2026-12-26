@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MEMORY_QA_JUDGE_TEMPLATES, MEMORY_QA_READER_PROMPTS, MEMORY_QA_READER_PROMPT_NAMES,
-  MEMORY_QA_READER_STRICT_SYSTEM, MEMORY_QA_READER_SYSTEM, buildLongMemEvalJudgePrompt,
+  MEMORY_QA_READER_STRICT_SYSTEM, MEMORY_QA_READER_SYSTEM, MEMORY_QA_READER_TEMPORAL_SYSTEM,
+  buildLongMemEvalJudgePrompt,
   buildReaderMessages, isMemoryQaReaderPrompt, loCoMoExactMatch, loCoMoTokenF1,
   memoryQaPromptDigests, normalizeLoCoMoAnswer, pairedExactMcNemar, parseJudgeVerdict,
   scoreLoCoMoAnswer, summarizeBinary, wilsonInterval,
@@ -136,25 +137,40 @@ test('prompt digests are pinned', () => {
     readerSystem: '56e93a37bf5ef5e5e7075a72df593451dd95b725bfbdd053e48c32a8700befcb',
     readerSystemDefault: '56e93a37bf5ef5e5e7075a72df593451dd95b725bfbdd053e48c32a8700befcb',
     readerSystemStrict: '80cdaf402e8a784ff82ca488c15d6fe5afd778ea1e1c54b08f35cc828201bb99',
+    readerSystemTemporal: '10f86bd760620631e6d1bc1d7dcac6f1b31b14be9aa4509f3c3b0d7a18847e59',
     judgeKnowledgeUpdate: '183a9b3a6197ec620940f610cdc1207201ec98c1113dd633ea685cfc322fafac',
     judgeAbstention: '5c0b365a1e1d06db36377c735432b56e122ca3c428f89faf61d43a0d5a7e050b',
   });
   assert.equal(memoryQaPromptDigests('strict').readerSystem, memoryQaPromptDigests().readerSystemStrict);
+  assert.equal(memoryQaPromptDigests('temporal').readerSystem, memoryQaPromptDigests().readerSystemTemporal);
   assert.equal(codeOf(() => memoryQaPromptDigests('bogus' as never)), 'E_MEMORY_QA_INPUT');
 });
 
 test('strict reader prompt keeps the output contract and rejects unknown variants', () => {
-  assert.deepEqual([...MEMORY_QA_READER_PROMPT_NAMES], ['default', 'strict']);
+  assert.deepEqual([...MEMORY_QA_READER_PROMPT_NAMES], ['default', 'strict', 'temporal']);
   assert.equal(MEMORY_QA_READER_PROMPTS.default, MEMORY_QA_READER_SYSTEM);
   assert.equal(MEMORY_QA_READER_PROMPTS.strict, MEMORY_QA_READER_STRICT_SYSTEM);
+  assert.equal(MEMORY_QA_READER_PROMPTS.temporal, MEMORY_QA_READER_TEMPORAL_SYSTEM);
   assert.notEqual(MEMORY_QA_READER_STRICT_SYSTEM, MEMORY_QA_READER_SYSTEM);
   assert.ok(MEMORY_QA_READER_STRICT_SYSTEM.includes('No information available.'));
   assert.equal(isMemoryQaReaderPrompt('default'), true);
   assert.equal(isMemoryQaReaderPrompt('strict'), true);
+  assert.equal(isMemoryQaReaderPrompt('temporal'), true);
   assert.equal(isMemoryQaReaderPrompt('loose'), false);
   assert.equal(isMemoryQaReaderPrompt(null), false);
   const strict = buildReaderMessages([{ id: 'D1:1', text: 'blue sky' }], 'Color?', 'strict');
   assert.equal(strict[0]?.content, MEMORY_QA_READER_STRICT_SYSTEM);
   assert.match(strict[1]?.content ?? '', /Question: Color\?/);
   assert.equal(codeOf(() => buildReaderMessages([], 'Q?', 'loose' as never)), 'E_MEMORY_QA_INPUT');
+});
+
+test('temporal reader prompt anchors relative time words to entry dates', () => {
+  assert.ok(MEMORY_QA_READER_TEMPORAL_SYSTEM.includes('No information available.'));
+  assert.ok(MEMORY_QA_READER_TEMPORAL_SYSTEM.includes('square brackets'));
+  assert.ok(MEMORY_QA_READER_TEMPORAL_SYSTEM.includes('relative time words'));
+  assert.notEqual(MEMORY_QA_READER_TEMPORAL_SYSTEM, MEMORY_QA_READER_SYSTEM);
+  assert.notEqual(MEMORY_QA_READER_TEMPORAL_SYSTEM, MEMORY_QA_READER_STRICT_SYSTEM);
+  const temporal = buildReaderMessages([{ id: 'D1:3', text: '[8 May 2023] Alice: I went yesterday.' }], 'When?', 'temporal');
+  assert.equal(temporal[0]?.content, MEMORY_QA_READER_TEMPORAL_SYSTEM);
+  assert.equal(temporal[1]?.content?.includes('[D1:3] [8 May 2023] Alice: I went yesterday.'), true);
 });

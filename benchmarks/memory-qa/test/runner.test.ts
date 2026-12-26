@@ -158,6 +158,9 @@ test('runMemoryQa rejects malformed options with named input errors', async () =
   await bad({ chat, locomo: { conversations, limit: 0 } });
   await bad({ chat, locomo: { conversations, limit: 1001 } });
   await bad({ chat, locomo: { conversations, baseline: 'yes' } });
+  await bad({ chat, locomo: { conversations, categories: [] } });
+  await bad({ chat, locomo: { conversations, categories: [2, 2] } });
+  await bad({ chat, locomo: { conversations, categories: [7] } });
   await bad({ chat, longmemeval: null });
   await bad({ chat, longmemeval: 'bad' });
   await bad({ chat, longmemeval: { cases: [] } });
@@ -401,6 +404,35 @@ test('LoCoMo reader prompt ablation scores both variants on the same recalled en
   assert.equal(ablation.paired.rightOnly, 0);
   assert.equal(ablation.paired.pValue, 0.125);
   assert.equal(chat.calls.some((call) => call.messages[0]?.content.includes('Before answering')), true);
+});
+
+test('temporal reader prompt pairs against default and filters LoCoMo categories', async () => {
+  const chat = makeStub((messages) => {
+    const system = messages[0]?.content ?? '';
+    return system.includes('relative time words') ? '2023' : 'No information available.';
+  });
+  const report = await runMemoryQa({
+    chat,
+    locomo: { conversations: locomoFixture(), limit: 3, categories: [2], baseline: false },
+    readerPrompt: 'temporal',
+    readerPromptAblation: true,
+  });
+  const locomo = report.locomo!;
+  assert.equal(report.config.readerPrompt, 'temporal');
+  assert.deepEqual({ ...(report.config.locomo as Record<string, unknown>) }, {
+    limit: 3, conversations: 1, baseline: false, categories: [2],
+  });
+  assert.equal(report.prompts.readerSystem, report.prompts.readerSystemTemporal);
+  assert.equal(locomo.sampleN, 1);
+  assert.equal(locomo.exact.correct, 1);
+  assert.equal(locomo.items[0]?.id, 'conv-loco:1');
+  assert.equal(locomo.items[0]?.alternativePrediction, 'No information available.');
+  const ablation = locomo.readerPromptAblation!;
+  assert.equal(ablation.secondary, 'default');
+  assert.equal(ablation.secondaryExact.correct, 0);
+  assert.equal(ablation.paired.leftOnly, 1);
+  assert.equal(ablation.paired.rightOnly, 0);
+  assert.equal(chat.calls.every((call) => call.maxTokens === 96), true);
 });
 
 test('LongMemEval reader ablation, strict diagnostics and judge gold probes', async () => {

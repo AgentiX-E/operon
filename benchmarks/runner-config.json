@@ -198,6 +198,7 @@
     },
     "memory-qa.yml": {
       "locomo_limit": "20",
+      "locomo_categories": "1,2,3,4,5",
       "ku_limit": "15",
       "abs_limit": "15",
       "retrieval_limit": "8",

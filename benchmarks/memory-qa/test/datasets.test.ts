@@ -317,6 +317,27 @@ test('selectLoCoMoQa round-robins categories and conversations', () => {
   assert.equal(Object.isFrozen(picked), true);
 });
 
+test('selectLoCoMoQa filters requested categories in the given order', () => {
+  const conversations = parseLocomo([CONV_A, CONV_B]);
+  const onlyFour = selectLoCoMoQa(conversations, 100, [4]);
+  assert.deepEqual(onlyFour.map((sample) => sample.qa.id), ['conv-a:3', 'conv-b:0', 'conv-a:5']);
+  const twoThenFour = selectLoCoMoQa(conversations, 100, [2, 4]);
+  assert.deepEqual(
+    twoThenFour.map((sample) => sample.qa.id),
+    ['conv-a:1', 'conv-a:3', 'conv-b:0', 'conv-a:5'],
+  );
+  assert.deepEqual(
+    selectLoCoMoQa(conversations, 2, [4]).map((sample) => sample.qa.id),
+    ['conv-a:3', 'conv-b:0'],
+  );
+  for (const bad of [[], [0], [6], [1.5], ['1'], [1, 1], null]) {
+    assert.equal(
+      codeOf(() => selectLoCoMoQa(conversations, 3, bad as never)),
+      'E_MEMORY_QA_INPUT',
+    );
+  }
+});
+
 test('selectLongMemEvalSubset filters update and abstention subsets', () => {
   const cases = parseLongMemEval([LME_ITEM, LME_ABS, {
     ...LME_ITEM, question_id: 'q-other', question_type: 'multi-session',

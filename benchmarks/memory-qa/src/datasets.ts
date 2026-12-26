@@ -77,6 +77,26 @@ export function parseJsonText(text: string, label: string): unknown {
 }
 
 const LOCOMO_CATEGORIES = new Set([1, 2, 3, 4, 5]);
+
+export const LOCOMO_CATEGORY_LIST: readonly MemoryQaCategory[] = Object.freeze([1, 2, 3, 4, 5]);
+
+/** Validate an explicit LoCoMo category selection (non-empty, unique, 1..5). */
+export function normalizeLoCoMoCategories(value: unknown): readonly MemoryQaCategory[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw inputError('LoCoMo categories must be a non-empty array');
+  }
+  const seen = new Set<number>();
+  const selected: MemoryQaCategory[] = [];
+  for (const item of value) {
+    if (typeof item !== 'number' || !Number.isInteger(item) || !LOCOMO_CATEGORIES.has(item)) {
+      throw inputError('LoCoMo categories must be integers in 1..5');
+    }
+    if (seen.has(item)) throw inputError('LoCoMo categories must not repeat');
+    seen.add(item);
+    selected.push(item as MemoryQaCategory);
+  }
+  return Object.freeze(selected);
+}
 const SESSION_KEY = /^session_(\d+)$/;
 
 function nonEmptyString(value: unknown, label: string): string {
@@ -263,12 +283,16 @@ export interface LoCoMoSample {
 export function selectLoCoMoQa(
   conversations: readonly LoCoMoConversation[],
   limit: number,
+  categories: unknown = LOCOMO_CATEGORY_LIST,
 ): readonly LoCoMoSample[] {
   if (!Number.isInteger(limit) || limit < 1) throw inputError('LoCoMo limit must be a positive integer');
+  const selectedCategories = normalizeLoCoMoCategories(categories);
+  const included = new Set<number>(selectedCategories);
   const byCategory = new Map<number, Map<number, LoCoMoSample[]>>();
   for (let conversationIndex = 0; conversationIndex < conversations.length; conversationIndex += 1) {
     const conversation = conversations[conversationIndex] as LoCoMoConversation;
     for (const qa of conversation.qa) {
+      if (!included.has(qa.category)) continue;
       let byConversation = byCategory.get(qa.category);
       if (byConversation === undefined) {
         byConversation = new Map();
@@ -301,12 +325,11 @@ export function selectLoCoMoQa(
     queues.set(category, ordered);
   }
   const cursors = new Map<number, number>();
-  const categories = [1, 2, 3, 4, 5];
   const selected: LoCoMoSample[] = [];
   let progressed = true;
   while (selected.length < limit && progressed) {
     progressed = false;
-    for (const category of categories) {
+    for (const category of selectedCategories) {
       if (selected.length >= limit) break;
       const bucket = queues.get(category);
       const cursor = cursors.get(category) ?? 0;

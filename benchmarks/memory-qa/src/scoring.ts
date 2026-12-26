@@ -170,17 +170,32 @@ export const MEMORY_QA_READER_STRICT_SYSTEM = 'Answer the question using only th
   + 'No information available. Do not guess, estimate, or fill gaps from outside the entries. '
   + 'For date and number questions give the shortest exact answer; otherwise keep the answer concise.';
 
+// Temporal-reasoning calibration variant. LoCoMo category 2 questions often
+// hinge on relative time words ("yesterday", "last week") inside an entry
+// whose bracketed date prefix is the anchor; the default prompt lets readers
+// echo the relative phrase or abstain instead of converting it. The output
+// contract (including the exact abstention phrase) is unchanged.
+export const MEMORY_QA_READER_TEMPORAL_SYSTEM = 'Answer the question using only the memory entries supplied. '
+  + 'Each entry begins with the date its message was sent, in square brackets. '
+  + 'For questions about when something happened, resolve relative time words in an entry '
+  + '(such as yesterday, today, tomorrow, last week, next month or two days ago) against the date '
+  + 'in brackets at the start of that same entry, compare entry dates when the question asks for an '
+  + 'order or a span, and give the resulting absolute date or time span as the answer. '
+  + 'If the entries do not contain enough information to answer, reply exactly: No information available. '
+  + 'For date and number questions give the shortest exact answer; otherwise keep the answer concise.';
+
 export const MEMORY_QA_READER_PROMPTS = Object.freeze({
   default: MEMORY_QA_READER_SYSTEM,
   strict: MEMORY_QA_READER_STRICT_SYSTEM,
+  temporal: MEMORY_QA_READER_TEMPORAL_SYSTEM,
 });
 
 export const MEMORY_QA_READER_PROMPT_NAMES: readonly MemoryQaReaderPrompt[] = Object.freeze([
-  'default', 'strict',
+  'default', 'strict', 'temporal',
 ]);
 
 export function isMemoryQaReaderPrompt(value: unknown): value is MemoryQaReaderPrompt {
-  return value === 'default' || value === 'strict';
+  return value === 'default' || value === 'strict' || value === 'temporal';
 }
 
 function readerSystemPrompt(variant: MemoryQaReaderPrompt): string {
@@ -269,6 +284,7 @@ export function memoryQaPromptDigests(
     readerSystem: sha256Hex(readerSystemPrompt(variant)),
     readerSystemDefault: sha256Hex(MEMORY_QA_READER_SYSTEM),
     readerSystemStrict: sha256Hex(MEMORY_QA_READER_STRICT_SYSTEM),
+    readerSystemTemporal: sha256Hex(MEMORY_QA_READER_TEMPORAL_SYSTEM),
     judgeKnowledgeUpdate: sha256Hex(JUDGE_KNOWLEDGE_UPDATE_TEMPLATE),
     judgeAbstention: sha256Hex(JUDGE_ABSTENTION_TEMPLATE),
   });
