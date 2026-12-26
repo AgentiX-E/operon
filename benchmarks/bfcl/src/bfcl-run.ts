@@ -27,6 +27,19 @@ export const BFCL_RUN_SCHEMA = 'operon.apiskill.bfcl-run/v1';
 // `systemPrompt`; a null system prompt keeps the official no-message protocol.
 export const BFCL_TOOL_DISCIPLINE_PROMPT = 'You are a precise function-calling assistant. Call a tool only when the user request requires it and an available tool can fulfil it. If no tool is needed or no available tool can satisfy the request, respond without calling any tool.';
 
+// Stricter tool-discipline prompt for multi-turn function calling. It keeps
+// the conservative no-call rule and adds the three turn-level rules the
+// official miss_param / miss_func protocols rely on: ask instead of guessing a
+// missing required parameter, use tools that appear later in the conversation,
+// and keep calling tools within a turn without repeating a finished call.
+export const BFCL_TOOL_DISCIPLINE_STRICT_PROMPT = [
+  'You are a precise function-calling assistant. Follow these rules on every turn:',
+  '1. Call a tool only when the user request requires it and an available tool can fulfil it.',
+  '2. Never guess a value for a required parameter that the user has not provided. If a required parameter is missing, ask the user for it without calling any tool.',
+  '3. If no currently available tool can fulfil the request, say so without calling any tool. New tools can appear later in the conversation; when they do, use them to complete the pending request.',
+  '4. Within a turn, keep calling tools until the request for that turn is fully carried out. Do not repeat a call that already succeeded. End the turn with a reply only when no further call is needed.',
+].join(' ');
+
 const SCORELESS_CATEGORIES = new Set(['irrelevance', 'live_relevance', 'live_irrelevance']);
 
 type ToolChoice = 'auto' | 'none' | 'required';

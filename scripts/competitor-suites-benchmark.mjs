@@ -70,10 +70,9 @@ if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
 }
 const maxRequests = positiveInt('maxRequests', option('--max-requests', process.env.OPERON_LLM_MAX_REQUESTS ?? '900'));
 const maxTotalTokens = positiveInt('maxTotalTokens', option('--max-total-tokens', process.env.OPERON_LLM_MAX_TOTAL_TOKENS ?? '5000000'));
-const rawSystemPrompt = option('--system-prompt', process.env.OPERON_BFCL_SYSTEM_PROMPT ?? '');
-const systemPrompt = rawSystemPrompt === '@tool_discipline'
-  ? bfcl.BFCL_TOOL_DISCIPLINE_PROMPT
-  : rawSystemPrompt.trim() === '' ? null : rawSystemPrompt;
+const systemPrompt = suites.resolveCompetitorSystemPrompt(
+  option('--system-prompt', process.env.OPERON_BFCL_SYSTEM_PROMPT ?? ''),
+);
 const rawToolChoice = option('--tool-choice', process.env.OPERON_BFCL_TOOL_CHOICE ?? '').trim();
 if (rawToolChoice !== '' && !['auto', 'none', 'required'].includes(rawToolChoice)) {
   console.error('--tool-choice must be auto, none or required');

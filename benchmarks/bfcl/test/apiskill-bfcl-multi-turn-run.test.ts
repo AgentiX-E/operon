@@ -482,6 +482,11 @@ test('runBfclMultiTurnArm reports upstream checker failures with exact error typ
   });
   assert.equal(stateReport.failed, 1);
   assert.equal(stateReport.failures[0]!.errorType, 'multi_turn:instance_state_mismatch');
+  // State-mismatch failures carry the evaluator diagnostics for attribution.
+  const stateDetails = stateReport.failures[0]!.details!;
+  const rootDiff = (stateDetails.differences as Record<string, { model: unknown; groundTruth: unknown }>).root!;
+  assert.match(JSON.stringify(rootDiff.model), /"other"/);
+  assert.match(JSON.stringify(rootDiff.groundTruth), /"docs2"/);
 
   // execution_response_mismatch: stateless MathAPI state matches but the result string differs.
   const responseReport = await withServer((request, res) => {
@@ -496,6 +501,7 @@ test('runBfclMultiTurnArm reports upstream checker failures with exact error typ
   });
   assert.equal(responseReport.failed, 1);
   assert.equal(responseReport.failures[0]!.errorType, 'multi_turn:execution_response_mismatch');
+  assert.equal((responseReport.failures[0]!.details!.missingItems as unknown[]).length > 0, true);
 
   // force_terminated: a runaway turn exceeds maxStepsPerTurn and never reaches turn two.
   let runawayRequests = 0;
@@ -514,6 +520,8 @@ test('runBfclMultiTurnArm reports upstream checker failures with exact error typ
   assert.equal(runawayRequests, 2);
   assert.equal(forcedReport.failed, 1);
   assert.equal(forcedReport.failures[0]!.errorType, 'multi_turn:force_terminated');
+  // Checker failures without diagnostics omit the details key entirely.
+  assert.equal('details' in forcedReport.failures[0]!, false);
 });
 
 test('runBfclMultiTurnArm skips undecodable steps and keeps tool history valid', async () => {

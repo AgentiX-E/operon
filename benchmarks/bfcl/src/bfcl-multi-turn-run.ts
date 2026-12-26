@@ -70,6 +70,7 @@ interface MultiTurnItemResult {
   valid: boolean;
   errorType: string | null;
   errors: readonly string[];
+  details?: Record<string, unknown>;
 }
 
 interface NormalizedResponse {
@@ -544,7 +545,11 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
       entry.failed += 1;
       const errorType = result.errorType!;
       entry.errorsByType[errorType] = (entry.errorsByType[errorType] ?? 0) + 1;
-      failures.push({ id: item.id, category: item.category, errorType, errors: result.errors });
+      const failure: BfclMultiTurnArmReport['failures'][number] = {
+        id: item.id, category: item.category, errorType, errors: result.errors,
+      };
+      if (result.details !== undefined) failure.details = result.details;
+      failures.push(failure);
       itemOutcomes.push({ id: item.id, category: item.category, status: 'failed', tokens });
     }
   }

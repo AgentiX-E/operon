@@ -113,7 +113,13 @@ export interface BfclMultiTurnArmReport {
   accuracy: number | null;
   coverage: number;
   categories: Record<string, BfclCategoryRunStats>;
-  failures: Array<{ id: string; category: BfclMultiTurnCategory; errorType: string; errors: readonly string[] }>;
+  failures: Array<{
+    id: string;
+    category: BfclMultiTurnCategory;
+    errorType: string;
+    errors: readonly string[];
+    details?: Record<string, unknown>;
+  }>;
   items: readonly BfclMultiTurnItemOutcome[];
   budgetError: string | null;
   systemPromptHash: string | null;

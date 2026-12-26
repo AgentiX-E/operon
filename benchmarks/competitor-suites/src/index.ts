@@ -49,3 +49,5 @@ export {
   planSkillLensBfcl, joinSkillLensBfclItems, runCompetitorSuiteArm,
 } from './runner.js';
 export type { CompetitorExecutableSuite, SkillLensBfclSelection, SkillLensBfclRunReport } from './runner.js';
+export { COMPETITOR_PROMPT_PRESETS, resolveCompetitorSystemPrompt } from './prompts.js';
+export type { CompetitorPromptPreset } from './prompts.js';
