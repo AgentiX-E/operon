@@ -290,12 +290,17 @@ test('launchWebDriverProcess reports missing, unlaunchable, exiting and silent d
     assert.match(error.message, /set OPERON_WEBDRIVER_BIN/);
     return true;
   });
-  // No executable and no env override: lookup reads the inherited environment
-  // and an unknown browser name still reports the binary as missing.
-  await assert.rejects(launchWebDriverProcess({ browser: 'unknown-browser' }), (error: BrowserError) => {
-    assert.equal(error.code, BROWSER_ERRORS.BINARY_NOT_FOUND);
-    return true;
-  });
+  // An unknown browser name with no environment override on PATH still reports
+  // the binary as missing. The environment is pinned empty because a runner may
+  // export OPERON_WEBDRIVER_BIN for the real-driver E2E gates, and an explicit
+  // override wins over the browser-name table.
+  await assert.rejects(
+    launchWebDriverProcess({ browser: 'unknown-browser', env: { PATH: '' } }),
+    (error: BrowserError) => {
+      assert.equal(error.code, BROWSER_ERRORS.BINARY_NOT_FOUND);
+      return true;
+    },
+  );
   const dir = scratchDir('operon-webdriver-fail-');
   try {
     const plain = join(dir, 'plain-driver');
