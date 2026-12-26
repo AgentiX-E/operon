@@ -36,6 +36,13 @@ export {
 } from './skillopt-payload.js';
 export type { SkillOptSearchQaRow, SkillOptSearchQaPayload } from './skillopt-payload.js';
 export {
+  SPREADSHEETBENCH_PAYLOAD_SCHEMA, SPREADSHEETBENCH_INSTRUCTION_TYPES, SPREADSHEETBENCH_SOURCE,
+  normalizeSpreadsheetBenchItem, bindSkillOptSpreadsheetBenchPayload,
+} from './spreadsheetbench-payload.js';
+export type {
+  SpreadsheetBenchInstructionType, SpreadsheetBenchItem, SpreadsheetBenchPayload,
+} from './spreadsheetbench-payload.js';
+export {
   RRSI_LAB_SUITES, OAK_LAB_SUITES, COMPETITOR_SOURCE_REGISTRY,
   labSuiteNames, isLabSuiteSource, normalizeLabSuiteResult,
 } from './rrsi-oak.js';
