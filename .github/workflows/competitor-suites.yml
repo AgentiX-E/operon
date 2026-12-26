@@ -177,14 +177,14 @@ jobs:
             const report = JSON.parse(fs.readFileSync('competitor-suites-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `suite: ${cfg.suite}; limit ${cfg.limit ?? 'all'}; pool sha256 ${cfg.poolSha256}; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}; holdout_prompt ${cfg.holdoutPrompt ?? 'upstream'}; completion_guard ${cfg.completionGuard ?? 'off'}; nudges ${arm.completionNudges ?? 0}`, '');
+              `suite: ${cfg.suite}; limit ${cfg.limit ?? 'all'}; pool sha256 ${cfg.poolSha256}; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}; holdout_prompt ${cfg.holdoutPrompt ?? 'upstream'}; completion_guard ${cfg.completionGuard ?? 'off'}`, '');
             const result = report.result;
             if (result) {
               const s = result.selection;
               const arm = result.arm;
               const summary = result.report?.suites?.[0];
               lines.push(`selection: ${s.rule}; ${s.ids.length}/${s.poolCount} ids; pool digest ${s.poolDigest}`,
-                `arm: ${result.status}; attempted ${arm.attempted}, passed ${arm.passed}, failed ${arm.failed}, notRun ${arm.notRun}; accuracy ${arm.accuracy === null ? 'n/a' : arm.accuracy.toFixed(4)}; coverage ${arm.coverage.toFixed(4)}`,
+                `arm: ${result.status}; attempted ${arm.attempted}, passed ${arm.passed}, failed ${arm.failed}, notRun ${arm.notRun}; accuracy ${arm.accuracy === null ? 'n/a' : arm.accuracy.toFixed(4)}; coverage ${arm.coverage.toFixed(4)}; guard ${arm.completionGuard ?? 'off'}; nudges ${arm.completionNudges ?? 0}`,
                 `client: provider ${arm.client.provider}, model ${arm.client.model}, requests ${arm.client.requests}/${arm.client.maxRequests ?? 'unbounded'}, retries ${arm.client.retries ?? 0}, rateLimited ${arm.client.rateLimited ?? 0}, tokens ${arm.client.totalTokens}/${arm.client.maxTotalTokens ?? 'unbounded'}${arm.budgetError ? `; budget: ${arm.budgetError}` : ''}`);
               if (summary) {
                 lines.push(`report: passRate ${summary.passRate.toFixed(4)} (Wilson ${summary.wilsonLower.toFixed(4)}-${summary.wilsonUpper.toFixed(4)}); tokens ${summary.tokens}; costCny ${summary.costCny.toFixed(4)}; passRatePerKToken ${summary.passRatePerKToken === null ? 'n/a' : summary.passRatePerKToken.toFixed(6)}`);
