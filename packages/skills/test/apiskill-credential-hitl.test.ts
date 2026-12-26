@@ -180,8 +180,11 @@ test('PROXY opens a credential-reauth task, requires acknowledgement and resets 
     await server.closeNow();
   }
 
-  assert.throws(() => proxy.submitCredential(null), isCode(API_SKILL_ERRORS.INPUT));
-  assert.throws(() => proxy.submitCredential({ sessionId: 5 }), isCode(API_SKILL_ERRORS.INPUT));
+  const submitAny = (input: unknown): unknown => (
+    proxy.submitCredential as unknown as (input: unknown) => unknown
+  )(input);
+  assert.throws(() => submitAny(null), isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => submitAny({ sessionId: 5 }), isCode(API_SKILL_ERRORS.INPUT));
   assert.throws(() => proxy.submitCredential({
     sessionId: 's-none', interruptId: 'cred_none', credential: 'other', by: 'human:alice',
   }), isCode(API_SKILL_ERRORS.PROXY_CREDENTIAL_HITL));
