@@ -28,6 +28,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgtk-3-0 libdbus-glib-1-2 libx11-xcb1 libxtst6 libasound2t64 \
             || sudo apt-get install -y --no-install-recommends libgtk-3-0 libdbus-glib-1-2 libx11-xcb1 libxtst6 libasound2
+      - name: Install Microsoft Edge
+        run: |
+          curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor | sudo tee /usr/share/keyrings/microsoft-edge.gpg > /dev/null
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft-edge.gpg] https://packages.microsoft.com/repos/edge stable main" | sudo tee /etc/apt/sources.list.d/microsoft-edge.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends microsoft-edge-stable
       - name: Install W3C WebDriver drivers
         run: node scripts/install-webdriver-drivers.mjs
       - run: node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts

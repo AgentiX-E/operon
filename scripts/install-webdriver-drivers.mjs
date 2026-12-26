@@ -7,6 +7,9 @@
 // Firefox: geckodriver is pinned to a release tarball and Firefox is unpacked
 // from the Mozilla release archive, so the browser and the driver are both
 // independent of the runner image.
+// Edge: when a Microsoft Edge binary is installed (the CI workflow installs the
+// stable package before this script runs), msedgedriver is fetched for the
+// installed browser version from the Microsoft driver host.
 //
 // Every downloaded archive is written under a private temporary directory and
 // only the driver and browser entry points are exported. When running under
@@ -181,16 +184,47 @@ async function installFirefoxDriver() {
   return { firefox, geckodriver };
 }
 
+const EDGE_BINARY_NAMES = ['microsoft-edge', 'microsoft-edge-stable'];
+
+// msedgedriver is published per Edge build, so the driver archive URL carries
+// the version string read from the installed browser.
+async function installEdgeDriver() {
+  const edge = findOnPath(EDGE_BINARY_NAMES);
+  if (edge === null) {
+    log('no Microsoft Edge binary is installed; skipping the Edge driver');
+    return null;
+  }
+  const versionOutput = run(edge, ['--version']);
+  const match = /([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)/.exec(versionOutput);
+  if (match === null) fail(`could not read the Microsoft Edge version from: ${versionOutput.trim()}`);
+  const version = match[1];
+  log(`installed Microsoft Edge ${version} at ${edge}`);
+  const url = `https://msedgedriver.microsoft.com/${version}/edgedriver_linux64.zip`;
+  const dir = join(WORK_DIR, 'edgedriver');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const archive = join(WORK_DIR, 'edgedriver.zip');
+  const size = await download(url, archive);
+  log(`downloaded msedgedriver archive (${size} bytes) from ${url}`);
+  run('unzip', ['-o', '-q', archive, '-d', dir]);
+  const driver = join(dir, 'msedgedriver');
+  if (!isExecutable(driver)) fail(`msedgedriver was not extracted at ${driver}`);
+  chmodSync(driver, 0o755);
+  return { edge, driver };
+}
+
 async function main() {
   rmSync(WORK_DIR, { recursive: true, force: true });
   mkdirSync(WORK_DIR, { recursive: true });
   const chrome = await installChromeDriver();
   const firefox = await installFirefoxDriver();
+  const edge = await installEdgeDriver();
   const variables = {
     OPERON_BROWSER_BIN: chrome.chrome,
     OPERON_WEBDRIVER_BIN: chrome.driver,
     OPERON_FIREFOX_BIN: firefox.firefox,
     OPERON_GECKODRIVER_BIN: firefox.geckodriver,
+    ...(edge === null ? {} : { OPERON_EDGE_BIN: edge.edge, OPERON_MSEDGEDRIVER_BIN: edge.driver }),
   };
   for (const [name, value] of Object.entries(variables)) {
     log(`${name}=${value}`);

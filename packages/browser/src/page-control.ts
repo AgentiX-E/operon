@@ -44,6 +44,7 @@ export type {
 } from './webdriver.js';
 export {
   findBrowserExecutable, browserArgs, launchBrowserProcess, BROWSER_BINARY_NAMES, FIREFOX_BINARY_NAMES,
+  EDGE_BINARY_NAMES,
   findWebDriverExecutable, launchWebDriverProcess, WEBDRIVER_DRIVER_NAMES,
 } from './launch.js';
 export type {

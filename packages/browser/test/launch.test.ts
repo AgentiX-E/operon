@@ -284,6 +284,38 @@ test('launchWebDriverProcess starts a driver, waits for readiness and cleans up'
   }
 });
 
+test('launchWebDriverProcess reads the inherited environment when no env option is given', async () => {
+  const dir = scratchDir('operon-webdriver-inherited-');
+  const previous = process.env.OPERON_WEBDRIVER_BIN;
+  const driverBody = [
+    "const http = require('node:http');",
+    "const port = Number((process.argv.find((a) => a.startsWith('--port=')) || '').slice('--port='.length));",
+    'let calls = 0;',
+    "http.createServer((req, res) => {",
+    "  res.setHeader('content-type', 'application/json');",
+    "  if (req.url === '/status') { calls += 1; res.end(JSON.stringify({ value: { ready: calls > 1 } })); return; }",
+    "  res.end(JSON.stringify({ value: null }));",
+    "}).listen(port, '127.0.0.1');",
+  ].join('\n');
+  try {
+    const driver = executableScript(dir, 'chromedriver', driverBody);
+    process.env.OPERON_WEBDRIVER_BIN = driver;
+    // Neither lookup passes an env option, so both read process.env.
+    assert.equal(findWebDriverExecutable({ browser: 'chrome' }), driver);
+    const launched = await launchWebDriverProcess({ browser: 'chrome' });
+    try {
+      assert.equal(launched.executable, driver);
+      assert.equal(typeof launched.port, 'number');
+    } finally {
+      await launched.close();
+    }
+  } finally {
+    if (previous === undefined) delete process.env.OPERON_WEBDRIVER_BIN;
+    else process.env.OPERON_WEBDRIVER_BIN = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('launchWebDriverProcess reports missing, unlaunchable, exiting and silent drivers', async () => {
   await assert.rejects(launchWebDriverProcess({ browser: 'chrome', env: { PATH: '' } }), (error: BrowserError) => {
     assert.equal(error.code, BROWSER_ERRORS.BINARY_NOT_FOUND);

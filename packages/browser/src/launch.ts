@@ -24,6 +24,11 @@ export const FIREFOX_BINARY_NAMES = Object.freeze([
   'firefox', 'firefox-esr',
 ] as const);
 
+/** Microsoft Edge binaries searched when a WebDriver Edge session is requested. */
+export const EDGE_BINARY_NAMES = Object.freeze([
+  'microsoft-edge', 'microsoft-edge-stable',
+] as const);
+
 const DEVTOOLS_LISTENING = /DevTools listening on (ws:\/\/\S+)/;
 const DEFAULT_LAUNCH_TIMEOUT_MS = 30000;
 const DEFAULT_VIEWPORT: BrowserViewport = Object.freeze({ width: 1280, height: 800 });

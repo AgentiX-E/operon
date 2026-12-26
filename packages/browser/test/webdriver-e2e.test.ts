@@ -10,6 +10,7 @@ import {
   findWebDriverExecutable,
   launchWebDriverProcess,
   FIREFOX_BINARY_NAMES,
+  EDGE_BINARY_NAMES,
 } from '../dist/page-control.js';
 
 function escapeHtml(value: string): string {
@@ -214,6 +215,30 @@ test('real WebDriver E2E: a geckodriver-launched Firefox runs the full action se
       'moz:firefoxOptions': {
         binary: browser,
         args: ['-headless'],
+      },
+    },
+  });
+});
+
+test('real WebDriver E2E: an msedgedriver-launched Microsoft Edge runs the full action set', { timeout: 90000 }, async (t) => {
+  const edgeEnv: Readonly<Record<string, string | undefined>> = {
+    ...process.env,
+    OPERON_BROWSER_BIN: process.env.OPERON_EDGE_BIN,
+    OPERON_WEBDRIVER_BIN: process.env.OPERON_MSEDGEDRIVER_BIN,
+  };
+  const browser = findBrowserExecutable({ env: edgeEnv, names: EDGE_BINARY_NAMES });
+  const driver = findWebDriverExecutable({ browser: 'edge', env: edgeEnv });
+  if (browser === null || driver === null) {
+    t.skip('NOT RUN: no Microsoft Edge or msedgedriver found; set OPERON_EDGE_BIN and OPERON_MSEDGEDRIVER_BIN');
+    return;
+  }
+  await runDriverJourney({
+    browserName: 'MicrosoftEdge',
+    driverPath: driver,
+    capabilities: {
+      'ms:edgeOptions': {
+        binary: browser,
+        args: ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=1280,800'],
       },
     },
   });
