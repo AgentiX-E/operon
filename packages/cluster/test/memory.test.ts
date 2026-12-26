@@ -504,3 +504,49 @@ test('memory routes answer over a real loopback HTTP cluster listener', async ()
     await server.closeNow();
   }
 });
+
+test('cluster memory ports fuse an injected embedder with BM25 and refuse bad option seams', async () => {
+  const backend: ClusterMemoryBackend = {
+    recall: () => Object.freeze([]),
+    propose: () => Object.freeze({ admitted: true, id: 'b', reason: 'stored' }),
+  };
+  for (const options of [
+    { embedder: {} },
+    { embedder: 'x' },
+    { backend, embedder: { embed: async () => [] } },
+  ]) {
+    assert.throws(
+      () => createClusterMemoryPorts(options),
+      (error: unknown) => (error as { code?: string }).code === CLUSTER_ERRORS.CONFIG,
+    );
+  }
+  assert.equal(typeof createClusterMemoryPorts({ backend, embedder: null }).memory.query, 'function');
+  assert.equal(typeof createClusterMemoryPorts({ embedder: null }).memory.query, 'function');
+  let calls = 0;
+  const embedder = {
+    async embed(texts: readonly string[]) {
+      calls += 1;
+      return texts.map((text) => (text.includes('dinner') || text === 'meal' ? [1, 0] : [0.6, 0.8]));
+    },
+  };
+  const cluster = createCluster({ ports: createClusterMemoryPorts({ embedder }), verify });
+  const path = '/agents/agent-1/memory';
+  await handle(cluster, 'POST', path, 'admin', { entry: { id: 'meal', text: 'we had dinner together' } });
+  await handle(cluster, 'POST', path, 'admin', { entry: { id: 'party', text: 'the dance was loud' } });
+  const queried = await handle(cluster, 'GET', `${path}?q=meal`, 'read');
+  assert.equal(queried.status, 200);
+  const result = resultOf(queried) as { items: Array<{ id: string; score: number }> };
+  assert.equal(result.items[0]!.id, 'meal');
+  assert.equal(result.items.some((item) => item.id === 'party'), true);
+  assert.equal(calls, 1);
+  const failed = createCluster({
+    ports: createClusterMemoryPorts({
+      embedder: { embed: async () => { throw new Error('down'); } },
+    }),
+    verify,
+  });
+  await handle(failed, 'POST', path, 'admin', { entry: { id: 'meal', text: 'we had dinner together' } });
+  const unavailable = await handle(failed, 'GET', `${path}?q=meal`, 'read');
+  assert.equal(unavailable.status, 502);
+  assert.equal(problemOf(unavailable), CLUSTER_ERRORS.MEMORY_FAILED);
+});

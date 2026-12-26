@@ -348,3 +348,43 @@ test('recall request typing stays exported for host adapters', () => {
   const host: NodeMemoryHost = createNodeMemoryHost({ storage: createNodeStorage() });
   assert.equal(typeof host.issueTicket, 'function');
 });
+
+test('node memory host hybrid recall embeds through an injected embedder', async () => {
+  const storage = createNodeStorage();
+  for (const bad of [{ embedder: {} }, { embedder: 'x' }]) {
+    assert.throws(
+      () => createNodeMemoryHost({ storage, ...bad }),
+      (error: unknown) => codeOf(error) === NODE_ERRORS.CONFIG,
+    );
+  }
+  const backend = { recall: () => [], propose: () => ({ admitted: true, id: 'b', reason: 'stored' }) };
+  assert.throws(
+    () => createNodeMemoryHost({ storage, backend, embedder: { embed: async () => [] } }),
+    (error: unknown) => codeOf(error) === NODE_ERRORS.CONFIG,
+  );
+  assert.equal(typeof createNodeMemoryHost({ storage, backend, embedder: null }).provider.recall, 'function');
+  assert.equal(typeof createNodeMemoryHost({ storage, embedder: null }).provider.recall, 'function');
+  let calls = 0;
+  const embedder = {
+    async embed(texts: readonly string[]) {
+      calls += 1;
+      return texts.map((text) => (text.includes('dinner') || text === 'meal' ? [1, 0] : [0.6, 0.8]));
+    },
+  };
+  const host = createNodeMemoryHost({ storage, embedder });
+  await host.provider.propose(propose({ entry: { id: 'meal', text: 'we had dinner together' } }));
+  await host.provider.propose(propose({ entry: { id: 'party', text: 'the dance was loud' } }));
+  const recalled = await host.provider.recall(recall({ query: 'meal' })) as {
+    items: Array<{ id: string }>;
+  };
+  assert.equal(recalled.items[0]!.id, 'meal');
+  assert.equal(recalled.items.some((item) => item.id === 'party'), true);
+  assert.equal(calls, 1);
+  const broken = createNodeMemoryHost({
+    storage,
+    embedder: { embed: async () => { throw new Error('down'); } },
+  });
+  assert.deepEqual(await broken.provider.recall(recall({ query: 'meal' })), {
+    skipped: { code: 'E_MEMORY_PROVIDER_FAILED' },
+  });
+});

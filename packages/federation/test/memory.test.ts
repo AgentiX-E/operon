@@ -397,3 +397,43 @@ test('federation HTTP exposes memory routes over a real loopback listener', asyn
     await server.closeNow();
   }
 });
+
+test('federation memory hybrid recall fuses an injected embedder with BM25', async () => {
+  const site = createSite({ epoch: 1 });
+  const backend: FederationMemoryBackend = {
+    recall: () => ({ items: [] }),
+    propose: () => ({ admitted: true, id: 'b', reason: 'stored' }),
+  };
+  for (const options of [
+    { embedder: {} },
+    { embedder: 'x' },
+    { backend, embedder: { embed: async () => [] } },
+  ]) {
+    assert.throws(
+      () => createFederationMemory(site, options),
+      (error: unknown) => codeOf(error) === FEDERATION_ERRORS.CONFIG,
+    );
+  }
+  assert.equal(typeof createFederationMemory(site, { backend, embedder: null }).recall, 'function');
+  assert.equal(typeof createFederationMemory(site, { embedder: null }).recall, 'function');
+  let calls = 0;
+  const embedder = {
+    async embed(texts: readonly string[]) {
+      calls += 1;
+      return texts.map((text) => (text.includes('dinner') || text === 'meal' ? [1, 0] : [0.6, 0.8]));
+    },
+  };
+  const memory = createFederationMemory(site, { embedder });
+  await memory.propose({ owner: 'o1', entry: { id: 'meal', text: 'we had dinner together' } });
+  await memory.propose({ owner: 'o1', entry: { id: 'party', text: 'the dance was loud' } });
+  const recalled = await memory.recall({ owner: 'o1', query: 'meal' });
+  assert.equal(recalled.items[0]!.id, 'meal');
+  assert.equal(recalled.items.some((item) => item.id === 'party'), true);
+  assert.equal(calls, 1);
+  await memory.recall({ owner: 'o1', query: 'meal' });
+  assert.equal(calls, 1);
+  const broken = createFederationMemory(site, {
+    embedder: { embed: async () => { throw new Error('down'); } },
+  });
+  await rejectsWith(broken.recall({ owner: 'o1', query: 'meal' }), FEDERATION_ERRORS.MEMORY_FAILED);
+});

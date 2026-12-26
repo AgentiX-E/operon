@@ -33,4 +33,6 @@ export type {
   LoCoMoCategorySummary, LoCoMoSummary, LongMemEvalItemRecord, JudgeAuditSummary,
   LongMemEvalSummary, MemoryQaReport, MemoryQaReaderPrompt, LoCoMoReaderPromptAblationSummary,
   LongMemEvalReaderPromptAblationSummary, JudgeGoldAcceptanceSummary,
+  MemoryQaEmbedder, MemoryQaRetrievalMode, LoCoMoRetrievalAblationSummary,
+  LongMemEvalRetrievalAblationSummary,
 } from './types.js';

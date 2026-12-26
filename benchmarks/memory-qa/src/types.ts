@@ -123,6 +123,12 @@ export interface LoCoMoItemRecord {
   readonly alternativeF1: number | null;
   readonly alternativeExact: boolean | null;
   readonly alternativeCorrect: boolean | null;
+  readonly pairedRetrievedIds: readonly string[] | null;
+  readonly pairedEvidenceRecall: number | null;
+  readonly pairedPrediction: string | null;
+  readonly pairedF1: number | null;
+  readonly pairedExact: boolean | null;
+  readonly pairedCorrect: boolean | null;
 }
 
 export interface LoCoMoCategorySummary {
@@ -139,6 +145,29 @@ export interface PairedTestSummary {
 }
 
 export type MemoryQaReaderPrompt = 'default' | 'strict';
+
+export type MemoryQaRetrievalMode = 'lexical' | 'hybrid';
+
+export interface MemoryQaEmbedder {
+  embed(texts: readonly string[]): Promise<readonly (readonly number[])[]>;
+}
+
+export interface LoCoMoRetrievalAblationSummary {
+  readonly secondary: MemoryQaRetrievalMode;
+  readonly paired: PairedTestSummary;
+  readonly secondaryMeanF1: number;
+  readonly secondaryExact: BinarySummary;
+  readonly secondaryMeanEvidenceRecall: number;
+}
+
+export interface LongMemEvalRetrievalAblationSummary {
+  readonly secondary: MemoryQaRetrievalMode;
+  readonly paired: PairedTestSummary;
+  readonly secondaryOverall: BinarySummary;
+  readonly secondaryKnowledgeUpdate: BinarySummary;
+  readonly secondaryAbstention: BinarySummary;
+  readonly secondaryMeanSessionRecall: number;
+}
 
 export interface LoCoMoReaderPromptAblationSummary {
   readonly secondary: MemoryQaReaderPrompt;
@@ -171,6 +200,7 @@ export interface LoCoMoSummary {
   readonly answerableAbstained: number;
   readonly unanswerableAnswered: number;
   readonly readerPromptAblation: LoCoMoReaderPromptAblationSummary | null;
+  readonly retrievalAblation: LoCoMoRetrievalAblationSummary | null;
   readonly baseline: {
     readonly meanF1: number;
     readonly exact: BinarySummary;
@@ -201,6 +231,10 @@ export interface LongMemEvalItemRecord {
   readonly alternativePrediction: string | null;
   readonly alternativeVerdict: boolean | null;
   readonly alternativeCorrect: boolean | null;
+  readonly pairedRetrievedIds: readonly string[] | null;
+  readonly pairedSessionRecall: number | null;
+  readonly pairedPrediction: string | null;
+  readonly pairedCorrect: boolean | null;
 }
 
 export interface JudgeAuditSummary {
@@ -225,6 +259,7 @@ export interface LongMemEvalSummary {
   readonly abstentionOverAnswered: number;
   readonly judgeGoldAcceptance: JudgeGoldAcceptanceSummary | null;
   readonly readerPromptAblation: LongMemEvalReaderPromptAblationSummary | null;
+  readonly retrievalAblation: LongMemEvalRetrievalAblationSummary | null;
   readonly baseline: {
     readonly overall: BinarySummary;
     readonly knowledgeUpdate: BinarySummary;

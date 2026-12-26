@@ -15,9 +15,12 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  MEMORY_ERRORS, MEMORY_LIMITS, MEMORY_PROVIDER_CONTRACT, MEMORY_SCHEMA_VERSIONS, rankMemoryEntries,
+  MEMORY_ERRORS, MEMORY_LIMITS, MEMORY_PROVIDER_CONTRACT, MEMORY_SCHEMA_VERSIONS,
+  createMemoryRecallRanker,
 } from '@agentix-e/operon-specs';
-import type { JsonValue, Position, StoragePort, StorageReceipt } from '@agentix-e/operon-specs';
+import type {
+  JsonValue, MemoryEmbedder, MemoryRecallRanker, Position, StoragePort, StorageReceipt,
+} from '@agentix-e/operon-specs';
 import { NODE_ERRORS, NodeError } from './errors.js';
 import { hash } from './hash.js';
 
@@ -110,6 +113,9 @@ export interface NodeMemoryBackend {
 export interface NodeMemoryHostOptions {
   readonly storage: Pick<StoragePort, 'append' | 'read'>;
   readonly backend?: NodeMemoryBackend;
+  // Optional embedding provider for the built-in journal backend: when present
+  // recall fuses BM25 with cosine similarity through RRF.
+  readonly embedder?: MemoryEmbedder;
   readonly epoch?: number;
   readonly name?: string;
   readonly owner?: string | null;
@@ -121,6 +127,7 @@ export interface NodeMemoryHostOptions {
 interface MemoryHostConfig {
   readonly storage: Pick<StoragePort, 'append' | 'read'>;
   readonly backend: NodeMemoryBackend | null;
+  readonly ranker: MemoryRecallRanker;
   readonly epoch: number;
   readonly name: string;
   readonly owner: string | null;
@@ -148,7 +155,7 @@ interface MemoryJournal {
 }
 
 const OPTION_KEYS = Object.freeze([
-  'backend', 'storage', 'epoch', 'name', 'owner', 'deviceId', 'now', 'token',
+  'backend', 'embedder', 'storage', 'epoch', 'name', 'owner', 'deviceId', 'now', 'token',
 ] as const);
 const RECALL_KEYS = Object.freeze([
   'context', 'contract', 'deviceId', 'limit', 'owner', 'query', 'schema', 'scope', 'ticket',
@@ -279,9 +286,19 @@ function parseOptions(options: unknown): MemoryHostConfig {
     || typeof backend.recall !== 'function' || typeof backend.propose !== 'function')) {
     throw configError('node memory host backend provides recall(request) and propose(request)');
   }
+  if (backend !== null && options.embedder !== undefined && options.embedder !== null) {
+    throw configError('node memory host embedder applies to the built-in journal backend');
+  }
+  let ranker: MemoryRecallRanker;
+  try {
+    ranker = createMemoryRecallRanker(options.embedder === undefined ? undefined : { embedder: options.embedder });
+  } catch (error) {
+    throw configError('node memory host embedder must provide embed(texts)', { cause: String(error) });
+  }
   return {
     storage: storage as Pick<StoragePort, 'append' | 'read'>,
     backend: backend as NodeMemoryBackend | null,
+    ranker,
     epoch,
     name,
     owner,
@@ -336,24 +353,24 @@ async function loadJournal(storage: Pick<StoragePort, 'read'>): Promise<MemoryJo
 
 const skipped = (code: string): unknown => Object.freeze({ skipped: Object.freeze({ code }) });
 
-function rankEntries(entries: Iterable<LoadedEntry>, query: string, limit: number): NodeMemoryItem[] {
-  return rankMemoryEntries([...entries], query, limit).map(({ entry, score }) => Object.freeze({
-    id: entry.id,
-    text: entry.text,
-    score,
-    state: 'active' as const,
-  }));
-}
-
 /**
  * The built-in journal backend: entries are journal records, recall ranks them
- * lexically, and proposals dedupe by text or id before appending.
+ * with the host recall ranker (lexical, or hybrid when an embedder is
+ * injected), and proposals dedupe by text or id before appending.
  */
 function journalBackend(config: MemoryHostConfig): NodeMemoryBackend {
   return {
     recall: async (request) => {
       const journal = await loadJournal(config.storage);
-      return rankEntries(journal.byId.values(), request.query, request.limit);
+      const ranked = await config.ranker.recall(
+        [...journal.byId.values()], request.query, request.limit,
+      );
+      return ranked.map(({ entry, score }) => Object.freeze({
+        id: entry.id,
+        text: entry.text,
+        score,
+        state: 'active' as const,
+      }));
     },
     propose: async (request) => {
       const journal = await loadJournal(config.storage);

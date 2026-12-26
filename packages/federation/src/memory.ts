@@ -11,7 +11,8 @@
 // through the host memory adapter; the injected backend then owns
 // storage and ranking for all three routes.
 
-import { MEMORY_LIMITS, rankMemoryEntries } from '@agentix-e/operon-specs';
+import { MEMORY_LIMITS, createMemoryRecallRanker } from '@agentix-e/operon-specs';
+import type { MemoryEmbedder, MemoryRecallRanker } from '@agentix-e/operon-specs';
 import { FederationError, FEDERATION_ERRORS } from './errors.js';
 import { hash } from './hash.js';
 import { SITE_CONTRACT } from './site.js';
@@ -98,6 +99,9 @@ export interface FederationMemory {
 
 export interface FederationMemoryOptions {
   readonly backend?: FederationMemoryBackend;
+  // Optional embedding provider for the built-in log backend: when present
+  // recall fuses BM25 with cosine similarity through RRF.
+  readonly embedder?: MemoryEmbedder;
 }
 
 const PROPOSE_KEYS = Object.freeze(['entry', 'owner'] as const);
@@ -243,8 +247,8 @@ function foldLog(entries: ReadonlyArray<Readonly<SiteEntry>>): FoldedLog {
   return { visible, erasedTokens };
 }
 
-function rank(entries: readonly LoggedMemoryEntry[], query: string, limit: number): readonly FederationMemoryItem[] {
-  return Object.freeze(rankMemoryEntries(entries, query, limit).map(({ entry, score }) => Object.freeze({
+function toItems(ranked: readonly { readonly entry: LoggedMemoryEntry; readonly score: number }[]): readonly FederationMemoryItem[] {
+  return Object.freeze(ranked.map(({ entry, score }) => Object.freeze({
     id: entry.id,
     text: entry.text,
     score,
@@ -252,7 +256,7 @@ function rank(entries: readonly LoggedMemoryEntry[], query: string, limit: numbe
   })));
 }
 
-function logBackend(site: FederationSite): FederationMemoryBackend {
+function logBackend(site: FederationSite, ranker: MemoryRecallRanker): FederationMemoryBackend {
   return {
     propose: (request) => {
       const folded = foldLog(site.entries());
@@ -269,10 +273,10 @@ function logBackend(site: FederationSite): FederationMemoryBackend {
       });
       return Object.freeze({ admitted: true, id, reason: 'stored' });
     },
-    recall: (request) => {
+    recall: async (request) => {
       const folded = foldLog(site.entries());
       const owned = folded.visible.filter((row) => row.owner === request.owner);
-      return Object.freeze({ items: rank(owned, request.query, request.limit) });
+      return Object.freeze({ items: toItems(await ranker.recall(owned, request.query, request.limit)) });
     },
     erase: (request) => {
       const folded = foldLog(site.entries());
@@ -335,18 +339,33 @@ function delegate<T>(operation: () => Promise<T> | T): Promise<T> {
     });
 }
 
+function memoryRanker(embedder: unknown): MemoryRecallRanker {
+  try {
+    return createMemoryRecallRanker(embedder === undefined ? undefined : { embedder });
+  } catch (error) {
+    throw new FederationError(FEDERATION_ERRORS.CONFIG, 'federation memory embedder must provide embed(texts)', {
+      cause: String(error),
+    });
+  }
+}
+
 function parseMemoryOptions(options: unknown, site: FederationSite): FederationMemoryBackend {
-  if (options === undefined) return logBackend(site);
-  if (!isPlainObject(options) || !hasOnlyKeys(options, ['backend'])) {
-    throw new FederationError(FEDERATION_ERRORS.CONFIG, 'federation memory options accept only a backend');
+  if (options === undefined) return logBackend(site, createMemoryRecallRanker());
+  if (!isPlainObject(options) || !hasOnlyKeys(options, ['backend', 'embedder'])) {
+    throw new FederationError(FEDERATION_ERRORS.CONFIG, 'federation memory options accept only a backend and an embedder');
   }
   const backend = options.backend;
-  if (backend === undefined) return logBackend(site);
-  if (!isPlainObject(backend) || typeof backend.recall !== 'function' || typeof backend.propose !== 'function'
-    || (backend.erase !== undefined && typeof backend.erase !== 'function')) {
-    throw new FederationError(FEDERATION_ERRORS.CONFIG, 'federation memory backend provides recall(request) and propose(request)');
+  if (backend !== undefined) {
+    if (options.embedder !== undefined && options.embedder !== null) {
+      throw new FederationError(FEDERATION_ERRORS.CONFIG, 'federation memory embedder applies to the built-in log backend');
+    }
+    if (!isPlainObject(backend) || typeof backend.recall !== 'function' || typeof backend.propose !== 'function'
+      || (backend.erase !== undefined && typeof backend.erase !== 'function')) {
+      throw new FederationError(FEDERATION_ERRORS.CONFIG, 'federation memory backend provides recall(request) and propose(request)');
+    }
+    return backend as unknown as FederationMemoryBackend;
   }
-  return backend as unknown as FederationMemoryBackend;
+  return logBackend(site, memoryRanker(options.embedder));
 }
 
 /**

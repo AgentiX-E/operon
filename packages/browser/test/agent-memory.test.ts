@@ -197,3 +197,34 @@ test('the memory runtime merges browser-local and far memory deterministically',
   assert.equal(degraded.local.status, 'skipped');
   assert.equal(degraded.counts.total, 1);
 });
+
+test('browser memory provider recalls semantically through an injected embedder', async () => {
+  expectConfig(() => createBrowserMemoryProvider({ store: memoryStore(), embedder: {} }));
+  expectConfig(() => createBrowserMemoryProvider({ store: memoryStore(), embedder: 'x' }));
+  let calls = 0;
+  const embedder = {
+    async embed(texts: readonly string[]) {
+      calls += 1;
+      return texts.map((text) => (text.includes('dinner') || text === 'meal' ? [1, 0] : [0.6, 0.8]));
+    },
+  };
+  const provider = createBrowserMemoryProvider({ store: memoryStore(), embedder });
+  const base = {
+    contract: 'operon.memory.provider' as const,
+    schema: 'operon.memory.request/1' as const,
+    query: 'meal',
+    limit: 8,
+    ticket: null,
+    owner: null,
+    deviceId: null,
+    context: null,
+  };
+  await provider.propose!({ ...base, scope: 'local', entry: { id: 'meal', text: 'we had dinner together' } } as never);
+  await provider.propose!({ ...base, scope: 'local', entry: { id: 'party', text: 'the dance was loud' } } as never);
+  const localRequest = { ...base, scope: 'local', ticket } as MemoryRecallRequest;
+  const recalled = await provider.recall(localRequest) as { items: Array<{ id: string; score: number }> };
+  assert.equal(recalled.items[0]!.id, 'meal');
+  assert.equal(recalled.items.some((item) => item.id === 'party'), true);
+  assert.equal(calls, 1);
+  assert.equal(typeof createBrowserMemoryProvider({ store: memoryStore(), embedder: null }).recall, 'function');
+});

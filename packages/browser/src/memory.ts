@@ -9,7 +9,8 @@
 //
 // No runtime builtins: this module runs in a browser tab or a worker.
 
-import { MEMORY_ERRORS, rankMemoryEntries } from '@agentix-e/operon-specs';
+import { MEMORY_ERRORS, createMemoryRecallRanker } from '@agentix-e/operon-specs';
+import type { MemoryEmbedder } from '@agentix-e/operon-specs';
 import type {
   MemoryProposeRequest, MemoryProvider, MemoryRecallRequest,
 } from '@agentix-e/operon-agent';
@@ -36,6 +37,9 @@ export interface BrowserMemoryProviderOptions {
   readonly owner?: string | null;
   readonly remote?: BrowserMemoryRemote | null;
   readonly share?: boolean;
+  // Optional embedding provider for local recall: when present, recall fuses
+  // BM25 with cosine similarity through RRF instead of ranking lexically only.
+  readonly embedder?: MemoryEmbedder;
 }
 
 /** Web Storage (localStorage / sessionStorage) shaped object. */
@@ -87,7 +91,7 @@ export function createWebStorageStore(storage: unknown, prefix = 'operon.memory'
  */
 export function createBrowserMemoryProvider(options: unknown): MemoryProvider {
   if (!isPlainObject(options)) configFail('browser memory provider needs an options object');
-  const allowed = ['store', 'name', 'deviceId', 'owner', 'remote', 'share'];
+  const allowed = ['store', 'name', 'deviceId', 'owner', 'remote', 'share', 'embedder'];
   const unknown = Object.keys(options).filter((key) => !allowed.includes(key));
   if (unknown.length > 0) configFail('browser memory provider options have unknown fields', { unknown });
   const store = options.store;
@@ -113,6 +117,12 @@ export function createBrowserMemoryProvider(options: unknown): MemoryProvider {
   }
   const share = options.share ?? false;
   if (typeof share !== 'boolean') configFail('browser memory provider share must be a boolean');
+  let ranker: ReturnType<typeof createMemoryRecallRanker>;
+  try {
+    ranker = createMemoryRecallRanker(options.embedder === undefined ? undefined : { embedder: options.embedder });
+  } catch (error) {
+    configFail('browser memory provider embedder must provide embed(texts)', { cause: String(error) });
+  }
 
   const source = store as unknown as BrowserMemoryStore;
   const far = remote as unknown as BrowserMemoryRemote | null;
@@ -133,8 +143,9 @@ export function createBrowserMemoryProvider(options: unknown): MemoryProvider {
     if (request.scope === 'local') {
       if (request.ticket === null) return { skipped: { code: MEMORY_ERRORS.TICKET_MISSING } };
       const entries = await readEntries();
+      const ranked = await ranker.recall(entries, request.query, request.limit);
       return {
-        items: rankMemoryEntries(entries, request.query, request.limit).map(({ entry, score }) => ({
+        items: ranked.map(({ entry, score }) => ({
           id: entry.id,
           text: entry.text,
           score,

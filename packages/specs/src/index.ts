@@ -850,6 +850,205 @@ export function rankMemoryEntries<T extends MemoryRankEntry>(
   return Object.freeze(scored.slice(0, limit));
 }
 
+// ── Shared semantic and hybrid memory ranking ────────────────────────────
+//
+// A host that owns an embedding provider can fuse a cosine similarity ranking
+// with the shared BM25 ranking through Reciprocal Rank Fusion, so every host
+// combines lexical and semantic evidence the same way. The embedder is
+// injected and only ever receives text; vectors are cached per text for the
+// lifetime of the ranker so a repeated recall embeds each entry once. A host
+// without an embedder gets the deterministic lexical ranker unchanged.
+
+export const MEMORY_RRF_K = 60;
+
+export interface MemoryEmbedder {
+  embed(
+    texts: readonly string[],
+  ): Promise<readonly (readonly number[])[]> | readonly (readonly number[])[];
+}
+
+export interface MemoryRecallRanker {
+  readonly mode: 'lexical' | 'hybrid';
+  recall<T extends MemoryRankEntry>(
+    entries: readonly T[],
+    query: string,
+    limit: number,
+  ): Promise<readonly MemoryRankedEntry<T>[]>;
+}
+
+function isMemoryVector(value: unknown): value is readonly number[] {
+  return Array.isArray(value) && value.length > 0
+    && value.every((entry: unknown) => typeof entry === 'number' && Number.isFinite(entry));
+}
+
+/**
+ * Cosine similarity between two equal-length non-empty finite numeric vectors.
+ * A zero-norm vector has similarity 0.
+ */
+export function memoryVectorSimilarity(left: readonly number[], right: readonly number[]): number {
+  if (!isMemoryVector(left) || !isMemoryVector(right) || left.length !== right.length) {
+    throw new TypeError('memoryVectorSimilarity needs two equal-length non-empty finite numeric vectors');
+  }
+  let dot = 0;
+  let leftNorm = 0;
+  let rightNorm = 0;
+  for (let at = 0; at < left.length; at += 1) {
+    const l = left[at] as number;
+    const r = right[at] as number;
+    dot += l * r;
+    leftNorm += l * l;
+    rightNorm += r * r;
+  }
+  const denominator = Math.sqrt(leftNorm) * Math.sqrt(rightNorm);
+  return denominator === 0 ? 0 : dot / denominator;
+}
+
+/**
+ * Rank entries by cosine similarity between `queryVector` and the vector
+ * stored under each entry id. Entries without a vector or with a mismatched
+ * dimension are skipped, non-positive similarities are omitted, ties break on
+ * ascending id and the result is truncated to `limit`. The query vector must
+ * be a non-empty finite numeric vector.
+ */
+export function rankMemoryEntriesBySimilarity<T extends MemoryRankEntry>(
+  entries: readonly T[],
+  vectors: ReadonlyMap<string, readonly number[]>,
+  queryVector: readonly number[],
+  limit: number,
+): readonly MemoryRankedEntry<T>[] {
+  if (!isMemoryVector(queryVector)) {
+    throw new TypeError('rankMemoryEntriesBySimilarity needs a non-empty finite query vector');
+  }
+  if (entries.length === 0 || !(limit >= 1)) return Object.freeze([]);
+  const scored: Array<MemoryRankedEntry<T>> = [];
+  for (const entry of entries) {
+    const vector = vectors.get(entry.id);
+    if (!isMemoryVector(vector) || vector.length !== queryVector.length) continue;
+    const score = memoryVectorSimilarity(queryVector, vector);
+    if (score > 0) scored.push(Object.freeze({ entry, score }));
+  }
+  scored.sort((left, right) => (right.score - left.score)
+    || (left.entry.id < right.entry.id ? -1 : left.entry.id > right.entry.id ? 1 : 0));
+  return Object.freeze(scored.slice(0, limit));
+}
+
+/**
+ * Fuse the shared BM25 ranking and the cosine ranking of the same entries with
+ * Reciprocal Rank Fusion: an entry at 1-based rank `r` in a list contributes
+ * `1 / (rrfK + r)`, so an entry ranked by both lists sums both contributions.
+ * Entries ranked by neither are omitted; ties break on ascending id and the
+ * result is truncated to `limit`. `rrfK` must be a positive finite number and
+ * the query vector a non-empty finite numeric vector.
+ */
+export function rankMemoryEntriesHybrid<T extends MemoryRankEntry>(
+  entries: readonly T[],
+  query: string,
+  vectors: ReadonlyMap<string, readonly number[]>,
+  queryVector: readonly number[],
+  limit: number,
+  rrfK: number = MEMORY_RRF_K,
+): readonly MemoryRankedEntry<T>[] {
+  if (typeof rrfK !== 'number' || !Number.isFinite(rrfK) || rrfK <= 0) {
+    throw new TypeError('rankMemoryEntriesHybrid rrfK must be a positive finite number');
+  }
+  if (!isMemoryVector(queryVector)) {
+    throw new TypeError('rankMemoryEntriesHybrid needs a non-empty finite query vector');
+  }
+  if (entries.length === 0 || !(limit >= 1)) return Object.freeze([]);
+  const lexical = rankMemoryEntries(entries, query, entries.length);
+  const semantic = rankMemoryEntriesBySimilarity(entries, vectors, queryVector, entries.length);
+  const scores = new Map<T, number>();
+  const addRanks = (ranked: readonly MemoryRankedEntry<T>[]): void => {
+    for (let index = 0; index < ranked.length; index += 1) {
+      const row = ranked[index] as MemoryRankedEntry<T>;
+      scores.set(row.entry, (scores.get(row.entry) ?? 0) + 1 / (rrfK + index + 1));
+    }
+  };
+  addRanks(lexical);
+  addRanks(semantic);
+  const fused: Array<MemoryRankedEntry<T>> = [];
+  for (const [entry, score] of scores) fused.push(Object.freeze({ entry, score }));
+  fused.sort((left, right) => (right.score - left.score)
+    || (left.entry.id < right.entry.id ? -1 : left.entry.id > right.entry.id ? 1 : 0));
+  return Object.freeze(fused.slice(0, limit));
+}
+
+function parseRankerOptions(options: unknown): MemoryEmbedder | null {
+  if (options === undefined) return null;
+  if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+    throw new TypeError('memory recall ranker options must be an object');
+  }
+  const record = options as Record<string, unknown>;
+  const unknown = Object.keys(record).filter((key) => key !== 'embedder');
+  if (unknown.length > 0) {
+    throw new TypeError(`memory recall ranker options have unknown fields: ${unknown.join(', ')}`);
+  }
+  const candidate = record.embedder;
+  if (candidate === undefined || candidate === null) return null;
+  if (typeof candidate !== 'object' || Array.isArray(candidate)
+    || typeof (candidate as { embed?: unknown }).embed !== 'function') {
+    throw new TypeError('memory recall ranker embedder must provide embed(texts)');
+  }
+  return candidate as MemoryEmbedder;
+}
+
+/**
+ * Create a host-shared recall ranker. With no embedder the ranker is the
+ * deterministic lexical (`BM25`) ranker; with an embedder it is `hybrid`
+ * (`BM25` + cosine fused through RRF). The embedder receives only the missing
+ * texts of a recall (query plus entry texts) and every returned vector is
+ * validated and cached by text, so a malformed provider response refuses the
+ * recall with a `TypeError` instead of silently mis-ranking.
+ */
+export function createMemoryRecallRanker(options?: unknown): MemoryRecallRanker {
+  const embedder = parseRankerOptions(options);
+  if (embedder === null) {
+    return Object.freeze({
+      mode: 'lexical' as const,
+      recall: async <T extends MemoryRankEntry>(entries: readonly T[], query: string, limit: number) =>
+        rankMemoryEntries(entries, query, limit),
+    });
+  }
+  const cache = new Map<string, readonly number[]>();
+  let dimensions: number | null = null;
+  const embedMissing = async (texts: readonly string[]): Promise<void> => {
+    const missing: string[] = [];
+    for (const text of texts) {
+      if (!cache.has(text) && !missing.includes(text)) missing.push(text);
+    }
+    if (missing.length === 0) return;
+    const produced: unknown = await embedder.embed(Object.freeze(missing));
+    if (!Array.isArray(produced) || produced.length !== missing.length) {
+      throw new TypeError('memory embedder must return one vector per input text');
+    }
+    for (let index = 0; index < missing.length; index += 1) {
+      const vector: unknown = produced[index];
+      if (!isMemoryVector(vector)) {
+        throw new TypeError('memory embedder must return non-empty finite numeric vectors');
+      }
+      if (dimensions === null) dimensions = vector.length;
+      else if (vector.length !== dimensions) {
+        throw new TypeError('memory embedder vectors must share one dimension');
+      }
+      cache.set(missing[index] as string, Object.freeze([...vector]));
+    }
+  };
+  return Object.freeze({
+    mode: 'hybrid' as const,
+    recall: async <T extends MemoryRankEntry>(entries: readonly T[], query: string, limit: number) => {
+      if (entries.length === 0 || !(limit >= 1)) return Object.freeze([]);
+      await embedMissing([query, ...entries.map((entry) => entry.text)]);
+      const queryVector = cache.get(query) as readonly number[];
+      const vectors = new Map<string, readonly number[]>();
+      for (const entry of entries) {
+        const vector = cache.get(entry.text);
+        if (vector !== undefined) vectors.set(entry.id, vector);
+      }
+      return rankMemoryEntriesHybrid(entries, query, vectors, queryVector, limit);
+    },
+  });
+}
+
 export interface PolicyDecision {
   allow: boolean;
   reason?: string;

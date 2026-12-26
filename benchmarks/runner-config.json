@@ -203,7 +203,12 @@
       "baseline": "true",
       "reader_prompt": "default",
       "reader_prompt_ablation": "false",
-      "judge_gold_probe": "false"
+      "judge_gold_probe": "false",
+      "retrieval_mode": "lexical",
+      "retrieval_ablation": "false",
+      "embedding_model": "embedding-3",
+      "embedding_max_total_tokens": "1000000",
+      "embedding_max_batch": "64"
     }
   },
   "floors": {

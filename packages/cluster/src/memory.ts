@@ -10,7 +10,8 @@
 // Every handler answers a plain value that the cluster envelope wraps; backend
 // faults are named refusals (`E_CLUSTER_MEMORY_FAILED`) rather than a 500.
 
-import { MEMORY_LIMITS, rankMemoryEntries } from '@agentix-e/operon-specs';
+import { MEMORY_LIMITS, createMemoryRecallRanker } from '@agentix-e/operon-specs';
+import type { MemoryEmbedder, MemoryRecallRanker } from '@agentix-e/operon-specs';
 import { ClusterError, CLUSTER_ERRORS } from './errors.js';
 import { digestOf } from './hash.js';
 import type { PortContext, PortHandler } from './types.js';
@@ -88,6 +89,9 @@ export interface ClusterMemoryBackend {
 
 export interface ClusterMemoryPortsOptions {
   readonly backend?: ClusterMemoryBackend;
+  // Optional embedding provider for the built-in ledger backend: when present
+  // recall fuses BM25 with cosine similarity through RRF.
+  readonly embedder?: MemoryEmbedder;
 }
 
 export interface ClusterMemoryDisclosureEntry {
@@ -280,7 +284,7 @@ interface LedgerEntry {
  * entries behind an idempotent token. It is the default so the cluster memory
  * routes are usable without a host store.
  */
-function ledgerBackend(): ClusterMemoryBackend {
+function ledgerBackend(ranker: MemoryRecallRanker): ClusterMemoryBackend {
   const scopes = new Map<string, { readonly entries: Map<string, LedgerEntry>; readonly byText: Map<string, string>; readonly erasedTokens: Set<string> }>();
   const scopeFor = (request: { readonly tenant: string | null; readonly agentId: string }) => {
     const key = `${request.tenant ?? ''}\u0000${request.agentId}`;
@@ -291,11 +295,12 @@ function ledgerBackend(): ClusterMemoryBackend {
     }
     return scope;
   };
-  const recall: ClusterMemoryBackend['recall'] = (request) => {
+  const recall: ClusterMemoryBackend['recall'] = async (request) => {
     const scope = scopeFor(request);
     const candidates = [...scope.entries.values()].filter((entry) =>
       request.visibility === null || entry.visibility === request.visibility);
-    return Object.freeze(rankMemoryEntries(candidates, request.query, request.limit).map(({ entry, score }) => Object.freeze({
+    const ranked = await ranker.recall(candidates, request.query, request.limit);
+    return Object.freeze(ranked.map(({ entry, score }) => Object.freeze({
       id: entry.id,
       text: entry.text,
       score,
@@ -332,18 +337,33 @@ function ledgerBackend(): ClusterMemoryBackend {
   return Object.freeze({ recall, propose, erase });
 }
 
+function memoryRanker(embedder: unknown): MemoryRecallRanker {
+  try {
+    return createMemoryRecallRanker(embedder === undefined ? undefined : { embedder });
+  } catch (error) {
+    throw new ClusterError(CLUSTER_ERRORS.CONFIG, 'cluster memory embedder must provide embed(texts)', {
+      cause: String(error),
+    });
+  }
+}
+
 function parseOptions(options: unknown): ClusterMemoryBackend {
-  if (options === undefined) return ledgerBackend();
-  if (!isPlainObject(options) || !hasOnlyKeys(options, ['backend'])) {
-    throw new ClusterError(CLUSTER_ERRORS.CONFIG, 'cluster memory options accept only a backend');
+  if (options === undefined) return ledgerBackend(createMemoryRecallRanker());
+  if (!isPlainObject(options) || !hasOnlyKeys(options, ['backend', 'embedder'])) {
+    throw new ClusterError(CLUSTER_ERRORS.CONFIG, 'cluster memory options accept only a backend and an embedder');
   }
   const backend = options.backend;
-  if (backend === undefined) return ledgerBackend();
-  if (!isPlainObject(backend) || typeof backend.recall !== 'function' || typeof backend.propose !== 'function'
-    || (backend.erase !== undefined && typeof backend.erase !== 'function')) {
-    throw new ClusterError(CLUSTER_ERRORS.CONFIG, 'cluster memory backend provides recall(request) and propose(request)');
+  if (backend !== undefined) {
+    if (options.embedder !== undefined && options.embedder !== null) {
+      throw new ClusterError(CLUSTER_ERRORS.CONFIG, 'cluster memory embedder applies to the built-in ledger backend');
+    }
+    if (!isPlainObject(backend) || typeof backend.recall !== 'function' || typeof backend.propose !== 'function'
+      || (backend.erase !== undefined && typeof backend.erase !== 'function')) {
+      throw new ClusterError(CLUSTER_ERRORS.CONFIG, 'cluster memory backend provides recall(request) and propose(request)');
+    }
+    return backend as unknown as ClusterMemoryBackend;
   }
-  return backend as unknown as ClusterMemoryBackend;
+  return ledgerBackend(memoryRanker(options.embedder));
 }
 
 /**

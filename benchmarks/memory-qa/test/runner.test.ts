@@ -4,7 +4,7 @@ import {
   MEMORY_QA_JUDGE_AUDIT_PROBES, parseLocomo, parseLongMemEval, runMemoryQa,
 } from '../dist/index.js';
 import type {
-  LoCoMoConversation, LongMemEvalCase, MemoryQaChat, MemoryQaMessage,
+  LoCoMoConversation, LongMemEvalCase, MemoryQaChat, MemoryQaEmbedder, MemoryQaMessage,
 } from '../dist/index.js';
 
 type StubCall = { readonly messages: readonly MemoryQaMessage[]; readonly maxTokens: number | undefined };
@@ -467,4 +467,231 @@ test('LongMemEval reader ablation, strict diagnostics and judge gold probes', as
   assert.equal(strictLocomoSummary.readerPromptAblation?.secondary, 'default');
   assert.equal(strictLocomoSummary.readerPromptAblation?.secondaryExact.correct, 4);
   assert.equal(strictLocomoSummary.readerPromptAblation?.paired.rightOnly, 4);
+});
+
+function semanticLocomoFixture(): readonly LoCoMoConversation[] {
+  return parseLocomo([{
+    sample_id: 'conv-semantic',
+    conversation: {
+      session_1_date_time: '1 May 2023',
+      session_1: [
+        { dia_id: 'D1:1', speaker: 'Alice', text: 'I visited Paris last spring.' },
+        { dia_id: 'D1:2', speaker: 'Bob', text: 'The soup was salty.' },
+      ],
+    },
+    qa: [
+      {
+        question: 'Which European capital did they see during the trip?',
+        answer: 'Paris', evidence: ['D1:1'], category: 1,
+      },
+      { question: 'How did the soup taste?', answer: 'salty', evidence: ['D1:2'], category: 4 },
+      { question: 'What color is the sky?', answer: 'blue', evidence: [], category: 4 },
+    ],
+  }]);
+}
+
+function semanticLocomoRespond(messages: readonly MemoryQaMessage[]): string {
+  const user = messages[1]?.content ?? '';
+  if (user.includes('European capital')) {
+    return user.includes('visited Paris') ? 'Paris' : 'No information available.';
+  }
+  if (user.includes('How did the soup taste?')) {
+    return user.includes('salty') ? 'salty' : 'No information available.';
+  }
+  return 'No information available.';
+}
+
+function semanticEmbedder(counter: { calls: number }): MemoryQaEmbedder {
+  return {
+    async embed(texts) {
+      counter.calls += 1;
+      return texts.map((text) => (
+        text.includes('European capital') || text.includes('visited Paris')
+          || text.includes('went to Paris')
+          ? [1, 0]
+          : [0.2, 0.98]
+      ));
+    },
+  };
+}
+
+function semanticLongMemRespond(messages: readonly MemoryQaMessage[]): string {
+  const user = messages[messages.length - 1]?.content ?? '';
+  if (user.startsWith('Memory entries:') && user.includes('European capital')) {
+    return user.includes('went to Paris') ? 'Paris' : 'No information available.';
+  }
+  return longMemEvalRespond(messages);
+}
+
+function semanticLongMemEvalFixture(): readonly LongMemEvalCase[] {
+  return parseLongMemEval([{
+    question_id: 'ku-sem',
+    question_type: 'knowledge-update',
+    question: 'Which European capital did they see during the trip?',
+    answer: 'Paris',
+    question_date: '2023/06/01 (Thu) 00:58',
+    haystack_dates: ['2023/05/25 (Thu) 20:21'],
+    haystack_session_ids: ['s1'],
+    haystack_sessions: [[{ role: 'user', content: 'I went to Paris last spring.' }]],
+    answer_session_ids: ['s1'],
+  }]);
+}
+
+test('memory-qa validates retrieval mode and embedder options', async () => {
+  const chat = makeStub(() => 'x');
+  const conversations = locomoFixture();
+  const bad = async (options: unknown): Promise<void> => {
+    assert.equal(await asyncCodeOf(() => runMemoryQa(options)), 'E_MEMORY_QA_INPUT');
+  };
+  await bad({ chat, locomo: { conversations }, retrievalMode: 'semantic' });
+  await bad({ chat, locomo: { conversations }, retrievalMode: 'hybrid' });
+  await bad({ chat, locomo: { conversations }, retrievalAblation: true });
+  await bad({ chat, locomo: { conversations }, embedder: {} });
+  await bad({ chat, locomo: { conversations }, embedder: 'x' });
+  await bad({ chat, locomo: { conversations }, embedder: [] });
+  await bad({ chat, locomo: { conversations }, retrievalAblation: 'yes' });
+  const lexical = await runMemoryQa({
+    chat,
+    locomo: { conversations, limit: 1, baseline: false },
+    embedder: null,
+  });
+  assert.equal(lexical.config.retrievalMode, 'lexical');
+  assert.equal(lexical.config.retrievalAblation, false);
+  assert.equal(lexical.locomo!.retrievalAblation, null);
+});
+
+test('LoCoMo retrieval ablation pairs lexical and hybrid recall over identical entries', async () => {
+  const counter = { calls: 0 };
+  const embedder = semanticEmbedder(counter);
+  const chat = makeStub(semanticLocomoRespond);
+  const report = await runMemoryQa({
+    chat,
+    locomo: { conversations: semanticLocomoFixture(), limit: 3, baseline: false },
+    retrievalMode: 'lexical',
+    retrievalAblation: true,
+    embedder,
+  });
+  assert.equal(report.config.retrievalMode, 'lexical');
+  assert.equal(report.config.retrievalAblation, true);
+  const locomo = report.locomo!;
+  assert.equal(locomo.exact.correct, 1);
+  assert.equal(locomo.readerPromptAblation, null);
+  assert.ok(Math.abs(locomo.meanEvidenceRecall - 1 / 3) < 1e-12);
+  const ablation = locomo.retrievalAblation!;
+  assert.equal(ablation.secondary, 'hybrid');
+  assert.equal(ablation.secondaryExact.correct, 2);
+  assert.ok(Math.abs(ablation.secondaryMeanF1 - 2 / 3) < 1e-12);
+  assert.ok(Math.abs(ablation.secondaryMeanEvidenceRecall - 2 / 3) < 1e-12);
+  assert.equal(ablation.paired.leftOnly, 0);
+  assert.equal(ablation.paired.rightOnly, 1);
+  assert.equal(ablation.paired.pValue, 1);
+  const first = locomo.items[0]!;
+  assert.deepEqual(first.retrievedIds, []);
+  assert.deepEqual(first.pairedRetrievedIds, ['D1:1', 'D1:2']);
+  assert.equal(first.pairedEvidenceRecall, 1);
+  assert.equal(first.pairedPrediction, 'Paris');
+  assert.equal(first.pairedF1, 1);
+  assert.equal(first.pairedExact, true);
+  assert.equal(first.pairedCorrect, true);
+  assert.equal(locomo.items[2]!.pairedEvidenceRecall, 0);
+  // One embedding request per question: entry vectors are cached across recalls.
+  assert.equal(counter.calls, 3);
+
+  const hybridReport = await runMemoryQa({
+    chat: makeStub(semanticLocomoRespond),
+    locomo: { conversations: semanticLocomoFixture(), limit: 3, baseline: false },
+    retrievalMode: 'hybrid',
+    retrievalAblation: true,
+    embedder: semanticEmbedder({ calls: 0 }),
+  });
+  const hybrid = hybridReport.locomo!;
+  assert.equal(hybrid.exact.correct, 2);
+  assert.equal(hybrid.retrievalAblation!.secondary, 'lexical');
+  assert.equal(hybrid.retrievalAblation!.secondaryExact.correct, 1);
+  assert.equal(hybrid.retrievalAblation!.paired.leftOnly, 1);
+  assert.equal(hybrid.retrievalAblation!.paired.rightOnly, 0);
+  assert.ok(Math.abs(hybrid.retrievalAblation!.secondaryMeanF1 - 1 / 3) < 1e-12);
+  assert.ok(Math.abs(hybrid.retrievalAblation!.secondaryMeanEvidenceRecall - 1 / 3) < 1e-12);
+
+  const plainHybrid = await runMemoryQa({
+    chat: makeStub(semanticLocomoRespond),
+    locomo: { conversations: semanticLocomoFixture(), limit: 3, baseline: false },
+    retrievalMode: 'hybrid',
+    embedder: semanticEmbedder({ calls: 0 }),
+  });
+  assert.equal(plainHybrid.locomo!.exact.correct, 2);
+  assert.equal(plainHybrid.locomo!.retrievalAblation, null);
+});
+
+test('LongMemEval retrieval ablation pairs lexical and hybrid recall over identical sessions', async () => {
+  const report = await runMemoryQa({
+    chat: makeStub(semanticLongMemRespond),
+    longmemeval: { cases: semanticLongMemEvalFixture(), kuLimit: 1, absLimit: 0 },
+    retrievalMode: 'lexical',
+    retrievalAblation: true,
+    embedder: semanticEmbedder({ calls: 0 }),
+  });
+  const lme = report.longmemeval!;
+  assert.equal(lme.overall.correct, 0);
+  assert.equal(lme.answerableFalseAbstention, 1);
+  assert.equal(lme.meanSessionRecall, 0);
+  const ablation = lme.retrievalAblation!;
+  assert.equal(ablation.secondary, 'hybrid');
+  assert.equal(ablation.secondaryOverall.correct, 1);
+  assert.equal(ablation.secondaryKnowledgeUpdate.correct, 1);
+  assert.equal(ablation.secondaryAbstention.n, 0);
+  assert.equal(ablation.secondaryMeanSessionRecall, 1);
+  assert.equal(ablation.paired.leftOnly, 0);
+  assert.equal(ablation.paired.rightOnly, 1);
+  assert.equal(ablation.paired.pValue, 1);
+  const item = lme.items[0]!;
+  assert.deepEqual(item.retrievedIds, []);
+  assert.deepEqual(item.pairedRetrievedIds, ['s1:0']);
+  assert.equal(item.pairedSessionRecall, 1);
+  assert.equal(item.pairedPrediction, 'Paris');
+  assert.equal(item.pairedCorrect, true);
+
+  const hybridReport = await runMemoryQa({
+    chat: makeStub(semanticLongMemRespond),
+    longmemeval: { cases: semanticLongMemEvalFixture(), kuLimit: 1, absLimit: 0 },
+    retrievalMode: 'hybrid',
+    retrievalAblation: true,
+    embedder: semanticEmbedder({ calls: 0 }),
+  });
+  const hybrid = hybridReport.longmemeval!;
+  assert.equal(hybrid.overall.correct, 1);
+  assert.equal(hybrid.retrievalAblation!.secondary, 'lexical');
+  assert.equal(hybrid.retrievalAblation!.secondaryOverall.correct, 0);
+  assert.equal(hybrid.retrievalAblation!.secondaryKnowledgeUpdate.correct, 0);
+  assert.equal(hybrid.retrievalAblation!.secondaryMeanSessionRecall, 0);
+  assert.equal(hybrid.retrievalAblation!.paired.leftOnly, 1);
+  assert.equal(hybrid.retrievalAblation!.paired.rightOnly, 0);
+
+  // An abstention case exercises the abstention slice of the paired summary.
+  const abstentionReport = await runMemoryQa({
+    chat: makeStub(semanticLongMemRespond),
+    longmemeval: {
+      cases: parseLongMemEval([{
+        question_id: 'dog_name_abs',
+        question_type: 'single-session-user',
+        question: 'What is my dog name?',
+        answer: 'The information provided is not enough.',
+        question_date: '2023/06/03 (Sat) 00:58',
+        haystack_dates: ['2023/05/27 (Sat) 10:00'],
+        haystack_session_ids: ['s1'],
+        haystack_sessions: [[{ role: 'user', content: 'I have a cat.' }]],
+        answer_session_ids: ['s1'],
+      }]),
+      kuLimit: 0,
+      absLimit: 1,
+    },
+    retrievalMode: 'lexical',
+    retrievalAblation: true,
+    embedder: semanticEmbedder({ calls: 0 }),
+  });
+  const abstention = abstentionReport.longmemeval!;
+  assert.equal(abstention.abstention.n, 1);
+  assert.equal(abstention.abstention.correct, 1);
+  assert.equal(abstention.retrievalAblation!.secondaryAbstention.n, 1);
+  assert.equal(abstention.retrievalAblation!.secondaryAbstention.correct, 1);
 });

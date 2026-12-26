@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createChatClient } from '../../packages/skills/dist/index.js';
+import { createChatClient, createEmbeddingClient } from '../../packages/skills/dist/index.js';
 import {
   MEMORY_QA_JUDGE_AUDIT_PROBES, MEMORY_QA_SOURCES, parseJsonText, parseLocomo,
   parseLongMemEval, runMemoryQa, verifySourceBytes,
@@ -85,6 +85,32 @@ const readerPrompt = option('--reader-prompt', 'default');
 if (readerPrompt !== 'default' && readerPrompt !== 'strict') {
   throw new Error('--reader-prompt must be default or strict');
 }
+const retrievalMode = option('--retrieval-mode', 'lexical');
+if (retrievalMode !== 'lexical' && retrievalMode !== 'hybrid') {
+  throw new Error('--retrieval-mode must be lexical or hybrid');
+}
+const retrievalAblation = boolOption('--retrieval-ablation', false);
+let embedder = null;
+let embeddingClient = null;
+if (retrievalMode === 'hybrid' || retrievalAblation) {
+  const zhipuKey = process.env.ZHIPU_API_KEY;
+  if (typeof zhipuKey !== 'string' || zhipuKey.trim() === '') {
+    throw new Error('ZHIPU_API_KEY is required for hybrid retrieval on the runner');
+  }
+  embeddingClient = createEmbeddingClient({
+    model: option('--embedding-model', process.env.OPERON_EMBED_MODEL ?? 'embedding-3'),
+    baseUrl: option('--embedding-base-url', process.env.OPERON_EMBED_BASE_URL ?? 'https://open.bigmodel.cn/api/paas/v4'),
+    apiKey: zhipuKey,
+    maxBatch: intOption('--embedding-max-batch', 64, 1, 2048),
+    maxRetries: envInt('OPERON_EMBED_MAX_RETRIES', 4, 0),
+    baseDelayMs: envInt('OPERON_EMBED_BASE_DELAY_MS', 250, 0),
+    maxDelayMs: envInt('OPERON_EMBED_MAX_DELAY_MS', 8000, 1),
+    timeoutMs: envInt('OPERON_EMBED_TIMEOUT_MS', 30000, 1),
+    maxTotalTokens: intOption('--embedding-max-total-tokens', 1000000, 1, 100000000),
+    maxResponseBytes: 8388608,
+  });
+  embedder = { embed: async (texts) => await embeddingClient.embed([...texts]) };
+}
 const options = {
   chat,
   model,
@@ -95,6 +121,9 @@ const options = {
   readerPrompt,
   readerPromptAblation: boolOption('--reader-prompt-ablation', false),
   judgeGoldProbe: boolOption('--judge-gold-probe', false),
+  retrievalMode,
+  retrievalAblation,
+  ...(embedder === null ? {} : { embedder }),
 };
 const baseline = boolOption('--baseline', true);
 
@@ -121,6 +150,11 @@ fs.mkdirSync(path.dirname(outputPath), { recursive: true });
 fs.writeFileSync(outputPath, `${JSON.stringify(report, null, 2)}\n`);
 const summary = {
   schema: report.schema,
+  retrieval: {
+    mode: retrievalMode,
+    ablation: retrievalAblation,
+    embedding: embeddingClient === null ? null : embeddingClient.stats(),
+  },
   datasetPins: {
     locomo: MEMORY_QA_SOURCES.locomo.sha256,
     longmemevalOracle: MEMORY_QA_SOURCES.longmemevalOracle.sha256,
@@ -136,6 +170,7 @@ const summary = {
     answerableAbstained: report.locomo.answerableAbstained,
     unanswerableAnswered: report.locomo.unanswerableAnswered,
     readerPromptAblation: report.locomo.readerPromptAblation,
+    retrievalAblation: report.locomo.retrievalAblation,
     baseline: report.locomo.baseline,
     paired: report.locomo.paired,
   },
@@ -154,6 +189,7 @@ const summary = {
     abstentionOverAnswered: report.longmemeval.abstentionOverAnswered,
     judgeGoldAcceptance: report.longmemeval.judgeGoldAcceptance,
     readerPromptAblation: report.longmemeval.readerPromptAblation,
+    retrievalAblation: report.longmemeval.retrievalAblation,
     baseline: report.longmemeval.baseline,
     paired: report.longmemeval.paired,
   },
