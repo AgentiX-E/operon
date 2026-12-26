@@ -225,11 +225,11 @@
       "model": "deepseek-chat",
       "temperature": "0",
       "max_tokens_per_call": "512",
-      "system_prompt": "",
+      "system_prompt": "@tool_discipline",
       "tool_choice": "",
       "timeout_ms": "45000",
       "price_per_million_tokens": "2",
-      "holdout_prompt": "upstream"
+      "holdout_prompt": "describe"
     }
   },
   "floors": {

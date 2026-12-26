@@ -51,9 +51,9 @@ on:
         default: '512'
         type: string
       system_prompt:
-        description: 'Optional system prompt text or @tool_discipline (empty = no system message)'
+        description: 'Optional system prompt text or preset (@tool_discipline, @tool_discipline_strict; empty = no system message)'
         required: false
-        default: ''
+        default: '@tool_discipline'
         type: string
       tool_choice:
         description: 'Per-request tool_choice: auto, none, required (empty = client default)'
@@ -63,7 +63,7 @@ on:
       holdout_prompt:
         description: 'Holdout turn prompt: upstream (official text) or describe (names newly available functions)'
         required: false
-        default: 'upstream'
+        default: 'describe'
         type: string
       timeout_ms:
         description: 'Per-request timeout in milliseconds'
