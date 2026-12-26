@@ -60,3 +60,14 @@ export type {
   SkillLensDeltaCell, SkillLensExtractionEfficacy, SkillLensTargetEvolvability,
   SkillLensStageMetrics,
 } from './skilllens-metrics.js';
+export {
+  SKILLLENS_STAGE_SCHEMA, SKILLLENS_STAGE_DOMAIN, SKILLLENS_STAGE_EXTRACTORS,
+  SKILLLENS_SKILL_MIN_CHARS, SKILLLENS_SKILL_MAX_CHARS, SKILLLENS_STAGE_BRIEF,
+  normalizeSkillLensStageExtractor, buildSkillLensExtractionMessages,
+  skillLensExtractionDigest, normalizeExtractedSkill, composeSkillSystemPrompt,
+  buildSkillLensStageCells, buildSkillLensStageReport,
+} from './skilllens-stage.js';
+export type {
+  SkillLensStageExtractor, SkillLensExtractionMessage, ExtractedSkill,
+  SkillLensStageCellInput, SkillLensStageReport,
+} from './skilllens-stage.js';

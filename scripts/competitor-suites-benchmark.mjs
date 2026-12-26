@@ -70,9 +70,20 @@ if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
 }
 const maxRequests = positiveInt('maxRequests', option('--max-requests', process.env.OPERON_LLM_MAX_REQUESTS ?? '900'));
 const maxTotalTokens = positiveInt('maxTotalTokens', option('--max-total-tokens', process.env.OPERON_LLM_MAX_TOTAL_TOKENS ?? '5000000'));
-const systemPrompt = suites.resolveCompetitorSystemPrompt(
+const baseSystemPrompt = suites.resolveCompetitorSystemPrompt(
   option('--system-prompt', process.env.OPERON_BFCL_SYSTEM_PROMPT ?? ''),
 );
+let skillExtractor;
+try {
+  skillExtractor = suites.normalizeSkillLensStageExtractor(
+    option('--skill-extractor', process.env.OPERON_SKILL_EXTRACTOR ?? 'none'),
+  );
+} catch (error) {
+  console.error(error.message);
+  process.exit(2);
+}
+let systemPrompt = baseSystemPrompt;
+let skillStage = null;
 const rawToolChoice = option('--tool-choice', process.env.OPERON_BFCL_TOOL_CHOICE ?? '').trim();
 if (rawToolChoice !== '' && !['auto', 'none', 'required'].includes(rawToolChoice)) {
   console.error('--tool-choice must be auto, none or required');
@@ -89,8 +100,7 @@ if (!['off', 'nudge'].includes(completionGuard)) {
   console.error('--completion-guard must be off or nudge');
   process.exit(2);
 }
-const systemPromptHash = systemPrompt === null
-  ? null : createHash('sha256').update(systemPrompt).digest('hex');
+
 function retryOption(name, raw, fallback, minimum) {
   if (raw === undefined || raw === '') return fallback;
   const value = Number(raw);
@@ -111,30 +121,36 @@ const pool = JSON.parse(poolRaw);
 const poolSha256 = createHash('sha256').update(poolRaw).digest('hex');
 const dataset = bfcl.loadBfclMultiTurnDataset(datasetRoot);
 
-const config = {
-  suite,
-  pool: poolFile,
-  poolSha256,
-  dataset: datasetRoot,
-  limit,
-  pricePerMillionTokensCny,
-  model,
-  baseUrl,
-  timeoutMs,
-  maxTokensPerCall: maxTokens,
-  temperature,
-  maxRequests,
-  maxTotalTokens,
-  maxRetries,
-  baseDelayMs,
-  maxDelayMs,
-  systemPrompt,
-  systemPromptHash,
-  toolChoice,
-  holdoutPrompt,
-  completionGuard,
-  counts: dataset.counts,
-  functionDocs: dataset.functionDocs,
+const buildConfig = () => {
+  const systemPromptHash = systemPrompt === null
+    ? null : createHash('sha256').update(systemPrompt).digest('hex');
+  return {
+    suite,
+    pool: poolFile,
+    poolSha256,
+    dataset: datasetRoot,
+    limit,
+    pricePerMillionTokensCny,
+    model,
+    baseUrl,
+    timeoutMs,
+    maxTokensPerCall: maxTokens,
+    temperature,
+    maxRequests,
+    maxTotalTokens,
+    maxRetries,
+    baseDelayMs,
+    maxDelayMs,
+    systemPrompt,
+    systemPromptHash,
+    toolChoice,
+    holdoutPrompt,
+    completionGuard,
+    skillExtractor: skillExtractor ?? 'none',
+    skillStage,
+    counts: dataset.counts,
+    functionDocs: dataset.functionDocs,
+  };
 };
 
 let report;
@@ -143,10 +159,49 @@ if (apiKey.trim() === '') {
     schema: 'operon.benchmark.competitor-suites/v1',
     status: 'not-run',
     reason: 'DEEPSEEK_API_KEY is not set',
-    config,
+    config: buildConfig(),
     result: null,
   };
 } else {
+  if (skillExtractor !== null) {
+    // One extraction call under its own tiny budget: the extractor reads the
+    // public domain brief and returns the skill text that is appended to the
+    // baseline system prompt for every arm request.
+    const extractorChat = pkg.createChatClient({
+      provider: 'deepseek',
+      model,
+      baseUrl,
+      apiKey,
+      timeoutMs,
+      maxTokens: 1024,
+      temperature: 0,
+      responseFormat: false,
+      maxRequests: 2,
+      maxTotalTokens: 20000,
+      maxRetries,
+      baseDelayMs,
+      maxDelayMs,
+    });
+    const reply = await extractorChat.chat(
+      suites.buildSkillLensExtractionMessages(skillExtractor)
+        .map((message) => ({ role: message.role, content: message.content })),
+      { maxTokens: 1024, temperature: 0, responseFormat: false },
+    );
+    const skill = suites.normalizeExtractedSkill(reply.content);
+    systemPrompt = suites.composeSkillSystemPrompt(baseSystemPrompt, skill.text);
+    const stats = extractorChat.stats();
+    skillStage = {
+      schema: suites.SKILLLENS_STAGE_SCHEMA,
+      extractor: skillExtractor,
+      extractionDigest: suites.skillLensExtractionDigest(skillExtractor),
+      skill: skill.text,
+      skillChars: skill.chars,
+      skillDigest: skill.digest,
+      extractionRequests: stats.requests,
+      extractionTokens: stats.totalTokens,
+    };
+  }
+  const config = buildConfig();
   const client = pkg.createToolCallClient({
     provider: 'deepseek',
     model,
