@@ -62,6 +62,7 @@ export {
   normalizeAccessMapping, buildAccessDisclosure, assertAccessDisclosure, validateDisclosureAnnotations,
   requestAccessReleaseTask, accessReleaseValidator,
   HITL_TASK_KINDS, HITL_TASK_STATUSES, HITL_HUB_DEFAULTS, HITL_DECISION_RULES, createHitlHub,
+  hitlTaskAcknowledged,
   ASK_DECISION_SCHEMA, buildAskTask, openAskTask, askDecisionValidator, askTaskView,
   HITL_SERVER_DEFAULTS, encodeHitlEvent, createHitlHttpServer,
   API_SKILL_CHAT_SCHEMA, API_SKILL_PLANNER_PROMPT, API_SKILL_PLANNER_REMINDER,

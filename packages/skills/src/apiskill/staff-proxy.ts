@@ -15,8 +15,9 @@ import { hash } from '../hash.js';
 import {
   API_SKILL_ERRORS, ProxyError, inputError, isObject, deepFreeze,
 } from './internal.js';
+import { hitlTaskAcknowledged } from './hitl-hub.js';
 import type {
-  CredentialGate, StaffProxy, StaffProxyClient, StaffProxyMetrics,
+  CredentialGate, StaffProxy, StaffProxyClient, StaffProxyHitlHub, StaffProxyMetrics,
 } from '../types.js';
 
 export const API_SKILL_STAFF_PROXY_SCHEMA = 'operon.apiskill.staff-proxy/v1';
@@ -460,6 +461,13 @@ export function createStaffProxy(options: unknown = {}): StaffProxy {
     audit: (): ReadonlyArray<Record<string, unknown>> =>
       (gateCandidate.audit as () => ReadonlyArray<Record<string, unknown>>)(),
   };
+  const rawHub: unknown = options.hub;
+  if (rawHub !== undefined
+    && (!isObject(rawHub) || typeof rawHub.open !== 'function' || typeof rawHub.get !== 'function')) {
+    throw inputError('staff proxy hub needs an open and a get method');
+  }
+  const hub = rawHub === undefined ? null : rawHub as unknown as StaffProxyHitlHub;
+  const pendingHitl = new Map<string, { interruptId: string; taskId: string }>();
   const sessions = new Map<unknown, StaffProxySession>();
   const auditLog: Record<string, unknown>[] = [];
   const counters = {
@@ -488,6 +496,22 @@ export function createStaffProxy(options: unknown = {}): StaffProxy {
     const outcome = gate.attempt({ sessionId: input.sessionId, principal: input.principal, token: input.token });
     if (outcome.admitted !== true) {
       sessions.delete(input.sessionId);
+      if (hub !== null && outcome.status === 'hitl') {
+        const task = outcome.task as { interruptId: string; instruction: unknown };
+        const hubTask = hub.open({
+          kind: CREDENTIAL_REAUTH_TASK_KIND,
+          subjectDigest: hash({
+            sessionId: input.sessionId, principal: input.principal, interruptId: task.interruptId,
+          }),
+          prompt: { instruction: task.instruction },
+          binding: {
+            sessionId: input.sessionId, principal: input.principal, interruptId: task.interruptId,
+          },
+          requestedBy: input.principal,
+        });
+        pendingHitl.set(input.sessionId as string, { interruptId: task.interruptId, taskId: hubTask.id });
+        return Object.freeze({ ok: false, ...outcome, taskId: hubTask.id });
+      }
       return Object.freeze({ ok: false, ...outcome });
     }
     const sessionId = input.sessionId as string;
@@ -501,6 +525,17 @@ export function createStaffProxy(options: unknown = {}): StaffProxy {
   }
 
   function submitCredential(input: unknown = {}): Readonly<Record<string, unknown>> {
+    if (hub !== null && isObject(input) && typeof input.sessionId === 'string') {
+      const pending = pendingHitl.get(input.sessionId);
+      if (pending !== undefined && pending.interruptId === input.interruptId) {
+        if (!hitlTaskAcknowledged(hub.get(pending.taskId))) {
+          throw new ProxyError(API_SKILL_ERRORS.PROXY_CREDENTIAL_HITL,
+            'credential-reauth task must be acknowledged in the HITL hub before the credential is submitted',
+            { taskId: pending.taskId });
+        }
+        pendingHitl.delete(input.sessionId);
+      }
+    }
     const outcome = gate.submitCredential(input);
     sessions.delete((input as { sessionId?: unknown }).sessionId);
     return outcome;

@@ -509,6 +509,11 @@ export interface CredentialGate {
   audit(): ReadonlyArray<Record<string, unknown>>;
 }
 
+export interface StaffProxyHitlHub {
+  open(task: Record<string, unknown>): { id: string };
+  get(taskId: string): HitlTask | null;
+}
+
 export interface StaffProxy {
   open(input: { sessionId: string; principal: string; token: string; runId?: string }): Readonly<Record<string, unknown>>;
   submitCredential(input: { sessionId: string; interruptId: string; credential: string; by: string }): Readonly<Record<string, unknown>>;
@@ -633,9 +638,11 @@ export interface HitlCancelReason {
   at: number;
 }
 
+export type HitlTaskKind = 'release' | 'ask' | 'authorization' | 'credential-reauth';
+
 export interface HitlTask {
   id: string;
-  kind: 'release' | 'ask' | 'authorization';
+  kind: HitlTaskKind;
   title: string;
   status: 'open' | 'answered' | 'cancelled' | 'expired';
   revision: number;
@@ -669,7 +676,7 @@ export type HitlEventsOutcome =
 
 export interface HitlHub {
   open(task: {
-    kind: 'release' | 'ask' | 'authorization';
+    kind: HitlTaskKind;
     subjectDigest: string;
     title?: string;
     revision?: number;

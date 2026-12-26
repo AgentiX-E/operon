@@ -99,7 +99,7 @@ function httpStream(url: string, headers: http.OutgoingHttpHeaders = {}): Promis
 }
 
 test('HITL_HUB validates configuration and refuses malformed tasks', () => {
-  assert.deepEqual(HITL_TASK_KINDS, ['release', 'ask', 'authorization']);
+  assert.deepEqual(HITL_TASK_KINDS, ['release', 'ask', 'authorization', 'credential-reauth']);
   assert.equal(Object.isFrozen(HITL_TASK_KINDS), true);
   assert.deepEqual(HITL_TASK_STATUSES, ['open', 'answered', 'cancelled', 'expired']);
   assert.equal(HITL_HUB_DEFAULTS.maxTasks, 512);

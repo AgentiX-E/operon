@@ -19,10 +19,10 @@ import { API_SKILL_ERRORS, deepFreeze, inputError, isObject } from './internal.j
 import { assertAccessDisclosure, validateDisclosureAnnotations } from './access-disclosure.js';
 import type {
   HitlCancelReason, HitlDecisionSchema, HitlEvent, HitlEventsOutcome, HitlHub, HitlOutcome,
-  HitlRecordedAnswer, HitlTask,
+  HitlRecordedAnswer, HitlTask, HitlTaskKind,
 } from '../types.js';
 
-export const HITL_TASK_KINDS = Object.freeze(['release', 'ask', 'authorization']);
+export const HITL_TASK_KINDS = Object.freeze(['release', 'ask', 'authorization', 'credential-reauth']);
 export const HITL_TASK_STATUSES = Object.freeze(['open', 'answered', 'cancelled', 'expired']);
 export const HITL_HUB_DEFAULTS = Object.freeze({ maxTasks: 512 });
 export const HITL_DECISION_RULES = Object.freeze({
@@ -38,9 +38,13 @@ export const HITL_DECISION_RULES = Object.freeze({
     allowed: Object.freeze(['approve', 'reject']),
     reasonRequiredFor: Object.freeze(['reject']),
   }),
+  'credential-reauth': Object.freeze({
+    allowed: Object.freeze(['acknowledge', 'reject']),
+    reasonRequiredFor: Object.freeze(['reject']),
+  }),
 });
 
-type HitlTaskKind = 'release' | 'ask' | 'authorization';
+
 type HitlTaskStatus = 'open' | 'answered' | 'cancelled' | 'expired';
 
 interface DecisionRuleSet {
@@ -127,6 +131,17 @@ function decisionSchemaOf(kind: HitlTaskKind, schema: unknown): DecisionRuleSet 
     throw inputError('decisionSchema.reasonRequiredFor must list allowed verdicts');
   }
   return { allowed, reasonRequiredFor };
+}
+
+/**
+ * True only when a task exists, is in the `answered` state and its recorded
+ * verdict is `acknowledge`. A missing, open, cancelled or rejected task is
+ * never an acknowledgement.
+ */
+export function hitlTaskAcknowledged(task: HitlTask | null | undefined): boolean {
+  if (task === null || task === undefined) return false;
+  if (task.status !== 'answered' || task.answer === null) return false;
+  return task.answer.verdict === 'acknowledge';
 }
 
 /**
