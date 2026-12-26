@@ -73,6 +73,8 @@ export {
   HTTP_TRANSPORT_DEFAULTS, HTTP_TRANSPORT_METRICS_SCHEMA, createHttpTransport,
   API_SKILL_TOOL_CALL_SCHEMA, TOOL_CALL_DEFAULTS, TOOL_CHOICES, TOOL_CALL_CONTENT_LIMITS, normalizeOpenAITools,
   createToolCallClient, toolCallArgumentText, toolCallContentProblem,
+  JUDGE_PORT_DESCRIPTOR_SCHEMA, JUDGE_AUDIT_FAILURES, RELEASE_JUDGE_AUDIT_DEFAULTS,
+  wilsonUpperBound, judgeDescriptorDigest, normalizeJudgeEvidence, normalizeIntervalEvidence, auditJudgeEvidence,
   catalogGrantImpact, createApiSkillLifecycle,
 } from './apiskill/index.js';
 

@@ -387,6 +387,68 @@ export interface ApiSkillEvaluationTraceEntry {
   error: string | null;
 }
 
+export interface ApiSkillJudgeCalibration {
+  kappa: number;
+  n: number;
+  falseAccepts: number;
+  positionFlipRate: number;
+  abstainRate?: number;
+}
+
+export interface ApiSkillJudgeEvidence {
+  schema: 'operon.apiskill.judge-port/1';
+  id: string;
+  promptVersion: string;
+  promptTemplateHash: string;
+  modes: Array<'path' | 'answer'>;
+  outputs: Array<'correct' | 'incorrect' | 'unresolved'>;
+  digest: string;
+  calibration: ApiSkillJudgeCalibration;
+}
+
+export interface ApiSkillEvaluationInterval {
+  delta: number;
+  low: number;
+  high: number;
+  method: 'paired-bootstrap';
+  resamples: number;
+}
+
+export type JudgeAuditFailure =
+  | 'judge-identity' | 'judge-calibration' | 'judge-position' | 'judge-false-accept' | 'judge-significance';
+
+export interface JudgeAuditGate {
+  minKappa: number;
+  minAuditN: number;
+  maxPositionFlipRate: number;
+  maxFalseAcceptUpper: number;
+  requireSignificance: boolean;
+}
+
+export interface JudgeAuditOptions {
+  minKappa?: number;
+  minAuditN?: number;
+  maxPositionFlipRate?: number;
+  maxFalseAcceptUpper?: number;
+  requireSignificance?: boolean;
+}
+
+export interface JudgeAuditChecks {
+  identity: boolean;
+  calibration: boolean;
+  position: boolean;
+  falseAccept: boolean;
+  significance: boolean;
+}
+
+export interface JudgeAuditResult {
+  ok: boolean;
+  code: 'E_JUDGE_AUDIT_FAILED' | null;
+  checks: JudgeAuditChecks;
+  failures: JudgeAuditFailure[];
+  gate: JudgeAuditGate;
+}
+
 export interface ApiSkillEvaluation {
   schema: 'operon.apiskill.evaluation/v1';
   pass: boolean;
@@ -398,6 +460,8 @@ export interface ApiSkillEvaluation {
   trace: ApiSkillEvaluationTraceEntry[];
   outputs: Record<string, Record<string, unknown>>;
   digest: string;
+  judge?: ApiSkillJudgeEvidence;
+  interval?: ApiSkillEvaluationInterval;
 }
 
 export interface StaffProxyClient {
@@ -486,6 +550,7 @@ export interface ApiSkillReleaseChangeSet {
   evaluation: Record<string, unknown>;
   networkWhitelist: NetworkWhitelistItem[];
   evaluationNetwork: NetworkWhitelistItem[];
+  judgeDigest?: string;
   tenant: string | null;
   requestedBy: string;
   at: string;

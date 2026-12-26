@@ -9,6 +9,7 @@
 // pending permanent whitelist items next to the Non-Prod network it actually
 // used during evaluation.
 
+import { JUDGE_ERRORS } from '@agentix-e/operon-specs';
 import { hash } from '../hash.js';
 import {
   API_SKILL_ERRORS, ApiSkillError, inputError, isObject, deepFreeze, mapTemplateParams,
@@ -17,9 +18,12 @@ import { validateSkill } from './validate.js';
 import { API_SKILL_ENVIRONMENTS, resolveTarget } from './environment.js';
 import { projectResponse } from './projection.js';
 import { resolveStepRequest, stepSucceeded } from './arazzo-runtime.js';
+import {
+  auditJudgeEvidence, normalizeJudgeEvidence, normalizeIntervalEvidence,
+} from './judge-audit.js';
 import type {
-  ApiSkillEvaluation, ApiSkillReleaseChangeSet, ApiSkillTarget, NetworkWhitelistItem,
-  StaffProxyClient,
+  ApiSkillEvaluation, ApiSkillEvaluationInterval, ApiSkillJudgeEvidence, ApiSkillReleaseChangeSet,
+  ApiSkillTarget, NetworkWhitelistItem, StaffProxyClient,
 } from '../types.js';
 
 export const API_SKILL_EVALUATION_SCHEMA = 'operon.apiskill.evaluation/v1';
@@ -65,16 +69,40 @@ function catalogDigestOf(catalog: unknown): string {
   return hash(catalog);
 }
 
+// Judge and interval evidence enter the digest only when the evaluation
+// carries them: an evaluation without either keeps the exact legacy digest.
 function evaluationDigestOf(evaluation: ApiSkillEvaluation | Record<string, unknown>): string {
-  return hash({
-    skillDigest: evaluation.skillDigest,
-    catalogDigest: evaluation.catalogDigest,
-    environment: evaluation.environment,
-    pass: evaluation.pass,
-    error: evaluation.error ?? null,
-    trace: evaluation.trace,
-    outputs: evaluation.outputs,
-  });
+  const record = evaluation as Record<string, unknown>;
+  const canonical: Record<string, unknown> = {
+    skillDigest: record.skillDigest,
+    catalogDigest: record.catalogDigest,
+    environment: record.environment,
+    pass: record.pass,
+    error: record.error ?? null,
+    trace: record.trace,
+    outputs: record.outputs,
+  };
+  if (record.judge !== undefined) canonical.judge = record.judge;
+  if (record.interval !== undefined) canonical.interval = record.interval;
+  return hash(canonical);
+}
+
+function validJudgeEvidence(value: unknown): boolean {
+  try {
+    normalizeJudgeEvidence(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function validIntervalEvidence(value: unknown): boolean {
+  try {
+    normalizeIntervalEvidence(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function stepStatusOk(step: Record<string, unknown>, status: unknown): boolean {
@@ -199,6 +227,10 @@ export async function evaluateSkill(options: unknown = {}): Promise<ApiSkillEval
   if (!isObject(inputs)) throw inputError('evaluateSkill inputs must be an object');
   const secrets = options.secrets === undefined ? {} : options.secrets;
   if (!isObject(secrets)) throw inputError('evaluateSkill secrets must be an object');
+  const judge: ApiSkillJudgeEvidence | null = options.judge === undefined
+    ? null : normalizeJudgeEvidence(options.judge);
+  const interval: ApiSkillEvaluationInterval | null = options.interval === undefined
+    ? null : normalizeIntervalEvidence(options.interval);
 
   const skillDigest = hash(skill);
   const catalogDigest = catalogDigestOf(catalog);
@@ -296,6 +328,8 @@ export async function evaluateSkill(options: unknown = {}): Promise<ApiSkillEval
     outputs,
     digest: '',
   };
+  if (judge !== null) evaluation.judge = judge;
+  if (interval !== null) evaluation.interval = interval;
   evaluation.digest = evaluationDigestOf(evaluation);
   return deepFreeze(evaluation);
 }
@@ -305,6 +339,8 @@ export function evaluationIsCurrent(evaluation: unknown, skill: unknown, catalog
   if (!isObject(evaluation)) return false;
   if (evaluation.transport !== API_SKILL_EVALUATION_TRANSPORT) return false;
   if (typeof evaluation.digest !== 'string') return false;
+  if (evaluation.judge !== undefined && !validJudgeEvidence(evaluation.judge)) return false;
+  if (evaluation.interval !== undefined && !validIntervalEvidence(evaluation.interval)) return false;
   if (!Array.isArray(evaluation.trace) || !isObject(evaluation.outputs)) return false;
   if (evaluation.error !== null && evaluation.error !== undefined && typeof evaluation.error !== 'string') return false;
   if (evaluation.skillDigest !== hash(skill)) return false;
@@ -328,6 +364,7 @@ export function releaseManifest(changeSet: unknown): Record<string, unknown> {
     requestedBy: changeSet.requestedBy,
     at: changeSet.at,
     note: changeSet.note,
+    ...(changeSet.judgeDigest !== undefined ? { judgeDigest: changeSet.judgeDigest } : {}),
   });
 }
 
@@ -366,6 +403,10 @@ export function buildReleaseChangeSet(options: unknown = {}): ApiSkillReleaseCha
   }
   if (typeof at !== 'string' || at === '') throw inputError('at must be a non-empty string');
   if (typeof note !== 'string') throw inputError('note must be a string');
+  const policy = options.policy === undefined ? 'legacy' : options.policy;
+  if (policy !== 'legacy' && policy !== 'audited') {
+    throw inputError('policy must be legacy or audited');
+  }
   validateSkill(skill, catalog);
   const skillDoc = skill as SkillDoc;
   const catalogDoc = catalog as CatalogDoc;
@@ -389,6 +430,20 @@ export function buildReleaseChangeSet(options: unknown = {}): ApiSkillReleaseCha
   if (prodBase === null) {
     throw new ReleaseError(API_SKILL_ERRORS.NOT_PROD, 'catalog has no prod base URL to whitelist');
   }
+  if (policy === 'audited') {
+    const audit = auditJudgeEvidence(
+      evaluation, options.judgeAudit === undefined ? {} : options.judgeAudit,
+    );
+    if (!audit.ok) {
+      throw new ReleaseError(JUDGE_ERRORS.E_JUDGE_AUDIT_FAILED, 'release requires an audited judge', {
+        failures: audit.failures,
+        checks: audit.checks,
+      });
+    }
+  }
+  const judgeEvidence = isObject(evaluation.judge) ? evaluation.judge : null;
+  const judgeDigest = judgeEvidence !== null && typeof judgeEvidence.digest === 'string'
+    ? judgeEvidence.digest : null;
 
   const skillDigest = hash(skill);
   const operations = skillDoc.steps.map((step) => ({
@@ -425,6 +480,7 @@ export function buildReleaseChangeSet(options: unknown = {}): ApiSkillReleaseCha
     evaluation: evaluationSummary,
     networkWhitelist,
     evaluationNetwork,
+    ...(judgeDigest === null ? {} : { judgeDigest }),
     tenant,
     requestedBy,
     at,
@@ -441,6 +497,7 @@ export function buildReleaseChangeSet(options: unknown = {}): ApiSkillReleaseCha
     evaluation: manifest.evaluation,
     networkWhitelist: manifest.networkWhitelist,
     evaluationNetwork: manifest.evaluationNetwork,
+    ...(judgeDigest === null ? {} : { judgeDigest }),
     tenant: manifest.tenant,
     requestedBy: manifest.requestedBy,
     at: manifest.at,

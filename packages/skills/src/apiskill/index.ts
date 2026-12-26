@@ -39,6 +39,10 @@ export {
   API_SKILL_RELEASE_TASK_KIND, createReleaseHub, requestRelease, decideRelease,
 } from './release-review.js';
 export {
+  JUDGE_PORT_DESCRIPTOR_SCHEMA, JUDGE_AUDIT_FAILURES, RELEASE_JUDGE_AUDIT_DEFAULTS,
+  wilsonUpperBound, judgeDescriptorDigest, normalizeJudgeEvidence, normalizeIntervalEvidence, auditJudgeEvidence,
+} from './judge-audit.js';
+export {
   API_SKILL_FACT_SCHEMA, API_SKILL_FACT_KINDS, evaluatedFact, releaseRequestedFact, releaseApprovedFact,
   validateApiSkillFact, reduceApiSkillFacts, materializeApiSkillWhitelist,
 } from './facts.js';
