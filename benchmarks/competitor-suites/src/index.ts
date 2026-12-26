@@ -62,12 +62,16 @@ export type {
 } from './skilllens-metrics.js';
 export {
   SKILLLENS_STAGE_SCHEMA, SKILLLENS_STAGE_DOMAIN, SKILLLENS_STAGE_EXTRACTORS,
+  SKILLLENS_STAGE_EXPERIENCE_MODES, SKILLLENS_EXTRACTOR_MODEL_MAX_CHARS,
   SKILLLENS_SKILL_MIN_CHARS, SKILLLENS_SKILL_MAX_CHARS, SKILLLENS_STAGE_BRIEF,
-  normalizeSkillLensStageExtractor, buildSkillLensExtractionMessages,
+  normalizeSkillLensStageExtractor, normalizeSkillLensExtractorModel,
+  normalizeSkillLensStageExperience, buildSkillLensRolloutSummary,
+  buildSkillLensExtractionMessages,
   skillLensExtractionDigest, normalizeExtractedSkill, composeSkillSystemPrompt,
   buildSkillLensStageCells, buildSkillLensStageReport,
 } from './skilllens-stage.js';
 export type {
-  SkillLensStageExtractor, SkillLensExtractionMessage, ExtractedSkill,
+  SkillLensStageExtractor, SkillLensStageExperience, SkillLensRolloutSummary,
+  SkillLensExperienceInput, SkillLensExtractionMessage, ExtractedSkill,
   SkillLensStageCellInput, SkillLensStageReport,
 } from './skilllens-stage.js';

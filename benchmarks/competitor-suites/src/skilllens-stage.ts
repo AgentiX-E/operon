@@ -31,6 +31,19 @@ export const SKILLLENS_STAGE_EXTRACTORS = Object.freeze(['e1-procedure', 'e2-che
 
 export type SkillLensStageExtractor = (typeof SKILLLENS_STAGE_EXTRACTORS)[number];
 
+/**
+ * What the extractor reads besides its pinned instruction: the public brief
+ * alone (`brief`), or the brief plus a digest of the target model's own
+ * rollout outcomes (`rollout-summary`, no task ids). The second mode is the
+ * first step from a domain description to observed experience.
+ */
+export const SKILLLENS_STAGE_EXPERIENCE_MODES = Object.freeze(['brief', 'rollout-summary'] as const);
+
+export type SkillLensStageExperience = (typeof SKILLLENS_STAGE_EXPERIENCE_MODES)[number];
+
+/** Upper bound on an extractor model id; provider ids are much shorter. */
+export const SKILLLENS_EXTRACTOR_MODEL_MAX_CHARS = 128;
+
 /** An extracted skill shorter than this carries no usable procedure. */
 export const SKILLLENS_SKILL_MIN_CHARS = 60;
 
@@ -81,6 +94,17 @@ export interface SkillLensExtractionMessage {
   readonly content: string;
 }
 
+export interface SkillLensRolloutSummary {
+  readonly text: string;
+  readonly digest: string;
+  readonly failureTypes: Readonly<Record<string, number>>;
+}
+
+export interface SkillLensExperienceInput {
+  readonly mode: unknown;
+  readonly summary?: unknown;
+}
+
 export interface ExtractedSkill {
   readonly text: string;
   readonly chars: number;
@@ -118,24 +142,158 @@ export function normalizeSkillLensStageExtractor(raw: unknown): SkillLensStageEx
   return trimmed as SkillLensStageExtractor;
 }
 
-/** The two messages sent to the extractor model: pinned instruction plus public brief. */
-export function buildSkillLensExtractionMessages(raw: unknown): readonly SkillLensExtractionMessage[] {
+/**
+ * Normalize a dispatch/CLI extractor model id: blank, null or undefined means
+ * the extractor shares the target model (the coupled setting); any other
+ * value must be a short non-empty string and is kept verbatim after trimming.
+ */
+export function normalizeSkillLensExtractorModel(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'string') throw inputError('skill extractor model must be a string');
+  const trimmed = raw.trim();
+  if (trimmed === '') return null;
+  if (trimmed.length > SKILLLENS_EXTRACTOR_MODEL_MAX_CHARS) {
+    throw inputError('skill extractor model is too long', {
+      chars: trimmed.length, maximum: SKILLLENS_EXTRACTOR_MODEL_MAX_CHARS,
+    });
+  }
+  return trimmed;
+}
+
+/** Normalize the extraction-input mode; blank or missing means `brief`. */
+export function normalizeSkillLensStageExperience(raw: unknown): SkillLensStageExperience {
+  if (raw === undefined || raw === null) return 'brief';
+  if (typeof raw !== 'string') throw inputError('skill experience mode must be a string');
+  const trimmed = raw.trim();
+  if (trimmed === '' || trimmed === 'brief') return 'brief';
+  if (!(SKILLLENS_STAGE_EXPERIENCE_MODES as readonly string[]).includes(trimmed)) {
+    throw inputError(`unknown skill experience mode ${trimmed}`, {
+      modes: [...SKILLLENS_STAGE_EXPERIENCE_MODES],
+    });
+  }
+  return trimmed as SkillLensStageExperience;
+}
+
+function countOf(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw inputError(`${label} must be a non-negative integer`, { label });
+  }
+  return value;
+}
+
+const ROLLOUT_FAILURE_EXAMPLE_MAX_CHARS = 200;
+
+/**
+ * Reduce one completed competitor-suite report (or its `result`) to a
+ * deterministic digest of what the target model actually did: pass/fail
+ * counts per category, failure-type counts and one truncated error example
+ * per failure type. Task ids, tokens and raw states are omitted on purpose:
+ * the digest is an experience summary the extractor may read, not a copy of
+ * the held-out items. A malformed report is refused instead of summarised.
+ */
+export function buildSkillLensRolloutSummary(raw: unknown): SkillLensRolloutSummary {
+  if (!isPlainObject(raw)) throw inputError('rollout summary report must be an object');
+  const result = isPlainObject(raw.result) ? raw.result : raw;
+  const arm = result.arm;
+  if (!isPlainObject(arm)) throw inputError('rollout summary report needs a result.arm object');
+  const categories = arm.categories;
+  if (!isPlainObject(categories)) throw inputError('rollout summary arm needs a categories object');
+  const failures = arm.failures;
+  if (!Array.isArray(failures)) throw inputError('rollout summary arm needs a failures array');
+
+  const attempted = countOf(arm.attempted, 'arm.attempted');
+  const passed = countOf(arm.passed, 'arm.passed');
+  const failed = countOf(arm.failed, 'arm.failed');
+  const notRun = countOf(arm.notRun, 'arm.notRun');
+  const accuracy = arm.accuracy;
+  if (accuracy !== null && (typeof accuracy !== 'number' || !Number.isFinite(accuracy))) {
+    throw inputError('arm.accuracy must be a finite number or null');
+  }
+  const accuracyText = accuracy === null ? 'n/a' : accuracy.toFixed(4);
+
+  const lines: string[] = [
+    'Rollout outcome summary of the target model on the same domain (no task ids):',
+    `attempted ${attempted}, passed ${passed}, failed ${failed}, notRun ${notRun}, accuracy ${accuracyText}.`,
+  ];
+  for (const name of Object.keys(categories).sort()) {
+    const entry = categories[name];
+    if (!isPlainObject(entry)) throw inputError(`category ${name} must be an object`);
+    const total = countOf(entry.total, `categories.${name}.total`);
+    const categoryPassed = countOf(entry.passed, `categories.${name}.passed`);
+    const categoryFailed = countOf(entry.failed, `categories.${name}.failed`);
+    lines.push(`category ${name}: ${categoryPassed}/${total} passed, ${categoryFailed} failed.`);
+  }
+
+  const counts = new Map<string, number>();
+  const examples = new Map<string, string>();
+  for (let index = 0; index < failures.length; index += 1) {
+    const failure = failures[index];
+    if (!isPlainObject(failure)) throw inputError(`failures[${index}] must be an object`);
+    const type = requireString(failure.errorType, `failures[${index}].errorType`);
+    counts.set(type, (counts.get(type) ?? 0) + 1);
+    if (!examples.has(type) && Array.isArray(failure.errors) && typeof failure.errors[0] === 'string') {
+      examples.set(type, failure.errors[0].slice(0, ROLLOUT_FAILURE_EXAMPLE_MAX_CHARS));
+    }
+  }
+  const orderedTypes = [...counts.keys()]
+    .map((type) => `${String(9_999_999 - counts.get(type)!).padStart(7, '0')}\u0000${type}`)
+    .sort()
+    .map((key) => key.slice(8));
+  lines.push(orderedTypes.length === 0
+    ? 'failure types: none.'
+    : `failure types: ${orderedTypes.map((type) => `${type} x${counts.get(type)!}`).join(', ')}.`);
+  const exampleTypes = [...examples.keys()].sort();
+  if (exampleTypes.length > 0) {
+    lines.push('failure examples:');
+    for (const type of exampleTypes) lines.push(`- ${type}: ${examples.get(type)!}`);
+  }
+  const text = lines.join('\n');
+  const failureTypes: Record<string, number> = {};
+  for (const type of orderedTypes) failureTypes[type] = counts.get(type)!;
+  return Object.freeze({
+    text,
+    digest: digestOf({ schema: SKILLLENS_STAGE_SCHEMA, summary: text }),
+    failureTypes: Object.freeze(failureTypes),
+  });
+}
+
+/**
+ * The two messages sent to the extractor model: pinned instruction plus the
+ * public brief, or the brief followed by an observed rollout summary when
+ * the caller selects `rollout-summary`.
+ */
+export function buildSkillLensExtractionMessages(
+  raw: unknown,
+  experience?: unknown,
+): readonly SkillLensExtractionMessage[] {
   const extractor = normalizeSkillLensStageExtractor(raw);
   if (extractor === null) throw inputError('buildSkillLensExtractionMessages needs an extractor name');
+  const requested = isPlainObject(experience) ? experience.mode : experience;
+  const mode = normalizeSkillLensStageExperience(requested);
+  const summary = isPlainObject(experience) ? experience.summary : undefined;
+  let content = SKILLLENS_STAGE_BRIEF;
+  if (mode === 'rollout-summary') {
+    if (typeof summary !== 'string' || summary.trim() === '') {
+      throw inputError('rollout-summary experience needs a non-empty summary string');
+    }
+    content = `${SKILLLENS_STAGE_BRIEF}\n\nObserved rollout summary:\n${summary.trim()}`;
+  } else if (summary !== undefined && summary !== null && summary !== '') {
+    throw inputError('brief experience does not accept a rollout summary');
+  }
   return Object.freeze([
     Object.freeze({ role: 'system' as const, content: EXTRACTOR_INSTRUCTIONS[extractor] }),
-    Object.freeze({ role: 'user' as const, content: SKILLLENS_STAGE_BRIEF }),
+    Object.freeze({ role: 'user' as const, content }),
   ]);
 }
 
 /** SHA-256 over the canonical extraction request, so two skills are attributable to one prompt. */
-export function skillLensExtractionDigest(raw: unknown): string {
+export function skillLensExtractionDigest(raw: unknown, experience?: unknown): string {
   const extractor = normalizeSkillLensStageExtractor(raw);
   if (extractor === null) throw inputError('skillLensExtractionDigest needs an extractor name');
   return digestOf({
     schema: SKILLLENS_STAGE_SCHEMA,
     extractor,
-    messages: buildSkillLensExtractionMessages(extractor),
+    messages: buildSkillLensExtractionMessages(extractor, experience),
   });
 }
 

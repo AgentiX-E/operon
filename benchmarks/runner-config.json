@@ -231,7 +231,9 @@
       "price_per_million_tokens": "2",
       "holdout_prompt": "describe",
       "completion_guard": "off",
-      "skill_extractor": "none"
+      "skill_extractor": "none",
+      "skill_extractor_model": "",
+      "skill_experience": "brief"
     }
   },
   "floors": {

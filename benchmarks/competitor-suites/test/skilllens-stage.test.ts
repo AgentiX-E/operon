@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   COMPETITOR_SUITE_ERRORS, CompetitorSuiteError, SKILLLENS_STAGE_BRIEF, SKILLLENS_STAGE_DOMAIN,
-  SKILLLENS_STAGE_EXTRACTORS, SKILLLENS_STAGE_SCHEMA, SKILLLENS_SKILL_MAX_CHARS,
-  buildSkillLensExtractionMessages, buildSkillLensStageCells, buildSkillLensStageReport,
-  composeSkillSystemPrompt, normalizeExtractedSkill, normalizeSkillLensStageExtractor,
+  SKILLLENS_STAGE_EXPERIENCE_MODES, SKILLLENS_STAGE_EXTRACTORS, SKILLLENS_STAGE_SCHEMA,
+  SKILLLENS_EXTRACTOR_MODEL_MAX_CHARS, SKILLLENS_SKILL_MAX_CHARS,
+  buildSkillLensExtractionMessages, buildSkillLensRolloutSummary, buildSkillLensStageCells,
+  buildSkillLensStageReport, composeSkillSystemPrompt, normalizeExtractedSkill,
+  normalizeSkillLensExtractorModel, normalizeSkillLensStageExperience, normalizeSkillLensStageExtractor,
   skillLensExtractionDigest,
 } from '../dist/index.js';
 
@@ -151,4 +153,156 @@ test('buildSkillLensStageReport yields EE and TE over the delta grid', () => {
     () => buildSkillLensStageReport([]),
     (error: unknown) => codeOf(error) === COMPETITOR_SUITE_ERRORS.INPUT,
   );
+});
+
+const ROLLOUT_REPORT = {
+  schema: 'operon.benchmark.competitor-suites/v1',
+  status: 'completed',
+  result: {
+    arm: {
+      attempted: 5,
+      passed: 2,
+      failed: 3,
+      notRun: 0,
+      accuracy: 0.4,
+      categories: {
+        multi_turn_miss_param: { total: 2, passed: 1, failed: 1 },
+        multi_turn_long_context: { total: 3, passed: 1, failed: 2 },
+      },
+      failures: [
+        {
+          id: 'multi_turn_long_context_1',
+          errorType: 'multi_turn:instance_state_mismatch',
+          errors: ['Model instance for TradingBot does not match the state with ground truth instance.'],
+        },
+        { id: 'multi_turn_miss_param_1', errorType: 'multi_turn:empty_turn_model_response', errors: [42] },
+        { id: 'multi_turn_long_context_2', errorType: 'multi_turn:instance_state_mismatch' },
+      ],
+    },
+  },
+};
+
+test('normalizeSkillLensExtractorModel treats blank as coupled and bounds the id', () => {
+  assert.equal(normalizeSkillLensExtractorModel(undefined), null);
+  assert.equal(normalizeSkillLensExtractorModel(null), null);
+  assert.equal(normalizeSkillLensExtractorModel('   '), null);
+  assert.equal(normalizeSkillLensExtractorModel(' deepseek-chat '), 'deepseek-chat');
+  assert.equal(
+    normalizeSkillLensExtractorModel('m'.repeat(SKILLLENS_EXTRACTOR_MODEL_MAX_CHARS)),
+    'm'.repeat(SKILLLENS_EXTRACTOR_MODEL_MAX_CHARS),
+  );
+  assert.throws(
+    () => normalizeSkillLensExtractorModel(7),
+    (error: unknown) => codeOf(error) === COMPETITOR_SUITE_ERRORS.INPUT,
+  );
+  assert.throws(
+    () => normalizeSkillLensExtractorModel('m'.repeat(SKILLLENS_EXTRACTOR_MODEL_MAX_CHARS + 1)),
+    (error: unknown) => codeOf(error) === COMPETITOR_SUITE_ERRORS.INPUT,
+  );
+});
+
+test('normalizeSkillLensStageExperience defaults to brief and accepts rollout-summary', () => {
+  assert.deepEqual([...SKILLLENS_STAGE_EXPERIENCE_MODES], ['brief', 'rollout-summary']);
+  assert.equal(normalizeSkillLensStageExperience(undefined), 'brief');
+  assert.equal(normalizeSkillLensStageExperience(null), 'brief');
+  assert.equal(normalizeSkillLensStageExperience(''), 'brief');
+  assert.equal(normalizeSkillLensStageExperience('  brief '), 'brief');
+  assert.equal(normalizeSkillLensStageExperience(' rollout-summary '), 'rollout-summary');
+  assert.throws(
+    () => normalizeSkillLensStageExperience('traces'),
+    (error: unknown) => codeOf(error) === COMPETITOR_SUITE_ERRORS.INPUT,
+  );
+  assert.throws(
+    () => normalizeSkillLensStageExperience(12),
+    (error: unknown) => codeOf(error) === COMPETITOR_SUITE_ERRORS.INPUT,
+  );
+});
+
+test('buildSkillLensRolloutSummary digests counts and failure types without task ids', () => {
+  const summary = buildSkillLensRolloutSummary(ROLLOUT_REPORT);
+  assert.match(summary.digest, /^[0-9a-f]{64}$/);
+  assert.equal(Object.isFrozen(summary), true);
+  assert.equal(Object.isFrozen(summary.failureTypes), true);
+  assert.deepEqual({ ...summary.failureTypes }, {
+    'multi_turn:instance_state_mismatch': 2,
+    'multi_turn:empty_turn_model_response': 1,
+  });
+  assert.match(summary.text, /attempted 5, passed 2, failed 3, notRun 0, accuracy 0\.4000\./);
+  assert.match(summary.text, /category multi_turn_long_context: 1\/3 passed, 2 failed\./);
+  assert.match(summary.text, /category multi_turn_miss_param: 1\/2 passed, 1 failed\./);
+  assert.match(summary.text, /failure types: multi_turn:instance_state_mismatch x2, multi_turn:empty_turn_model_response x1\./);
+  assert.match(summary.text, /- multi_turn:instance_state_mismatch: Model instance for TradingBot/);
+  assert.doesNotMatch(summary.text, /multi_turn_long_context_1/);
+  assert.equal(buildSkillLensRolloutSummary(ROLLOUT_REPORT.result).digest, summary.digest);
+
+  const empty = buildSkillLensRolloutSummary({
+    arm: { attempted: 0, passed: 0, failed: 0, notRun: 0, accuracy: null, categories: { x: { total: 0, passed: 0, failed: 0 } }, failures: [] },
+  });
+  assert.match(empty.text, /accuracy n\/a\./);
+  assert.match(empty.text, /failure types: none\./);
+  assert.doesNotMatch(empty.text, /failure examples/);
+
+  const noErrors = buildSkillLensRolloutSummary({
+    arm: {
+      attempted: 1, passed: 0, failed: 1, notRun: 0, accuracy: 0,
+      categories: { x: { total: 1, passed: 0, failed: 1 } },
+      failures: [{ errorType: 'z' }, { errorType: 'a' }],
+    },
+  });
+  assert.match(noErrors.text, /failure types: a x1, z x1\./);
+  assert.doesNotMatch(noErrors.text, /failure examples/);
+
+  const rejects = (report: unknown) => {
+    assert.throws(
+      () => buildSkillLensRolloutSummary(report),
+      (error: unknown) => codeOf(error) === COMPETITOR_SUITE_ERRORS.INPUT,
+    );
+  };
+  rejects(null);
+  rejects({});
+  rejects({ arm: 'x' });
+  rejects({ arm: {} });
+  rejects({ arm: { categories: {}, failures: [] } });
+  rejects({ arm: { attempted: 1, passed: 1, failed: 0, notRun: 0, accuracy: 1, categories: {}, failures: 'x' } });
+  rejects({ arm: { attempted: 1, passed: 1, failed: 0, notRun: 0, accuracy: '1', categories: {}, failures: [] } });
+  rejects({ arm: { attempted: 1, passed: 1, failed: 0, notRun: 0, accuracy: 1, categories: { x: 5 }, failures: [] } });
+  rejects({ arm: { attempted: 1, passed: 1, failed: 0, notRun: 0, accuracy: 1, categories: { x: { total: -1, passed: 1, failed: 0 } }, failures: [] } });
+  rejects({ arm: { attempted: 1, passed: 1, failed: 0, notRun: 0, accuracy: 1, categories: {}, failures: [5] } });
+  rejects({ arm: { attempted: 1, passed: 1, failed: 0, notRun: 0, accuracy: 1, categories: {}, failures: [{ errors: [] }] } });
+});
+
+test('rollout-summary experience appends the digest to the brief and changes the extraction digest', () => {
+  const summary = buildSkillLensRolloutSummary(ROLLOUT_REPORT);
+  const brief = buildSkillLensExtractionMessages('e1-procedure');
+  const briefDigest = skillLensExtractionDigest('e1-procedure');
+  assert.equal(skillLensExtractionDigest('e1-procedure', 'brief'), briefDigest);
+  assert.equal(skillLensExtractionDigest('e1-procedure', { mode: 'brief', summary: null }), briefDigest);
+  assert.equal(skillLensExtractionDigest('e1-procedure', { mode: 'brief', summary: '' }), briefDigest);
+
+  const withSummary = buildSkillLensExtractionMessages('e1-procedure', {
+    mode: 'rollout-summary',
+    summary: `  ${summary.text}  `,
+  });
+  assert.equal(withSummary[1]!.content, `${SKILLLENS_STAGE_BRIEF}\n\nObserved rollout summary:\n${summary.text}`);
+  assert.notDeepEqual(withSummary, brief);
+  const summaryDigest = skillLensExtractionDigest('e1-procedure', {
+    mode: 'rollout-summary',
+    summary: summary.text,
+  });
+  assert.notEqual(summaryDigest, briefDigest);
+  assert.equal(
+    skillLensExtractionDigest('e1-procedure', { mode: 'rollout-summary', summary: summary.text }),
+    summaryDigest,
+  );
+
+  const rejects = (fn: () => unknown) => {
+    assert.throws(fn, (error: unknown) => codeOf(error) === COMPETITOR_SUITE_ERRORS.INPUT);
+  };
+  rejects(() => buildSkillLensExtractionMessages('e1-procedure', { mode: 'rollout-summary' }));
+  rejects(() => buildSkillLensExtractionMessages('e1-procedure', { mode: 'rollout-summary', summary: '  ' }));
+  rejects(() => buildSkillLensExtractionMessages('e1-procedure', { mode: 'rollout-summary', summary: 42 }));
+  rejects(() => buildSkillLensExtractionMessages('e1-procedure', { mode: 'brief', summary: 'extra' }));
+  rejects(() => buildSkillLensExtractionMessages('e1-procedure', 'rollout-summary'));
+  rejects(() => buildSkillLensExtractionMessages('e1-procedure', 'unknown-mode'));
+  rejects(() => skillLensExtractionDigest('e1-procedure', 5));
 });

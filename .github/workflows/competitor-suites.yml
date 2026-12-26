@@ -75,6 +75,16 @@ on:
         required: false
         default: 'none'
         type: string
+      skill_extractor_model:
+        description: 'Model id used only for the extraction call (empty = same model as the target); decouples extractor from target'
+        required: false
+        default: ''
+        type: string
+      skill_experience:
+        description: 'Extractor input: brief (public domain brief only) or rollout-summary (brief plus a no-id summary of a baseline rollout run on the same ids)'
+        required: false
+        default: 'brief'
+        type: string
       timeout_ms:
         description: 'Per-request timeout in milliseconds'
         required: false
@@ -169,7 +179,20 @@ jobs:
           OPERON_BFCL_HOLDOUT_PROMPT: ${{ inputs.holdout_prompt }}
           OPERON_BFCL_COMPLETION_GUARD: ${{ inputs.completion_guard }}
           OPERON_SKILL_EXTRACTOR: ${{ inputs.skill_extractor }}
-        run: node scripts/competitor-suites-benchmark.mjs --out competitor-suites-report.json
+          OPERON_SKILL_EXTRACTOR_MODEL: ${{ inputs.skill_extractor_model }}
+          OPERON_SKILL_EXPERIENCE: ${{ inputs.skill_experience }}
+          OPERON_SKILL_EXPERIENCE_REPORT: competitor-suites-baseline.json
+        run: |
+          set -euo pipefail
+          # A rollout-summary extraction reads the target's own outcome digest.
+          # Produce that baseline with the identical ids, prompt, model and
+          # budget first, without any skill stage, then extract once and run
+          # the skill arm against the same ids.
+          if [ "${OPERON_SKILL_EXPERIENCE}" = "rollout-summary" ] && [ -n "${OPERON_SKILL_EXTRACTOR}" ] && [ "${OPERON_SKILL_EXTRACTOR}" != "none" ]; then
+            OPERON_SKILL_EXTRACTOR=none OPERON_SKILL_EXTRACTOR_MODEL= OPERON_SKILL_EXPERIENCE=brief OPERON_SKILL_EXPERIENCE_REPORT= \
+              node scripts/competitor-suites-benchmark.mjs --out competitor-suites-baseline.json
+          fi
+          node scripts/competitor-suites-benchmark.mjs --out competitor-suites-report.json
 
       - name: Publish competitor suite summary
         if: always()
@@ -194,7 +217,7 @@ jobs:
                 `client: provider ${arm.client.provider}, model ${arm.client.model}, requests ${arm.client.requests}/${arm.client.maxRequests ?? 'unbounded'}, retries ${arm.client.retries ?? 0}, rateLimited ${arm.client.rateLimited ?? 0}, tokens ${arm.client.totalTokens}/${arm.client.maxTotalTokens ?? 'unbounded'}${arm.budgetError ? `; budget: ${arm.budgetError}` : ''}`);
               if (cfg.skillStage) {
                 const stage = cfg.skillStage;
-                lines.push(`skill: extractor ${stage.extractor}; extraction digest ${stage.extractionDigest}; skill ${stage.skillChars} chars digest ${stage.skillDigest}; extraction ${stage.extractionRequests} requests / ${stage.extractionTokens} tokens`);
+                lines.push(`skill: extractor ${stage.extractor}; extractor model ${stage.extractorModel}${stage.extractorModelDecoupled ? ' (decoupled)' : ' (same as target)'}; experience ${stage.experience ?? 'brief'}${stage.experienceDigest ? ` digest ${stage.experienceDigest}` : ''}; extraction digest ${stage.extractionDigest}; skill ${stage.skillChars} chars digest ${stage.skillDigest}; extraction ${stage.extractionRequests} requests / ${stage.extractionTokens} tokens`);
               }
               if (summary) {
                 lines.push(`report: passRate ${summary.passRate.toFixed(4)} (Wilson ${summary.wilsonLower.toFixed(4)}-${summary.wilsonUpper.toFixed(4)}); tokens ${summary.tokens}; costCny ${summary.costCny.toFixed(4)}; passRatePerKToken ${summary.passRatePerKToken === null ? 'n/a' : summary.passRatePerKToken.toFixed(6)}`);
@@ -218,5 +241,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: competitor-suites-report
-          path: competitor-suites-report.json
+          path: competitor-suites-*.json
           if-no-files-found: ignore

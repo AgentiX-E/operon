@@ -74,12 +74,36 @@ const baseSystemPrompt = suites.resolveCompetitorSystemPrompt(
   option('--system-prompt', process.env.OPERON_BFCL_SYSTEM_PROMPT ?? ''),
 );
 let skillExtractor;
+let extractorModel;
+let skillExperience;
+let skillExperienceReport;
 try {
   skillExtractor = suites.normalizeSkillLensStageExtractor(
     option('--skill-extractor', process.env.OPERON_SKILL_EXTRACTOR ?? 'none'),
   );
+  extractorModel = suites.normalizeSkillLensExtractorModel(
+    option('--skill-extractor-model', process.env.OPERON_SKILL_EXTRACTOR_MODEL ?? ''),
+  );
+  skillExperience = suites.normalizeSkillLensStageExperience(
+    option('--skill-experience', process.env.OPERON_SKILL_EXPERIENCE ?? 'brief'),
+  );
 } catch (error) {
   console.error(error.message);
+  process.exit(2);
+}
+skillExperienceReport = option(
+  '--skill-experience-report', process.env.OPERON_SKILL_EXPERIENCE_REPORT ?? '',
+).trim();
+if (skillExtractor === null && (extractorModel !== null || skillExperience !== 'brief' || skillExperienceReport !== '')) {
+  console.error('--skill-extractor-model and --skill-experience require --skill-extractor');
+  process.exit(2);
+}
+if (skillExperience === 'rollout-summary' && skillExperienceReport === '') {
+  console.error('--skill-experience rollout-summary needs --skill-experience-report <baseline report json>');
+  process.exit(2);
+}
+if (skillExperience === 'brief' && skillExperienceReport !== '') {
+  console.error('--skill-experience-report only applies to --skill-experience rollout-summary');
   process.exit(2);
 }
 let systemPrompt = baseSystemPrompt;
@@ -147,6 +171,8 @@ const buildConfig = () => {
     holdoutPrompt,
     completionGuard,
     skillExtractor: skillExtractor ?? 'none',
+    skillExtractorModel: extractorModel,
+    skillExperience,
     skillStage,
     counts: dataset.counts,
     functionDocs: dataset.functionDocs,
@@ -165,26 +191,37 @@ if (apiKey.trim() === '') {
 } else {
   if (skillExtractor !== null) {
     // One extraction call under its own tiny budget: the extractor reads the
-    // public domain brief and returns the skill text that is appended to the
-    // baseline system prompt for every arm request.
+    // public domain brief (plus an optional rollout summary of the target's
+    // own outcomes) and returns the skill text that is appended to the
+    // baseline system prompt for every arm request. The extractor model is
+    // decoupled from the target model when `--skill-extractor-model` is set.
+    let experience = { mode: skillExperience };
+    let experienceDigest = null;
+    if (skillExperience === 'rollout-summary') {
+      const summary = suites.buildSkillLensRolloutSummary(
+        JSON.parse(fs.readFileSync(skillExperienceReport, 'utf8')),
+      );
+      experience = { mode: skillExperience, summary: summary.text };
+      experienceDigest = summary.digest;
+    }
+    const extractionMessages = suites.buildSkillLensExtractionMessages(skillExtractor, experience);
     const extractorChat = pkg.createChatClient({
       provider: 'deepseek',
-      model,
+      model: extractorModel ?? model,
       baseUrl,
       apiKey,
       timeoutMs,
       maxTokens: 1024,
       temperature: 0,
       responseFormat: false,
-      maxRequests: 2,
-      maxTotalTokens: 20000,
+      maxRequests: 4,
+      maxTotalTokens: 60000,
       maxRetries,
       baseDelayMs,
       maxDelayMs,
     });
     const reply = await extractorChat.chat(
-      suites.buildSkillLensExtractionMessages(skillExtractor)
-        .map((message) => ({ role: message.role, content: message.content })),
+      extractionMessages.map((message) => ({ role: message.role, content: message.content })),
       { maxTokens: 1024, temperature: 0, responseFormat: false },
     );
     const skill = suites.normalizeExtractedSkill(reply.content);
@@ -193,7 +230,11 @@ if (apiKey.trim() === '') {
     skillStage = {
       schema: suites.SKILLLENS_STAGE_SCHEMA,
       extractor: skillExtractor,
-      extractionDigest: suites.skillLensExtractionDigest(skillExtractor),
+      extractorModel: extractorModel ?? model,
+      extractorModelDecoupled: extractorModel !== null,
+      experience: skillExperience,
+      experienceDigest,
+      extractionDigest: suites.skillLensExtractionDigest(skillExtractor, experience),
       skill: skill.text,
       skillChars: skill.chars,
       skillDigest: skill.digest,
