@@ -12,15 +12,17 @@ import {
   conversationEntries, inputError, longMemEvalEntries, selectLoCoMoQa, selectLongMemEvalSubset,
 } from './datasets.js';
 import {
-  buildLongMemEvalJudgePrompt, buildReaderMessages, loCoMoExactMatch, memoryQaPromptDigests,
-  pairedExactMcNemar, parseJudgeVerdict, scoreLoCoMoAnswer, summarizeBinary,
+  MEMORY_QA_ABSTENTION_PATTERN, buildLongMemEvalJudgePrompt, buildReaderMessages,
+  isMemoryQaReaderPrompt, loCoMoExactMatch, memoryQaPromptDigests, pairedExactMcNemar,
+  parseJudgeVerdict, scoreLoCoMoAnswer, summarizeBinary,
 } from './scoring.js';
 import type { LoCoMoScore, LongMemEvalJudgeInput } from './scoring.js';
 import { MEMORY_QA_ERRORS, MemoryQaError } from './types.js';
 import type {
   BinarySummary, LoCoMoCategorySummary, LoCoMoConversation, LoCoMoItemRecord, LoCoMoQa,
-  LoCoMoSummary, LongMemEvalCase, LongMemEvalItemRecord, LongMemEvalSummary, MemoryQaChat,
-  MemoryQaReport,
+  LoCoMoReaderPromptAblationSummary, LoCoMoSummary, LongMemEvalCase, LongMemEvalItemRecord,
+  LongMemEvalReaderPromptAblationSummary, LongMemEvalSummary, JudgeGoldAcceptanceSummary,
+  MemoryQaChat, MemoryQaReaderPrompt, MemoryQaReport,
 } from './types.js';
 
 export const MEMORY_QA_REPORT_SCHEMA = 'operon.benchmark.memory-qa/v1';
@@ -83,9 +85,13 @@ interface ParsedOptions {
   readonly maxTextChars: number;
   readonly readerMaxTokens: number;
   readonly judgeMaxTokens: number;
+  readonly readerPrompt: MemoryQaReaderPrompt;
+  readonly readerPromptAblation: boolean;
+  readonly judgeGoldProbe: boolean;
   readonly model: string | null;
   readonly now: () => string;
 }
+
 
 function parseLoCoMoArm(raw: unknown): LoCoMoArmOptions {
   if (!isRecord(raw)) throw inputError('locomo options must be an object');
@@ -116,8 +122,17 @@ function parseLongMemEvalArm(raw: unknown): LongMemEvalArmOptions {
 
 const OPTION_KEYS = new Set([
   'chat', 'locomo', 'longmemeval', 'retrievalLimit', 'maxTextChars',
-  'readerMaxTokens', 'judgeMaxTokens', 'model', 'now',
+  'readerMaxTokens', 'judgeMaxTokens', 'readerPrompt', 'readerPromptAblation',
+  'judgeGoldProbe', 'model', 'now',
 ]);
+
+function readerPromptOption(value: unknown): MemoryQaReaderPrompt {
+  if (value === undefined) return 'default';
+  if (!isMemoryQaReaderPrompt(value)) {
+    throw inputError('readerPrompt must be default or strict');
+  }
+  return value;
+}
 
 function parseOptions(raw: unknown): ParsedOptions {
   if (!isRecord(raw)) throw inputError('runMemoryQa needs an options object');
@@ -140,9 +155,16 @@ function parseOptions(raw: unknown): ParsedOptions {
     maxTextChars: integerOption(raw.maxTextChars, 'maxTextChars', 2000, 64, 2000),
     readerMaxTokens: integerOption(raw.readerMaxTokens, 'readerMaxTokens', 96, 1, 2048),
     judgeMaxTokens: integerOption(raw.judgeMaxTokens, 'judgeMaxTokens', 8, 1, 128),
+    readerPrompt: readerPromptOption(raw.readerPrompt),
+    readerPromptAblation: booleanOption(raw.readerPromptAblation, 'readerPromptAblation'),
+    judgeGoldProbe: booleanOption(raw.judgeGoldProbe, 'judgeGoldProbe'),
     model: modelOption(raw.model),
     now: nowOption(raw.now),
   });
+}
+
+function alternateReaderPrompt(variant: MemoryQaReaderPrompt): MemoryQaReaderPrompt {
+  return variant === 'default' ? 'strict' : 'default';
 }
 
 function meanOf(values: readonly number[]): number {
@@ -157,8 +179,9 @@ async function readAnswer(
   entries: readonly { readonly id: string; readonly text: string }[],
   question: string,
   maxTokens: number,
+  variant: MemoryQaReaderPrompt,
 ): Promise<string> {
-  const reply = await chat.chat(buildReaderMessages(entries, question), { maxTokens });
+  const reply = await chat.chat(buildReaderMessages(entries, question, variant), { maxTokens });
   return typeof reply.content === 'string' ? reply.content.trim() : String(reply.content);
 }
 
@@ -201,13 +224,26 @@ async function runLoCoMoArm(
         if (retrievedIds.includes(evidenceId)) hits += 1;
       }
       const evidenceRecall = qa.evidence.length === 0 ? 0 : hits / qa.evidence.length;
-      const prediction = await readAnswer(options.chat, items, qa.question, options.readerMaxTokens);
+      const prediction = await readAnswer(
+        options.chat, items, qa.question, options.readerMaxTokens, options.readerPrompt,
+      );
       const score: LoCoMoScore = scoreLoCoMoAnswer(qa.category, prediction, qa.answer);
       let baselinePrediction: string | null = null;
       let baselineScore: LoCoMoScore | null = null;
       if (arm.baseline) {
-        baselinePrediction = await readAnswer(options.chat, [], qa.question, options.readerMaxTokens);
+        baselinePrediction = await readAnswer(
+          options.chat, [], qa.question, options.readerMaxTokens, options.readerPrompt,
+        );
         baselineScore = scoreLoCoMoAnswer(qa.category, baselinePrediction, qa.answer);
+      }
+      let alternativePrediction: string | null = null;
+      let alternativeScore: LoCoMoScore | null = null;
+      if (options.readerPromptAblation) {
+        alternativePrediction = await readAnswer(
+          options.chat, items, qa.question, options.readerMaxTokens,
+          alternateReaderPrompt(options.readerPrompt),
+        );
+        alternativeScore = scoreLoCoMoAnswer(qa.category, alternativePrediction, qa.answer);
       }
       records.push(Object.freeze({
         id: qa.id,
@@ -225,17 +261,34 @@ async function runLoCoMoArm(
         baselineCorrect: baselineScore === null ? null : baselineScore.correct,
         baselineAbstained: baselineScore === null ? null : baselineScore.abstained,
         baselinePrediction,
+        readerAbstained: MEMORY_QA_ABSTENTION_PATTERN.test(prediction),
+        alternativePrediction,
+        alternativeF1: alternativeScore === null ? null : alternativeScore.f1,
+        alternativeExact: alternativeScore === null ? null : alternativeScore.exact,
+        alternativeCorrect: alternativeScore === null ? null : alternativeScore.correct,
       }));
     }
   }
-  return summarizeLoCoMo(records, groups.size, arm.baseline);
+  return summarizeLoCoMo(records, groups.size, {
+    baseline: arm.baseline,
+    ablation: options.readerPromptAblation,
+    readerPrompt: options.readerPrompt,
+  });
+}
+
+interface ArmSummaryOptions {
+  readonly baseline: boolean;
+  readonly ablation: boolean;
+  readonly goldProbe: boolean;
+  readonly readerPrompt: MemoryQaReaderPrompt;
 }
 
 function summarizeLoCoMo(
   records: readonly LoCoMoItemRecord[],
   conversationCount: number,
-  withBaseline: boolean,
+  summaryOptions: Readonly<Pick<ArmSummaryOptions, 'baseline' | 'ablation' | 'readerPrompt'>>,
 ): LoCoMoSummary {
+  const withBaseline = summaryOptions.baseline;
   const f1Values: number[] = [];
   const exactFlags: boolean[] = [];
   const abstentionFlags: boolean[] = [];
@@ -285,6 +338,29 @@ function summarizeLoCoMo(
   const paired = withBaseline
     ? Object.freeze(pairedExactMcNemar(correctFlags, baselineCorrect))
     : null;
+  const answerableAbstained = records.filter(
+    (record) => record.category !== 5 && record.readerAbstained,
+  ).length;
+  const unanswerableAnswered = records.filter(
+    (record) => record.category === 5 && !record.readerAbstained,
+  ).length;
+  let readerPromptAblation: LoCoMoReaderPromptAblationSummary | null = null;
+  if (summaryOptions.ablation) {
+    const altF1: number[] = [];
+    const altExact: boolean[] = [];
+    const altCorrect: boolean[] = [];
+    for (const record of records) {
+      if (record.alternativeF1 !== null) altF1.push(record.alternativeF1);
+      if (record.alternativeExact !== null) altExact.push(record.alternativeExact);
+      altCorrect.push(record.alternativeCorrect === true);
+    }
+    readerPromptAblation = Object.freeze({
+      secondary: alternateReaderPrompt(summaryOptions.readerPrompt),
+      paired: pairedExactMcNemar(correctFlags, altCorrect),
+      secondaryMeanF1: meanOf(altF1),
+      secondaryExact: summarizeBinary(altExact),
+    });
+  }
   return Object.freeze({
     sampleN: records.length,
     conversationCount,
@@ -292,6 +368,9 @@ function summarizeLoCoMo(
     exact: summarizeBinary(exactFlags),
     meanEvidenceRecall: meanOf(records.map((record) => record.evidenceRecall)),
     abstention: summarizeBinary(abstentionFlags),
+    answerableAbstained,
+    unanswerableAnswered,
+    readerPromptAblation,
     baseline,
     paired,
     byCategory: Object.freeze(byCategory),
@@ -413,7 +492,9 @@ async function runLongMemEvalArm(
     }
     const sessionRecall = item.answerSessionIds.length === 0
       ? 0 : recalledSessions / item.answerSessionIds.length;
-    const prediction = await readAnswer(options.chat, recalled.items, item.question, options.readerMaxTokens);
+    const prediction = await readAnswer(
+      options.chat, recalled.items, item.question, options.readerMaxTokens, options.readerPrompt,
+    );
     const verdict = await callJudge(options.chat, buildLongMemEvalJudgePrompt({
       questionType: item.questionType,
       question: item.question,
@@ -426,10 +507,40 @@ async function runLongMemEvalArm(
     const tokenExact = loCoMoExactMatch(prediction, item.answer);
     const judgeAcceptedTokenMismatch = verdict === true && !tokenExact;
     const judgeRejectedTokenMatch = verdict === false && tokenExact;
+    let judgeGoldAccepted: boolean | null = null;
+    if (options.judgeGoldProbe) {
+      const goldVerdict = await callJudge(options.chat, buildLongMemEvalJudgePrompt({
+        questionType: item.questionType,
+        question: item.question,
+        answer: item.answer,
+        response: item.abstention ? 'No information available.' : item.answer,
+        abstention: item.abstention,
+      }), options.judgeMaxTokens);
+      judgeGoldAccepted = goldVerdict === true;
+    }
+    let alternativePrediction: string | null = null;
+    let alternativeVerdict: boolean | null = null;
+    let alternativeCorrect: boolean | null = null;
+    if (options.readerPromptAblation) {
+      alternativePrediction = await readAnswer(
+        options.chat, recalled.items, item.question, options.readerMaxTokens,
+        alternateReaderPrompt(options.readerPrompt),
+      );
+      alternativeVerdict = await callJudge(options.chat, buildLongMemEvalJudgePrompt({
+        questionType: item.questionType,
+        question: item.question,
+        answer: item.answer,
+        response: alternativePrediction,
+        abstention: item.abstention,
+      }), options.judgeMaxTokens);
+      alternativeCorrect = alternativeVerdict === true;
+    }
     let baselinePrediction: string | null = null;
     let baselineCorrect: boolean | null = null;
     if (arm.baseline) {
-      baselinePrediction = await readAnswer(options.chat, [], item.question, options.readerMaxTokens);
+      baselinePrediction = await readAnswer(
+        options.chat, [], item.question, options.readerMaxTokens, options.readerPrompt,
+      );
       const baselineVerdict = await callJudge(options.chat, buildLongMemEvalJudgePrompt({
         questionType: item.questionType,
         question: item.question,
@@ -454,17 +565,28 @@ async function runLongMemEvalArm(
       prediction,
       baselineCorrect,
       baselinePrediction,
+      readerAbstained: MEMORY_QA_ABSTENTION_PATTERN.test(prediction),
+      judgeGoldAccepted,
+      alternativePrediction,
+      alternativeVerdict,
+      alternativeCorrect,
     }));
   }
-  return summarizeLongMemEval(records, judgeAudit, judgeInvalid, arm.baseline);
+  return summarizeLongMemEval(records, judgeAudit, judgeInvalid, {
+    baseline: arm.baseline,
+    ablation: options.readerPromptAblation,
+    goldProbe: options.judgeGoldProbe,
+    readerPrompt: options.readerPrompt,
+  });
 }
 
 function summarizeLongMemEval(
   records: readonly LongMemEvalItemRecord[],
   judgeAudit: { readonly probes: number; readonly correct: number; readonly errorRate: number; readonly invalid: number },
   judgeInvalid: number,
-  withBaseline: boolean,
+  summaryOptions: Readonly<ArmSummaryOptions>,
 ): LongMemEvalSummary {
+  const withBaseline = summaryOptions.baseline;
   const judgeAcceptedTokenMismatch = records.filter((record) => record.judgeAcceptedTokenMismatch).length;
   const judgeRejectedTokenMatch = records.filter((record) => record.judgeRejectedTokenMatch).length;
   const judgeDisagreements = judgeAcceptedTokenMismatch + judgeRejectedTokenMatch;
@@ -474,6 +596,36 @@ function summarizeLongMemEval(
   const baselineAll = records.map((record) => record.baselineCorrect === true);
   const baselineSummary = (rows: readonly LongMemEvalItemRecord[]): BinarySummary =>
     summarizeBinary(rows.map((row) => row.baselineCorrect === true));
+  const answerableFalseAbstention = kuRows.filter((row) => row.readerAbstained).length;
+  const abstentionOverAnswered = absRows.filter((row) => !row.readerAbstained).length;
+  let judgeGoldAcceptance: JudgeGoldAcceptanceSummary | null = null;
+  if (summaryOptions.goldProbe) {
+    const goldRows = records.filter((record) => record.judgeGoldAccepted !== null);
+    judgeGoldAcceptance = Object.freeze({
+      overall: summarizeBinary(goldRows.map((row) => row.judgeGoldAccepted === true)),
+      knowledgeUpdate: summarizeBinary(
+        goldRows.filter((row) => row.kind === 'knowledge-update').map((row) => row.judgeGoldAccepted === true),
+      ),
+      abstention: summarizeBinary(
+        goldRows.filter((row) => row.kind === 'abstention').map((row) => row.judgeGoldAccepted === true),
+      ),
+    });
+  }
+  let readerPromptAblation: LongMemEvalReaderPromptAblationSummary | null = null;
+  if (summaryOptions.ablation) {
+    const alternativeAll = records.map((record) => record.alternativeCorrect === true);
+    readerPromptAblation = Object.freeze({
+      secondary: alternateReaderPrompt(summaryOptions.readerPrompt),
+      paired: pairedExactMcNemar(correctAll, alternativeAll),
+      secondaryOverall: summarizeBinary(alternativeAll),
+      secondaryKnowledgeUpdate: summarizeBinary(
+        kuRows.map((row) => row.alternativeCorrect === true),
+      ),
+      secondaryAbstention: summarizeBinary(
+        absRows.map((row) => row.alternativeCorrect === true),
+      ),
+    });
+  }
   return Object.freeze({
     sampleN: records.length,
     overall: summarizeBinary(correctAll),
@@ -485,6 +637,10 @@ function summarizeLongMemEval(
     judgeDisagreements,
     judgeAcceptedTokenMismatch,
     judgeRejectedTokenMatch,
+    answerableFalseAbstention,
+    abstentionOverAnswered,
+    judgeGoldAcceptance,
+    readerPromptAblation,
     baseline: withBaseline
       ? Object.freeze({
         overall: summarizeBinary(baselineAll),
@@ -512,6 +668,9 @@ export async function runMemoryQa(rawOptions: unknown): Promise<MemoryQaReport> 
       maxTextChars: options.maxTextChars,
       readerMaxTokens: options.readerMaxTokens,
       judgeMaxTokens: options.judgeMaxTokens,
+      readerPrompt: options.readerPrompt,
+      readerPromptAblation: options.readerPromptAblation,
+      judgeGoldProbe: options.judgeGoldProbe,
       locomo: options.locomo === null
         ? null
         : Object.freeze({
@@ -527,7 +686,7 @@ export async function runMemoryQa(rawOptions: unknown): Promise<MemoryQaReport> 
           baseline: options.longmemeval.baseline,
         }),
     }),
-    prompts: memoryQaPromptDigests(),
+    prompts: memoryQaPromptDigests(options.readerPrompt),
     locomo,
     longmemeval,
     usage,

@@ -81,6 +81,10 @@ function loadPinned(filePath, sourceName) {
   return { digest, parsed };
 }
 
+const readerPrompt = option('--reader-prompt', 'default');
+if (readerPrompt !== 'default' && readerPrompt !== 'strict') {
+  throw new Error('--reader-prompt must be default or strict');
+}
 const options = {
   chat,
   model,
@@ -88,6 +92,9 @@ const options = {
   retrievalLimit: intOption('--retrieval-limit', 8, 1, 16),
   readerMaxTokens: intOption('--reader-max-tokens', 96, 1, 2048),
   judgeMaxTokens: intOption('--judge-max-tokens', 8, 1, 128),
+  readerPrompt,
+  readerPromptAblation: boolOption('--reader-prompt-ablation', false),
+  judgeGoldProbe: boolOption('--judge-gold-probe', false),
 };
 const baseline = boolOption('--baseline', true);
 
@@ -126,6 +133,9 @@ const summary = {
     exactWilson95: report.locomo.exact.wilson95,
     meanEvidenceRecall: report.locomo.meanEvidenceRecall,
     abstention: report.locomo.abstention,
+    answerableAbstained: report.locomo.answerableAbstained,
+    unanswerableAnswered: report.locomo.unanswerableAnswered,
+    readerPromptAblation: report.locomo.readerPromptAblation,
     baseline: report.locomo.baseline,
     paired: report.locomo.paired,
   },
@@ -140,6 +150,10 @@ const summary = {
     judgeDisagreements: report.longmemeval.judgeDisagreements,
     judgeAcceptedTokenMismatch: report.longmemeval.judgeAcceptedTokenMismatch,
     judgeRejectedTokenMatch: report.longmemeval.judgeRejectedTokenMatch,
+    answerableFalseAbstention: report.longmemeval.answerableFalseAbstention,
+    abstentionOverAnswered: report.longmemeval.abstentionOverAnswered,
+    judgeGoldAcceptance: report.longmemeval.judgeGoldAcceptance,
+    readerPromptAblation: report.longmemeval.readerPromptAblation,
     baseline: report.longmemeval.baseline,
     paired: report.longmemeval.paired,
   },

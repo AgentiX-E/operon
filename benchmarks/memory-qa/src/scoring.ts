@@ -10,7 +10,7 @@
 
 import { inputError, sha256Hex } from './datasets.js';
 import type {
-  BinarySummary, MemoryQaMessage, WilsonInterval,
+  BinarySummary, MemoryQaMessage, MemoryQaReaderPrompt, WilsonInterval,
 } from './types.js';
 
 const PUNCTUATION = new Set('!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~');
@@ -161,15 +161,45 @@ export const MEMORY_QA_READER_SYSTEM = 'Answer the question using only the memor
   + 'If the entries do not contain enough information to answer, reply exactly: No information available. '
   + 'For date and number questions give the shortest exact answer; otherwise keep the answer concise.';
 
+// Evidence-discipline variant tested against the default prompt with paired
+// McNemar tests. The output contract (including the exact abstention phrase)
+// is identical; only the evidence sufficiency check before answering differs.
+export const MEMORY_QA_READER_STRICT_SYSTEM = 'Answer the question using only the memory entries supplied. '
+  + 'Before answering, find an entry or entries that directly state the fact the question asks for. '
+  + 'If the entries only mention the topic, give related context, or lack the asked fact, reply exactly: '
+  + 'No information available. Do not guess, estimate, or fill gaps from outside the entries. '
+  + 'For date and number questions give the shortest exact answer; otherwise keep the answer concise.';
+
+export const MEMORY_QA_READER_PROMPTS = Object.freeze({
+  default: MEMORY_QA_READER_SYSTEM,
+  strict: MEMORY_QA_READER_STRICT_SYSTEM,
+});
+
+export const MEMORY_QA_READER_PROMPT_NAMES: readonly MemoryQaReaderPrompt[] = Object.freeze([
+  'default', 'strict',
+]);
+
+export function isMemoryQaReaderPrompt(value: unknown): value is MemoryQaReaderPrompt {
+  return value === 'default' || value === 'strict';
+}
+
+function readerSystemPrompt(variant: MemoryQaReaderPrompt): string {
+  if (!isMemoryQaReaderPrompt(variant)) {
+    throw inputError(`unknown reader prompt variant ${JSON.stringify(variant)}`);
+  }
+  return MEMORY_QA_READER_PROMPTS[variant];
+}
+
 export function buildReaderMessages(
   entries: readonly { readonly id: string; readonly text: string }[],
   question: string,
+  variant: MemoryQaReaderPrompt = 'default',
 ): readonly MemoryQaMessage[] {
   const memoryText = entries.length === 0
     ? '(no memory entries)'
     : entries.map((entry) => `[${entry.id}] ${entry.text}`).join('\n');
   return Object.freeze([
-    Object.freeze({ role: 'system', content: MEMORY_QA_READER_SYSTEM }),
+    Object.freeze({ role: 'system', content: readerSystemPrompt(variant) }),
     Object.freeze({
       role: 'user',
       content: `Memory entries:\n${memoryText}\n\nQuestion: ${question}\nAnswer:`,
@@ -232,9 +262,13 @@ export function parseJudgeVerdict(content: unknown): boolean | null {
   return null;
 }
 
-export function memoryQaPromptDigests(): Readonly<Record<string, string>> {
+export function memoryQaPromptDigests(
+  variant: MemoryQaReaderPrompt = 'default',
+): Readonly<Record<string, string>> {
   return Object.freeze({
-    readerSystem: sha256Hex(MEMORY_QA_READER_SYSTEM),
+    readerSystem: sha256Hex(readerSystemPrompt(variant)),
+    readerSystemDefault: sha256Hex(MEMORY_QA_READER_SYSTEM),
+    readerSystemStrict: sha256Hex(MEMORY_QA_READER_STRICT_SYSTEM),
     judgeKnowledgeUpdate: sha256Hex(JUDGE_KNOWLEDGE_UPDATE_TEMPLATE),
     judgeAbstention: sha256Hex(JUDGE_ABSTENTION_TEMPLATE),
   });

@@ -118,6 +118,11 @@ export interface LoCoMoItemRecord {
   readonly baselineCorrect: boolean | null;
   readonly baselineAbstained: boolean | null;
   readonly baselinePrediction: string | null;
+  readonly readerAbstained: boolean;
+  readonly alternativePrediction: string | null;
+  readonly alternativeF1: number | null;
+  readonly alternativeExact: boolean | null;
+  readonly alternativeCorrect: boolean | null;
 }
 
 export interface LoCoMoCategorySummary {
@@ -133,6 +138,29 @@ export interface PairedTestSummary {
   readonly pValue: number;
 }
 
+export type MemoryQaReaderPrompt = 'default' | 'strict';
+
+export interface LoCoMoReaderPromptAblationSummary {
+  readonly secondary: MemoryQaReaderPrompt;
+  readonly paired: PairedTestSummary;
+  readonly secondaryMeanF1: number;
+  readonly secondaryExact: BinarySummary;
+}
+
+export interface LongMemEvalReaderPromptAblationSummary {
+  readonly secondary: MemoryQaReaderPrompt;
+  readonly paired: PairedTestSummary;
+  readonly secondaryOverall: BinarySummary;
+  readonly secondaryKnowledgeUpdate: BinarySummary;
+  readonly secondaryAbstention: BinarySummary;
+}
+
+export interface JudgeGoldAcceptanceSummary {
+  readonly overall: BinarySummary;
+  readonly knowledgeUpdate: BinarySummary;
+  readonly abstention: BinarySummary;
+}
+
 export interface LoCoMoSummary {
   readonly sampleN: number;
   readonly conversationCount: number;
@@ -140,6 +168,9 @@ export interface LoCoMoSummary {
   readonly exact: BinarySummary;
   readonly meanEvidenceRecall: number;
   readonly abstention: BinarySummary;
+  readonly answerableAbstained: number;
+  readonly unanswerableAnswered: number;
+  readonly readerPromptAblation: LoCoMoReaderPromptAblationSummary | null;
   readonly baseline: {
     readonly meanF1: number;
     readonly exact: BinarySummary;
@@ -165,6 +196,11 @@ export interface LongMemEvalItemRecord {
   readonly prediction: string;
   readonly baselineCorrect: boolean | null;
   readonly baselinePrediction: string | null;
+  readonly readerAbstained: boolean;
+  readonly judgeGoldAccepted: boolean | null;
+  readonly alternativePrediction: string | null;
+  readonly alternativeVerdict: boolean | null;
+  readonly alternativeCorrect: boolean | null;
 }
 
 export interface JudgeAuditSummary {
@@ -185,6 +221,10 @@ export interface LongMemEvalSummary {
   readonly judgeDisagreements: number;
   readonly judgeAcceptedTokenMismatch: number;
   readonly judgeRejectedTokenMatch: number;
+  readonly answerableFalseAbstention: number;
+  readonly abstentionOverAnswered: number;
+  readonly judgeGoldAcceptance: JudgeGoldAcceptanceSummary | null;
+  readonly readerPromptAblation: LongMemEvalReaderPromptAblationSummary | null;
   readonly baseline: {
     readonly overall: BinarySummary;
     readonly knowledgeUpdate: BinarySummary;

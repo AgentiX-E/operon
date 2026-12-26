@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MEMORY_QA_JUDGE_TEMPLATES, MEMORY_QA_READER_SYSTEM, buildLongMemEvalJudgePrompt,
-  buildReaderMessages, loCoMoExactMatch, loCoMoTokenF1, memoryQaPromptDigests,
-  normalizeLoCoMoAnswer, pairedExactMcNemar, parseJudgeVerdict, scoreLoCoMoAnswer,
-  summarizeBinary, wilsonInterval,
+  MEMORY_QA_JUDGE_TEMPLATES, MEMORY_QA_READER_PROMPTS, MEMORY_QA_READER_PROMPT_NAMES,
+  MEMORY_QA_READER_STRICT_SYSTEM, MEMORY_QA_READER_SYSTEM, buildLongMemEvalJudgePrompt,
+  buildReaderMessages, isMemoryQaReaderPrompt, loCoMoExactMatch, loCoMoTokenF1,
+  memoryQaPromptDigests, normalizeLoCoMoAnswer, pairedExactMcNemar, parseJudgeVerdict,
+  scoreLoCoMoAnswer, summarizeBinary, wilsonInterval,
 } from '../dist/index.js';
 
 const codeOf = (fn: () => unknown): string => {
@@ -133,7 +134,27 @@ test('parseJudgeVerdict reads yes/no and flags invalid replies', () => {
 test('prompt digests are pinned', () => {
   assert.deepEqual({ ...memoryQaPromptDigests() }, {
     readerSystem: '56e93a37bf5ef5e5e7075a72df593451dd95b725bfbdd053e48c32a8700befcb',
+    readerSystemDefault: '56e93a37bf5ef5e5e7075a72df593451dd95b725bfbdd053e48c32a8700befcb',
+    readerSystemStrict: '80cdaf402e8a784ff82ca488c15d6fe5afd778ea1e1c54b08f35cc828201bb99',
     judgeKnowledgeUpdate: '183a9b3a6197ec620940f610cdc1207201ec98c1113dd633ea685cfc322fafac',
     judgeAbstention: '5c0b365a1e1d06db36377c735432b56e122ca3c428f89faf61d43a0d5a7e050b',
   });
+  assert.equal(memoryQaPromptDigests('strict').readerSystem, memoryQaPromptDigests().readerSystemStrict);
+  assert.equal(codeOf(() => memoryQaPromptDigests('bogus' as never)), 'E_MEMORY_QA_INPUT');
+});
+
+test('strict reader prompt keeps the output contract and rejects unknown variants', () => {
+  assert.deepEqual([...MEMORY_QA_READER_PROMPT_NAMES], ['default', 'strict']);
+  assert.equal(MEMORY_QA_READER_PROMPTS.default, MEMORY_QA_READER_SYSTEM);
+  assert.equal(MEMORY_QA_READER_PROMPTS.strict, MEMORY_QA_READER_STRICT_SYSTEM);
+  assert.notEqual(MEMORY_QA_READER_STRICT_SYSTEM, MEMORY_QA_READER_SYSTEM);
+  assert.ok(MEMORY_QA_READER_STRICT_SYSTEM.includes('No information available.'));
+  assert.equal(isMemoryQaReaderPrompt('default'), true);
+  assert.equal(isMemoryQaReaderPrompt('strict'), true);
+  assert.equal(isMemoryQaReaderPrompt('loose'), false);
+  assert.equal(isMemoryQaReaderPrompt(null), false);
+  const strict = buildReaderMessages([{ id: 'D1:1', text: 'blue sky' }], 'Color?', 'strict');
+  assert.equal(strict[0]?.content, MEMORY_QA_READER_STRICT_SYSTEM);
+  assert.match(strict[1]?.content ?? '', /Question: Color\?/);
+  assert.equal(codeOf(() => buildReaderMessages([], 'Q?', 'loose' as never)), 'E_MEMORY_QA_INPUT');
 });

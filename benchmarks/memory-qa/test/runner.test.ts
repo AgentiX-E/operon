@@ -173,6 +173,9 @@ test('runMemoryQa rejects malformed options with named input errors', async () =
   await bad({ chat, locomo: { conversations }, model: '' });
   await bad({ chat, locomo: { conversations }, model: 5 });
   await bad({ chat, locomo: { conversations }, now: 'tomorrow' });
+  await bad({ chat, locomo: { conversations }, readerPrompt: 'loose' });
+  await bad({ chat, locomo: { conversations }, readerPromptAblation: 'yes' });
+  await bad({ chat, locomo: { conversations }, judgeGoldProbe: 1 });
 });
 
 test('LoCoMo arm scores answers, baseline and paired statistics', async () => {
@@ -346,4 +349,122 @@ test('non-string chat content is coerced and default limits apply', async () => 
   });
   assert.equal(defaults.longmemeval?.sampleN, 3);
   assert.equal(defaults.longmemeval?.baseline, null);
+});
+
+function strictAwareLocomoRespond(messages: readonly MemoryQaMessage[]): string {
+  const system = messages[0]?.content ?? '';
+  if (system.includes('Before answering')) return 'No information available.';
+  return locomoRespond(messages);
+}
+
+function strictAwareLongMemRespond(messages: readonly MemoryQaMessage[]): string {
+  const last = messages[messages.length - 1]?.content ?? '';
+  if (last.startsWith('Memory entries:')) {
+    const strict = (messages[0]?.content ?? '').includes('Before answering');
+    if (last.includes('(no memory entries)')) return 'No information available.';
+    if (last.includes('favorite color?')) {
+      return last.includes('favorite color is blue') ? 'blue' : 'No information available.';
+    }
+    if (last.includes('Which city did I move to?')) {
+      if (!last.includes('moved to Paris')) return 'No information available.';
+      return strict ? 'No information available.' : 'Paris';
+    }
+    return 'No information available.';
+  }
+  return longMemEvalRespond(messages);
+}
+
+test('LoCoMo reader prompt ablation scores both variants on the same recalled entries', async () => {
+  const chat = makeStub(strictAwareLocomoRespond);
+  const report = await runMemoryQa({
+    chat,
+    locomo: { conversations: locomoFixture(), limit: 6, baseline: false },
+    readerPromptAblation: true,
+  });
+  const locomo = report.locomo!;
+  assert.equal(report.config.readerPrompt, 'default');
+  assert.equal(report.config.readerPromptAblation, true);
+  assert.equal(locomo.exact.correct, 4);
+  assert.equal(locomo.abstention.correct, 1);
+  // The empty-evidence category 4 item is the only answerable question whose
+  // default answer abstains; no category 5 item over-answers.
+  assert.equal(locomo.answerableAbstained, 1);
+  assert.equal(locomo.unanswerableAnswered, 0);
+  assert.equal(locomo.items[0]?.readerAbstained, false);
+  assert.equal(locomo.items[5]?.readerAbstained, true);
+  assert.equal(locomo.items[0]?.alternativePrediction, 'No information available.');
+  const ablation = locomo.readerPromptAblation!;
+  assert.equal(ablation.secondary, 'strict');
+  assert.equal(ablation.secondaryExact.correct, 0);
+  assert.equal(ablation.secondaryMeanF1, 0);
+  assert.equal(ablation.paired.leftOnly, 4);
+  assert.equal(ablation.paired.rightOnly, 0);
+  assert.equal(ablation.paired.pValue, 0.125);
+  assert.equal(chat.calls.some((call) => call.messages[0]?.content.includes('Before answering')), true);
+});
+
+test('LongMemEval reader ablation, strict diagnostics and judge gold probes', async () => {
+  const chat = makeStub(strictAwareLongMemRespond);
+  const report = await runMemoryQa({
+    chat,
+    longmemeval: { cases: longMemEvalFixture(), kuLimit: 2, absLimit: 1, baseline: false },
+    readerPromptAblation: true,
+    judgeGoldProbe: true,
+  });
+  const lme = report.longmemeval!;
+  assert.equal(report.config.judgeGoldProbe, true);
+  assert.equal(lme.overall.correct, 3);
+  assert.equal(lme.answerableFalseAbstention, 0);
+  assert.equal(lme.abstentionOverAnswered, 0);
+  assert.equal(lme.items[0]?.readerAbstained, false);
+  assert.equal(lme.items[1]?.alternativePrediction, 'No information available.');
+  assert.equal(lme.items[1]?.alternativeVerdict, false);
+  assert.equal(lme.items[1]?.alternativeCorrect, false);
+  assert.equal(lme.items[0]?.alternativeCorrect, true);
+  assert.deepEqual({ ...lme.judgeGoldAcceptance?.overall }, {
+    n: 3, correct: 3, rate: 1, wilson95: lme.judgeGoldAcceptance?.overall.wilson95,
+  });
+  assert.equal(lme.judgeGoldAcceptance?.knowledgeUpdate.correct, 2);
+  assert.equal(lme.judgeGoldAcceptance?.abstention.correct, 1);
+  assert.equal(lme.items[2]?.judgeGoldAccepted, true);
+  const ablation = lme.readerPromptAblation!;
+  assert.equal(ablation.secondary, 'strict');
+  assert.equal(ablation.secondaryOverall.correct, 2);
+  assert.equal(ablation.secondaryKnowledgeUpdate.correct, 1);
+  assert.equal(ablation.secondaryAbstention.correct, 1);
+  assert.equal(ablation.paired.leftOnly, 1);
+  assert.equal(ablation.paired.rightOnly, 0);
+  assert.equal(ablation.paired.pValue, 1);
+
+  const strictChat = makeStub(strictAwareLongMemRespond);
+  const strictReport = await runMemoryQa({
+    chat: strictChat,
+    longmemeval: { cases: longMemEvalFixture(), kuLimit: 2, absLimit: 1 },
+    readerPrompt: 'strict',
+  });
+  const strictLme = strictReport.longmemeval!;
+  assert.equal(strictReport.config.readerPrompt, 'strict');
+  assert.equal(strictReport.prompts.readerSystem, strictReport.prompts.readerSystemStrict);
+  assert.equal(strictLme.overall.correct, 2);
+  assert.equal(strictLme.answerableFalseAbstention, 1);
+  assert.equal(strictLme.abstentionOverAnswered, 0);
+  assert.equal(strictLme.judgeGoldAcceptance, null);
+  assert.equal(strictLme.readerPromptAblation, null);
+
+  const strictLocomoChat = makeStub(strictAwareLocomoRespond);
+  const strictLocomo = await runMemoryQa({
+    chat: strictLocomoChat,
+    locomo: { conversations: locomoFixture(), limit: 5, baseline: false },
+    readerPrompt: 'strict',
+    readerPromptAblation: true,
+  });
+  const strictLocomoSummary = strictLocomo.locomo!;
+  // The strict reader abstains on the four answerable categories.
+  assert.equal(strictLocomoSummary.answerableAbstained, 4);
+  assert.equal(strictLocomoSummary.unanswerableAnswered, 0);
+  assert.equal(strictLocomoSummary.exact.correct, 0);
+  assert.equal(strictLocomoSummary.abstention.correct, 1);
+  assert.equal(strictLocomoSummary.readerPromptAblation?.secondary, 'default');
+  assert.equal(strictLocomoSummary.readerPromptAblation?.secondaryExact.correct, 4);
+  assert.equal(strictLocomoSummary.readerPromptAblation?.paired.rightOnly, 4);
 });

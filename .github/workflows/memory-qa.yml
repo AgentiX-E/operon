@@ -69,6 +69,21 @@ on:
         required: false
         default: 'true'
         type: string
+      reader_prompt:
+        description: 'Reader system prompt variant: default or strict'
+        required: false
+        default: 'default'
+        type: string
+      reader_prompt_ablation:
+        description: 'Score both reader prompt variants on identical recalled entries (true/false)'
+        required: false
+        default: 'false'
+        type: string
+      judge_gold_probe:
+        description: 'Probe judge acceptance of the gold response for every item (true/false)'
+        required: false
+        default: 'false'
+        type: string
 
 permissions:
   contents: read
@@ -138,7 +153,10 @@ jobs:
             --temperature '${{ inputs.temperature }}' \
             --reader-max-tokens '${{ inputs.reader_max_tokens }}' \
             --judge-max-tokens '${{ inputs.judge_max_tokens }}' \
-            --baseline '${{ inputs.baseline }}'
+            --baseline '${{ inputs.baseline }}' \
+            --reader-prompt '${{ inputs.reader_prompt }}' \
+            --reader-prompt-ablation '${{ inputs.reader_prompt_ablation }}' \
+            --judge-gold-probe '${{ inputs.judge_gold_probe }}'
 
       - name: Upload memory-qa report
         if: always()

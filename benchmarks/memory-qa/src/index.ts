@@ -12,10 +12,11 @@ export {
 } from './datasets.js';
 export type { MemoryQaSource, LoCoMoSample, LongMemEvalSelection } from './datasets.js';
 export {
-  MEMORY_QA_ABSTENTION_PATTERN, MEMORY_QA_READER_SYSTEM, MEMORY_QA_JUDGE_TEMPLATES,
-  normalizeLoCoMoAnswer, loCoMoTokenF1, loCoMoExactMatch, scoreLoCoMoAnswer,
-  wilsonInterval, summarizeBinary, pairedExactMcNemar, buildReaderMessages,
-  buildLongMemEvalJudgePrompt, parseJudgeVerdict, memoryQaPromptDigests,
+  MEMORY_QA_ABSTENTION_PATTERN, MEMORY_QA_READER_SYSTEM, MEMORY_QA_READER_STRICT_SYSTEM,
+  MEMORY_QA_READER_PROMPTS, MEMORY_QA_READER_PROMPT_NAMES, MEMORY_QA_JUDGE_TEMPLATES,
+  isMemoryQaReaderPrompt, normalizeLoCoMoAnswer, loCoMoTokenF1, loCoMoExactMatch,
+  scoreLoCoMoAnswer, wilsonInterval, summarizeBinary, pairedExactMcNemar,
+  buildReaderMessages, buildLongMemEvalJudgePrompt, parseJudgeVerdict, memoryQaPromptDigests,
 } from './scoring.js';
 export type { LoCoMoScore, PairedTest, LongMemEvalJudgeInput } from './scoring.js';
 export {
@@ -30,5 +31,6 @@ export type {
   LongMemEvalSession, LongMemEvalCase, MemoryEntryInput, MemoryQaMessage,
   MemoryQaChatResult, MemoryQaChat, WilsonInterval, BinarySummary, LoCoMoItemRecord,
   LoCoMoCategorySummary, LoCoMoSummary, LongMemEvalItemRecord, JudgeAuditSummary,
-  LongMemEvalSummary, MemoryQaReport,
+  LongMemEvalSummary, MemoryQaReport, MemoryQaReaderPrompt, LoCoMoReaderPromptAblationSummary,
+  LongMemEvalReaderPromptAblationSummary, JudgeGoldAcceptanceSummary,
 } from './types.js';

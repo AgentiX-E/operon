@@ -200,7 +200,10 @@
       "temperature": "0",
       "reader_max_tokens": "96",
       "judge_max_tokens": "8",
-      "baseline": "true"
+      "baseline": "true",
+      "reader_prompt": "default",
+      "reader_prompt_ablation": "false",
+      "judge_gold_probe": "false"
     }
   },
   "floors": {
