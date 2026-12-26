@@ -32,6 +32,10 @@ export type {
   Resource2SkillCapabilities, Resource2SkillSmokeFixture,
 } from './resource2skill.js';
 export {
+  SKILLOPT_SEARCHQA_PAYLOAD_SCHEMA, bindSkillOptSearchQaPayload,
+} from './skillopt-payload.js';
+export type { SkillOptSearchQaRow, SkillOptSearchQaPayload } from './skillopt-payload.js';
+export {
   RRSI_LAB_SUITES, OAK_LAB_SUITES, COMPETITOR_SOURCE_REGISTRY,
   labSuiteNames, isLabSuiteSource, normalizeLabSuiteResult,
 } from './rrsi-oak.js';
@@ -51,3 +55,8 @@ export {
 export type { CompetitorExecutableSuite, SkillLensBfclSelection, SkillLensBfclRunReport } from './runner.js';
 export { COMPETITOR_PROMPT_PRESETS, resolveCompetitorSystemPrompt } from './prompts.js';
 export type { CompetitorPromptPreset } from './prompts.js';
+export { SKILL_LENS_STAGE_METRICS_SCHEMA, computeSkillLensStageMetrics } from './skilllens-metrics.js';
+export type {
+  SkillLensDeltaCell, SkillLensExtractionEfficacy, SkillLensTargetEvolvability,
+  SkillLensStageMetrics,
+} from './skilllens-metrics.js';
