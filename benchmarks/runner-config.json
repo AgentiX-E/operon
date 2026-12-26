@@ -5,6 +5,10 @@
       "promptSha256": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
       "evidence": "operon-lab/bfcl-runner-full-live-tool-discipline-deepseek-20261223.json"
     },
+    "tool_discipline_strict": {
+      "promptSha256": "ba47aae7f8f38c7ad15dcb1906785dcffcaad20dc6b0828861b64dd8fcc1d6cf",
+      "evidence": "operon-lab/competitor-suites-skilllens-bfcl30-strict-deepseek-20261226.json"
+    },
     "memory_vector_protocol": {
       "promptSha256": "603f5bf221371b88bcea145586c045c736ca6c742abd1de3c16b858d68152678",
       "evidence": "operon-lab/bfcl-agentic-vector-verbatim-protocol-v8-deepseek-20261224.json"
@@ -224,7 +228,8 @@
       "system_prompt": "",
       "tool_choice": "",
       "timeout_ms": "45000",
-      "price_per_million_tokens": "2"
+      "price_per_million_tokens": "2",
+      "holdout_prompt": "upstream"
     }
   },
   "floors": {

@@ -235,13 +235,14 @@ test('runCompetitorSuiteArm runs a matched slice and reports digest-bound record
     const result = await runCompetitorSuiteArm({
       suite: 'skilllens-bfcl', pool, items, client, limit: 2,
       systemPrompt: 'You are precise.', maxTokens: 64, temperature: 0, toolChoice: 'auto',
-      maxStepsPerTurn: 2,
+      maxStepsPerTurn: 2, holdoutPrompt: 'upstream',
     });
     assert.equal(result.schema, COMPETITOR_RUN_SCHEMA);
     assert.equal(result.suite, 'skilllens-bfcl');
     assert.equal(result.status, 'completed');
     assert.equal(result.arm.attempted, 2);
     assert.equal(result.arm.passed, 2);
+    assert.equal(result.arm.holdoutPrompt, 'upstream');
     assert.deepEqual(result.records.map((record) => record.taskId), [
       'multi_turn_long_context_1', 'multi_turn_miss_param_1',
     ]);
@@ -281,7 +282,7 @@ test('runCompetitorSuiteArm keeps failing items, budget cut-offs and option refu
     });
     const pool = rawPool(['multi_turn_long_context_1', 'multi_turn_miss_param_1']);
     const result = await runCompetitorSuiteArm({
-      suite: 'skilllens-bfcl', pool, client, pricePerMillionTokensCny: 0,
+      suite: 'skilllens-bfcl', pool, client, pricePerMillionTokensCny: 0, holdoutPrompt: 'describe',
       items: [
         mathItem('multi_turn_long_context_1', 'multi_turn_long_context'),
         mathItem('multi_turn_miss_param_1', 'multi_turn_miss_param', {
@@ -292,6 +293,7 @@ test('runCompetitorSuiteArm keeps failing items, budget cut-offs and option refu
     assert.equal(result.arm.attempted, 2);
     assert.equal(result.arm.passed, 1);
     assert.equal(result.arm.failed, 1);
+    assert.equal(result.arm.holdoutPrompt, 'describe');
     assert.deepEqual(result.records.map((record) => record.passed), [true, false]);
     assert.equal(result.records[1]!.score, 0);
     assert.equal(result.records[1]!.costCny, 0);

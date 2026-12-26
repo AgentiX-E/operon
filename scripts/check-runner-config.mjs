@@ -270,6 +270,7 @@ async function checkProductDefaults(config) {
   }
   const presetConstants = {
     tool_discipline: 'BFCL_TOOL_DISCIPLINE_PROMPT',
+    tool_discipline_strict: 'BFCL_TOOL_DISCIPLINE_STRICT_PROMPT',
     memory_vector_protocol: 'BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT',
     memory_vector_managed: 'BFCL_MEMORY_VECTOR_MANAGED_PROMPT',
     memory_vector_managed_exact: 'BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT',

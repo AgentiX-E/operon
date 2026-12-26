@@ -60,6 +60,11 @@ on:
         required: false
         default: ''
         type: string
+      holdout_prompt:
+        description: 'Holdout turn prompt: upstream (official text) or describe (names newly available functions)'
+        required: false
+        default: 'upstream'
+        type: string
       timeout_ms:
         description: 'Per-request timeout in milliseconds'
         required: false
@@ -151,6 +156,7 @@ jobs:
           OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
           OPERON_BFCL_SYSTEM_PROMPT: ${{ inputs.system_prompt }}
           OPERON_BFCL_TOOL_CHOICE: ${{ inputs.tool_choice }}
+          OPERON_BFCL_HOLDOUT_PROMPT: ${{ inputs.holdout_prompt }}
         run: node scripts/competitor-suites-benchmark.mjs --out competitor-suites-report.json
 
       - name: Publish competitor suite summary
@@ -165,7 +171,7 @@ jobs:
             const report = JSON.parse(fs.readFileSync('competitor-suites-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `suite: ${cfg.suite}; limit ${cfg.limit ?? 'all'}; pool sha256 ${cfg.poolSha256}; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}`, '');
+              `suite: ${cfg.suite}; limit ${cfg.limit ?? 'all'}; pool sha256 ${cfg.poolSha256}; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}; holdout_prompt ${cfg.holdoutPrompt ?? 'upstream'}`, '');
             const result = report.result;
             if (result) {
               const s = result.selection;

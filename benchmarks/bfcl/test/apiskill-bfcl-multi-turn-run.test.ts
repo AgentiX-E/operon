@@ -456,6 +456,7 @@ test('runBfclMultiTurnArm handles holdout functions, multi-step turns and reques
     });
     assert.equal(report.passed, 1);
     assert.equal(report.accuracy, 1);
+    assert.equal(report.holdoutPrompt, 'upstream');
     assert.equal(report.toolChoice, 'required');
     assert.equal(report.systemPromptHash, createHash('sha256').update('You are a filesystem agent.').digest('hex'));
     assert.equal(report.client.requests, 5);
@@ -464,6 +465,40 @@ test('runBfclMultiTurnArm handles holdout functions, multi-step turns and reques
     assert.equal(toolResults[1]!.tool_call_id, 'c3');
     assert.match(toolResults[1]!.content!, /^None$/);
   });
+});
+
+test('runBfclMultiTurnArm names newly available holdout functions in describe mode', async () => {
+  const item = filesItem({
+    id: 'multi_turn_miss_func_1',
+    category: 'multi_turn_miss_func',
+    question: [[{ role: 'user', content: 'where am I?' }], []],
+    functions: [doc('pwd')],
+    missedFunction: { 1: [doc('mkdir', { dir_name: { type: 'string' } }, ['dir_name'])] },
+    groundTruth: [['pwd()'], ["mkdir('extra')"]],
+  });
+  const holdoutPrompts: string[] = [];
+  await withServer((request, res, index) => {
+    if (index === 0) reply(res, { tool_calls: [toolCall('c1', 'pwd', '{}')] });
+    else if (index === 1) reply(res, { content: 'turn one complete' });
+    else if (index === 2) {
+      holdoutPrompts.push(String(request.messages.at(-1)!.content));
+      assert.equal(request.tools.map((tool) => tool.function.name).join(','), 'pwd,mkdir');
+      reply(res, { tool_calls: [toolCall('c2', 'mkdir', '{"dir_name": "extra"}')] });
+    } else reply(res, { content: 'done' });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-describe', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    const report = await runBfclMultiTurnArm({ client, items: [item], holdoutPrompt: 'describe' });
+    assert.equal(report.passed, 1);
+    assert.equal(report.holdoutPrompt, 'describe');
+    await assert.rejects(
+      () => runBfclMultiTurnArm({ client: stubClient, items: [item], holdoutPrompt: 'guess' }),
+      isInput,
+    );
+  });
+  assert.deepEqual(holdoutPrompts, [`${BFCL_MULTI_TURN_MISSED_PROMPT} Newly available functions: mkdir.`]);
 });
 
 test('runBfclMultiTurnArm reports upstream checker failures with exact error types', async () => {

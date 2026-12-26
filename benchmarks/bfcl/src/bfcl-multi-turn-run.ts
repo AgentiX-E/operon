@@ -25,7 +25,7 @@ import { BFCL_MULTI_TURN_CATEGORIES, evaluateBfclMultiTurn } from './bfcl-multi-
 import { parsePyJson, pyRepr } from './py-runtime.js';
 import { TOOL_CHOICES, toolCallArgumentText } from '@agentix-e/operon-skills';
 import type {
-  BfclCategoryRunStats, BfclMultiTurnArmReport, BfclMultiTurnCategory,
+  BfclCategoryRunStats, BfclHoldoutPromptMode, BfclMultiTurnArmReport, BfclMultiTurnCategory,
   BfclMultiTurnEvaluation, BfclMultiTurnItemOutcome, BfclMultiTurnRunItem,
 } from './types.js';
 import type { ToolCallMessage, ToolCallStats } from '@agentix-e/operon-skills';
@@ -33,6 +33,9 @@ import type { ToolCallMessage, ToolCallStats } from '@agentix-e/operon-skills';
 export const BFCL_MULTI_TURN_RUN_SCHEMA = 'operon.apiskill.bfcl-multi-turn-run/v1';
 export const BFCL_MULTI_TURN_MAX_STEPS = 20;
 export const BFCL_MULTI_TURN_MISSED_PROMPT = 'I have updated some more functions you can choose from. What about now?';
+export const BFCL_MULTI_TURN_HOLDOUT_PROMPT_MODES: readonly BfclHoldoutPromptMode[] = Object.freeze([
+  'upstream', 'describe',
+]);
 
 const hasOwn = (object: object, key: PropertyKey): boolean => (
   Object.prototype.hasOwnProperty.call(object, key)
@@ -64,6 +67,7 @@ interface BfclMultiTurnRunConfig {
   temperature: number | null;
   toolChoice: ToolChoice | null;
   maxStepsPerTurn: number;
+  holdoutPrompt: BfclHoldoutPromptMode;
 }
 
 interface MultiTurnItemResult {
@@ -85,6 +89,10 @@ function isMultiTurnCategory(value: string): value is BfclMultiTurnCategory {
 
 function isToolChoice(value: string): value is ToolChoice {
   return TOOL_CHOICES.some((choice) => choice === value);
+}
+
+function isHoldoutPromptMode(value: string): value is BfclHoldoutPromptMode {
+  return BFCL_MULTI_TURN_HOLDOUT_PROMPT_MODES.some((mode) => mode === value);
 }
 
 function isToolCallClient(value: unknown): value is BfclMultiTurnRunClient {
@@ -285,6 +293,14 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     }
     maxStepsPerTurn = value;
   }
+  let holdoutPrompt: BfclHoldoutPromptMode = 'upstream';
+  if (options.holdoutPrompt !== undefined) {
+    const value = options.holdoutPrompt;
+    if (typeof value !== 'string' || !isHoldoutPromptMode(value)) {
+      throw inputError(`holdoutPrompt must be one of ${BFCL_MULTI_TURN_HOLDOUT_PROMPT_MODES.join(', ')}`);
+    }
+    holdoutPrompt = value;
+  }
   return {
     client: rawClient,
     categories,
@@ -294,6 +310,7 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     temperature,
     toolChoice,
     maxStepsPerTurn,
+    holdoutPrompt,
   };
 }
 
@@ -416,7 +433,10 @@ async function scoreItem(
     if (holdout !== undefined) functions.push(...holdout);
     const turnMessages = item.question[turnIndex]!;
     if (turnMessages.length === 0) {
-      messages.push({ role: 'user', content: BFCL_MULTI_TURN_MISSED_PROMPT });
+      const prompt = holdout !== undefined && config.holdoutPrompt === 'describe'
+        ? `${BFCL_MULTI_TURN_MISSED_PROMPT} Newly available functions: ${holdout.map((entry) => (entry as { name: string }).name).join(', ')}.`
+        : BFCL_MULTI_TURN_MISSED_PROMPT;
+      messages.push({ role: 'user', content: prompt });
     } else {
       messages.push(...turnMessages);
     }
@@ -572,6 +592,7 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
     categories: stats,
     failures,
     items: itemOutcomes,
+    holdoutPrompt: config.holdoutPrompt,
     budgetError,
     systemPromptHash: config.systemPrompt === null
       ? null : createHash('sha256').update(config.systemPrompt, 'utf8').digest('hex'),

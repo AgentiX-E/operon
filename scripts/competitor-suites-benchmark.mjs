@@ -79,6 +79,11 @@ if (rawToolChoice !== '' && !['auto', 'none', 'required'].includes(rawToolChoice
   process.exit(2);
 }
 const toolChoice = rawToolChoice === '' ? null : rawToolChoice;
+const holdoutPrompt = option('--holdout-prompt', process.env.OPERON_BFCL_HOLDOUT_PROMPT ?? 'upstream').trim();
+if (!['upstream', 'describe'].includes(holdoutPrompt)) {
+  console.error('--holdout-prompt must be upstream or describe');
+  process.exit(2);
+}
 const systemPromptHash = systemPrompt === null
   ? null : createHash('sha256').update(systemPrompt).digest('hex');
 function retryOption(name, raw, fallback, minimum) {
@@ -121,6 +126,7 @@ const config = {
   systemPrompt,
   systemPromptHash,
   toolChoice,
+  holdoutPrompt,
   counts: dataset.counts,
   functionDocs: dataset.functionDocs,
 };
@@ -159,6 +165,7 @@ if (apiKey.trim() === '') {
     pricePerMillionTokensCny,
     systemPrompt,
     toolChoice,
+    holdoutPrompt,
   });
   report = { schema: 'operon.benchmark.competitor-suites/v1', status: 'completed', config, result };
 }

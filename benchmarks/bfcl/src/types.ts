@@ -94,6 +94,14 @@ export interface BfclMultiTurnRunItem {
 
 export type BfclMultiTurnItemStatus = 'passed' | 'failed' | 'not-run';
 
+/**
+ * Turn prompt used when a `missed_function` holdout turn adds tools:
+ * `upstream` sends the pinned official message verbatim, `describe` appends
+ * the names of the functions that became available (MCP-style list-changed
+ * notification carried in the user turn).
+ */
+export type BfclHoldoutPromptMode = 'upstream' | 'describe';
+
 /** Per-item arm outcome with the token delta spent on that item. */
 export interface BfclMultiTurnItemOutcome {
   readonly id: string;
@@ -121,6 +129,7 @@ export interface BfclMultiTurnArmReport {
     details?: Record<string, unknown>;
   }>;
   items: readonly BfclMultiTurnItemOutcome[];
+  holdoutPrompt: BfclHoldoutPromptMode;
   budgetError: string | null;
   systemPromptHash: string | null;
   toolChoice: BfclToolChoice | null;
