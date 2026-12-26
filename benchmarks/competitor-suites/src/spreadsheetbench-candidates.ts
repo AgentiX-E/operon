@@ -320,8 +320,8 @@ export function buildSpreadsheetBenchCandidateMessages(
     '',
     '### output',
     'Reply with exactly one JSON object and no other text: {"cells":{"<sheet>!<A1>":<value>}}.',
-    'A key is "<sheet>!<A1>" with one scalar value, or "<sheet>!<A1>:<A1>" with a rectangular '
-      + 'two-dimensional array whose rows and columns match the range exactly. '
+    'A key is "<sheet>!<A1>" with one scalar value, or "<sheet>!<A1>:<A1>" whose value is a '
+      + 'rectangular two-dimensional array anchored at the top-left of the range. '
       + 'A value is a number, a string, a boolean or null (null clears the cell). '
       + 'Write only the cells the question asks you to fill or modify, keep the JSON compact, '
       + 'and omit unchanged cells.',
@@ -388,6 +388,13 @@ type RangeExpansion =
   | { readonly ok: true; readonly edits: readonly SpreadsheetBenchCellEdit[] }
   | { readonly ok: false; readonly detail: string };
 
+/**
+ * Expand a range key into cell edits. The key names the top-left anchor of
+ * the range, and the value's own shape defines the written block from that
+ * anchor: a scalar writes the anchor cell, a one-dimensional array writes a
+ * column (for a single-column range) or a row, and a rectangular
+ * two-dimensional array writes as many rows and columns as it carries.
+ */
 function expandRangeEdits(
   sheet: string | null,
   key: string,
@@ -395,26 +402,47 @@ function expandRangeEdits(
   to: CellCoordinate,
   value: unknown,
 ): RangeExpansion {
-  if (!Array.isArray(value)) {
-    return { ok: false, detail: `range "${key}" value must be a two-dimensional array` };
-  }
   const top = Math.min(from.row, to.row);
   const left = Math.min(from.column, to.column);
-  const height = Math.abs(from.row - to.row) + 1;
-  const width = Math.abs(from.column - to.column) + 1;
-  if (value.length !== height) {
-    return { ok: false, detail: `range "${key}" expects ${height} rows but got ${value.length}` };
+  const rangeHeight = Math.abs(from.row - to.row) + 1;
+  const rangeWidth = Math.abs(from.column - to.column) + 1;
+  let rows: readonly (readonly unknown[])[];
+  if (!Array.isArray(value)) {
+    rows = [[value]];
+  } else if (value.length === 0) {
+    return { ok: false, detail: `range "${key}" value must not be empty` };
+  } else if (value.every((entry) => !Array.isArray(entry))) {
+    rows = rangeHeight > 1 && rangeWidth === 1
+      ? value.map((entry) => [entry])
+      : [value];
+  } else {
+    const candidateRows: unknown[][] = [];
+    let expectedWidth = -1;
+    for (let index = 0; index < value.length; index += 1) {
+      const row: unknown = value[index];
+      if (!Array.isArray(row)) {
+        return { ok: false, detail: `range "${key}" row ${index + 1} must be an array` };
+      }
+      if (expectedWidth === -1) {
+        expectedWidth = row.length;
+        if (expectedWidth === 0) {
+          return { ok: false, detail: `range "${key}" row 1 must not be empty` };
+        }
+      }
+      if (row.length !== expectedWidth) {
+        return {
+          ok: false,
+          detail: `range "${key}" row ${index + 1} expects ${expectedWidth} columns but got ${row.length}`,
+        };
+      }
+      candidateRows.push(row);
+    }
+    rows = candidateRows;
   }
   const edits: SpreadsheetBenchCellEdit[] = [];
-  for (let rowOffset = 0; rowOffset < height; rowOffset += 1) {
-    const row: unknown = value[rowOffset];
-    if (!Array.isArray(row)) {
-      return { ok: false, detail: `range "${key}" row ${rowOffset + 1} must be an array` };
-    }
-    if (row.length !== width) {
-      return { ok: false, detail: `range "${key}" row ${rowOffset + 1} expects ${width} columns but got ${row.length}` };
-    }
-    for (let columnOffset = 0; columnOffset < width; columnOffset += 1) {
+  for (let rowOffset = 0; rowOffset < rows.length; rowOffset += 1) {
+    const row = rows[rowOffset]!;
+    for (let columnOffset = 0; columnOffset < row.length; columnOffset += 1) {
       const cellValue: unknown = row[columnOffset];
       if (!isCandidateCellValue(cellValue)) {
         return {
@@ -438,9 +466,10 @@ function expandRangeEdits(
  * with a `cells` object; every key is `<sheet>!<A1>`, `<sheet>!<A1>:<A1>` or a
  * bare `<A1>` (single-sheet workbooks only). Single-quote noise around a sheet
  * name is stripped and the key is upper-cased. A scalar value must be a finite
- * number, a bounded string, a boolean or null; a range value must be a
- * rectangular two-dimensional array of the exact range size. Unknown top-level
- * keys are ignored and the expanded edit set is capped at the edit limit.
+ * number, a bounded string, a boolean or null; a range value may be a scalar,
+ * a one-dimensional array or a rectangular two-dimensional array and is
+ * anchored at the top-left of the range. Unknown top-level keys are ignored
+ * and the expanded edit set is capped at the edit limit.
  */
 export function parseSpreadsheetBenchCandidateEdits(content: unknown): SpreadsheetBenchEditsResult {
   if (typeof content !== 'string') {

@@ -247,66 +247,6 @@ test('parseSpreadsheetBenchCandidateEdits accepts fenced and plain JSON edits', 
   });
 });
 
-test('parseSpreadsheetBenchCandidateEdits expands range keys into rectangular cell edits', () => {
-  const parsed = parseSpreadsheetBenchCandidateEdits(JSON.stringify({
-    cells: {
-      "'Sheet 1'!B2:C3": [[1, 'x'], [true, null]],
-      'Data!A1:A1': [[7]],
-      'Data!B2:A1': [[1, 2], [3, 4]],
-    },
-  }));
-  assert.equal(parsed.ok, true);
-  if (!parsed.ok) return;
-  assert.deepEqual(parsed.edits, [
-    { sheet: 'Sheet 1', cell: 'B2', value: 1 },
-    { sheet: 'Sheet 1', cell: 'C2', value: 'x' },
-    { sheet: 'Sheet 1', cell: 'B3', value: true },
-    { sheet: 'Sheet 1', cell: 'C3', value: null },
-    { sheet: 'Data', cell: 'A1', value: 7 },
-    { sheet: 'Data', cell: 'A1', value: 1 },
-    { sheet: 'Data', cell: 'B1', value: 2 },
-    { sheet: 'Data', cell: 'A2', value: 3 },
-    { sheet: 'Data', cell: 'B2', value: 4 },
-  ]);
-});
-
-test('parseSpreadsheetBenchCandidateEdits refuses malformed ranges and oversized edit sets', () => {
-  for (const content of [
-    '{"cells":{"Sheet1!A1:B2":1}}',
-    '{"cells":{"Sheet1!A1:B2":[]}}',
-    '{"cells":{"Sheet1!A1:B2":[[1,2]]}}',
-    '{"cells":{"Sheet1!A1:B2":[[1,2],[3]]}}',
-    '{"cells":{"Sheet1!A1:B2":[1,2]}}',
-    '{"cells":{"Sheet1!A1:B2":[[1,{}],[3,4]]}}',
-    '{"cells":{"Sheet1!A1:A2":[1,2]}}',
-    '{"cells":{"Sheet1!A1":[[1]]}}',
-  ]) {
-    const result = parseSpreadsheetBenchCandidateEdits(content);
-    assert.equal(result.ok, false, content);
-    if (!result.ok) assert.equal(result.reason, 'invalid-cell');
-  }
-
-  // A single range larger than the edit limit is refused before expansion.
-  const wide = JSON.stringify({
-    cells: { 'Sheet1!A1:Z401': Array.from({ length: 401 }, () => Array.from({ length: 26 }, () => 1)) },
-  });
-  const tooWide = parseSpreadsheetBenchCandidateEdits(wide);
-  assert.equal(tooWide.ok, false);
-  if (!tooWide.ok) {
-    assert.equal(tooWide.reason, 'invalid-cell');
-    assert.match(tooWide.detail, /edit limit/);
-  }
-
-  // The limit counts all edits, not one key at a time.
-  const column = (): number[] => Array.from({ length: 6000 }, () => 1);
-  const twoColumns = JSON.stringify({
-    cells: { 'Sheet1!A1:A6000': column().map((value) => [value]), 'Sheet1!B1:B6000': column().map((value) => [value]) },
-  });
-  const tooMany = parseSpreadsheetBenchCandidateEdits(twoColumns);
-  assert.equal(tooMany.ok, false);
-  if (!tooMany.ok) assert.match(tooMany.detail, /edit limit/);
-});
-
 test('parseSpreadsheetBenchCandidateEdits refuses non-json, bad shapes and bad cell keys', () => {
   for (const [content, reason] of [
     [42, 'invalid-json'],
@@ -316,11 +256,11 @@ test('parseSpreadsheetBenchCandidateEdits refuses non-json, bad shapes and bad c
     ['{"cells":{"!A1":1}}', 'invalid-cell'],
     ['{"cells":{"\'!A1":1}}', 'invalid-cell'],
     ['{"cells":{"Sheet1!":1}}', 'invalid-cell'],
-    ['{"cells":{"Sheet1!A1:B2:C3":1}}', 'invalid-cell'],
-    ['{"cells":{"E0":1}}', 'invalid-cell'],
     ['{"cells":{"  !A1":1}}', 'invalid-cell'],
+    ['{"cells":{"Sheet1!A1:B2:C3":1}}', 'invalid-cell'],
     ['{"cells":{"Sheet1!A0":1}}', 'invalid-cell'],
     ['{"cells":{"Sheet1!abc":1}}', 'invalid-cell'],
+    ['{"cells":{"E0":1}}', 'invalid-cell'],
   ] as const) {
     const result = parseSpreadsheetBenchCandidateEdits(content);
     assert.equal(result.ok, false, `${String(content)} must be refused`);
@@ -345,6 +285,96 @@ test('parseSpreadsheetBenchCandidateEdits refuses non-finite, oversized and non-
     `{"cells":{"Sheet1!B1":"${'x'.repeat(SPREADSHEETBENCH_CANDIDATE_TEXT_LIMIT)}"}}`,
   );
   assert.equal(atLimit.ok, true);
+});
+
+test('parseSpreadsheetBenchCandidateEdits expands range keys into rectangular cell edits', () => {
+  const parsed = parseSpreadsheetBenchCandidateEdits(JSON.stringify({
+    cells: {
+      "'Sheet 1'!B2:C3": [[1, 'x'], [true, null]],
+      'Data!A1:A1': [[7]],
+      'Data!B2:A1': [[1, 2], [3, 4]],
+    },
+  }));
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.deepEqual(parsed.edits, [
+    { sheet: 'Sheet 1', cell: 'B2', value: 1 },
+    { sheet: 'Sheet 1', cell: 'C2', value: 'x' },
+    { sheet: 'Sheet 1', cell: 'B3', value: true },
+    { sheet: 'Sheet 1', cell: 'C3', value: null },
+    { sheet: 'Data', cell: 'A1', value: 7 },
+    { sheet: 'Data', cell: 'A1', value: 1 },
+    { sheet: 'Data', cell: 'B1', value: 2 },
+    { sheet: 'Data', cell: 'A2', value: 3 },
+    { sheet: 'Data', cell: 'B2', value: 4 },
+  ]);
+});
+
+test('parseSpreadsheetBenchCandidateEdits anchors range shapes at the declared corner', () => {
+  const parsed = parseSpreadsheetBenchCandidateEdits(JSON.stringify({
+    cells: {
+      'Data!D4:F6': 9,
+      'Data!A1:B1': [4, 5],
+      'Data!C1:C3': [1, 2, 3],
+      'Data!H2:H4': [[7, 8]],
+      'Data!E5:F6': [[1, 2], [3, 4]],
+      'Data!A10:B12': [[1, 2, 3]],
+    },
+  }));
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.deepEqual(parsed.edits, [
+    { sheet: 'Data', cell: 'D4', value: 9 },
+    { sheet: 'Data', cell: 'A1', value: 4 },
+    { sheet: 'Data', cell: 'B1', value: 5 },
+    { sheet: 'Data', cell: 'C1', value: 1 },
+    { sheet: 'Data', cell: 'C2', value: 2 },
+    { sheet: 'Data', cell: 'C3', value: 3 },
+    { sheet: 'Data', cell: 'H2', value: 7 },
+    { sheet: 'Data', cell: 'I2', value: 8 },
+    { sheet: 'Data', cell: 'E5', value: 1 },
+    { sheet: 'Data', cell: 'F5', value: 2 },
+    { sheet: 'Data', cell: 'E6', value: 3 },
+    { sheet: 'Data', cell: 'F6', value: 4 },
+    { sheet: 'Data', cell: 'A10', value: 1 },
+    { sheet: 'Data', cell: 'B10', value: 2 },
+    { sheet: 'Data', cell: 'C10', value: 3 },
+  ]);
+});
+
+test('parseSpreadsheetBenchCandidateEdits refuses malformed ranges and oversized edit sets', () => {
+  for (const content of [
+    '{"cells":{"Sheet1!A1:B2":[]}}',
+    '{"cells":{"Sheet1!A1:B2":[[]]}}',
+    '{"cells":{"Sheet1!A1:B2":[1,[2]]}}',
+    '{"cells":{"Sheet1!A1:B2":[[1,2],[3]]}}',
+    '{"cells":{"Sheet1!A1:B2":[[1,{}],[3,4]]}}',
+    '{"cells":{"Sheet1!A1":[[1]]}}',
+  ]) {
+    const result = parseSpreadsheetBenchCandidateEdits(content);
+    assert.equal(result.ok, false, content);
+    if (!result.ok) assert.equal(result.reason, 'invalid-cell');
+  }
+
+  // A single range larger than the edit limit is refused after expansion.
+  const wide = JSON.stringify({
+    cells: { 'Sheet1!A1:Z401': Array.from({ length: 401 }, () => Array.from({ length: 26 }, () => 1)) },
+  });
+  const tooWide = parseSpreadsheetBenchCandidateEdits(wide);
+  assert.equal(tooWide.ok, false);
+  if (!tooWide.ok) {
+    assert.equal(tooWide.reason, 'invalid-cell');
+    assert.match(tooWide.detail, /edit limit/);
+  }
+
+  // The limit counts all edits, not one key at a time.
+  const column = (): number[] => Array.from({ length: 6000 }, () => 1);
+  const twoColumns = JSON.stringify({
+    cells: { 'Sheet1!A1:A6000': column().map((value) => [value]), 'Sheet1!B1:B6000': column().map((value) => [value]) },
+  });
+  const tooMany = parseSpreadsheetBenchCandidateEdits(twoColumns);
+  assert.equal(tooMany.ok, false);
+  if (!tooMany.ok) assert.match(tooMany.detail, /edit limit/);
 });
 
 test('applySpreadsheetBenchCandidateEdits copies the workbook, applies values and refuses unknown sheets', () => {
