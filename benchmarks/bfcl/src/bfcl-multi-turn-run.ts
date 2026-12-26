@@ -26,7 +26,7 @@ import { parsePyJson, pyRepr } from './py-runtime.js';
 import { TOOL_CHOICES, toolCallArgumentText } from '@agentix-e/operon-skills';
 import type {
   BfclCategoryRunStats, BfclMultiTurnArmReport, BfclMultiTurnCategory,
-  BfclMultiTurnEvaluation, BfclMultiTurnRunItem,
+  BfclMultiTurnEvaluation, BfclMultiTurnItemOutcome, BfclMultiTurnRunItem,
 } from './types.js';
 import type { ToolCallMessage, ToolCallStats } from '@agentix-e/operon-skills';
 
@@ -322,6 +322,23 @@ function failureResult(error: unknown): MultiTurnItemResult {
   };
 }
 
+function isBudgetError(error: unknown): error is Error & { code: string } {
+  return error instanceof Error && 'code' in error && typeof error.code === 'string'
+    && error.code === API_SKILL_ERRORS.BUDGET;
+}
+
+/**
+ * Cumulative tokens reported by the client. Scripted third-party clients only
+ * need `call` and `stats`, so a missing or malformed counter reads as zero
+ * instead of poisoning the per-item token deltas.
+ */
+function readClientTokens(client: BfclMultiTurnRunClient): number {
+  const stats: unknown = client.stats();
+  if (!isObject(stats)) return 0;
+  const total = stats.totalTokens;
+  return typeof total === 'number' && Number.isFinite(total) && total >= 0 ? total : 0;
+}
+
 function normalizeResponse(response: unknown): NormalizedResponse {
   const calls: unknown[] = isObject(response) && Array.isArray(response.calls) ? response.calls : [];
   const content = isObject(response) && typeof response.content === 'string' ? response.content : null;
@@ -488,40 +505,47 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
   let failed = 0;
   let notRun = 0;
   const failures: BfclMultiTurnArmReport['failures'] = [];
+  const itemOutcomes: BfclMultiTurnItemOutcome[] = [];
 
   for (const item of selected) {
     const entry = stats[item.category]!;
     if (aborted) {
       notRun += 1;
       entry.notRun += 1;
+      itemOutcomes.push({ id: item.id, category: item.category, status: 'not-run', tokens: 0 });
       continue;
     }
+    const tokensBefore = readClientTokens(config.client);
     let result: MultiTurnItemResult;
     try {
       result = await scoreItem(item, config);
     } catch (error) {
-      if (error instanceof Error && 'code' in error && typeof error.code === 'string'
-        && error.code === API_SKILL_ERRORS.BUDGET) {
+      if (isBudgetError(error)) {
         status = 'budget-exhausted';
         budgetError = error.message;
         aborted = true;
         notRun += 1;
         entry.notRun += 1;
+        const spent = Math.max(0, readClientTokens(config.client) - tokensBefore);
+        itemOutcomes.push({ id: item.id, category: item.category, status: 'not-run', tokens: spent });
         continue;
       }
       result = failureResult(error);
     }
+    const tokens = Math.max(0, readClientTokens(config.client) - tokensBefore);
     attempted += 1;
     entry.attempted += 1;
     if (result.valid) {
       passed += 1;
       entry.passed += 1;
+      itemOutcomes.push({ id: item.id, category: item.category, status: 'passed', tokens });
     } else {
       failed += 1;
       entry.failed += 1;
       const errorType = result.errorType!;
       entry.errorsByType[errorType] = (entry.errorsByType[errorType] ?? 0) + 1;
       failures.push({ id: item.id, category: item.category, errorType, errors: result.errors });
+      itemOutcomes.push({ id: item.id, category: item.category, status: 'failed', tokens });
     }
   }
 
@@ -542,6 +566,7 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
     coverage: attempted / selected.length,
     categories: stats,
     failures,
+    items: itemOutcomes,
     budgetError,
     systemPromptHash: config.systemPrompt === null
       ? null : createHash('sha256').update(config.systemPrompt, 'utf8').digest('hex'),

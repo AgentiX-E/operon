@@ -668,3 +668,58 @@ test('toolCallArgumentText keeps the raw provider JSON alongside the parsed call
     assert.equal(toolCallArgumentText(brokenCall), null);
   });
 });
+
+test('runBfclMultiTurnArm records per-item outcomes, token deltas and tolerant stats counters', async () => {
+  await withServer((_request, res, index) => {
+    const phase = index % 4;
+    if (phase === 0) {
+      reply(res, { tool_calls: [toolCall('call_mkdir', 'mkdir', '{"dir_name": "docs2"}')] });
+    } else if (phase === 1) {
+      reply(res, { content: 'Directory created.' });
+    } else if (phase === 2) {
+      reply(res, { tool_calls: [toolCall('call_pwd', 'pwd', '{}')] });
+    } else {
+      reply(res, { content: null, tool_calls: [] });
+    }
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-items', timeoutMs: 5000, maxRequests: 10,
+      maxTotalTokens: 10000,
+    });
+    const report = await runBfclMultiTurnArm({
+      client,
+      items: [filesItem({ id: 'first' }), filesItem({ id: 'second' })],
+    });
+    assert.equal(report.passed, 2);
+    assert.deepEqual(report.items, [
+      { id: 'first', category: 'multi_turn_base', status: 'passed', tokens: 60 },
+      { id: 'second', category: 'multi_turn_base', status: 'passed', tokens: 60 },
+    ]);
+    assert.equal(report.client.totalTokens, 120);
+    assert.equal(Object.isFrozen(report.items), true);
+    assert.equal(Object.isFrozen(report.items[0]), true);
+  });
+
+  const budgetReport = await runBfclMultiTurnArm({
+    client: { call: async () => { throw Object.assign(new Error('budget exhausted'), { code: API_SKILL_ERRORS.BUDGET }); }, stats: () => ({}) },
+    items: [filesItem({ id: 'b1' }), filesItem({ id: 'b2' })],
+  });
+  assert.equal(budgetReport.status, 'budget-exhausted');
+  assert.deepEqual(budgetReport.items, [
+    { id: 'b1', category: 'multi_turn_base', status: 'not-run', tokens: 0 },
+    { id: 'b2', category: 'multi_turn_base', status: 'not-run', tokens: 0 },
+  ]);
+
+  const tolerant: Array<[unknown, string]> = [
+    [{ call: async () => { throw new Error('boom'); }, stats: () => ({}) }, 'failed'],
+    [{ call: async () => ({ calls: [] }), stats: () => null }, 'failed'],
+    [{ call: async () => ({ calls: [] }), stats: () => ({ totalTokens: -5 }) }, 'failed'],
+    [{ call: async () => ({ calls: [] }), stats: () => ({ totalTokens: Number.NaN }) }, 'failed'],
+  ];
+  for (const [client, status] of tolerant) {
+    const report = await runBfclMultiTurnArm({ client, items: [mathItem({ id: 't1' })] });
+    assert.deepEqual(report.items, [
+      { id: 't1', category: 'multi_turn_base', status, tokens: 0 },
+    ]);
+  }
+});

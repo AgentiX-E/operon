@@ -76,6 +76,9 @@
     ],
     "memory-qa.yml": [
       "llm"
+    ],
+    "competitor-suites.yml": [
+      "llm"
     ]
   },
   "workflows": {
@@ -209,6 +212,19 @@
       "embedding_model": "embedding-3",
       "embedding_max_total_tokens": "1000000",
       "embedding_max_batch": "64"
+    },
+    "competitor-suites.yml": {
+      "suite": "skilllens-bfcl",
+      "limit": "30",
+      "max_requests": "900",
+      "max_total_tokens": "5000000",
+      "model": "deepseek-chat",
+      "temperature": "0",
+      "max_tokens_per_call": "512",
+      "system_prompt": "",
+      "tool_choice": "",
+      "timeout_ms": "45000",
+      "price_per_million_tokens": "2"
     }
   },
   "floors": {

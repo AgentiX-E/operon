@@ -92,6 +92,16 @@ export interface BfclMultiTurnRunItem {
   missedFunction?: Record<string, Array<Record<string, unknown>>>;
 }
 
+export type BfclMultiTurnItemStatus = 'passed' | 'failed' | 'not-run';
+
+/** Per-item arm outcome with the token delta spent on that item. */
+export interface BfclMultiTurnItemOutcome {
+  readonly id: string;
+  readonly category: BfclMultiTurnCategory;
+  readonly status: BfclMultiTurnItemStatus;
+  readonly tokens: number;
+}
+
 export interface BfclMultiTurnArmReport {
   schema: 'operon.apiskill.bfcl-multi-turn-run/v1';
   status: 'completed' | 'budget-exhausted';
@@ -104,6 +114,7 @@ export interface BfclMultiTurnArmReport {
   coverage: number;
   categories: Record<string, BfclCategoryRunStats>;
   failures: Array<{ id: string; category: BfclMultiTurnCategory; errorType: string; errors: readonly string[] }>;
+  items: readonly BfclMultiTurnItemOutcome[];
   budgetError: string | null;
   systemPromptHash: string | null;
   toolChoice: BfclToolChoice | null;

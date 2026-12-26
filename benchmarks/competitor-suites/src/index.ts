@@ -43,3 +43,9 @@ export {
 export type {
   CompetitorCaseRecord, CompetitorSuiteSummary, CompetitorReport, PairedSuiteDelta,
 } from './report.js';
+export {
+  COMPETITOR_RUN_SCHEMA, COMPETITOR_EXECUTABLE_SUITES, SKILLLENS_BFCL_CATEGORIES,
+  COMPETITOR_DEFAULT_PRICE_CNY_PER_MILLION_TOKENS,
+  planSkillLensBfcl, joinSkillLensBfclItems, runCompetitorSuiteArm,
+} from './runner.js';
+export type { CompetitorExecutableSuite, SkillLensBfclSelection, SkillLensBfclRunReport } from './runner.js';

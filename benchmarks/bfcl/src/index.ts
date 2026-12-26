@@ -18,6 +18,10 @@ export {
   decodeBfclModelStep, runBfclMultiTurnArm,
 } from './bfcl-multi-turn-run.js';
 export {
+  BFCL_MULTI_TURN_DATASET_FILES, BFCL_MULTI_TURN_FUNCTION_DOCS, loadBfclMultiTurnDataset,
+} from './bfcl-multi-turn-dataset.js';
+export type { BfclMultiTurnDataset } from './bfcl-multi-turn-dataset.js';
+export {
   BFCL_API_CLASSES, BFCL_STATELESS_CLASSES, BfclWorld, createBfclWorld,
 } from './bfcl-exec.js';
 export {
