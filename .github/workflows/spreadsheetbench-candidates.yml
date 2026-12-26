@@ -1,0 +1,167 @@
+name: spreadsheetbench-candidates
+
+# SpreadsheetBench JSON-edit candidate arm on a GitHub runner.
+#
+# Downloads the pinned `spreadsheetbench_verified_400.tar.gz` archive from
+# KAKA22/SpreadsheetBench (both SHA-256 checked), then asks one DeepSeek chat
+# model per selected item to fill the answer cells through the closed JSON edit
+# protocol (`{"cells":{"<sheet>!<A1>":<value>}}`) and grades the applied edits
+# with the strict workbook grader. The org-level DEEPSEEK_API_KEY is passed
+# only to the chat client and never printed or written to the report. Dispatch
+# only: `max_requests` and `max_total_tokens` hard-cap the spend and `limit`
+# caps the number of selected items.
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Number of SpreadsheetBench items in dataset order (or all for the full Verified 400)'
+        required: false
+        default: 'all'
+        type: string
+      max_requests:
+        description: 'Hard chat request budget'
+        required: false
+        default: '80'
+        type: string
+      max_total_tokens:
+        description: 'Hard chat token budget'
+        required: false
+        default: '600000'
+        type: string
+      model:
+        description: 'Model id: deepseek-chat (non-reasoning) or deepseek-reasoner (reasoning)'
+        required: false
+        default: 'deepseek-chat'
+        type: string
+      temperature:
+        description: 'Reply temperature'
+        required: false
+        default: '0'
+        type: string
+      max_tokens_per_call:
+        description: 'Per-call max_tokens'
+        required: false
+        default: '1024'
+        type: string
+      timeout_ms:
+        description: 'Per-request timeout in milliseconds'
+        required: false
+        default: '45000'
+        type: string
+      price_per_million_tokens:
+        description: 'Blended CNY price per million tokens for the cost estimate'
+        required: false
+        default: '2'
+        type: string
+      preview_rows:
+        description: 'Number of leading worksheet rows shown in the prompt'
+        required: false
+        default: '5'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  spreadsheetbench-candidates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # Rate-limit retry policy is pinned in benchmarks/runner-config.json.
+      OPERON_LLM_MAX_RETRIES: '4'
+      OPERON_LLM_BASE_DELAY_MS: '250'
+      OPERON_LLM_MAX_DELAY_MS: '8000'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Download and verify the pinned SpreadsheetBench Verified 400 archive
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/spreadsheetbench"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/spreadsheetbench_verified_400.tar.gz" \
+            "https://huggingface.co/datasets/KAKA22/SpreadsheetBench/resolve/main/spreadsheetbench_verified_400.tar.gz"
+          echo "10ef893dd29cb13ab97143ea787e68cdc9574a13873ab9a54e50b31dc03fc949  $dir/spreadsheetbench_verified_400.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/spreadsheetbench_verified_400.tar.gz" -C "$dir"
+          echo "bcecaa89a005bd4e3bbe98da150a86e8062c27f262e575d5e47bd9861b3525e7  $dir/spreadsheetbench_verified_400/dataset.json" | sha256sum -c -
+
+      - name: Run the budgeted SpreadsheetBench JSON-edit candidate arm
+        env:
+          SPREADSHEETBENCH_ROOT: ${{ runner.temp }}/spreadsheetbench/spreadsheetbench_verified_400
+          SPREADSHEETBENCH_LIMIT: ${{ inputs.limit }}
+          OPERON_COMPETITOR_PRICE_CNY_PER_M: ${{ inputs.price_per_million_tokens }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          OPERON_LLM_BASE_URL: https://api.deepseek.com/v1
+          OPERON_LLM_MODEL: ${{ inputs.model }}
+          OPERON_LLM_TEMPERATURE: ${{ inputs.temperature }}
+          OPERON_LLM_MAX_TOKENS_PER_CALL: ${{ inputs.max_tokens_per_call }}
+          OPERON_LLM_TIMEOUT_MS: ${{ inputs.timeout_ms }}
+          OPERON_LLM_MAX_REQUESTS: ${{ inputs.max_requests }}
+          OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
+        run: |
+          node scripts/spreadsheetbench-candidates.mjs \
+            --dataset-root "$SPREADSHEETBENCH_ROOT" \
+            --limit "$SPREADSHEETBENCH_LIMIT" \
+            --model "$OPERON_LLM_MODEL" \
+            --base-url "$OPERON_LLM_BASE_URL" \
+            --temperature "$OPERON_LLM_TEMPERATURE" \
+            --max-tokens "$OPERON_LLM_MAX_TOKENS_PER_CALL" \
+            --timeout-ms "$OPERON_LLM_TIMEOUT_MS" \
+            --max-requests "$OPERON_LLM_MAX_REQUESTS" \
+            --max-total-tokens "$OPERON_LLM_MAX_TOTAL_TOKENS" \
+            --price-per-million-tokens "$OPERON_COMPETITOR_PRICE_CNY_PER_M" \
+            --preview-rows "${{ inputs.preview_rows }}" \
+            --out spreadsheetbench-candidates-report.json > /dev/null
+
+      - name: Publish candidate arm summary
+        if: always()
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const lines = ['# SpreadsheetBench JSON-edit candidate arm', ''];
+          if (!fs.existsSync('spreadsheetbench-candidates-report.json')) {
+            lines.push('report: missing');
+          } else {
+            const report = JSON.parse(fs.readFileSync('spreadsheetbench-candidates-report.json', 'utf8'));
+            const cfg = report.config;
+            lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
+              `dataset sha256 ${cfg.datasetSha256}; limit ${cfg.limit ?? 'all'}; selected ${report.result?.config.selected ?? 'n/a'}; preview rows ${cfg.previewRows}`,
+              `config: model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; price CNY ${cfg.pricePerMillionTokensCny}/M`, '');
+            const result = report.result;
+            if (result) {
+              const summary = result.summary;
+              const rate = (r) => (r ? `${r.passed}/${r.total} = ${r.passRate.toFixed(4)} (Wilson ${r.wilsonLower.toFixed(4)}-${r.wilsonUpper.toFixed(4)})` : 'n/a');
+              lines.push(`arm: ${result.status}${result.budgetError ? ` (${result.budgetError})` : ''}; attempted ${result.records.length}/${result.config.selected}, notRun ${result.notRun}, digest ${result.digest}`,
+                `all items: ${rate(summary.totals)}; excluding flagged: ${rate(summary.excludingFlagged)} (flagged ${summary.excludedTotal}, passed ${summary.excludedPassed}); cellsChecked ${summary.cellsChecked}; editsApplied ${summary.editsApplied}`,
+                `tokens ${summary.totalTokens}; costCny ${summary.totalCostCny.toFixed(6)}`,
+                `reasons: ${Object.entries(summary.reasons).map(([k, v]) => `${k}\u00d7${v}`).join(', ') || 'none'}`);
+              for (const [type, r] of Object.entries(summary.byInstructionType)) {
+                lines.push(`  ${type}: ${rate(r)}`);
+              }
+              lines.push('', '| id | passed | reason | edits | cells | tokens | CNY | error |', '|---|---|---|---|---|---|---|---|');
+              for (const record of result.records) {
+                lines.push(`| ${record.id} | ${record.passed} | ${record.reason ?? 'ok'} | ${record.editsApplied} | ${record.cellsChecked} | ${record.tokens} | ${record.costCny.toFixed(6)} | ${record.error ?? ''} |`);
+              }
+              lines.push('');
+            }
+          }
+          fs.writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+          console.log(lines.join('\n'));
+          NODE
+
+      - name: Upload candidate arm report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spreadsheetbench-candidates-report
+          path: spreadsheetbench-candidates-report.json
+          if-no-files-found: ignore

@@ -68,6 +68,21 @@ export type {
   SpreadsheetBenchArmReport,
 } from './spreadsheetbench-arm.js';
 export {
+  SPREADSHEETBENCH_CANDIDATES_SCHEMA, SPREADSHEETBENCH_CANDIDATE_ARM_SCHEMA,
+  SPREADSHEETBENCH_CANDIDATE_PREVIEW_DEFAULTS, SPREADSHEETBENCH_CANDIDATE_TEXT_LIMIT,
+  SPREADSHEETBENCH_CANDIDATE_REASONS, SPREADSHEETBENCH_CANDIDATE_SYSTEM,
+  previewXlsxWorkbook, buildSpreadsheetBenchCandidateMessages,
+  parseSpreadsheetBenchCandidateEdits, applySpreadsheetBenchCandidateEdits,
+  runSpreadsheetBenchCandidateArm,
+} from './spreadsheetbench-candidates.js';
+export type {
+  SpreadsheetBenchCandidateReason, SpreadsheetBenchCandidateOutcomeReason,
+  SpreadsheetBenchCellValue, SpreadsheetBenchCellEdit, SpreadsheetBenchEditsResult,
+  SpreadsheetBenchApplyResult, SpreadsheetBenchCandidateMessage, SpreadsheetBenchCandidateChat,
+  SpreadsheetBenchCandidateRecord, SpreadsheetBenchCandidateSummary,
+  SpreadsheetBenchCandidateArmConfig, SpreadsheetBenchCandidateArmReport,
+} from './spreadsheetbench-candidates.js';
+export {
   RRSI_LAB_SUITES, OAK_LAB_SUITES, COMPETITOR_SOURCE_REGISTRY,
   labSuiteNames, isLabSuiteSource, normalizeLabSuiteResult,
 } from './rrsi-oak.js';
