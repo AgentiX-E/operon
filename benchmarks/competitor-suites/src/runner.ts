@@ -75,7 +75,8 @@ export interface SkillLensBfclRunReport {
 
 const RUN_OPTION_KEYS = new Set([
   'suite', 'pool', 'items', 'client', 'limit', 'systemPrompt', 'toolChoice',
-  'maxTokens', 'temperature', 'maxStepsPerTurn', 'holdoutPrompt', 'pricePerMillionTokensCny',
+  'maxTokens', 'temperature', 'maxStepsPerTurn', 'holdoutPrompt', 'completionGuard',
+  'pricePerMillionTokensCny',
 ]);
 
 function selectionError(message: string, details: Record<string, unknown> = {}): never {
@@ -285,6 +286,7 @@ export async function runCompetitorSuiteArm(rawOptions: unknown): Promise<SkillL
     temperature: options.temperature,
     maxStepsPerTurn: options.maxStepsPerTurn,
     holdoutPrompt: options.holdoutPrompt,
+    completionGuard: options.completionGuard,
   });
   const records: CompetitorCaseRecord[] = [];
   for (const outcome of arm.items) {

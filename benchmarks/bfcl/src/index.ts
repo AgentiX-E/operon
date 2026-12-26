@@ -15,7 +15,8 @@ export {
 } from './bfcl-multi-turn.js';
 export {
   BFCL_MULTI_TURN_RUN_SCHEMA, BFCL_MULTI_TURN_MAX_STEPS, BFCL_MULTI_TURN_MISSED_PROMPT,
-  BFCL_MULTI_TURN_HOLDOUT_PROMPT_MODES, decodeBfclModelStep, runBfclMultiTurnArm,
+  BFCL_MULTI_TURN_HOLDOUT_PROMPT_MODES, BFCL_MULTI_TURN_COMPLETION_GUARD_MODES,
+  BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT, decodeBfclModelStep, runBfclMultiTurnArm,
 } from './bfcl-multi-turn-run.js';
 export {
   BFCL_MULTI_TURN_DATASET_FILES, BFCL_MULTI_TURN_FUNCTION_DOCS, loadBfclMultiTurnDataset,

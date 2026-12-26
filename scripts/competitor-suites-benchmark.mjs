@@ -84,6 +84,11 @@ if (!['upstream', 'describe'].includes(holdoutPrompt)) {
   console.error('--holdout-prompt must be upstream or describe');
   process.exit(2);
 }
+const completionGuard = option('--completion-guard', process.env.OPERON_BFCL_COMPLETION_GUARD ?? 'off').trim();
+if (!['off', 'nudge'].includes(completionGuard)) {
+  console.error('--completion-guard must be off or nudge');
+  process.exit(2);
+}
 const systemPromptHash = systemPrompt === null
   ? null : createHash('sha256').update(systemPrompt).digest('hex');
 function retryOption(name, raw, fallback, minimum) {
@@ -127,6 +132,7 @@ const config = {
   systemPromptHash,
   toolChoice,
   holdoutPrompt,
+  completionGuard,
   counts: dataset.counts,
   functionDocs: dataset.functionDocs,
 };
@@ -166,6 +172,7 @@ if (apiKey.trim() === '') {
     systemPrompt,
     toolChoice,
     holdoutPrompt,
+    completionGuard,
   });
   report = { schema: 'operon.benchmark.competitor-suites/v1', status: 'completed', config, result };
 }

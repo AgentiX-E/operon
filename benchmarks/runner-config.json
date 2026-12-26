@@ -229,7 +229,8 @@
       "tool_choice": "",
       "timeout_ms": "45000",
       "price_per_million_tokens": "2",
-      "holdout_prompt": "describe"
+      "holdout_prompt": "describe",
+      "completion_guard": "off"
     }
   },
   "floors": {

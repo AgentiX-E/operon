@@ -25,8 +25,8 @@ import { BFCL_MULTI_TURN_CATEGORIES, evaluateBfclMultiTurn } from './bfcl-multi-
 import { parsePyJson, pyRepr } from './py-runtime.js';
 import { TOOL_CHOICES, toolCallArgumentText } from '@agentix-e/operon-skills';
 import type {
-  BfclCategoryRunStats, BfclHoldoutPromptMode, BfclMultiTurnArmReport, BfclMultiTurnCategory,
-  BfclMultiTurnEvaluation, BfclMultiTurnItemOutcome, BfclMultiTurnRunItem,
+  BfclCategoryRunStats, BfclCompletionGuardMode, BfclHoldoutPromptMode, BfclMultiTurnArmReport,
+  BfclMultiTurnCategory, BfclMultiTurnEvaluation, BfclMultiTurnItemOutcome, BfclMultiTurnRunItem,
 } from './types.js';
 import type { ToolCallMessage, ToolCallStats } from '@agentix-e/operon-skills';
 
@@ -36,6 +36,12 @@ export const BFCL_MULTI_TURN_MISSED_PROMPT = 'I have updated some more functions
 export const BFCL_MULTI_TURN_HOLDOUT_PROMPT_MODES: readonly BfclHoldoutPromptMode[] = Object.freeze([
   'upstream', 'describe',
 ]);
+export const BFCL_MULTI_TURN_COMPLETION_GUARD_MODES: readonly BfclCompletionGuardMode[] = Object.freeze([
+  'off', 'nudge',
+]);
+export const BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT =
+  'Check the original request again. If it still needs tool calls you have not made yet, '
+  + 'make them now. Otherwise reply with the final answer only.';
 
 const hasOwn = (object: object, key: PropertyKey): boolean => (
   Object.prototype.hasOwnProperty.call(object, key)
@@ -68,6 +74,7 @@ interface BfclMultiTurnRunConfig {
   toolChoice: ToolChoice | null;
   maxStepsPerTurn: number;
   holdoutPrompt: BfclHoldoutPromptMode;
+  completionGuard: BfclCompletionGuardMode;
 }
 
 interface MultiTurnItemResult {
@@ -93,6 +100,10 @@ function isToolChoice(value: string): value is ToolChoice {
 
 function isHoldoutPromptMode(value: string): value is BfclHoldoutPromptMode {
   return BFCL_MULTI_TURN_HOLDOUT_PROMPT_MODES.some((mode) => mode === value);
+}
+
+function isCompletionGuardMode(value: string): value is BfclCompletionGuardMode {
+  return BFCL_MULTI_TURN_COMPLETION_GUARD_MODES.some((mode) => mode === value);
 }
 
 function isToolCallClient(value: unknown): value is BfclMultiTurnRunClient {
@@ -301,6 +312,14 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     }
     holdoutPrompt = value;
   }
+  let completionGuard: BfclCompletionGuardMode = 'off';
+  if (options.completionGuard !== undefined) {
+    const value = options.completionGuard;
+    if (typeof value !== 'string' || !isCompletionGuardMode(value)) {
+      throw inputError(`completionGuard must be one of ${BFCL_MULTI_TURN_COMPLETION_GUARD_MODES.join(', ')}`);
+    }
+    completionGuard = value;
+  }
   return {
     client: rawClient,
     categories,
@@ -311,6 +330,7 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     toolChoice,
     maxStepsPerTurn,
     holdoutPrompt,
+    completionGuard,
   };
 }
 
@@ -409,10 +429,16 @@ function assistantMessage(
   return message;
 }
 
+interface ScoredItem {
+  evaluation: BfclMultiTurnEvaluation;
+  nudges: number;
+}
+
 async function scoreItem(
   item: BfclMultiTurnRunItem,
   config: BfclMultiTurnRunConfig,
-): Promise<BfclMultiTurnEvaluation> {
+): Promise<ScoredItem> {
+  let nudges = 0;
   const functions: Array<Record<string, unknown>> = [...item.functions];
   const world = createBfclWorld({
     involvedClasses: item.involvedClasses,
@@ -442,10 +468,22 @@ async function scoreItem(
     }
     const steps: RecordedStep[] = [];
     let count = 0;
+    let nudged = false;
     for (;;) {
-      const { calls, content, reasoningContent } = normalizeResponse(
+      let response = normalizeResponse(
         await config.client.call({ ...requestBase, messages: [...messages], tools: functions }),
       );
+      if (response.calls.length === 0 && config.completionGuard === 'nudge' && !nudged) {
+        nudged = true;
+        nudges += 1;
+        const retry = normalizeResponse(await config.client.call({
+          ...requestBase,
+          messages: [...messages, { role: 'user', content: BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT }],
+          tools: functions,
+        }));
+        if (retry.calls.length > 0) response = retry;
+      }
+      const { calls, content, reasoningContent } = response;
       const step = recordedStep(calls, content);
       steps.push(step);
       messages.push(assistantMessage(calls, content, reasoningContent));
@@ -478,14 +516,17 @@ async function scoreItem(
     modelTurns.push(steps);
     if (forceQuit) break;
   }
-  return evaluateBfclMultiTurn({
-    category: item.category,
-    involvedClasses: item.involvedClasses,
-    initialConfig: item.initialConfig ?? {},
-    groundTruth: item.groundTruth,
-    modelResults: modelTurns,
-    decodeStep: decodeBfclModelStep,
-  });
+  return {
+    evaluation: evaluateBfclMultiTurn({
+      category: item.category,
+      involvedClasses: item.involvedClasses,
+      initialConfig: item.initialConfig ?? {},
+      groundTruth: item.groundTruth,
+      modelResults: modelTurns,
+      decodeStep: decodeBfclModelStep,
+    }),
+    nudges,
+  };
 }
 
 /**
@@ -525,6 +566,7 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
   let passed = 0;
   let failed = 0;
   let notRun = 0;
+  let completionNudges = 0;
   const failures: BfclMultiTurnArmReport['failures'] = [];
   const itemOutcomes: BfclMultiTurnItemOutcome[] = [];
 
@@ -539,7 +581,9 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
     const tokensBefore = readClientTokens(config.client);
     let result: MultiTurnItemResult;
     try {
-      result = await scoreItem(item, config);
+      const scored = await scoreItem(item, config);
+      completionNudges += scored.nudges;
+      result = scored.evaluation;
     } catch (error) {
       if (isBudgetError(error)) {
         status = 'budget-exhausted';
@@ -593,6 +637,8 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
     failures,
     items: itemOutcomes,
     holdoutPrompt: config.holdoutPrompt,
+    completionGuard: config.completionGuard,
+    completionNudges,
     budgetError,
     systemPromptHash: config.systemPrompt === null
       ? null : createHash('sha256').update(config.systemPrompt, 'utf8').digest('hex'),

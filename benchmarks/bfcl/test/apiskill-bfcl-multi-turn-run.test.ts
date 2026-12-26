@@ -6,7 +6,8 @@ import type { ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   API_SKILL_ERRORS, BFCL_MULTI_TURN_RUN_SCHEMA, BFCL_MULTI_TURN_MAX_STEPS,
-  BFCL_MULTI_TURN_MISSED_PROMPT, PyFloat,
+  BFCL_MULTI_TURN_MISSED_PROMPT, BFCL_MULTI_TURN_COMPLETION_GUARD_MODES,
+  BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT, PyFloat,
   createBfclWorld, decodeBfclModelStep, pyRepr,
   runBfclMultiTurnArm,
 } from '../dist/index.js';
@@ -499,6 +500,88 @@ test('runBfclMultiTurnArm names newly available holdout functions in describe mo
     );
   });
   assert.deepEqual(holdoutPrompts, [`${BFCL_MULTI_TURN_MISSED_PROMPT} Newly available functions: mkdir.`]);
+});
+
+test('runBfclMultiTurnArm completion guard nudges an early stop once per turn', async () => {
+  assert.deepEqual(BFCL_MULTI_TURN_COMPLETION_GUARD_MODES, ['off', 'nudge']);
+  const item = filesItem({
+    id: 'multi_turn_base_nudge',
+    question: [[{ role: 'user', content: 'create docs2 and docs3' }]],
+    groundTruth: [["mkdir('docs2')", "mkdir('docs3')"]],
+  });
+
+  // off: the first no-call answer ends the turn, so the second directory is never created.
+  let offHits = 0;
+  const offReport = await withServer((_request, res, index) => {
+    offHits += 1;
+    if (index === 0) reply(res, { tool_calls: [toolCall('c1', 'mkdir', '{"dir_name": "docs2"}')] });
+    else reply(res, { content: 'finished' });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-guard-off', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    return runBfclMultiTurnArm({ client, items: [item] });
+  });
+  assert.equal(offHits, 2);
+  assert.equal(offReport.passed, 0);
+  assert.equal(offReport.failed, 1);
+  assert.equal(offReport.failures[0]!.errorType, 'multi_turn:instance_state_mismatch');
+  assert.equal(offReport.completionGuard, 'off');
+  assert.equal(offReport.completionNudges, 0);
+
+  // nudge: one ephemeral re-ask rescues the chain, and the guard message never stays in history.
+  const requests: ChatRequest[] = [];
+  const nudgeReport = await withServer((request, res, index) => {
+    requests.push(request);
+    if (index === 0) reply(res, { tool_calls: [toolCall('c1', 'mkdir', '{"dir_name": "docs2"}')] });
+    else if (index === 1) reply(res, { content: 'finished' });
+    else if (index === 2) reply(res, { tool_calls: [toolCall('c2', 'mkdir', '{"dir_name": "docs3"}')] });
+    else reply(res, { content: 'done' });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-guard-on', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    return runBfclMultiTurnArm({ client, items: [item], completionGuard: 'nudge' });
+  });
+  assert.equal(requests.length, 4);
+  assert.deepEqual(requests[2]!.messages.at(-1), {
+    role: 'user', content: BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT,
+  });
+  assert.equal(requests[2]!.messages.at(-2)!.role, 'tool');
+  assert.equal(
+    requests[3]!.messages.some((message) => message.content === BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT),
+    false,
+  );
+  assert.equal(nudgeReport.passed, 1);
+  assert.equal(nudgeReport.failed, 0);
+  assert.equal(nudgeReport.completionGuard, 'nudge');
+  assert.equal(nudgeReport.completionNudges, 1);
+
+  // A second no-call answer in the same turn is accepted: the guard fires at most once per turn.
+  let limitedHits = 0;
+  const limitedReport = await withServer((_request, res, index) => {
+    limitedHits += 1;
+    if (index === 0) reply(res, { tool_calls: [toolCall('c1', 'mkdir', '{"dir_name": "docs2"}')] });
+    else reply(res, { content: 'no more calls' });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-guard-once', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    return runBfclMultiTurnArm({ client, items: [item], completionGuard: 'nudge' });
+  });
+  assert.equal(limitedHits, 3);
+  assert.equal(limitedReport.failed, 1);
+  assert.equal(limitedReport.completionNudges, 1);
+
+  for (const completionGuard of ['always', 5]) {
+    await assert.rejects(
+      () => runBfclMultiTurnArm({ client: stubClient, items: [item], completionGuard }),
+      isInput,
+    );
+  }
 });
 
 test('runBfclMultiTurnArm reports upstream checker failures with exact error types', async () => {

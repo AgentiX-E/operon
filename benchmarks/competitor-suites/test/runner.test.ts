@@ -369,3 +369,61 @@ async function rejection(promise: () => Promise<unknown>): Promise<unknown> {
 function codeOfAsync(error: unknown): string | null {
   return error instanceof CompetitorSuiteError ? error.code : null;
 }
+
+test('runCompetitorSuiteArm forwards the completion guard to the shared multi-turn arm', async () => {
+  const pool = rawPool(['multi_turn_long_context_1']);
+  const item = mathItem('multi_turn_long_context_1', 'multi_turn_long_context');
+  const userText = 'min of one and two (multi_turn_long_context_1)';
+
+  let offHits = 0;
+  const offResult = await withServer((_request, res) => {
+    offHits += 1;
+    reply(res, { content: 'no call' });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-guard-off', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 10000,
+    });
+    return runCompetitorSuiteArm({ suite: 'skilllens-bfcl', pool, items: [item], client });
+  });
+  assert.equal(offHits, 1);
+  assert.equal(offResult.arm.completionGuard, 'off');
+  assert.equal(offResult.arm.completionNudges, 0);
+  assert.equal(offResult.arm.failed, 1);
+
+  const seen: ChatRequest[] = [];
+  const nudged = await withServer((request, res, index) => {
+    seen.push(request);
+    if (index === 0) {
+      reply(res, { content: 'no call' });
+    } else if (index === 1) {
+      reply(res, {
+        tool_calls: [{
+          id: 'c1', type: 'function',
+          function: { name: 'min_value', arguments: '{"numbers": [1, 2]}' },
+        }],
+      });
+    } else {
+      reply(res, { content: 'done' });
+    }
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-guard-on', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 10000,
+    });
+    return runCompetitorSuiteArm({
+      suite: 'skilllens-bfcl', pool, items: [item], client, completionGuard: 'nudge',
+    });
+  });
+  assert.equal(seen.length, 3);
+  assert.equal(seen[1]!.messages.at(-1)!.role, 'user');
+  assert.notEqual(seen[1]!.messages.at(-1)!.content, userText);
+  assert.equal(
+    seen[2]!.messages.some((message) => message.content === seen[1]!.messages.at(-1)!.content),
+    false,
+  );
+  assert.equal(nudged.arm.completionGuard, 'nudge');
+  assert.equal(nudged.arm.completionNudges, 1);
+  assert.equal(nudged.arm.passed, 1);
+  assert.equal(nudged.report!.suites[0]!.passRate, 1);
+});

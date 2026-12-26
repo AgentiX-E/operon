@@ -102,6 +102,14 @@ export type BfclMultiTurnItemStatus = 'passed' | 'failed' | 'not-run';
  */
 export type BfclHoldoutPromptMode = 'upstream' | 'describe';
 
+/**
+ * Turn completion guard mode: `off` ends a turn as soon as the model stops
+ * calling tools; `nudge` re-asks the model once per turn, with an ephemeral
+ * user message outside the recorded history, whether the request still needs
+ * tool calls before accepting that stop.
+ */
+export type BfclCompletionGuardMode = 'off' | 'nudge';
+
 /** Per-item arm outcome with the token delta spent on that item. */
 export interface BfclMultiTurnItemOutcome {
   readonly id: string;
@@ -130,6 +138,8 @@ export interface BfclMultiTurnArmReport {
   }>;
   items: readonly BfclMultiTurnItemOutcome[];
   holdoutPrompt: BfclHoldoutPromptMode;
+  completionGuard: BfclCompletionGuardMode;
+  completionNudges: number;
   budgetError: string | null;
   systemPromptHash: string | null;
   toolChoice: BfclToolChoice | null;
