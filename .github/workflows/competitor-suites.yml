@@ -46,7 +46,7 @@ on:
         default: '0'
         type: string
       max_tokens_per_call:
-        description: 'Per-call max_tokens'
+        description: 'Per-call max_tokens (thinking models such as deepseek-reasoner need at least 4096; 512 starves the output budget)'
         required: false
         default: '512'
         type: string
