@@ -193,14 +193,17 @@ test('LoCoMo arm scores answers, baseline and paired statistics', async () => {
   const locomo = report.locomo!;
   assert.equal(locomo.sampleN, 6);
   assert.equal(locomo.conversationCount, 1);
+  // The final item's query carries only stop words and one absent term, so the
+  // scored memory arm recalls nothing and abstains instead of matching a
+  // stop-word-only entry.
   assert.equal(locomo.exact.n, 5);
-  assert.equal(locomo.exact.correct, 5);
+  assert.equal(locomo.exact.correct, 4);
   assert.equal(locomo.abstention.n, 1);
   assert.equal(locomo.abstention.correct, 1);
-  assert.equal(locomo.meanF1, 1);
-  assert.equal(locomo.paired?.leftOnly, 5);
+  assert.equal(locomo.meanF1, 0.8);
+  assert.equal(locomo.paired?.leftOnly, 4);
   assert.equal(locomo.paired?.rightOnly, 0);
-  assert.equal(locomo.paired?.pValue, 0.0625);
+  assert.equal(locomo.paired?.pValue, 0.125);
   assert.equal(locomo.baseline?.meanF1, 0);
   assert.equal(locomo.baseline?.exact.correct, 0);
   assert.equal(locomo.baseline?.exact.n, 5);
@@ -270,6 +273,10 @@ test('LongMemEval arm scores judged knowledge-update and abstention with audit',
   assert.equal(lme.abstention.correct, 1);
   assert.equal(lme.judgeInvalid, 0);
   assert.equal(lme.judgeDisagreements, 1);
+  assert.equal(lme.judgeAcceptedTokenMismatch, 1);
+  assert.equal(lme.judgeRejectedTokenMatch, 0);
+  assert.equal(lme.items[2]?.judgeAcceptedTokenMismatch, true);
+  assert.equal(lme.items[2]?.judgeRejectedTokenMatch, false);
   assert.ok(Math.abs(lme.meanSessionRecall - 1 / 3) < 1e-12);
   assert.equal(lme.baseline?.overall.correct, 1);
   assert.equal(lme.baseline?.knowledgeUpdate.correct, 0);
@@ -283,6 +290,32 @@ test('LongMemEval arm scores judged knowledge-update and abstention with audit',
   assert.equal(lme.items[1]?.sessionRecall, 0);
   assert.equal(lme.items[2]?.kind, 'abstention');
   assert.equal(lme.items[2]?.verdict, true);
+});
+
+test('judge direction decomposes acceptance mismatches from rejected exact matches', async () => {
+  const chat = makeStub((messages) => {
+    const user = messages[messages.length - 1]?.content ?? '';
+    if (user.startsWith('Memory entries:')) return 'blue';
+    return 'no';
+  });
+  const report = await runMemoryQa({
+    chat, longmemeval: { cases: longMemEvalFixture(), kuLimit: 1, absLimit: 0 },
+  });
+  const lme = report.longmemeval!;
+  // A judge that always answers `no` passes the three negative audit probes.
+  assert.equal(lme.judgeAudit.correct, 3);
+  assert.equal(lme.judgeAudit.errorRate, 0.4);
+  assert.equal(lme.judgeAudit.invalid, 0);
+  assert.equal(lme.judgeInvalid, 0);
+  assert.equal(lme.judgeAcceptedTokenMismatch, 0);
+  assert.equal(lme.judgeRejectedTokenMatch, 1);
+  assert.equal(lme.judgeDisagreements, 1);
+  assert.equal(lme.overall.correct, 0);
+  assert.equal(lme.items[0]?.tokenExact, true);
+  assert.equal(lme.items[0]?.verdict, false);
+  assert.equal(lme.items[0]?.judgeRejectedTokenMatch, true);
+  assert.equal(lme.items[0]?.judgeAcceptedTokenMismatch, false);
+  assert.equal(chat.calls.length, 7);
 });
 
 test('invalid judge replies are counted as invalid and incorrect', async () => {

@@ -138,6 +138,8 @@ const summary = {
     judgeAudit: report.longmemeval.judgeAudit,
     judgeInvalid: report.longmemeval.judgeInvalid,
     judgeDisagreements: report.longmemeval.judgeDisagreements,
+    judgeAcceptedTokenMismatch: report.longmemeval.judgeAcceptedTokenMismatch,
+    judgeRejectedTokenMatch: report.longmemeval.judgeRejectedTokenMatch,
     baseline: report.longmemeval.baseline,
     paired: report.longmemeval.paired,
   },

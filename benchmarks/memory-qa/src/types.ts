@@ -158,6 +158,8 @@ export interface LongMemEvalItemRecord {
   readonly verdict: boolean | null;
   readonly invalidJudge: boolean;
   readonly tokenExact: boolean;
+  readonly judgeAcceptedTokenMismatch: boolean;
+  readonly judgeRejectedTokenMatch: boolean;
   readonly sessionRecall: number;
   readonly retrievedIds: readonly string[];
   readonly prediction: string;
@@ -181,6 +183,8 @@ export interface LongMemEvalSummary {
   readonly judgeAudit: JudgeAuditSummary;
   readonly judgeInvalid: number;
   readonly judgeDisagreements: number;
+  readonly judgeAcceptedTokenMismatch: number;
+  readonly judgeRejectedTokenMatch: number;
   readonly baseline: {
     readonly overall: BinarySummary;
     readonly knowledgeUpdate: BinarySummary;

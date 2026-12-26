@@ -398,7 +398,6 @@ async function runLongMemEvalArm(
   const items = [...selection.knowledgeUpdate, ...selection.abstention];
   const records: LongMemEvalItemRecord[] = [];
   let judgeInvalid = 0;
-  let judgeDisagreements = 0;
   for (const item of items) {
     const kind = item.abstention ? 'abstention' as const : 'knowledge-update' as const;
     const memory = createFederationMemory(createSite({ epoch: 1, role: 'home' }));
@@ -425,7 +424,8 @@ async function runLongMemEvalArm(
     const invalidJudge = verdict === null;
     if (invalidJudge) judgeInvalid += 1;
     const tokenExact = loCoMoExactMatch(prediction, item.answer);
-    if (verdict !== null && verdict !== tokenExact) judgeDisagreements += 1;
+    const judgeAcceptedTokenMismatch = verdict === true && !tokenExact;
+    const judgeRejectedTokenMatch = verdict === false && tokenExact;
     let baselinePrediction: string | null = null;
     let baselineCorrect: boolean | null = null;
     if (arm.baseline) {
@@ -447,6 +447,8 @@ async function runLongMemEvalArm(
       verdict,
       invalidJudge,
       tokenExact,
+      judgeAcceptedTokenMismatch,
+      judgeRejectedTokenMatch,
       sessionRecall,
       retrievedIds,
       prediction,
@@ -454,16 +456,18 @@ async function runLongMemEvalArm(
       baselinePrediction,
     }));
   }
-  return summarizeLongMemEval(records, judgeAudit, judgeInvalid, judgeDisagreements, arm.baseline);
+  return summarizeLongMemEval(records, judgeAudit, judgeInvalid, arm.baseline);
 }
 
 function summarizeLongMemEval(
   records: readonly LongMemEvalItemRecord[],
   judgeAudit: { readonly probes: number; readonly correct: number; readonly errorRate: number; readonly invalid: number },
   judgeInvalid: number,
-  judgeDisagreements: number,
   withBaseline: boolean,
 ): LongMemEvalSummary {
+  const judgeAcceptedTokenMismatch = records.filter((record) => record.judgeAcceptedTokenMismatch).length;
+  const judgeRejectedTokenMatch = records.filter((record) => record.judgeRejectedTokenMatch).length;
+  const judgeDisagreements = judgeAcceptedTokenMismatch + judgeRejectedTokenMatch;
   const correctAll = records.map((record) => record.correct);
   const kuRows = records.filter((record) => record.kind === 'knowledge-update');
   const absRows = records.filter((record) => record.kind === 'abstention');
@@ -479,6 +483,8 @@ function summarizeLongMemEval(
     judgeAudit,
     judgeInvalid,
     judgeDisagreements,
+    judgeAcceptedTokenMismatch,
+    judgeRejectedTokenMatch,
     baseline: withBaseline
       ? Object.freeze({
         overall: summarizeBinary(baselineAll),
