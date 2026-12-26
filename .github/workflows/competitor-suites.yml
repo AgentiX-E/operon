@@ -181,7 +181,7 @@ jobs:
           OPERON_SKILL_EXTRACTOR: ${{ inputs.skill_extractor }}
           OPERON_SKILL_EXTRACTOR_MODEL: ${{ inputs.skill_extractor_model }}
           OPERON_SKILL_EXPERIENCE: ${{ inputs.skill_experience }}
-          OPERON_SKILL_EXPERIENCE_REPORT: competitor-suites-baseline.json
+          OPERON_SKILL_EXPERIENCE_REPORT: ${{ inputs.skill_experience == 'rollout-summary' && 'competitor-suites-baseline.json' || '' }}
         run: |
           set -euo pipefail
           # A rollout-summary extraction reads the target's own outcome digest.
