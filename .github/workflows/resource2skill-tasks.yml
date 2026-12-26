@@ -1,0 +1,164 @@
+name: resource2skill-tasks
+
+# Executable Resource2Skill capability-list-to-tasks arm on a GitHub runner.
+#
+# Downloads the official microsoft/Resource2Skill capability lists and case
+# prompts at the pinned commit, verifies every SHA-256, binds one task per
+# executable tier (five domains x T3..T5; T1/T2 stay reference-only), then runs
+# one budgeted DeepSeek plan per selected task with the org-level
+# DEEPSEEK_API_KEY. A plan passes when its JSON step list covers the tier's
+# required verbs and uses only the domain's allowed verbs. The key is never
+# printed or written to the report. Dispatch-only because the model arm spends
+# tokens; max_requests and max_total_tokens hard-cap the spend and `limit`
+# caps the number of selected tasks.
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Selected capability tasks round-robin across domains (1..15, or all)'
+        required: false
+        default: 'all'
+        type: string
+      max_requests:
+        description: 'Hard chat request budget'
+        required: false
+        default: '60'
+        type: string
+      max_total_tokens:
+        description: 'Hard chat token budget'
+        required: false
+        default: '200000'
+        type: string
+      model:
+        description: 'Model id: deepseek-chat (non-reasoning) or deepseek-reasoner (reasoning)'
+        required: false
+        default: 'deepseek-chat'
+        type: string
+      temperature:
+        description: 'Plan temperature'
+        required: false
+        default: '0'
+        type: string
+      max_tokens_per_call:
+        description: 'Per-call max_tokens'
+        required: false
+        default: '512'
+        type: string
+      timeout_ms:
+        description: 'Per-request timeout in milliseconds'
+        required: false
+        default: '45000'
+        type: string
+      price_per_million_tokens:
+        description: 'Blended CNY price per million tokens for the cost estimate'
+        required: false
+        default: '2'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  resource2skill-tasks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Rate-limit retry policy is pinned in benchmarks/runner-config.json.
+      OPERON_LLM_MAX_RETRIES: '4'
+      OPERON_LLM_BASE_DELAY_MS: '250'
+      OPERON_LLM_MAX_DELAY_MS: '8000'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Download pinned Resource2Skill capability lists and case prompts
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/resource2skill"
+          mkdir -p "$dir/domains/blender" "$dir/domains/excel" "$dir/domains/ppt" "$dir/domains/reaper" "$dir/domains/web"
+          base="https://raw.githubusercontent.com/microsoft/Resource2Skill/1d562f932f65a7fe7ecfc40f946ad97b4b4dc866"
+          curl -fsSL --retry 3 -o "$dir/case_prompts.json" "$base/examples/case_prompts.json"
+          for domain in blender excel ppt reaper web; do
+            curl -fsSL --retry 3 -o "$dir/domains/$domain/capabilities.json" "$base/domains/$domain/capabilities.json"
+          done
+          cat > "$dir/SHA256SUMS" <<'SUMS'
+          eae69bd7e983f6cf6da694fccda48d86dab88911444a30505f42142e52bf4ca8  case_prompts.json
+          f1be49f818d634089b5c8aa2a0df5179a374c2d5194c28327fd7d0c534c49413  domains/blender/capabilities.json
+          e1c480a73c656ebdee88a0ac67efc40ab15f2578f97b182402f5cda2c27dfe02  domains/excel/capabilities.json
+          662a68736839fa334c3a54a200ef312b4b1f899772f4337ea670b02da17a8d4e  domains/ppt/capabilities.json
+          8a11984203440d50d499a519c4df12b6f5c74f63f4604a63cc0da258c10b461c  domains/reaper/capabilities.json
+          975046a4a75302a979a274cc6518fa6cd9f6ac7ebcc347101cb35c4511bf89f0  domains/web/capabilities.json
+          SUMS
+          (cd "$dir" && sha256sum -c SHA256SUMS)
+
+      - name: Run budgeted Resource2Skill capability arm
+        env:
+          RESOURCE2SKILL_CASE_PROMPTS: ${{ runner.temp }}/resource2skill/case_prompts.json
+          RESOURCE2SKILL_CAPABILITIES_ROOT: ${{ runner.temp }}/resource2skill/domains
+          RESOURCE2SKILL_LIMIT: ${{ inputs.limit }}
+          OPERON_COMPETITOR_PRICE_CNY_PER_M: ${{ inputs.price_per_million_tokens }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          OPERON_LLM_BASE_URL: https://api.deepseek.com/v1
+          OPERON_LLM_MODEL: ${{ inputs.model }}
+          OPERON_LLM_TEMPERATURE: ${{ inputs.temperature }}
+          OPERON_LLM_MAX_TOKENS_PER_CALL: ${{ inputs.max_tokens_per_call }}
+          OPERON_LLM_TIMEOUT_MS: ${{ inputs.timeout_ms }}
+          OPERON_LLM_MAX_REQUESTS: ${{ inputs.max_requests }}
+          OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
+        run: node scripts/resource2skill-tasks-benchmark.mjs --out resource2skill-tasks-report.json
+
+      - name: Publish Resource2Skill capability summary
+        if: always()
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const lines = ['# Resource2Skill capability-list-to-tasks arm', ''];
+          if (!fs.existsSync('resource2skill-tasks-report.json')) {
+            lines.push('report: missing');
+          } else {
+            const report = JSON.parse(fs.readFileSync('resource2skill-tasks-report.json', 'utf8'));
+            const cfg = report.config;
+            lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
+              `source: ${cfg.source.repository}@${cfg.source.commit}; case_prompts sha256 ${cfg.casePromptsSha256}; bound tasks ${cfg.boundTasks} (${cfg.referenceOnly} reference-only tiers); selected ${cfg.selectedTasks} ids [${cfg.selectedTaskIds.join(', ')}]`,
+              `config: model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; price CNY ${cfg.pricePerMillionTokensCny}/M; binding digest ${cfg.bindingDigest}`, '');
+            const result = report.result;
+            if (result) {
+              const summary = result.report?.suites?.[0];
+              lines.push(`arm: ${result.status}${result.budgetError ? ` (${result.budgetError})` : ''}; attempted ${result.attempted}/${result.tasks}, passed ${result.attempted ? result.outcomes.filter((o) => o.passed).length : 0}, notRun ${result.notRun}`,
+                summary
+                  ? `report: passRate ${summary.passRate.toFixed(4)} (Wilson ${summary.wilsonLower.toFixed(4)}-${summary.wilsonUpper.toFixed(4)}); tokens ${summary.tokens}; costCny ${summary.costCny.toFixed(6)}`
+                  : 'report: no attempted tasks',
+                '', '| domain | tasks | attempted | passed | passRate |', '|---|---|---|---|---|');
+              for (const [domain, slice] of Object.entries(result.byDomain)) {
+                lines.push(`| ${domain} | ${slice.tasks} | ${slice.attempted} | ${slice.passed} | ${slice.passRate === null ? 'n/a' : slice.passRate.toFixed(4)} |`);
+              }
+              lines.push('', '| tier | tasks | attempted | passed | passRate |', '|---|---|---|---|---|');
+              for (const [tier, slice] of Object.entries(result.byTier)) {
+                lines.push(`| ${tier} | ${slice.tasks} | ${slice.attempted} | ${slice.passed} | ${slice.passRate === null ? 'n/a' : slice.passRate.toFixed(4)} |`);
+              }
+              lines.push('', '| task | passed | reason | step verbs | unknown | missing | tokens | CNY |', '|---|---|---|---|---|---|---|---|');
+              for (const outcome of result.outcomes) {
+                lines.push(`| ${outcome.taskId} | ${outcome.passed} | ${outcome.reason}${outcome.error ? ` (${outcome.error})` : ''} | ${outcome.verbs.join(' -> ') || '—'} | ${outcome.unknownVerbs.join(', ') || '—'} | ${outcome.missingVerbs.join(', ') || '—'} | ${outcome.tokens} | ${outcome.costCny.toFixed(6)} |`);
+              }
+              lines.push('');
+            }
+          }
+          fs.writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+          console.log(lines.join('\n'));
+          NODE
+
+      - name: Upload Resource2Skill capability report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resource2skill-tasks-report
+          path: resource2skill-tasks-report.json
+          if-no-files-found: ignore

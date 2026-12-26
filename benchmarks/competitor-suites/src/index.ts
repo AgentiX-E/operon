@@ -73,6 +73,19 @@ export {
 } from './rrsi-oak.js';
 export type { LabSuiteSource, LabSuiteCase, LabSuiteResult } from './rrsi-oak.js';
 export {
+  RESOURCE2SKILL_TASKS_SCHEMA, RESOURCE2SKILL_ARM_SCHEMA, RESOURCE2SKILL_ARM_SUITE,
+  RESOURCE2SKILL_TASKS_SOURCE, RESOURCE2SKILL_SOURCE_SHA256, RESOURCE2SKILL_PLAN_REASONS,
+  RESOURCE2SKILL_PLAN_SYSTEM, bindResource2SkillCapabilityTasks, selectResource2SkillTasks,
+  buildResource2SkillPlanMessages, scoreResource2SkillPlan, runResource2SkillCapabilityArm,
+} from './resource2skill-tasks.js';
+export type {
+  Resource2SkillPlanReason, Resource2SkillOutcomeReason, Resource2SkillCapabilityTask,
+  Resource2SkillReferenceOnlyTier, Resource2SkillCapabilityBinding, Resource2SkillPlanStep,
+  Resource2SkillPlanVerdict, Resource2SkillPlanMessage, Resource2SkillPlanReply,
+  Resource2SkillPlanChat, Resource2SkillTaskOutcome, Resource2SkillArmSlice,
+  Resource2SkillCapabilityArmReport,
+} from './resource2skill-tasks.js';
+export {
   COMPETITOR_REPORT_SCHEMA, WILSON_Z_95, normalizeCompetitorRecord, wilsonInterval,
   buildCompetitorReport, exactSignTest, pairedSuiteDelta, renderCompetitorReport,
 } from './report.js';

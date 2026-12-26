@@ -83,6 +83,9 @@
     ],
     "competitor-suites.yml": [
       "llm"
+    ],
+    "resource2skill-tasks.yml": [
+      "llm"
     ]
   },
   "workflows": {
@@ -238,6 +241,16 @@
     },
     "spreadsheetbench-grade.yml": {
       "limit": "all"
+    },
+    "resource2skill-tasks.yml": {
+      "limit": "all",
+      "max_requests": "60",
+      "max_total_tokens": "200000",
+      "model": "deepseek-chat",
+      "temperature": "0",
+      "max_tokens_per_call": "512",
+      "timeout_ms": "45000",
+      "price_per_million_tokens": "2"
     }
   },
   "floors": {
