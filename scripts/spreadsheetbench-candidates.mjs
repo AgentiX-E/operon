@@ -63,7 +63,7 @@ if (!Number.isFinite(pricePerMillionTokensCny) || pricePerMillionTokensCny < 0) 
 const model = option('--model', process.env.OPERON_LLM_MODEL ?? 'deepseek-chat').trim();
 const baseUrl = option('--base-url', process.env.OPERON_LLM_BASE_URL ?? 'https://api.deepseek.com/v1').trim();
 const timeoutMs = positiveInt('timeoutMs', option('--timeout-ms', process.env.OPERON_LLM_TIMEOUT_MS ?? '45000'));
-const maxTokens = positiveInt('maxTokens', option('--max-tokens', process.env.OPERON_LLM_MAX_TOKENS_PER_CALL ?? '4096'));
+const maxTokens = positiveInt('maxTokens', option('--max-tokens', process.env.OPERON_LLM_MAX_TOKENS_PER_CALL ?? '1024'));
 const temperature = Number(option('--temperature', process.env.OPERON_LLM_TEMPERATURE ?? '0'));
 if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
   console.error('--temperature must be a number in [0, 2]');

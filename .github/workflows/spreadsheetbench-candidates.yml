@@ -5,8 +5,7 @@ name: spreadsheetbench-candidates
 # Downloads the pinned `spreadsheetbench_verified_400.tar.gz` archive from
 # KAKA22/SpreadsheetBench (both SHA-256 checked), then asks one DeepSeek chat
 # model per selected item to fill the answer cells through the closed JSON edit
-# protocol (`{"cells":{"<sheet>!<A1>":<value>}}` or a range key
-# `"<sheet>!<A1>:<A1>": [[...]]`) and grades the applied edits
+# protocol (`{"cells":{"<sheet>!<A1>":<value>}}`) and grades the applied edits
 # with the strict workbook grader. The org-level DEEPSEEK_API_KEY is passed
 # only to the chat client and never printed or written to the report. Dispatch
 # only: `max_requests` and `max_total_tokens` hard-cap the spend and `limit`
@@ -43,7 +42,7 @@ on:
       max_tokens_per_call:
         description: 'Per-call max_tokens'
         required: false
-        default: '4096'
+        default: '1024'
         type: string
       timeout_ms:
         description: 'Per-request timeout in milliseconds'

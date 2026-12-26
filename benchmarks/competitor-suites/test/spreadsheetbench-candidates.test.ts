@@ -7,7 +7,6 @@ import {
   COMPETITOR_SUITE_ERRORS,
   SPREADSHEETBENCH_CANDIDATES_SCHEMA,
   SPREADSHEETBENCH_CANDIDATE_ARM_SCHEMA,
-  SPREADSHEETBENCH_CANDIDATE_EDIT_LIMIT,
   SPREADSHEETBENCH_CANDIDATE_PREVIEW_DEFAULTS,
   SPREADSHEETBENCH_CANDIDATE_REASONS,
   SPREADSHEETBENCH_CANDIDATE_SYSTEM,
@@ -120,8 +119,6 @@ test('candidate module constants are pinned', () => {
   assert.equal(SPREADSHEETBENCH_CANDIDATE_REASONS.REQUEST_ERROR, 'request-error');
   assert.equal(SPREADSHEETBENCH_CANDIDATE_SYSTEM, SPREADSHEETBENCH_CANDIDATE_SYSTEM.trim());
   assert.match(SPREADSHEETBENCH_CANDIDATE_SYSTEM, /Reply with exactly one JSON object/);
-  assert.equal(SPREADSHEETBENCH_CANDIDATE_EDIT_LIMIT, 10_000);
-  assert.equal(SPREADSHEETBENCH_CANDIDATE_REASONS.AMBIGUOUS_SHEET, 'ambiguous-sheet');
 });
 
 test('previewXlsxWorkbook renders the first rows of every sheet with column headers', () => {
@@ -224,26 +221,17 @@ test('parseSpreadsheetBenchCandidateEdits accepts fenced and plain JSON edits', 
 
   const plain = parseSpreadsheetBenchCandidateEdits('{"cells":{},"note":"ignored"}');
   assert.deepEqual(plain, { ok: true, edits: [] });
-  // Stray quote characters around a sheet name are stripped on both ends.
   assert.deepEqual(parseSpreadsheetBenchCandidateEdits('{"cells":{"Sh\'!A1":1}}'), {
     ok: true,
-    edits: [{ sheet: "Sh", cell: 'A1', value: 1 }],
+    edits: [{ sheet: "Sh'", cell: 'A1', value: 1 }],
   });
   assert.deepEqual(parseSpreadsheetBenchCandidateEdits('{"cells":{"\'Sheet1!A1":1}}'), {
     ok: true,
-    edits: [{ sheet: 'Sheet1', cell: 'A1', value: 1 }],
+    edits: [{ sheet: "'Sheet1", cell: 'A1', value: 1 }],
   });
-  assert.deepEqual(parseSpreadsheetBenchCandidateEdits('{"cells":{"Daily Numbers\'!B2":2}}'), {
+  assert.deepEqual(parseSpreadsheetBenchCandidateEdits('{"cells":{"\'!A1":1}}'), {
     ok: true,
-    edits: [{ sheet: 'Daily Numbers', cell: 'B2', value: 2 }],
-  });
-  // A bare A1 key carries no sheet and is resolved against a single-sheet workbook.
-  assert.deepEqual(parseSpreadsheetBenchCandidateEdits('{"cells":{"E2":3,"u4":"x"}}'), {
-    ok: true,
-    edits: [
-      { sheet: null, cell: 'E2', value: 3 },
-      { sheet: null, cell: 'U4', value: 'x' },
-    ],
+    edits: [{ sheet: "'", cell: 'A1', value: 1 }],
   });
 });
 
@@ -254,13 +242,10 @@ test('parseSpreadsheetBenchCandidateEdits refuses non-json, bad shapes and bad c
     ['[]', 'invalid-shape'],
     ['{"cells":null}', 'invalid-shape'],
     ['{"cells":{"!A1":1}}', 'invalid-cell'],
-    ['{"cells":{"\'!A1":1}}', 'invalid-cell'],
     ['{"cells":{"Sheet1!":1}}', 'invalid-cell'],
     ['{"cells":{"  !A1":1}}', 'invalid-cell'],
-    ['{"cells":{"Sheet1!A1:B2:C3":1}}', 'invalid-cell'],
     ['{"cells":{"Sheet1!A0":1}}', 'invalid-cell'],
     ['{"cells":{"Sheet1!abc":1}}', 'invalid-cell'],
-    ['{"cells":{"E0":1}}', 'invalid-cell'],
   ] as const) {
     const result = parseSpreadsheetBenchCandidateEdits(content);
     assert.equal(result.ok, false, `${String(content)} must be refused`);
@@ -285,96 +270,6 @@ test('parseSpreadsheetBenchCandidateEdits refuses non-finite, oversized and non-
     `{"cells":{"Sheet1!B1":"${'x'.repeat(SPREADSHEETBENCH_CANDIDATE_TEXT_LIMIT)}"}}`,
   );
   assert.equal(atLimit.ok, true);
-});
-
-test('parseSpreadsheetBenchCandidateEdits expands range keys into rectangular cell edits', () => {
-  const parsed = parseSpreadsheetBenchCandidateEdits(JSON.stringify({
-    cells: {
-      "'Sheet 1'!B2:C3": [[1, 'x'], [true, null]],
-      'Data!A1:A1': [[7]],
-      'Data!B2:A1': [[1, 2], [3, 4]],
-    },
-  }));
-  assert.equal(parsed.ok, true);
-  if (!parsed.ok) return;
-  assert.deepEqual(parsed.edits, [
-    { sheet: 'Sheet 1', cell: 'B2', value: 1 },
-    { sheet: 'Sheet 1', cell: 'C2', value: 'x' },
-    { sheet: 'Sheet 1', cell: 'B3', value: true },
-    { sheet: 'Sheet 1', cell: 'C3', value: null },
-    { sheet: 'Data', cell: 'A1', value: 7 },
-    { sheet: 'Data', cell: 'A1', value: 1 },
-    { sheet: 'Data', cell: 'B1', value: 2 },
-    { sheet: 'Data', cell: 'A2', value: 3 },
-    { sheet: 'Data', cell: 'B2', value: 4 },
-  ]);
-});
-
-test('parseSpreadsheetBenchCandidateEdits anchors range shapes at the declared corner', () => {
-  const parsed = parseSpreadsheetBenchCandidateEdits(JSON.stringify({
-    cells: {
-      'Data!D4:F6': 9,
-      'Data!A1:B1': [4, 5],
-      'Data!C1:C3': [1, 2, 3],
-      'Data!H2:H4': [[7, 8]],
-      'Data!E5:F6': [[1, 2], [3, 4]],
-      'Data!A10:B12': [[1, 2, 3]],
-    },
-  }));
-  assert.equal(parsed.ok, true);
-  if (!parsed.ok) return;
-  assert.deepEqual(parsed.edits, [
-    { sheet: 'Data', cell: 'D4', value: 9 },
-    { sheet: 'Data', cell: 'A1', value: 4 },
-    { sheet: 'Data', cell: 'B1', value: 5 },
-    { sheet: 'Data', cell: 'C1', value: 1 },
-    { sheet: 'Data', cell: 'C2', value: 2 },
-    { sheet: 'Data', cell: 'C3', value: 3 },
-    { sheet: 'Data', cell: 'H2', value: 7 },
-    { sheet: 'Data', cell: 'I2', value: 8 },
-    { sheet: 'Data', cell: 'E5', value: 1 },
-    { sheet: 'Data', cell: 'F5', value: 2 },
-    { sheet: 'Data', cell: 'E6', value: 3 },
-    { sheet: 'Data', cell: 'F6', value: 4 },
-    { sheet: 'Data', cell: 'A10', value: 1 },
-    { sheet: 'Data', cell: 'B10', value: 2 },
-    { sheet: 'Data', cell: 'C10', value: 3 },
-  ]);
-});
-
-test('parseSpreadsheetBenchCandidateEdits refuses malformed ranges and oversized edit sets', () => {
-  for (const content of [
-    '{"cells":{"Sheet1!A1:B2":[]}}',
-    '{"cells":{"Sheet1!A1:B2":[[]]}}',
-    '{"cells":{"Sheet1!A1:B2":[1,[2]]}}',
-    '{"cells":{"Sheet1!A1:B2":[[1,2],[3]]}}',
-    '{"cells":{"Sheet1!A1:B2":[[1,{}],[3,4]]}}',
-    '{"cells":{"Sheet1!A1":[[1]]}}',
-  ]) {
-    const result = parseSpreadsheetBenchCandidateEdits(content);
-    assert.equal(result.ok, false, content);
-    if (!result.ok) assert.equal(result.reason, 'invalid-cell');
-  }
-
-  // A single range larger than the edit limit is refused after expansion.
-  const wide = JSON.stringify({
-    cells: { 'Sheet1!A1:Z401': Array.from({ length: 401 }, () => Array.from({ length: 26 }, () => 1)) },
-  });
-  const tooWide = parseSpreadsheetBenchCandidateEdits(wide);
-  assert.equal(tooWide.ok, false);
-  if (!tooWide.ok) {
-    assert.equal(tooWide.reason, 'invalid-cell');
-    assert.match(tooWide.detail, /edit limit/);
-  }
-
-  // The limit counts all edits, not one key at a time.
-  const column = (): number[] => Array.from({ length: 6000 }, () => 1);
-  const twoColumns = JSON.stringify({
-    cells: { 'Sheet1!A1:A6000': column().map((value) => [value]), 'Sheet1!B1:B6000': column().map((value) => [value]) },
-  });
-  const tooMany = parseSpreadsheetBenchCandidateEdits(twoColumns);
-  assert.equal(tooMany.ok, false);
-  if (!tooMany.ok) assert.match(tooMany.detail, /edit limit/);
 });
 
 test('applySpreadsheetBenchCandidateEdits copies the workbook, applies values and refuses unknown sheets', () => {
@@ -409,47 +304,6 @@ test('applySpreadsheetBenchCandidateEdits copies the workbook, applies values an
   assert.deepEqual(applySpreadsheetBenchCandidateEdits(initial, [
     { sheet: 'Nope', cell: 'A1', value: 1 },
   ]), { ok: false, reason: 'unknown-sheet', sheet: 'Nope' });
-});
-
-test('applySpreadsheetBenchCandidateEdits resolves sheet names and bare keys conservatively', () => {
-  const twoSheets = manualWorkbook({
-    Sheet1: [['A1', { kind: 'number', value: 1 }]],
-    Summary: [],
-  });
-  const cased = applySpreadsheetBenchCandidateEdits(twoSheets, [
-    { sheet: 'sheet1', cell: 'A1', value: 2 },
-    { sheet: 'SUMMARY', cell: 'B1', value: 'done' },
-  ]);
-  assert.equal(cased.ok, true);
-  if (cased.ok) {
-    assert.deepEqual(cased.workbook.sheets.get('Sheet1')!.get('A1'), { kind: 'number', value: 2 });
-    assert.deepEqual(cased.workbook.sheets.get('Summary')!.get('B1'), { kind: 'string', value: 'done' });
-  }
-
-  // Exact case wins when two sheets differ only by case; a name matching both is refused.
-  const duplicates = manualWorkbook({ Data: [], DATA: [] });
-  const exact = applySpreadsheetBenchCandidateEdits(duplicates, [{ sheet: 'DATA', cell: 'A1', value: 1 }]);
-  assert.equal(exact.ok, true);
-  if (exact.ok) {
-    assert.equal(exact.workbook.sheets.get('DATA')!.has('A1'), true);
-    assert.equal(exact.workbook.sheets.get('Data')!.has('A1'), false);
-  }
-  const ambiguousCase = applySpreadsheetBenchCandidateEdits(
-    manualWorkbook({ data: [], DATA: [] }),
-    [{ sheet: 'Data', cell: 'A1', value: 1 }],
-  );
-  assert.deepEqual(ambiguousCase, { ok: false, reason: 'unknown-sheet', sheet: 'Data' });
-
-  // A bare key resolves only when the workbook has exactly one sheet.
-  const sole = applySpreadsheetBenchCandidateEdits(
-    manualWorkbook({ Only: [['A1', { kind: 'number', value: 1 }]] }),
-    [{ sheet: null, cell: 'E2', value: 9 }],
-  );
-  assert.equal(sole.ok, true);
-  if (sole.ok) assert.deepEqual(sole.workbook.sheets.get('Only')!.get('E2'), { kind: 'number', value: 9 });
-  assert.deepEqual(applySpreadsheetBenchCandidateEdits(twoSheets, [
-    { sheet: null, cell: 'A1', value: 1 },
-  ]), { ok: false, reason: 'ambiguous-sheet' });
 });
 
 function chatOf(replies: ReadonlyArray<unknown | (() => never)>): {
@@ -609,7 +463,7 @@ test('runSpreadsheetBenchCandidateArm records transport, parse and unknown-sheet
     'invalid-json', 'unknown-sheet', 'invalid-json', 'request-error',
   ]);
   assert.equal(report.records[0]!.tokens, 12);
-  assert.equal(report.records[0]!.error, 'reply is not valid JSON (16 chars)');
+  assert.equal(report.records[0]!.error, 'reply is not valid JSON');
   assert.equal(report.records[1]!.error, 'sheet "Nope" is not in the workbook');
   assert.equal(report.records[2]!.tokens, 0);
   assert.equal(report.records[3]!.error, 'connection reset');
@@ -689,48 +543,6 @@ test('runSpreadsheetBenchCandidateArm reports both denominators for flagged item
   assert.equal(report.summary.excludingFlagged!.total, 1);
   assert.equal(report.records[0]!.excluded, true);
   assert.equal(report.records[1]!.excluded, false);
-});
-
-test('runSpreadsheetBenchCandidateArm grades range edits, bare keys and ambiguous sheets', async () => {
-  const root = tempRoot();
-  writeDataset(root, [
-    datasetRow('range'),
-    datasetRow('bare'),
-    datasetRow('multi'),
-    datasetRow('cased'),
-  ]);
-  const rangeDir = itemDir(root, 'range');
-  fs.writeFileSync(path.join(rangeDir, 'golden.xlsx'), xlsxBytes('<c r="B1"><v>42</v></c>'));
-  fs.writeFileSync(path.join(rangeDir, 'initial.xlsx'), xlsxBytes('<c r="B1"><v>1</v></c>'));
-  const bareDir = itemDir(root, 'bare');
-  fs.writeFileSync(path.join(bareDir, 'golden.xlsx'), xlsxBytes('<c r="B1"><v>7</v></c>'));
-  fs.writeFileSync(path.join(bareDir, 'initial.xlsx'), xlsxBytes('<c r="B1"><v>1</v></c>'));
-  const multiDir = itemDir(root, 'multi');
-  const twoSheets = buildWorkbook({
-    sheets: [
-      { name: 'Sheet1', cells: '<c r="B1"><v>1</v></c>' },
-      { name: 'Other', cells: '<c r="A1"><v>2</v></c>' },
-    ],
-  });
-  fs.writeFileSync(path.join(multiDir, 'golden.xlsx'), twoSheets);
-  fs.writeFileSync(path.join(multiDir, 'initial.xlsx'), twoSheets);
-  const casedDir = itemDir(root, 'cased');
-  fs.writeFileSync(path.join(casedDir, 'golden.xlsx'), xlsxBytes('<c r="B1"><v>5</v></c>'));
-  fs.writeFileSync(path.join(casedDir, 'initial.xlsx'), xlsxBytes('<c r="B1"><v>1</v></c>'));
-
-  const chat = chatOf([
-    { content: '{"cells":{"Sheet1!A1:B1":[[0,42]]}}', usage: { totalTokens: 10 } },
-    { content: '{"cells":{"B1":7}}', usage: { totalTokens: 11 } },
-    { content: '{"cells":{"B1":1}}', usage: { totalTokens: 12 } },
-    { content: '{"cells":{"sheet1!B1":5}}', usage: { totalTokens: 13 } },
-  ]);
-  const report = await runSpreadsheetBenchCandidateArm({ datasetRoot: root, chat, pricePerMillionTokensCny: 1 });
-  assert.deepEqual(report.records.map((record) => record.passed), [true, true, false, true]);
-  assert.deepEqual(report.records.map((record) => record.reason), [null, null, 'ambiguous-sheet', null]);
-  assert.equal(report.records[0]!.editsApplied, 2);
-  assert.equal(report.records[2]!.error, 'a bare cell key needs a single-sheet workbook');
-  assert.equal(report.records[2]!.editsApplied, 0);
-  assert.deepEqual(report.summary.reasons, { 'ambiguous-sheet': 1 });
 });
 
 test('runSpreadsheetBenchCandidateArm validates options and refuses an empty selection', async () => {

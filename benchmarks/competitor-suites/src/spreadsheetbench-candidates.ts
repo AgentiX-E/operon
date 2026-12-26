@@ -3,10 +3,9 @@
 // The deterministic batch arm (`spreadsheetbench-arm.ts`) grades workbooks that
 // already exist. This module adds the model half over the same pinned Verified
 // 400 release: ask a chat model to fill the answer cells through a closed JSON
-// protocol (`{"cells":{"<sheet>!<A1>":<number|string|boolean|null>}}`, or
-// `"<sheet>!<A1>:<A1>": [[...]]` for a rectangular range), apply the parsed
-// edits to the parsed initial workbook view and grade the result with the
-// same strict workbook grader (`spreadsheetbench-grade.ts`).
+// protocol (`{"cells":{"<sheet>!<A1>":<number|string|boolean|null>}}`), apply
+// the parsed edits to the parsed initial workbook view and grade the result
+// with the same strict workbook grader (`spreadsheetbench-grade.ts`).
 //
 // The prompt shows the instruction, the instruction type, the answer position
 // and the first rows of every sheet -- the worksheet evidence the official
@@ -50,16 +49,12 @@ export const SPREADSHEETBENCH_CANDIDATE_PREVIEW_DEFAULTS = Object.freeze({
 
 export const SPREADSHEETBENCH_CANDIDATE_TEXT_LIMIT = 4096;
 
-/** Upper bound on the number of cell edits one reply may expand to. */
-export const SPREADSHEETBENCH_CANDIDATE_EDIT_LIMIT = 10_000;
-
 /** Arm-level and protocol-level failures reported before or around grading. */
 export const SPREADSHEETBENCH_CANDIDATE_REASONS = Object.freeze({
   INVALID_JSON: 'invalid-json',
   INVALID_SHAPE: 'invalid-shape',
   INVALID_CELL: 'invalid-cell',
   UNKNOWN_SHEET: 'unknown-sheet',
-  AMBIGUOUS_SHEET: 'ambiguous-sheet',
   REQUEST_ERROR: 'request-error',
   MISSING_GOLDEN_WORKBOOK: 'missing-golden-workbook',
   UNREADABLE_GOLDEN_WORKBOOK: 'unreadable-golden-workbook',
@@ -77,8 +72,7 @@ export type SpreadsheetBenchCandidateOutcomeReason =
 export type SpreadsheetBenchCellValue = number | string | boolean | null;
 
 export interface SpreadsheetBenchCellEdit {
-  /** `null` when the reply used a bare A1 key (resolved only against a single-sheet workbook). */
-  readonly sheet: string | null;
+  readonly sheet: string;
   readonly cell: string;
   readonly value: SpreadsheetBenchCellValue;
 }
@@ -93,8 +87,7 @@ export type SpreadsheetBenchEditsResult =
 
 export type SpreadsheetBenchApplyResult =
   | { readonly ok: true; readonly workbook: XlsxWorkbook }
-  | { readonly ok: false; readonly reason: 'unknown-sheet'; readonly sheet: string }
-  | { readonly ok: false; readonly reason: 'ambiguous-sheet' };
+  | { readonly ok: false; readonly reason: 'unknown-sheet'; readonly sheet: string };
 
 export interface SpreadsheetBenchCandidateMessage {
   readonly role: 'system' | 'user';
@@ -167,8 +160,7 @@ export const SPREADSHEETBENCH_CANDIDATE_SYSTEM = Object.freeze(
 const CHAT_BUDGET_ERROR_CODE = 'E_APISKILL_BUDGET';
 const FENCED_JSON = /^```[a-zA-Z]*\s*\n([\s\S]*?)\n?```$/;
 const CELL_REF = /^([A-Z]{1,3})([1-9][0-9]*)$/;
-const CANDIDATE_CELL_REF = /^([A-Z]{1,3})([1-9][0-9]*)$/;
-const CANDIDATE_RANGE_REF = /^([A-Z]{1,3}[1-9][0-9]*):([A-Z]{1,3}[1-9][0-9]*)$/;
+const CANDIDATE_CELL_REF = /^[A-Z]{1,3}[1-9][0-9]*$/;
 
 function inputError(message: string, details: Record<string, unknown> = {}): never {
   throw new CompetitorSuiteError(COMPETITOR_SUITE_ERRORS.INPUT, message, details);
@@ -320,11 +312,9 @@ export function buildSpreadsheetBenchCandidateMessages(
     '',
     '### output',
     'Reply with exactly one JSON object and no other text: {"cells":{"<sheet>!<A1>":<value>}}.',
-    'A key is "<sheet>!<A1>" with one scalar value, or "<sheet>!<A1>:<A1>" whose value is a '
-      + 'rectangular two-dimensional array anchored at the top-left of the range. '
-      + 'A value is a number, a string, a boolean or null (null clears the cell). '
-      + 'Write only the cells the question asks you to fill or modify, keep the JSON compact, '
-      + 'and omit unchanged cells.',
+    'Every key is "<sheet>!<cell>" naming a worksheet of the workbook and one A1 cell; '
+      + 'a value is a number, a string, a boolean or null (null clears the cell). '
+      + 'Write only the cells the question asks you to fill or modify.',
   );
   return Object.freeze([
     Object.freeze({ role: 'system' as const, content: SPREADSHEETBENCH_CANDIDATE_SYSTEM }),
@@ -339,184 +329,53 @@ function isCandidateCellValue(value: unknown): value is SpreadsheetBenchCellValu
   return typeof value === 'string' && value.length <= SPREADSHEETBENCH_CANDIDATE_TEXT_LIMIT;
 }
 
-interface CellCoordinate {
-  readonly row: number;
-  readonly column: number;
-}
-
-type ParsedCandidateKey =
-  | { readonly kind: 'cell'; readonly sheet: string | null; readonly cell: string }
-  | {
-    readonly kind: 'range';
-    readonly sheet: string | null;
-    readonly from: CellCoordinate;
-    readonly to: CellCoordinate;
-  };
-
-function stripSheetQuotes(raw: string): string {
-  return raw.replace(/^'+|'+$/g, '').trim();
-}
-
-function parseCandidateKey(key: string): ParsedCandidateKey | null {
+function parseCandidateCellKey(key: string): { readonly sheet: string; readonly cell: string } | null {
   const bang = key.lastIndexOf('!');
-  let sheet: string | null;
-  let body: string;
-  if (bang === -1) {
-    sheet = null;
-    body = key.trim();
-  } else {
-    const parsedSheet = stripSheetQuotes(key.slice(0, bang).trim());
-    if (parsedSheet.length === 0) return null;
-    sheet = parsedSheet;
-    body = key.slice(bang + 1).trim();
+  if (bang <= 0 || bang === key.length - 1) return null;
+  let sheet = key.slice(0, bang).trim();
+  if (sheet.length >= 2 && sheet.startsWith("'") && sheet.endsWith("'")) {
+    sheet = sheet.slice(1, -1).trim();
   }
-  const upper = body.toUpperCase();
-  const range = CANDIDATE_RANGE_REF.exec(upper);
-  if (range !== null) {
-    return {
-      kind: 'range',
-      sheet,
-      from: parseCellRef(range[1]!)!,
-      to: parseCellRef(range[2]!)!,
-    };
-  }
-  if (!CANDIDATE_CELL_REF.test(upper)) return null;
-  return { kind: 'cell', sheet, cell: upper };
-}
-
-type RangeExpansion =
-  | { readonly ok: true; readonly edits: readonly SpreadsheetBenchCellEdit[] }
-  | { readonly ok: false; readonly detail: string };
-
-/**
- * Expand a range key into cell edits. The key names the top-left anchor of
- * the range, and the value's own shape defines the written block from that
- * anchor: a scalar writes the anchor cell, a one-dimensional array writes a
- * column (for a single-column range) or a row, and a rectangular
- * two-dimensional array writes as many rows and columns as it carries.
- */
-function expandRangeEdits(
-  sheet: string | null,
-  key: string,
-  from: CellCoordinate,
-  to: CellCoordinate,
-  value: unknown,
-): RangeExpansion {
-  const top = Math.min(from.row, to.row);
-  const left = Math.min(from.column, to.column);
-  const rangeHeight = Math.abs(from.row - to.row) + 1;
-  const rangeWidth = Math.abs(from.column - to.column) + 1;
-  let rows: readonly (readonly unknown[])[];
-  if (!Array.isArray(value)) {
-    rows = [[value]];
-  } else if (value.length === 0) {
-    return { ok: false, detail: `range "${key}" value must not be empty` };
-  } else if (value.every((entry) => !Array.isArray(entry))) {
-    rows = rangeHeight > 1 && rangeWidth === 1
-      ? value.map((entry) => [entry])
-      : [value];
-  } else {
-    const candidateRows: unknown[][] = [];
-    let expectedWidth = -1;
-    for (let index = 0; index < value.length; index += 1) {
-      const row: unknown = value[index];
-      if (!Array.isArray(row)) {
-        return { ok: false, detail: `range "${key}" row ${index + 1} must be an array` };
-      }
-      if (expectedWidth === -1) {
-        expectedWidth = row.length;
-        if (expectedWidth === 0) {
-          return { ok: false, detail: `range "${key}" row 1 must not be empty` };
-        }
-      }
-      if (row.length !== expectedWidth) {
-        return {
-          ok: false,
-          detail: `range "${key}" row ${index + 1} expects ${expectedWidth} columns but got ${row.length}`,
-        };
-      }
-      candidateRows.push(row);
-    }
-    rows = candidateRows;
-  }
-  const edits: SpreadsheetBenchCellEdit[] = [];
-  for (let rowOffset = 0; rowOffset < rows.length; rowOffset += 1) {
-    const row = rows[rowOffset]!;
-    for (let columnOffset = 0; columnOffset < row.length; columnOffset += 1) {
-      const cellValue: unknown = row[columnOffset];
-      if (!isCandidateCellValue(cellValue)) {
-        return {
-          ok: false,
-          detail: `range "${key}" cell ${columnLetters(left + columnOffset)}${top + rowOffset} `
-            + 'value must be a number, string, boolean or null',
-        };
-      }
-      edits.push(Object.freeze({
-        sheet,
-        cell: `${columnLetters(left + columnOffset)}${top + rowOffset}`,
-        value: cellValue,
-      }));
-    }
-  }
-  return { ok: true, edits };
+  const cell = key.slice(bang + 1).trim().toUpperCase();
+  if (sheet.length === 0 || !CANDIDATE_CELL_REF.test(cell)) return null;
+  return { sheet, cell };
 }
 
 /**
  * Parse one model reply into a closed edit list. The reply is one JSON object
- * with a `cells` object; every key is `<sheet>!<A1>`, `<sheet>!<A1>:<A1>` or a
- * bare `<A1>` (single-sheet workbooks only). Single-quote noise around a sheet
- * name is stripped and the key is upper-cased. A scalar value must be a finite
- * number, a bounded string, a boolean or null; a range value may be a scalar,
- * a one-dimensional array or a rectangular two-dimensional array and is
- * anchored at the top-left of the range. Unknown top-level keys are ignored
- * and the expanded edit set is capped at the edit limit.
+ * with a `cells` object; every key is `<sheet>!<A1>` (single quotes around a
+ * sheet name are stripped) and every value is a finite number, a bounded
+ * string, a boolean or null. Unknown top-level keys are ignored.
  */
 export function parseSpreadsheetBenchCandidateEdits(content: unknown): SpreadsheetBenchEditsResult {
   if (typeof content !== 'string') {
     return { ok: false, reason: 'invalid-json', detail: 'reply content is not a string' };
   }
-  const trimmed = content.replace(/^\uFEFF/, '').trim();
   let parsed: unknown;
   try {
+    const trimmed = content.trim();
     const fenced = FENCED_JSON.exec(trimmed);
     parsed = JSON.parse(fenced === null ? trimmed : fenced[1]!);
   } catch {
-    return { ok: false, reason: 'invalid-json', detail: `reply is not valid JSON (${trimmed.length} chars)` };
+    return { ok: false, reason: 'invalid-json', detail: 'reply is not valid JSON' };
   }
   if (!isPlainObject(parsed) || !isPlainObject(parsed.cells)) {
     return { ok: false, reason: 'invalid-shape', detail: 'reply must be an object with a cells object' };
   }
   const edits: SpreadsheetBenchCellEdit[] = [];
   for (const [key, value] of Object.entries(parsed.cells)) {
-    const candidate = parseCandidateKey(key);
-    if (candidate === null) {
+    const cell = parseCandidateCellKey(key);
+    if (cell === null) {
+      return { ok: false, reason: 'invalid-cell', detail: `cell key "${key}" must be "<sheet>!<A1>"` };
+    }
+    if (!isCandidateCellValue(value)) {
       return {
         ok: false,
         reason: 'invalid-cell',
-        detail: `cell key "${key}" must be "<sheet>!<A1>", "<sheet>!<A1>:<A1>" or a bare "<A1>"`,
+        detail: `cell "${key}" value must be a number, string, boolean or null`,
       };
     }
-    if (candidate.kind === 'range') {
-      const expanded = expandRangeEdits(candidate.sheet, key, candidate.from, candidate.to, value);
-      if (!expanded.ok) return { ok: false, reason: 'invalid-cell', detail: expanded.detail };
-      edits.push(...expanded.edits);
-    } else {
-      if (!isCandidateCellValue(value)) {
-        return {
-          ok: false,
-          reason: 'invalid-cell',
-          detail: `cell "${key}" value must be a number, string, boolean or null`,
-        };
-      }
-      edits.push(Object.freeze({ sheet: candidate.sheet, cell: candidate.cell, value }));
-    }
-    if (edits.length > SPREADSHEETBENCH_CANDIDATE_EDIT_LIMIT) {
-      return {
-        ok: false,
-        reason: 'invalid-cell',
-        detail: `reply exceeds the ${SPREADSHEETBENCH_CANDIDATE_EDIT_LIMIT}-cell edit limit`,
-      };
-    }
+    edits.push(Object.freeze({ sheet: cell.sheet, cell: cell.cell, value }));
   }
   return { ok: true, edits: Object.freeze(edits) };
 }
@@ -528,20 +387,10 @@ function cellOfCandidateValue(value: SpreadsheetBenchCellValue): XlsxCell {
   return Object.freeze({ kind: 'string' as const, value });
 }
 
-function resolveCandidateSheet(workbook: XlsxWorkbook, sheet: string | null): string | null {
-  if (sheet === null) return workbook.sheetNames.length === 1 ? workbook.sheetNames[0]! : null;
-  if (workbook.sheetNames.includes(sheet)) return sheet;
-  const lowered = sheet.toLowerCase();
-  const matches = workbook.sheetNames.filter((name) => name.toLowerCase() === lowered);
-  return matches.length === 1 ? matches[0]! : null;
-}
-
 /**
  * Apply parsed edits to a copy of the workbook view. The input workbook and
- * its cell maps are never mutated; a sheet name is matched exactly first and
- * then case-insensitively when that match is unique; a bare cell key resolves
- * only against a single-sheet workbook. Any unresolved sheet refuses the
- * whole application.
+ * its cell maps are never mutated; an edit naming a sheet the workbook does
+ * not have refuses the whole application with `unknown-sheet`.
  */
 export function applySpreadsheetBenchCandidateEdits(
   workbook: XlsxWorkbook,
@@ -552,13 +401,9 @@ export function applySpreadsheetBenchCandidateEdits(
     sheets.set(sheetName, new Map(workbook.sheets.get(sheetName) ?? []));
   }
   for (const edit of edits) {
-    const sheetName = resolveCandidateSheet(workbook, edit.sheet);
-    if (sheetName === null) {
-      return edit.sheet === null
-        ? { ok: false, reason: 'ambiguous-sheet' }
-        : { ok: false, reason: 'unknown-sheet', sheet: edit.sheet };
-    }
-    sheets.get(sheetName)!.set(edit.cell, cellOfCandidateValue(edit.value));
+    const sheet = sheets.get(edit.sheet);
+    if (sheet === undefined) return { ok: false, reason: 'unknown-sheet', sheet: edit.sheet };
+    sheet.set(edit.cell, cellOfCandidateValue(edit.value));
   }
   return {
     ok: true,
@@ -767,12 +612,8 @@ export async function runSpreadsheetBenchCandidateArm(rawOptions: unknown): Prom
     if (!applied.ok) {
       records.push(candidateRecord(
         item,
-        applied.reason === 'ambiguous-sheet'
-          ? SPREADSHEETBENCH_CANDIDATE_REASONS.AMBIGUOUS_SHEET
-          : SPREADSHEETBENCH_CANDIDATE_REASONS.UNKNOWN_SHEET,
-        applied.reason === 'ambiguous-sheet'
-          ? 'a bare cell key needs a single-sheet workbook'
-          : `sheet "${applied.sheet}" is not in the workbook`,
+        SPREADSHEETBENCH_CANDIDATE_REASONS.UNKNOWN_SHEET,
+        `sheet "${applied.sheet}" is not in the workbook`,
         tokens,
         costCny,
       ));
