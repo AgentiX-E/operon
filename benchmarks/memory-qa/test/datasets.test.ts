@@ -298,7 +298,7 @@ test('parseLongMemEval rejects malformed shapes', () => {
   );
 });
 
-test('selectLoCoMoQa round-robins categories and validates the limit', () => {
+test('selectLoCoMoQa round-robins categories and conversations', () => {
   const conversations = parseLocomo([CONV_A, CONV_B]);
   assert.equal(codeOf(() => selectLoCoMoQa(conversations, 0)), 'E_MEMORY_QA_INPUT');
   assert.equal(codeOf(() => selectLoCoMoQa(conversations, 1.5)), 'E_MEMORY_QA_INPUT');
@@ -306,7 +306,11 @@ test('selectLoCoMoQa round-robins categories and validates the limit', () => {
   assert.deepEqual(picked.map((sample) => sample.qa.category), [1, 2, 3, 4, 5, 1, 4]);
   assert.deepEqual(
     picked.map((sample) => sample.qa.id),
-    ['conv-a:0', 'conv-a:1', 'conv-a:2', 'conv-a:3', 'conv-a:4', 'conv-b:1', 'conv-a:5'],
+    ['conv-a:0', 'conv-a:1', 'conv-a:2', 'conv-a:3', 'conv-a:4', 'conv-b:1', 'conv-b:0'],
+  );
+  assert.deepEqual(
+    [...new Set(picked.map((sample) => sample.conversation.id))],
+    ['conv-a', 'conv-b'],
   );
   const all = selectLoCoMoQa(conversations, 100);
   assert.equal(all.length, 8);

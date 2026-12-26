@@ -256,21 +256,49 @@ export interface LoCoMoSample {
 
 /**
  * Deterministically choose `limit` QA items by round-robin across the five
- * categories in dataset order, so a small sample still covers every category.
+ * categories and, within each category, round-robin across conversations, so
+ * a small sample covers every category and spreads over conversations instead
+ * of exhausting the first conversation that carries each category.
  */
 export function selectLoCoMoQa(
   conversations: readonly LoCoMoConversation[],
   limit: number,
 ): readonly LoCoMoSample[] {
   if (!Number.isInteger(limit) || limit < 1) throw inputError('LoCoMo limit must be a positive integer');
-  const queues = new Map<number, LoCoMoSample[]>();
-  for (const conversation of conversations) {
+  const byCategory = new Map<number, Map<number, LoCoMoSample[]>>();
+  for (let conversationIndex = 0; conversationIndex < conversations.length; conversationIndex += 1) {
+    const conversation = conversations[conversationIndex] as LoCoMoConversation;
     for (const qa of conversation.qa) {
-      const bucket = queues.get(qa.category);
-      const sample = { conversation, qa };
-      if (bucket === undefined) queues.set(qa.category, [sample]);
-      else bucket.push(sample);
+      let byConversation = byCategory.get(qa.category);
+      if (byConversation === undefined) {
+        byConversation = new Map();
+        byCategory.set(qa.category, byConversation);
+      }
+      let list = byConversation.get(conversationIndex);
+      if (list === undefined) {
+        list = [];
+        byConversation.set(conversationIndex, list);
+      }
+      list.push({ conversation, qa });
     }
+  }
+  const queues = new Map<number, LoCoMoSample[]>();
+  for (const [category, byConversation] of byCategory) {
+    const lists = [...byConversation.values()];
+    const ordered: LoCoMoSample[] = [];
+    let depth = 0;
+    let added = true;
+    while (added) {
+      added = false;
+      for (const list of lists) {
+        if (depth < list.length) {
+          ordered.push(list[depth] as LoCoMoSample);
+          added = true;
+        }
+      }
+      depth += 1;
+    }
+    queues.set(category, ordered);
   }
   const cursors = new Map<number, number>();
   const categories = [1, 2, 3, 4, 5];
