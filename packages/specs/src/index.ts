@@ -592,6 +592,118 @@ export const MEMORY_AGUI = Object.freeze({
 // re-meaning a field requires `/2`.
 export const MEMORY_SCHEMA_POLICY = 'additive-within-major' as const;
 
+// ── Session memory adapter: a reusable content backend shape ──────────────
+// A session memory ingests whole sessions and returns ranked search hits.
+// Host packages adapt their session memory (a linked provider or an injected
+// factory) to their own memory backend with this pure mapping, so recall order
+// and ingest receipts map identically on every host without a shared runtime
+// dependency. The adapter performs no I/O beyond the injected store and never
+// imports a provider implementation.
+
+export interface SessionMemoryTurn {
+  readonly role: 'user' | 'assistant';
+  readonly content: string;
+}
+
+export interface SessionMemorySession {
+  readonly id: string;
+  readonly at: number;
+  readonly turns: readonly SessionMemoryTurn[];
+}
+
+export interface SessionMemoryHit {
+  readonly text: string;
+  readonly score?: number;
+  readonly at?: number;
+}
+
+export interface SessionMemoryIngestReport {
+  readonly sessions: number;
+  readonly turns: number;
+  readonly skipped: readonly string[];
+  readonly duplicates: number;
+  readonly replaced: number;
+}
+
+export interface SessionMemoryStore {
+  ingest(sessions: readonly SessionMemorySession[]): Promise<SessionMemoryIngestReport> | SessionMemoryIngestReport;
+  search(
+    query: string,
+    options: { readonly limit: number },
+  ): Promise<readonly SessionMemoryHit[]> | readonly SessionMemoryHit[];
+}
+
+export interface SessionMemoryBackendOptions {
+  readonly store: SessionMemoryStore;
+  readonly idPrefix: string;
+  readonly now: () => number;
+  readonly digest: (value: unknown) => string;
+}
+
+export interface SessionMemoryRecallRequest {
+  readonly query: string;
+  readonly limit: number;
+}
+
+export interface SessionMemoryProposeRequest {
+  readonly id: string | null;
+  readonly text: string;
+}
+
+export interface SessionMemoryItem {
+  readonly id: string;
+  readonly text: string;
+  readonly score: number;
+  readonly state: 'active';
+}
+
+export interface SessionMemoryDecision {
+  readonly admitted: boolean;
+  readonly id: string | null;
+  readonly reason: string;
+}
+
+export interface SessionMemoryBackend {
+  recall(request: SessionMemoryRecallRequest): Promise<readonly SessionMemoryItem[]>;
+  propose(request: SessionMemoryProposeRequest): Promise<SessionMemoryDecision>;
+}
+
+/**
+ * Map a session memory store onto a recall/propose content backend.
+ *
+ * `propose` ingests one user turn as a session whose id is the caller's entry
+ * id or a content digest, mapping the ingest receipt to `stored`, `duplicate`,
+ * `replaced` or `rejected`. `recall` ranks search hits in returned order and
+ * truncates to the requested limit.
+ */
+export function createSessionMemoryBackend(options: SessionMemoryBackendOptions): SessionMemoryBackend {
+  const { store, idPrefix, now, digest } = options;
+  const backend: SessionMemoryBackend = {
+    recall: async (request) => {
+      const hits = await store.search(request.query, { limit: request.limit });
+      return hits.slice(0, request.limit).map((hit, index) => Object.freeze({
+        id: `${idPrefix}:${index}`,
+        text: hit.text,
+        score: typeof hit.score === 'number' ? hit.score : 0,
+        state: 'active' as const,
+      }));
+    },
+    propose: async (request) => {
+      const sessionId = request.id ?? `${idPrefix}-${digest({ text: request.text }).slice(0, 16)}`;
+      const report = await store.ingest([{
+        id: sessionId,
+        at: now(),
+        turns: [{ role: 'user' as const, content: request.text }],
+      }]);
+      if (report.duplicates > 0) return { admitted: false, id: sessionId, reason: 'duplicate' };
+      if (report.skipped.length > 0) return { admitted: false, id: sessionId, reason: 'rejected' };
+      if (report.replaced > 0) return { admitted: false, id: sessionId, reason: 'replaced' };
+      return { admitted: true, id: sessionId, reason: 'stored' };
+    },
+  };
+  return Object.freeze(backend);
+}
+
 export interface PolicyDecision {
   allow: boolean;
   reason?: string;

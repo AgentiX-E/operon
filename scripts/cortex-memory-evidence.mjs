@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-// Real cortex-memory integration evidence for the node memory host.
+// Real cortex-memory integration evidence for every host memory adapter.
 //
 // Resolves `@agentix-e/cortex-memory` from the linked pre-release checkout
 // (CI clones and builds cortex, then links it into node_modules), composes a
 // real `CortexSessionProvider` as the node host's content backend, and drives
 // the `/node/memory/*` routes of a real loopback node server: propose, remote
-// recall, ticketed local recall and a replayed ticket. Exits non-zero when any
-// assertion fails; prints one JSON summary line on success.
+// recall, ticketed local recall and a replayed ticket. The same provider then
+// backs the cluster memory ports (through the cluster cortex adapter) and the
+// federation memory facade (through the federation cortex adapter). Exits
+// non-zero when any assertion fails; prints one JSON summary line on success.
 
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
@@ -125,6 +127,76 @@ try {
   }));
   expect(replayed.status === 200 && replayed.json().skipped?.code === 'E_MEMORY_TICKET_REPLAYED', 'a replayed ticket was not refused');
 
+  const cluster = await import(pathToFileURL(path.join(ROOT, 'packages', 'cluster', 'dist', 'index.js')).href);
+  const {
+    createCluster, createClusterMemoryPorts, createClusterCortexMemoryBackend,
+  } = cluster;
+  const clusterNow = 1_700_000_001_000;
+  const clusterPorts = createClusterMemoryPorts({
+    backend: createClusterCortexMemoryBackend({
+      cortex: (scope) => new CortexSessionProvider({ now: clusterNow, label: `cortex-${scope.tenant ?? 'global'}` }),
+      now: () => clusterNow,
+    }),
+  });
+  const clusterApp = createCluster({
+    ports: clusterPorts,
+    verify: async (token) => (token === 'admin'
+      ? { sub: 'admin', tenant: 'tenant-a', scopes: ['read', 'admin'] }
+      : { sub: 'reader', tenant: 'tenant-a', scopes: ['read'] }),
+  });
+  const clusterWrite = await clusterApp.handle({
+    method: 'POST', path: '/agents/agent-evidence/memory',
+    headers: { authorization: 'Bearer admin' },
+    body: { entry: { id: null, text: 'cluster alpha memory' } },
+  });
+  expect(clusterWrite.status === 200, `cluster write status ${clusterWrite.status}`);
+  const clusterDecision = clusterWrite.body.results[0];
+  expect(clusterDecision.admitted === true && clusterDecision.reason === 'stored', 'cluster write was not admitted');
+  expect(typeof clusterDecision.id === 'string' && clusterDecision.id.startsWith('cortex-'), 'cluster write id lacks the adapter prefix');
+  const clusterQuery = await clusterApp.handle({
+    method: 'GET', path: '/agents/agent-evidence/memory?q=cluster%20alpha',
+    headers: { authorization: 'Bearer read' },
+  });
+  expect(clusterQuery.status === 200, `cluster query status ${clusterQuery.status}`);
+  const clusterResult = clusterQuery.body.results[0];
+  expect(clusterResult.items.length >= 1 && clusterResult.items[0].text === 'cluster alpha memory',
+    'cluster query did not rank the stored entry first');
+  expect(typeof clusterResult.disclosure.digest === 'string' && clusterResult.disclosure.digest.length === 64,
+    'cluster query disclosure digest is missing');
+  const clusterErase = await clusterApp.handle({
+    method: 'POST', path: '/agents/agent-evidence/memory/erase',
+    headers: { authorization: 'Bearer admin' },
+    body: { token: 'cluster-erase' },
+  });
+  expect(clusterErase.status === 501 && clusterErase.body.code === 'E_CLUSTER_MEMORY_ERASE_UNSUPPORTED',
+    'cluster cortex backend reported an erasure it cannot perform');
+
+  const federation = await import(pathToFileURL(path.join(ROOT, 'packages', 'federation', 'dist', 'index.js')).href);
+  const { createSite, createFederationMemory, createFederationCortexMemoryBackend } = federation;
+  const federationNow = 1_700_000_002_000;
+  const federationMemory = createFederationMemory(createSite({ epoch: 1, role: 'home' }), {
+    backend: createFederationCortexMemoryBackend({
+      cortex: (owner) => new CortexSessionProvider({ now: federationNow, label: `cortex-${owner}` }),
+      now: () => federationNow,
+    }),
+  });
+  const federationStored = await federationMemory.propose({
+    owner: 'tenant-a', entry: { id: null, text: 'federation alpha memory' },
+  });
+  expect(federationStored.admitted === true && federationStored.id.startsWith('cortex-'),
+    'federation write was not stored with the adapter prefix');
+  const federationRecall = await federationMemory.recall({ owner: 'tenant-a', query: 'federation alpha' });
+  expect(federationRecall.items.length >= 1 && federationRecall.items[0].text === 'federation alpha memory',
+    'federation recall did not rank the stored entry first');
+  let federationEraseCode = null;
+  try {
+    await federationMemory.erase({ owner: 'tenant-a', token: 'federation-erase' });
+  } catch (error) {
+    federationEraseCode = error.code ?? null;
+  }
+  expect(federationEraseCode === 'E_FEDERATION_MEMORY_ERASE_UNSUPPORTED',
+    'federation cortex backend reported an erasure it cannot perform');
+
   console.log(JSON.stringify({
     ok: true,
     cortex: '@agentix-e/cortex-memory CortexSessionProvider',
@@ -132,6 +204,12 @@ try {
     remoteRecallIds: remoteItems.map((item) => item.id),
     localRecallCount: (local.json().items ?? []).length,
     replayedTicket: replayed.json().skipped.code,
+    clusterStoredId: clusterDecision.id,
+    clusterRecallId: clusterResult.items[0].id,
+    clusterErase: clusterErase.body.code,
+    federationStoredId: federationStored.id,
+    federationRecallId: federationRecall.items[0].id,
+    federationErase: federationEraseCode,
   }));
 } finally {
   await server.close();

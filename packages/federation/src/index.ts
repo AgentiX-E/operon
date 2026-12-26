@@ -5,6 +5,9 @@
 // Edge:       createFederation
 // Delegation: createFederationAgentDelegate, federationDelegateRequestInvalid,
 //             FEDERATION_DELEGATE_KIND
+// Memory:     createFederationMemory, FEDERATION_MEMORY_KINDS,
+//             FEDERATION_MEMORY_DEFAULTS, createFederationCortexMemoryBackend,
+//             FEDERATION_CORTEX_DEFAULTS
 // Fence:      createSiteFence
 // Clock:      createCausalClock
 // HTTP/serve: FEDERATION_HTTP_DEFAULTS, FEDERATION_HTTP_ROUTES,
@@ -28,6 +31,21 @@ export type {
   FederationAgentDelegateValue,
 } from './delegate.js';
 export { createSiteFence } from './fence.js';
+export {
+  createFederationMemory, FEDERATION_MEMORY_KINDS, FEDERATION_MEMORY_DEFAULTS,
+} from './memory.js';
+export type {
+  FederationMemory, FederationMemoryBackend, FederationMemoryDecision,
+  FederationMemoryEntryInput, FederationMemoryEraseOutcome, FederationMemoryEraseRequest,
+  FederationMemoryItem, FederationMemoryOptions, FederationMemoryProposeRequest,
+  FederationMemoryRecallRequest, FederationMemoryRecallResult,
+} from './memory.js';
+export {
+  createFederationCortexMemoryBackend, FEDERATION_CORTEX_DEFAULTS,
+} from './memory-cortex.js';
+export type {
+  FederationCortexMemoryBackendOptions, FederationCortexSessionSource,
+} from './memory-cortex.js';
 export { createCausalClock } from './causal.js';
 export { createFederation } from './federation.js';
 export {

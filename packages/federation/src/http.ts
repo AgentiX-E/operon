@@ -24,6 +24,7 @@ import type {
   FederationAgentDelegate, FederationAgentDelegateRequest,
 } from './delegate.js';
 import { SITE_CONTRACT } from './site.js';
+import { createFederationMemory } from './memory.js';
 import type {
   BoundAddress, FederationHttpServer, FederationServerOptions, FederationSite, FederationTlsMaterial,
 } from './types.js';
@@ -42,9 +43,17 @@ export const FEDERATION_HTTP_ROUTES = Object.freeze([
   'POST /federation/promote',
   'POST /federation/mirror',
   'POST /federation/agent/delegate',
+  'POST /federation/memory/propose',
+  'POST /federation/memory/recall',
+  'POST /federation/memory/erase',
 ]);
 
 const DELEGATE_PATH = '/federation/agent/delegate';
+const MEMORY_PATHS: Readonly<Record<string, 'propose' | 'recall' | 'erase'>> = Object.freeze({
+  '/federation/memory/propose': 'propose',
+  '/federation/memory/recall': 'recall',
+  '/federation/memory/erase': 'erase',
+});
 const DISCOVERY_METHOD = 'GET';
 
 const METHODS: Readonly<Record<string, string>> = Object.freeze({
@@ -55,6 +64,9 @@ const METHODS: Readonly<Record<string, string>> = Object.freeze({
   '/federation/promote': 'POST',
   '/federation/mirror': 'POST',
   [DELEGATE_PATH]: 'POST',
+  '/federation/memory/propose': 'POST',
+  '/federation/memory/recall': 'POST',
+  '/federation/memory/erase': 'POST',
 });
 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -90,6 +102,10 @@ const STATUS: Readonly<Record<string, number>> = Object.freeze({
   [FEDERATION_ERRORS.REPLICATION_CONFLICT]: 409,
   [FEDERATION_ERRORS.SEQUENCE]: 409,
   [FEDERATION_ERRORS.PARITY]: 409,
+  [FEDERATION_ERRORS.MEMORY_INPUT]: 400,
+  [FEDERATION_ERRORS.MEMORY_FAILED]: 502,
+  [FEDERATION_ERRORS.MEMORY_BACKEND]: 502,
+  [FEDERATION_ERRORS.MEMORY_ERASE_UNSUPPORTED]: 501,
 });
 
 function tlsMaterial(tls: unknown): FederationTlsMaterial | null {
@@ -147,7 +163,7 @@ export function createFederationServer(options: FederationServerOptions = {}): F
   const {
     site, host = FEDERATION_HTTP_DEFAULTS.host, port = FEDERATION_HTTP_DEFAULTS.port, tls = null,
     maxBodyBytes = FEDERATION_HTTP_DEFAULTS.maxBodyBytes, agentDelegate = null,
-    protectedResource = null,
+    protectedResource = null, memory = undefined,
   } = options;
   const rawSite: unknown = site;
   if (!isObject(rawSite) || !SITE_CONTRACT.every((method) => typeof rawSite[method] === 'function')) {
@@ -162,6 +178,7 @@ export function createFederationServer(options: FederationServerOptions = {}): F
   const federationSite = rawSite as unknown as FederationSite;
   const delegatePort: FederationAgentDelegate | null =
     agentDelegate === null ? null : agentDelegate as FederationAgentDelegate;
+  const memoryFacade = createFederationMemory(federationSite, memory);
   const discovery: ProtectedResourceMetadata | null = protectedResource === null
     ? null
     : normalizeProtectedResourceMetadata(protectedResource);
@@ -189,6 +206,24 @@ export function createFederationServer(options: FederationServerOptions = {}): F
         if (path === OAUTH_PROTECTED_RESOURCE_PATH) send(res, 200, discovery);
         else if (path === '/federation/site') send(res, 200, { ok: true, site: federationSite.read() });
         else send(res, 200, { ok: true, entries: federationSite.entries() });
+        return;
+      }
+      if (MEMORY_PATHS[path] !== undefined) {
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonObject(req, maxBodyBytes);
+        } catch (error) {
+          refuse(res, 400, FEDERATION_ERRORS.MEMORY_INPUT, (error as Error).message);
+          return;
+        }
+        const operation = MEMORY_PATHS[path];
+        if (operation === 'propose') {
+          send(res, 200, { ok: true, ...(await memoryFacade.propose(body)) });
+        } else if (operation === 'recall') {
+          send(res, 200, { ok: true, ...(await memoryFacade.recall(body)) });
+        } else {
+          send(res, 200, { ok: true, ...(await memoryFacade.erase(body)) });
+        }
         return;
       }
       if (path === DELEGATE_PATH) {

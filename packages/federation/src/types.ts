@@ -170,6 +170,11 @@ export interface FederationServerOptions {
    * `GET /.well-known/oauth-protected-resource` for discovery metadata.
    */
   readonly protectedResource?: ProtectedResourceInput | null;
+  /**
+   * Optional `{ backend }` composed with `createFederationMemory`; omitted
+   * routes use the site-log backend so memory replicates with the site log.
+   */
+  readonly memory?: unknown;
 }
 
 export interface BoundAddress {

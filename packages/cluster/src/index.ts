@@ -10,6 +10,8 @@
 // Routes:   CLUSTER_ROUTES, resolveRoute, splitTarget
 // Stream:   parseCursor, resumeEvents, encodeSseFrame, encodeSseEvents
 // Fencing:  FENCING_TOKEN_HEADER, parseClusterFencingToken, createClusterFence
+// Memory:   createClusterMemoryPorts, CLUSTER_MEMORY_DEFAULTS, CLUSTER_MEMORY_VISIBILITIES,
+//           createClusterCortexMemoryBackend, CLUSTER_CORTEX_DEFAULTS
 // Assembly: createCluster, createClusterServer, CLUSTER_HTTP_DEFAULTS
 // Serve:    SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig,
 //           resolveServeOptions, loadTlsMaterial, startServe
@@ -26,6 +28,19 @@ export { CLUSTER_ROUTES, resolveRoute, splitTarget } from './routes.js';
 export { parseCursor, resumeEvents, encodeSseFrame, encodeSseEvents } from './sse.js';
 export { FENCING_TOKEN_HEADER, parseClusterFencingToken, createClusterFence } from './fence.js';
 export { createCluster } from './cluster.js';
+export {
+  CLUSTER_MEMORY_DEFAULTS, CLUSTER_MEMORY_VISIBILITIES, createClusterMemoryPorts,
+} from './memory.js';
+export type {
+  ClusterMemoryBackend, ClusterMemoryBackendErase, ClusterMemoryBackendPropose,
+  ClusterMemoryBackendRecall, ClusterMemoryDecision, ClusterMemoryDisclosure,
+  ClusterMemoryDisclosureEntry, ClusterMemoryEraseOutcome, ClusterMemoryItem,
+  ClusterMemoryPorts, ClusterMemoryPortsOptions, ClusterMemoryQueryResult, ClusterMemoryVisibility,
+} from './memory.js';
+export { CLUSTER_CORTEX_DEFAULTS, createClusterCortexMemoryBackend } from './memory-cortex.js';
+export type {
+  ClusterCortexMemoryBackendOptions, ClusterCortexScope, ClusterCortexSessionSource,
+} from './memory-cortex.js';
 export { ACCESS_REPLICA_KINDS, createAccessReplicaEntry, createAccessControl } from './access.js';
 export { CLUSTER_HTTP_DEFAULTS, createClusterServer } from './http.js';
 export {

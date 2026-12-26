@@ -11,9 +11,10 @@
 // `operon-node` dependency set stays unchanged while a host that links cortex
 // composes `createNodeMemoryHost({ storage, backend: createCortexMemoryBackend({ cortex }) })`.
 
+import { createSessionMemoryBackend } from '@agentix-e/operon-specs';
 import { NODE_ERRORS, NodeError } from './errors.js';
 import { hash } from './hash.js';
-import type { NodeMemoryBackend, NodeMemoryDecision, NodeMemoryItem } from './memory.js';
+import type { NodeMemoryBackend } from './memory.js';
 
 export interface CortexMemoryTurn {
   readonly role: 'user' | 'assistant';
@@ -104,28 +105,11 @@ function parseBackendOptions(options: unknown): {
  */
 export function createCortexMemoryBackend(options: unknown): NodeMemoryBackend {
   const { cortex, idPrefix, now } = parseBackendOptions(options);
-  const backend: NodeMemoryBackend = {
-    recall: async (request): Promise<readonly NodeMemoryItem[]> => {
-      const hits = await cortex.search(request.query, { limit: request.limit });
-      return hits.slice(0, request.limit).map((hit, index) => Object.freeze({
-        id: `${idPrefix}:${index}`,
-        text: hit.text,
-        score: typeof hit.score === 'number' ? hit.score : 0,
-        state: 'active' as const,
-      }));
-    },
-    propose: async (request): Promise<NodeMemoryDecision> => {
-      const sessionId = request.id ?? `${idPrefix}-${hash({ text: request.text }).slice(0, 16)}`;
-      const report = await cortex.ingest([{
-        id: sessionId,
-        at: now(),
-        turns: [{ role: 'user' as const, content: request.text }],
-      }]);
-      if (report.duplicates > 0) return { admitted: false, id: sessionId, reason: 'duplicate' };
-      if (report.skipped.length > 0) return { admitted: false, id: sessionId, reason: 'rejected' };
-      if (report.replaced > 0) return { admitted: false, id: sessionId, reason: 'replaced' };
-      return { admitted: true, id: sessionId, reason: 'stored' };
-    },
-  };
+  const backend: NodeMemoryBackend = createSessionMemoryBackend({
+    store: cortex,
+    idPrefix,
+    now,
+    digest: (value) => hash(value),
+  });
   return Object.freeze(backend);
 }

@@ -92,6 +92,7 @@ test('createFederationServer validates the site contract, body limit and TLS mat
     'GET /federation/site', 'GET /federation/entries', 'POST /federation/append',
     'POST /federation/accept', 'POST /federation/promote', 'POST /federation/mirror',
     'POST /federation/agent/delegate',
+    'POST /federation/memory/propose', 'POST /federation/memory/recall', 'POST /federation/memory/erase',
   ]);
   const site = createSite();
   assert.throws(() => createFederationServer(), TypeError);
