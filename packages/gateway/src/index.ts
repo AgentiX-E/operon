@@ -8,6 +8,7 @@
 //           DRAFT_ERRORS, DRAFT_KEY_MAX, DRAFT_VALUE_MAX
 // HTTP:     GATEWAY_HTTP_DEFAULTS, createGatewayServer, encodeFrame, encodeStream
 // Remote:   createRemoteAgentDelegate, REMOTE_DELEGATE_DEFAULTS
+// Pool:     createPooledAgentDelegate, POOLED_DELEGATE_DEFAULTS, POOLED_DELEGATE_STRATEGIES
 // Serve:    SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig,
 //           resolveServeOptions, loadTlsMaterial, startServe
 // Content:  canonical, digestOf
@@ -49,3 +50,10 @@ export {
   createRemoteAgentDelegate, REMOTE_DELEGATE_DEFAULTS,
 } from './remote-delegate.js';
 export type { RemoteAgentDelegateOptions, RemoteDelegateTls } from './remote-delegate.js';
+export {
+  createPooledAgentDelegate, POOLED_DELEGATE_DEFAULTS, POOLED_DELEGATE_STRATEGIES,
+} from './pool.js';
+export type {
+  PooledDelegateWorker, PooledDelegateOptions, PooledDelegateStrategy, PooledDelegateWorkerStats,
+  PooledDelegateStats, PooledAgentDelegate,
+} from './pool.js';

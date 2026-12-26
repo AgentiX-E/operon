@@ -30,8 +30,11 @@ export {
 export { presentationRows, presentationDigest, freeTextProblem } from '@agentix-e/operon-specs';
 export {
   toEvents, foldAgUiEvents, applyJsonPatch, forkViews, AguiError, AGUI_ERRORS, AGUI_NAMESPACE_LIMITS,
+  AGUI_METADATA_LIMITS, AGUI_OFFICIAL_EVENT_TYPES, annotateAguiEvents, validateAguiEvents,
 } from './agui.js';
-export type { AguiForkView, FoldedAgUiView, FoldedNamespace, FoldedMessage } from './agui.js';
+export type {
+  AguiForkView, FoldedAgUiView, FoldedNamespace, FoldedMessage, AguiMetadataOptions, AguiInteropReport,
+} from './agui.js';
 export { BehaviorLog, redact, redactionComplete } from './history.js';
 export { ReviewStore, ReviewError } from './review.js';
 export { createOutboxEntry, planOutbox, dispatchOutbox, OUTBOX_ERRORS } from './outbox.js';

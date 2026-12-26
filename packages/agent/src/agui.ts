@@ -23,10 +23,41 @@ export const AGUI_ERRORS = Object.freeze({
   DUPLICATE_SNAPSHOT: 'E_AGUI_DUPLICATE_SNAPSHOT',
   BAD_PATCH: 'E_AGUI_BAD_PATCH',
   BAD_NAMESPACE: 'E_AGUI_BAD_NAMESPACE',
+  BAD_SEQ: 'E_AGUI_BAD_SEQ',
+  BAD_METADATA: 'E_AGUI_BAD_METADATA',
 });
 
 /** Bounds on the fork-path namespace an AG-UI event may carry. */
 export const AGUI_NAMESPACE_LIMITS = Object.freeze({ maxSegments: 16, maxSegmentChars: 128 });
+
+/** Bounds on the envelope metadata `annotateAguiEvents` stamps on a stream. */
+export const AGUI_METADATA_LIMITS = Object.freeze({ maxNodeChars: 128 });
+
+/**
+ * The AG-UI `EventType` names the official SDKs define for the event types
+ * Operon projects. `RUN_INTERRUPTED` is an Operon extension: it folds into the
+ * interrupt view but is not an official AG-UI wire type, so the interop
+ * validator reports it instead of silently accepting it.
+ */
+export const AGUI_OFFICIAL_EVENT_TYPES = Object.freeze([
+  'RUN_STARTED', 'STATE_SNAPSHOT', 'STATE_DELTA', 'TEXT_MESSAGE_CONTENT',
+  'CUSTOM', 'RUN_FINISHED',
+] as const);
+
+export interface AguiMetadataOptions {
+  /** First sequence number stamped on the stream (default 0). */
+  readonly startSeq?: number;
+  /** Fixed node label, or a function deriving one from the event. */
+  readonly node?: string | ((event: Record<string, unknown>) => string) | undefined;
+  /** Fixed epoch-millisecond timestamp, or a clock function. */
+  readonly timestamp?: number | (() => number) | undefined;
+}
+
+export interface AguiInteropReport {
+  readonly ok: boolean;
+  readonly events: number;
+  readonly problems: readonly string[];
+}
 
 export class AguiError extends Error {
   code: string;
@@ -193,10 +224,12 @@ const stamped = (event: AguiEvent, namespace: readonly string[] | null): AguiEve
 function projectView(
   view: Record<string, unknown>,
   runId: string,
+  threadId: string | null,
   namespace: readonly string[] | null,
 ): AguiEvent[] {
+  const thread = threadId === null ? {} : { threadId };
   const events: AguiEvent[] = [
-    stamped({ type: 'RUN_STARTED', runId }, namespace),
+    stamped({ type: 'RUN_STARTED', runId, ...thread }, namespace),
     stamped({ type: 'STATE_SNAPSHOT', runId, snapshot: clone(view.state ?? {}) }, namespace),
   ];
   for (const delta of (view.patches as readonly unknown[] | undefined) ?? []) {
@@ -204,7 +237,7 @@ function projectView(
   }
   for (const child of parseForkViews(view.forks)) {
     const childNamespace = namespace === null ? child.namespace : [...namespace, ...child.namespace];
-    events.push(...projectView(child.view, runId, childNamespace));
+    events.push(...projectView(child.view, runId, threadId, childNamespace));
   }
   for (const message of (view.messages as readonly unknown[] | undefined) ?? []) {
     const item = message as Record<string, unknown>;
@@ -220,7 +253,9 @@ function projectView(
     events.push(stamped({ type: 'CUSTOM', runId, name: 'on_interrupt', value: clone(view.interrupt) }, namespace));
   }
   if (view.finished) {
-    events.push(stamped({ type: 'RUN_FINISHED', runId, status: view.status ?? 'completed' }, namespace));
+    events.push(stamped({
+      type: 'RUN_FINISHED', runId, ...thread, status: view.status ?? 'completed',
+    }, namespace));
   }
   return events;
 }
@@ -244,7 +279,96 @@ export function toEvents(run: unknown): AguiEvent[] {
   if (typeof record.runId !== 'string') {
     throw new AguiError(AGUI_ERRORS.UNKNOWN_EVENT, 'run needs a runId');
   }
-  return projectView(record, record.runId, null);
+  let threadId: string | null = null;
+  if (record.threadId !== undefined) {
+    if (typeof record.threadId !== 'string' || record.threadId.trim().length === 0
+      || record.threadId.length > AGUI_METADATA_LIMITS.maxNodeChars) {
+      throw new AguiError(AGUI_ERRORS.BAD_METADATA, 'threadId must be a non-blank bounded string');
+    }
+    threadId = record.threadId;
+  }
+  return projectView(record, record.runId, threadId, null);
+}
+
+const knownTypeOf = (record: Record<string, unknown>): string => {
+  const known = AGUI_EVENT_TYPES.find((type) => type === record.type);
+  if (known === undefined) {
+    throw new AguiError(AGUI_ERRORS.UNKNOWN_EVENT, 'unknown event type', { type: record.type });
+  }
+  return known;
+};
+
+const nonBlankBounded = (value: unknown, maxChars: number): value is string =>
+  typeof value === 'string' && value.trim().length > 0 && value.length <= maxChars;
+
+/**
+ * Stamp envelope metadata on an AG-UI event stream without touching any
+ * event payload. Every event gains a dense, strictly increasing `seq` (from
+ * `startSeq`), a non-decreasing epoch-millisecond `timestamp`, and a `node`
+ * routing label (the explicit option, or the last namespace segment, or
+ * `root`). The input array and its events are never mutated.
+ *
+ * The closed option set is validated up front, so a bad clock or node label
+ * raises `E_AGUI_BAD_METADATA` before any event is stamped.
+ */
+export function annotateAguiEvents(events: unknown, options: AguiMetadataOptions = {}): AguiEvent[] {
+  if (!Array.isArray(events)) {
+    throw new AguiError(AGUI_ERRORS.UNKNOWN_EVENT, 'events must be an array');
+  }
+  if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+    throw new AguiError(AGUI_ERRORS.BAD_METADATA, 'metadata options must be an object');
+  }
+  const raw = options as Record<string, unknown>;
+  for (const key of Object.keys(raw)) {
+    if (key !== 'startSeq' && key !== 'node' && key !== 'timestamp') {
+      throw new AguiError(AGUI_ERRORS.BAD_METADATA, 'metadata has unknown fields', { key });
+    }
+  }
+  const startSeq = raw.startSeq === undefined ? 0 : raw.startSeq;
+  if (typeof startSeq !== 'number' || !Number.isInteger(startSeq) || startSeq < 0) {
+    throw new AguiError(AGUI_ERRORS.BAD_METADATA, 'startSeq must be a non-negative integer');
+  }
+  const nodeOption = raw.node;
+  if (nodeOption !== undefined && typeof nodeOption !== 'function'
+    && !nonBlankBounded(nodeOption, AGUI_METADATA_LIMITS.maxNodeChars)) {
+    throw new AguiError(AGUI_ERRORS.BAD_METADATA, 'node must be a non-blank bounded string or a function');
+  }
+  const timestampOption = raw.timestamp;
+  if (timestampOption !== undefined && typeof timestampOption !== 'function'
+    && (typeof timestampOption !== 'number' || !Number.isInteger(timestampOption) || timestampOption < 0)) {
+    throw new AguiError(AGUI_ERRORS.BAD_METADATA, 'timestamp must be a non-negative integer or a function');
+  }
+  const holder = options as { readonly node?: unknown; readonly timestamp?: unknown };
+  const out: AguiEvent[] = [];
+  let previousTimestamp = -1;
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index];
+    if (event === null || typeof event !== 'object' || Array.isArray(event)) {
+      throw new AguiError(AGUI_ERRORS.UNKNOWN_EVENT, 'unknown event type', { type: undefined });
+    }
+    const record = event as Record<string, unknown>;
+    knownTypeOf(record);
+    const rawTimestamp = typeof holder.timestamp === 'function'
+      ? (holder.timestamp as () => unknown)()
+      : holder.timestamp === undefined ? Date.now() : holder.timestamp;
+    if (typeof rawTimestamp !== 'number' || !Number.isInteger(rawTimestamp) || rawTimestamp < 0) {
+      throw new AguiError(AGUI_ERRORS.BAD_METADATA, 'timestamp clock must return a non-negative integer');
+    }
+    const timestamp = Math.max(previousTimestamp, rawTimestamp);
+    previousTimestamp = timestamp;
+    let node: unknown;
+    if (typeof holder.node === 'function') node = (holder.node as (event: unknown) => unknown)(record);
+    else if (holder.node !== undefined) node = holder.node;
+    else if (Array.isArray(record.namespace) && record.namespace.length > 0) {
+      node = record.namespace[record.namespace.length - 1];
+    } else node = 'root';
+    if (!nonBlankBounded(node, AGUI_METADATA_LIMITS.maxNodeChars)) {
+      throw new AguiError(AGUI_ERRORS.BAD_METADATA, 'node must be a non-blank bounded string');
+    }
+    const annotated: AguiEvent = { ...record, type: record.type as string, seq: startSeq + index, timestamp, node };
+    out.push(Object.freeze(annotated));
+  }
+  return Object.freeze(out) as AguiEvent[];
 }
 
 /**
@@ -369,10 +493,7 @@ function stateAt(root: FoldState, namespace: readonly string[]): FoldState {
 }
 
 function foldEvent(view: FoldState, record: Record<string, unknown>): void {
-  const knownType = AGUI_EVENT_TYPES.find((known) => known === record.type);
-  if (knownType === undefined) {
-    throw new AguiError(AGUI_ERRORS.UNKNOWN_EVENT, 'unknown event type', { type: record.type });
-  }
+  const knownType = knownTypeOf(record);
   switch (knownType) {
     case 'RUN_STARTED':
       view.runId = record.runId;
@@ -423,11 +544,25 @@ function materialize(state: FoldState): FoldedAgUiView {
 export function foldAgUiEvents(events: unknown): FoldedAgUiView {
   if (!Array.isArray(events)) throw new AguiError(AGUI_ERRORS.UNKNOWN_EVENT, 'events must be an array');
   const root = emptyFold();
+  let previousSeq = -1;
   for (const event of events as unknown[]) {
     if (event === null || typeof event !== 'object') {
       throw new AguiError(AGUI_ERRORS.UNKNOWN_EVENT, 'unknown event type', { type: undefined });
     }
     const record = event as Record<string, unknown>;
+    if (record.seq !== undefined) {
+      if (typeof record.seq !== 'number' || !Number.isInteger(record.seq) || record.seq < 0) {
+        throw new AguiError(AGUI_ERRORS.BAD_SEQ, 'seq must be a non-negative integer');
+      }
+      if (record.seq <= previousSeq) {
+        throw new AguiError(AGUI_ERRORS.BAD_SEQ, 'seq must be strictly increasing', { seq: record.seq });
+      }
+      previousSeq = record.seq;
+    }
+    if (record.timestamp !== undefined
+      && (typeof record.timestamp !== 'number' || !Number.isInteger(record.timestamp) || record.timestamp < 0)) {
+      throw new AguiError(AGUI_ERRORS.BAD_METADATA, 'timestamp must be a non-negative integer');
+    }
     let target = root;
     if (record.namespace !== undefined) {
       const problem = namespaceProblem(record.namespace);
@@ -437,4 +572,117 @@ export function foldAgUiEvents(events: unknown): FoldedAgUiView {
     foldEvent(target, record);
   }
   return materialize(root);
+}
+
+const JSON_PATCH_OPS = new Set(['add', 'remove', 'replace', 'move', 'copy', 'test']);
+
+/**
+ * Check an event stream against the official AG-UI wire schema for the event
+ * types Operon emits. Structural mistakes (non-array, non-object event,
+ * unknown type) still throw `AguiError` because they cannot be inspected;
+ * everything else is reported as a human-readable problem string, including
+ * the Operon-only `RUN_INTERRUPTED` type and a missing `threadId` on
+ * `RUN_STARTED`/`RUN_FINISHED`, which the official schema requires.
+ */
+export function validateAguiEvents(events: unknown): AguiInteropReport {
+  if (!Array.isArray(events)) {
+    throw new AguiError(AGUI_ERRORS.UNKNOWN_EVENT, 'events must be an array');
+  }
+  const problems: string[] = [];
+  const states = new Map<string, { started: boolean; finished: boolean; snapshot: boolean }>();
+  const stateOf = (key: string) => {
+    let state = states.get(key);
+    if (state === undefined) {
+      state = { started: false, finished: false, snapshot: false };
+      states.set(key, state);
+    }
+    return state;
+  };
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index];
+    if (event === null || typeof event !== 'object' || Array.isArray(event)) {
+      throw new AguiError(AGUI_ERRORS.UNKNOWN_EVENT, 'unknown event type', { type: undefined });
+    }
+    const record = event as Record<string, unknown>;
+    const type = knownTypeOf(record);
+    const label = `[${index}] ${type}`;
+    const key = record.namespace === undefined ? '' : JSON.stringify(record.namespace);
+    const state = stateOf(key);
+    if ((AGUI_OFFICIAL_EVENT_TYPES as readonly string[]).includes(type) === false) {
+      problems.push(`${label}: not an official AG-UI EventType`);
+    }
+    if (record.threadId !== undefined && !nonBlankBounded(record.threadId, AGUI_METADATA_LIMITS.maxNodeChars)) {
+      problems.push(`${label}: threadId must be a non-blank bounded string`);
+    }
+    if (record.runId !== undefined && typeof record.runId !== 'string') {
+      problems.push(`${label}: runId must be a string`);
+    }
+    if (state.finished) problems.push(`${label}: event follows RUN_FINISHED`);
+    switch (type) {
+      case 'RUN_STARTED':
+        if (state.started) problems.push(`${label}: duplicate RUN_STARTED`);
+        state.started = true;
+        if (!nonBlankBounded(record.threadId, AGUI_METADATA_LIMITS.maxNodeChars)) {
+          problems.push(`${label}: RUN_STARTED requires threadId`);
+        }
+        if (!nonBlankBounded(record.runId, Number.MAX_SAFE_INTEGER)) {
+          problems.push(`${label}: RUN_STARTED requires runId`);
+        }
+        break;
+      case 'STATE_SNAPSHOT':
+        if (!state.started) problems.push(`${label}: snapshot before RUN_STARTED`);
+        if (hasOwn(record, 'snapshot') === false || record.snapshot === undefined) {
+          problems.push(`${label}: STATE_SNAPSHOT requires snapshot`);
+          break;
+        }
+        if (state.snapshot) problems.push(`${label}: duplicate STATE_SNAPSHOT`);
+        state.snapshot = true;
+        break;
+      case 'STATE_DELTA':
+        if (!state.started) problems.push(`${label}: delta before RUN_STARTED`);
+        if (state.snapshot === false) problems.push(`${label}: delta before STATE_SNAPSHOT`);
+        if (!Array.isArray(record.delta)) {
+          problems.push(`${label}: STATE_DELTA requires a delta array`);
+        } else if ((record.delta as unknown[]).some((op) => op === null || typeof op !== 'object'
+          || Array.isArray(op)
+          || JSON_PATCH_OPS.has((op as Record<string, unknown>).op as string) === false
+          || typeof (op as Record<string, unknown>).path !== 'string')) {
+          problems.push(`${label}: STATE_DELTA operations need op and path`);
+        }
+        break;
+      case 'TEXT_MESSAGE_CONTENT':
+        if (!state.started) problems.push(`${label}: message before RUN_STARTED`);
+        if (!nonBlankBounded(record.messageId, AGUI_METADATA_LIMITS.maxNodeChars)) {
+          problems.push(`${label}: TEXT_MESSAGE_CONTENT requires messageId`);
+        }
+        if (typeof record.delta !== 'string' || record.delta.length === 0) {
+          problems.push(`${label}: TEXT_MESSAGE_CONTENT requires a non-empty delta`);
+        }
+        break;
+      case 'CUSTOM':
+        if (!nonBlankBounded(record.name, AGUI_METADATA_LIMITS.maxNodeChars)) {
+          problems.push(`${label}: CUSTOM requires name`);
+        }
+        if (hasOwn(record, 'value') === false) problems.push(`${label}: CUSTOM requires value`);
+        break;
+      case 'RUN_INTERRUPTED':
+        if (!state.started) problems.push(`${label}: interrupt before RUN_STARTED`);
+        break;
+      case 'RUN_FINISHED':
+        if (!state.started) problems.push(`${label}: RUN_FINISHED before RUN_STARTED`);
+        state.finished = true;
+        if (!nonBlankBounded(record.threadId, AGUI_METADATA_LIMITS.maxNodeChars)) {
+          problems.push(`${label}: RUN_FINISHED requires threadId`);
+        }
+        if (!nonBlankBounded(record.runId, Number.MAX_SAFE_INTEGER)) {
+          problems.push(`${label}: RUN_FINISHED requires runId`);
+        }
+        break;
+    }
+  }
+  return Object.freeze({
+    ok: problems.length === 0,
+    events: events.length,
+    problems: Object.freeze(problems),
+  });
 }
