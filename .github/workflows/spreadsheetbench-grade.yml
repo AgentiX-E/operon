@@ -1,0 +1,98 @@
+name: spreadsheetbench-grade
+
+# Deterministic SpreadsheetBench grading arm on a GitHub-hosted runner.
+#
+# Downloads the pinned `spreadsheetbench_verified_400.tar.gz` archive from
+# KAKA22/SpreadsheetBench (SHA-256 checked, plus the extracted dataset.json
+# digest), then grades the Verified 400 twice with the strict workbook grader:
+#   * `golden`  -- golden workbook as candidate (ceiling sanity check);
+#   * `initial` -- initial workbook as candidate (deterministic floor).
+# Zero LLM calls and no secrets: the arm reads only local workbooks. Reports
+# follow `operon.competitor-suites.spreadsheetbench-arm/v1`. `limit` caps the
+# number of graded items in dataset order for a quick smoke.
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Number of graded items in dataset order (or all for the full Verified 400)'
+        required: false
+        default: 'all'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  spreadsheetbench-grade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Download and verify the pinned SpreadsheetBench Verified 400 archive
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/spreadsheetbench"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/spreadsheetbench_verified_400.tar.gz" \
+            "https://huggingface.co/datasets/KAKA22/SpreadsheetBench/resolve/main/spreadsheetbench_verified_400.tar.gz"
+          echo "10ef893dd29cb13ab97143ea787e68cdc9574a13873ab9a54e50b31dc03fc949  $dir/spreadsheetbench_verified_400.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/spreadsheetbench_verified_400.tar.gz" -C "$dir"
+          echo "bcecaa89a005bd4e3bbe98da150a86e8062c27f262e575d5e47bd9861b3525e7  $dir/spreadsheetbench_verified_400/dataset.json" | sha256sum -c -
+
+      - name: Grade the golden and initial deterministic baselines
+        env:
+          SPREADSHEETBENCH_ROOT: ${{ runner.temp }}/spreadsheetbench/spreadsheetbench_verified_400
+        run: |
+          set -euo pipefail
+          node scripts/spreadsheetbench-grade.mjs --candidate-source golden --limit "${{ inputs.limit }}" --out spreadsheetbench-grade-golden.json > /dev/null
+          node scripts/spreadsheetbench-grade.mjs --candidate-source initial --limit "${{ inputs.limit }}" --out spreadsheetbench-grade-initial.json > /dev/null
+
+      - name: Publish grading summary
+        if: always()
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const lines = ['# SpreadsheetBench grading arm', ''];
+          let found = 0;
+          for (const source of ['golden', 'initial']) {
+            const file = `spreadsheetbench-grade-${source}.json`;
+            if (!fs.existsSync(file)) {
+              lines.push(`${source}: report missing`);
+              continue;
+            }
+            found += 1;
+            const report = JSON.parse(fs.readFileSync(file, 'utf8'));
+            const cfg = report.config;
+            const summary = report.result.summary;
+            const rate = (r) => `${r.passed}/${r.total} = ${r.passRate.toFixed(4)} (Wilson ${r.wilsonLower.toFixed(4)}-${r.wilsonUpper.toFixed(4)})`;
+            lines.push(
+              `${source}: status ${report.status}; items ${cfg.datasetItems}; selected ${cfg.selected}; limit ${cfg.limit ?? 'all'}; dataset sha256 ${cfg.datasetSha256}; digest ${report.digest}`,
+              `  all items: ${rate(summary.totals)}; excluding flagged: ${summary.excludingFlagged === null ? 'n/a' : rate(summary.excludingFlagged)} (flagged ${summary.excludedTotal}, passed ${summary.excludedPassed}); cellsChecked ${summary.cellsChecked}`,
+              `  reasons: ${Object.entries(summary.reasons).map(([k, v]) => `${k}\u00d7${v}`).join(', ') || 'none'}`,
+            );
+            for (const [type, r] of Object.entries(summary.byInstructionType)) {
+              lines.push(`  ${type}: ${rate(r)}`);
+            }
+          }
+          if (found === 0) lines.push('no grading reports were written');
+          fs.writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+          console.log(lines.join('\n'));
+          NODE
+
+      - name: Upload grading reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spreadsheetbench-grade-reports
+          path: spreadsheetbench-grade-*.json
+          if-no-files-found: ignore

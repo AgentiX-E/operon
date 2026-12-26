@@ -234,6 +234,9 @@
       "skill_extractor": "none",
       "skill_extractor_model": "",
       "skill_experience": "brief"
+    },
+    "spreadsheetbench-grade.yml": {
+      "limit": "all"
     }
   },
   "floors": {

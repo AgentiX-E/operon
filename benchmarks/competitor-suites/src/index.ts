@@ -58,6 +58,16 @@ export type {
   SpreadsheetBenchCaseGrade, SpreadsheetBenchGradeInput, SpreadsheetBenchGradeReason,
 } from './spreadsheetbench-grade.js';
 export {
+  SPREADSHEETBENCH_ARM_SCHEMA, SPREADSHEETBENCH_CANDIDATE_SOURCES, SPREADSHEETBENCH_ARM_REASONS,
+  isSpreadsheetBenchCandidateSource, loadSpreadsheetBenchDataset, runSpreadsheetBenchArm,
+} from './spreadsheetbench-arm.js';
+export type {
+  SpreadsheetBenchCandidateSource, SpreadsheetBenchArmReason, SpreadsheetBenchDataset,
+  SpreadsheetBenchArmOptions, SpreadsheetBenchArmConfig, SpreadsheetBenchArmRecord,
+  SpreadsheetBenchArmRate, SpreadsheetBenchArmSummary, SpreadsheetBenchArmResult,
+  SpreadsheetBenchArmReport,
+} from './spreadsheetbench-arm.js';
+export {
   RRSI_LAB_SUITES, OAK_LAB_SUITES, COMPETITOR_SOURCE_REGISTRY,
   labSuiteNames, isLabSuiteSource, normalizeLabSuiteResult,
 } from './rrsi-oak.js';
