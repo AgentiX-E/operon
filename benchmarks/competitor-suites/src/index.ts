@@ -43,6 +43,21 @@ export type {
   SpreadsheetBenchInstructionType, SpreadsheetBenchItem, SpreadsheetBenchPayload,
 } from './spreadsheetbench-payload.js';
 export {
+  readZipDirectory, readZipEntry, readXmlAttribute, classifyNumberFormat, readXlsxWorkbook,
+  XLSX_EMPTY_CELL,
+} from './spreadsheetbench-workbook.js';
+export type { XlsxCell, XlsxWorkbook, XlsxNumberFormatKind } from './spreadsheetbench-workbook.js';
+export {
+  SPREADSHEETBENCH_GRADE_SCHEMA, SPREADSHEETBENCH_GRADER_SOURCE, SPREADSHEETBENCH_MAX_RANGE_CELLS,
+  SPREADSHEETBENCH_GRADE_REASONS, roundHalfEven, parsePythonFloat, excelDateSerial,
+  excelTimeString, transformSpreadsheetBenchCell, compareSpreadsheetBenchCellValues,
+  parseSpreadsheetBenchAnswerPosition, expandSpreadsheetBenchRange, gradeSpreadsheetBenchWorkbook,
+} from './spreadsheetbench-grade.js';
+export type {
+  SpreadsheetBenchGradedValue, SpreadsheetBenchAnswerPart, SpreadsheetBenchCellMismatch,
+  SpreadsheetBenchCaseGrade, SpreadsheetBenchGradeInput, SpreadsheetBenchGradeReason,
+} from './spreadsheetbench-grade.js';
+export {
   RRSI_LAB_SUITES, OAK_LAB_SUITES, COMPETITOR_SOURCE_REGISTRY,
   labSuiteNames, isLabSuiteSource, normalizeLabSuiteResult,
 } from './rrsi-oak.js';

@@ -3,7 +3,14 @@
   "compilerOptions": {
     "noEmit": true,
     "rootDir": ".",
-    "types": ["node"]
+    "types": [
+      "node"
+    ],
+    "allowImportingTsExtensions": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "../../types/**/*.d.ts"]
+  "include": [
+    "src/**/*.ts",
+    "test/**/*.ts",
+    "../../types/**/*.d.ts"
+  ]
 }
