@@ -1,0 +1,149 @@
+name: memory-qa
+
+# Memory-qa calibration on a GitHub-hosted runner.
+#
+# Downloads the pinned public LoCoMo and LongMemEval oracle files, verifies
+# their exact bytes inside `benchmarks/memory-qa/run.mjs`, ingests the
+# conversations through the product federation memory facade and scores a
+# small stratified sample with the pinned reader prompt and the official
+# LongMemEval judge prompts (knowledge-update and abstention) driven by the
+# org-level `DEEPSEEK_API_KEY` secret under explicit request/token budgets.
+# The key is never printed or written to the report. Dispatch-only because the
+# model arms spend tokens; the defaults are a small calibration sample.
+
+on:
+  workflow_dispatch:
+    inputs:
+      locomo_limit:
+        description: 'LoCoMo QA items sampled round-robin across categories'
+        required: false
+        default: '20'
+        type: string
+      ku_limit:
+        description: 'LongMemEval knowledge-update items sampled'
+        required: false
+        default: '15'
+        type: string
+      abs_limit:
+        description: 'LongMemEval abstention items sampled'
+        required: false
+        default: '15'
+        type: string
+      retrieval_limit:
+        description: 'Memory entries recalled per question (1..16)'
+        required: false
+        default: '8'
+        type: string
+      max_requests:
+        description: 'Hard chat request budget'
+        required: false
+        default: '320'
+        type: string
+      max_total_tokens:
+        description: 'Hard chat token budget'
+        required: false
+        default: '800000'
+        type: string
+      model:
+        description: 'Model id: deepseek-chat (non-reasoning) or deepseek-reasoner (reasoning)'
+        required: false
+        default: 'deepseek-chat'
+        type: string
+      temperature:
+        description: 'Chat temperature'
+        required: false
+        default: '0'
+        type: string
+      reader_max_tokens:
+        description: 'Per-call max_tokens for the reader answer'
+        required: false
+        default: '96'
+        type: string
+      judge_max_tokens:
+        description: 'Per-call max_tokens for the judge verdict'
+        required: false
+        default: '8'
+        type: string
+      baseline:
+        description: 'Run the paired no-memory baseline arm (true/false)'
+        required: false
+        default: 'true'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: memory-qa
+  cancel-in-progress: false
+
+jobs:
+  memory-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # Rate-limit retry policy is pinned in benchmarks/runner-config.json.
+      OPERON_LLM_MAX_RETRIES: '4'
+      OPERON_LLM_BASE_DELAY_MS: '250'
+      OPERON_LLM_MAX_DELAY_MS: '8000'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require org DeepSeek secret
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          if [ -z "$DEEPSEEK_API_KEY" ]; then
+            echo "DEEPSEEK_API_KEY secret is not available to this runner" >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build packages and benchmark
+        run: npm run build
+
+      - name: Download pinned public memory-qa datasets
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/memory-qa-data
+          curl -fsSL --retry 4 --retry-delay 2 \
+            'https://raw.githubusercontent.com/snap-research/locomo/main/data/locomo10.json' \
+            -o /tmp/memory-qa-data/locomo10.json
+          curl -fsSL --retry 4 --retry-delay 2 \
+            'https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/main/longmemeval_oracle.json' \
+            -o /tmp/memory-qa-data/longmemeval_oracle.json
+
+      - name: Run budgeted memory-qa calibration
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          node benchmarks/memory-qa/run.mjs \
+            --locomo /tmp/memory-qa-data/locomo10.json \
+            --longmemeval /tmp/memory-qa-data/longmemeval_oracle.json \
+            --out memory-qa-report.json \
+            --locomo-limit '${{ inputs.locomo_limit }}' \
+            --ku-limit '${{ inputs.ku_limit }}' \
+            --abs-limit '${{ inputs.abs_limit }}' \
+            --retrieval-limit '${{ inputs.retrieval_limit }}' \
+            --max-requests '${{ inputs.max_requests }}' \
+            --max-total-tokens '${{ inputs.max_total_tokens }}' \
+            --model '${{ inputs.model }}' \
+            --temperature '${{ inputs.temperature }}' \
+            --reader-max-tokens '${{ inputs.reader_max_tokens }}' \
+            --judge-max-tokens '${{ inputs.judge_max_tokens }}' \
+            --baseline '${{ inputs.baseline }}'
+
+      - name: Upload memory-qa report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: memory-qa-report
+          path: memory-qa-report.json
+          if-no-files-found: ignore

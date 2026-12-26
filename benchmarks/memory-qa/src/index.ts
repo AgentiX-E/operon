@@ -1,0 +1,34 @@
+// @agentix-e/operon-bench-memory-qa -- benchmark-side memory calibration.
+//
+// LoCoMo conversation recall plus the LongMemEval knowledge-update and
+// abstention subset against the product federation memory facade, with a
+// pinned reader prompt and the official LongMemEval judge prompts. Nothing
+// here is exported from a product package.
+
+export {
+  MEMORY_QA_SOURCES, datasetError, inputError, sha256Hex, verifySourceBytes, parseJsonText,
+  parseLocomo, parseLongMemEval, selectLoCoMoQa, selectLongMemEvalSubset,
+  conversationEntries, longMemEvalEntries,
+} from './datasets.js';
+export type { MemoryQaSource, LoCoMoSample, LongMemEvalSelection } from './datasets.js';
+export {
+  MEMORY_QA_ABSTENTION_PATTERN, MEMORY_QA_READER_SYSTEM, MEMORY_QA_JUDGE_TEMPLATES,
+  normalizeLoCoMoAnswer, loCoMoTokenF1, loCoMoExactMatch, scoreLoCoMoAnswer,
+  wilsonInterval, summarizeBinary, pairedExactMcNemar, buildReaderMessages,
+  buildLongMemEvalJudgePrompt, parseJudgeVerdict, memoryQaPromptDigests,
+} from './scoring.js';
+export type { LoCoMoScore, PairedTest, LongMemEvalJudgeInput } from './scoring.js';
+export {
+  MEMORY_QA_REPORT_SCHEMA, MEMORY_QA_JUDGE_AUDIT_PROBES, runMemoryQa,
+} from './runner.js';
+export type { JudgeAuditProbe } from './runner.js';
+export {
+  MEMORY_QA_ERRORS, MemoryQaError,
+} from './types.js';
+export type {
+  MemoryQaCategory, LoCoMoTurn, LoCoMoQa, LoCoMoConversation, LongMemEvalTurn,
+  LongMemEvalSession, LongMemEvalCase, MemoryEntryInput, MemoryQaMessage,
+  MemoryQaChatResult, MemoryQaChat, WilsonInterval, BinarySummary, LoCoMoItemRecord,
+  LoCoMoCategorySummary, LoCoMoSummary, LongMemEvalItemRecord, JudgeAuditSummary,
+  LongMemEvalSummary, MemoryQaReport,
+} from './types.js';

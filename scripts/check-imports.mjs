@@ -131,15 +131,18 @@ for (const file of readdirSync(join(root, 'packages', 'agent', 'src'), { recursi
 
 // Benchmark harnesses are allowed to consume the product through its public
 // package entry points only. A benchmark that reaches into `packages/*/src`,
-// or imports the private sandbox/workflow/node/cluster/federation packages,
+// or imports a product package that is not published as a host runtime,
 // has escaped the product/benchmark boundary even if no product file imports
-// it back.
+// it back. Federation is a public host runtime package (node, cluster and
+// federation must not be private) and is consumed here as a dataset backend;
+// the product never imports anything from `benchmarks/`.
 const BENCHMARK_ALLOWED_PRODUCT = new Set([
   '@agentix-e/operon-skills',
   '@agentix-e/operon-agent',
   '@agentix-e/operon-browser',
   '@agentix-e/operon-browser/page-control',
   '@agentix-e/operon-specs',
+  '@agentix-e/operon-federation',
 ]);
 const benchmarkRoot = join(root, 'benchmarks');
 for (const entry of readdirSync(benchmarkRoot, { withFileTypes: true })) {
@@ -154,7 +157,7 @@ for (const entry of readdirSync(benchmarkRoot, { withFileTypes: true })) {
       if (spec.startsWith('node:') || spec.startsWith('./')) continue;
       if (spec.startsWith('@agentix-e/')) {
         if (!BENCHMARK_ALLOWED_PRODUCT.has(spec)) {
-          failures.push(`${rel}: benchmark may not import private or assembly package ${spec}`);
+          failures.push(`${rel}: benchmark may not import product package ${spec} outside the public allow-list`);
         }
         continue;
       }

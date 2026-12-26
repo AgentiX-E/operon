@@ -73,6 +73,9 @@
     ],
     "browser-tasks.yml": [
       "llm"
+    ],
+    "memory-qa.yml": [
+      "llm"
     ]
   },
   "workflows": {
@@ -185,6 +188,19 @@
       "heal_selectors": "true",
       "provider": "deepseek",
       "screenshot": "false"
+    },
+    "memory-qa.yml": {
+      "locomo_limit": "20",
+      "ku_limit": "15",
+      "abs_limit": "15",
+      "retrieval_limit": "8",
+      "max_requests": "320",
+      "max_total_tokens": "800000",
+      "model": "deepseek-chat",
+      "temperature": "0",
+      "reader_max_tokens": "96",
+      "judge_max_tokens": "8",
+      "baseline": "true"
     }
   },
   "floors": {

@@ -51,6 +51,9 @@
     },
     {
       "path": "./benchmarks/competitor-suites"
+    },
+    {
+      "path": "./benchmarks/memory-qa"
     }
   ]
 }
