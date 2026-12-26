@@ -23,6 +23,13 @@ jobs:
       - run: node scripts/check-imports.mjs
       - run: node scripts/check-runner-config.mjs
       - run: node scripts/pack-smoke.mjs
+      - name: Install Firefox runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-0 libdbus-glib-1-2 libx11-xcb1 libxtst6 libasound2t64 \
+            || sudo apt-get install -y --no-install-recommends libgtk-3-0 libdbus-glib-1-2 libx11-xcb1 libxtst6 libasound2
+      - name: Install W3C WebDriver drivers
+        run: node scripts/install-webdriver-drivers.mjs
       - run: node --test packages/*/test/*.test.mjs packages/*/test/*.test.ts
       - run: node scripts/coverage.mjs
       - run: node scripts/resilience-benchmark.mjs > /dev/null

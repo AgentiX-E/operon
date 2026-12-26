@@ -9,6 +9,7 @@ import {
   findBrowserExecutable,
   findWebDriverExecutable,
   launchWebDriverProcess,
+  FIREFOX_BINARY_NAMES,
 } from '../dist/page-control.js';
 
 function escapeHtml(value: string): string {
@@ -92,24 +93,19 @@ function requireNode(nodes: readonly BrowserNode[], name: string, role?: string)
   return matches[0]?.node as BrowserNode;
 }
 
-test('real WebDriver E2E: a driver-launched Chrome (no CDP endpoint) runs the full action set', async (t) => {
-  const browser = findBrowserExecutable();
-  const driver = process.env.OPERON_WEBDRIVER_BIN ?? findWebDriverExecutable({ browser: 'chrome' });
-  if (browser === null || driver === null) {
-    t.skip('NOT RUN: no Chrome or chromedriver found; set OPERON_BROWSER_BIN and OPERON_WEBDRIVER_BIN');
-    return;
-  }
+interface DriverJourney {
+  readonly browserName: string;
+  readonly driverPath: string;
+  readonly capabilities: Record<string, unknown>;
+}
+
+async function runDriverJourney(target: DriverJourney): Promise<void> {
   const fixture = await startFixture();
-  const launched = await launchWebDriverProcess({ executable: driver, timeoutMs: 20000 });
+  const launched = await launchWebDriverProcess({ executable: target.driverPath, timeoutMs: 20000 });
   const provider = createWebDriverBrowserProvider({
     endpoint: launched.endpoint,
-    browserName: 'chrome',
-    capabilities: {
-      'goog:chromeOptions': {
-        binary: browser,
-        args: ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=1280,800'],
-      },
-    },
+    browserName: target.browserName,
+    capabilities: target.capabilities,
     timeoutMs: 20000,
   });
   const runtime = createBrowserRuntime({
@@ -178,4 +174,47 @@ test('real WebDriver E2E: a driver-launched Chrome (no CDP endpoint) runs the fu
     await launched.close();
     await fixture.close();
   }
+}
+
+test('real WebDriver E2E: a driver-launched Chrome (no CDP endpoint) runs the full action set', async (t) => {
+  const browser = findBrowserExecutable();
+  const driver = process.env.OPERON_WEBDRIVER_BIN ?? findWebDriverExecutable({ browser: 'chrome' });
+  if (browser === null || driver === null) {
+    t.skip('NOT RUN: no Chrome or chromedriver found; set OPERON_BROWSER_BIN and OPERON_WEBDRIVER_BIN');
+    return;
+  }
+  await runDriverJourney({
+    browserName: 'chrome',
+    driverPath: driver,
+    capabilities: {
+      'goog:chromeOptions': {
+        binary: browser,
+        args: ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=1280,800'],
+      },
+    },
+  });
+});
+
+test('real WebDriver E2E: a geckodriver-launched Firefox runs the full action set', async (t) => {
+  const firefoxEnv: Readonly<Record<string, string | undefined>> = {
+    ...process.env,
+    OPERON_BROWSER_BIN: process.env.OPERON_FIREFOX_BIN,
+    OPERON_WEBDRIVER_BIN: process.env.OPERON_GECKODRIVER_BIN,
+  };
+  const browser = findBrowserExecutable({ env: firefoxEnv, names: FIREFOX_BINARY_NAMES });
+  const driver = findWebDriverExecutable({ browser: 'firefox', env: firefoxEnv });
+  if (browser === null || driver === null) {
+    t.skip('NOT RUN: no Firefox or geckodriver found; set OPERON_FIREFOX_BIN and OPERON_GECKODRIVER_BIN');
+    return;
+  }
+  await runDriverJourney({
+    browserName: 'firefox',
+    driverPath: driver,
+    capabilities: {
+      'moz:firefoxOptions': {
+        binary: browser,
+        args: ['-headless'],
+      },
+    },
+  });
 });
