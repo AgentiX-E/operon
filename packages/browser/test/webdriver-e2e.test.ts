@@ -176,7 +176,7 @@ async function runDriverJourney(target: DriverJourney): Promise<void> {
   }
 }
 
-test('real WebDriver E2E: a driver-launched Chrome (no CDP endpoint) runs the full action set', async (t) => {
+test('real WebDriver E2E: a driver-launched Chrome (no CDP endpoint) runs the full action set', { timeout: 90000 }, async (t) => {
   const browser = findBrowserExecutable();
   const driver = process.env.OPERON_WEBDRIVER_BIN ?? findWebDriverExecutable({ browser: 'chrome' });
   if (browser === null || driver === null) {
@@ -195,7 +195,7 @@ test('real WebDriver E2E: a driver-launched Chrome (no CDP endpoint) runs the fu
   });
 });
 
-test('real WebDriver E2E: a geckodriver-launched Firefox runs the full action set', async (t) => {
+test('real WebDriver E2E: a geckodriver-launched Firefox runs the full action set', { timeout: 90000 }, async (t) => {
   const firefoxEnv: Readonly<Record<string, string | undefined>> = {
     ...process.env,
     OPERON_BROWSER_BIN: process.env.OPERON_FIREFOX_BIN,

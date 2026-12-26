@@ -15,7 +15,7 @@
 
 import { spawnSync } from 'node:child_process';
 import {
-  accessSync, appendFileSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync,
+  accessSync, appendFileSync, chmodSync, constants, mkdirSync, readFileSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -102,37 +102,48 @@ function chromeVersion(binary) {
   return match[1];
 }
 
-function chromedriverUrlFor(catalog, version) {
+function downloadUrlFor(catalog, version, kind) {
   const entry = (catalog.versions ?? []).find((candidate) => candidate.version === version);
-  const driver = entry?.downloads?.chromedriver?.find((item) => item.platform === 'linux64');
-  return typeof driver?.url === 'string' ? driver.url : null;
+  const download = entry?.downloads?.[kind]?.find((item) => item.platform === 'linux64');
+  return typeof download?.url === 'string' ? download.url : null;
 }
 
 async function installChromeDriver() {
-  const chrome = findOnPath(['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']);
-  if (chrome === null) fail('no Chrome/Chromium binary is installed');
-  const version = chromeVersion(chrome);
-  log(`installed Chrome ${version} at ${chrome}`);
-  let catalog = await fetchJson(CHROME_FOR_TESTING);
-  let url = chromedriverUrlFor(catalog, version);
-  if (url === null) {
+  const installed = findOnPath(['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']);
+  if (installed === null) fail('no Chrome/Chromium binary is installed');
+  const version = chromeVersion(installed);
+  log(`installed Chrome ${version} at ${installed}`);
+  const catalog = await fetchJson(CHROME_FOR_TESTING);
+  let driverUrl = downloadUrlFor(catalog, version, 'chromedriver');
+  let chromeUrl = downloadUrlFor(catalog, version, 'chrome');
+  if (driverUrl === null || chromeUrl === null) {
     const lastGood = await fetchJson(CHROME_FOR_TESTING_LAST_GOOD);
     const stable = lastGood?.channels?.Stable;
-    url = typeof stable?.downloads?.chromedriver !== 'undefined'
-      ? stable.downloads.chromedriver.find((item) => item.platform === 'linux64')?.url ?? null
-      : null;
-    if (url === null) fail(`no chromedriver download is published for Chrome ${version}`);
-    log(`no exact chromedriver build for ${version}; using the last known good build`);
+    const pick = (kind) => stable?.downloads?.[kind]?.find((item) => item.platform === 'linux64')?.url ?? null;
+    driverUrl = pick('chromedriver');
+    chromeUrl = pick('chrome');
+    if (driverUrl === null || chromeUrl === null) fail(`no Chrome for Testing build is published for Chrome ${version}`);
+    log(`no exact Chrome for Testing build for ${version}; using the last known good build`);
   }
-  const archive = join(WORK_DIR, 'chromedriver.zip');
-  const extractDir = join(WORK_DIR, 'chromedriver');
-  rmSync(extractDir, { recursive: true, force: true });
-  const size = await download(url, archive);
-  log(`downloaded chromedriver archive (${size} bytes) from ${url}`);
-  run('unzip', ['-o', '-q', archive, '-d', extractDir]);
-  const driver = join(extractDir, 'chromedriver-linux64', 'chromedriver');
+  const driverArchive = join(WORK_DIR, 'chromedriver.zip');
+  const driverDir = join(WORK_DIR, 'chromedriver');
+  rmSync(driverDir, { recursive: true, force: true });
+  const driverSize = await download(driverUrl, driverArchive);
+  log(`downloaded chromedriver archive (${driverSize} bytes) from ${driverUrl}`);
+  run('unzip', ['-o', '-q', driverArchive, '-d', driverDir]);
+  const driver = join(driverDir, 'chromedriver-linux64', 'chromedriver');
   if (!isExecutable(driver)) fail(`chromedriver was not extracted at ${driver}`);
   chmodSync(driver, 0o755);
+
+  const chromeArchive = join(WORK_DIR, 'chrome.zip');
+  const chromeDir = join(WORK_DIR, 'chrome');
+  rmSync(chromeDir, { recursive: true, force: true });
+  const chromeSize = await download(chromeUrl, chromeArchive);
+  log(`downloaded Chrome for Testing archive (${chromeSize} bytes) from ${chromeUrl}`);
+  run('unzip', ['-o', '-q', chromeArchive, '-d', chromeDir]);
+  const chrome = join(chromeDir, 'chrome-linux64', 'chrome');
+  if (!isExecutable(chrome)) fail(`Chrome for Testing was not extracted at ${chrome}`);
+  chmodSync(chrome, 0o755);
   return { chrome, driver };
 }
 
@@ -176,6 +187,7 @@ async function main() {
   const chrome = await installChromeDriver();
   const firefox = await installFirefoxDriver();
   const variables = {
+    OPERON_BROWSER_BIN: chrome.chrome,
     OPERON_WEBDRIVER_BIN: chrome.driver,
     OPERON_FIREFOX_BIN: firefox.firefox,
     OPERON_GECKODRIVER_BIN: firefox.geckodriver,
@@ -189,7 +201,6 @@ async function main() {
     const lines = Object.entries(variables).map(([name, value]) => `${name}=${value}`).join('\n');
     appendFileSync(githubEnv, `${lines}\n`);
   }
-  if (!existsSync(chrome.chrome)) fail('Chrome disappeared after setup');
 }
 
 await main();
