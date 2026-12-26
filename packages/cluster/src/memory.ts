@@ -10,7 +10,7 @@
 // Every handler answers a plain value that the cluster envelope wraps; backend
 // faults are named refusals (`E_CLUSTER_MEMORY_FAILED`) rather than a 500.
 
-import { MEMORY_LIMITS } from '@agentix-e/operon-specs';
+import { MEMORY_LIMITS, rankMemoryEntries } from '@agentix-e/operon-specs';
 import { ClusterError, CLUSTER_ERRORS } from './errors.js';
 import { digestOf } from './hash.js';
 import type { PortContext, PortHandler } from './types.js';
@@ -293,20 +293,9 @@ function ledgerBackend(): ClusterMemoryBackend {
   };
   const recall: ClusterMemoryBackend['recall'] = (request) => {
     const scope = scopeFor(request);
-    const terms = request.query.toLowerCase().split(/\s+/).filter((term) => term.length > 0);
-    const scored: Array<{ readonly entry: LedgerEntry; readonly score: number }> = [];
-    for (const entry of scope.entries.values()) {
-      if (request.visibility !== null && entry.visibility !== request.visibility) continue;
-      const text = entry.text.toLowerCase();
-      let score = 0;
-      for (const term of terms) {
-        if (text.includes(term)) score += 1;
-      }
-      if (score > 0) scored.push({ entry, score });
-    }
-    scored.sort((left, right) => (right.score - left.score)
-      || (left.entry.id < right.entry.id ? -1 : 1));
-    return Object.freeze(scored.slice(0, request.limit).map(({ entry, score }) => Object.freeze({
+    const candidates = [...scope.entries.values()].filter((entry) =>
+      request.visibility === null || entry.visibility === request.visibility);
+    return Object.freeze(rankMemoryEntries(candidates, request.query, request.limit).map(({ entry, score }) => Object.freeze({
       id: entry.id,
       text: entry.text,
       score,

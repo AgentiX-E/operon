@@ -15,7 +15,7 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  MEMORY_ERRORS, MEMORY_LIMITS, MEMORY_PROVIDER_CONTRACT, MEMORY_SCHEMA_VERSIONS,
+  MEMORY_ERRORS, MEMORY_LIMITS, MEMORY_PROVIDER_CONTRACT, MEMORY_SCHEMA_VERSIONS, rankMemoryEntries,
 } from '@agentix-e/operon-specs';
 import type { JsonValue, Position, StoragePort, StorageReceipt } from '@agentix-e/operon-specs';
 import { NODE_ERRORS, NodeError } from './errors.js';
@@ -337,19 +337,7 @@ async function loadJournal(storage: Pick<StoragePort, 'read'>): Promise<MemoryJo
 const skipped = (code: string): unknown => Object.freeze({ skipped: Object.freeze({ code }) });
 
 function rankEntries(entries: Iterable<LoadedEntry>, query: string, limit: number): NodeMemoryItem[] {
-  const terms = query.toLowerCase().split(/\s+/).filter((term) => term.length > 0);
-  const scored: Array<{ readonly entry: LoadedEntry; readonly score: number }> = [];
-  for (const entry of entries) {
-    const text = entry.text.toLowerCase();
-    let score = 0;
-    for (const term of terms) {
-      if (text.includes(term)) score += 1;
-    }
-    if (score > 0) scored.push({ entry, score });
-  }
-  scored.sort((left, right) => (right.score - left.score)
-    || (left.entry.id < right.entry.id ? -1 : 1));
-  return scored.slice(0, limit).map(({ entry, score }) => Object.freeze({
+  return rankMemoryEntries([...entries], query, limit).map(({ entry, score }) => Object.freeze({
     id: entry.id,
     text: entry.text,
     score,

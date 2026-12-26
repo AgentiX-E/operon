@@ -11,7 +11,7 @@
 // through the host memory adapter; the injected backend then owns
 // storage and ranking for all three routes.
 
-import { MEMORY_LIMITS } from '@agentix-e/operon-specs';
+import { MEMORY_LIMITS, rankMemoryEntries } from '@agentix-e/operon-specs';
 import { FederationError, FEDERATION_ERRORS } from './errors.js';
 import { hash } from './hash.js';
 import { SITE_CONTRACT } from './site.js';
@@ -244,19 +244,7 @@ function foldLog(entries: ReadonlyArray<Readonly<SiteEntry>>): FoldedLog {
 }
 
 function rank(entries: readonly LoggedMemoryEntry[], query: string, limit: number): readonly FederationMemoryItem[] {
-  const terms = query.toLowerCase().split(/\s+/).filter((term) => term.length > 0);
-  const scored: Array<{ readonly entry: LoggedMemoryEntry; readonly score: number }> = [];
-  for (const entry of entries) {
-    const text = entry.text.toLowerCase();
-    let score = 0;
-    for (const term of terms) {
-      if (text.includes(term)) score += 1;
-    }
-    if (score > 0) scored.push({ entry, score });
-  }
-  scored.sort((left, right) => (right.score - left.score)
-    || (left.entry.id < right.entry.id ? -1 : 1));
-  return Object.freeze(scored.slice(0, limit).map(({ entry, score }) => Object.freeze({
+  return Object.freeze(rankMemoryEntries(entries, query, limit).map(({ entry, score }) => Object.freeze({
     id: entry.id,
     text: entry.text,
     score,

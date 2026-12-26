@@ -171,7 +171,8 @@ test('the provider stores entries durably, ranks lexically and dedupes by text o
   const ranked = await reopened.provider.recall(recall({ query: '  alpha   beta ' })) as
     { items: Array<{ id: string; text: string; score: number; state: string }> };
   assert.deepEqual(ranked.items.map((item) => item.id), [stored.id, 'custom']);
-  assert.deepEqual(ranked.items.map((item) => item.score), [2, 1]);
+  assert.ok(ranked.items[0]!.score > ranked.items[1]!.score);
+  assert.ok(ranked.items[1]!.score > 0);
   // Equal scores order by id, so the custom id comes before the mem- id on a one-term query.
   const tieOrder = await reopened.provider.recall(recall({ query: 'alpha' })) as { items: Array<{ id: string }> };
   assert.deepEqual(tieOrder.items.map((item) => item.id), ['custom', stored.id]);

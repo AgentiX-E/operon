@@ -137,14 +137,18 @@ test('site-log memory stores, ranks, erases and follows replication and promotio
 
   const ranked = await homeMemory.recall({ owner: 'tenant-a', query: 'alpha beta' });
   assert.deepEqual(ranked.items.map((item) => item.text), ['alpha beta', 'alpha only', 'alpha zulu']);
-  assert.deepEqual(ranked.items.map((item) => item.score), [2, 1, 1]);
-  assert.deepEqual(ranked.items[0], { id: first.id, text: 'alpha beta', score: 2, state: 'active' });
+  assert.ok(ranked.items[0]!.score > ranked.items[1]!.score);
+  assert.ok(ranked.items[1]!.score > ranked.items[2]!.score);
+  assert.ok(ranked.items[2]!.score > 0);
+  assert.deepEqual(ranked.items[0], {
+    id: first.id, text: 'alpha beta', score: ranked.items[0]!.score, state: 'active',
+  });
   assert.equal(Object.isFrozen(ranked.items[0]), true);
   const limited = await homeMemory.recall({ owner: 'tenant-a', query: 'alpha', limit: 1 });
   assert.equal(limited.items.length, 1);
   const ascending = await homeMemory.recall({ owner: 'tenant-a', query: 'zeta' });
   assert.deepEqual(ascending.items.map((item) => item.id), ['y-1', 'y-2']);
-  // Equal scores order by id ascending.
+  // Equal scores order by id ascending; the one-term entry ranks first.
   const tied = await homeMemory.recall({ owner: 'tenant-a', query: 'alpha' });
   assert.deepEqual(tied.items.map((item) => item.id), ['a-2', first.id, 'z-9'].sort());
   const isolated = await homeMemory.recall({ owner: 'tenant-b', query: 'alpha' });
@@ -174,12 +178,12 @@ test('site-log memory stores, ranks, erases and follows replication and promotio
   // A re-proposed entry after an erasure is stored and visible again.
   const again = await homeMemory.propose({ owner: 'tenant-a', entry: { text: 'alpha again' } });
   assert.equal(again.admitted, true);
-  assert.equal((await homeMemory.recall({ owner: 'tenant-a', query: 'again' })).items.length, 1);
+  assert.equal((await homeMemory.recall({ owner: 'tenant-a', query: 'alpha' })).items.length, 1);
 
   // Replicate every home entry to the mirror in commit order.
   for (const entry of home.entries()) mirror.accept(entry.reference, entry.content);
   assert.equal(mirror.entries().length, home.entries().length);
-  assert.equal((await mirrorMemory.recall({ owner: 'tenant-a', query: 'again' })).items.length, 1);
+  assert.equal((await mirrorMemory.recall({ owner: 'tenant-a', query: 'alpha' })).items.length, 1);
   await rejectsWith(mirrorMemory.propose({ owner: 'tenant-a', entry: { text: 'nope' } }), FEDERATION_ERRORS.NOT_HOME);
   await rejectsWith(mirrorMemory.erase({ owner: 'tenant-a', token: 'mirror-erase' }), FEDERATION_ERRORS.NOT_HOME);
 
@@ -308,10 +312,13 @@ test('federation HTTP exposes memory routes over a real loopback listener', asyn
     assert.deepEqual(proposal.body, { ok: true, admitted: true, id: 'm1', reason: 'stored' });
     const recall = await post('/federation/memory/recall', { owner: 'o1', query: 'wire' });
     assert.equal(recall.status, 200);
-    assert.deepEqual(recall.body, {
-      ok: true,
-      items: [{ id: 'm1', text: 'wire memory', score: 1, state: 'active' }],
-    });
+    const recallItems = recall.body.items as Array<{ id: string; text: string; score: number; state: string }>;
+    assert.equal(recall.body.ok, true);
+    assert.equal(recallItems.length, 1);
+    assert.equal(recallItems[0]!.id, 'm1');
+    assert.equal(recallItems[0]!.text, 'wire memory');
+    assert.equal(recallItems[0]!.state, 'active');
+    assert.ok(recallItems[0]!.score > 0);
     const erase = await post('/federation/memory/erase', { owner: 'o1', token: 'e1' });
     assert.equal(erase.status, 200);
     assert.deepEqual(erase.body, { ok: true, erased: 1, replayed: false });

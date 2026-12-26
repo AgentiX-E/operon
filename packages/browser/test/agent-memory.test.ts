@@ -79,7 +79,7 @@ test('createBrowserMemoryProvider validates its configuration', () => {
   assert.equal(bare.ownerOf?.(), null);
 });
 
-test('local recall ranks by lexical overlap, skips malformed entries and honours ticket and limit rules', async () => {
+test('local recall ranks by BM25 lexical relevance, skips malformed entries and honours ticket and limit rules', async () => {
   const store = memoryStore();
   const provider = createBrowserMemoryProvider({ store, deviceId: 'dev-1' });
   const request = (overrides: Record<string, unknown> = {}): MemoryRecallRequest => ({
@@ -107,16 +107,21 @@ test('local recall ranks by lexical overlap, skips malformed entries and honours
     { id: 'z', text: 'unrelated' },
   ]);
   const broad = await provider.recall(request()) as { items: Array<{ id: string; score: number }> };
-  assert.deepEqual(broad.items.map((item) => item.id), ['a', 'b', 'c']);
-  assert.deepEqual(broad.items.map((item) => item.score), [2, 2, 1]);
+  // The shorter match ranks first; the document matching one query term ranks last.
+  assert.deepEqual(broad.items.map((item) => item.id), ['b', 'a', 'c']);
+  assert.ok(broad.items[0]!.score > broad.items[1]!.score);
+  assert.ok(broad.items[1]!.score > broad.items[2]!.score);
+  assert.ok(broad.items[2]!.score > 0);
   const limited = await provider.recall(request({ limit: 1 })) as { items: Array<{ id: string }> };
-  assert.deepEqual(limited.items.map((item) => item.id), ['a']);
-  assert.deepEqual(await provider.recall(request({ query: '  alpha  ' })), {
-    items: [
-      { id: 'a', text: 'alpha beta two', score: 1, state: 'active' },
-      { id: 'b', text: 'alpha beta', score: 1, state: 'active' },
-      { id: 'c', text: 'alpha only', score: 1, state: 'active' },
-    ],
+  assert.deepEqual(limited.items.map((item) => item.id), ['b']);
+  const single = await provider.recall(request({ query: '  alpha  ' })) as
+    { items: Array<{ id: string; text: string; score: number; state: string }> };
+  // Length normalization ranks the one-term documents above the three-term one.
+  assert.deepEqual(single.items.map((item) => item.id), ['c', 'b', 'a']);
+  assert.ok(single.items[0]!.score > single.items[1]!.score);
+  assert.ok(single.items[1]!.score > single.items[2]!.score);
+  assert.deepEqual(single.items[0], {
+    id: 'c', text: 'alpha only', score: single.items[0]!.score, state: 'active',
   });
 });
 

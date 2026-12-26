@@ -175,8 +175,11 @@ test('memory write, query and erase run through the cluster pipeline with tenant
     disclosure: { source: string; entries: Array<{ id: string; score: number; state: string }>; digest: string };
   };
   assert.deepEqual(result.items.map((item) => item.text), ['alpha beta', 'alpha only']);
-  assert.deepEqual(result.items.map((item) => item.score), [2, 1]);
-  assert.deepEqual(result.items[0], { id: decision.id, text: 'alpha beta', score: 2, state: 'active' });
+  assert.ok(result.items[0]!.score > result.items[1]!.score);
+  assert.ok(result.items[1]!.score > 0);
+  assert.deepEqual(result.items[0], {
+    id: decision.id, text: 'alpha beta', score: result.items[0]!.score, state: 'active',
+  });
   assert.equal(Object.isFrozen(result.items[0]), true);
   assert.equal(Object.isFrozen(result.items), true);
   assert.equal(result.disclosure.source, CLUSTER_MEMORY_DEFAULTS.source);
@@ -186,8 +189,9 @@ test('memory write, query and erase run through the cluster pipeline with tenant
   const limited = await handle(cluster, 'GET', `${path}?q=alpha%20beta&limit=1&visibility=shared`, 'read');
   const tied = await handle(cluster, 'GET', `${path}?q=alpha`, 'read');
   const tiedItems = (resultOf(tied) as { items: Array<{ id: string; score: number }> }).items;
-  assert.deepEqual(tiedItems.map((item) => item.score), [1, 1]);
-  assert.equal(tiedItems[0]!.id < tiedItems[1]!.id, true);
+  // The one-term entry outranks the two-term entry under length normalization.
+  assert.deepEqual(tiedItems.map((item) => item.id), ['a-2', decision.id]);
+  assert.ok(tiedItems[0]!.score > tiedItems[1]!.score);
   const zeta = await handle(cluster, 'GET', `${path}?q=zeta`, 'read');
   assert.deepEqual((resultOf(zeta) as { items: Array<{ id: string }> }).items.map((item) => item.id), ['y-1', 'y-2']);
   assert.equal((resultOf(limited) as { items: unknown[] }).items.length, 1);

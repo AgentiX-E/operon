@@ -9,7 +9,7 @@
 //
 // No runtime builtins: this module runs in a browser tab or a worker.
 
-import { MEMORY_ERRORS } from '@agentix-e/operon-specs';
+import { MEMORY_ERRORS, rankMemoryEntries } from '@agentix-e/operon-specs';
 import type {
   MemoryProposeRequest, MemoryProvider, MemoryRecallRequest,
 } from '@agentix-e/operon-agent';
@@ -79,15 +79,6 @@ export function createWebStorageStore(storage: unknown, prefix = 'operon.memory'
   });
 }
 
-function scoreEntry(entry: BrowserMemoryEntry, query: string): number {
-  const text = entry.text.toLowerCase();
-  let hits = 0;
-  for (const term of query.toLowerCase().split(/\s+/)) {
-    if (term.length > 0 && text.includes(term)) hits += 1;
-  }
-  return hits;
-}
-
 /**
  * Create a memory provider over near/far storage. The provider satisfies the
  * `MemoryProvider` contract (`@agentix-e/operon-agent`): the runtime owns
@@ -142,15 +133,11 @@ export function createBrowserMemoryProvider(options: unknown): MemoryProvider {
     if (request.scope === 'local') {
       if (request.ticket === null) return { skipped: { code: MEMORY_ERRORS.TICKET_MISSING } };
       const entries = await readEntries();
-      const ranked = entries
-        .map((entry) => ({ entry, score: scoreEntry(entry, request.query) }))
-        .filter((row) => row.score > 0)
-        .sort((left, right) => (right.score - left.score) || (left.entry.id < right.entry.id ? -1 : 1));
       return {
-        items: ranked.slice(0, request.limit).map((row) => ({
-          id: row.entry.id,
-          text: row.entry.text,
-          score: row.score,
+        items: rankMemoryEntries(entries, request.query, request.limit).map(({ entry, score }) => ({
+          id: entry.id,
+          text: entry.text,
+          score,
           state: 'active',
         })),
       };

@@ -704,6 +704,152 @@ export function createSessionMemoryBackend(options: SessionMemoryBackendOptions)
   return Object.freeze(backend);
 }
 
+// ── Shared lexical memory ranking ─────────────────────────────────────────
+//
+// Host memory backends (browser, node, cluster, federation) all expose a local
+// lexical recall. They share this one deterministic ranker so every host
+// analyzes text and scores entries the same way: Unicode-normalized token
+// runs, single-character terms for CJK scripts, an English stop-word filter, a
+// conservative English suffix fold, and BM25 scoring (term-frequency
+// saturation, inverse document frequency over the candidate entries and
+// length normalization). Ties break on ascending entry id, so a recall over
+// the same entries always returns the same order.
+
+export interface MemoryRankEntry {
+  readonly id: string;
+  readonly text: string;
+}
+
+export interface MemoryRankedEntry<T extends MemoryRankEntry> {
+  readonly entry: T;
+  readonly score: number;
+}
+
+export const MEMORY_RANK = Object.freeze({ k1: 1.2, b: 0.75 });
+
+const MEMORY_STOPWORDS: ReadonlySet<string> = new Set([
+  'a', 'about', 'above', 'after', 'again', 'all', 'also', 'am', 'an', 'and', 'any', 'are', 'as', 'at',
+  'be', 'because', 'been', 'before', 'being', 'below', 'between', 'both', 'but', 'by',
+  'can', 'could', 'd', 'did', 'do', 'does', 'doing', 'done', 'down', 'during',
+  'each', 'few', 'for', 'from', 'further', 'had', 'has', 'have', 'having', 'he', 'her', 'here', 'hers',
+  'herself', 'him', 'himself', 'his', 'how', 'i', 'if', 'in', 'into', 'is', 'it', 'its', 'itself',
+  'just', 'll', 'm', 'may', 'me', 'might', 'more', 'most', 'must', 'my', 'myself',
+  'no', 'nor', 'not', 'now', 'o', 'of', 'off', 'on', 'once', 'only', 'or', 'other', 'our', 'ours',
+  'ourselves', 'out', 'over', 'own', 're', 's', 'same', 'shall', 'she', 'should', 'so', 'some',
+  'such', 't', 'than', 'that', 'the', 'their', 'theirs', 'them', 'themselves', 'then', 'there',
+  'these', 'they', 'this', 'those', 'through', 'to', 'too', 'under', 'until', 'up', 'us', 've',
+  'very', 'was', 'we', 'were', 'what', 'when', 'where', 'which', 'while', 'who', 'whom', 'whose',
+  'why', 'will', 'with', 'would', 'y', 'you', 'your', 'yours', 'yourself', 'yourselves',
+]);
+
+const MEMORY_CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const MEMORY_WORD_RUN = /[\p{L}\p{N}]+/gu;
+const MEMORY_ASCII_LETTERS = /^[a-z]+$/;
+const MEMORY_DOUBLED_ENDING = /([b-df-hj-np-tv-z])\1$/;
+
+function collapseDoubledEnding(stem: string): string {
+  return MEMORY_DOUBLED_ENDING.test(stem) ? stem.slice(0, -1) : stem;
+}
+
+function foldEnglishStem(token: string): string {
+  if (token.length < 4 || !MEMORY_ASCII_LETTERS.test(token)) return token;
+  let stem = token;
+  if (stem.endsWith('sses')) stem = stem.slice(0, -2);
+  else if (stem.endsWith('ies')) stem = `${stem.slice(0, -3)}y`;
+  else if (stem.endsWith('es') && stem.length > 4 && /(?:s|x|z|ch|sh)es$/.test(stem)) stem = stem.slice(0, -2);
+  else if (stem.endsWith('ing') && stem.length > 5) stem = collapseDoubledEnding(stem.slice(0, -3));
+  else if (stem.endsWith('ed') && stem.length > 4) stem = collapseDoubledEnding(stem.slice(0, -2));
+  else if (stem.endsWith('ly') && stem.length > 4) stem = stem.slice(0, -2);
+  else if (stem.endsWith('s') && !stem.endsWith('ss') && !stem.endsWith('us') && !stem.endsWith('is')) {
+    stem = stem.slice(0, -1);
+  }
+  // A trailing silent `e` folds too, so `move`, `moves`, `moved` and `moving`
+  // all land on one stem.
+  return stem.length > 3 && stem.endsWith('e') ? stem.slice(0, -1) : stem;
+}
+
+function addMemoryToken(tokens: string[], word: string): void {
+  if (MEMORY_STOPWORDS.has(word)) return;
+  tokens.push(foldEnglishStem(word));
+}
+
+/**
+ * Analyze memory text into ranking terms. Text is NFKC-normalized and
+ * lowercased, split into letter/digit runs, CJK characters become single-character
+ * terms, English stop words are dropped and English tokens fold a conservative
+ * set of suffixes. The returned list keeps duplicates so term frequencies are
+ * observable.
+ */
+export function tokenizeMemoryText(text: string): readonly string[] {
+  const tokens: string[] = [];
+  for (const run of text.normalize('NFKC').toLowerCase().match(MEMORY_WORD_RUN) ?? []) {
+    let word = '';
+    for (const char of run) {
+      if (MEMORY_CJK_CHAR.test(char)) {
+        if (word.length > 0) {
+          addMemoryToken(tokens, word);
+          word = '';
+        }
+        tokens.push(char);
+      } else {
+        word += char;
+      }
+    }
+    if (word.length > 0) addMemoryToken(tokens, word);
+  }
+  return Object.freeze(tokens);
+}
+
+/**
+ * Rank candidate entries against a query with BM25 over the analyzed tokens.
+ * Entries with no matching term are omitted, scores are strictly positive,
+ * equal scores order by ascending id and the result is truncated to `limit`.
+ */
+export function rankMemoryEntries<T extends MemoryRankEntry>(
+  entries: readonly T[],
+  query: string,
+  limit: number,
+): readonly MemoryRankedEntry<T>[] {
+  if (entries.length === 0 || !(limit >= 1)) return Object.freeze([]);
+  const queryTerms = [...new Set(tokenizeMemoryText(query))];
+  if (queryTerms.length === 0) return Object.freeze([]);
+  const documents: Array<{ readonly entry: T; readonly counts: ReadonlyMap<string, number>; readonly length: number }> = [];
+  let totalLength = 0;
+  for (const entry of entries) {
+    const tokens = tokenizeMemoryText(entry.text);
+    if (tokens.length === 0) continue;
+    const counts = new Map<string, number>();
+    for (const token of tokens) counts.set(token, (counts.get(token) ?? 0) + 1);
+    documents.push({ entry, counts, length: tokens.length });
+    totalLength += tokens.length;
+  }
+  if (documents.length === 0) return Object.freeze([]);
+  const total = documents.length;
+  const averageLength = totalLength / total;
+  const weights = new Map<string, number>();
+  for (const term of queryTerms) {
+    let frequency = 0;
+    for (const document of documents) {
+      if (document.counts.has(term)) frequency += 1;
+    }
+    if (frequency > 0) weights.set(term, Math.log(1 + (total - frequency + 0.5) / (frequency + 0.5)));
+  }
+  const scored: Array<MemoryRankedEntry<T>> = [];
+  for (const document of documents) {
+    let score = 0;
+    for (const [term, weight] of weights) {
+      const tf = document.counts.get(term);
+      if (tf === undefined) continue;
+      const norm = MEMORY_RANK.k1 * (1 - MEMORY_RANK.b + MEMORY_RANK.b * (document.length / averageLength));
+      score += weight * ((tf * (MEMORY_RANK.k1 + 1)) / (tf + norm));
+    }
+    if (score > 0) scored.push(Object.freeze({ entry: document.entry, score }));
+  }
+  scored.sort((left, right) => (right.score - left.score)
+    || (left.entry.id < right.entry.id ? -1 : left.entry.id > right.entry.id ? 1 : 0));
+  return Object.freeze(scored.slice(0, limit));
+}
+
 export interface PolicyDecision {
   allow: boolean;
   reason?: string;

@@ -118,10 +118,16 @@ test('two federation site processes replicate and promote memory over mutual TLS
       owner: 'tenant-e2e', query: 'datacenters',
     });
     assert.equal(mirrored.status, 200);
-    assert.deepEqual(JSON.parse(mirrored.body), {
-      ok: true,
-      items: [{ id: 'fed-1', text: 'across datacenters', score: 1, state: 'active' }],
-    });
+    const mirroredRecall = JSON.parse(mirrored.body) as {
+      ok: boolean;
+      items: Array<{ id: string; text: string; score: number; state: string }>;
+    };
+    assert.equal(mirroredRecall.ok, true);
+    assert.equal(mirroredRecall.items.length, 1);
+    assert.equal(mirroredRecall.items[0]!.id, 'fed-1');
+    assert.equal(mirroredRecall.items[0]!.text, 'across datacenters');
+    assert.equal(mirroredRecall.items[0]!.state, 'active');
+    assert.ok(mirroredRecall.items[0]!.score > 0);
 
     // Promotion: the mirror becomes home at epoch 2 and the old home is fenced.
     const promote = await call(`${mirror.url}/federation/promote`, 'POST', { epoch: 2 });
