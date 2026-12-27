@@ -59,6 +59,19 @@ export {
   FILE_PERMIT_LEDGER_DEFAULTS, createFilePermitLedgerStore,
 } from './permit-ledger-file.js';
 export type { FilePermitLedgerStoreOptions } from './permit-ledger-file.js';
+export {
+  SPEND_LEDGER_SCHEMA_VERSION, SPEND_LEDGER_DEFAULTS, SPEND_REVOCATION_MODES,
+  SPEND_OPERATION_OUTCOMES, SPEND_OPERATION_STATES, FILE_SPEND_LEDGER_DEFAULTS,
+  validateSpendLedgerState, createMemorySpendLedgerStore, createFileSpendLedgerStore,
+  createSpendLedger,
+} from './spend-ledger.js';
+export type {
+  SpendRevocationMode, SpendOperationOutcome, SpendOperationStatus,
+  SpendCapabilityState, SpendOperationState, SpendLedgerState, SpendLedgerStore,
+  SpendLedgerOptions, FileSpendLedgerStoreOptions, SpendCapabilityView, SpendReservation,
+  SpendOperationView, SpendRegisterInput, SpendRevokeInput, SpendReserveInput,
+  SpendCommitInput, SpendReconcileInput, SpendLedger,
+} from './spend-ledger.js';
 export { scriptedChannel, queuedChannel } from './hitl.js';
 export type { ScriptedChannel, QueuedChannel } from './hitl.js';
 export { createSandboxGateway, runResultToJson } from './gateway.js';
