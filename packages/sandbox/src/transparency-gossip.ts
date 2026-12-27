@@ -11,10 +11,11 @@
 // keys before any comparison, so unsigned or foreign notes never enter state.
 
 import { SandboxError } from './errors.js';
+import type { EgressFetchRequest, EgressFetcher } from './egress-fetch.js';
 import { verifyTransparencyConsistency } from './transparency-log.js';
 import {
-  parseTransparencySignedNote, transparencyNoteKeyId, verifyTransparencyLogSignatures,
-  TRANSPARENCY_WITNESS_ERRORS,
+  parseTransparencySignedNote, transparencyNoteKeyId, transparencyOriginHash,
+  verifyTransparencyLogSignatures, TRANSPARENCY_WITNESS_ERRORS,
 } from './transparency-witness.js';
 
 export type TransparencyGossipStatus =
@@ -321,4 +322,340 @@ export function createTransparencyGossipMonitor(
     Object.freeze([...evidenceList]);
 
   return Object.freeze({ observe, head, evidence });
+}
+
+export const TRANSPARENCY_GOSSIP_DEFAULTS = Object.freeze({
+  maxNoteBytes: 65_536,
+  maxSources: 64,
+  maxOrigins: 256,
+});
+export const TRANSPARENCY_GOSSIP_MAX_NOTE_BYTES = 1_048_576;
+export const TRANSPARENCY_GOSSIP_ERRORS = Object.freeze({
+  MALFORMED: TRANSPARENCY_WITNESS_ERRORS.MALFORMED,
+  FETCH: 'E_TRANSPARENCY_GOSSIP_FETCH',
+  HTTP: 'E_TRANSPARENCY_GOSSIP_HTTP',
+  TOO_LARGE: 'E_TRANSPARENCY_GOSSIP_TOO_LARGE',
+  INVALID: 'E_TRANSPARENCY_GOSSIP_INVALID',
+  PROOF: 'E_TRANSPARENCY_GOSSIP_PROOF',
+});
+
+export interface TransparencyGossipSource {
+  readonly id: string;
+  readonly baseUrl: string;
+  readonly origins: readonly string[];
+}
+
+export interface TransparencyGossipProofRequest {
+  readonly origin: string;
+  readonly from: TransparencyGossipCheckpoint;
+  readonly to: TransparencyGossipCheckpoint;
+}
+
+export type TransparencyGossipProofProvider = (
+  request: TransparencyGossipProofRequest,
+) => TransparencyGossipProof | null | undefined
+  | Promise<TransparencyGossipProof | null | undefined>;
+
+export interface TransparencyGossipClientOptions {
+  readonly logs: unknown;
+  readonly sources: readonly TransparencyGossipSource[];
+  readonly fetch: EgressFetcher;
+  readonly runId: string;
+  readonly tenant?: string | null;
+  readonly maxNoteBytes?: number;
+  readonly now?: () => number;
+  readonly proof?: TransparencyGossipProofProvider;
+}
+
+export type TransparencyGossipSourceStatus = 'observed' | 'unavailable' | 'invalid';
+
+export interface TransparencyGossipSourceResult {
+  readonly source: string;
+  readonly origin: string;
+  readonly url: string;
+  readonly status: TransparencyGossipSourceStatus;
+  readonly httpStatus: number | null;
+  readonly code: string | null;
+  readonly result: TransparencyGossipResult | null;
+}
+
+export interface TransparencyGossipPollResult {
+  readonly observations: readonly TransparencyGossipSourceResult[];
+  readonly evidence: readonly TransparencyEquivocationEvidence[];
+}
+
+export interface TransparencyGossipClient {
+  poll(): Promise<TransparencyGossipPollResult>;
+  head(origin: string): TransparencyGossipCheckpoint | null;
+  evidence(): readonly TransparencyEquivocationEvidence[];
+}
+
+interface GossipTask {
+  readonly source: string;
+  readonly origin: string;
+  readonly url: string;
+}
+
+interface ObservedResponse {
+  readonly kind: 'note';
+  readonly note: string;
+  readonly httpStatus: number;
+}
+
+interface FailedResponse {
+  readonly kind: 'failed';
+  readonly status: 'unavailable' | 'invalid';
+  readonly httpStatus: number | null;
+  readonly code: string;
+}
+
+type FetchOutcome = ObservedResponse | FailedResponse;
+
+function gossipSourceId(value: unknown): string {
+  if (typeof value !== 'string') throw bad('gossip source id must be a string');
+  const bytes = Buffer.byteLength(value, 'utf8');
+  if (bytes === 0 || bytes > 256 || /[\u0000-\u001F\u007F]/.test(value)) {
+    throw bad('gossip source id must be 1..256 printable bytes');
+  }
+  return value;
+}
+
+function gossipBaseUrl(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw bad('gossip source baseUrl must be a non-empty string');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw bad('gossip source baseUrl must be an absolute URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw bad('gossip source baseUrl must use http or https');
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw bad('gossip source baseUrl must not carry credentials');
+  }
+  if (parsed.search !== '' || parsed.hash !== '') {
+    throw bad('gossip source baseUrl must not carry a query or fragment');
+  }
+  return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+}
+
+function planGossipSources(
+  value: unknown,
+  logs: Readonly<Record<string, string | readonly string[]>>,
+): readonly GossipTask[] {
+  if (!Array.isArray(value) || value.length === 0
+    || value.length > TRANSPARENCY_GOSSIP_DEFAULTS.maxSources) {
+    throw bad(
+      `transparency gossip sources must be a non-empty array of at most ${TRANSPARENCY_GOSSIP_DEFAULTS.maxSources} entries`,
+    );
+  }
+  const ids = new Set<string>();
+  const tasks: GossipTask[] = [];
+  for (const entry of value) {
+    const source = recordOf(entry, ['id', 'baseUrl', 'origins'], [], 'transparency gossip source');
+    const id = gossipSourceId(source.id);
+    if (ids.has(id)) throw bad(`duplicate gossip source id ${id}`);
+    ids.add(id);
+    const prefix = gossipBaseUrl(source.baseUrl);
+    const origins = source.origins;
+    if (!Array.isArray(origins) || origins.length === 0
+      || origins.length > TRANSPARENCY_GOSSIP_DEFAULTS.maxOrigins) {
+      throw bad(
+        `gossip source origins must be a non-empty array of at most ${TRANSPARENCY_GOSSIP_DEFAULTS.maxOrigins} origins`,
+      );
+    }
+    const seen = new Set<string>();
+    for (const origin of origins) {
+      if (typeof origin !== 'string' || !Object.hasOwn(logs, origin)) {
+        throw bad('gossip source origins must name configured logs');
+      }
+      if (seen.has(origin)) throw bad(`gossip source repeats origin ${origin}`);
+      seen.add(origin);
+      tasks.push(Object.freeze({
+        source: id,
+        origin,
+        url: `${prefix}/${transparencyOriginHash(origin)}/checkpoint`,
+      }));
+    }
+  }
+  return Object.freeze(tasks);
+}
+
+/**
+ * Create a networked gossip client that polls `GET /<origin hash>/checkpoint`
+ * on configured witness or mirror endpoints through the egress fetcher, feeds
+ * the verified checkpoints into a gossip monitor, and asks an optional proof
+ * provider for the Merkle consistency proof when a larger or older head needs
+ * to be reconciled. Polls fetch concurrently and apply checkpoints in source
+ * and origin order; concurrent poll calls are serialized while each one still
+ * executes its own fetch round.
+ */
+export function createTransparencyGossipClient(
+  options: TransparencyGossipClientOptions,
+): TransparencyGossipClient {
+  const record = recordOf(
+    options, ['logs', 'sources', 'fetch', 'runId'],
+    ['tenant', 'maxNoteBytes', 'now', 'proof'], 'transparency gossip client options',
+  );
+  const logs = validatedLogs(record.logs);
+  const tasks = planGossipSources(record.sources, logs);
+  if (!isRecord(record.fetch) || typeof record.fetch.fetch !== 'function') {
+    throw bad('transparency gossip client fetch must expose fetch()');
+  }
+  const fetcher = record.fetch as unknown as EgressFetcher;
+  if (typeof record.runId !== 'string' || record.runId.trim().length === 0) {
+    throw bad('transparency gossip client runId must be a non-empty string');
+  }
+  const runId = record.runId;
+  const rawTenant = record.tenant;
+  let tenant: string | null = null;
+  if (rawTenant !== undefined && rawTenant !== null) {
+    if (typeof rawTenant !== 'string' || rawTenant.trim().length === 0) {
+      throw bad('transparency gossip client tenant must be a non-empty string');
+    }
+    tenant = rawTenant;
+  }
+  const maxNoteBytes = record.maxNoteBytes === undefined
+    ? TRANSPARENCY_GOSSIP_DEFAULTS.maxNoteBytes
+    : integerOf(record.maxNoteBytes, 256, TRANSPARENCY_GOSSIP_MAX_NOTE_BYTES,
+      'transparency gossip client maxNoteBytes');
+  const clock = record.now === undefined ? Date.now : record.now;
+  if (typeof clock !== 'function') throw bad('transparency gossip client now must be a function');
+  const proofProvider = record.proof;
+  if (proofProvider !== undefined && typeof proofProvider !== 'function') {
+    throw bad('transparency gossip client proof must be a function');
+  }
+  const proofs = proofProvider as TransparencyGossipProofProvider | undefined;
+  const monitor = createTransparencyGossipMonitor({ logs, now: clock as () => number });
+
+  const fetchOne = async (task: GossipTask): Promise<{
+    readonly task: GossipTask;
+    readonly outcome: FetchOutcome;
+  }> => {
+    const failed = (
+      status: 'unavailable' | 'invalid', httpStatus: number | null, code: string,
+    ): { readonly task: GossipTask; readonly outcome: FetchOutcome } => ({
+      task,
+      outcome: Object.freeze({ kind: 'failed' as const, status, httpStatus, code }),
+    });
+    let response: unknown;
+    try {
+      const request: EgressFetchRequest = {
+        runId, tenant, url: task.url, method: 'GET', headers: { accept: 'text/plain' },
+      };
+      response = await fetcher.fetch(request);
+    } catch (error) {
+      return failed('unavailable', null,
+        error instanceof SandboxError ? error.code : TRANSPARENCY_GOSSIP_ERRORS.FETCH);
+    }
+    if (!isRecord(response)) {
+      return failed('invalid', null, TRANSPARENCY_GOSSIP_ERRORS.INVALID);
+    }
+    const status: unknown = response.status;
+    const body: unknown = response.body;
+    const truncated: unknown = response.truncated;
+    if (typeof status !== 'number' || !Number.isInteger(status) || status < 100 || status > 599
+      || !(body instanceof Uint8Array) || typeof truncated !== 'boolean') {
+      return failed('invalid', null, TRANSPARENCY_GOSSIP_ERRORS.INVALID);
+    }
+    if (status !== 200) {
+      return failed('unavailable', status, TRANSPARENCY_GOSSIP_ERRORS.HTTP);
+    }
+    if (truncated || body.byteLength > maxNoteBytes) {
+      return failed('unavailable', status, TRANSPARENCY_GOSSIP_ERRORS.TOO_LARGE);
+    }
+    let note: string;
+    try {
+      note = new TextDecoder('utf-8', { fatal: true }).decode(body);
+    } catch {
+      return failed('invalid', status, TRANSPARENCY_GOSSIP_ERRORS.INVALID);
+    }
+    return {
+      task,
+      outcome: Object.freeze({ kind: 'note' as const, note, httpStatus: status }),
+    };
+  };
+
+  const applyOne = async (
+    task: GossipTask, note: string, httpStatus: number,
+  ): Promise<TransparencyGossipSourceResult> => {
+    const base = {
+      source: task.source, origin: task.origin, url: task.url, httpStatus,
+    };
+    try {
+      let result = monitor.observe({ source: task.source, note });
+      if (result.status === 'unproven' && proofs !== undefined) {
+        const head = monitor.head(task.origin)!;
+        const request: TransparencyGossipProofRequest = head.treeSize <= result.checkpoint.treeSize
+          ? { origin: task.origin, from: head, to: result.checkpoint }
+          : { origin: task.origin, from: result.checkpoint, to: head };
+        let proof: TransparencyGossipProof | null | undefined;
+        try {
+          proof = await proofs(request);
+        } catch {
+          return Object.freeze({
+            ...base, status: 'invalid', code: TRANSPARENCY_GOSSIP_ERRORS.PROOF, result: null,
+          });
+        }
+        if (proof !== null && proof !== undefined) {
+          result = monitor.observe({ source: task.source, note, proof });
+        }
+      }
+      return Object.freeze({ ...base, status: 'observed', code: null, result });
+    } catch (error) {
+      return Object.freeze({
+        ...base,
+        status: 'invalid',
+        code: error instanceof SandboxError ? error.code : TRANSPARENCY_GOSSIP_ERRORS.INVALID,
+        result: null,
+      });
+    }
+  };
+
+  const runPoll = async (): Promise<TransparencyGossipPollResult> => {
+    const fetched = await Promise.all(tasks.map((task) => fetchOne(task)));
+    const observations: TransparencyGossipSourceResult[] = [];
+    for (const entry of fetched) {
+      const outcome = entry.outcome;
+      if (outcome.kind === 'failed') {
+        observations.push(Object.freeze({
+          source: entry.task.source,
+          origin: entry.task.origin,
+          url: entry.task.url,
+          status: outcome.status,
+          httpStatus: outcome.httpStatus,
+          code: outcome.code,
+          result: null,
+        }));
+      } else {
+        observations.push(await applyOne(entry.task, outcome.note, outcome.httpStatus));
+      }
+    }
+    return Object.freeze({
+      observations: Object.freeze(observations),
+      evidence: monitor.evidence(),
+    });
+  };
+
+  let tail: Promise<void> = Promise.resolve();
+  const poll = async (): Promise<TransparencyGossipPollResult> => {
+    const previous = tail;
+    let release!: () => void;
+    tail = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    try {
+      return await runPoll();
+    } finally {
+      release();
+    }
+  };
+
+  return Object.freeze({
+    poll,
+    head: (origin: string): TransparencyGossipCheckpoint | null => monitor.head(origin),
+    evidence: (): readonly TransparencyEquivocationEvidence[] => monitor.evidence(),
+  });
 }

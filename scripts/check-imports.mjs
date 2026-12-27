@@ -446,6 +446,8 @@ const required = {
     'verifyTransparencyCosignedCheckpoint', 'transparencyOriginHash',
     'createTransparencyWitness', 'startTransparencyWitnessServer',
     'createTransparencyGossipMonitor',
+    'TRANSPARENCY_GOSSIP_DEFAULTS', 'TRANSPARENCY_GOSSIP_MAX_NOTE_BYTES',
+    'TRANSPARENCY_GOSSIP_ERRORS', 'createTransparencyGossipClient',
     'TRANSPARENCY_MLDSA_SCHEMA_VERSION', 'TRANSPARENCY_MLDSA_SIGNATURE_TYPE',
     'TRANSPARENCY_MLDSA_LENGTHS', 'TRANSPARENCY_MLDSA_ERRORS',
     'encodeTransparencyMldsaCosignatureInput',

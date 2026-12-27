@@ -136,13 +136,21 @@ export type {
   TransparencyWitnessOptions, TransparencyWitness, TransparencyWitnessTlsOptions,
   TransparencyWitnessServerOptions, TransparencyWitnessServer,
 } from './transparency-witness.js';
-export { createTransparencyGossipMonitor } from './transparency-gossip.js';
+export {
+  TRANSPARENCY_GOSSIP_DEFAULTS, TRANSPARENCY_GOSSIP_MAX_NOTE_BYTES,
+  TRANSPARENCY_GOSSIP_ERRORS,
+  createTransparencyGossipMonitor, createTransparencyGossipClient,
+} from './transparency-gossip.js';
 export type {
   TransparencyGossipStatus, TransparencyEquivocationReason,
   TransparencyGossipCheckpoint, TransparencyGossipProof,
   TransparencyGossipObservation, TransparencyEquivocationParty,
   TransparencyEquivocationEvidence, TransparencyGossipResult,
   TransparencyGossipMonitorOptions, TransparencyGossipMonitor,
+  TransparencyGossipSource, TransparencyGossipProofRequest,
+  TransparencyGossipProofProvider, TransparencyGossipClientOptions,
+  TransparencyGossipSourceStatus, TransparencyGossipSourceResult,
+  TransparencyGossipPollResult, TransparencyGossipClient,
 } from './transparency-gossip.js';
 export {
   TRANSPARENCY_POLICY_SCHEMA_VERSION, TRANSPARENCY_POLICY_LIMITS,
