@@ -41,6 +41,7 @@ export {
   ingestApiSkill, classifyEnvironment, normalizePathTemplate,
   composeSkill, API_SKILL_ENVIRONMENT_PARAMETER, validateSkill,
   resolveOperationAuth, resolveOperationHeaders, prepareOperationAuth, oauth2CredentialId,
+  assertOperationCredentialHosts,
   operationArgumentDigest, ARGUMENT_DIGEST_PREFIX,
   createOAuth2TokenSource, OAUTH2_TOKEN_DEFAULTS,
   toArazzo, ARAZZO_VERSION,

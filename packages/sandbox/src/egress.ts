@@ -59,6 +59,7 @@ export interface EgressPolicyOptions {
   store?: WhitelistStore;
   ask?: EgressAsk | null;
   now?: () => number;
+  epoch?: string | (() => string);
 }
 
 const bad = (code: string, message: string, details: Record<string, unknown> = {}): SandboxError => (
@@ -157,36 +158,101 @@ export function createEgressRule(rule: unknown, nowMs: number): Readonly<EgressR
   return Object.freeze(methods === null ? entry : { ...entry, methods });
 }
 
-export function createEgressPolicy({ store, ask = null, now = () => Date.now() }: EgressPolicyOptions = {}): EgressPolicy {
+export function createEgressPolicy({
+  store, ask = null, now = () => Date.now(), epoch,
+}: EgressPolicyOptions = {}): EgressPolicy {
   if (!store) throw new TypeError('egress policy requires a whitelist store');
+  if (epoch !== undefined && typeof epoch !== 'string' && typeof epoch !== 'function') {
+    throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress policy epoch must be a string or function');
+  }
+  if (typeof epoch === 'string' && epoch.trim() === '') {
+    throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress policy epoch must be a non-empty string');
+  }
   const whitelist = store;
   const allowOnce = new Map<string, boolean>();
   const denied = new Map<string, Set<string>>();
 
-  const matchWhitelist = (state: WhitelistState, target: NormalizedUrl & { tenant: string | null }, verb: string, nowMs: number, argumentDigest: unknown): Record<string, unknown> | undefined => {
+  const resolveEpoch = (): string | undefined => {
+    if (epoch === undefined) return undefined;
+    if (typeof epoch === 'string') return epoch;
+    const value = (epoch as () => unknown)();
+    if (typeof value !== 'string' || value.trim() === '') {
+      throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress policy epoch function must return a non-empty string');
+    }
+    return value;
+  };
+
+  const matchesRule = (
+    rule: Record<string, unknown>,
+    target: NormalizedUrl & { tenant: string | null },
+    verb: string,
+    nowMs: number,
+    digest: string | null,
+    currentEpoch: string | undefined,
+  ): boolean => {
+    if (rule.host !== target.host) return false;
+    if (rule.port === null ? target.explicitPort : rule.port !== target.effectivePort) return false;
+    const ruleTenant = typeof rule.tenant === 'string' && rule.tenant.trim() !== '' ? rule.tenant.trim() : null;
+    if (rule.tenant !== undefined && rule.tenant !== null && ruleTenant === null) return false;
+    if (ruleTenant !== null && ruleTenant !== target.tenant) return false;
+    // An entry stamped with an epoch only matches the policy's current epoch;
+    // rotating the epoch revokes every permit stamped with an older value.
+    if (rule.epoch !== undefined && rule.epoch !== currentEpoch) return false;
+    // `singleUse: true` consumes the listed digest on first admission and can
+    // only be combined with an explicit `argumentDigests` permit list.
+    if (rule.singleUse !== undefined && typeof rule.singleUse !== 'boolean') return false;
+    if (rule.singleUse === true && !Array.isArray(rule.argumentDigests)) return false;
+    // An entry that declares `argumentDigests` is a per-call permit: it only
+    // matches a call whose digest is listed. Entries without it keep the
+    // origin-scoped meaning.
+    if (rule.argumentDigests !== undefined) {
+      if (digest === null || !Array.isArray(rule.argumentDigests)
+        || !(rule.argumentDigests as unknown[]).includes(digest)) return false;
+    }
+    // A method-scoped grant covers exactly the methods it names; an entry
+    // without `methods` keeps the host-wide meaning.
+    if (Array.isArray(rule.methods) && rule.methods.length > 0 && !(rule.methods as unknown[]).includes(verb)) return false;
+    return rule.expiresAt === null || Date.parse(rule.expiresAt as string) > nowMs;
+  };
+
+  const matchWhitelist = (
+    state: WhitelistState,
+    target: NormalizedUrl & { tenant: string | null },
+    verb: string,
+    nowMs: number,
+    argumentDigest: unknown,
+    currentEpoch: string | undefined,
+  ): Record<string, unknown> | undefined => {
     const digest = typeof argumentDigest === 'string' && argumentDigest !== '' ? argumentDigest : null;
     const entries = state.entries as unknown[];
-    const match = entries.find((raw) => {
-      if (raw === null || typeof raw !== 'object') return false;
-      const rule = raw as Record<string, unknown>;
-      if (rule.host !== target.host) return false;
-      if (rule.port === null ? target.explicitPort : rule.port !== target.effectivePort) return false;
-      const ruleTenant = typeof rule.tenant === 'string' && rule.tenant.trim() !== '' ? rule.tenant.trim() : null;
-      if (rule.tenant !== undefined && rule.tenant !== null && ruleTenant === null) return false;
-      if (ruleTenant !== null && ruleTenant !== target.tenant) return false;
-      // An entry that declares `argumentDigests` is a per-call permit: it only
-      // matches a call whose digest is listed. Entries without it keep the
-      // origin-scoped meaning.
-      if (rule.argumentDigests !== undefined) {
-        if (digest === null || !Array.isArray(rule.argumentDigests)
-          || !(rule.argumentDigests as unknown[]).includes(digest)) return false;
-      }
-      // A method-scoped grant covers exactly the methods it names; an entry
-      // without `methods` keeps the host-wide meaning.
-      if (Array.isArray(rule.methods) && rule.methods.length > 0 && !(rule.methods as unknown[]).includes(verb)) return false;
-      return rule.expiresAt === null || Date.parse(rule.expiresAt as string) > nowMs;
-    });
+    const match = entries.find((raw) => raw !== null && typeof raw === 'object'
+      && matchesRule(raw as Record<string, unknown>, target, verb, nowMs, digest, currentEpoch));
     return match as Record<string, unknown> | undefined;
+  };
+
+  const consumeSingleUsePermit = (
+    target: NormalizedUrl & { tenant: string | null },
+    verb: string,
+    nowMs: number,
+    digest: string,
+    currentEpoch: string | undefined,
+  ): boolean => {
+    let consumed = false;
+    whitelist.update((draft) => {
+      const entries = draft.entries as unknown[];
+      const index = entries.findIndex((raw) => raw !== null && typeof raw === 'object'
+        && (raw as Record<string, unknown>).singleUse === true
+        && matchesRule(raw as Record<string, unknown>, target, verb, nowMs, digest, currentEpoch));
+      if (index === -1) return draft;
+      consumed = true;
+      const entry = entries[index] as Record<string, unknown>;
+      const remaining = (entry.argumentDigests as unknown[]).filter((value) => value !== digest);
+      const nextEntries = [...entries];
+      if (remaining.length === 0) nextEntries.splice(index, 1);
+      else nextEntries[index] = { ...entry, argumentDigests: remaining };
+      return { ...draft, entries: nextEntries };
+    });
+    return consumed;
   };
 
   function authorize(args: EgressAuthorizeArgs = {}): EgressAuthorizeResult {
@@ -206,7 +272,16 @@ export function createEgressPolicy({ store, ask = null, now = () => Date.now() }
       throw bad(SANDBOX_ERRORS.EGRESS_PRIVATE_ADDRESS, `${target.host} is a private address`, { host: target.host });
     }
     const nowMs = now();
-    const matched = matchWhitelist(whitelist.read(), target, verb, nowMs, argumentDigest);
+    const currentEpoch = resolveEpoch();
+    const digest = typeof argumentDigest === 'string' && argumentDigest !== '' ? argumentDigest : null;
+    let matched = matchWhitelist(whitelist.read(), target, verb, nowMs, digest, currentEpoch);
+    if (matched !== undefined && matched.singleUse === true) {
+      if (consumeSingleUsePermit(target, verb, nowMs, digest as string, currentEpoch)) {
+        matched = matched;
+      } else {
+        matched = undefined;
+      }
+    }
     if (matched !== undefined) {
       return {
         allowed: true,

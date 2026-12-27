@@ -304,6 +304,7 @@ const required = {
     'resolveOperationHeaders',
     'prepareOperationAuth',
     'oauth2CredentialId',
+    'assertOperationCredentialHosts',
     'operationArgumentDigest',
     'ARGUMENT_DIGEST_PREFIX',
     'createOAuth2TokenSource',

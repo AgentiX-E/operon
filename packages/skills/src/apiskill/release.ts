@@ -18,7 +18,9 @@ import { validateSkill } from './validate.js';
 import { API_SKILL_ENVIRONMENTS, resolveTarget } from './environment.js';
 import { projectResponse } from './projection.js';
 import { resolveStepRequest, stepSucceeded } from './arazzo-runtime.js';
-import { oauth2CredentialId, prepareOperationAuth, resolveOperationHeaders } from './auth.js';
+import {
+  assertOperationCredentialHosts, oauth2CredentialId, prepareOperationAuth, resolveOperationHeaders,
+} from './auth.js';
 import { operationArgumentDigest } from './argument-digest.js';
 import type { OperationTokenSource } from './oauth.js';
 import {
@@ -281,6 +283,7 @@ async function runSkillSteps(
       attempts += 1;
       thrown = null;
       try {
+        assertOperationCredentialHosts(operation, target.host, authOptions);
         response = await proxy.invoke({
           stepId: step.stepId,
           operationId: step.operationId,

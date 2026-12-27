@@ -298,6 +298,101 @@ export function oauth2CredentialId(operation: unknown, options: OperationAuthOpt
   return id;
 }
 
+const CREDENTIAL_REF = /\$\{credentials\.([A-Za-z_][A-Za-z0-9_.-]*)\}/g;
+
+function normalizeHostName(host: string): string {
+  let value = host.trim().toLowerCase();
+  while (value.endsWith('.')) value = value.slice(0, -1);
+  return value;
+}
+
+function matchesAllowedHost(pattern: string, host: string): boolean {
+  if (pattern.startsWith('*.')) return host.endsWith(`.${pattern.slice(2)}`);
+  return host === pattern;
+}
+
+function allowedHostsOf(id: string, entry: Record<string, unknown>): string[] | null {
+  const raw = entry.allowedHosts;
+  if (raw === undefined) return null;
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw inputError('credential allowedHosts must be a non-empty array', { credential: id });
+  }
+  const patterns: string[] = [];
+  for (const item of raw as unknown[]) {
+    if (typeof item !== 'string') {
+      throw inputError('credential allowedHosts entries must be strings', { credential: id });
+    }
+    const pattern = item.trim().toLowerCase();
+    if (pattern === '' || /\s/.test(pattern)) {
+      throw inputError('credential allowedHosts entries must be host patterns', { credential: id });
+    }
+    if (pattern.startsWith('*.')) {
+      const suffix = pattern.slice(2);
+      if (suffix === '' || suffix.includes('*') || suffix.startsWith('.') || suffix.endsWith('.')) {
+        throw inputError('credential allowedHosts wildcard must be *.suffix', { credential: id });
+      }
+      patterns.push(pattern);
+    } else {
+      if (pattern.includes('*')) {
+        throw inputError('credential allowedHosts supports only exact hosts or *.suffix wildcards', {
+          credential: id,
+        });
+      }
+      patterns.push(normalizeHostName(pattern));
+    }
+  }
+  return patterns;
+}
+
+function operationCredentialIds(operation: Record<string, unknown>): string[] {
+  const ids: string[] = [];
+  const add = (id: string): void => {
+    if (!ids.includes(id)) ids.push(id);
+  };
+  const auth = operation.auth;
+  if (isObject(auth) && typeof auth.credential === 'string' && CREDENTIAL_ID.test(auth.credential)) {
+    add(auth.credential);
+  }
+  if (isObject(operation.headers)) {
+    for (const template of Object.values(operation.headers)) {
+      if (typeof template !== 'string') continue;
+      for (const match of template.matchAll(CREDENTIAL_REF)) add(match[1] as string);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Refuse an operation whose resolved target host is not bound to every
+ * credential the operation references. A registry entry may declare
+ * `allowedHosts` as exact hosts or `*.suffix` wildcards; a mismatch fails
+ * closed with `E_EGRESS_NOT_WHITELISTED` (only the credential id and host in
+ * details) and a malformed list is `E_API_SKILL_INPUT`. Credentials without
+ * `allowedHosts` keep their previous origin-agnostic meaning.
+ */
+export function assertOperationCredentialHosts(
+  operation: unknown,
+  host: unknown,
+  options: OperationAuthOptions = {},
+): void {
+  if (typeof host !== 'string' || host.trim() === '') {
+    throw inputError('operation host must be a non-empty string');
+  }
+  if (!isObject(operation)) return;
+  const ids = operationCredentialIds(operation);
+  if (ids.length === 0) return;
+  const normalizedHost = normalizeHostName(host);
+  const credentials = credentialRegistry(options);
+  for (const id of ids) {
+    const patterns = allowedHostsOf(id, credentialEntry(id, credentials));
+    if (patterns === null) continue;
+    if (!patterns.some((pattern) => matchesAllowedHost(pattern, normalizedHost))) {
+      throw new ApiSkillError(API_SKILL_ERRORS.EGRESS_NOT_WHITELISTED,
+        'credential is not authorized for this host', { credential: id, host: normalizedHost });
+    }
+  }
+}
+
 /**
  * Resolve one operation's auth, awaiting a refreshed access token through the
  * injected `oauth` source when the referenced credential entry is `oauth2`.
