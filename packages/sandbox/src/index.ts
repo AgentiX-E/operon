@@ -173,6 +173,18 @@ export type {
   VerifiedTransparencyListCheckpoint,
 } from './transparency-list.js';
 export {
+  TRANSPARENCY_MIRROR_SCHEMA_VERSION, TRANSPARENCY_MIRROR_DEFAULTS,
+  TRANSPARENCY_MIRROR_MAX_ATTEMPTS, TRANSPARENCY_MIRROR_LIMITS,
+  TRANSPARENCY_MIRROR_ERRORS, TRANSPARENCY_MIRROR_STATUS,
+  createTransparencyMirror, startTransparencyMirrorServer,
+} from './transparency-mirror.js';
+export type {
+  TransparencyMirrorResponse, TransparencyMirrorHttpRequest,
+  TransparencyMirrorCheckpoint, TransparencyMirrorOptions, TransparencyMirror,
+  TransparencyMirrorTlsOptions, TransparencyMirrorServerOptions,
+  TransparencyMirrorServer,
+} from './transparency-mirror.js';
+export {
   TRANSPARENCY_MLDSA_SCHEMA_VERSION, TRANSPARENCY_MLDSA_SIGNATURE_TYPE,
   TRANSPARENCY_MLDSA_LENGTHS, TRANSPARENCY_MLDSA_ERRORS,
   encodeTransparencyMldsaCosignatureInput,

@@ -229,7 +229,7 @@ interface WitnessStoredState {
   readonly note: string;
 }
 
-interface ParsedWitnessAdd {
+export interface ParsedTransparencyAddCheckpointRequest {
   readonly oldSize: number;
   readonly proofHashes: readonly string[];
   readonly note: ParsedTransparencyNote;
@@ -245,7 +245,7 @@ interface ParsedSignSubtree {
   readonly noteText: string;
 }
 
-interface WitnessCosigner {
+export interface ValidatedTransparencyCosigner {
   readonly kind: 'ed25519' | 'ml-dsa-44';
   readonly name: string;
   readonly keyId: string;
@@ -466,7 +466,7 @@ function validateLogKey(value: unknown, label: string): string {
   return value as string;
 }
 
-function logsOf(value: unknown): Readonly<Record<string, string | readonly string[]>> {
+export function validateTransparencyLogs(value: unknown): Readonly<Record<string, string | readonly string[]>> {
   if (!isRecord(value)) throw bad('transparency log keys must be an object');
   const origins = Object.keys(value);
   if (origins.length === 0) throw bad('transparency log keys must name at least one origin');
@@ -488,7 +488,7 @@ function logsOf(value: unknown): Readonly<Record<string, string | readonly strin
   return Object.freeze(result);
 }
 
-function cosignerOf(value: unknown): WitnessCosigner {
+export function validateTransparencyCosigner(value: unknown): ValidatedTransparencyCosigner {
   const record = recordOf(
     value, ['name', 'keyId', 'publicKey', 'cosign'], ['cosignSubtree'],
     'transparency witness cosigner',
@@ -706,7 +706,7 @@ export function verifyTransparencyLogSignatures(
     MAX_FUTURE_SKEW_SECONDS,
     'transparency log signature maxFutureSkewSeconds',
   );
-  const trusted = logsOf(logs);
+  const trusted = validateTransparencyLogs(logs);
   const origin = parsed.checkpoint.origin;
   if (!Object.hasOwn(trusted, origin)) {
     throw unknownLog(`transparency log origin ${origin} is not trusted`);
@@ -857,9 +857,9 @@ export function transparencyOriginHash(origin: unknown): string {
     .digest('hex');
 }
 
-function parseWitnessAddRequest(
+export function parseTransparencyAddCheckpointRequest(
   body: unknown, maxNoteBytes: number,
-): ParsedWitnessAdd {
+): ParsedTransparencyAddCheckpointRequest {
   if (typeof body !== 'string' || body.length === 0) {
     throw bad('witness add-checkpoint body must be a non-empty string');
   }
@@ -977,14 +977,14 @@ function methodNotAllowed(allow: string): TransparencyWitnessResponse {
   });
 }
 
-function validateOwnCosignature(
-  line: unknown, cosigner: WitnessCosigner, noteText: string,
+export function validateTransparencyCosignatureLine(
+  line: unknown, cosigner: ValidatedTransparencyCosigner, noteText: string,
   checkpoint: TransparencyNoteCheckpoint,
 ): string {
   const prefix = `${EM_DASH} ${cosigner.name} `;
   if (typeof line !== 'string' || !line.startsWith(prefix) || !line.endsWith('\n')
     || line.indexOf('\n') !== line.length - 1) {
-    throw bad('witness cosigner must return one signature line for its own name');
+    throw bad('transparency cosigner must return one signature line for its own name');
   }
   if (cosigner.kind === 'ml-dsa-44') {
     try {
@@ -992,18 +992,18 @@ function validateOwnCosignature(
         name: cosigner.name, publicKey: cosigner.mldsaPublicKey, note: noteText, line,
       });
     } catch {
-      throw bad('witness cosigner produced an invalid ML-DSA-44 cosignature');
+      throw bad('transparency cosigner produced an invalid ML-DSA-44 cosignature');
     }
     return line;
   }
-  const payload = base64Buffer(line.slice(prefix.length, -1), 'witness cosigner payload', 76);
+  const payload = base64Buffer(line.slice(prefix.length, -1), 'transparency cosigner payload', 76);
   if (payload.subarray(0, 4).toString('hex') !== cosigner.keyId) {
-    throw bad('witness cosigner payload key id does not match the configured key');
+    throw bad('transparency cosigner payload key id does not match the configured key');
   }
   try {
     verifyCosignaturePayload(checkpoint, payload, cosigner.ed25519Key!);
   } catch {
-    throw bad('witness cosigner produced an invalid cosignature');
+    throw bad('transparency cosigner produced an invalid cosignature');
   }
   return line;
 }
@@ -1026,8 +1026,8 @@ export function createTransparencyWitness(
     throw bad('transparency witness state must expose read and compareAndSet');
   }
   const state = record.state as unknown as ConsensusDecisionLog;
-  const logs = logsOf(record.logs);
-  const cosigner = cosignerOf(record.cosigner);
+  const logs = validateTransparencyLogs(record.logs);
+  const cosigner = validateTransparencyCosigner(record.cosigner);
   const key = record.key === undefined ? TRANSPARENCY_WITNESS_DEFAULTS.key : record.key;
   if (typeof key !== 'string' || key.trim().length === 0 || key.length > 256) {
     throw bad('transparency witness key must be a non-empty string of at most 256 characters');
@@ -1042,9 +1042,9 @@ export function createTransparencyWitness(
   const stateKey = (originHash: string): string => `${key}:${originHash}`;
 
   const addCheckpoint = async (raw: unknown): Promise<TransparencyWitnessResponse> => {
-    let request: ParsedWitnessAdd;
+    let request: ParsedTransparencyAddCheckpointRequest;
     try {
-      request = parseWitnessAddRequest(raw, maxNoteBytes);
+      request = parseTransparencyAddCheckpointRequest(raw, maxNoteBytes);
     } catch {
       return plainResponse(TRANSPARENCY_WITNESS_STATUS.BAD_REQUEST, 'malformed add-checkpoint request\n');
     }
@@ -1114,7 +1114,7 @@ export function createTransparencyWitness(
       }
       let cosignatureLine: string;
       try {
-        cosignatureLine = validateOwnCosignature(
+        cosignatureLine = validateTransparencyCosignatureLine(
           cosigner.cosign(noteText), cosigner, noteText, note.checkpoint,
         );
       } catch (error) {
