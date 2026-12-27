@@ -388,11 +388,25 @@ export function createCdpPageSession(options: CdpPageSessionOptions): BrowserSes
     return (inner as { value?: unknown }).value;
   };
 
-  const waitForLoad = async (): Promise<void> => {
+  const loaderCommitted = async (loaderId: string): Promise<boolean> => {
+    const tree = await send('Page.getFrameTree', {});
+    const frameTree = tree.frameTree;
+    if (!isRecord(frameTree)) return false;
+    const frame = frameTree.frame;
+    if (!isRecord(frame)) return false;
+    return frame.loaderId === loaderId;
+  };
+
+  // A navigation that starts from a fresh target can read `complete` from the
+  // previous about:blank document before the new document commits, so a
+  // non-empty loader id from Page.navigate gates readiness until that exact
+  // loader owns the frame (redirects keep the same navigation loader).
+  const waitForLoad = async (loaderId?: string): Promise<void> => {
     const deadline = Date.now() + loadTimeoutMs;
     let completeReads = 0;
     for (;;) {
-      const state = await evaluate('document.readyState');
+      const committed = loaderId === undefined || await loaderCommitted(loaderId);
+      const state = committed ? await evaluate('document.readyState') : null;
       if (state === 'complete') {
         completeReads += 1;
         if (completeReads >= 2) return;
@@ -416,7 +430,9 @@ export function createCdpPageSession(options: CdpPageSessionOptions): BrowserSes
     if (typeof response.errorText === 'string' && response.errorText !== '') {
       throw new BrowserError(BROWSER_ERRORS.CDP_ERROR, `navigation to ${url} failed: ${response.errorText}`);
     }
-    await waitForLoad();
+    const loaderId = typeof response.loaderId === 'string' && response.loaderId !== ''
+      ? response.loaderId : undefined;
+    await waitForLoad(loaderId);
   };
 
   const readPageInfo = async (): Promise<{ url: string; title: string; text: string }> => {
@@ -506,13 +522,14 @@ export function createCdpPageSession(options: CdpPageSessionOptions): BrowserSes
   };
 
   const openTab = async (url: string): Promise<void> => {
-    const created = await options.client.send('Target.createTarget', { url });
+    const created = await options.client.send('Target.createTarget', { url: 'about:blank' });
     const targetId = String(created.targetId);
     const attached = await options.client.send('Target.attachToTarget', { targetId, flatten: true });
     const sessionId = String(attached.sessionId);
     await configureTab(sessionId);
     tabs.push({ targetId, sessionId, refs: new Map<string, number>() });
     current = tabs.length - 1;
+    await goto(url);
   };
 
   const switchTab = async (index: number): Promise<void> => {

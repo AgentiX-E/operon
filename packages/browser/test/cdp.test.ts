@@ -265,6 +265,7 @@ function baseHandlers(overrides: Record<string, ScriptedHandler> = {}) {
       return { result: { value: PAGE_INFO } };
     },
     'Accessibility.getFullAXTree': () => MIN_TREE,
+    'Page.navigate': () => ({ frameId: 'F' }),
     ...overrides,
   } as Record<string, ScriptedHandler>;
 }
@@ -641,8 +642,11 @@ test('page session opens, switches and closes tabs with isolated references', as
   const opened = await session.act({ kind: 'tab', op: 'open', url: 'https://example.test/two' });
   assert.equal(opened.url, 'https://example.test/');
   const create = scripted.calls.find((call) => call.method === 'Target.createTarget');
-  assert.deepEqual(create?.params, { url: 'https://example.test/two' });
+  assert.deepEqual(create?.params, { url: 'about:blank' });
   assert.equal(create?.sessionId, undefined);
+  const navigate = scripted.calls.find((call) => call.method === 'Page.navigate');
+  assert.deepEqual(navigate?.params, { url: 'https://example.test/two' });
+  assert.equal(navigate?.sessionId, 'S1');
   const attach = scripted.calls.find((call) => call.method === 'Target.attachToTarget');
   assert.deepEqual(attach?.params, { targetId: 'T1', flatten: true });
   assert.equal(scripted.calls.find((call) => call.method === 'Emulation.setDeviceMetricsOverride')?.sessionId, 'S1');
@@ -792,3 +796,37 @@ test('page session refuses screenshots after closing', async () => {
     return true;
   });
 });
+
+test('page session waits for the navigation loader to commit before reading readiness', async () => {
+  let treePolls = 0;
+  const { session, calls } = sessionWith(baseHandlers({
+    'Page.navigate': () => ({ frameId: 'F', loaderId: 'L2' }),
+    'Page.getFrameTree': () => {
+      treePolls += 1;
+      if (treePolls === 1) return {};
+      if (treePolls === 2) return { frameTree: {} };
+      return { frameTree: { frame: { loaderId: treePolls === 3 ? 'L1' : 'L2' } } };
+    },
+  }));
+  const observation = await session.act({ kind: 'navigate', url: 'https://example.test/two' });
+  assert.equal(observation.url, 'https://example.test/');
+  assert.equal(treePolls, 5);
+  assert.equal(calls.filter((call) => call.method === 'Page.getFrameTree').length, 5);
+
+  let readyPolls = 0;
+  const never = sessionWith(baseHandlers({
+    'Page.navigate': () => ({ frameId: 'F', loaderId: 'L2' }),
+    'Page.getFrameTree': () => ({ frameTree: { frame: { loaderId: 'L1' } } }),
+    'Runtime.evaluate': (params) => {
+      if (String(params.expression) === 'document.readyState') readyPolls += 1;
+      return { result: { value: PAGE_INFO } };
+    },
+  }), { loadTimeoutMs: 20 });
+  await assert.rejects(never.session.act({ kind: 'navigate', url: 'https://never.test/' }), (error: BrowserError) => {
+    assert.equal(error.code, BROWSER_ERRORS.TIMEOUT);
+    assert.match(error.message, /page did not finish loading within 20 ms/);
+    return true;
+  });
+  assert.equal(readyPolls, 0);
+});
+
