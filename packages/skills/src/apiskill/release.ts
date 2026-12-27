@@ -18,7 +18,7 @@ import { validateSkill } from './validate.js';
 import { API_SKILL_ENVIRONMENTS, resolveTarget } from './environment.js';
 import { projectResponse } from './projection.js';
 import { resolveStepRequest, stepSucceeded } from './arazzo-runtime.js';
-import { prepareOperationAuth, resolveOperationHeaders } from './auth.js';
+import { oauth2CredentialId, prepareOperationAuth, resolveOperationHeaders } from './auth.js';
 import type { OperationTokenSource } from './oauth.js';
 import {
   auditJudgeEvidence, normalizeJudgeEvidence, normalizeIntervalEvidence,
@@ -253,32 +253,70 @@ async function runSkillSteps(
     const operation = catalogDoc.operations.find((candidate) => isObject(candidate)
       && candidate.operationId === step.operationId);
     const authOptions = oauth === undefined ? { credentials } : { credentials, oauth };
-    const auth = await prepareOperationAuth(operation, secrets, authOptions);
-    const transform = resolveOperationHeaders(operation, secrets, authOptions);
-    const target: ApiSkillTarget = resolveTarget(catalogDoc, operation, environment, {
-      path: request.parameters.path,
-      query: { ...request.parameters.query, ...auth.query },
-    });
-    let response;
-    try {
-      response = await proxy.invoke({
-        stepId: step.stepId,
-        operationId: step.operationId,
-        method: step.method,
-        environment,
-        url: target.url,
-        host: target.host,
-        port: target.port,
-        hostKey: target.hostKey,
-        path: target.path,
-        pathTemplate: target.pathTemplate,
+    let oauth2Session: { token: string; refresh: (staleToken: string) => Promise<string> } | null = null;
+    if (oauth !== undefined) {
+      const id = oauth2CredentialId(operation, authOptions);
+      if (id !== null) {
+        const token = await oauth.token(id);
+        const refresh = oauth.refresh;
+        if (typeof refresh === 'function') {
+          oauth2Session = { token, refresh: (staleToken) => refresh.call(oauth, id, staleToken) };
+        }
+      }
+    }
+    let attempts = 0;
+    let target: ApiSkillTarget | null = null;
+    let response: unknown = null;
+    let thrown: unknown = null;
+    let refreshError: unknown = null;
+    for (;;) {
+      const auth = await prepareOperationAuth(operation, secrets, authOptions);
+      const transform = resolveOperationHeaders(operation, secrets, authOptions);
+      target = resolveTarget(catalogDoc, operation, environment, {
+        path: request.parameters.path,
         query: { ...request.parameters.query, ...auth.query },
-        headers: { ...transform, ...auth.headers },
-        body: request.body,
       });
-    } catch (err) {
-      errorCode = isObject(err) && typeof err.code === 'string' && err.code !== ''
-        ? err.code : fallbackCode;
+      attempts += 1;
+      thrown = null;
+      try {
+        response = await proxy.invoke({
+          stepId: step.stepId,
+          operationId: step.operationId,
+          method: step.method,
+          environment,
+          url: target.url,
+          host: target.host,
+          port: target.port,
+          hostKey: target.hostKey,
+          path: target.path,
+          pathTemplate: target.pathTemplate,
+          query: { ...request.parameters.query, ...auth.query },
+          headers: { ...transform, ...auth.headers },
+          body: request.body,
+        });
+      } catch (err) {
+        thrown = err;
+      }
+      const probe: Record<string, unknown> = isObject(response) ? response : {};
+      const probeVia = probe.via === API_SKILL_EVALUATION_TRANSPORT;
+      const probeAllowed = probe.allowed !== false;
+      const probeStatus = typeof probe.status === 'number' ? probe.status : null;
+      if (thrown !== null || attempts > 1 || probeStatus !== 401 || !probeVia || !probeAllowed
+        || oauth2Session === null) {
+        break;
+      }
+      const session = oauth2Session;
+      try {
+        session.token = await session.refresh(session.token);
+      } catch (err) {
+        refreshError = err;
+        break;
+      }
+    }
+    const resolvedTarget = target as ApiSkillTarget;
+    if (thrown !== null) {
+      errorCode = isObject(thrown) && typeof thrown.code === 'string' && thrown.code !== ''
+        ? thrown.code : fallbackCode;
       trace.push({
         stepId: step.stepId,
         operationId: step.operationId,
@@ -287,10 +325,10 @@ async function runSkillSteps(
         via: null,
         allowed: false,
         ok: false,
-        host: target.host,
-        port: target.port,
-        hostKey: target.hostKey,
-        pathTemplate: target.pathTemplate,
+        host: resolvedTarget.host,
+        port: resolvedTarget.port,
+        hostKey: resolvedTarget.hostKey,
+        pathTemplate: resolvedTarget.pathTemplate,
         exchangeId: null,
         error: errorCode,
       });
@@ -302,7 +340,12 @@ async function runSkillSteps(
     const status = typeof result.status === 'number' ? result.status : null;
     const exchangeId = typeof result.exchangeId === 'string' && result.exchangeId !== ''
       ? result.exchangeId : null;
-    let ok = via !== null && allowed && exchangeId !== null && stepStatusOk(step, status);
+    if (refreshError !== null) {
+      errorCode = isObject(refreshError) && typeof refreshError.code === 'string'
+        && refreshError.code !== '' ? refreshError.code : fallbackCode;
+    }
+    let ok = errorCode === null && via !== null && allowed && exchangeId !== null
+      && stepStatusOk(step, status);
     if (ok) {
       const projected = projectResponse(skillDoc, step.stepId, result.body);
       if (projected.missing.length > 0) {
@@ -319,12 +362,13 @@ async function runSkillSteps(
       via,
       allowed,
       ok,
-      host: target.host,
-      port: target.port,
-      hostKey: target.hostKey,
-      pathTemplate: target.pathTemplate,
+      host: resolvedTarget.host,
+      port: resolvedTarget.port,
+      hostKey: resolvedTarget.hostKey,
+      pathTemplate: resolvedTarget.pathTemplate,
       exchangeId,
-      error: null,
+      error: errorCode,
+      ...(attempts > 1 ? { attempts } : {}),
     });
     if (!ok) break;
   }

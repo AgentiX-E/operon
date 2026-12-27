@@ -223,6 +223,26 @@ export function resolveOperationHeaders(
 }
 
 /**
+ * Return the credential id when one catalog operation's auth is a single-field
+ * `{ credential: '<ID>' }` reference to an `oauth2` registry entry, and
+ * `null` for every other shape. The executor uses it to know which token a
+ * 401 on this operation may force-refresh; malformed descriptors still fail
+ * in `prepareOperationAuth` / `resolveOperationAuth`.
+ */
+export function oauth2CredentialId(operation: unknown, options: OperationAuthOptions = {}): string | null {
+  if (!isObject(operation) || !isObject(operation.auth)) return null;
+  const reference = operation.auth;
+  if (reference.credential === undefined || Object.keys(reference).length !== 1) return null;
+  const id = reference.credential;
+  if (typeof id !== 'string' || !CREDENTIAL_ID.test(id)) return null;
+  const credentials = credentialRegistry(options);
+  if (!Object.prototype.hasOwnProperty.call(credentials, id)) return null;
+  const entry = credentials[id];
+  if (!isObject(entry) || entry.type !== 'oauth2' || entry.credential !== undefined) return null;
+  return id;
+}
+
+/**
  * Resolve one operation's auth, awaiting a refreshed access token through the
  * injected `oauth` source when the referenced credential entry is `oauth2`.
  * Non-oauth2 operations resolve synchronously through

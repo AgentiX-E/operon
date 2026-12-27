@@ -5,7 +5,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   API_SKILL_SCHEMA, API_SKILL_ERRORS, evaluateSkill, prepareOperationAuth, resolveOperationAuth,
-  createOAuth2TokenSource, OAUTH2_TOKEN_DEFAULTS, executionIsCurrent,
+  createOAuth2TokenSource, OAUTH2_TOKEN_DEFAULTS, evaluationIsCurrent, oauth2CredentialId,
+  executionIsCurrent,
   buildReleaseChangeSet, createReleaseHub, requestRelease, decideRelease, executeReleasedSkill,
   fingerprintCredential, createStaffProxy, createStaffProxyClient, ingestApiSkill,
 } from '../dist/index.js';
@@ -63,7 +64,7 @@ async function withJsonServer() {
   };
 }
 
-async function withTokenServer(grants: Array<{ access_token: string; expires_in: number }>) {
+async function withTokenServer(grants: Array<{ access_token: string; expires_in: number } | null>) {
   let calls = 0;
   const requests: Array<{ url: string; contentType: string | undefined; body: string }> = [];
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -74,6 +75,11 @@ async function withTokenServer(grants: Array<{ access_token: string; expires_in:
       requests.push({ url: req.url ?? '/', contentType: req.headers['content-type'], body });
       const grant = grants[Math.min(calls, grants.length - 1)]!;
       calls += 1;
+      if (grant === null) {
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'server_error' }));
+        return;
+      }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(grant));
     });
@@ -224,6 +230,60 @@ function httpFetcher(port: number, now: () => number) {
     client.on('error', reject);
     client.end(payload);
   });
+}
+
+type GuardedHit = { method: string; url: string; headers: Record<string, string | string[] | undefined> };
+
+/** Upstream that accepts only the currently valid access tokens and answers 401 otherwise. */
+async function withGuardedServer(
+  initialValid: string[], placement: 'header' | 'query' = 'header',
+) {
+  let valid = new Set(initialValid);
+  const hits: GuardedHit[] = [];
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const url = req.url ?? '/';
+    hits.push({ method: req.method ?? '', url, headers: req.headers });
+    let presented: string | null = null;
+    if (placement === 'header') {
+      const header = req.headers.authorization;
+      presented = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7) : null;
+    } else {
+      presented = new URL(url, 'http://local.test').searchParams.get('access_token');
+    }
+    if (req.method === 'POST' && url.startsWith('/orders') && presented !== null && valid.has(presented)) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ id: 'ord-1' }));
+      return;
+    }
+    res.writeHead(401, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: 'invalid_token' }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const { port } = server.address() as AddressInfo;
+  return {
+    port,
+    hits,
+    setValid(next: string[]) { valid = new Set(next); },
+    close: () => new Promise<void>((resolve) => {
+      if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+      server.close(() => resolve());
+    }),
+  };
+}
+
+function sessionClient(
+  transport: ReturnType<typeof dialTransport>, sessionId: string,
+) {
+  const store = createMemoryWhitelistStore();
+  const policy = createEgressPolicy({ store, ask: () => ({ decision: 'deny' }), now: () => 1000 });
+  const proxy = createStaffProxy({
+    policy,
+    transport,
+    credentials: { alice: fingerprintCredential('alice', 'good') },
+    now: () => 1000,
+  });
+  assert.equal(proxy.open({ sessionId, principal: 'alice', token: 'good' }).ok, true);
+  return { store, proxy, client: createStaffProxyClient(proxy, { sessionId }) };
 }
 
 test('oauth2 credential token is refreshed through the injected source and injected at the proxy boundary', async () => {
@@ -566,4 +626,377 @@ test('oauth2 resolution and token source reject every malformed input fail-close
     credentials: registry,
     oauth: { token: async () => 'at-custom-q' },
   }), { headers: {}, query: { access_token: 'at-custom-q' } });
+});
+
+test('upstream 401 forces one OAuth2 refresh and a single retry in evaluation and prod execution', async () => {
+  const nonProd = await withGuardedServer(['at-new']);
+  const prod = await withGuardedServer(['at-third']);
+  const tokens = await withTokenServer([
+    { access_token: 'at-old', expires_in: 3600 },
+    { access_token: 'at-new', expires_in: 3600 },
+    { access_token: 'at-third', expires_in: 3600 },
+  ]);
+  try {
+    const oauth = createOAuth2TokenSource({
+      fetchToken: httpFetcher(tokens.port, () => 10_000),
+      now: () => 10_000,
+    });
+    const registry = { oauth: { type: 'oauth2', headerName: 'Authorization', prefix: 'Bearer' } };
+    const catalog = attachOperationAuth(ingestApiSkill({
+      openapi: [orderOpenApi()],
+      overrides: {
+        'non-prod': `http://sandbox.orders.test:${nonProd.port}`,
+        prod: `http://orders.test:${prod.port}`,
+      },
+    }), { credential: 'oauth' });
+    const skill = orderSkill();
+    const { store, proxy, client } = sessionClient(
+      dialTransport({ 'sandbox.orders.test': nonProd.port, 'orders.test': prod.port }), 'eval-401',
+    );
+    store.upsert({
+      host: 'sandbox.orders.test',
+      port: nonProd.port,
+      methods: ['POST'],
+      expiresAt: null,
+      grantedBy: 'apiskill-eval',
+      note: 'evaluation',
+    });
+
+    const evaluation = await evaluateSkill({
+      skill, catalog, inputs: { item: 'widget' }, credentials: registry, oauth, proxy: client,
+    });
+    assert.equal(evaluation.pass, true);
+    assert.equal(evaluation.error, null);
+    assert.equal(evaluation.trace.length, 1);
+    assert.equal(evaluation.trace[0]!.attempts, 2);
+    assert.equal(evaluation.trace[0]!.status, 200);
+    assert.deepEqual(
+      nonProd.hits.map((hit) => hit.headers.authorization),
+      ['Bearer at-old', 'Bearer at-new'],
+    );
+    assert.equal(tokens.requests.length, 2);
+    assert.equal(JSON.stringify(evaluation).includes('at-old'), false);
+    assert.equal(JSON.stringify(evaluation).includes('at-new'), false);
+    assert.equal(proxy.auditJsonl().includes('at-old'), false);
+    assert.equal(proxy.auditJsonl().includes('at-new'), false);
+    assert.equal(evaluationIsCurrent(evaluation, skill, catalog), true);
+
+    // A revoked Prod token triggers the same forced refresh and single retry.
+    const changeSet = buildReleaseChangeSet({
+      skill, catalog, evaluation, requestedBy: 'alice', at: '2026-12-27T00:00:00Z',
+    });
+    const hub = createReleaseHub();
+    const task = requestRelease({ hub, changeSet });
+    decideRelease({
+      hub, taskId: task.taskId, whitelistStore: store,
+      answer: { revision: 1, verdict: 'approve', by: 'human:alice' },
+    });
+    const execution = await executeReleasedSkill({
+      skill, catalog, changeSet, proxy: client, inputs: { item: 'widget' }, credentials: registry, oauth,
+    });
+    assert.equal(execution.ok, true);
+    assert.equal(execution.trace.length, 1);
+    assert.equal(execution.trace[0]!.attempts, 2);
+    assert.equal(execution.trace[0]!.status, 200);
+    assert.deepEqual(
+      prod.hits.map((hit) => hit.headers.authorization),
+      ['Bearer at-new', 'Bearer at-third'],
+    );
+    assert.equal(tokens.requests.length, 3);
+    assert.equal(executionIsCurrent(execution, skill, catalog, changeSet), true);
+    assert.equal(JSON.stringify(execution).includes('at-third'), false);
+    assert.equal(proxy.auditJsonl().includes('at-third'), false);
+  } finally {
+    await nonProd.close();
+    await prod.close();
+    await tokens.close();
+  }
+});
+
+test('a query-placed OAuth2 token refreshes on 401 and the retried URL carries the new token', async () => {
+  const nonProd = await withGuardedServer(['at-new'], 'query');
+  const tokens = await withTokenServer([
+    { access_token: 'at-old', expires_in: 3600 },
+    { access_token: 'at-new', expires_in: 3600 },
+  ]);
+  try {
+    const oauth = createOAuth2TokenSource({
+      fetchToken: httpFetcher(tokens.port, () => 10_000),
+      now: () => 10_000,
+    });
+    const registry = { oauth: { type: 'oauth2', in: 'query', name: 'access_token' } };
+    const catalog = attachOperationAuth(ingestApiSkill({
+      openapi: [orderOpenApi()],
+      overrides: { 'non-prod': `http://sandbox.orders.test:${nonProd.port}` },
+    }), { credential: 'oauth' });
+    const { store, client } = sessionClient(
+      dialTransport({ 'sandbox.orders.test': nonProd.port }), 'eval-401-query',
+    );
+    store.upsert({
+      host: 'sandbox.orders.test',
+      port: nonProd.port,
+      methods: ['POST'],
+      expiresAt: null,
+      grantedBy: 'apiskill-eval',
+      note: 'evaluation',
+    });
+    const evaluation = await evaluateSkill({
+      skill: orderSkill(), catalog, inputs: { item: 'widget' }, credentials: registry, oauth, proxy: client,
+    });
+    assert.equal(evaluation.pass, true);
+    assert.equal(evaluation.trace[0]!.attempts, 2);
+    assert.deepEqual(nonProd.hits.map((hit) => hit.url), [
+      '/orders?access_token=at-old', '/orders?access_token=at-new',
+    ]);
+    assert.equal(tokens.requests.length, 2);
+    assert.equal(JSON.stringify(evaluation).includes('at-old'), false);
+    assert.equal(JSON.stringify(evaluation).includes('at-new'), false);
+  } finally {
+    await nonProd.close();
+    await tokens.close();
+  }
+});
+
+test('401 failures without a usable refresh path stop after the allowed attempts', async () => {
+  const guarded = await withGuardedServer([]);
+  const tokens = await withTokenServer([
+    { access_token: 'at-old', expires_in: 3600 },
+    { access_token: 'at-new', expires_in: 3600 },
+  ]);
+  try {
+    const registry = { oauth: { type: 'oauth2', headerName: 'Authorization', prefix: 'Bearer' } };
+    const catalog = attachOperationAuth(ingestApiSkill({
+      openapi: [orderOpenApi()],
+      overrides: { 'non-prod': `http://sandbox.orders.test:${guarded.port}` },
+    }), { credential: 'oauth' });
+    const skill = orderSkill();
+    const { store, client } = sessionClient(
+      dialTransport({ 'sandbox.orders.test': guarded.port }), 'eval-401-none',
+    );
+    store.upsert({
+      host: 'sandbox.orders.test',
+      port: guarded.port,
+      methods: ['POST'],
+      expiresAt: null,
+      grantedBy: 'apiskill-eval',
+      note: 'evaluation',
+    });
+
+    // A custom source without refresh cannot rotate the bad token: one attempt only.
+    const noRefresh = await evaluateSkill({
+      skill, catalog, inputs: { item: 'widget' }, credentials: registry,
+      oauth: { token: async () => 'at-static' }, proxy: client,
+    });
+    assert.equal(noRefresh.pass, false);
+    assert.equal(noRefresh.error, null);
+    assert.equal(noRefresh.trace[0]!.status, 401);
+    assert.equal('attempts' in noRefresh.trace[0]!, false);
+    assert.equal(guarded.hits.length, 1);
+
+    // A refresh that succeeds but still yields a 401 is not retried a second time.
+    guarded.hits.length = 0;
+    const oauth = createOAuth2TokenSource({
+      fetchToken: httpFetcher(tokens.port, () => 10_000),
+      now: () => 10_000,
+    });
+    const stillDenied = await evaluateSkill({
+      skill, catalog, inputs: { item: 'widget' }, credentials: registry, oauth, proxy: client,
+    });
+    assert.equal(stillDenied.pass, false);
+    assert.equal(stillDenied.error, null);
+    assert.equal(stillDenied.trace[0]!.attempts, 2);
+    assert.equal(stillDenied.trace[0]!.status, 401);
+    assert.deepEqual(
+      guarded.hits.map((hit) => hit.headers.authorization),
+      ['Bearer at-old', 'Bearer at-new'],
+    );
+    assert.equal(tokens.requests.length, 2);
+
+    // A refresh failure fails the step closed with the refresh error and no second call.
+    guarded.hits.length = 0;
+    const failingTokens = await withTokenServer([
+      { access_token: 'at-old', expires_in: 3600 },
+      null,
+    ]);
+    try {
+      const typedFailure = await evaluateSkill({
+        skill, catalog, inputs: { item: 'widget' }, credentials: registry,
+        oauth: createOAuth2TokenSource({
+          fetchToken: httpFetcher(failingTokens.port, () => 10_000),
+          now: () => 10_000,
+        }),
+        proxy: client,
+      });
+      assert.equal(typedFailure.pass, false);
+      assert.equal(typedFailure.error, API_SKILL_ERRORS.SECRET_MISSING);
+      assert.equal(typedFailure.trace[0]!.status, 401);
+      assert.equal(typedFailure.trace[0]!.error, API_SKILL_ERRORS.SECRET_MISSING);
+      assert.equal('attempts' in typedFailure.trace[0]!, false);
+      assert.equal(guarded.hits.length, 1);
+      assert.equal(failingTokens.requests.length, 2);
+    } finally {
+      await failingTokens.close();
+    }
+
+    // An untyped refresh throw maps to the caller-specific fallback code.
+    guarded.hits.length = 0;
+    const untypedFailure = await evaluateSkill({
+      skill, catalog, inputs: { item: 'widget' }, credentials: registry,
+      oauth: {
+        token: async () => 'at-static',
+        refresh: async () => { throw new Error('refresh exploded'); },
+      },
+      proxy: client,
+    });
+    assert.equal(untypedFailure.pass, false);
+    assert.equal(untypedFailure.error, API_SKILL_ERRORS.EVALUATION_UNAVAILABLE);
+    assert.equal(untypedFailure.trace[0]!.error, API_SKILL_ERRORS.EVALUATION_UNAVAILABLE);
+    assert.equal(guarded.hits.length, 1);
+
+    // Non-oauth auth never retries a 401 even when an oauth source is configured.
+    let unusedFetches = 0;
+    const unusedSource = createOAuth2TokenSource({
+      fetchToken: () => { unusedFetches += 1; return { accessToken: 'at-unused', expiresAt: 100_000 }; },
+      now: () => 0,
+    });
+    const plainCatalog = ingestApiSkill({
+      openapi: [orderOpenApi()],
+      overrides: { 'non-prod': `http://sandbox.orders.test:${guarded.port}` },
+    });
+    guarded.hits.length = 0;
+    const plain = await evaluateSkill({
+      skill, catalog: plainCatalog, inputs: { item: 'widget' }, secrets: { BEARER_AUTH: 'bad-key' },
+      oauth: unusedSource, proxy: client,
+    });
+    assert.equal(plain.pass, false);
+    assert.equal(plain.trace[0]!.status, 401);
+    assert.equal('attempts' in plain.trace[0]!, false);
+    assert.equal(guarded.hits.length, 1);
+    assert.equal(unusedFetches, 0);
+
+    // Proxy results that were not allowed or not relayed by the staff proxy never retry.
+    let probeFetches = 0;
+    const probeSource = createOAuth2TokenSource({
+      fetchToken: () => { probeFetches += 1; return { accessToken: 'at-probe', expiresAt: 100_000 }; },
+      now: () => 0,
+    });
+    const foreign = await evaluateSkill({
+      skill, catalog, inputs: { item: 'widget' }, credentials: registry, oauth: probeSource,
+      proxy: { transport: 'staff-proxy', invoke: async () => ({
+        via: 'direct', status: 401, allowed: true, exchangeId: 'ex-foreign', body: {},
+      }) },
+    });
+    assert.equal(foreign.pass, false);
+    assert.equal(foreign.trace[0]!.via, null);
+    assert.equal('attempts' in foreign.trace[0]!, false);
+    const denied = await evaluateSkill({
+      skill, catalog, inputs: { item: 'widget' }, credentials: registry, oauth: probeSource,
+      proxy: { transport: 'staff-proxy', invoke: async () => ({
+        via: 'staff-proxy', status: 401, allowed: false, exchangeId: null, body: {},
+      }) },
+    });
+    assert.equal(denied.pass, false);
+    assert.equal(denied.trace[0]!.allowed, false);
+    assert.equal('attempts' in denied.trace[0]!, false);
+    assert.equal(probeFetches, 1);
+  } finally {
+    await guarded.close();
+    await tokens.close();
+  }
+});
+
+test('oauth2 refresh is compare-and-clear, single-flight and validated', async () => {
+  let calls = 0;
+  const source = createOAuth2TokenSource({
+    fetchToken: () => {
+      calls += 1;
+      return { accessToken: `at-${calls}`, expiresAt: 10_000 };
+    },
+    refreshSkewMs: 10,
+    now: () => 0,
+  });
+  assert.equal(await source.token('svc'), 'at-1');
+
+  // A stale token that no longer matches the cache does not force another fetch.
+  assert.equal(await source.refresh('svc', 'at-stale'), 'at-1');
+  assert.equal(calls, 1);
+
+  // A matching stale token forces exactly one refresh and the new token is cached.
+  assert.equal(await source.refresh('svc', 'at-1'), 'at-2');
+  assert.equal(calls, 2);
+  assert.equal(await source.token('svc'), 'at-2');
+
+  // Refreshing after a cache invalidation fetches from scratch.
+  source.invalidate('svc');
+  assert.equal(await source.refresh('svc', 'at-2'), 'at-3');
+  assert.equal(calls, 3);
+
+  // A cached token different from the stale one but inside the skew window refreshes.
+  let skewNow = 0;
+  let skewCalls = 0;
+  const skewed = createOAuth2TokenSource({
+    fetchToken: () => {
+      skewCalls += 1;
+      return { accessToken: `at-skew-${skewCalls}`, expiresAt: skewNow === 0 ? 100 : 10_000 };
+    },
+    refreshSkewMs: 10,
+    now: () => skewNow,
+  });
+  assert.equal(await skewed.token('svc'), 'at-skew-1');
+  skewNow = 95;
+  assert.equal(await skewed.refresh('svc', 'other-stale'), 'at-skew-2');
+  assert.equal(skewCalls, 2);
+
+  // Concurrent forced refreshes for the same stale token coalesce into one fetch.
+  let release: (lease: OAuth2TokenLease) => void = () => {};
+  let fetches = 0;
+  const deferred = createOAuth2TokenSource({
+    fetchToken: () => {
+      fetches += 1;
+      if (fetches === 1) return { accessToken: 'at-base', expiresAt: 100_000 };
+      return new Promise<OAuth2TokenLease>((resolve) => { release = resolve; });
+    },
+    refreshSkewMs: 10,
+    now: () => 0,
+  });
+  assert.equal(await deferred.token('svc'), 'at-base');
+  const first = deferred.refresh('svc', 'at-base');
+  const second = deferred.refresh('svc', 'at-base');
+  release({ accessToken: 'at-shared-2', expiresAt: 100_000 });
+  assert.deepEqual(await Promise.all([first, second]), ['at-shared-2', 'at-shared-2']);
+  assert.equal(fetches, 2);
+  assert.equal(await deferred.token('svc'), 'at-shared-2');
+
+  await assert.rejects(source.refresh('', 'at-x'), isCode(API_SKILL_ERRORS.INPUT));
+  await assert.rejects(source.refresh('bad id', 'at-x'), isCode(API_SKILL_ERRORS.INPUT));
+  await assert.rejects(source.refresh('svc', ''), isCode(API_SKILL_ERRORS.INPUT));
+  await assert.rejects(source.refresh('svc', 7 as unknown as string), isCode(API_SKILL_ERRORS.INPUT));
+  await assert.rejects(source.refresh('svc', 'a\nb'), isCode(API_SKILL_ERRORS.INPUT));
+});
+
+test('oauth2CredentialId recognises only single-field oauth2 credential references', () => {
+  const registry = {
+    oauth: { type: 'oauth2', headerName: 'Authorization', prefix: 'Bearer' },
+    plain: { secretRef: '$secrets.K', headerName: 'X-Key' },
+    chained: { type: 'oauth2', credential: 'other' },
+  };
+  assert.equal(oauth2CredentialId(null), null);
+  assert.equal(oauth2CredentialId({}), null);
+  assert.equal(oauth2CredentialId({ auth: null }), null);
+  assert.equal(oauth2CredentialId({ auth: { type: 'bearer', secretRef: '$secrets.K' } }), null);
+  assert.equal(oauth2CredentialId(
+    { auth: { credential: 'oauth', secretRef: '$secrets.K' } }, { credentials: registry },
+  ), null);
+  assert.equal(oauth2CredentialId({ auth: { credential: 7 } }, { credentials: registry }), null);
+  assert.equal(oauth2CredentialId({ auth: { credential: 'bad id' } }, { credentials: registry }), null);
+  assert.equal(oauth2CredentialId({ auth: { credential: 'missing' } }, { credentials: registry }), null);
+  assert.equal(oauth2CredentialId({ auth: { credential: 'plain' } }, { credentials: registry }), null);
+  assert.equal(oauth2CredentialId({ auth: { credential: 'chained' } }, { credentials: registry }), null);
+  assert.equal(oauth2CredentialId(
+    { auth: { credential: 'oauth' } }, { credentials: { oauth: 'not-an-object' } },
+  ), null);
+  assert.equal(oauth2CredentialId({ auth: { credential: 'oauth' } }, { credentials: registry }), 'oauth');
+  assert.throws(() => oauth2CredentialId(
+    { auth: { credential: 'oauth' } }, { credentials: [] as unknown as Record<string, unknown> },
+  ), isCode(API_SKILL_ERRORS.INPUT));
 });

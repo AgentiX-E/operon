@@ -386,6 +386,7 @@ export interface ApiSkillEvaluationTraceEntry {
   pathTemplate: string;
   exchangeId: string | null;
   error: string | null;
+  attempts?: number;
 }
 
 export interface ApiSkillJudgeCalibration {

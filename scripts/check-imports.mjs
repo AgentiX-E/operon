@@ -303,6 +303,7 @@ const required = {
     'resolveOperationAuth',
     'resolveOperationHeaders',
     'prepareOperationAuth',
+    'oauth2CredentialId',
     'createOAuth2TokenSource',
     'OAUTH2_TOKEN_DEFAULTS',
     'reduceApiSkillFacts',

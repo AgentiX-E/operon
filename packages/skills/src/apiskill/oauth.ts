@@ -6,7 +6,11 @@
 // access token per credential id, refreshed ahead of expiry by a configurable
 // skew (60 seconds by default, the same early-refresh window used by proxy
 // auth handlers), and concurrent `token()` calls for one id are coalesced
-// into a single refresh. Any refresh failure or malformed lease fails closed
+// into a single refresh. `refresh(credentialId, staleToken)` is the forced
+// path used after an upstream 401: it compares the rejected token with the
+// cache so a token that was already rotated by another step is reused without
+// another fetch, and concurrent forced refreshes of the same stale token join
+// one in-flight fetch. Any refresh failure or malformed lease fails closed
 // with `E_APISKILL_SECRET_MISSING` carrying only the credential id; resolved
 // token values never enter errors, traces, digests or audit records.
 
@@ -33,10 +37,12 @@ export type OAuth2TokenFetcher = (
 /** The minimal host-injected token port used by the skill runtime. */
 export interface OperationTokenSource {
   token(credentialId: string): Promise<string>;
+  refresh?(credentialId: string, staleToken: string): Promise<string>;
 }
 
 export interface OAuth2TokenSource extends OperationTokenSource {
   invalidate(credentialId: string): void;
+  refresh(credentialId: string, staleToken: string): Promise<string>;
 }
 
 export interface OAuth2TokenSourceOptions {
@@ -131,11 +137,25 @@ export function createOAuth2TokenSource(options: unknown): OAuth2TokenSource {
     }
   };
 
+  const refresh = async (credentialId: string, staleToken: string): Promise<string> => {
+    const id = requireCredentialId(credentialId);
+    if (typeof staleToken !== 'string' || staleToken === '' || /[\r\n]/.test(staleToken)) {
+      throw inputError('oauth2 stale token must be a single-line string');
+    }
+    const cached = cache.get(id);
+    if (cached !== undefined && cached.accessToken !== staleToken) {
+      if (cached.expiresAt - now() > skew) return cached.accessToken;
+      return token(id);
+    }
+    if (cached !== undefined) cache.delete(id);
+    return token(id);
+  };
+
   const invalidate = (credentialId: string): void => {
     const id = requireCredentialId(credentialId);
     cache.delete(id);
     pending.delete(id);
   };
 
-  return { token, invalidate };
+  return { token, refresh, invalidate };
 }
