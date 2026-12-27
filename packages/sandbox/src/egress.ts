@@ -35,6 +35,7 @@ export interface EgressAuthorizeArgs {
   url?: unknown;
   method?: unknown;
   tenant?: unknown;
+  argumentDigest?: unknown;
 }
 
 export interface EgressAuthorizeResult {
@@ -162,7 +163,8 @@ export function createEgressPolicy({ store, ask = null, now = () => Date.now() }
   const allowOnce = new Map<string, boolean>();
   const denied = new Map<string, Set<string>>();
 
-  const matchWhitelist = (state: WhitelistState, target: NormalizedUrl & { tenant: string | null }, verb: string, nowMs: number): Record<string, unknown> | undefined => {
+  const matchWhitelist = (state: WhitelistState, target: NormalizedUrl & { tenant: string | null }, verb: string, nowMs: number, argumentDigest: unknown): Record<string, unknown> | undefined => {
+    const digest = typeof argumentDigest === 'string' && argumentDigest !== '' ? argumentDigest : null;
     const entries = state.entries as unknown[];
     const match = entries.find((raw) => {
       if (raw === null || typeof raw !== 'object') return false;
@@ -172,6 +174,13 @@ export function createEgressPolicy({ store, ask = null, now = () => Date.now() }
       const ruleTenant = typeof rule.tenant === 'string' && rule.tenant.trim() !== '' ? rule.tenant.trim() : null;
       if (rule.tenant !== undefined && rule.tenant !== null && ruleTenant === null) return false;
       if (ruleTenant !== null && ruleTenant !== target.tenant) return false;
+      // An entry that declares `argumentDigests` is a per-call permit: it only
+      // matches a call whose digest is listed. Entries without it keep the
+      // origin-scoped meaning.
+      if (rule.argumentDigests !== undefined) {
+        if (digest === null || !Array.isArray(rule.argumentDigests)
+          || !(rule.argumentDigests as unknown[]).includes(digest)) return false;
+      }
       // A method-scoped grant covers exactly the methods it names; an entry
       // without `methods` keeps the host-wide meaning.
       if (Array.isArray(rule.methods) && rule.methods.length > 0 && !(rule.methods as unknown[]).includes(verb)) return false;
@@ -181,7 +190,7 @@ export function createEgressPolicy({ store, ask = null, now = () => Date.now() }
   };
 
   function authorize(args: EgressAuthorizeArgs = {}): EgressAuthorizeResult {
-    const { runId, url, method = 'GET', tenant } = args;
+    const { runId, url, method = 'GET', tenant, argumentDigest } = args;
     if (typeof runId !== 'string' || runId === '') throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'runId is required');
     let tenantKey: string | null = null;
     if (tenant !== undefined && tenant !== null) {
@@ -197,7 +206,7 @@ export function createEgressPolicy({ store, ask = null, now = () => Date.now() }
       throw bad(SANDBOX_ERRORS.EGRESS_PRIVATE_ADDRESS, `${target.host} is a private address`, { host: target.host });
     }
     const nowMs = now();
-    const matched = matchWhitelist(whitelist.read(), target, verb, nowMs);
+    const matched = matchWhitelist(whitelist.read(), target, verb, nowMs, argumentDigest);
     if (matched !== undefined) {
       return {
         allowed: true,

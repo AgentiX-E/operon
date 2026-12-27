@@ -104,6 +104,7 @@ interface StaffProxyAuthorizeInput {
   url: string;
   method: string;
   tool: string;
+  argumentDigest?: unknown;
 }
 
 interface StaffProxyTransportRequest {
@@ -590,7 +591,9 @@ export function createStaffProxy(options: unknown = {}): StaffProxy {
     };
     let decision: unknown;
     try {
-      decision = authorize({ runId: session.runId, url, method: verb, tool });
+      const authorization: StaffProxyAuthorizeInput = { runId: session.runId, url, method: verb, tool };
+      if (input.argumentDigest !== undefined) authorization.argumentDigest = input.argumentDigest;
+      decision = authorize(authorization);
     } catch (err) {
       counters.denied += 1;
       appendAudit({
@@ -753,6 +756,7 @@ export function createStaffProxyClient(proxy: unknown, options: unknown = {}): S
       headers: isObject(request.headers) ? request.headers : {},
       body: request.body,
       tool,
+      ...(request.argumentDigest === undefined ? {} : { argumentDigest: request.argumentDigest }),
     }),
   };
   return Object.freeze(client);

@@ -10,6 +10,7 @@ export { ingestApiSkill, classifyEnvironment, normalizePathTemplate } from './in
 export { composeSkill, API_SKILL_ENVIRONMENT_PARAMETER } from './compose.js';
 export { validateSkill } from './validate.js';
 export { resolveOperationAuth, resolveOperationHeaders, prepareOperationAuth, oauth2CredentialId } from './auth.js';
+export { operationArgumentDigest, ARGUMENT_DIGEST_PREFIX } from './argument-digest.js';
 export type { OperationAuthInjection, OperationAuthOptions } from './auth.js';
 export { createOAuth2TokenSource, OAUTH2_TOKEN_DEFAULTS } from './oauth.js';
 export type {

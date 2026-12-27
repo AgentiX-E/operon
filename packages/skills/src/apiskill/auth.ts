@@ -24,6 +24,13 @@
 // catalog still carries no value and the token is resolved before the Staff
 // Proxy is called.
 //
+// Environment-backed credentials (`{ type: 'environment_variable' }` in the
+// registry, or an inline `{ type: 'environment_variable', variable }`
+// descriptor) read a value from the host-injected `env` map instead of the
+// secret map: the catalog names the variable, never its value. Header
+// transforms accept `${env.<NAME>}` next to `${credentials.<ID>}`, and every
+// resolution failure stays fail-closed before the Staff Proxy is dialled.
+//
 // Resolved header and query values never enter the trace, the evaluation
 // digest or the audit: the Staff Proxy logs the URL without query and leaves
 // headers out of every record.
@@ -40,12 +47,14 @@ export interface OperationAuthOptions {
   credentials?: Record<string, unknown>;
   tokens?: Record<string, string>;
   oauth?: OperationTokenSource;
+  env?: Record<string, unknown>;
 }
 
 const SECRET_REF = /^\$secrets\.([A-Za-z_][A-Za-z0-9_]*)$/;
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const CREDENTIAL_ID = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
-const CREDENTIAL_PLACEHOLDER = /\$\{credentials\.([A-Za-z_][A-Za-z0-9_.-]*)\}/g;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const TRANSFORM_PLACEHOLDER = /\$\{(?:credentials\.([A-Za-z_][A-Za-z0-9_.-]*)|env\.([A-Za-z_][A-Za-z0-9_]*))\}/g;
 const RESERVED_HEADERS = new Set([
   'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key',
 ]);
@@ -55,6 +64,39 @@ function credentialRegistry(options: unknown): Record<string, unknown> {
   if (options.credentials === undefined) return {};
   if (!isObject(options.credentials)) throw inputError('operation auth credentials must be an object');
   return options.credentials;
+}
+
+function envRegistry(options: OperationAuthOptions): Record<string, unknown> {
+  if (options.env === undefined) return {};
+  if (!isObject(options.env)) throw inputError('operation auth env must be an object');
+  return options.env;
+}
+
+/**
+ * Resolve one host environment variable. The variable name is the only value
+ * ever echoed: an absent, empty or non-string variable is an unavailable
+ * credential (`E_APISKILL_SECRET_MISSING` with `ref: <NAME>`), a multi-line
+ * value or malformed name is `E_API_SKILL_INPUT`.
+ */
+function envValue(variable: unknown, env: Record<string, unknown>): string {
+  if (typeof variable !== 'string' || !ENV_NAME.test(variable)) {
+    throw inputError('environment variable name must be a valid identifier');
+  }
+  if (!Object.prototype.hasOwnProperty.call(env, variable)) {
+    throw new ApiSkillError(API_SKILL_ERRORS.SECRET_MISSING, 'environment variable is not available', {
+      ref: variable,
+    });
+  }
+  const raw = env[variable];
+  if (typeof raw !== 'string' || raw === '') {
+    throw new ApiSkillError(API_SKILL_ERRORS.SECRET_MISSING, 'environment variable is not available', {
+      ref: variable,
+    });
+  }
+  if (/[\r\n]/.test(raw)) {
+    throw inputError('environment variable must be a single-line value', { ref: variable });
+  }
+  return raw;
 }
 
 function credentialEntry(id: unknown, credentials: Record<string, unknown>): Record<string, unknown> {
@@ -134,6 +176,7 @@ export function resolveOperationAuth(
     return deepFreeze({ headers, query });
   }
   const credentials = credentialRegistry(options);
+  const env = envRegistry(options);
   let auth = operation.auth;
   let value: string;
   if (auth.credential !== undefined) {
@@ -144,9 +187,20 @@ export function resolveOperationAuth(
     }
     const id = auth.credential as string;
     auth = credentialEntry(id, credentials);
-    value = auth.type === 'oauth2' ? oauthToken(id, options) : secretValue(auth.secretRef, secrets);
+    if (auth.type === 'oauth2') {
+      value = oauthToken(id, options);
+    } else if (auth.type === 'environment_variable') {
+      if (auth.secretRef !== undefined) {
+        throw inputError('environment_variable credential cannot carry secretRef', { credential: id });
+      }
+      value = envValue(auth.variable, env);
+    } else {
+      value = secretValue(auth.secretRef, secrets);
+    }
   } else if (auth.type === 'oauth2') {
     throw inputError('oauth2 operation auth must reference a credential id');
+  } else if (auth.type === 'environment_variable') {
+    value = envValue(auth.variable, env);
   } else {
     value = secretValue(auth.secretRef, secrets);
   }
@@ -185,7 +239,8 @@ export function resolveOperationAuth(
 /**
  * Resolve one catalog operation's static header transforms into concrete
  * request headers. A `${credentials.<ID>}` placeholder resolves the named
- * credential's secret value; every other `${...}` form is rejected, as are
+ * credential's secret value and a `${env.<NAME>}` placeholder resolves the
+ * host environment variable; every other `${...}` form is rejected, as are
  * credential-shaped header names, which must go through the auth descriptor.
  */
 export function resolveOperationHeaders(
@@ -199,6 +254,7 @@ export function resolveOperationHeaders(
   }
   if (!isObject(operation.headers)) throw inputError('operation headers must be an object');
   const credentials = credentialRegistry(options);
+  const env = envRegistry(options);
   for (const [name, template] of Object.entries(operation.headers)) {
     if (!HEADER_NAME.test(name)) {
       throw inputError('operation header transform name is not a valid header token', { header: name });
@@ -212,8 +268,8 @@ export function resolveOperationHeaders(
     if (/[\r\n]/.test(template)) {
       throw inputError('operation header transform value must be a single line', { header: name });
     }
-    const resolved = template.replace(CREDENTIAL_PLACEHOLDER, (_match, id: string) =>
-      credentialSecret(id, secrets, credentials));
+    const resolved = template.replace(TRANSFORM_PLACEHOLDER, (_match, id: string | undefined, variable: string | undefined) =>
+      (id !== undefined ? credentialSecret(id, secrets, credentials) : envValue(variable, env)));
     if (resolved.includes('${')) {
       throw inputError('operation header transform has an invalid credential placeholder', { header: name });
     }

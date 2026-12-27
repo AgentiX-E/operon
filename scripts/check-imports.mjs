@@ -304,6 +304,8 @@ const required = {
     'resolveOperationHeaders',
     'prepareOperationAuth',
     'oauth2CredentialId',
+    'operationArgumentDigest',
+    'ARGUMENT_DIGEST_PREFIX',
     'createOAuth2TokenSource',
     'OAUTH2_TOKEN_DEFAULTS',
     'reduceApiSkillFacts',

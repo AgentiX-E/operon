@@ -19,6 +19,7 @@ import { API_SKILL_ENVIRONMENTS, resolveTarget } from './environment.js';
 import { projectResponse } from './projection.js';
 import { resolveStepRequest, stepSucceeded } from './arazzo-runtime.js';
 import { oauth2CredentialId, prepareOperationAuth, resolveOperationHeaders } from './auth.js';
+import { operationArgumentDigest } from './argument-digest.js';
 import type { OperationTokenSource } from './oauth.js';
 import {
   auditJudgeEvidence, normalizeJudgeEvidence, normalizeIntervalEvidence,
@@ -242,6 +243,7 @@ async function runSkillSteps(
   inputs: Record<string, unknown>,
   secrets: Record<string, unknown>,
   credentials: Record<string, unknown>,
+  env: Record<string, unknown>,
   oauth: OperationTokenSource | undefined,
   fallbackCode: string,
 ): Promise<StepRunResult> {
@@ -252,7 +254,7 @@ async function runSkillSteps(
     const request = resolveStepRequest(step, inputs, outputs, secrets);
     const operation = catalogDoc.operations.find((candidate) => isObject(candidate)
       && candidate.operationId === step.operationId);
-    const authOptions = oauth === undefined ? { credentials } : { credentials, oauth };
+    const authOptions = oauth === undefined ? { credentials, env } : { credentials, env, oauth };
     let oauth2Session: { token: string; refresh: (staleToken: string) => Promise<string> } | null = null;
     if (oauth !== undefined) {
       const id = oauth2CredentialId(operation, authOptions);
@@ -293,6 +295,12 @@ async function runSkillSteps(
           query: { ...request.parameters.query, ...auth.query },
           headers: { ...transform, ...auth.headers },
           body: request.body,
+          argumentDigest: operationArgumentDigest({
+            method: step.method,
+            url: target.url,
+            body: request.body,
+            redactQuery: Object.keys(auth.query),
+          }),
         });
       } catch (err) {
         thrown = err;
@@ -407,6 +415,8 @@ export async function evaluateSkill(options: unknown = {}): Promise<ApiSkillEval
   if (!isObject(secrets)) throw inputError('evaluateSkill secrets must be an object');
   const credentials = options.credentials === undefined ? {} : options.credentials;
   if (!isObject(credentials)) throw inputError('evaluateSkill credentials must be an object');
+  const env = options.env === undefined ? {} : options.env;
+  if (!isObject(env)) throw inputError('evaluateSkill env must be an object');
   const oauth = options.oauth;
   if (oauth !== undefined && (!isObject(oauth) || typeof oauth.token !== 'function')) {
     throw inputError('evaluateSkill oauth must be a token source');
@@ -419,7 +429,7 @@ export async function evaluateSkill(options: unknown = {}): Promise<ApiSkillEval
   const skillDigest = hash(skill);
   const catalogDigest = catalogDigestOf(catalog);
   const run = await runSkillSteps(
-    skillDoc, catalogDoc, 'non-prod', proxy, inputs, secrets, credentials,
+    skillDoc, catalogDoc, 'non-prod', proxy, inputs, secrets, credentials, env,
     oauth as OperationTokenSource | undefined, API_SKILL_ERRORS.EVALUATION_UNAVAILABLE,
   );
   const pass = run.complete;
@@ -500,12 +510,14 @@ export async function executeReleasedSkill(options: unknown = {}): Promise<ApiSk
   if (!isObject(secrets)) throw inputError('executeReleasedSkill secrets must be an object');
   const credentials = options.credentials === undefined ? {} : options.credentials;
   if (!isObject(credentials)) throw inputError('executeReleasedSkill credentials must be an object');
+  const env = options.env === undefined ? {} : options.env;
+  if (!isObject(env)) throw inputError('executeReleasedSkill env must be an object');
   const oauth = options.oauth;
   if (oauth !== undefined && (!isObject(oauth) || typeof oauth.token !== 'function')) {
     throw inputError('executeReleasedSkill oauth must be a token source');
   }
   const run = await runSkillSteps(
-    skill as SkillDoc, catalog as CatalogDoc, 'prod', proxy, inputs, secrets, credentials,
+    skill as SkillDoc, catalog as CatalogDoc, 'prod', proxy, inputs, secrets, credentials, env,
     oauth as OperationTokenSource | undefined, API_SKILL_ERRORS.EGRESS_TRANSPORT,
   );
   const execution: ApiSkillExecution = {
