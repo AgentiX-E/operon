@@ -9,8 +9,8 @@ export {
 export { ingestApiSkill, classifyEnvironment, normalizePathTemplate } from './ingest.js';
 export { composeSkill, API_SKILL_ENVIRONMENT_PARAMETER } from './compose.js';
 export { validateSkill } from './validate.js';
-export { resolveOperationAuth } from './auth.js';
-export type { OperationAuthInjection } from './auth.js';
+export { resolveOperationAuth, resolveOperationHeaders } from './auth.js';
+export type { OperationAuthInjection, OperationAuthOptions } from './auth.js';
 export { toArazzo, ARAZZO_VERSION } from './arazzo.js';
 export {
   API_SKILL_SEMANTICS_SCHEMA, singularEntity, semanticTypeOfField, deriveSemantics, responseIdPath,

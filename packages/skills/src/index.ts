@@ -31,13 +31,13 @@ export type {
   SkillDelegateAuthorization, SkillDelegateExecutor, SkillDelegateOptions,
   SkillDelegateResult, SkillDelegateTool,
 } from './delegate.js';
-export type { OperationAuthInjection } from './apiskill/index.js';
+export type { OperationAuthInjection, OperationAuthOptions } from './apiskill/index.js';
 export {
   API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError, ProxyError, PlannerError,
   HitlHttpError,
   ingestApiSkill, classifyEnvironment, normalizePathTemplate,
   composeSkill, API_SKILL_ENVIRONMENT_PARAMETER, validateSkill,
-  resolveOperationAuth,
+  resolveOperationAuth, resolveOperationHeaders,
   toArazzo, ARAZZO_VERSION,
   API_SKILL_SEMANTICS_SCHEMA, singularEntity, semanticTypeOfField, deriveSemantics, responseIdPath,
   PROJECTION_DEFAULT_MAX_BYTES, projectResponse,

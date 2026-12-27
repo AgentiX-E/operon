@@ -272,6 +272,7 @@ export interface ApiCatalogOperation {
   requestBody: { contentType: string; schema: unknown; example: unknown } | null;
   responses: Record<string, { description: string; schema: unknown; example: unknown }>;
   auth: Record<string, unknown> | null;
+  headers?: Record<string, string>;
   servers: Array<{ url: string; environment: 'non-prod' | 'prod' }>;
   provenance: Array<{ source: string; locator: string }>;
   semantics?: ApiOperationSemantics;

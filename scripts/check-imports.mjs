@@ -301,6 +301,7 @@ const required = {
     'executeReleasedSkill',
     'executionIsCurrent',
     'resolveOperationAuth',
+    'resolveOperationHeaders',
     'reduceApiSkillFacts',
     'materializeApiSkillWhitelist',
     'HITL_HTTP_DEFAULTS',

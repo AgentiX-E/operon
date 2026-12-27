@@ -7,6 +7,17 @@
 // resolves that descriptor at call time, before the Staff Proxy is asked to
 // authorize or dial: a missing, empty or malformed secret fails closed with
 // `E_APISKILL_SECRET_MISSING` / `E_API_SKILL_INPUT` and no request bytes.
+//
+// Three descriptor extensions keep the catalog free of values while matching
+// gateway-class credential injection:
+//   * a named credential registry (`{ credential: '<ID>' }` -> descriptor)
+//     lets one host-held credential be rotated without editing the catalog;
+//   * static header transforms (`operation.headers`) add non-credential
+//     headers and may embed a registered credential with the placeholder
+//     `${credentials.<ID>}`;
+//   * credential-shaped header names stay reachable only through the auth
+//     descriptor, never through a static transform.
+//
 // Resolved header and query values never enter the trace, the evaluation
 // digest or the audit: the Staff Proxy logs the URL without query and leaves
 // headers out of every record.
@@ -18,8 +29,39 @@ export interface OperationAuthInjection {
   query: Record<string, string>;
 }
 
+export interface OperationAuthOptions {
+  credentials?: Record<string, unknown>;
+}
+
 const SECRET_REF = /^\$secrets\.([A-Za-z_][A-Za-z0-9_]*)$/;
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const CREDENTIAL_ID = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
+const CREDENTIAL_PLACEHOLDER = /\$\{credentials\.([A-Za-z_][A-Za-z0-9_.-]*)\}/g;
+const RESERVED_HEADERS = new Set([
+  'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key',
+]);
+
+function credentialRegistry(options: unknown): Record<string, unknown> {
+  if (!isObject(options)) throw inputError('operation auth options must be an object');
+  if (options.credentials === undefined) return {};
+  if (!isObject(options.credentials)) throw inputError('operation auth credentials must be an object');
+  return options.credentials;
+}
+
+function credentialEntry(id: unknown, credentials: Record<string, unknown>): Record<string, unknown> {
+  if (typeof id !== 'string' || !CREDENTIAL_ID.test(id)) {
+    throw inputError('credential id must be a valid identifier');
+  }
+  if (!Object.prototype.hasOwnProperty.call(credentials, id)) {
+    throw new ApiSkillError(API_SKILL_ERRORS.SECRET_MISSING, 'credential reference is not available', { ref: id });
+  }
+  const entry = credentials[id];
+  if (!isObject(entry)) throw inputError('credential entry must be an object', { credential: id });
+  if (entry.credential !== undefined) {
+    throw inputError('credential entries cannot chain another credential id', { credential: id });
+  }
+  return entry;
+}
 
 function secretValue(secretRef: unknown, secrets: Record<string, unknown>): string {
   if (typeof secretRef !== 'string') throw inputError('operation auth needs a $secrets.<NAME> secretRef');
@@ -39,21 +81,41 @@ function secretValue(secretRef: unknown, secrets: Record<string, unknown>): stri
   return raw;
 }
 
+function credentialSecret(
+  id: string,
+  secrets: Record<string, unknown>,
+  credentials: Record<string, unknown>,
+): string {
+  const entry = credentialEntry(id, credentials);
+  return secretValue(entry.secretRef, secrets);
+}
+
 /**
- * Resolve one catalog operation's auth descriptor against the secret map into
- * request headers or a query parameter. Operations without auth resolve to
- * empty maps, so callers can always spread the result.
+ * Resolve one catalog operation's auth descriptor against the secret map and
+ * an optional named credential registry into request headers or a query
+ * parameter. Operations without auth resolve to empty maps, so callers can
+ * always spread the result.
  */
 export function resolveOperationAuth(
   operation: unknown,
   secrets: Record<string, unknown> = {},
+  options: OperationAuthOptions = {},
 ): OperationAuthInjection {
   const headers: Record<string, string> = {};
   const query: Record<string, string> = {};
   if (!isObject(operation) || !isObject(operation.auth)) {
     return deepFreeze({ headers, query });
   }
-  const auth = operation.auth;
+  const credentials = credentialRegistry(options);
+  let auth = operation.auth;
+  if (auth.credential !== undefined) {
+    for (const key of Object.keys(auth)) {
+      if (key !== 'credential') {
+        throw inputError('operation auth credential reference cannot carry inline fields');
+      }
+    }
+    auth = credentialEntry(auth.credential, credentials);
+  }
   const value = secretValue(auth.secretRef, secrets);
   const prefix = typeof auth.prefix === 'string' && auth.prefix !== '' ? auth.prefix : null;
   const rendered = prefix === null ? value : `${prefix} ${value}`;
@@ -85,4 +147,44 @@ export function resolveOperationAuth(
     return deepFreeze({ headers, query });
   }
   throw inputError('operation auth has no usable header, cookie or query placement');
+}
+
+/**
+ * Resolve one catalog operation's static header transforms into concrete
+ * request headers. A `${credentials.<ID>}` placeholder resolves the named
+ * credential's secret value; every other `${...}` form is rejected, as are
+ * credential-shaped header names, which must go through the auth descriptor.
+ */
+export function resolveOperationHeaders(
+  operation: unknown,
+  secrets: Record<string, unknown> = {},
+  options: OperationAuthOptions = {},
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (!isObject(operation) || operation.headers === undefined || operation.headers === null) {
+    return deepFreeze(headers);
+  }
+  if (!isObject(operation.headers)) throw inputError('operation headers must be an object');
+  const credentials = credentialRegistry(options);
+  for (const [name, template] of Object.entries(operation.headers)) {
+    if (!HEADER_NAME.test(name)) {
+      throw inputError('operation header transform name is not a valid header token', { header: name });
+    }
+    if (RESERVED_HEADERS.has(name.toLowerCase())) {
+      throw inputError('operation header transform cannot set credential headers', { header: name });
+    }
+    if (typeof template !== 'string') {
+      throw inputError('operation header transform value must be a string', { header: name });
+    }
+    if (/[\r\n]/.test(template)) {
+      throw inputError('operation header transform value must be a single line', { header: name });
+    }
+    const resolved = template.replace(CREDENTIAL_PLACEHOLDER, (_match, id: string) =>
+      credentialSecret(id, secrets, credentials));
+    if (resolved.includes('${')) {
+      throw inputError('operation header transform has an invalid credential placeholder', { header: name });
+    }
+    headers[name] = resolved;
+  }
+  return deepFreeze(headers);
 }

@@ -4,10 +4,12 @@ import { request as httpRequest, createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
-  API_SKILL_SCHEMA, API_SKILL_ERRORS, evaluateSkill, resolveOperationAuth,
+  API_SKILL_SCHEMA, API_SKILL_ERRORS, evaluateSkill, resolveOperationAuth, resolveOperationHeaders,
+  executionIsCurrent,
   buildReleaseChangeSet, createReleaseHub, requestRelease, decideRelease, executeReleasedSkill,
   fingerprintCredential, createStaffProxy, createStaffProxyClient, ingestApiSkill,
 } from '../dist/index.js';
+import type { ApiCatalog } from '../dist/index.js';
 import {
   createMemoryWhitelistStore, createEgressPolicy,
 } from '@agentix-e/operon-sandbox';
@@ -350,4 +352,195 @@ test('resolveOperationAuth covers every descriptor branch and fails closed on ma
     { auth: { secretRef: '$secrets.T', headerName: '', name: 'key', in: 'query' } },
     { T: 'v' },
   ), { headers: {}, query: { key: 'v' } });
+});
+
+function withOperationAuth(
+  catalog: ApiCatalog,
+  operationId: string,
+  auth: unknown,
+  headers?: unknown,
+): ApiCatalog {
+  const operations = catalog.operations.map((operation) => (operation.operationId === operationId
+    ? {
+      ...operation,
+      auth: auth as Record<string, unknown> | null,
+      ...(headers === undefined ? {} : { headers: headers as Record<string, string> }),
+    }
+    : operation));
+  return { ...catalog, operations, digest: '' };
+}
+
+const REGISTRY = {
+  orders: { type: 'bearer', headerName: 'Authorization', prefix: 'Bearer', secretRef: '$secrets.BEARER_AUTH' },
+  trace: { type: 'apiKey', headerName: 'X-Trace', secretRef: '$secrets.TRACE_KEY' },
+};
+
+test('named credential registry and header transforms reach the upstream with fail-closed resolution', async () => {
+  const nonProd = await withJsonServer();
+  const prod = await withJsonServer();
+  try {
+    const base = ingestApiSkill({
+      openapi: [orderOpenApi({ bearerAuth: { type: 'http', scheme: 'bearer' } })],
+      overrides: {
+        'non-prod': `http://sandbox.orders.test:${nonProd.port}`,
+        prod: `http://orders.test:${prod.port}`,
+      },
+    });
+    const catalog = withOperationAuth(
+      base,
+      'createOrder',
+      { credential: 'orders' },
+      { 'X-Tenant': 'acme', 'X-Cred': 'token ${credentials.trace}' },
+    );
+    const skill = orderSkill();
+    const store = createMemoryWhitelistStore();
+    store.upsert({
+      host: 'sandbox.orders.test',
+      port: nonProd.port,
+      methods: ['POST'],
+      expiresAt: null,
+      grantedBy: 'apiskill-eval',
+      note: 'evaluation',
+    });
+    const policy = createEgressPolicy({ store, ask: () => ({ decision: 'deny' }), now: () => 1000 });
+    const proxy = createStaffProxy({
+      policy,
+      transport: dialTransport({ 'sandbox.orders.test': nonProd.port, 'orders.test': prod.port }),
+      credentials: { alice: fingerprintCredential('alice', 'good') },
+      now: () => 1000,
+    });
+    assert.equal(proxy.open({ sessionId: 'eval-reg', principal: 'alice', token: 'good' }).ok, true);
+    const client = createStaffProxyClient(proxy, { sessionId: 'eval-reg' });
+    const allSecrets = { BEARER_AUTH: 'tok-secret', TRACE_KEY: 'trace-secret' };
+
+    await assert.rejects(evaluateSkill({
+      skill, catalog, inputs: { item: 'widget' }, secrets: allSecrets, proxy: client,
+    }), (err: unknown) => codeOf(err) === API_SKILL_ERRORS.SECRET_MISSING
+      && (err as { details: { ref: string } }).details.ref === 'orders');
+    assert.equal(nonProd.hits.length, 0);
+    assert.equal(nonProd.connections(), 0);
+    assert.equal(proxy.audit().length, 0);
+
+    await assert.rejects(evaluateSkill({
+      skill, catalog, inputs: { item: 'widget' }, secrets: { BEARER_AUTH: 'tok-secret' },
+      credentials: REGISTRY, proxy: client,
+    }), (err: unknown) => codeOf(err) === API_SKILL_ERRORS.SECRET_MISSING
+      && (err as { details: { ref: string } }).details.ref === 'TRACE_KEY');
+    assert.equal(nonProd.hits.length, 0);
+    assert.equal(nonProd.connections(), 0);
+    assert.equal(proxy.audit().length, 0);
+
+    await assert.rejects(evaluateSkill({
+      skill, catalog, inputs: { item: 'widget' }, secrets: allSecrets, credentials: 'nope', proxy: client,
+    }), isCode(API_SKILL_ERRORS.INPUT));
+
+    const evaluation = await evaluateSkill({
+      skill, catalog, inputs: { item: 'widget' }, secrets: allSecrets, credentials: REGISTRY, proxy: client,
+    });
+    assert.equal(evaluation.pass, true);
+    assert.equal(nonProd.hits.length, 1);
+    assert.equal(nonProd.hits[0]!.headers.authorization, 'Bearer tok-secret');
+    assert.equal(nonProd.hits[0]!.headers['x-tenant'], 'acme');
+    assert.equal(nonProd.hits[0]!.headers['x-cred'], 'token trace-secret');
+    assert.equal(JSON.stringify(evaluation).includes('tok-secret'), false);
+    assert.equal(JSON.stringify(evaluation).includes('trace-secret'), false);
+    assert.equal(proxy.auditJsonl().includes('tok-secret'), false);
+    assert.equal(proxy.auditJsonl().includes('trace-secret'), false);
+
+    const changeSet = buildReleaseChangeSet({
+      skill, catalog, evaluation, requestedBy: 'alice', at: '2026-12-27T00:00:00Z',
+    });
+    const hub = createReleaseHub();
+    const task = requestRelease({ hub, changeSet });
+    decideRelease({
+      hub, taskId: task.taskId, whitelistStore: store,
+      answer: { revision: 1, verdict: 'approve', by: 'human:alice' },
+    });
+    await assert.rejects(executeReleasedSkill({
+      skill, catalog, changeSet, proxy: client, inputs: { item: 'widget' }, secrets: allSecrets,
+      credentials: 7,
+    }), isCode(API_SKILL_ERRORS.INPUT));
+    const execution = await executeReleasedSkill({
+      skill, catalog, changeSet, proxy: client, inputs: { item: 'widget' }, secrets: allSecrets,
+      credentials: REGISTRY,
+    });
+    assert.equal(execution.ok, true);
+    assert.equal(executionIsCurrent(execution, skill, catalog, changeSet), true);
+    assert.equal(prod.hits.length, 1);
+    assert.equal(prod.hits[0]!.headers.authorization, 'Bearer tok-secret');
+    assert.equal(prod.hits[0]!.headers['x-tenant'], 'acme');
+    assert.equal(prod.hits[0]!.headers['x-cred'], 'token trace-secret');
+    assert.equal(JSON.stringify(execution).includes('tok-secret'), false);
+    assert.equal(proxy.auditJsonl().includes('trace-secret'), false);
+  } finally {
+    await nonProd.close();
+    await prod.close();
+  }
+});
+
+test('credential registry and header transform cover every branch and reject malformed input', () => {
+  assert.deepEqual(resolveOperationHeaders(null), {});
+  assert.deepEqual(resolveOperationHeaders({}), {});
+  assert.deepEqual(resolveOperationHeaders({ headers: null }, { K: 'v' }), {});
+  assert.deepEqual(resolveOperationHeaders({ headers: { 'X-A': 'a' } }, {}, { credentials: REGISTRY })['X-A'], 'a');
+  assert.deepEqual(resolveOperationAuth(
+    { auth: { credential: 'orders' } }, { BEARER_AUTH: 'tok' }, { credentials: REGISTRY },
+  ), { headers: { Authorization: 'Bearer tok' }, query: {} });
+  assert.deepEqual(resolveOperationAuth(
+    { auth: { credential: 'q' } }, { K: 'v' },
+    { credentials: { q: { type: 'apiKey', in: 'query', name: 'key', secretRef: '$secrets.K' } } },
+  ), { headers: {}, query: { key: 'v' } });
+
+  const invalidAuth = (operation: unknown, secrets: Record<string, unknown> = { K: 'v' },
+    options: unknown = { credentials: REGISTRY }) => {
+    assert.throws(
+      () => resolveOperationAuth(operation, secrets, options as { credentials?: Record<string, unknown> }),
+      isCode(API_SKILL_ERRORS.INPUT),
+    );
+  };
+  invalidAuth({ auth: { credential: 'orders' } }, { BEARER_AUTH: 'tok' }, null);
+  invalidAuth({ auth: { credential: 'orders' } }, { BEARER_AUTH: 'tok' }, { credentials: [] });
+  invalidAuth({ auth: { credential: 7 } });
+  invalidAuth({ auth: { credential: 'bad id' } });
+  invalidAuth({ auth: { credential: 'orders', type: 'bearer' } }, { BEARER_AUTH: 'tok' });
+  assert.throws(() => resolveOperationAuth(
+    { auth: { credential: 'vacant' } }, {}, { credentials: REGISTRY },
+  ), (err: unknown) => codeOf(err) === API_SKILL_ERRORS.SECRET_MISSING
+    && (err as { details: { ref: string } }).details.ref === 'vacant');
+  assert.throws(() => resolveOperationAuth(
+    { auth: { credential: 'bad' } }, {}, { credentials: { bad: 'nope' } },
+  ), isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => resolveOperationAuth(
+    { auth: { credential: 'outer' } }, {}, {
+      credentials: { outer: { credential: 'orders' }, orders: REGISTRY.orders },
+    },
+  ), isCode(API_SKILL_ERRORS.INPUT));
+  assert.throws(() => resolveOperationAuth(
+    { auth: { credential: 'broken' } }, {}, { credentials: { broken: { type: 'bearer' } } },
+  ), isCode(API_SKILL_ERRORS.INPUT));
+
+  const invalidHeaders = (headers: unknown, secrets: Record<string, unknown> = { K: 'v' },
+    options: unknown = { credentials: { K: { secretRef: '$secrets.K' } } }) => {
+    assert.throws(
+      () => resolveOperationHeaders({ headers }, secrets, options as { credentials?: Record<string, unknown> }),
+      isCode(API_SKILL_ERRORS.INPUT),
+    );
+  };
+  invalidHeaders('bad');
+  invalidHeaders({ 'Bad Header': 'v' });
+  invalidHeaders({ Authorization: 'Bearer raw' });
+  invalidHeaders({ Cookie: 'a=b' });
+  invalidHeaders({ 'X-API-Key': 'raw' });
+  invalidHeaders({ 'X-A': 7 });
+  invalidHeaders({ 'X-A': 'a\r\nb' });
+  invalidHeaders({ 'X-A': 'a ${other}' });
+  invalidHeaders({ 'X-A': 'a ${credentials.}' });
+  invalidHeaders({ 'X-A': 'a ${credentials.K' });
+  invalidHeaders({ 'X-A': '${credentials.K}' }, { K: 'a\nb' });
+  invalidHeaders({ 'X-A': '${credentials.K}' }, {}, null);
+  invalidHeaders({ 'X-A': '${credentials.K}' }, {}, { credentials: 'nope' });
+  assert.throws(() => resolveOperationHeaders({ headers: { 'X-A': '${credentials.absent}' } }, {}, {
+    credentials: { K: { secretRef: '$secrets.K' } },
+  }), (err: unknown) => codeOf(err) === API_SKILL_ERRORS.SECRET_MISSING
+    && (err as { details: { ref: string } }).details.ref === 'absent');
 });
