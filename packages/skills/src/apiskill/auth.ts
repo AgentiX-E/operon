@@ -18,11 +18,18 @@
 //   * credential-shaped header names stay reachable only through the auth
 //     descriptor, never through a static transform.
 //
+// OAuth2 credentials are referenced the same way (`{ type: 'oauth2' }` in the
+// registry); `prepareOperationAuth` asks the injected token source for a
+// current access token before delegating to the synchronous resolver, so the
+// catalog still carries no value and the token is resolved before the Staff
+// Proxy is called.
+//
 // Resolved header and query values never enter the trace, the evaluation
 // digest or the audit: the Staff Proxy logs the URL without query and leaves
 // headers out of every record.
 
 import { API_SKILL_ERRORS, ApiSkillError, inputError, isObject, deepFreeze } from './internal.js';
+import type { OperationTokenSource } from './oauth.js';
 
 export interface OperationAuthInjection {
   headers: Record<string, string>;
@@ -31,6 +38,8 @@ export interface OperationAuthInjection {
 
 export interface OperationAuthOptions {
   credentials?: Record<string, unknown>;
+  tokens?: Record<string, string>;
+  oauth?: OperationTokenSource;
 }
 
 const SECRET_REF = /^\$secrets\.([A-Za-z_][A-Za-z0-9_]*)$/;
@@ -90,6 +99,24 @@ function credentialSecret(
   return secretValue(entry.secretRef, secrets);
 }
 
+function oauthToken(id: string, options: OperationAuthOptions): string {
+  const tokens = options.tokens;
+  if (tokens !== undefined && !isObject(tokens)) {
+    throw inputError('operation auth tokens must be an object');
+  }
+  if (tokens === undefined || !Object.prototype.hasOwnProperty.call(tokens, id)) {
+    throw new ApiSkillError(API_SKILL_ERRORS.SECRET_MISSING, 'oauth2 token is not available', { ref: id });
+  }
+  const raw = tokens[id];
+  if (typeof raw !== 'string' || raw === '') {
+    throw new ApiSkillError(API_SKILL_ERRORS.SECRET_MISSING, 'oauth2 token is not available', { ref: id });
+  }
+  if (/[\r\n]/.test(raw)) {
+    throw inputError('operation auth token must be a single-line value', { ref: id });
+  }
+  return raw;
+}
+
 /**
  * Resolve one catalog operation's auth descriptor against the secret map and
  * an optional named credential registry into request headers or a query
@@ -108,15 +135,21 @@ export function resolveOperationAuth(
   }
   const credentials = credentialRegistry(options);
   let auth = operation.auth;
+  let value: string;
   if (auth.credential !== undefined) {
     for (const key of Object.keys(auth)) {
       if (key !== 'credential') {
         throw inputError('operation auth credential reference cannot carry inline fields');
       }
     }
-    auth = credentialEntry(auth.credential, credentials);
+    const id = auth.credential as string;
+    auth = credentialEntry(id, credentials);
+    value = auth.type === 'oauth2' ? oauthToken(id, options) : secretValue(auth.secretRef, secrets);
+  } else if (auth.type === 'oauth2') {
+    throw inputError('oauth2 operation auth must reference a credential id');
+  } else {
+    value = secretValue(auth.secretRef, secrets);
   }
-  const value = secretValue(auth.secretRef, secrets);
   const prefix = typeof auth.prefix === 'string' && auth.prefix !== '' ? auth.prefix : null;
   const rendered = prefix === null ? value : `${prefix} ${value}`;
   const headerName = typeof auth.headerName === 'string' && auth.headerName !== '' ? auth.headerName : null;
@@ -187,4 +220,38 @@ export function resolveOperationHeaders(
     headers[name] = resolved;
   }
   return deepFreeze(headers);
+}
+
+/**
+ * Resolve one operation's auth, awaiting a refreshed access token through the
+ * injected `oauth` source when the referenced credential entry is `oauth2`.
+ * Non-oauth2 operations resolve synchronously through
+ * `resolveOperationAuth`; every failure still happens before the Staff Proxy
+ * is called.
+ */
+export async function prepareOperationAuth(
+  operation: unknown,
+  secrets: Record<string, unknown> = {},
+  options: OperationAuthOptions = {},
+): Promise<OperationAuthInjection> {
+  if (isObject(operation) && isObject(operation.auth) && operation.auth.credential !== undefined) {
+    const credentials = credentialRegistry(options);
+    const reference = operation.auth;
+    const id = reference.credential as string;
+    const entry = credentialEntry(id, credentials);
+    if (entry.type === 'oauth2') {
+      const source = options.oauth;
+      if (source === undefined) {
+        throw new ApiSkillError(API_SKILL_ERRORS.SECRET_MISSING, 'oauth2 token source is not available', { ref: id });
+      }
+      if (!isObject(source) || typeof source.token !== 'function') {
+        throw inputError('operation auth oauth source must expose token(credentialId)');
+      }
+      const value = await source.token(id);
+      const tokens = options.tokens === undefined ? {} : options.tokens;
+      if (!isObject(tokens)) throw inputError('operation auth tokens must be an object');
+      return resolveOperationAuth(operation, secrets, { ...options, tokens: { ...tokens, [id]: value } });
+    }
+  }
+  return resolveOperationAuth(operation, secrets, options);
 }

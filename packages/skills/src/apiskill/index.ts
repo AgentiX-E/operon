@@ -9,8 +9,13 @@ export {
 export { ingestApiSkill, classifyEnvironment, normalizePathTemplate } from './ingest.js';
 export { composeSkill, API_SKILL_ENVIRONMENT_PARAMETER } from './compose.js';
 export { validateSkill } from './validate.js';
-export { resolveOperationAuth, resolveOperationHeaders } from './auth.js';
+export { resolveOperationAuth, resolveOperationHeaders, prepareOperationAuth } from './auth.js';
 export type { OperationAuthInjection, OperationAuthOptions } from './auth.js';
+export { createOAuth2TokenSource, OAUTH2_TOKEN_DEFAULTS } from './oauth.js';
+export type {
+  OAuth2TokenFetcher, OAuth2TokenLease, OAuth2TokenRequest, OAuth2TokenSource, OAuth2TokenSourceOptions,
+  OperationTokenSource,
+} from './oauth.js';
 export { toArazzo, ARAZZO_VERSION } from './arazzo.js';
 export {
   API_SKILL_SEMANTICS_SCHEMA, singularEntity, semanticTypeOfField, deriveSemantics, responseIdPath,
