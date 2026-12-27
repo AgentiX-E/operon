@@ -8,6 +8,15 @@ import {
   OBSERVABILITY_STATUSES,
   OBSERVABILITY_DECISIONS,
   OBSERVABILITY_METRIC_KEYS,
+  OBSERVABILITY_PAGE_SCHEMA,
+  OBSERVABILITY_EXPORT_SCHEMA,
+  OBSERVABILITY_EXPORT_FORMATS,
+  OBSERVABILITY_QUERY_KEYS,
+  OBSERVABILITY_PAGE_LIMIT_DEFAULT,
+  OBSERVABILITY_AUDIT_COLUMNS,
+  normalizeObservabilityQuery,
+  normalizeObservabilityAuditPage,
+  normalizeObservabilityAuditExport,
   RENDER_TAGS,
   RENDER_ATTRS,
   normalizeObservability,
@@ -578,4 +587,310 @@ test('observability client omits the session header without a handle and refuses
   const model = await custom.refresh();
   assert.equal(model.snapshot.version, 1);
   assert.deepEqual(seen, [{ method: 'GET', path: '/gateway/observability/alt' }]);
+});
+
+const pageOf = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+  schema: OBSERVABILITY_PAGE_SCHEMA,
+  version: 1,
+  total: 2,
+  oldestSeq: 1,
+  newestSeq: 2,
+  nextCursor: null,
+  audit: [auditRow(1), auditRow(2, 'deny')],
+  ...extra,
+});
+
+const exportOf = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+  schema: OBSERVABILITY_EXPORT_SCHEMA,
+  version: 1,
+  format: 'ndjson',
+  rows: 1,
+  body: `${JSON.stringify(auditRow(1))}\n`,
+  ...extra,
+});
+
+test('audit page and export vocabulary is exported from the playground surface', () => {
+  assert.equal(OBSERVABILITY_PAGE_SCHEMA, 'operon.playground.observability.audit-page/v1');
+  assert.equal(OBSERVABILITY_EXPORT_SCHEMA, 'operon.playground.observability.audit-export/v1');
+  assert.deepEqual([...OBSERVABILITY_EXPORT_FORMATS], ['csv', 'ndjson']);
+  assert.deepEqual([...OBSERVABILITY_QUERY_KEYS], ['cursor', 'limit', 'decision', 'method', 'host', 'status', 'format']);
+  assert.equal(OBSERVABILITY_PAGE_LIMIT_DEFAULT, 50);
+  assert.deepEqual([...OBSERVABILITY_AUDIT_COLUMNS], [
+    'seq', 'at', 'decision', 'method', 'host', 'path', 'status', 'attempts', 'retries', 'code',
+  ]);
+  assert.equal(normalizeObservabilityQuery({ cursor: '1' })!.cursor, 1);
+});
+
+test('normalizeObservabilityAuditPage accepts one cursor page and refuses malformed pages', () => {
+  const page = normalizeObservabilityAuditPage(pageOf());
+  assert.equal(page.schema, OBSERVABILITY_PAGE_SCHEMA);
+  assert.equal(page.version, 1);
+  assert.equal(page.total, 2);
+  assert.equal(page.nextCursor, null);
+  assert.deepEqual(page.audit.map((row) => row.seq), [1, 2]);
+  assert.match(page.digest, /^[0-9a-f]{8}$/);
+  assert.equal(Object.isFrozen(page), true);
+  assert.equal(Object.isFrozen(page.audit), true);
+  assert.equal(Object.isFrozen(page.audit[0]), true);
+
+  const paged = normalizeObservabilityAuditPage(pageOf({
+    total: 5, oldestSeq: 1, newestSeq: 5, nextCursor: '2', audit: [auditRow(1), auditRow(2)],
+  }));
+  assert.equal(paged.nextCursor, '2');
+  const emptyWindow = normalizeObservabilityAuditPage(pageOf({
+    total: 0, oldestSeq: 0, newestSeq: 0, audit: [],
+  }));
+  assert.deepEqual(emptyWindow.audit, []);
+  assert.equal(emptyWindow.oldestSeq, 0);
+
+  const mutate = (change: (draft: Record<string, unknown>) => void) => {
+    const draft = pageOf();
+    change(draft);
+    return () => normalizeObservabilityAuditPage(draft);
+  };
+  invalid(() => normalizeObservabilityAuditPage(bad(null)));
+  invalid(() => normalizeObservabilityAuditPage(bad([])));
+  invalid(() => normalizeObservabilityAuditPage(pageOf({ extra: true })));
+  const missing = pageOf();
+  delete missing.nextCursor;
+  invalid(() => normalizeObservabilityAuditPage(missing));
+  invalid(mutate((draft) => { draft.schema = 'operon.playground.observability/v1'; }));
+  invalid(mutate((draft) => { draft.schema = null; }));
+  invalid(mutate((draft) => { draft.version = -1; }));
+  invalid(mutate((draft) => { draft.version = '1'; }));
+  invalid(mutate((draft) => { draft.total = -1; }));
+  invalid(mutate((draft) => { draft.oldestSeq = -1; }));
+  invalid(mutate((draft) => { draft.newestSeq = 1.5; }));
+  invalid(mutate((draft) => { draft.oldestSeq = 0; draft.newestSeq = 2; }));
+  invalid(mutate((draft) => { draft.oldestSeq = 2; draft.newestSeq = 0; }));
+  invalid(mutate((draft) => { draft.oldestSeq = 3; draft.newestSeq = 2; }));
+  invalid(mutate((draft) => { draft.audit = 'no'; }));
+  invalid(mutate((draft) => { draft.audit = [null]; }));
+  invalid(mutate((draft) => { draft.audit = [auditRow(2), auditRow(1)]; }));
+  invalid(mutate((draft) => { draft.audit = [auditRow(1), auditRow(1)]; }));
+  invalid(mutate((draft) => { draft.total = 1; }));
+  invalid(mutate((draft) => { draft.oldestSeq = 2; draft.newestSeq = 5; draft.audit = [auditRow(1), auditRow(2)]; }));
+  invalid(mutate((draft) => { draft.newestSeq = 2; draft.audit = [auditRow(1), auditRow(3)]; }));
+  invalid(mutate((draft) => { draft.nextCursor = 2; }));
+  invalid(mutate((draft) => { draft.nextCursor = 'x'; }));
+  invalid(mutate((draft) => { draft.nextCursor = '2'; draft.total = 2; }));
+  invalid(mutate((draft) => { draft.nextCursor = '1'; draft.total = 5; }));
+  invalid(mutate((draft) => {
+    draft.audit = []; draft.total = 0; draft.oldestSeq = 0; draft.newestSeq = 0; draft.nextCursor = '1';
+  }));
+  invalid(mutate((draft) => {
+    draft.audit = Array.from({ length: 201 }, (_, index) => auditRow(index + 1));
+    draft.total = 201; draft.oldestSeq = 1; draft.newestSeq = 201;
+  }));
+});
+
+test('normalizeObservabilityAuditExport accepts csv and ndjson documents and refuses inconsistent bodies', () => {
+  const csvBody = `${OBSERVABILITY_AUDIT_COLUMNS.join(',')}\n1,1000,allow,GET,api.example.test,/v1/items,200,1,0,\n`;
+  const csv = normalizeObservabilityAuditExport(exportOf({
+    format: 'csv', rows: 1, body: csvBody,
+  }));
+  assert.equal(csv.format, 'csv');
+  assert.equal(csv.rows, 1);
+  assert.equal(csv.body, csvBody);
+  assert.match(csv.digest, /^[0-9a-f]{8}$/);
+  assert.equal(Object.isFrozen(csv), true);
+
+  const headerOnly = normalizeObservabilityAuditExport(exportOf({
+    format: 'csv', rows: 0, body: `${OBSERVABILITY_AUDIT_COLUMNS.join(',')}\n`,
+  }));
+  assert.equal(headerOnly.rows, 0);
+  const emptyNdjson = normalizeObservabilityAuditExport(exportOf({ rows: 0, body: '' }));
+  assert.equal(emptyNdjson.body, '');
+
+  const mutate = (change: (draft: Record<string, unknown>) => void) => {
+    const draft = exportOf();
+    change(draft);
+    return () => normalizeObservabilityAuditExport(draft);
+  };
+  invalid(() => normalizeObservabilityAuditExport(bad(null)));
+  invalid(() => normalizeObservabilityAuditExport(exportOf({ extra: 1 })));
+  const missing = exportOf();
+  delete missing.body;
+  invalid(() => normalizeObservabilityAuditExport(missing));
+  invalid(mutate((draft) => { draft.schema = OBSERVABILITY_PAGE_SCHEMA; }));
+  invalid(mutate((draft) => { draft.schema = null; }));
+  invalid(mutate((draft) => { draft.version = -1; }));
+  invalid(mutate((draft) => { draft.format = 'xml'; }));
+  invalid(mutate((draft) => { draft.format = null; }));
+  invalid(mutate((draft) => { draft.format = 5; }));
+  invalid(mutate((draft) => { draft.rows = -1; }));
+  invalid(mutate((draft) => { draft.rows = '1'; }));
+  invalid(mutate((draft) => { draft.body = 5; }));
+  invalid(mutate((draft) => { draft.body = `${JSON.stringify(auditRow(1))}`; }));
+  invalid(mutate((draft) => { draft.rows = 2; }));
+  invalid(mutate((draft) => {
+    draft.format = 'csv'; draft.rows = 0; draft.body = `${OBSERVABILITY_AUDIT_COLUMNS.join(',')}\n`;
+    draft.rows = 1;
+  }));
+  invalid(mutate((draft) => {
+    draft.format = 'csv'; draft.rows = 0; draft.body = 'seq,at\n';
+  }));
+  invalid(mutate((draft) => {
+    draft.format = 'csv'; draft.rows = 1; draft.body = `seq,at\n${JSON.stringify(auditRow(1))}\n`;
+  }));
+});
+
+test('observability client pages, walks and exports the audit trail over a real socket', async () => {
+  const allRows = [
+    auditRow(1), auditRow(2, 'deny', { status: 403 }), auditRow(3), auditRow(4), auditRow(5),
+  ];
+  const filterRows = (query: Record<string, string>): Record<string, unknown>[] => allRows.filter((row) =>
+    (query.decision === undefined || row.decision === query.decision)
+    && (query.method === undefined || row.method === query.method)
+    && (query.host === undefined || row.host === query.host)
+    && (query.status === undefined || row.status === Number(query.status)));
+  const servePage = (query: Record<string, string>): Record<string, unknown> => {
+    const limit = query.limit === undefined ? 50 : Number(query.limit);
+    const cursor = query.cursor === undefined ? 0 : Number(query.cursor);
+    const matching = filterRows(query);
+    const after = matching.filter((row) => (row.seq as number) > cursor);
+    const slice = after.slice(0, limit);
+    const last = slice[slice.length - 1];
+    return {
+      schema: OBSERVABILITY_PAGE_SCHEMA,
+      version: 3,
+      total: matching.length,
+      oldestSeq: 1,
+      newestSeq: 5,
+      nextCursor: after.length > slice.length ? String(last!.seq) : null,
+      audit: slice,
+    };
+  };
+  const server = await startServer((req) => {
+    if (req.path !== '/gateway/observability') {
+      return { status: 404, body: { code: 'E_GATEWAY_ROUTE_UNKNOWN' } };
+    }
+    if (req.query.format === 'csv') {
+      const matching = filterRows(req.query);
+      const body = `${OBSERVABILITY_AUDIT_COLUMNS.join(',')}\n${matching
+        .map((row) => OBSERVABILITY_AUDIT_COLUMNS.map((col) => String((row as Record<string, unknown>)[col] ?? '')).join(','))
+        .join('\n')}${matching.length > 0 ? '\n' : ''}`;
+      return {
+        status: 200,
+        body: { schema: OBSERVABILITY_EXPORT_SCHEMA, version: 3, format: 'csv', rows: matching.length, body },
+      };
+    }
+    return { status: 200, body: servePage(req.query) };
+  });
+  try {
+    const transport = createTransport({ baseUrl: server.url });
+    const client = createObservabilityClient({ transport, session: 'sess-obs-page' });
+
+    const first = await client.page({ limit: 2 });
+    assert.deepEqual(first.audit.map((row) => row.seq), [1, 2]);
+    assert.equal(first.nextCursor, '2');
+    assert.equal(first.total, 5);
+    assert.deepEqual(server.requests[0]!.query, { limit: '2' });
+    assert.equal(server.requests[0]!.headers['x-operon-session'], 'sess-obs-page');
+
+    // The default request sends no query string at all.
+    const defaults = await client.page();
+    assert.equal(defaults.audit.length, 5);
+    assert.deepEqual(server.requests[1]!.query, {});
+    assert.equal(defaults.nextCursor, null);
+
+    const filtered = await client.page({
+      cursor: '1', limit: 1, decision: 'deny', method: 'GET', host: 'api.example.test', status: 403,
+    });
+    assert.deepEqual(filtered.audit.map((row) => row.seq), [2]);
+    assert.equal(filtered.audit[0]!.status, 403);
+    assert.deepEqual(server.requests[2]!.query, {
+      cursor: '1', limit: '1', decision: 'deny', method: 'GET', host: 'api.example.test', status: '403',
+    });
+
+    const collected = await client.collectAudit({ limit: 2 });
+    assert.deepEqual(collected.map((row) => row.seq), [1, 2, 3, 4, 5]);
+    assert.equal(Object.isFrozen(collected), true);
+    const resumed = await client.collectAudit({ cursor: '2', limit: 2 });
+    assert.deepEqual(resumed.map((row) => row.seq), [3, 4, 5]);
+
+    const exported = await client.exportAudit({
+      format: 'csv', decision: 'allow', method: 'GET', host: 'api.example.test', status: 200,
+    });
+    assert.equal(exported.format, 'csv');
+    assert.equal(exported.rows, 4);
+    assert.equal(exported.body.split('\n')[0], OBSERVABILITY_AUDIT_COLUMNS.join(','));
+    assert.deepEqual(server.requests[server.requests.length - 1]!.query, {
+      format: 'csv', decision: 'allow', method: 'GET', host: 'api.example.test', status: '200',
+    });
+
+    // A client without a session handle sends no session header.
+    const anonymous = createObservabilityClient({ transport });
+    await anonymous.page({ limit: 1 });
+    assert.equal(server.requests[server.requests.length - 1]!.headers['x-operon-session'], undefined);
+  } finally {
+    await server.close();
+  }
+});
+
+test('observability client validates page, walk and export requests before any request', async () => {
+  const rows = [auditRow(1), auditRow(2), auditRow(3), auditRow(4), auditRow(5)];
+  const server = await startServer((req) => {
+    if (req.path === '/gateway/observability') {
+      const query = req.query;
+      if (query.limit === '99') {
+        // A valid page whose retained window has moved past cursor 2.
+        return { status: 200, body: pageOf({
+          total: 5, oldestSeq: 10, newestSeq: 12, nextCursor: '11', audit: [auditRow(11)],
+        }) };
+      }
+      if (query.limit === '98') {
+        // A valid page that repeats the row at cursor 2 instead of following it.
+        return { status: 200, body: pageOf({ total: 3, oldestSeq: 1, newestSeq: 5, audit: [auditRow(2)] }) };
+      }
+      if (query.format === 'csv') {
+        return { status: 200, body: exportOf({
+          format: 'ndjson', rows: 1, body: `${JSON.stringify(auditRow(1))}\n`,
+        }) };
+      }
+      const limit = query.limit === undefined ? 50 : Number(query.limit);
+      const slice = rows.slice(0, limit);
+      const nextCursor = rows.length > slice.length ? String(slice[slice.length - 1]!.seq) : null;
+      return { status: 200, body: pageOf({
+        total: rows.length, oldestSeq: 1, newestSeq: 5, nextCursor, audit: slice,
+      }) };
+    }
+    return { status: 404, body: { code: 'E_GATEWAY_ROUTE_UNKNOWN' } };
+  });
+  try {
+    const transport = createTransport({ baseUrl: server.url });
+    const client = createObservabilityClient({ transport, session: 'sess-obs-validate' });
+    for (const badPage of [null, 'x', 5, [], { extra: 1 }, { limit: '2' }, { limit: 1.5 },
+      { status: '200' }, { cursor: 2 }, { decision: 'maybe' }, { limit: 999 }, { host: 'bad host' },
+      { method: 'get' }, { format: 'csv' }]) {
+      await assert.rejects(client.page(badPage as never), code(PLAYGROUND_ERRORS.OBSERVABILITY), JSON.stringify(badPage));
+    }
+    assert.equal(server.requests.length, 0);
+
+    for (const badExport of [null, [], { format: 'xml' }, { format: 'csv', cursor: '1' },
+      { format: 'csv', limit: 5 }, { format: 5 }, {}, { format: 'csv', decision: 'nope' }]) {
+      await assert.rejects(client.exportAudit(badExport as never), code(PLAYGROUND_ERRORS.OBSERVABILITY),
+        JSON.stringify(badExport));
+    }
+    assert.equal(server.requests.length, 0);
+
+    // The walk validates its own option object before issuing a request.
+    for (const badWalk of [null, [], { maxPages: 0 }, { maxPages: 201 }, { maxPages: 1.5 }, { maxPages: '2' }]) {
+      await assert.rejects(client.collectAudit(badWalk as never), code(PLAYGROUND_ERRORS.OBSERVABILITY),
+        JSON.stringify(badWalk));
+    }
+    assert.equal(server.requests.length, 0);
+
+    // A window that moved past the cursor is a named refusal.
+    await assert.rejects(client.page({ cursor: '2', limit: 99 }), code(PLAYGROUND_ERRORS.OBSERVABILITY));
+    // A page that repeats rows at or before the cursor is a named refusal.
+    await assert.rejects(client.page({ cursor: '2', limit: 98 }), code(PLAYGROUND_ERRORS.OBSERVABILITY));
+    // A walk that exceeds its page bound stops.
+    await assert.rejects(client.collectAudit({ limit: 1, maxPages: 1 }), code(PLAYGROUND_ERRORS.OBSERVABILITY));
+    // An export whose returned format disagrees with the request is refused.
+    await assert.rejects(client.exportAudit({ format: 'csv' }), code(PLAYGROUND_ERRORS.OBSERVABILITY));
+    assert.equal(server.requests.length, 4);
+  } finally {
+    await server.close();
+  }
 });

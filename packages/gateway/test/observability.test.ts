@@ -18,6 +18,16 @@ const snapshot = {
   audit: [],
 };
 
+const page = {
+  schema: 'operon.playground.observability.audit-page/v1',
+  version: 2, total: 0, oldestSeq: 0, newestSeq: 0, nextCursor: null, audit: [],
+};
+
+const exported = {
+  schema: 'operon.playground.observability.audit-export/v1',
+  version: 2, format: 'csv', rows: 0, body: 'seq,at\n',
+};
+
 function gatewayOf(options: Record<string, unknown> = {}): Gateway {
   const views = new ViewRegistry();
   return new Gateway({ views, bus: new LinkageBus({ capacity: 8 }), ...options });
@@ -145,6 +155,186 @@ test('the observability snapshot crosses the real HTTP adapter with the session 
     const revoked = await fetch(`${url}${OBSERVABILITY_ROUTE}`, { headers: { 'x-operon-session': 'sess-http' } });
     assert.equal(revoked.status, 404);
     assert.deepEqual(await revoked.json(), { code: STREAM_ERRORS.SESSION_UNKNOWN });
+  } finally {
+    await server.closeNow();
+  }
+});
+
+test('the observability port rejects optional methods that are not functions', () => {
+  const alert = { snapshot: () => snapshot, page: 'nope' };
+  const exportAlert = { snapshot: () => snapshot, exportAudit: 1 };
+  assert.equal(isObservabilityPort(alert), false);
+  assert.equal(isObservabilityPort(exportAlert), false);
+  assert.throws(() => gatewayOf({ observability: alert }), isCode(STREAM_ERRORS.CONFIG));
+  assert.throws(() => gatewayOf({ observability: exportAlert }), isCode(STREAM_ERRORS.CONFIG));
+  const complete = { snapshot: () => snapshot, page: () => page, exportAudit: () => exported };
+  assert.equal(isObservabilityPort(complete), true);
+  assert.equal(gatewayOf({ observability: complete }).enabled, true);
+});
+
+test('the observability route normalises a query before the port and refuses bad queries', () => {
+  const seenQueries: unknown[] = [];
+  const port = {
+    snapshot: () => snapshot,
+    page(sessionId: string, query: unknown) {
+      seenQueries.push({ sessionId, query });
+      return page;
+    },
+  };
+  const gateway = gatewayOf({ observability: port });
+  gateway.openSession('sess-live');
+  const headers = { 'x-operon-session': 'sess-live' };
+
+  // An empty query object is the plain snapshot path, never a page.
+  const empty = gateway.handle({ method: 'GET', path: OBSERVABILITY_ROUTE, headers, query: {} });
+  assert.equal(empty.status, 200);
+  assert.deepEqual(empty.body, snapshot);
+  assert.equal(seenQueries.length, 0);
+
+  const paged = gateway.handle({
+    method: 'GET', path: OBSERVABILITY_ROUTE, headers,
+    query: { limit: '2', decision: 'deny', status: '403' },
+  });
+  assert.equal(paged.status, 200);
+  assert.deepEqual(paged.body, page);
+  assert.deepEqual(seenQueries, [{
+    sessionId: 'sess-live',
+    query: { cursor: null, limit: 2, decision: 'deny', method: null, host: null, status: 403, format: null },
+  }]);
+
+  for (const query of [
+    { limit: '999' }, { extra: '1' }, { limit: ['1', '2'] }, { format: 'csv', limit: '1' },
+    { cursor: 'x' },
+  ]) {
+    const refused = gateway.handle({ method: 'GET', path: OBSERVABILITY_ROUTE, headers, query });
+    assert.equal(refused.status, 400, JSON.stringify(query));
+    assert.deepEqual(refused.body, { code: OBSERVABILITY_ERRORS.QUERY });
+  }
+  assert.equal(seenQueries.length, 1);
+});
+
+test('a paged or exported read against a snapshot-only port is an explicit unwired refusal', () => {
+  const gateway = gatewayOf({ observability: { snapshot: () => snapshot } });
+  gateway.openSession('sess-live');
+  const headers = { 'x-operon-session': 'sess-live' };
+  for (const query of [{ limit: '1' }, { format: 'csv' }]) {
+    const refused = gateway.handle({ method: 'GET', path: OBSERVABILITY_ROUTE, headers, query });
+    assert.equal(refused.status, 501);
+    assert.deepEqual(refused.body, { code: OBSERVABILITY_ERRORS.QUERY_UNWIRED });
+  }
+});
+
+test('the observability export route passes the normalised query and keeps the port as receiver', () => {
+  const pages: unknown[] = [];
+  const exports: unknown[] = [];
+  const port = {
+    tag: 'staff-proxy-port',
+    snapshot() { return snapshot; },
+    page(this: { tag: string }, sessionId: string, query: unknown) {
+      pages.push([this.tag, sessionId, query]);
+      return page;
+    },
+    exportAudit(this: { tag: string }, sessionId: string, query: unknown) {
+      exports.push([this.tag, sessionId, query]);
+      return exported;
+    },
+  };
+  const gateway = gatewayOf({ observability: port });
+  gateway.openSession('sess-live');
+  const headers = { 'x-operon-session': 'sess-live' };
+  const csv = gateway.handle({
+    method: 'GET', path: OBSERVABILITY_ROUTE, headers, query: { format: 'csv', decision: 'allow' },
+  });
+  assert.equal(csv.status, 200);
+  assert.deepEqual(csv.body, exported);
+  assert.deepEqual(pages, []);
+  assert.deepEqual(exports, [['staff-proxy-port', 'sess-live', {
+    cursor: null, limit: 50, decision: 'allow', method: null, host: null, status: null, format: 'csv',
+  }]]);
+
+  const ndjson = gateway.handle({
+    method: 'GET', path: OBSERVABILITY_ROUTE, headers, query: { format: 'ndjson', host: '[::1]' },
+  });
+  assert.equal(ndjson.status, 200);
+  assert.equal((exports[1] as [string, string, { format: string; host: string }])[2].format, 'ndjson');
+  assert.equal((exports[1] as [string, string, { format: string; host: string }])[2].host, '[::1]');
+
+  const paged = gateway.handle({
+    method: 'GET', path: OBSERVABILITY_ROUTE, headers, query: { cursor: '4', method: 'GET' },
+  });
+  assert.equal(paged.status, 200);
+  assert.deepEqual(pages, [['staff-proxy-port', 'sess-live', {
+    cursor: 4, limit: 50, decision: null, method: 'GET', host: null, status: null, format: null,
+  }]]);
+});
+
+test('a throwing or non-object page and export answer is an internal refusal', () => {
+  const headers = { 'x-operon-session': 'sess-live' };
+  for (const query of [{ limit: '1' }, { format: 'csv' }]) {
+    for (const broken of [
+      { page: () => { throw new Error('locked'); }, exportAudit: () => null },
+      { page: () => null, exportAudit: () => 'text' },
+      { page: () => [page], exportAudit: () => 7 },
+    ]) {
+      const gateway = gatewayOf({ observability: { snapshot: () => snapshot, ...broken } });
+      gateway.openSession('sess-live');
+      const refused = gateway.handle({ method: 'GET', path: OBSERVABILITY_ROUTE, headers, query });
+      assert.equal(refused.status, 500, JSON.stringify(query));
+      assert.deepEqual(refused.body, { code: STREAM_ERRORS.INTERNAL });
+    }
+  }
+});
+
+test('the observability query crosses the real HTTP adapter and repeats or reserved keys are refused', async () => {
+  const received: unknown[] = [];
+  const gateway = gatewayOf({
+    observability: {
+      snapshot: () => snapshot,
+      page: (sessionId: string, query: unknown) => {
+        received.push({ sessionId, query });
+        return page;
+      },
+      exportAudit: (_sessionId: string, query: unknown) => {
+        received.push({ query });
+        return exported;
+      },
+    },
+  });
+  gateway.openSession('sess-http');
+  const server = createGatewayServer({ gateway });
+  const url = (await server.listen()).url;
+  try {
+    const headers = { 'x-operon-session': 'sess-http' };
+    const paged = await fetch(`${url}${OBSERVABILITY_ROUTE}?limit=2&decision=deny`, { headers });
+    assert.equal(paged.status, 200);
+    assert.deepEqual(await paged.json(), page);
+
+    const last = received[received.length - 1] as { query: Record<string, unknown> };
+    assert.equal(last.query.limit, 2);
+    assert.equal(last.query.decision, 'deny');
+
+    const exportedResponse = await fetch(`${url}${OBSERVABILITY_ROUTE}?format=ndjson&status=403`, { headers });
+    assert.equal(exportedResponse.status, 200);
+    assert.deepEqual(await exportedResponse.json(), exported);
+    const exportCall = received[received.length - 1] as { query: Record<string, unknown> };
+    assert.equal(exportCall.query.format, 'ndjson');
+    assert.equal(exportCall.query.status, 403);
+
+    const repeated = await fetch(
+      `${url}${OBSERVABILITY_ROUTE}?limit=1&limit=2&limit=3`,
+      { headers },
+    );
+    assert.equal(repeated.status, 400);
+    assert.deepEqual(await repeated.json(), { code: OBSERVABILITY_ERRORS.QUERY });
+
+    const reserved = await fetch(`${url}${OBSERVABILITY_ROUTE}?__proto__=1`, { headers });
+    assert.equal(reserved.status, 400);
+    assert.deepEqual(await reserved.json(), { code: OBSERVABILITY_ERRORS.QUERY });
+
+    const plain = await fetch(`${url}${OBSERVABILITY_ROUTE}`, { headers });
+    assert.equal(plain.status, 200);
+    assert.deepEqual(await plain.json(), snapshot);
+    assert.equal(received.length, 2);
   } finally {
     await server.closeNow();
   }

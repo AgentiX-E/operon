@@ -132,6 +132,24 @@ export function encodeStream(stream: EncodableStream): string {
   return `${frames.join('')}${end}`;
 }
 
+/**
+ * Collect the URL query into a plain record: one string per key, or an array
+ * for a repeated key (which the closed query normaliser then refuses). Built
+ * through a Map and `Object.fromEntries` so a reserved name such as
+ * `__proto__` becomes an own data property instead of touching a prototype.
+ */
+function queryOf(params: URLSearchParams): Record<string, string | string[]> | undefined {
+  if (params.size === 0) return undefined;
+  const merged = new Map<string, string | string[]>();
+  for (const [key, value] of params) {
+    const previous = merged.get(key);
+    if (previous === undefined) merged.set(key, value);
+    else if (Array.isArray(previous)) previous.push(value);
+    else merged.set(key, [previous, value]);
+  }
+  return Object.fromEntries(merged);
+}
+
 async function readBody(req: AsyncIterable<Buffer>, maxBodyBytes: number): Promise<string | null> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -161,7 +179,9 @@ export function createGatewayServer(input: GatewayServerOptions = {}): GatewaySe
   const secure = tlsMaterial(tls);
   const listener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
-      const path = new URL(req.url as string, 'http://localhost').pathname;
+      const url = new URL(req.url as string, 'http://localhost');
+      const path = url.pathname;
+      const query = queryOf(url.searchParams);
       let body: unknown = null;
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         const raw = await readBody(req as AsyncIterable<Buffer>, maxBodyBytes);
@@ -178,7 +198,10 @@ export function createGatewayServer(input: GatewayServerOptions = {}): GatewaySe
           }
         }
       }
-      const request: GatewayRequest = { method: req.method, path, headers: req.headers as Record<string, string | undefined>, body };
+      const request: GatewayRequest = {
+        method: req.method, path, headers: req.headers as Record<string, string | undefined>, body,
+      };
+      if (query !== undefined) request.query = query;
       const result = typeof handleGateway.handleAsync === 'function'
         ? await handleGateway.handleAsync(request)
         : handleGateway.handle(request);

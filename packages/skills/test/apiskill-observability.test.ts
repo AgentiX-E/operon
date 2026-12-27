@@ -9,7 +9,7 @@ import {
 } from '../dist/index.js';
 import {
   OBSERVABILITY_METRIC_KEYS, OBSERVABILITY_SCHEMA, OBSERVABILITY_STATUSES,
-  normalizeObservability,
+  normalizeObservability, normalizeObservabilityAuditPage, normalizeObservabilityAuditExport,
 } from '../../playground/dist/index.js';
 import {
   Gateway, LinkageBus, ViewRegistry, createGatewayServer,
@@ -402,6 +402,333 @@ test('Staff Proxy observability projects real proxy metrics, credentials and aud
     assert.equal(bumped.metrics.calls, 3);
     assert.equal(bumped.audit.length, 5);
     assert.ok(OBSERVABILITY_STATUSES.includes('reset'));
+  } finally {
+    await server.close();
+  }
+});
+
+const auditSamples = (): Record<string, unknown>[] => [
+  auditRow({
+    at: 1001, method: 'GET', host: 'api.example.test',
+    url: 'https://api.example.test/v1/items', decision: 'allow', status: 200, code: null,
+  }),
+  auditRow({
+    at: 1002, method: 'POST', host: 'api.example.test',
+    url: 'https://api.example.test/v1/items', decision: 'deny', status: null,
+    code: API_SKILL_ERRORS.EGRESS_NOT_WHITELISTED,
+  }),
+  auditRow({
+    at: 1003, method: 'GET', host: 'other.example.test',
+    url: 'https://other.example.test/v2/orders', decision: 'allow', status: 200, code: null,
+  }),
+  auditRow({
+    at: 1004, method: 'GET', host: 'api.example.test',
+    url: 'https://api.example.test/v3/orders', decision: 'deny', status: 403, code: 'E_EGRESS_RULE',
+  }),
+  auditRow({
+    at: 1005, method: 'POST', host: 'api.example.test',
+    url: 'https://api.example.test/v4/orders', decision: 'allow', status: 201, code: null,
+  }),
+  auditRow({
+    at: 1006, method: 'GET', host: 'api.example.test',
+    url: 'https://api.example.test/v5/orders', decision: 'allow', status: 200, code: null,
+  }),
+];
+
+const queryOf = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  cursor: null, limit: 50, decision: null, method: null, host: null, status: null, format: null,
+  ...overrides,
+});
+
+test('Staff Proxy observability page and export refuse malformed queries', () => {
+  const port = createStaffProxyObservabilityPort({ proxy: sourceOf({ audit: () => auditSamples() }) });
+  for (const badQuery of [null, 'q', 5, []]) {
+    assert.throws(() => port.page('s1', badQuery as never), isInputError);
+    assert.throws(() => port.exportAudit('s1', badQuery as never), isInputError);
+  }
+  assert.throws(() => port.page('s1', queryOf({ extra: 1 }) as never), isInputError);
+  const swapped = queryOf();
+  delete swapped.host;
+  swapped.extra = 1;
+  assert.throws(() => port.page('s1', swapped as never), isInputError);
+  const missing = queryOf();
+  delete missing.status;
+  assert.throws(() => port.page('s1', missing as never), isInputError);
+
+  for (const cursor of [-1, 1.5, '2', 2 ** 53, {}]) {
+    assert.throws(() => port.page('s1', queryOf({ cursor }) as never), isInputError, String(cursor));
+  }
+  for (const limit of [0, 201, 1.5, '5', null]) {
+    assert.throws(() => port.page('s1', queryOf({ limit }) as never), isInputError, String(limit));
+  }
+  assert.throws(() => port.page('s1', queryOf({ decision: 'maybe' }) as never), isInputError);
+  assert.throws(() => port.page('s1', queryOf({ decision: 5 }) as never), isInputError);
+  assert.throws(() => port.page('s1', queryOf({ method: 'get' }) as never), isInputError);
+  assert.throws(() => port.page('s1', queryOf({ method: 5 }) as never), isInputError);
+  assert.throws(() => port.page('s1', queryOf({ host: 'bad host' }) as never), isInputError);
+  assert.throws(() => port.page('s1', queryOf({ host: 5 }) as never), isInputError);
+  for (const status of [99, 600, 1.5, '200']) {
+    assert.throws(() => port.page('s1', queryOf({ status }) as never), isInputError, String(status));
+  }
+  assert.throws(() => port.page('s1', queryOf({ format: 'xml' }) as never), isInputError);
+  assert.throws(() => port.page('s1', queryOf({ format: 5 }) as never), isInputError);
+  assert.throws(() => port.page('s1', queryOf({ format: 'csv' }) as never), isInputError);
+  assert.throws(() => port.exportAudit('s1', queryOf({ format: null }) as never), isInputError);
+  assert.throws(() => port.exportAudit('s1', queryOf({ format: 'csv', cursor: 1 }) as never), isInputError);
+  assert.throws(() => port.exportAudit('s1', queryOf({ format: 'ndjson', limit: 7 }) as never), isInputError);
+  assert.throws(() => port.page('', queryOf() as never), isInputError);
+});
+
+test('Staff Proxy observability pages walk the retained audit window by cursor', () => {
+  const port = createStaffProxyObservabilityPort({ proxy: sourceOf({ audit: () => auditSamples() }) });
+  const snapshot = port.snapshot('s1') as { version: number; audit: unknown[] };
+  const first = normalizeObservabilityAuditPage(
+    port.page('s1', queryOf({ limit: 2 }) as never),
+  );
+  assert.equal(first.version, snapshot.version);
+  assert.equal(first.total, 6);
+  assert.equal(first.oldestSeq, 1);
+  assert.equal(first.newestSeq, 6);
+  assert.equal(first.nextCursor, '2');
+  assert.deepEqual(first.audit.map((row) => row.seq), [1, 2]);
+  assert.equal(first.audit[1]!.status, null);
+  assert.match(first.digest, /^[0-9a-f]{8}$/);
+
+  const second = normalizeObservabilityAuditPage(
+    port.page('s1', queryOf({ cursor: 2, limit: 2 }) as never),
+  );
+  assert.deepEqual(second.audit.map((row) => row.seq), [3, 4]);
+  assert.equal(second.nextCursor, '4');
+  assert.equal(second.total, 6);
+
+  const third = normalizeObservabilityAuditPage(
+    port.page('s1', queryOf({ cursor: 4, limit: 2 }) as never),
+  );
+  assert.deepEqual(third.audit.map((row) => row.seq), [5, 6]);
+  assert.equal(third.nextCursor, null);
+
+  const past = normalizeObservabilityAuditPage(
+    port.page('s1', queryOf({ cursor: 6, limit: 2 }) as never),
+  );
+  assert.deepEqual(past.audit, []);
+  assert.equal(past.nextCursor, null);
+  assert.equal(past.total, 6);
+  assert.equal(past.oldestSeq, 1);
+
+  const all = normalizeObservabilityAuditPage(
+    port.page('s1', queryOf({ cursor: 0, limit: 200 }) as never),
+  );
+  assert.deepEqual(all.audit.map((row) => row.seq), [1, 2, 3, 4, 5, 6]);
+  assert.equal(all.nextCursor, null);
+
+  // A page never advances the snapshot version: unchanged content keeps it 1.
+  assert.equal((port.snapshot('s1') as { version: number }).version, 1);
+
+  // An empty session has an empty window; trimming keeps monotonic seq.
+  const empty = normalizeObservabilityAuditPage(port.page('s9', queryOf() as never));
+  assert.deepEqual(empty.audit, []);
+  assert.equal(empty.oldestSeq, 0);
+  assert.equal(empty.newestSeq, 0);
+  assert.equal(empty.total, 0);
+  assert.equal(empty.nextCursor, null);
+  assert.equal(empty.version, 1);
+
+  const capped = createStaffProxyObservabilityPort({
+    proxy: sourceOf({ audit: () => auditSamples() }), maxRecords: 2,
+  });
+  const trimmed = normalizeObservabilityAuditPage(
+    capped.page('s1', queryOf({ cursor: 2, limit: 50 }) as never),
+  );
+  assert.deepEqual(trimmed.audit.map((row) => row.seq), [5, 6]);
+  assert.equal(trimmed.oldestSeq, 5);
+  assert.equal(trimmed.newestSeq, 6);
+  assert.equal(trimmed.total, 2);
+  assert.equal(trimmed.nextCursor, null);
+  assert.equal(trimmed.version, (capped.snapshot('s1') as { version: number }).version);
+});
+
+test('Staff Proxy observability pages apply the closed audit filters', () => {
+  const port = createStaffProxyObservabilityPort({ proxy: sourceOf({ audit: () => auditSamples() }) });
+  const seqsOf = (overrides: Record<string, unknown>): number[] =>
+    normalizeObservabilityAuditPage(port.page('s1', queryOf(overrides) as never))
+      .audit.map((row) => row.seq);
+  assert.deepEqual(seqsOf({}), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(seqsOf({ decision: 'deny' }), [2, 4]);
+  assert.deepEqual(seqsOf({ method: 'POST' }), [2, 5]);
+  assert.deepEqual(seqsOf({ host: 'other.example.test' }), [3]);
+  assert.deepEqual(seqsOf({ status: 200 }), [1, 3, 6]);
+  assert.deepEqual(seqsOf({ decision: 'deny', method: 'GET', host: 'api.example.test', status: 403 }), [4]);
+  assert.deepEqual(seqsOf({ method: 'DELETE' }), []);
+
+  const filtered = normalizeObservabilityAuditPage(
+    port.page('s1', queryOf({ decision: 'allow', cursor: 2, limit: 1 }) as never),
+  );
+  assert.deepEqual(filtered.audit.map((row) => row.seq), [3]);
+  assert.equal(filtered.total, 4);
+  assert.equal(filtered.nextCursor, '3');
+  assert.equal(filtered.oldestSeq, 1);
+  assert.equal(filtered.newestSeq, 6);
+});
+
+test('Staff Proxy observability exports CSV and NDJSON with RFC 4180 and formula safety', () => {
+  const port = createStaffProxyObservabilityPort({ proxy: sourceOf({ audit: () => auditSamples() }) });
+  const csv = normalizeObservabilityAuditExport(
+    port.exportAudit('s1', queryOf({ format: 'csv' }) as never),
+  );
+  assert.equal(csv.format, 'csv');
+  assert.equal(csv.rows, 6);
+  assert.equal(csv.version, (port.snapshot('s1') as { version: number }).version);
+  const lines = csv.body.split('\n');
+  assert.equal(lines.pop(), '');
+  assert.equal(lines.length, 7);
+  assert.equal(lines[0], 'seq,at,decision,method,host,path,status,attempts,retries,code');
+  assert.equal(lines[1], '1,1001,allow,GET,api.example.test,/v1/items,200,1,0,');
+  assert.equal(lines[2], `2,1002,deny,POST,api.example.test,/v1/items,,1,0,${API_SKILL_ERRORS.EGRESS_NOT_WHITELISTED}`);
+
+  const ndjson = normalizeObservabilityAuditExport(
+    port.exportAudit('s1', queryOf({ format: 'ndjson' }) as never),
+  );
+  assert.equal(ndjson.rows, 6);
+  const records = ndjson.body.split('\n');
+  assert.equal(records.pop(), '');
+  assert.equal(records.length, 6);
+  const firstRow = JSON.parse(records[0] as string) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(firstRow), [
+    'seq', 'at', 'decision', 'method', 'host', 'path', 'status', 'attempts', 'retries', 'code',
+  ]);
+  assert.equal(firstRow.seq, 1);
+  assert.equal((JSON.parse(records[1] as string) as { status: unknown }).status, null);
+
+  const filtered = normalizeObservabilityAuditExport(
+    port.exportAudit('s1', queryOf({ format: 'ndjson', decision: 'deny' }) as never),
+  );
+  assert.equal(filtered.rows, 2);
+  assert.equal(filtered.body.split('\n').length, 3);
+
+  const noneCsv = normalizeObservabilityAuditExport(
+    port.exportAudit('s1', queryOf({ format: 'csv', method: 'DELETE' }) as never),
+  );
+  assert.equal(noneCsv.rows, 0);
+  assert.equal(noneCsv.body, 'seq,at,decision,method,host,path,status,attempts,retries,code\n');
+  const noneNdjson = normalizeObservabilityAuditExport(
+    port.exportAudit('s1', queryOf({ format: 'ndjson', method: 'DELETE' }) as never),
+  );
+  assert.equal(noneNdjson.rows, 0);
+  assert.equal(noneNdjson.body, '');
+
+  // A crafted code exercises RFC 4180 quoting and the formula neutraliser.
+  const tricky = createStaffProxyObservabilityPort({
+    proxy: sourceOf({
+      audit: () => [
+        auditRow({ code: 'a,"b"', method: 'GET', host: 'api.example.test', url: 'https://api.example.test/x' }),
+        auditRow({ code: '=SUM(A1)', method: 'GET', host: 'api.example.test', url: 'https://api.example.test/y' }),
+        auditRow({ code: '-E_X', method: 'GET', host: 'api.example.test', url: 'https://api.example.test/z' }),
+        auditRow({ code: '@cmd', method: 'GET', host: 'api.example.test', url: 'https://api.example.test/w' }),
+      ],
+    }),
+  });
+  const escaped = normalizeObservabilityAuditExport(
+    tricky.exportAudit('s1', queryOf({ format: 'csv' }) as never),
+  );
+  const escapedLines = escaped.body.split('\n');
+  assert.match(escapedLines[1] as string, /,"a,""b"""$/);
+  assert.match(escapedLines[2] as string, /,'=SUM\(A1\)$/);
+  assert.match(escapedLines[3] as string, /,'-E_X$/);
+  assert.match(escapedLines[4] as string, /,'@cmd$/);
+});
+
+test('Staff Proxy observability pages and exports cross the gateway route with a live proxy', async () => {
+  let clock = 2000;
+  const now = () => {
+    clock += 10;
+    return clock;
+  };
+  const server = await withServer((_req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ ok: true }));
+  });
+  const policy = {
+    authorize: ({ url, method }: { url: string; method: string }) => {
+      const parsed = new URL(url);
+      const local = parsed.hostname === '127.0.0.1';
+      return {
+        allowed: local && method === 'GET',
+        via: 'whitelist',
+        host: parsed.hostname,
+        rule: { expiresAt: null, grantedBy: 'test:local' },
+      };
+    },
+  };
+  const proxy = createStaffProxy({
+    policy,
+    transport: makeTransport(),
+    credentials: { alice: fingerprintCredential('alice', 'good-token') },
+    now,
+    retry: { baseDelayMs: 0, throttleBaseDelayMs: 0, maxDelayMs: 0, jitterRatio: 0 },
+  });
+  try {
+    proxy.open({ sessionId: 's1', principal: 'alice', token: 'good-token' });
+    await proxy.call({ sessionId: 's1', method: 'GET', url: `http://127.0.0.1:${server.port}/one` });
+    await proxy.call({ sessionId: 's1', method: 'GET', url: `http://127.0.0.1:${server.port}/two` });
+    await assert.rejects(
+      proxy.call({ sessionId: 's1', method: 'GET', url: 'https://deny.example.com/three' }),
+      (error: unknown) => (error as { code?: string }).code === API_SKILL_ERRORS.EGRESS_NOT_WHITELISTED,
+    );
+    await proxy.call({ sessionId: 's1', method: 'GET', url: `http://127.0.0.1:${server.port}/four` });
+
+    const port = createStaffProxyObservabilityPort({ proxy });
+    const gateway = new Gateway({
+      views: new ViewRegistry(),
+      bus: new LinkageBus({ capacity: 8 }),
+      observability: port,
+    });
+    gateway.openSession('s1');
+    const httpServer = createGatewayServer({ gateway });
+    const listen = await httpServer.listen();
+    try {
+      const headers = { 'x-operon-session': 's1' };
+      const first = normalizeObservabilityAuditPage(await (await fetch(
+        `${listen.url}/gateway/observability?limit=2`, { headers },
+      )).json() as unknown);
+      assert.deepEqual(first.audit.map((row) => row.seq), [1, 2]);
+      assert.equal(first.nextCursor, '2');
+      assert.equal(first.total, 4);
+      assert.equal(first.oldestSeq, 1);
+      assert.equal(first.newestSeq, 4);
+
+      const second = normalizeObservabilityAuditPage(await (await fetch(
+        `${listen.url}/gateway/observability?limit=2&cursor=${first.nextCursor}`, { headers },
+      )).json() as unknown);
+      assert.deepEqual(second.audit.map((row) => row.seq), [3, 4]);
+      assert.equal(second.nextCursor, null);
+
+      const denied = normalizeObservabilityAuditPage(await (await fetch(
+        `${listen.url}/gateway/observability?decision=deny`, { headers },
+      )).json() as unknown);
+      assert.deepEqual(denied.audit.map((row) => row.seq), [3]);
+      assert.equal(denied.total, 1);
+      assert.equal(denied.audit[0]!.decision, 'deny');
+
+      const csv = normalizeObservabilityAuditExport(await (await fetch(
+        `${listen.url}/gateway/observability?format=csv&method=GET`, { headers },
+      )).json() as unknown);
+      assert.equal(csv.rows, 4);
+      assert.equal(csv.body.split('\n')[0], 'seq,at,decision,method,host,path,status,attempts,retries,code');
+
+      const ndjson = normalizeObservabilityAuditExport(await (await fetch(
+        `${listen.url}/gateway/observability?format=ndjson&host=deny.example.com`, { headers },
+      )).json() as unknown);
+      assert.equal(ndjson.rows, 1);
+      assert.equal((JSON.parse(ndjson.body.trim()) as { host: string }).host, 'deny.example.com');
+
+      const mixed = await fetch(`${listen.url}/gateway/observability?format=csv&limit=1`, { headers });
+      assert.equal(mixed.status, 400);
+      assert.equal((await mixed.json() as { code: string }).code, 'E_GATEWAY_OBSERVABILITY_QUERY');
+      const badCursor = await fetch(`${listen.url}/gateway/observability?cursor=x`, { headers });
+      assert.equal(badCursor.status, 400);
+    } finally {
+      await httpServer.close();
+    }
   } finally {
     await server.close();
   }

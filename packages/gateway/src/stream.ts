@@ -22,7 +22,7 @@
 
 import {
   CAPABILITIES, OAUTH_PROTECTED_RESOURCE_PATH, buildBearerChallenge, normalizeProtectedResourceMetadata,
-  normalizeScopes, protectedResourceMetadataUrl,
+  normalizeScopes, protectedResourceMetadataUrl, normalizeObservabilityQuery,
 } from '@agentix-e/operon-specs';
 import type { AuthChallengeError, ProtectedResourceInput, ProtectedResourceMetadata } from '@agentix-e/operon-specs';
 import { digestOf } from './hash.js';
@@ -140,6 +140,8 @@ export interface GatewayRequest {
   path?: unknown;
   headers?: Record<string, string | undefined>;
   body?: unknown;
+  /** Parsed URL query: one string per key, or an array for a repeated key. */
+  query?: Record<string, string | readonly string[]>;
 }
 
 export interface GatewayResponse {
@@ -428,7 +430,7 @@ export class Gateway {
     return { status: response.status, body: response.body };
   }
 
-  handle({ method, path, headers = {}, body = null }: GatewayRequest = {}): GatewayResponse {
+  handle({ method, path, headers = {}, body = null, query }: GatewayRequest = {}): GatewayResponse {
     if (!this.enabled) return { status: 404, body: { code: STREAM_ERRORS.DISABLED } };
     if (typeof path !== 'string' || !path.startsWith('/gateway/')) {
       if (method === 'GET' && path === OAUTH_PROTECTED_RESOURCE_PATH && this.protectedResource !== null) {
@@ -474,14 +476,16 @@ export class Gateway {
       }
       const port = this.#observability;
       if (port === null) return { status: 501, body: { code: OBSERVABILITY_ERRORS.UNWIRED } };
-      let snapshot: unknown;
-      try {
-        snapshot = port.snapshot(sessionId);
-      } catch {
-        return { status: 500, body: { code: STREAM_ERRORS.INTERNAL } };
+      if (query === undefined || Object.keys(query).length === 0) {
+        return this.#observabilityAnswer(() => port.snapshot(sessionId));
       }
-      if (!isPlainObject(snapshot)) return { status: 500, body: { code: STREAM_ERRORS.INTERNAL } };
-      return { status: 200, body: snapshot };
+      const normalized = normalizeObservabilityQuery(query);
+      if (normalized === null) return { status: 400, body: { code: OBSERVABILITY_ERRORS.QUERY } };
+      const answer = normalized.format === null ? port.page : port.exportAudit;
+      if (typeof answer !== 'function') {
+        return { status: 501, body: { code: OBSERVABILITY_ERRORS.QUERY_UNWIRED } };
+      }
+      return this.#observabilityAnswer(() => answer.call(port, sessionId, normalized));
     }
 
     if (method === 'GET' && path === '/gateway/stream') {
@@ -510,6 +514,18 @@ export class Gateway {
       return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
     }
     return { status: 404, body: { code: STREAM_ERRORS.ROUTE } };
+  }
+
+  /** One port answer: a throwing or non-object value is an internal refusal. */
+  #observabilityAnswer(read: () => unknown): GatewayResponse {
+    let value: unknown;
+    try {
+      value = read();
+    } catch {
+      return { status: 500, body: { code: STREAM_ERRORS.INTERNAL } };
+    }
+    if (!isPlainObject(value)) return { status: 500, body: { code: STREAM_ERRORS.INTERNAL } };
+    return { status: 200, body: value };
   }
 
   /**

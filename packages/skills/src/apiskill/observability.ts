@@ -1,16 +1,23 @@
 // Staff Proxy observability: a host-side port that projects the proxy's real
 // metrics, credential audit trail and egress audit log into the closed
-// `operon.playground.observability/v1` snapshot a gateway route serves.
+// `operon.playground.observability/v1` snapshot a gateway route serves, plus
+// the cursor-addressed audit page and the text export of the same trail.
 //
 // The proxy keeps raw tokens out of every record; this adapter keeps the same
 // rule for the wire and additionally refuses text shaped like a credential.
 // Snapshots are versioned per session: unchanged content returns the identical
 // versioned snapshot, and changed content increments the version by one, so a
-// browser client never sees two different snapshots under one version.
+// browser client never sees two different snapshots under one version. Pages
+// and exports read the same current state (and therefore the same version)
+// without advancing it.
 
 import {
   OBSERVABILITY_SCHEMA, OBSERVABILITY_LIMIT, OBSERVABILITY_STATUSES, OBSERVABILITY_METRIC_KEYS,
+  OBSERVABILITY_DECISIONS, OBSERVABILITY_PAGE_SCHEMA, OBSERVABILITY_EXPORT_SCHEMA,
+  OBSERVABILITY_EXPORT_FORMATS, OBSERVABILITY_QUERY_KEYS, OBSERVABILITY_PAGE_LIMIT_DEFAULT,
+  OBSERVABILITY_PAGE_LIMIT_MAX, OBSERVABILITY_AUDIT_COLUMNS,
 } from '@agentix-e/operon-specs';
+import type { ObservabilityQuery } from '@agentix-e/operon-specs';
 import { hash } from '../hash.js';
 import {
   API_SKILL_ERRORS, ApiSkillError, deepFreeze, inputError, isObject,
@@ -29,6 +36,8 @@ export interface StaffProxyObservabilityOptions {
 
 export interface StaffProxyObservabilityPort {
   snapshot(sessionId: string): Readonly<Record<string, unknown>>;
+  page(sessionId: string, query: ObservabilityQuery): Readonly<Record<string, unknown>>;
+  exportAudit(sessionId: string, query: ObservabilityQuery): Readonly<Record<string, unknown>>;
 }
 
 // Mirrors the closed snapshot validator in Playground. Both copies are
@@ -238,6 +247,96 @@ function buildAudit(
   return Object.freeze(rows.slice(-maxRecords));
 }
 
+function queryObjectOf(value: unknown): Record<string, unknown> {
+  if (!isObject(value)) throw inputError('observability query must be an object');
+  const keys = Object.keys(value);
+  const closed = OBSERVABILITY_QUERY_KEYS as readonly string[];
+  if (keys.length !== closed.length || closed.some((key) => !Object.prototype.hasOwnProperty.call(value, key))) {
+    throw inputError('observability query carries exactly its closed fields');
+  }
+  return value;
+}
+
+/**
+ * Validate the closed query a page or export request carries. The gateway
+ * normalises the URL query first; this guard keeps the port safe when called
+ * directly and refuses a query whose shape disagrees with the operation.
+ */
+function observabilityQueryOf(value: unknown, options: { exportAudit: boolean }): ObservabilityQuery {
+  const raw = queryObjectOf(value);
+  const cursor = raw.cursor;
+  if (cursor !== null && (typeof cursor !== 'number' || !Number.isSafeInteger(cursor) || cursor < 0)) {
+    throw inputError('observability query cursor is null or a non-negative safe integer');
+  }
+  const limit = raw.limit;
+  if (typeof limit !== 'number' || !Number.isInteger(limit)
+    || limit < 1 || limit > OBSERVABILITY_PAGE_LIMIT_MAX) {
+    throw inputError(`observability query limit is an integer in [1, ${OBSERVABILITY_PAGE_LIMIT_MAX}]`);
+  }
+  const decision = raw.decision;
+  if (decision !== null && !(OBSERVABILITY_DECISIONS as readonly unknown[]).includes(decision)) {
+    throw inputError('observability query decision is allow, deny or null');
+  }
+  const method = raw.method;
+  if (method !== null && (typeof method !== 'string' || !METHOD.test(method))) {
+    throw inputError('observability query method is an uppercase HTTP method or null');
+  }
+  const host = raw.host;
+  if (host !== null && (typeof host !== 'string' || !HOST.test(host))) {
+    throw inputError('observability query host is a hostname or address or null');
+  }
+  const status = raw.status;
+  if (status !== null && (typeof status !== 'number' || !Number.isInteger(status)
+    || status < 100 || status > 599)) {
+    throw inputError('observability query status is an HTTP status code or null');
+  }
+  const format = raw.format;
+  if (format !== null && !(OBSERVABILITY_EXPORT_FORMATS as readonly unknown[]).includes(format)) {
+    throw inputError('observability query format is csv, ndjson or null');
+  }
+  if (options.exportAudit) {
+    if (format === null || cursor !== null || limit !== OBSERVABILITY_PAGE_LIMIT_DEFAULT) {
+      throw inputError('an observability export query carries a format, no cursor and the default limit');
+    }
+  } else if (format !== null) {
+    throw inputError('an observability page query carries no format');
+  }
+  return value as ObservabilityQuery;
+}
+
+function filterAudit(
+  audit: readonly Readonly<AuditRow>[],
+  query: ObservabilityQuery,
+): ReadonlyArray<Readonly<AuditRow>> {
+  return audit.filter((row) => (query.decision === null || row.decision === query.decision)
+    && (query.method === null || row.method === query.method)
+    && (query.host === null || row.host === query.host)
+    && (query.status === null || row.status === query.status));
+}
+
+function csvField(value: unknown): string {
+  if (value === null) return '';
+  const text = String(value);
+  // A spreadsheet that opens the export must not evaluate a cell as a
+  // formula; a leading quote neutralises it before RFC 4180 quoting.
+  const safe = /^[=+\-@]/.test(text) ? `'${text}` : text;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+function auditCsv(rows: readonly Readonly<AuditRow>[]): string {
+  const lines = [OBSERVABILITY_AUDIT_COLUMNS.join(',')];
+  for (const row of rows) {
+    lines.push(OBSERVABILITY_AUDIT_COLUMNS.map((column) => csvField(row[column])).join(','));
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+function auditNdjson(rows: readonly Readonly<AuditRow>[]): string {
+  let body = '';
+  for (const row of rows) body += `${JSON.stringify(row)}\n`;
+  return body;
+}
+
 function isObservabilitySource(value: unknown): value is StaffProxyObservabilitySource {
   return isObject(value)
     && typeof value.metrics === 'function'
@@ -245,11 +344,22 @@ function isObservabilitySource(value: unknown): value is StaffProxyObservability
     && typeof value.audit === 'function';
 }
 
+interface SessionObservability {
+  readonly version: number;
+  readonly digest: string;
+  readonly snapshot: Readonly<Record<string, unknown>>;
+  readonly audit: readonly Readonly<AuditRow>[];
+}
+
 /**
- * Create the `snapshot(sessionId)` port a gateway's `observability` option
- * expects, backed by one live Staff Proxy. `maxRecords` bounds each table in
- * one snapshot (`1..200`, default 200); audit rows keep their monotonic
- * session sequence numbers when older rows are trimmed.
+ * Create the observability port a gateway's `observability` option expects,
+ * backed by one live Staff Proxy: `snapshot(sessionId)` returns the closed
+ * snapshot, `page(sessionId, query)` a cursor-addressed audit page and
+ * `exportAudit(sessionId, query)` the filtered trail serialised as CSV or
+ * NDJSON. `maxRecords` bounds the retained window in one snapshot (`1..200`,
+ * default 200); audit rows keep their monotonic session sequence numbers when
+ * older rows are trimmed, so a cursor resuming before the retained window is
+ * visible to the client as `oldestSeq`.
  */
 export function createStaffProxyObservabilityPort(options: unknown): StaffProxyObservabilityPort {
   if (!isObject(options)) throw inputError('observability port needs an options object');
@@ -257,39 +367,74 @@ export function createStaffProxyObservabilityPort(options: unknown): StaffProxyO
   if (!isObservabilitySource(proxy)) {
     throw inputError('observability port needs metrics, credentialAudit and audit');
   }
-  const { maxRecords = OBSERVABILITY_LIMIT } = options;
-  if (typeof maxRecords !== 'number' || !Number.isInteger(maxRecords)
-    || maxRecords < 1 || maxRecords > OBSERVABILITY_LIMIT) {
+  const source: StaffProxyObservabilitySource = proxy;
+  const configured = options.maxRecords === undefined ? OBSERVABILITY_LIMIT : options.maxRecords;
+  if (typeof configured !== 'number' || !Number.isInteger(configured)
+    || configured < 1 || configured > OBSERVABILITY_LIMIT) {
     throw inputError(`maxRecords must be an integer in [1, ${OBSERVABILITY_LIMIT}]`);
   }
-  const states = new Map<string, {
-    version: number;
-    digest: string;
-    snapshot: Readonly<Record<string, unknown>>;
-  }>();
+  const maxRecords: number = configured;
+  const states = new Map<string, SessionObservability>();
+
+  function current(sessionId: unknown): SessionObservability {
+    if (typeof sessionId !== 'string' || sessionId === '') {
+      throw inputError('observability snapshot needs a non-empty session id');
+    }
+    const metrics = readMetrics(source);
+    const credentials = buildCredentials(
+      recordsOf(source.credentialAudit(), 'credentialAudit'), sessionId, maxRecords,
+    );
+    const audit = buildAudit(recordsOf(source.audit(), 'audit'), sessionId, maxRecords);
+    const digest = hash({ metrics, credentials, audit });
+    const previous = states.get(sessionId);
+    if (previous !== undefined && previous.digest === digest) return previous;
+    const version = previous === undefined ? 1 : previous.version + 1;
+    const snapshot = deepFreeze({
+      schema: OBSERVABILITY_SCHEMA,
+      version,
+      metrics,
+      credentials,
+      audit,
+    });
+    const state: SessionObservability = { version, digest, snapshot, audit };
+    states.set(sessionId, state);
+    return state;
+  }
+
   const port: StaffProxyObservabilityPort = {
-    snapshot: (sessionId: unknown): Readonly<Record<string, unknown>> => {
-      if (typeof sessionId !== 'string' || sessionId === '') {
-        throw inputError('observability snapshot needs a non-empty session id');
-      }
-      const metrics = readMetrics(proxy);
-      const credentials = buildCredentials(
-        recordsOf(proxy.credentialAudit(), 'credentialAudit'), sessionId, maxRecords,
-      );
-      const audit = buildAudit(recordsOf(proxy.audit(), 'audit'), sessionId, maxRecords);
-      const digest = hash({ metrics, credentials, audit });
-      const previous = states.get(sessionId);
-      if (previous !== undefined && previous.digest === digest) return previous.snapshot;
-      const version = previous === undefined ? 1 : previous.version + 1;
-      const snapshot = deepFreeze({
-        schema: OBSERVABILITY_SCHEMA,
-        version,
-        metrics,
-        credentials,
-        audit,
+    snapshot: (sessionId: string): Readonly<Record<string, unknown>> => current(sessionId).snapshot,
+    page: (sessionId: string, query: ObservabilityQuery): Readonly<Record<string, unknown>> => {
+      const state = current(sessionId);
+      const parsed = observabilityQueryOf(query, { exportAudit: false });
+      const matching = filterAudit(state.audit, parsed);
+      const cursor = parsed.cursor;
+      const after = cursor === null ? matching : matching.filter((row) => row.seq > cursor);
+      const rows = after.slice(0, parsed.limit);
+      const nextCursor = after.length > rows.length ? String(rows[rows.length - 1]!.seq) : null;
+      const oldest = state.audit[0];
+      const newest = state.audit[state.audit.length - 1];
+      return deepFreeze({
+        schema: OBSERVABILITY_PAGE_SCHEMA,
+        version: state.version,
+        total: matching.length,
+        oldestSeq: oldest === undefined ? 0 : oldest.seq,
+        newestSeq: newest === undefined ? 0 : newest.seq,
+        nextCursor,
+        audit: rows,
       });
-      states.set(sessionId, { version, digest, snapshot });
-      return snapshot;
+    },
+    exportAudit: (sessionId: string, query: ObservabilityQuery): Readonly<Record<string, unknown>> => {
+      const state = current(sessionId);
+      const parsed = observabilityQueryOf(query, { exportAudit: true });
+      const rows = filterAudit(state.audit, parsed);
+      const format = parsed.format as 'csv' | 'ndjson';
+      return deepFreeze({
+        schema: OBSERVABILITY_EXPORT_SCHEMA,
+        version: state.version,
+        format,
+        rows: rows.length,
+        body: format === 'csv' ? auditCsv(rows) : auditNdjson(rows),
+      });
     },
   };
   return Object.freeze(port);

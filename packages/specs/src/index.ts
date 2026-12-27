@@ -3168,3 +3168,97 @@ export const OBSERVABILITY_METRIC_KEYS = Object.freeze([
   'budgetBlocked', 'recovered', 'exhausted', 'writesNotRetried', 'transportErrors',
   'backoffMs', 'retryTokens', 'retryBudgetCapacity',
 ] as const);
+
+// ── Observability audit query, page and export vocabulary ─────────────────
+// A snapshot is bounded; an audit trail can outgrow one page. These closed
+// names describe the cursor-addressed audit page and the text export the host
+// port serves through the gateway route, plus the pure query normaliser the
+// gateway (from the URL query) and the browser client (from its request
+// object) both call, so neither side invents its own query dialect.
+
+export const OBSERVABILITY_PAGE_SCHEMA = 'operon.playground.observability.audit-page/v1' as const;
+export const OBSERVABILITY_EXPORT_SCHEMA = 'operon.playground.observability.audit-export/v1' as const;
+export const OBSERVABILITY_QUERY_KEYS = Object.freeze([
+  'cursor', 'limit', 'decision', 'method', 'host', 'status', 'format',
+] as const);
+export const OBSERVABILITY_EXPORT_FORMATS = Object.freeze(['csv', 'ndjson'] as const);
+export const OBSERVABILITY_PAGE_LIMIT_DEFAULT = 50;
+export const OBSERVABILITY_PAGE_LIMIT_MAX = OBSERVABILITY_LIMIT;
+export const OBSERVABILITY_AUDIT_COLUMNS = Object.freeze([
+  'seq', 'at', 'decision', 'method', 'host', 'path', 'status', 'attempts', 'retries', 'code',
+] as const);
+
+export type ObservabilityDecision = (typeof OBSERVABILITY_DECISIONS)[number];
+export type ObservabilityExportFormat = (typeof OBSERVABILITY_EXPORT_FORMATS)[number];
+
+export interface ObservabilityQuery {
+  readonly cursor: number | null;
+  readonly limit: number;
+  readonly decision: ObservabilityDecision | null;
+  readonly method: string | null;
+  readonly host: string | null;
+  readonly status: number | null;
+  readonly format: ObservabilityExportFormat | null;
+}
+
+const OBSERVABILITY_CURSOR_TEXT = /^(?:0|[1-9][0-9]*)$/;
+const OBSERVABILITY_LIMIT_TEXT = /^[1-9][0-9]*$/;
+const OBSERVABILITY_METHOD_TEXT = /^[A-Z]{2,10}$/;
+const OBSERVABILITY_HOST_TEXT = /^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?|\[[0-9a-fA-F:]+\])$/;
+const OBSERVABILITY_STATUS_TEXT = /^[1-5][0-9]{2}$/;
+
+/**
+ * Normalise a wire observability query (a flat record of single-string
+ * values) into the closed query a host port accepts, or `null` when the
+ * record is repeated, unknown, malformed, or mixes an export format with a
+ * cursor or an explicit limit.
+ */
+export function normalizeObservabilityQuery(input: unknown): ObservabilityQuery | null {
+  if (!isPlainObject(input)) return null;
+  for (const key of Object.keys(input)) {
+    if (!(OBSERVABILITY_QUERY_KEYS as readonly string[]).includes(key)) return null;
+    if (typeof input[key] !== 'string') return null;
+  }
+  const raw = input as Record<string, string>;
+  let format: ObservabilityExportFormat | null = null;
+  if (raw.format !== undefined) {
+    if (!(OBSERVABILITY_EXPORT_FORMATS as readonly string[]).includes(raw.format)) return null;
+    format = raw.format as ObservabilityExportFormat;
+  }
+  if (format !== null && (raw.cursor !== undefined || raw.limit !== undefined)) return null;
+  let cursor: number | null = null;
+  if (raw.cursor !== undefined) {
+    if (!OBSERVABILITY_CURSOR_TEXT.test(raw.cursor)) return null;
+    const parsed = Number(raw.cursor);
+    if (!Number.isSafeInteger(parsed)) return null;
+    cursor = parsed;
+  }
+  let limit = OBSERVABILITY_PAGE_LIMIT_DEFAULT;
+  if (raw.limit !== undefined) {
+    if (!OBSERVABILITY_LIMIT_TEXT.test(raw.limit)) return null;
+    const parsed = Number(raw.limit);
+    if (parsed > OBSERVABILITY_PAGE_LIMIT_MAX) return null;
+    limit = parsed;
+  }
+  let decision: ObservabilityDecision | null = null;
+  if (raw.decision !== undefined) {
+    if (!(OBSERVABILITY_DECISIONS as readonly string[]).includes(raw.decision)) return null;
+    decision = raw.decision as ObservabilityDecision;
+  }
+  let method: string | null = null;
+  if (raw.method !== undefined) {
+    if (!OBSERVABILITY_METHOD_TEXT.test(raw.method)) return null;
+    method = raw.method;
+  }
+  let host: string | null = null;
+  if (raw.host !== undefined) {
+    if (!OBSERVABILITY_HOST_TEXT.test(raw.host)) return null;
+    host = raw.host;
+  }
+  let status: number | null = null;
+  if (raw.status !== undefined) {
+    if (!OBSERVABILITY_STATUS_TEXT.test(raw.status)) return null;
+    status = Number(raw.status);
+  }
+  return Object.freeze({ cursor, limit, decision, method, host, status, format });
+}

@@ -15,7 +15,7 @@
 //   Bus:        createSelectionClient, SELECTION_ACTION
 //   Entries:    createBuildEntry, createLearnEntry, createImportEntry, createImproveEntry
 //   Observability: normalizeObservability, buildObservabilityModel, buildObservabilityPanel,
-//               createObservabilityClient
+//               createObservabilityClient, normalizeObservabilityAuditPage, normalizeObservabilityAuditExport
 //   Content:    canonical, digest
 
 export { PLAYGROUND_ERRORS, PlaygroundError } from './errors.js';
@@ -65,7 +65,11 @@ export {
 export {
   OBSERVABILITY_SCHEMA, OBSERVABILITY_PATH, OBSERVABILITY_LIMIT, OBSERVABILITY_STATUSES,
   OBSERVABILITY_DECISIONS, OBSERVABILITY_METRIC_KEYS,
+  OBSERVABILITY_PAGE_SCHEMA, OBSERVABILITY_EXPORT_SCHEMA, OBSERVABILITY_EXPORT_FORMATS,
+  OBSERVABILITY_QUERY_KEYS, OBSERVABILITY_PAGE_LIMIT_DEFAULT, OBSERVABILITY_PAGE_LIMIT_MAX,
+  OBSERVABILITY_AUDIT_COLUMNS, normalizeObservabilityQuery,
   normalizeObservability, buildObservabilityModel, buildObservabilityPanel, createObservabilityClient,
+  normalizeObservabilityAuditPage, normalizeObservabilityAuditExport,
 } from './observability.js';
 
 export type * from './types.js';

@@ -15,21 +15,30 @@
 import {
   OBSERVABILITY_SCHEMA, OBSERVABILITY_LIMIT, OBSERVABILITY_STATUSES,
   OBSERVABILITY_DECISIONS, OBSERVABILITY_METRIC_KEYS,
+  OBSERVABILITY_PAGE_SCHEMA, OBSERVABILITY_EXPORT_SCHEMA, OBSERVABILITY_EXPORT_FORMATS,
+  OBSERVABILITY_QUERY_KEYS, OBSERVABILITY_PAGE_LIMIT_DEFAULT, OBSERVABILITY_PAGE_LIMIT_MAX,
+  OBSERVABILITY_AUDIT_COLUMNS, normalizeObservabilityQuery,
 } from '@agentix-e/operon-specs';
+import type { ObservabilityQuery } from '@agentix-e/operon-specs';
 import { PLAYGROUND_ERRORS, fail } from './errors.js';
 import { isInteger, isNonEmptyString, isPlainObject, isUnknownArray } from './guards.js';
 import type { Dict } from './guards.js';
 import { digest } from './hash.js';
 import { assertSessionHandle } from './http.js';
 import type {
-  ObservabilityAudit, ObservabilityClient, ObservabilityClientOptions, ObservabilityCounts,
-  ObservabilityCredential, ObservabilityCredentialStatus, ObservabilityDecision, ObservabilityMetrics,
-  ObservabilityModel, ObservabilitySnapshot, RenderElement, RenderNode, Transport, TransportRequest,
+  ObservabilityAudit, ObservabilityAuditExport, ObservabilityAuditPage, ObservabilityAuditWalk,
+  ObservabilityClient, ObservabilityClientOptions, ObservabilityCounts, ObservabilityCredential,
+  ObservabilityCredentialStatus, ObservabilityDecision, ObservabilityExportFormat,
+  ObservabilityExportRequest, ObservabilityMetrics, ObservabilityModel, ObservabilityPageRequest,
+  ObservabilitySnapshot, RenderElement, RenderNode, Transport, TransportRequest,
 } from './types.js';
 
 export {
   OBSERVABILITY_SCHEMA, OBSERVABILITY_LIMIT, OBSERVABILITY_STATUSES,
   OBSERVABILITY_DECISIONS, OBSERVABILITY_METRIC_KEYS,
+  OBSERVABILITY_PAGE_SCHEMA, OBSERVABILITY_EXPORT_SCHEMA, OBSERVABILITY_EXPORT_FORMATS,
+  OBSERVABILITY_QUERY_KEYS, OBSERVABILITY_PAGE_LIMIT_DEFAULT, OBSERVABILITY_PAGE_LIMIT_MAX,
+  OBSERVABILITY_AUDIT_COLUMNS, normalizeObservabilityQuery,
 };
 export const OBSERVABILITY_PATH = '/gateway/observability' as const;
 
@@ -46,6 +55,13 @@ const CREDENTIAL_COLUMNS = Object.freeze([
 const AUDIT_COLUMNS = Object.freeze([
   'seq', 'decision', 'method', 'host', 'path', 'status', 'attempts', 'retries', 'code',
 ]);
+const AUDIT_PAGE_KEYS = Object.freeze([
+  'schema', 'version', 'total', 'oldestSeq', 'newestSeq', 'nextCursor', 'audit',
+]);
+const AUDIT_EXPORT_KEYS = Object.freeze(['schema', 'version', 'format', 'rows', 'body']);
+const PAGE_REQUEST_KEYS = Object.freeze(['cursor', 'limit', 'decision', 'method', 'host', 'status']);
+const EXPORT_REQUEST_KEYS = Object.freeze(['format', 'decision', 'method', 'host', 'status']);
+const DECIMAL_CURSOR = /^(?:0|[1-9][0-9]*)$/;
 
 // Anything that looks like a bearer credential is refused wherever it appears
 // in a string field. A fingerprint is the only credential-derived value that
@@ -278,6 +294,99 @@ export function buildObservabilityModel(
   return Object.freeze({ snapshot, counts });
 }
 
+/**
+ * Validate one cursor-addressed audit page: closed keys, strictly ascending
+ * row sequence numbers inside the retained window declared by `oldestSeq` and
+ * `newestSeq`, and a `nextCursor` that names the last row of a page that
+ * leaves rows behind. The digest covers the canonical page content.
+ */
+export function normalizeObservabilityAuditPage(payload: unknown): ObservabilityAuditPage {
+  if (!isPlainObject(payload)) invalid('an observability audit page is an object');
+  exactKeys(payload, AUDIT_PAGE_KEYS, 'audit page');
+  if (payload.schema !== OBSERVABILITY_PAGE_SCHEMA) {
+    invalid(`audit page.schema must be ${OBSERVABILITY_PAGE_SCHEMA}`, { schema: payload.schema ?? null });
+  }
+  const version = nonNegative(payload.version, 'audit page.version');
+  const total = nonNegative(payload.total, 'audit page.total');
+  const oldestSeq = nonNegative(payload.oldestSeq, 'audit page.oldestSeq');
+  const newestSeq = nonNegative(payload.newestSeq, 'audit page.newestSeq');
+  if ((oldestSeq === 0) !== (newestSeq === 0) || oldestSeq > newestSeq) {
+    invalid('audit page oldestSeq and newestSeq bound one retained window', { oldestSeq, newestSeq });
+  }
+  const rawAudit = payload.audit;
+  if (!isUnknownArray(rawAudit) || rawAudit.length > OBSERVABILITY_LIMIT) {
+    invalid(`audit page.audit is an array of at most ${OBSERVABILITY_LIMIT} rows`);
+  }
+  const rows: ObservabilityAudit[] = [];
+  for (const [index, row] of rawAudit.entries()) {
+    const parsed = parseAudit(row, index);
+    const previous = rows[rows.length - 1];
+    if (previous !== undefined && parsed.seq <= previous.seq) {
+      invalid('audit page rows are ordered by strictly ascending seq', { index });
+    }
+    rows.push(parsed);
+  }
+  const earliest = rows[0];
+  const latest = rows[rows.length - 1];
+  if (rows.length > total) invalid('audit page.total cannot be smaller than the rows it carries');
+  if (earliest !== undefined && (earliest.seq < oldestSeq || (latest as ObservabilityAudit).seq > newestSeq)) {
+    invalid('audit page rows lie inside the retained window', { oldestSeq, newestSeq });
+  }
+  const nextCursor = payload.nextCursor;
+  if (nextCursor !== null) {
+    if (typeof nextCursor !== 'string' || !DECIMAL_CURSOR.test(nextCursor)) {
+      invalid('audit page.nextCursor is a decimal cursor or null');
+    }
+    if (latest === undefined || nextCursor !== String(latest.seq) || total <= rows.length) {
+      invalid('audit page.nextCursor names the last row of a page that leaves rows behind');
+    }
+  }
+  const audit = Object.freeze(rows);
+  const content = {
+    schema: OBSERVABILITY_PAGE_SCHEMA,
+    version,
+    total,
+    oldestSeq,
+    newestSeq,
+    nextCursor,
+    audit,
+  };
+  return Object.freeze({ ...content, digest: digest(content) });
+}
+
+/**
+ * Validate one audit export document: closed keys, a known format, and a
+ * newline-terminated body whose record count and CSV header agree with
+ * `rows` and the closed audit column order.
+ */
+export function normalizeObservabilityAuditExport(payload: unknown): ObservabilityAuditExport {
+  if (!isPlainObject(payload)) invalid('an observability audit export is an object');
+  exactKeys(payload, AUDIT_EXPORT_KEYS, 'audit export');
+  if (payload.schema !== OBSERVABILITY_EXPORT_SCHEMA) {
+    invalid(`audit export.schema must be ${OBSERVABILITY_EXPORT_SCHEMA}`, { schema: payload.schema ?? null });
+  }
+  const version = nonNegative(payload.version, 'audit export.version');
+  const format = payload.format;
+  if (typeof format !== 'string' || !(OBSERVABILITY_EXPORT_FORMATS as readonly string[]).includes(format)) {
+    invalid('audit export.format is csv or ndjson', { format: format ?? null });
+  }
+  const rows = nonNegative(payload.rows, 'audit export.rows');
+  const body = payload.body;
+  if (typeof body !== 'string' || (body !== '' && !body.endsWith('\n'))) {
+    invalid('audit export.body is a text document terminated by a newline');
+  }
+  const lines = body === '' ? [] : body.slice(0, -1).split('\n');
+  if (lines.length !== (format === 'csv' ? rows + 1 : rows)) {
+    invalid('audit export.body carries one record per exported row', { rows, lines: lines.length });
+  }
+  if (format === 'csv' && lines[0] !== OBSERVABILITY_AUDIT_COLUMNS.join(',')) {
+    invalid('an audit CSV export starts with its column header', { header: lines[0] });
+  }
+  const exported: ObservabilityExportFormat = format as ObservabilityExportFormat;
+  const content = { schema: OBSERVABILITY_EXPORT_SCHEMA, version, format: exported, rows, body };
+  return Object.freeze({ ...content, digest: digest(content) });
+}
+
 function element(tag: string, attrs: Record<string, string>, children: readonly RenderNode[]): RenderElement {
   return Object.freeze({
     kind: 'element',
@@ -393,6 +502,41 @@ export function buildObservabilityPanel(
   ]);
 }
 
+function queryRecordOf(input: unknown, kind: 'page' | 'export'): Record<string, string> {
+  if (input === undefined) return {};
+  if (!isPlainObject(input)) invalid(`an observability ${kind} request is an object`);
+  const allowed: readonly string[] = kind === 'export' ? EXPORT_REQUEST_KEYS : PAGE_REQUEST_KEYS;
+  const raw: Record<string, string> = {};
+  for (const key of Object.keys(input)) {
+    if (!allowed.includes(key)) invalid(`an observability ${kind} request does not accept ${key}`);
+    const value = input[key];
+    if (value === undefined || value === null) continue;
+    if (key === 'limit' || key === 'status') {
+      if (!isInteger(value)) invalid(`observability ${kind} ${key} is an integer`);
+      raw[key] = String(value);
+    } else if (typeof value === 'string') {
+      raw[key] = value;
+    } else {
+      invalid(`observability ${kind} ${key} is a string`);
+    }
+  }
+  return raw;
+}
+
+function queryStringOf(query: ObservabilityQuery): string {
+  const pairs: string[] = [];
+  if (query.cursor !== null) pairs.push(`cursor=${query.cursor}`);
+  if (query.format === null && query.limit !== OBSERVABILITY_PAGE_LIMIT_DEFAULT) {
+    pairs.push(`limit=${query.limit}`);
+  }
+  if (query.decision !== null) pairs.push(`decision=${query.decision}`);
+  if (query.method !== null) pairs.push(`method=${query.method}`);
+  if (query.host !== null) pairs.push(`host=${encodeURIComponent(query.host)}`);
+  if (query.status !== null) pairs.push(`status=${query.status}`);
+  if (query.format !== null) pairs.push(`format=${query.format}`);
+  return pairs.length === 0 ? '' : `?${pairs.join('&')}`;
+}
+
 /**
  * The browser client for the gateway observability route. `refresh()` is
  * single-flight (concurrent callers share one request) and monotonic in
@@ -441,8 +585,67 @@ export function createObservabilityClient(options: ObservabilityClientOptions): 
     return pending;
   }
 
+  async function page(input?: ObservabilityPageRequest): Promise<ObservabilityAuditPage> {
+    const raw = queryRecordOf(input, 'page');
+    const query = normalizeObservabilityQuery(raw);
+    if (query === null) invalid('the observability page query is invalid');
+    const request: TransportRequest = { method: 'GET', path: `${path as string}${queryStringOf(query)}` };
+    if (session !== null) request.session = session;
+    const loaded = normalizeObservabilityAuditPage(await client.request(request));
+    const cursor = query.cursor;
+    if (cursor !== null) {
+      if (loaded.oldestSeq > 0 && cursor + 1 < loaded.oldestSeq) {
+        invalid('the retained audit window no longer covers the cursor', {
+          cursor, oldestSeq: loaded.oldestSeq,
+        });
+      }
+      const first = loaded.audit[0];
+      if (first !== undefined && first.seq <= cursor) {
+        invalid('the audit page repeats rows at or before the cursor', { cursor, seq: first.seq });
+      }
+    }
+    return loaded;
+  }
+
+  async function collectAudit(input: ObservabilityAuditWalk = {}): Promise<readonly ObservabilityAudit[]> {
+    const request: unknown = input;
+    if (!isPlainObject(request)) invalid('an audit walk request is an object');
+    const { maxPages = 40, ...filters } = input;
+    if (!isInteger(maxPages) || maxPages < 1 || maxPages > 200) {
+      invalid('audit walk maxPages is an integer in [1, 200]');
+    }
+    const collected: ObservabilityAudit[] = [];
+    let cursor: string | null = filters.cursor ?? null;
+    for (let pages = 1; pages <= maxPages; pages += 1) {
+      const loaded = await page({ ...filters, cursor });
+      collected.push(...loaded.audit);
+      if (loaded.nextCursor === null) return Object.freeze(collected);
+      cursor = loaded.nextCursor;
+    }
+    return invalid(`the audit walk exceeded ${maxPages} pages`);
+  }
+
+  async function exportAudit(input: ObservabilityExportRequest): Promise<ObservabilityAuditExport> {
+    const raw = queryRecordOf(input, 'export');
+    const query = normalizeObservabilityQuery(raw);
+    if (query === null) invalid('the observability export query is invalid');
+    if (query.format === null) invalid('the observability export query carries a format');
+    const request: TransportRequest = { method: 'GET', path: `${path as string}${queryStringOf(query)}` };
+    if (session !== null) request.session = session;
+    const document = normalizeObservabilityAuditExport(await client.request(request));
+    if (document.format !== query.format) {
+      invalid('the audit export format disagrees with the request', {
+        requested: query.format, format: document.format,
+      });
+    }
+    return document;
+  }
+
   return Object.freeze({
     refresh,
     latest: (): ObservabilityModel | null => latest,
+    page,
+    collectAudit,
+    exportAudit,
   });
 }

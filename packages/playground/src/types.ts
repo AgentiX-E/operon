@@ -5,10 +5,13 @@
 // `export type *` so the package declaration surface cannot drift from the
 // implementation.
 
-import type { PLAYGROUND_VIEW_KINDS, REVIEW_DECISIONS } from '@agentix-e/operon-specs';
+import type {
+  PLAYGROUND_VIEW_KINDS, REVIEW_DECISIONS, OBSERVABILITY_EXPORT_FORMATS,
+} from '@agentix-e/operon-specs';
 
 export type PlaygroundViewKind = (typeof PLAYGROUND_VIEW_KINDS)[number];
 export type ReviewDecision = (typeof REVIEW_DECISIONS)[number];
+export type ObservabilityExportFormat = (typeof OBSERVABILITY_EXPORT_FORMATS)[number];
 
 // ── HTTP edge ──────────────────────────────────────────────────────────────
 
@@ -650,9 +653,53 @@ export interface ObservabilityModel {
   readonly counts: ObservabilityCounts;
 }
 
+export interface ObservabilityAuditPage {
+  readonly schema: string;
+  readonly version: number;
+  readonly total: number;
+  readonly oldestSeq: number;
+  readonly newestSeq: number;
+  readonly nextCursor: string | null;
+  readonly audit: readonly ObservabilityAudit[];
+  readonly digest: string;
+}
+
+export interface ObservabilityPageRequest {
+  cursor?: string | null;
+  limit?: number;
+  decision?: ObservabilityDecision | null;
+  method?: string | null;
+  host?: string | null;
+  status?: number | null;
+}
+
+export interface ObservabilityAuditWalk extends ObservabilityPageRequest {
+  maxPages?: number;
+}
+
+export interface ObservabilityExportRequest {
+  format: ObservabilityExportFormat;
+  decision?: ObservabilityDecision | null;
+  method?: string | null;
+  host?: string | null;
+  status?: number | null;
+}
+
+export interface ObservabilityAuditExport {
+  readonly schema: string;
+  readonly version: number;
+  readonly format: ObservabilityExportFormat;
+  readonly rows: number;
+  readonly body: string;
+  readonly digest: string;
+}
+
 export interface ObservabilityClient {
   refresh(): Promise<ObservabilityModel>;
   latest(): ObservabilityModel | null;
+  page(request?: ObservabilityPageRequest): Promise<ObservabilityAuditPage>;
+  collectAudit(request?: ObservabilityAuditWalk): Promise<readonly ObservabilityAudit[]>;
+  exportAudit(request: ObservabilityExportRequest): Promise<ObservabilityAuditExport>;
 }
 
 export interface ObservabilityClientOptions {

@@ -260,7 +260,11 @@ const required = {
     'MEMORY_ERRORS', 'MEMORY_TICKET_ERRORS', 'MEMORY_AGUI', 'MEMORY_SCHEMA_POLICY',
     'OAUTH_PROTECTED_RESOURCE_PATH', 'AUTH_CHALLENGE_ERRORS', 'AUTH_CHALLENGE_LIMITS', 'isScopeToken',
     'normalizeScopes', 'protectedResourceMetadataUrl', 'buildBearerChallenge',
-    'normalizeProtectedResourceMetadata', 'createSessionMemoryBackend'],
+    'normalizeProtectedResourceMetadata', 'createSessionMemoryBackend',
+    'OBSERVABILITY_SCHEMA', 'OBSERVABILITY_LIMIT', 'OBSERVABILITY_PAGE_SCHEMA', 'OBSERVABILITY_EXPORT_SCHEMA',
+    'OBSERVABILITY_QUERY_KEYS', 'OBSERVABILITY_EXPORT_FORMATS', 'OBSERVABILITY_PAGE_LIMIT_DEFAULT',
+    'OBSERVABILITY_PAGE_LIMIT_MAX', 'OBSERVABILITY_AUDIT_COLUMNS', 'OBSERVABILITY_STATUSES',
+    'OBSERVABILITY_DECISIONS', 'OBSERVABILITY_METRIC_KEYS', 'normalizeObservabilityQuery'],
   agent: ['createAgent', 'createWorker', 'planToDefinition', 'compileDraft', 'repairDefinition', 'resolveCapabilities',
     'interpretStep', 'runGates', 'commitBatch', 'parseVerdict', 'DecisionGuard', 'createAskEnvelope', 'answerAsk',
     'AskSession', 'presentationRows', 'presentationDigest', 'toEvents', 'foldAgUiEvents', 'applyJsonPatch', 'BehaviorLog', 'ReviewStore',
@@ -462,6 +466,10 @@ const required = {
     'SUPPRESS_AFTER', 'decideAcceptance', 'createImproveEntry',
     'OBSERVABILITY_SCHEMA', 'OBSERVABILITY_PATH', 'OBSERVABILITY_LIMIT', 'OBSERVABILITY_STATUSES',
     'OBSERVABILITY_DECISIONS', 'OBSERVABILITY_METRIC_KEYS', 'normalizeObservability',
+    'OBSERVABILITY_PAGE_SCHEMA', 'OBSERVABILITY_EXPORT_SCHEMA', 'OBSERVABILITY_QUERY_KEYS',
+    'OBSERVABILITY_EXPORT_FORMATS', 'OBSERVABILITY_PAGE_LIMIT_DEFAULT', 'OBSERVABILITY_PAGE_LIMIT_MAX',
+    'OBSERVABILITY_AUDIT_COLUMNS', 'normalizeObservabilityQuery', 'normalizeObservabilityAuditPage',
+    'normalizeObservabilityAuditExport',
     'buildObservabilityModel', 'buildObservabilityPanel', 'createObservabilityClient'],
 };
 // RESTBench evaluation harnesses moved to benchmarks/restbench; none of these
