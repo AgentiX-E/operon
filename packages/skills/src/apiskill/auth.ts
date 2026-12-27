@@ -36,6 +36,7 @@
 // headers out of every record.
 
 import { API_SKILL_ERRORS, ApiSkillError, inputError, isObject, deepFreeze } from './internal.js';
+import { dpopResourceHeaders, type DpopResourceSigner } from './dpop-resource.js';
 import type { OperationTokenSource } from './oauth.js';
 
 export interface OperationAuthInjection {
@@ -43,11 +44,20 @@ export interface OperationAuthInjection {
   query: Record<string, string>;
 }
 
+/** Request binding for a DPoP-bound oauth2 credential: signer, method and target URL. */
+export interface OperationDpopOptions {
+  dpop: DpopResourceSigner;
+  method: string;
+  url: string;
+  nonce?: string;
+}
+
 export interface OperationAuthOptions {
   credentials?: Record<string, unknown>;
   tokens?: Record<string, string>;
   oauth?: OperationTokenSource;
   env?: Record<string, unknown>;
+  dpop?: OperationDpopOptions;
 }
 
 const SECRET_REF = /^\$secrets\.([A-Za-z_][A-Za-z0-9_]*)$/;
@@ -179,6 +189,7 @@ export function resolveOperationAuth(
   const env = envRegistry(options);
   let auth = operation.auth;
   let value: string;
+  let oauthId: string | null = null;
   if (auth.credential !== undefined) {
     for (const key of Object.keys(auth)) {
       if (key !== 'credential') {
@@ -188,6 +199,7 @@ export function resolveOperationAuth(
     const id = auth.credential as string;
     auth = credentialEntry(id, credentials);
     if (auth.type === 'oauth2') {
+      oauthId = id;
       value = oauthToken(id, options);
     } else if (auth.type === 'environment_variable') {
       if (auth.secretRef !== undefined) {
@@ -203,6 +215,38 @@ export function resolveOperationAuth(
     value = envValue(auth.variable, env);
   } else {
     value = secretValue(auth.secretRef, secrets);
+  }
+  if (auth.dpop !== undefined) {
+    if (oauthId === null) {
+      throw inputError('operation auth dpop flag requires an oauth2 credential reference');
+    }
+    if (typeof auth.dpop !== 'boolean') {
+      throw inputError('operation auth dpop flag must be a boolean', { credential: oauthId });
+    }
+    if (auth.dpop) {
+      if (auth.prefix !== undefined || auth.headerName !== undefined
+        || auth.name !== undefined || auth.in !== undefined) {
+        throw inputError('dpop oauth2 credential cannot override the Authorization placement', {
+          credential: oauthId,
+        });
+      }
+      const dpop = options.dpop;
+      if (dpop === undefined) {
+        throw new ApiSkillError(API_SKILL_ERRORS.SECRET_MISSING,
+          'oauth2 dpop credential requires a dpop signer', { ref: oauthId });
+      }
+      if (!isObject(dpop)) throw inputError('operation auth dpop options must be an object');
+      const bound = dpopResourceHeaders({
+        dpop: dpop.dpop,
+        accessToken: value,
+        method: dpop.method,
+        url: dpop.url,
+        ...(dpop.nonce === undefined ? {} : { nonce: dpop.nonce }),
+      });
+      headers.authorization = bound.authorization;
+      headers.dpop = bound.dpop;
+      return deepFreeze({ headers, query });
+    }
   }
   const prefix = typeof auth.prefix === 'string' && auth.prefix !== '' ? auth.prefix : null;
   const rendered = prefix === null ? value : `${prefix} ${value}`;
@@ -296,6 +340,18 @@ export function oauth2CredentialId(operation: unknown, options: OperationAuthOpt
   const entry = credentials[id];
   if (!isObject(entry) || entry.type !== 'oauth2' || entry.credential !== undefined) return null;
   return id;
+}
+
+/**
+ * True only when one catalog operation's auth is a single-field reference to
+ * an `oauth2` registry entry marked `dpop: true`. Malformed descriptors return
+ * false and fail closed later in `prepareOperationAuth`.
+ */
+export function oauth2DpopCredential(operation: unknown, options: OperationAuthOptions = {}): boolean {
+  const id = oauth2CredentialId(operation, options);
+  if (id === null) return false;
+  const entry = credentialRegistry(options)[id] as Record<string, unknown>;
+  return entry.dpop === true;
 }
 
 const CREDENTIAL_REF = /\$\{credentials\.([A-Za-z_][A-Za-z0-9_.-]*)\}/g;

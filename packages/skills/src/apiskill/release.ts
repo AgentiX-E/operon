@@ -19,8 +19,15 @@ import { API_SKILL_ENVIRONMENTS, resolveTarget } from './environment.js';
 import { projectResponse } from './projection.js';
 import { resolveStepRequest, stepSucceeded } from './arazzo-runtime.js';
 import {
-  assertOperationCredentialHosts, oauth2CredentialId, prepareOperationAuth, resolveOperationHeaders,
+  assertOperationCredentialHosts, oauth2CredentialId, oauth2DpopCredential,
+  prepareOperationAuth, resolveOperationHeaders,
 } from './auth.js';
+import {
+  DPOP_RESOURCE_DEFAULTS, dpopResourceChallenge, dpopResourceNonce,
+  requireDpopResourceSigner,
+} from './dpop-resource.js';
+import type { DpopResourceSigner } from './dpop-resource.js';
+import type { OperationAuthInjection } from './auth.js';
 import { operationArgumentDigest } from './argument-digest.js';
 import type { OperationTokenSource } from './oauth.js';
 import {
@@ -247,16 +254,22 @@ async function runSkillSteps(
   credentials: Record<string, unknown>,
   env: Record<string, unknown>,
   oauth: OperationTokenSource | undefined,
+  dpopSigner: DpopResourceSigner | undefined,
   fallbackCode: string,
 ): Promise<StepRunResult> {
   const outputs: Record<string, Record<string, unknown>> = {};
   const trace: ApiSkillEvaluation['trace'] = [];
   let errorCode: string | null = null;
+  // Resource servers may rotate their DPoP nonce on any response; the latest
+  // valid value is reused by every following step of this run.
+  let dpopNonce: string | undefined;
   for (const step of skillDoc.steps) {
     const request = resolveStepRequest(step, inputs, outputs, secrets);
     const operation = catalogDoc.operations.find((candidate) => isObject(candidate)
       && candidate.operationId === step.operationId);
     const authOptions = oauth === undefined ? { credentials, env } : { credentials, env, oauth };
+    const dpop = dpopSigner !== undefined && oauth2DpopCredential(operation, authOptions)
+      ? dpopSigner : null;
     let oauth2Session: { token: string; refresh: (staleToken: string) => Promise<string> } | null = null;
     if (oauth !== undefined) {
       const id = oauth2CredentialId(operation, authOptions);
@@ -273,15 +286,37 @@ async function runSkillSteps(
     let response: unknown = null;
     let thrown: unknown = null;
     let refreshError: unknown = null;
+    let nonceRetries = 0;
+    let tokenRefreshed = false;
     for (;;) {
-      const auth = await prepareOperationAuth(operation, secrets, authOptions);
+      let auth: OperationAuthInjection;
+      if (dpop === null) {
+        auth = await prepareOperationAuth(operation, secrets, authOptions);
+        target = resolveTarget(catalogDoc, operation, environment, {
+          path: request.parameters.path,
+          query: { ...request.parameters.query, ...auth.query },
+        });
+      } else {
+        // The proof binds the resolved target URL, and a DPoP credential adds
+        // no query parameter, so the target is resolved before auth.
+        target = resolveTarget(catalogDoc, operation, environment, {
+          path: request.parameters.path,
+          query: { ...request.parameters.query },
+        });
+        auth = await prepareOperationAuth(operation, secrets, {
+          ...authOptions,
+          dpop: {
+            dpop,
+            method: step.method,
+            url: target.url,
+            ...(dpopNonce === undefined ? {} : { nonce: dpopNonce }),
+          },
+        });
+      }
       const transform = resolveOperationHeaders(operation, secrets, authOptions);
-      target = resolveTarget(catalogDoc, operation, environment, {
-        path: request.parameters.path,
-        query: { ...request.parameters.query, ...auth.query },
-      });
       attempts += 1;
       thrown = null;
+      response = null;
       try {
         assertOperationCredentialHosts(operation, target.host, authOptions);
         response = await proxy.invoke({
@@ -312,17 +347,35 @@ async function runSkillSteps(
       const probeVia = probe.via === API_SKILL_EVALUATION_TRANSPORT;
       const probeAllowed = probe.allowed !== false;
       const probeStatus = typeof probe.status === 'number' ? probe.status : null;
-      if (thrown !== null || attempts > 1 || probeStatus !== 401 || !probeVia || !probeAllowed
-        || oauth2Session === null) {
-        break;
+      if (thrown === null && probeVia && probeAllowed && probeStatus === 401) {
+        if (dpop !== null) {
+          // A nonce challenge retries with a fresh proof and the same token:
+          // never refresh an access token the resource server did not reject.
+          const challenge = dpopResourceChallenge(response);
+          if (challenge !== null) {
+            if (nonceRetries >= DPOP_RESOURCE_DEFAULTS.maxNonceRetries) break;
+            nonceRetries += 1;
+            dpopNonce = challenge;
+            continue;
+          }
+        }
+        if (oauth2Session !== null && !tokenRefreshed) {
+          const session = oauth2Session;
+          try {
+            session.token = await session.refresh(session.token);
+          } catch (err) {
+            refreshError = err;
+            break;
+          }
+          tokenRefreshed = true;
+          continue;
+        }
       }
-      const session = oauth2Session;
-      try {
-        session.token = await session.refresh(session.token);
-      } catch (err) {
-        refreshError = err;
-        break;
+      if (dpop !== null && thrown === null) {
+        const rotated = dpopResourceNonce(response);
+        if (rotated !== null) dpopNonce = rotated;
       }
+      break;
     }
     const resolvedTarget = target as ApiSkillTarget;
     if (thrown !== null) {
@@ -424,6 +477,8 @@ export async function evaluateSkill(options: unknown = {}): Promise<ApiSkillEval
   if (oauth !== undefined && (!isObject(oauth) || typeof oauth.token !== 'function')) {
     throw inputError('evaluateSkill oauth must be a token source');
   }
+  const dpop = options.dpop === undefined
+    ? undefined : requireDpopResourceSigner(options.dpop, 'evaluateSkill dpop');
   const judge: ApiSkillJudgeEvidence | null = options.judge === undefined
     ? null : normalizeJudgeEvidence(options.judge);
   const interval: ApiSkillEvaluationInterval | null = options.interval === undefined
@@ -433,7 +488,7 @@ export async function evaluateSkill(options: unknown = {}): Promise<ApiSkillEval
   const catalogDigest = catalogDigestOf(catalog);
   const run = await runSkillSteps(
     skillDoc, catalogDoc, 'non-prod', proxy, inputs, secrets, credentials, env,
-    oauth as OperationTokenSource | undefined, API_SKILL_ERRORS.EVALUATION_UNAVAILABLE,
+    oauth as OperationTokenSource | undefined, dpop, API_SKILL_ERRORS.EVALUATION_UNAVAILABLE,
   );
   const pass = run.complete;
   const evaluation: ApiSkillEvaluation = {
@@ -519,9 +574,11 @@ export async function executeReleasedSkill(options: unknown = {}): Promise<ApiSk
   if (oauth !== undefined && (!isObject(oauth) || typeof oauth.token !== 'function')) {
     throw inputError('executeReleasedSkill oauth must be a token source');
   }
+  const dpop = options.dpop === undefined
+    ? undefined : requireDpopResourceSigner(options.dpop, 'executeReleasedSkill dpop');
   const run = await runSkillSteps(
     skill as SkillDoc, catalog as CatalogDoc, 'prod', proxy, inputs, secrets, credentials, env,
-    oauth as OperationTokenSource | undefined, API_SKILL_ERRORS.EGRESS_TRANSPORT,
+    oauth as OperationTokenSource | undefined, dpop, API_SKILL_ERRORS.EGRESS_TRANSPORT,
   );
   const execution: ApiSkillExecution = {
     schema: API_SKILL_EXECUTION_SCHEMA,

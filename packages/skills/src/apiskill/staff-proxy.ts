@@ -619,7 +619,13 @@ export function createStaffProxy(options: unknown = {}): StaffProxy {
     const host = typeof decision.host === 'string' ? decision.host : base.host;
     counters.calls += 1;
     const readMethod = retry.readMethods.has(verb);
-    const eligible = retry.enabled && readMethod;
+    const requestHeaders = isObject(input.headers) ? { ...input.headers } : {};
+    // A DPoP proof is single-use and the proxy cannot mint a fresh one for a
+    // retry, so a proof-carrying request is never retried here: the caller owns
+    // the retry with a new proof (and a fresh jti).
+    const carriesDpopProof = Object.keys(requestHeaders)
+      .some((name) => name.toLowerCase() === 'dpop');
+    const eligible = retry.enabled && readMethod && !carriesDpopProof;
     let attempts = 0;
     let retries = 0;
     let raw: unknown;
@@ -632,7 +638,7 @@ export function createStaffProxy(options: unknown = {}): StaffProxy {
         response = await requestTransport({
           url,
           method: verb,
-          headers: isObject(input.headers) ? { ...input.headers } : {},
+          headers: requestHeaders,
           body: input.body === undefined ? null : input.body,
           timeoutMs: config.timeoutMs,
           maxRedirects: config.maxRedirects,

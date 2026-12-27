@@ -734,3 +734,52 @@ test('RUNNER resolves secrets before egress and records staff-proxy exchanges fa
     await server.close();
   }
 });
+
+test('PROXY never retries a proof-carrying request because a DPoP proof is single-use', async () => {
+  const calls: Array<Record<string, string>> = [];
+  const transport = {
+    request: async (req: NodeTransportRequest) => {
+      calls.push({ method: req.method ?? '', ...req.headers });
+      return { status: 503, headers: {}, body: { error: 'unavailable' } };
+    },
+  };
+  const credentials = { alice: fingerprintCredential('alice', 'good') };
+  const proxy = createStaffProxy({
+    policy: localPolicy, transport, credentials, now: () => 1000,
+    sleep: async () => {}, random: () => 0.5,
+  });
+  proxy.open({ sessionId: 'dpop-1', principal: 'alice', token: 'good' });
+  const audited = await proxy.call({
+    sessionId: 'dpop-1', method: 'GET', url: 'http://127.0.0.1:8080/orders',
+    headers: { Authorization: 'DPoP at-1', dPoP: 'proof-1' },
+  });
+  assert.equal(audited.status, 503);
+  assert.equal(audited.attempts, 1);
+  assert.equal(audited.retries, 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.dPoP, 'proof-1');
+  assert.equal(proxy.auditJsonl().includes('proof-1'), false);
+
+  // The same read without a proof is still retried by the proxy.
+  let plainCalls = 0;
+  const plainTransport = {
+    request: async () => {
+      plainCalls += 1;
+      return plainCalls === 1
+        ? { status: 503, headers: {}, body: null }
+        : { status: 200, headers: {}, body: { ok: true } };
+    },
+  };
+  const retrying = createStaffProxy({
+    policy: localPolicy, transport: plainTransport, credentials, now: () => 1000,
+    sleep: async () => {}, random: () => 0.5,
+  });
+  retrying.open({ sessionId: 'plain-1', principal: 'alice', token: 'good' });
+  const retried = await retrying.call({
+    sessionId: 'plain-1', method: 'GET', url: 'http://127.0.0.1:8080/orders',
+  });
+  assert.equal(retried.status, 200);
+  assert.equal(retried.attempts, 2);
+  assert.equal(retried.retries, 1);
+  assert.equal(plainCalls, 2);
+});

@@ -35,7 +35,9 @@ export type {
   StaffProxyObservabilityOptions, StaffProxyObservabilityPort, StaffProxyObservabilitySource,
 } from './apiskill/index.js';
 export type {
-  OperationAuthInjection, OperationAuthOptions, OAuth2RefreshTokenWriteback, OAuth2RefreshTokenWriter,
+  OperationAuthInjection, OperationAuthOptions, OperationDpopOptions,
+  DpopResourceHeaderOptions, DpopResourceHeaders, DpopResourceProofInput, DpopResourceSigner,
+  OAuth2RefreshTokenWriteback, OAuth2RefreshTokenWriter,
   OAuth2TokenFetcher, OAuth2TokenLease, OAuth2TokenRequest, OAuth2TokenSource, OAuth2TokenSourceOptions,
   OAuth2DpopSigner, OAuth2DpopTokenRequest, OAuth2DpopTokenResponse,
   OAuth2DpopTokenFetcher, OAuth2DpopTokenFetcherOptions,
@@ -49,7 +51,9 @@ export {
   ingestApiSkill, classifyEnvironment, normalizePathTemplate,
   composeSkill, API_SKILL_ENVIRONMENT_PARAMETER, validateSkill,
   resolveOperationAuth, resolveOperationHeaders, prepareOperationAuth, oauth2CredentialId,
-  assertOperationCredentialHosts,
+  oauth2DpopCredential, assertOperationCredentialHosts,
+  DPOP_RESOURCE_SCHEME, DPOP_RESOURCE_DEFAULTS,
+  dpopResourceHeaders, dpopResourceNonce, dpopResourceChallenge,
   operationArgumentDigest, ARGUMENT_DIGEST_PREFIX,
   createOAuth2TokenSource, OAUTH2_TOKEN_DEFAULTS,
   OAUTH2_DPOP_DEFAULTS, OAUTH2_DPOP_MAX_NONCE_RETRIES, OAuth2DpopNonceChallenge,

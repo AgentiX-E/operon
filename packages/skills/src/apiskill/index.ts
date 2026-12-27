@@ -11,10 +11,19 @@ export { composeSkill, API_SKILL_ENVIRONMENT_PARAMETER } from './compose.js';
 export { validateSkill } from './validate.js';
 export {
   resolveOperationAuth, resolveOperationHeaders, prepareOperationAuth, oauth2CredentialId,
-  assertOperationCredentialHosts,
+  oauth2DpopCredential, assertOperationCredentialHosts,
 } from './auth.js';
 export { operationArgumentDigest, ARGUMENT_DIGEST_PREFIX } from './argument-digest.js';
-export type { OperationAuthInjection, OperationAuthOptions } from './auth.js';
+export type {
+  OperationAuthInjection, OperationAuthOptions, OperationDpopOptions,
+} from './auth.js';
+export {
+  DPOP_RESOURCE_SCHEME, DPOP_RESOURCE_DEFAULTS,
+  dpopResourceHeaders, dpopResourceNonce, dpopResourceChallenge,
+} from './dpop-resource.js';
+export type {
+  DpopResourceHeaderOptions, DpopResourceHeaders, DpopResourceProofInput, DpopResourceSigner,
+} from './dpop-resource.js';
 export { createOAuth2TokenSource, OAUTH2_TOKEN_DEFAULTS } from './oauth.js';
 export type {
   OAuth2RefreshTokenWriteback, OAuth2RefreshTokenWriter, OAuth2TokenFetcher, OAuth2TokenLease,

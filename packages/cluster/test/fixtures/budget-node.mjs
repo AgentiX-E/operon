@@ -38,11 +38,16 @@ const others = peers
   .filter((peer) => peer.id !== id)
   .map((peer) => ({ id: peer.id, host: '127.0.0.1', port: peer.raftPort }));
 
+// A 2 s election window with a 500 ms heartbeat keeps the classic
+// heartbeat/election ratio while tolerating scheduler stalls: at the original
+// 500 ms/100 ms pair, three processes competing with parallel test runs paused
+// long enough to start spurious elections, and the leaders' in-flight
+// proposals hit the five-second commit timeout.
 const adapter = new RaftAdapter({
   id,
   peers: others.map((peer) => peer.id),
-  electionTick: 10,
-  heartbeatTick: 2,
+  electionTick: 40,
+  heartbeatTick: 10,
   tickIntervalMs: 50,
   storagePath: join(dir, 'raft.db'),
   snapshotInterval: 8,
