@@ -23,12 +23,15 @@ import {
   movePanelFocus,
   PANEL_LIMIT,
   createSyncedReviewDrafts,
+  createObservabilityClient,
+  buildObservabilityPanel,
 } from '../../packages/playground/dist/index.js';
 import { mountTree } from './mount.mjs';
 import { LABELS } from './labels.mjs';
 
 const RECONNECT_MS = 400;
 const TYPE_AHEAD_MS = 500;
+const OBSERVABILITY_REFRESH_MS = 1000;
 const root = document.getElementById('app');
 
 // A transport error may go away on the next successful poll, so it is marked
@@ -71,6 +74,7 @@ async function start() {
   let stream;
   let selection;
   let drafts;
+  let observability;
   try {
     transport = createTransport({
       baseUrl: window.location.origin,
@@ -95,6 +99,7 @@ async function start() {
     } catch {
       journal = null;
     }
+    observability = createObservabilityClient({ transport, session });
     drafts = createSyncedReviewDrafts({
       storage,
       journal,
@@ -129,7 +134,28 @@ async function start() {
   barHost.setAttribute('data-shell', 'panel-bar');
   const panelHost = document.createElement('div');
   panelHost.setAttribute('data-shell', 'panels');
-  root.append(barHost, panelHost);
+  const observabilityHost = document.createElement('div');
+  observabilityHost.setAttribute('data-shell', 'observability');
+  root.append(barHost, panelHost, observabilityHost);
+
+  // The observability panel polls the gateway's read-only snapshot. A refused
+  // or unwired snapshot shows the named error code in the panel instead of
+  // being swallowed; the last good panel stays until the next good snapshot.
+  async function refreshObservability() {
+    try {
+      const model = await observability.refresh();
+      observabilityHost.setAttribute('data-observability-version', String(model.snapshot.version));
+      observabilityHost.removeAttribute('data-observability-error');
+      mountTree(document, observabilityHost, buildObservabilityPanel(model, LABELS));
+    } catch (error) {
+      const code = error?.code ?? 'E_PLAYGROUND_OBSERVABILITY';
+      observabilityHost.setAttribute('data-observability-error', code);
+      const line = document.createElement('p');
+      line.setAttribute('data-observability-status', code);
+      line.textContent = code;
+      observabilityHost.replaceChildren(line);
+    }
+  }
 
   function collapsedFor(viewId) {
     return collapsedByView.get(viewId) ?? new Set();
@@ -917,6 +943,8 @@ async function start() {
     window.setTimeout(pump, RECONNECT_MS);
   }
 
+  refreshObservability();
+  window.setInterval(refreshObservability, OBSERVABILITY_REFRESH_MS);
   pump();
 }
 

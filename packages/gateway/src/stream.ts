@@ -32,6 +32,8 @@ import { ACTION_ERRORS } from './actions.js';
 import type { ActionPath } from './actions.js';
 import type { BusEvent, LinkageBus } from './bus.js';
 import { gatewayError as fail } from './errors.js';
+import { OBSERVABILITY_ERRORS, OBSERVABILITY_ROUTE, isObservabilityPort } from './observability.js';
+import type { ObservabilityPort } from './observability.js';
 
 export { ACTION_ERRORS };
 
@@ -54,6 +56,7 @@ export const GATEWAY_ROUTES = Object.freeze([
   Object.freeze({ method: 'GET', path: '/gateway/stream' }),
   Object.freeze({ method: 'GET', path: '/gateway/snapshot/{viewId}' }),
   Object.freeze({ method: 'POST', path: '/gateway/drafts' }),
+  Object.freeze({ method: 'GET', path: OBSERVABILITY_ROUTE }),
   Object.freeze({ method: 'POST', path: '/gateway/agent/delegate' }),
   Object.freeze({ method: 'GET', path: OAUTH_PROTECTED_RESOURCE_PATH }),
 ] as const);
@@ -157,6 +160,7 @@ export interface GatewayOptions {
   sessions?: unknown;
   settle?: unknown;
   agentDelegate?: unknown;
+  observability?: unknown;
   protectedResource?: ProtectedResourceInput | null | undefined;
 }
 
@@ -245,12 +249,13 @@ export class Gateway {
   #sessionsPort: SessionsPort | null;
   #settle: (() => Promise<void> | void) | null;
   #agentDelegate: AgentDelegatePort | null;
+  #observability: ObservabilityPort | null;
 
   constructor(options: GatewayOptions = {}) {
     const {
       views, bus, state = null, enabled, capabilities = null, retain = 64,
       actions = null, drafts = null, sessions = null, settle = null, agentDelegate = null,
-      protectedResource = null,
+      observability = null, protectedResource = null,
     } = options;
     if (!views) throw fail(STREAM_ERRORS.CONFIG, 'a gateway needs a view registry', {});
     if (!bus) throw fail(STREAM_ERRORS.CONFIG, 'a gateway needs a linkage bus', {});
@@ -268,6 +273,9 @@ export class Gateway {
     if (agentDelegate !== null && (typeof agentDelegate !== 'object' || Array.isArray(agentDelegate)
       || typeof (agentDelegate as AgentDelegatePort).delegate !== 'function')) {
       throw fail(STREAM_ERRORS.CONFIG, 'an agent delegate port provides delegate(request, sessionId)', {});
+    }
+    if (observability !== null && !isObservabilityPort(observability)) {
+      throw fail(STREAM_ERRORS.CONFIG, 'an observability port provides snapshot(sessionId)', {});
     }
     const metadata = protectedResource === null
       ? null
@@ -288,6 +296,7 @@ export class Gateway {
     this.#sessionsPort = sessions === null ? null : (sessions as SessionsPort);
     this.#settle = settle === null ? null : (settle as () => Promise<void> | void);
     this.#agentDelegate = agentDelegate === null ? null : (agentDelegate as AgentDelegatePort);
+    this.#observability = observability === null ? null : (observability as ObservabilityPort);
   }
 
   /**
@@ -457,6 +466,22 @@ export class Gateway {
         return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
       }
       return this.#draftsHandler({ sessionId, body });
+    }
+
+    if (method === 'GET' && path === OBSERVABILITY_ROUTE) {
+      if (!this.#sessionLive(sessionId)) {
+        return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
+      }
+      const port = this.#observability;
+      if (port === null) return { status: 501, body: { code: OBSERVABILITY_ERRORS.UNWIRED } };
+      let snapshot: unknown;
+      try {
+        snapshot = port.snapshot(sessionId);
+      } catch {
+        return { status: 500, body: { code: STREAM_ERRORS.INTERNAL } };
+      }
+      if (!isPlainObject(snapshot)) return { status: 500, body: { code: STREAM_ERRORS.INTERNAL } };
+      return { status: 200, body: snapshot };
     }
 
     if (method === 'GET' && path === '/gateway/stream') {

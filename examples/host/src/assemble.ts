@@ -48,6 +48,8 @@ export interface HostOptions {
   storage?: unknown;
   /** A gateway agent-delegate port (`delegate(request, sessionId)`) for the browser route. */
   agentDelegate?: unknown;
+  /** A gateway observability port (`snapshot(sessionId)`) for the read-only panel route. */
+  observability?: unknown;
 }
 
 export interface HostDraftsPort {
@@ -88,6 +90,7 @@ export function createHost(input: HostOptions = {}): HostAssembly {
     drafts: providedDrafts = null,
     sessions: providedSessions = null,
     agentDelegate = null,
+    observability = null,
     decisions: providedDecisions = null,
     storage: providedStorage = null,
   } = input;
@@ -156,6 +159,7 @@ export function createHost(input: HostOptions = {}): HostAssembly {
   // serves a stream or snapshot for a revoked or expired handle.
   const gateway = new Gateway({
     views, bus, state, enabled, capabilities, retain, actions, drafts, sessions, agentDelegate,
+    observability,
     settle: portStores === null ? null : () => portStores.flush(),
   });
 

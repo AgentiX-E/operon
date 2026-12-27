@@ -1,5 +1,6 @@
 // @agentix-e/operon-gateway -- private export surface.
 //
+// Observability: OBSERVABILITY_ROUTE, OBSERVABILITY_ERRORS, isObservabilityPort
 // Views:    ViewRegistry, VIEW_ERRORS
 // Renderer: arbitrate, ARBITER_ERRORS, RENDER_CAPABILITIES
 // Bus:      LinkageBus, BUS_ERRORS
@@ -20,6 +21,8 @@ export { LinkageBus, BUS_ERRORS } from './bus.js';
 export type { BusEvent, SubscribeInput, PublishInput } from './bus.js';
 export { arbitrate, ARBITER_ERRORS, RENDER_CAPABILITIES } from './arbitrate.js';
 export type { Renderer, ArbitrateInput, ArbitrationResult, LosingRenderer } from './arbitrate.js';
+export { OBSERVABILITY_ROUTE, OBSERVABILITY_ERRORS, isObservabilityPort } from './observability.js';
+export type { ObservabilityPort } from './observability.js';
 export { subjectFromSession } from './subject.js';
 export type { Subject } from './subject.js';
 export { createActionPath, createDispatcher, ACTION_ERRORS, redactHeaders } from './actions.js';

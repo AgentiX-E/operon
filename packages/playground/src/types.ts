@@ -580,3 +580,84 @@ export interface ImproveEntry {
   propose(input: { digest: string; failureRunIds: readonly string[] }): Promise<Record<string, unknown>>;
   evaluate(opts?: { digest?: string | null; editId?: string | null; trials?: number }): Promise<Record<string, unknown>>;
 }
+
+// ── Observability ─────────────────────────────────────────────────────────
+
+export interface ObservabilityMetrics {
+  readonly calls: number;
+  readonly denied: number;
+  readonly attempts: number;
+  readonly retries: number;
+  readonly rateLimited: number;
+  readonly serverErrors: number;
+  readonly timeouts: number;
+  readonly budgetBlocked: number;
+  readonly recovered: number;
+  readonly exhausted: number;
+  readonly writesNotRetried: number;
+  readonly transportErrors: number;
+  readonly backoffMs: number;
+  readonly retryTokens: number;
+  readonly retryBudgetCapacity: number;
+}
+
+export type ObservabilityCredentialStatus =
+  | 'admitted' | 'retry' | 'hitl' | 'awaiting-human' | 'reset';
+
+export interface ObservabilityCredential {
+  readonly credentialId: string;
+  readonly principal: string;
+  readonly fingerprint: string;
+  readonly status: ObservabilityCredentialStatus;
+  readonly attempts: number;
+  readonly updatedAt: number;
+}
+
+export type ObservabilityDecision = 'allow' | 'deny';
+
+export interface ObservabilityAudit {
+  readonly seq: number;
+  readonly at: number | null;
+  readonly decision: ObservabilityDecision;
+  readonly method: string;
+  readonly host: string;
+  readonly path: string;
+  readonly status: number | null;
+  readonly attempts: number;
+  readonly retries: number;
+  readonly code: string | null;
+}
+
+export interface ObservabilitySnapshot {
+  readonly schema: string;
+  readonly version: number;
+  readonly metrics: ObservabilityMetrics;
+  readonly credentials: readonly ObservabilityCredential[];
+  readonly audit: readonly ObservabilityAudit[];
+  readonly digest: string;
+}
+
+export interface ObservabilityCounts {
+  readonly credentials: number;
+  readonly audit: number;
+  readonly allowed: number;
+  readonly denied: number;
+  readonly byStatus: Readonly<Record<ObservabilityCredentialStatus, number>>;
+}
+
+export interface ObservabilityModel {
+  readonly snapshot: ObservabilitySnapshot;
+  readonly counts: ObservabilityCounts;
+}
+
+export interface ObservabilityClient {
+  refresh(): Promise<ObservabilityModel>;
+  latest(): ObservabilityModel | null;
+}
+
+export interface ObservabilityClientOptions {
+  transport: Transport;
+  session?: string | null;
+  path?: string;
+  maxRecords?: number;
+}

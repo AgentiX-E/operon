@@ -193,3 +193,36 @@ button:focus-visible {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+[data-shell="observability"] table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.875rem;
+}
+
+[data-shell="observability"] th,
+[data-shell="observability"] td {
+  border-bottom: 1px solid #d9e2ec;
+  padding: 0.25rem 0.5rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+[data-shell="observability"] dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.25rem 1rem;
+}
+
+[data-shell="observability"] dt {
+  font-weight: 600;
+}
+
+[data-shell="observability"] dd {
+  margin: 0 0 0.5rem;
+}
+
+[data-observability-error] [data-observability-status] {
+  color: #b91c1c;
+  font-weight: 600;
+}

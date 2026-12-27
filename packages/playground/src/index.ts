@@ -14,6 +14,8 @@
 //               REVIEW_DECISIONS, REVIEW_PENDING_MAX
 //   Bus:        createSelectionClient, SELECTION_ACTION
 //   Entries:    createBuildEntry, createLearnEntry, createImportEntry, createImproveEntry
+//   Observability: normalizeObservability, buildObservabilityModel, buildObservabilityPanel,
+//               createObservabilityClient
 //   Content:    canonical, digest
 
 export { PLAYGROUND_ERRORS, PlaygroundError } from './errors.js';
@@ -59,5 +61,11 @@ export {
   EDIT_OPS, EDIT_STEP_BOUND, DEFAULT_TRIALS, SUPPRESS_AFTER,
   decideAcceptance, createImproveEntry,
 } from './entries/improve.js';
+
+export {
+  OBSERVABILITY_SCHEMA, OBSERVABILITY_PATH, OBSERVABILITY_LIMIT, OBSERVABILITY_STATUSES,
+  OBSERVABILITY_DECISIONS, OBSERVABILITY_METRIC_KEYS,
+  normalizeObservability, buildObservabilityModel, buildObservabilityPanel, createObservabilityClient,
+} from './observability.js';
 
 export type * from './types.js';

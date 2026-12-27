@@ -1394,3 +1394,40 @@ test('the assembled host forwards the agent delegate route to its injected port 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the host forwards an observability port to the gateway read route', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-host-obs-'));
+  try {
+    const seen: string[] = [];
+    const host = createHost({
+      dir,
+      policies: [],
+      views: new ViewRegistry(),
+      bus: new LinkageBus(),
+      observability: {
+        snapshot: (sessionId: string) => {
+          seen.push(sessionId);
+          return { schema: 'operon.playground.observability/v1', version: 4, metrics: {}, credentials: [], audit: [] };
+        },
+      },
+    });
+    const session = host.openSession({ sub: 'ops-1', roles: ['operator'], tenant: 't1' });
+    const response = host.gateway.handle({
+      method: 'GET',
+      path: '/gateway/observability',
+      headers: { 'x-operon-session': session.handle },
+    });
+    assert.equal(response.status, 200);
+    assert.equal((response.body as { version?: unknown }).version, 4);
+    assert.deepEqual(seen, [session.handle]);
+    host.sessions.revoke(session.handle);
+    const revoked = host.gateway.handle({
+      method: 'GET',
+      path: '/gateway/observability',
+      headers: { 'x-operon-session': session.handle },
+    });
+    assert.equal(revoked.status, 404);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -407,7 +407,8 @@ const required = {
     'GATEWAY_ROUTES', 'DRAFT_ERRORS', 'DRAFT_KEY_MAX', 'DRAFT_VALUE_MAX', 'GATEWAY_HTTP_DEFAULTS',
     'createGatewayServer', 'encodeFrame', 'encodeStream',
     'createRemoteAgentDelegate', 'createPooledAgentDelegate', 'POOLED_DELEGATE_DEFAULTS',
-    'SERVE_DEFAULTS', 'SERVE_SIGNALS', 'parseServeArgs', 'loadServeConfig', 'resolveServeOptions', 'startServe'],
+    'SERVE_DEFAULTS', 'SERVE_SIGNALS', 'parseServeArgs', 'loadServeConfig', 'resolveServeOptions', 'startServe',
+    'OBSERVABILITY_ROUTE', 'OBSERVABILITY_ERRORS', 'isObservabilityPort'],
   node: ['NodeError', 'NODE_ERRORS', 'StorageError', 'STORAGE_ERROR_CODES', 'STORAGE_ERRORS', 'STORAGE_METHODS',
     'canonical', 'hash', 'CAPABILITY_BITS', 'PROFILES', 'PROCESS_ROLES', 'BASE_BINS', 'isBit',
     'processesUnder', 'processCount', 'resolveCapabilities', 'capabilityEcho', 'assertEcho',
@@ -449,7 +450,10 @@ const required = {
     'actionsFor', 'createBuildEntry', 'LEARN_REFUSALS', 'supportLabel', 'judgeCandidate',
     'createLearnEntry', 'INGEST_KINDS', 'EXTRACTOR_STATUSES', 'GATE_REFUSALS', 'IMPORT_BENEFIT_BOUNDARY',
     'summarizeExtractors', 'createImportEntry', 'EDIT_OPS', 'EDIT_STEP_BOUND', 'DEFAULT_TRIALS',
-    'SUPPRESS_AFTER', 'decideAcceptance', 'createImproveEntry'],
+    'SUPPRESS_AFTER', 'decideAcceptance', 'createImproveEntry',
+    'OBSERVABILITY_SCHEMA', 'OBSERVABILITY_PATH', 'OBSERVABILITY_LIMIT', 'OBSERVABILITY_STATUSES',
+    'OBSERVABILITY_DECISIONS', 'OBSERVABILITY_METRIC_KEYS', 'normalizeObservability',
+    'buildObservabilityModel', 'buildObservabilityPanel', 'createObservabilityClient'],
 };
 // RESTBench evaluation harnesses moved to benchmarks/restbench; none of these
 // symbols may reappear on the product export surface.
