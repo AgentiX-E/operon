@@ -40,6 +40,16 @@ export type {
   DpopNonceIssuerOptions, DpopNonceIssuer, DpopVerifyDemand, DpopVerification,
   DpopVerifierOptions, DpopVerifier,
 } from './dpop-proof.js';
+export {
+  DPOP_SERVER_SCHEME, DPOP_SERVER_METADATA_KEY, DPOP_SERVER_DEFAULTS, DPOP_CHALLENGE_ERRORS,
+  dpopServerChallenge, dpopServerMetadata, createDpopResourceServer,
+} from './dpop-server.js';
+export type {
+  DpopServerErrorCode, DpopChallengeOptions, DpopServerMetadata,
+  DpopServerTokenClaims, DpopServerTokenVerifier, DpopResourceServerOptions,
+  DpopServerRequest, DpopServerPrincipal, DpopServerGrant, DpopServerDenial,
+  DpopServerAuthorization, DpopResourceServer,
+} from './dpop-server.js';
 export { createEgressGuard } from './egress-guard.js';
 export { createEgressFetch, EGRESS_FETCH_DEFAULTS } from './egress-fetch.js';
 export type {
