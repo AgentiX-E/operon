@@ -9,6 +9,7 @@ import {
 } from '../dist/index.js';
 import {
   OBSERVABILITY_METRIC_KEYS, OBSERVABILITY_SCHEMA, OBSERVABILITY_STATUSES,
+  createTransport, createObservabilityClient,
   normalizeObservability, normalizeObservabilityAuditPage, normalizeObservabilityAuditExport,
 } from '../../playground/dist/index.js';
 import {
@@ -731,5 +732,192 @@ test('Staff Proxy observability pages and exports cross the gateway route with a
     }
   } finally {
     await server.close();
+  }
+});
+
+const within = async <T>(promise: Promise<T>, label: string): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(label)), 2000);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+test('Staff Proxy observability watch validates options, queries and session handles', async () => {
+  for (const pollMs of [9, 1.5, 'x', null, 60001]) {
+    assert.throws(
+      () => createStaffProxyObservabilityPort({ proxy: sourceOf(), pollMs }),
+      isInputError,
+      String(pollMs),
+    );
+  }
+  assert.doesNotThrow(() => createStaffProxyObservabilityPort({ proxy: sourceOf(), pollMs: 10 }));
+  const port = createStaffProxyObservabilityPort({ proxy: sourceOf(), pollMs: 10 });
+  for (const badQuery of [null, 'q', 5, [], queryOf({ format: 'csv' }), queryOf({ extra: 1 })]) {
+    assert.throws(() => port.watch('s1', badQuery as never), isInputError);
+  }
+  const watch = port.watch('s1', queryOf() as never);
+  assert.equal(typeof watch.close, 'function');
+  assert.equal(typeof watch[Symbol.asyncIterator], 'function');
+  watch.close();
+  const badSession = port.watch('', queryOf() as never);
+  await assert.rejects(
+    within(badSession[Symbol.asyncIterator]().next(), 'the invalid session was not refused'),
+    isInputError,
+  );
+});
+
+test('Staff Proxy observability watch replays the window, follows new rows and ends on close', async () => {
+  const rows = auditSamples();
+  const port = createStaffProxyObservabilityPort({
+    proxy: sourceOf({ audit: () => rows }), pollMs: 10,
+  });
+  const watch = port.watch('s1', queryOf({ limit: 2 }) as never);
+  const iterator = watch[Symbol.asyncIterator]();
+  const next = async () => {
+    const step = await within(iterator.next(), 'watch produced no update');
+    assert.equal(step.done, false);
+    return step.value;
+  };
+
+  const first = await next();
+  assert.equal(first.event, 'audit_page');
+  assert.equal(first.id, '2');
+  const page1 = normalizeObservabilityAuditPage(first.data);
+  assert.deepEqual(page1.audit.map((row) => row.seq), [1, 2]);
+  assert.equal(page1.nextCursor, '2');
+
+  const second = await next();
+  assert.equal(second.id, '4');
+  assert.deepEqual(normalizeObservabilityAuditPage(second.data).audit.map((row) => row.seq), [3, 4]);
+
+  const third = await next();
+  assert.equal(third.id, '6');
+  assert.equal(normalizeObservabilityAuditPage(third.data).nextCursor, null);
+
+  // A row appended to the proxy audit arrives on a later poll with a new version.
+  rows.push(auditRow({
+    at: 1007, url: 'https://api.example.test/v6/orders', decision: 'allow', status: 200,
+  }));
+  const fourth = await next();
+  assert.equal(fourth.event, 'audit_page');
+  assert.equal(fourth.id, '7');
+  const page4 = normalizeObservabilityAuditPage(fourth.data);
+  assert.deepEqual(page4.audit.map((row) => row.seq), [7]);
+  assert.equal(page4.version, page1.version + 1);
+  watch.close();
+  const closed = await within(iterator.next(), 'closed watch did not finish');
+  assert.equal(closed.done, true);
+
+  // Closing before iteration starts ends without a frame.
+  const pre = port.watch('s1', queryOf() as never);
+  pre.close();
+  assert.equal((await within(pre[Symbol.asyncIterator]().next(), 'pre-closed watch did not finish')).done, true);
+
+  // close() wakes an in-flight poll wait.
+  const waiting = port.watch('s-none', queryOf() as never);
+  const wit = waiting[Symbol.asyncIterator]();
+  const baseline = await within(wit.next(), 'empty watch produced no baseline');
+  const baselineValue = baseline.value as { event: string; id?: string | undefined; data: unknown };
+  assert.equal(baselineValue.event, 'audit_page');
+  assert.equal(baselineValue.id, undefined);
+  assert.deepEqual(normalizeObservabilityAuditPage(baselineValue.data).audit, []);
+  const pending = wit.next();
+  await new Promise<void>((resolve) => { setTimeout(resolve, 30); });
+  waiting.close();
+  assert.equal((await within(pending, 'close did not wake the poll')).done, true);
+
+  // Filters narrow the streamed pages while total counts matching rows.
+  const filtered = port.watch('s1', queryOf({ decision: 'deny', cursor: 2 }) as never);
+  const fit = filtered[Symbol.asyncIterator]();
+  const fstep = await within(fit.next(), 'filtered watch produced no update');
+  const fvalue = fstep.value as { event: string; id?: string | undefined; data: unknown };
+  const fpage = normalizeObservabilityAuditPage(fvalue.data);
+  assert.deepEqual(fpage.audit.map((row) => row.seq), [4]);
+  assert.equal(fpage.total, 2);
+  filtered.close();
+  assert.equal((await within(fit.next(), 'filtered watch did not finish')).done, true);
+});
+
+test('Staff Proxy observability watch emits a reset before rows when the window moved', async () => {
+  const port = createStaffProxyObservabilityPort({
+    proxy: sourceOf({ audit: () => auditSamples() }), maxRecords: 2, pollMs: 10,
+  });
+  const watch = port.watch('s1', queryOf({ cursor: 1 }) as never);
+  const iterator = watch[Symbol.asyncIterator]();
+  const first = await within(iterator.next(), 'gap watch produced no reset');
+  assert.equal(first.done, false);
+  const reset = first.value;
+  assert.equal(reset.event, 'reset');
+  assert.equal(reset.id, undefined);
+  assert.deepEqual(reset.data, {
+    schema: 'operon.playground.observability.audit-stream/v1',
+    reason: 'CURSOR_GAP',
+    oldestSeq: 5,
+    newestSeq: 6,
+  });
+  const second = await within(iterator.next(), 'gap watch produced no page');
+  assert.equal(second.done, false);
+  const page = second.value;
+  assert.equal(page.event, 'audit_page');
+  assert.equal(page.id, '6');
+  assert.deepEqual(normalizeObservabilityAuditPage(page.data).audit.map((row) => row.seq), [5, 6]);
+  watch.close();
+  assert.equal((await within(iterator.next(), 'gap watch did not finish')).done, true);
+
+  // A cursor inside the retained window needs no reset.
+  const inside = port.watch('s1', queryOf({ cursor: 4 }) as never);
+  const it = inside[Symbol.asyncIterator]();
+  const step = await within(it.next(), 'inside watch produced no page');
+  assert.equal(step.done, false);
+  assert.equal(step.value.event, 'audit_page');
+  inside.close();
+  assert.equal((await within(it.next(), 'inside watch did not finish')).done, true);
+});
+
+test('Staff Proxy audit stream crosses gateway, HTTP and the Playground client over a real socket', async () => {
+  const rows: Record<string, unknown>[] = auditSamples();
+  const port = createStaffProxyObservabilityPort({
+    proxy: sourceOf({ audit: () => rows }), pollMs: 10,
+  });
+  const gateway = new Gateway({
+    views: new ViewRegistry(), bus: new LinkageBus({ capacity: 8 }), observability: port,
+  });
+  gateway.openSession('s1');
+  const server = createGatewayServer({ gateway, streamHeartbeatMs: 25 });
+  const listen = await server.listen();
+  let shutdown: Promise<void> | null = null;
+  try {
+    const transport = createTransport({ baseUrl: listen.url });
+    const client = createObservabilityClient({ transport, session: 's1' });
+    const updates: Array<{ event: string; page?: { audit: readonly { seq: number }[] } }> = [];
+    let added = false;
+    for await (const update of client.streamAudit({ limit: 2 })) {
+      updates.push(update);
+      if (update.event !== 'audit_page') continue;
+      const last = update.page.audit[update.page.audit.length - 1];
+      if (last !== undefined && last.seq === 6 && !added) {
+        added = true;
+        rows.push(auditRow({
+          at: 1007, url: 'https://api.example.test/v6/orders', decision: 'allow', status: 200,
+        }));
+      }
+      if (last !== undefined && last.seq === 7) shutdown = server.close();
+    }
+    assert.notEqual(shutdown, null);
+    await shutdown;
+    assert.equal(updates.length, 5);
+    assert.deepEqual(updates.map((update) => update.event), [
+      'audit_page', 'audit_page', 'audit_page', 'audit_page', 'end',
+    ]);
+    assert.deepEqual(updates.slice(0, 4).map((update) => update.page?.audit.map((row) => row.seq)), [
+      [1, 2], [3, 4], [5, 6], [7],
+    ]);
+  } finally {
+    if (shutdown === null) await server.close();
   }
 });

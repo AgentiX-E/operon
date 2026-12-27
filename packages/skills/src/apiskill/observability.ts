@@ -15,9 +15,10 @@ import {
   OBSERVABILITY_SCHEMA, OBSERVABILITY_LIMIT, OBSERVABILITY_STATUSES, OBSERVABILITY_METRIC_KEYS,
   OBSERVABILITY_DECISIONS, OBSERVABILITY_PAGE_SCHEMA, OBSERVABILITY_EXPORT_SCHEMA,
   OBSERVABILITY_EXPORT_FORMATS, OBSERVABILITY_QUERY_KEYS, OBSERVABILITY_PAGE_LIMIT_DEFAULT,
-  OBSERVABILITY_PAGE_LIMIT_MAX, OBSERVABILITY_AUDIT_COLUMNS,
+  OBSERVABILITY_PAGE_LIMIT_MAX, OBSERVABILITY_AUDIT_COLUMNS, OBSERVABILITY_STREAM_SCHEMA,
+  OBSERVABILITY_STREAM_POLL_MS_DEFAULT, OBSERVABILITY_STREAM_POLL_MS_MAX,
 } from '@agentix-e/operon-specs';
-import type { ObservabilityQuery } from '@agentix-e/operon-specs';
+import type { ObservabilityQuery, ObservabilityStreamResetReason } from '@agentix-e/operon-specs';
 import { hash } from '../hash.js';
 import {
   API_SKILL_ERRORS, ApiSkillError, deepFreeze, inputError, isObject,
@@ -32,12 +33,25 @@ export interface StaffProxyObservabilitySource {
 export interface StaffProxyObservabilityOptions {
   proxy: unknown;
   maxRecords?: number;
+  pollMs?: number;
+}
+
+/** One update the live audit stream yields to the gateway transport. */
+export interface ObservabilityStreamUpdate {
+  readonly event: 'audit_page' | 'reset';
+  readonly data: Readonly<Record<string, unknown>>;
+  readonly id?: string;
+}
+
+export interface StaffProxyObservabilityWatch extends AsyncIterable<ObservabilityStreamUpdate> {
+  close(): void;
 }
 
 export interface StaffProxyObservabilityPort {
   snapshot(sessionId: string): Readonly<Record<string, unknown>>;
   page(sessionId: string, query: ObservabilityQuery): Readonly<Record<string, unknown>>;
   exportAudit(sessionId: string, query: ObservabilityQuery): Readonly<Record<string, unknown>>;
+  watch(sessionId: string, query: ObservabilityQuery): StaffProxyObservabilityWatch;
 }
 
 // Mirrors the closed snapshot validator in Playground. Both copies are
@@ -374,6 +388,12 @@ export function createStaffProxyObservabilityPort(options: unknown): StaffProxyO
     throw inputError(`maxRecords must be an integer in [1, ${OBSERVABILITY_LIMIT}]`);
   }
   const maxRecords: number = configured;
+  const configuredPoll = options.pollMs === undefined ? OBSERVABILITY_STREAM_POLL_MS_DEFAULT : options.pollMs;
+  if (typeof configuredPoll !== 'number' || !Number.isInteger(configuredPoll)
+    || configuredPoll < 10 || configuredPoll > OBSERVABILITY_STREAM_POLL_MS_MAX) {
+    throw inputError(`pollMs must be an integer in [10, ${OBSERVABILITY_STREAM_POLL_MS_MAX}]`);
+  }
+  const pollMs: number = configuredPoll;
   const states = new Map<string, SessionObservability>();
 
   function current(sessionId: unknown): SessionObservability {
@@ -401,31 +421,39 @@ export function createStaffProxyObservabilityPort(options: unknown): StaffProxyO
     return state;
   }
 
+  interface PageCut {
+    readonly page: Readonly<Record<string, unknown>>;
+    readonly lastSeq: number | null;
+  }
+
+  function pageAt(state: SessionObservability, parsed: ObservabilityQuery, cursor: number | null): PageCut {
+    const matching = filterAudit(state.audit, parsed);
+    const after = cursor === null ? matching : matching.filter((row) => row.seq > cursor);
+    const rows = after.slice(0, parsed.limit);
+    const last = rows[rows.length - 1];
+    const oldest = state.audit[0];
+    const newest = state.audit[state.audit.length - 1];
+    const page = deepFreeze({
+      schema: OBSERVABILITY_PAGE_SCHEMA,
+      version: state.version,
+      total: matching.length,
+      oldestSeq: oldest === undefined ? 0 : oldest.seq,
+      newestSeq: newest === undefined ? 0 : newest.seq,
+      nextCursor: after.length > rows.length ? String(last!.seq) : null,
+      audit: rows,
+    });
+    return { page, lastSeq: last === undefined ? null : last.seq };
+  }
+
   const port: StaffProxyObservabilityPort = {
     snapshot: (sessionId: string): Readonly<Record<string, unknown>> => current(sessionId).snapshot,
     page: (sessionId: string, query: ObservabilityQuery): Readonly<Record<string, unknown>> => {
-      const state = current(sessionId);
       const parsed = observabilityQueryOf(query, { exportAudit: false });
-      const matching = filterAudit(state.audit, parsed);
-      const cursor = parsed.cursor;
-      const after = cursor === null ? matching : matching.filter((row) => row.seq > cursor);
-      const rows = after.slice(0, parsed.limit);
-      const nextCursor = after.length > rows.length ? String(rows[rows.length - 1]!.seq) : null;
-      const oldest = state.audit[0];
-      const newest = state.audit[state.audit.length - 1];
-      return deepFreeze({
-        schema: OBSERVABILITY_PAGE_SCHEMA,
-        version: state.version,
-        total: matching.length,
-        oldestSeq: oldest === undefined ? 0 : oldest.seq,
-        newestSeq: newest === undefined ? 0 : newest.seq,
-        nextCursor,
-        audit: rows,
-      });
+      return pageAt(current(sessionId), parsed, parsed.cursor).page;
     },
     exportAudit: (sessionId: string, query: ObservabilityQuery): Readonly<Record<string, unknown>> => {
-      const state = current(sessionId);
       const parsed = observabilityQueryOf(query, { exportAudit: true });
+      const state = current(sessionId);
       const rows = filterAudit(state.audit, parsed);
       const format = parsed.format as 'csv' | 'ndjson';
       return deepFreeze({
@@ -435,6 +463,56 @@ export function createStaffProxyObservabilityPort(options: unknown): StaffProxyO
         rows: rows.length,
         body: format === 'csv' ? auditCsv(rows) : auditNdjson(rows),
       });
+    },
+    watch: (sessionId: string, query: ObservabilityQuery): StaffProxyObservabilityWatch => {
+      const parsed = observabilityQueryOf(query, { exportAudit: false });
+      let closed = false;
+      let wake: (() => void) | null = null;
+      const waitForPoll = (): Promise<void> => new Promise((resolve) => {
+        const timer = setTimeout(() => { wake = null; resolve(); }, pollMs);
+        wake = () => { clearTimeout(timer); wake = null; resolve(); };
+      });
+      const iterate = async function* (): AsyncGenerator<ObservabilityStreamUpdate> {
+        let cursor: number | null = parsed.cursor;
+        let first = true;
+        while (!closed) {
+          const state = current(sessionId);
+          const oldest = state.audit[0];
+          const newest = state.audit[state.audit.length - 1];
+          const oldestSeq = oldest === undefined ? 0 : oldest.seq;
+          const newestSeq = newest === undefined ? 0 : newest.seq;
+          // The retained window moved past the cursor: say so, then continue
+          // from the oldest row still retained instead of skipping silently.
+          if (cursor !== null && oldestSeq > 0 && cursor + 1 < oldestSeq) {
+            const reason: ObservabilityStreamResetReason = 'CURSOR_GAP';
+            yield Object.freeze({
+              event: 'reset',
+              data: deepFreeze({
+                schema: OBSERVABILITY_STREAM_SCHEMA, reason, oldestSeq, newestSeq,
+              }),
+            });
+            cursor = oldestSeq - 1;
+          }
+          const cut = pageAt(state, parsed, cursor);
+          if (cut.lastSeq !== null || first) {
+            first = false;
+            if (cut.lastSeq !== null) cursor = cut.lastSeq;
+            yield Object.freeze(cut.lastSeq === null
+              ? { event: 'audit_page' as const, data: cut.page }
+              : { event: 'audit_page' as const, id: String(cut.lastSeq), data: cut.page });
+            continue;
+          }
+          await waitForPoll();
+        }
+      };
+      const watch: StaffProxyObservabilityWatch = {
+        [Symbol.asyncIterator]: () => iterate(),
+        close: (): void => {
+          closed = true;
+          if (wake !== null) wake();
+        },
+      };
+      return Object.freeze(watch);
     },
   };
   return Object.freeze(port);

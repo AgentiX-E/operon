@@ -32,6 +32,26 @@ test('observability audit query vocabulary is closed and frozen', () => {
   }
 });
 
+test('observability audit stream vocabulary is closed and frozen', () => {
+  assert.equal(specs.OBSERVABILITY_STREAM_SCHEMA, 'operon.playground.observability.audit-stream/v1');
+  assert.deepEqual([...specs.OBSERVABILITY_STREAM_EVENTS], ['audit_page', 'reset', 'end']);
+  assert.deepEqual([...specs.OBSERVABILITY_STREAM_RESET_REASONS], ['CURSOR_GAP']);
+  assert.deepEqual([...specs.OBSERVABILITY_PAGE_QUERY_KEYS], [
+    'cursor', 'limit', 'decision', 'method', 'host', 'status',
+  ]);
+  assert.deepEqual([...specs.OBSERVABILITY_QUERY_KEYS], [...specs.OBSERVABILITY_PAGE_QUERY_KEYS, 'format']);
+  assert.equal(specs.OBSERVABILITY_STREAM_RETRY_MS, 3000);
+  assert.equal(specs.OBSERVABILITY_STREAM_HEARTBEAT_MS, 15000);
+  assert.equal(specs.OBSERVABILITY_STREAM_POLL_MS_DEFAULT, 250);
+  assert.equal(specs.OBSERVABILITY_STREAM_POLL_MS_MAX, 60000);
+  for (const frozen of [
+    specs.OBSERVABILITY_PAGE_QUERY_KEYS, specs.OBSERVABILITY_STREAM_EVENTS,
+    specs.OBSERVABILITY_STREAM_RESET_REASONS,
+  ]) {
+    assert.equal(Object.isFrozen(frozen), true);
+  }
+});
+
 test('normalizeObservabilityQuery fills defaults and normalises a full query', () => {
   const defaults = specs.normalizeObservabilityQuery({});
   assert.deepEqual({ ...defaults }, DEFAULTS);

@@ -296,7 +296,10 @@ test('a server-only TLS gateway encrypts without demanding a client certificate'
 });
 
 test('createGatewayServer bounds JSON bodies, refuses oversize requests by name and keeps the exact limit', async () => {
-  assert.deepEqual(GATEWAY_HTTP_DEFAULTS, { host: '127.0.0.1', port: 0, maxBodyBytes: 1048576 });
+  assert.deepEqual(GATEWAY_HTTP_DEFAULTS, {
+    host: '127.0.0.1', port: 0, maxBodyBytes: 1048576,
+    streamHeartbeatMs: 15000, maxStreamBacklogBytes: 1048576,
+  });
   const decisions = new Map<string | undefined, Decision>();
   const actions = createActionPath({
     sessions: new Map<string, Record<string, unknown>>([['sess-bound', { sub: 'u-bound', roles: ['ops'] }]]),

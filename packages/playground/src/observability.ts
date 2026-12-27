@@ -18,6 +18,9 @@ import {
   OBSERVABILITY_PAGE_SCHEMA, OBSERVABILITY_EXPORT_SCHEMA, OBSERVABILITY_EXPORT_FORMATS,
   OBSERVABILITY_QUERY_KEYS, OBSERVABILITY_PAGE_LIMIT_DEFAULT, OBSERVABILITY_PAGE_LIMIT_MAX,
   OBSERVABILITY_AUDIT_COLUMNS, normalizeObservabilityQuery,
+  OBSERVABILITY_STREAM_SCHEMA, OBSERVABILITY_STREAM_EVENTS, OBSERVABILITY_STREAM_RESET_REASONS,
+  OBSERVABILITY_STREAM_RETRY_MS, OBSERVABILITY_STREAM_HEARTBEAT_MS,
+  OBSERVABILITY_STREAM_POLL_MS_DEFAULT, OBSERVABILITY_STREAM_POLL_MS_MAX,
 } from '@agentix-e/operon-specs';
 import type { ObservabilityQuery } from '@agentix-e/operon-specs';
 import { PLAYGROUND_ERRORS, fail } from './errors.js';
@@ -25,12 +28,15 @@ import { isInteger, isNonEmptyString, isPlainObject, isUnknownArray } from './gu
 import type { Dict } from './guards.js';
 import { digest } from './hash.js';
 import { assertSessionHandle } from './http.js';
+import { SseDecoder } from './sse.js';
 import type {
-  ObservabilityAudit, ObservabilityAuditExport, ObservabilityAuditPage, ObservabilityAuditWalk,
-  ObservabilityClient, ObservabilityClientOptions, ObservabilityCounts, ObservabilityCredential,
-  ObservabilityCredentialStatus, ObservabilityDecision, ObservabilityExportFormat,
-  ObservabilityExportRequest, ObservabilityMetrics, ObservabilityModel, ObservabilityPageRequest,
-  ObservabilitySnapshot, RenderElement, RenderNode, Transport, TransportRequest,
+  ObservabilityAudit, ObservabilityAuditExport, ObservabilityAuditPage, ObservabilityAuditReset,
+  ObservabilityAuditStreamUpdate, ObservabilityAuditWalk, ObservabilityClient, ObservabilityClientOptions,
+  ObservabilityCounts, ObservabilityCredential, ObservabilityCredentialStatus, ObservabilityDecision,
+  ObservabilityExportFormat, ObservabilityExportRequest, ObservabilityMetrics, ObservabilityModel,
+  ObservabilityPageRequest, ObservabilitySnapshot, ObservabilityStreamEnd,
+  ObservabilityStreamResetReason, RenderElement, RenderNode, SseFrame, StreamRequest, Transport,
+  TransportRequest,
 } from './types.js';
 
 export {
@@ -39,6 +45,9 @@ export {
   OBSERVABILITY_PAGE_SCHEMA, OBSERVABILITY_EXPORT_SCHEMA, OBSERVABILITY_EXPORT_FORMATS,
   OBSERVABILITY_QUERY_KEYS, OBSERVABILITY_PAGE_LIMIT_DEFAULT, OBSERVABILITY_PAGE_LIMIT_MAX,
   OBSERVABILITY_AUDIT_COLUMNS, normalizeObservabilityQuery,
+  OBSERVABILITY_STREAM_SCHEMA, OBSERVABILITY_STREAM_EVENTS, OBSERVABILITY_STREAM_RESET_REASONS,
+  OBSERVABILITY_STREAM_RETRY_MS, OBSERVABILITY_STREAM_HEARTBEAT_MS,
+  OBSERVABILITY_STREAM_POLL_MS_DEFAULT, OBSERVABILITY_STREAM_POLL_MS_MAX,
 };
 export const OBSERVABILITY_PATH = '/gateway/observability' as const;
 
@@ -59,6 +68,8 @@ const AUDIT_PAGE_KEYS = Object.freeze([
   'schema', 'version', 'total', 'oldestSeq', 'newestSeq', 'nextCursor', 'audit',
 ]);
 const AUDIT_EXPORT_KEYS = Object.freeze(['schema', 'version', 'format', 'rows', 'body']);
+const AUDIT_RESET_KEYS = Object.freeze(['schema', 'reason', 'oldestSeq', 'newestSeq']);
+const STREAM_END_KEYS = Object.freeze(['schema']);
 const PAGE_REQUEST_KEYS = Object.freeze(['cursor', 'limit', 'decision', 'method', 'host', 'status']);
 const EXPORT_REQUEST_KEYS = Object.freeze(['format', 'decision', 'method', 'host', 'status']);
 const DECIMAL_CURSOR = /^(?:0|[1-9][0-9]*)$/;
@@ -387,6 +398,47 @@ export function normalizeObservabilityAuditExport(payload: unknown): Observabili
   return Object.freeze({ ...content, digest: digest(content) });
 }
 
+/**
+ * Validate one audit-stream reset frame: the retained window no longer
+ * covers the client cursor, so the client restarts from `oldestSeq` instead
+ * of pretending rows between cursor and window still exist.
+ */
+export function normalizeObservabilityAuditReset(payload: unknown): ObservabilityAuditReset {
+  if (!isPlainObject(payload)) invalid('an audit stream reset is an object');
+  exactKeys(payload, AUDIT_RESET_KEYS, 'audit stream reset');
+  if (payload.schema !== OBSERVABILITY_STREAM_SCHEMA) {
+    invalid(`audit stream reset.schema must be ${OBSERVABILITY_STREAM_SCHEMA}`, { schema: payload.schema ?? null });
+  }
+  const reason = payload.reason;
+  if (typeof reason !== 'string'
+    || !(OBSERVABILITY_STREAM_RESET_REASONS as readonly string[]).includes(reason)) {
+    invalid('audit stream reset.reason is CURSOR_GAP', { reason: reason ?? null });
+  }
+  const oldestSeq = nonNegative(payload.oldestSeq, 'audit stream reset.oldestSeq');
+  const newestSeq = nonNegative(payload.newestSeq, 'audit stream reset.newestSeq');
+  if (oldestSeq === 0 || oldestSeq > newestSeq) {
+    invalid('audit stream reset bounds a retained window', { oldestSeq, newestSeq });
+  }
+  const content = {
+    schema: OBSERVABILITY_STREAM_SCHEMA,
+    reason: reason as ObservabilityStreamResetReason,
+    oldestSeq,
+    newestSeq,
+  };
+  return Object.freeze({ ...content, digest: digest(content) });
+}
+
+/** Validate the audit stream's graceful end frame: exactly its schema. */
+export function normalizeObservabilityStreamEnd(payload: unknown): ObservabilityStreamEnd {
+  if (!isPlainObject(payload)) invalid('an audit stream end is an object');
+  exactKeys(payload, STREAM_END_KEYS, 'audit stream end');
+  if (payload.schema !== OBSERVABILITY_STREAM_SCHEMA) {
+    invalid(`audit stream end.schema must be ${OBSERVABILITY_STREAM_SCHEMA}`, { schema: payload.schema ?? null });
+  }
+  const content = { schema: OBSERVABILITY_STREAM_SCHEMA };
+  return Object.freeze({ ...content, digest: digest(content) });
+}
+
 function element(tag: string, attrs: Record<string, string>, children: readonly RenderNode[]): RenderElement {
   return Object.freeze({
     kind: 'element',
@@ -641,11 +693,100 @@ export function createObservabilityClient(options: ObservabilityClientOptions): 
     return document;
   }
 
+  /**
+   * Follow the live audit stream as an async sequence of validated updates.
+   * The cursor is strictly monotonic across pages; a page that skips the
+   * retained window without a reset, repeats rows at or before the cursor,
+   * or names the wrong frame id is refused instead of patched around. A
+   * `reset` frame moves the cursor to the oldest retained row, and an `end`
+   * frame finishes the iteration.
+   */
+  async function* streamAudit(input?: ObservabilityPageRequest): AsyncGenerator<ObservabilityAuditStreamUpdate> {
+    const raw = queryRecordOf(input, 'page');
+    const query = normalizeObservabilityQuery(raw);
+    if (query === null) invalid('the observability stream query is invalid');
+    const request: StreamRequest = { path: `${path as string}/stream${queryStringOf(query)}` };
+    if (session !== null) request.session = session;
+    const response = await client.stream(request);
+    const body = response.body;
+    if (body === null) fail(PLAYGROUND_ERRORS.RESPONSE, 'the stream response has no body');
+    const reader = body.getReader();
+    const decoder = new SseDecoder();
+    let cursor: number | null = query.cursor;
+    let finished = false;
+
+    const updateOf = (frame: SseFrame): ObservabilityAuditStreamUpdate => {
+      let data: unknown;
+      try {
+        data = JSON.parse(frame.data) as unknown;
+      } catch {
+        return fail(PLAYGROUND_ERRORS.SSE, 'an audit stream frame carried non-JSON data', { event: frame.event });
+      }
+      if (frame.event === 'audit_page') {
+        const page = normalizeObservabilityAuditPage(data);
+        const first = page.audit[0];
+        const last = page.audit[page.audit.length - 1];
+        if (last !== undefined && frame.id !== String(last.seq)) {
+          return fail(PLAYGROUND_ERRORS.SSE, 'an audit page frame id names its last row', {
+            id: frame.id, seq: last.seq,
+          });
+        }
+        if (cursor !== null) {
+          if (page.oldestSeq > 0 && cursor + 1 < page.oldestSeq) {
+            return invalid('the audit stream skipped the retained window without a reset', {
+              cursor, oldestSeq: page.oldestSeq,
+            });
+          }
+          if (first !== undefined && first.seq <= cursor) {
+            return invalid('the audit stream repeated rows at or before the cursor', {
+              cursor, seq: first.seq,
+            });
+          }
+        }
+        if (last !== undefined) cursor = last.seq;
+        return Object.freeze({ event: 'audit_page' as const, page });
+      }
+      if (frame.event === 'reset') {
+        const reset = normalizeObservabilityAuditReset(data);
+        if (cursor === null || cursor + 1 >= reset.oldestSeq) {
+          return invalid('an audit stream reset must name a gap after the cursor', {
+            cursor, oldestSeq: reset.oldestSeq,
+          });
+        }
+        cursor = reset.oldestSeq - 1;
+        return Object.freeze({ event: 'reset' as const, reset });
+      }
+      if (frame.event === 'end') {
+        return Object.freeze({ event: 'end' as const, end: normalizeObservabilityStreamEnd(data) });
+      }
+      return fail(PLAYGROUND_ERRORS.SSE, `unknown audit stream event ${frame.event}`, { event: frame.event });
+    };
+
+    try {
+      for (;;) {
+        const step = await reader.read();
+        const frames = step.done ? decoder.end() : decoder.push(step.value);
+        for (const frame of frames) {
+          const update = updateOf(frame);
+          yield update;
+          if (update.event === 'end') return;
+        }
+        if (step.done) {
+          finished = true;
+          return;
+        }
+      }
+    } finally {
+      if (!finished) await reader.cancel();
+    }
+  }
+
   return Object.freeze({
     refresh,
     latest: (): ObservabilityModel | null => latest,
     page,
     collectAudit,
     exportAudit,
+    streamAudit,
   });
 }

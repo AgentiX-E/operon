@@ -14,9 +14,18 @@ import {
   OBSERVABILITY_QUERY_KEYS,
   OBSERVABILITY_PAGE_LIMIT_DEFAULT,
   OBSERVABILITY_AUDIT_COLUMNS,
+  OBSERVABILITY_STREAM_SCHEMA,
+  OBSERVABILITY_STREAM_EVENTS,
+  OBSERVABILITY_STREAM_RESET_REASONS,
+  OBSERVABILITY_STREAM_RETRY_MS,
+  OBSERVABILITY_STREAM_HEARTBEAT_MS,
+  OBSERVABILITY_STREAM_POLL_MS_DEFAULT,
+  OBSERVABILITY_STREAM_POLL_MS_MAX,
   normalizeObservabilityQuery,
   normalizeObservabilityAuditPage,
   normalizeObservabilityAuditExport,
+  normalizeObservabilityAuditReset,
+  normalizeObservabilityStreamEnd,
   RENDER_TAGS,
   RENDER_ATTRS,
   normalizeObservability,
@@ -25,7 +34,10 @@ import {
   createObservabilityClient,
   createTransport,
 } from '../dist/index.js';
-import type { ObservabilityClient, RenderElement, RenderNode, Transport } from '../dist/index.js';
+import type {
+  ObservabilityAuditPage, ObservabilityAuditStreamUpdate, ObservabilityClient, RenderElement, RenderNode,
+  Transport,
+} from '../dist/index.js';
 import { startServer } from './server.ts';
 
 const bad = (value: unknown): never => value as never;
@@ -893,4 +905,246 @@ test('observability client validates page, walk and export requests before any r
   } finally {
     await server.close();
   }
+});
+
+const streamFrame = (event: string, data: unknown, id?: string): string =>
+  `${id === undefined ? '' : `id: ${id}\n`}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+
+const resetOf = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+  schema: OBSERVABILITY_STREAM_SCHEMA, reason: 'CURSOR_GAP', oldestSeq: 2, newestSeq: 7, ...extra,
+});
+
+const drain = async <T>(iterable: AsyncIterable<T>): Promise<T[]> => {
+  const items: T[] = [];
+  for await (const item of iterable) items.push(item);
+  return items;
+};
+
+const pageOfUpdate = (update: ObservabilityAuditStreamUpdate): ObservabilityAuditPage => {
+  assert.equal(update.event, 'audit_page');
+  return (update as { page: ObservabilityAuditPage }).page;
+};
+
+test('audit stream vocabulary and normalisers are exported from the playground surface', () => {
+  assert.equal(OBSERVABILITY_STREAM_SCHEMA, 'operon.playground.observability.audit-stream/v1');
+  assert.deepEqual([...OBSERVABILITY_STREAM_EVENTS], ['audit_page', 'reset', 'end']);
+  assert.deepEqual([...OBSERVABILITY_STREAM_RESET_REASONS], ['CURSOR_GAP']);
+  assert.equal(OBSERVABILITY_STREAM_RETRY_MS, 3000);
+  assert.equal(OBSERVABILITY_STREAM_HEARTBEAT_MS, 15000);
+  assert.equal(OBSERVABILITY_STREAM_POLL_MS_DEFAULT, 250);
+  assert.equal(OBSERVABILITY_STREAM_POLL_MS_MAX, 60000);
+
+  const reset = normalizeObservabilityAuditReset(resetOf({ oldestSeq: 3, newestSeq: 7 }));
+  assert.equal(reset.schema, OBSERVABILITY_STREAM_SCHEMA);
+  assert.equal(reset.reason, 'CURSOR_GAP');
+  assert.equal(reset.oldestSeq, 3);
+  assert.equal(reset.newestSeq, 7);
+  assert.match(reset.digest, /^[0-9a-f]{8}$/);
+  assert.equal(Object.isFrozen(reset), true);
+  assert.notEqual(normalizeObservabilityAuditReset(resetOf({ oldestSeq: 3, newestSeq: 6 })).digest, reset.digest);
+
+  const end = normalizeObservabilityStreamEnd({ schema: OBSERVABILITY_STREAM_SCHEMA });
+  assert.equal(end.schema, OBSERVABILITY_STREAM_SCHEMA);
+  assert.match(end.digest, /^[0-9a-f]{8}$/);
+  assert.equal(Object.isFrozen(end), true);
+
+  invalid(() => normalizeObservabilityAuditReset(bad(null)));
+  invalid(() => normalizeObservabilityAuditReset(bad('text')));
+  invalid(() => normalizeObservabilityStreamEnd(bad(null)));
+  for (const payload of [
+    { schema: null, reason: 'CURSOR_GAP', oldestSeq: 3, newestSeq: 7 },
+    { schema: OBSERVABILITY_PAGE_SCHEMA, reason: 'CURSOR_GAP', oldestSeq: 3, newestSeq: 7 },
+    { schema: OBSERVABILITY_STREAM_SCHEMA, reason: 'OTHER', oldestSeq: 3, newestSeq: 7 },
+    { schema: OBSERVABILITY_STREAM_SCHEMA, reason: null, oldestSeq: 3, newestSeq: 7 },
+    { schema: OBSERVABILITY_STREAM_SCHEMA, oldestSeq: 3, newestSeq: 7 },
+    { schema: OBSERVABILITY_STREAM_SCHEMA, reason: 'CURSOR_GAP', oldestSeq: 0, newestSeq: 7 },
+    { schema: OBSERVABILITY_STREAM_SCHEMA, reason: 'CURSOR_GAP', oldestSeq: 8, newestSeq: 7 },
+    { schema: OBSERVABILITY_STREAM_SCHEMA, reason: 'CURSOR_GAP', oldestSeq: 3, newestSeq: 7, extra: 1 },
+  ]) {
+    invalid(() => normalizeObservabilityAuditReset(payload));
+  }
+  for (const payload of [
+    bad([]), { schema: null }, { schema: OBSERVABILITY_PAGE_SCHEMA },
+    { schema: OBSERVABILITY_STREAM_SCHEMA, extra: 1 },
+  ]) {
+    invalid(() => normalizeObservabilityStreamEnd(payload));
+  }
+});
+
+test('streamAudit follows validated pages, reset and end frames over a real socket', async () => {
+  const pageA = pageOf({
+    version: 1, total: 3, oldestSeq: 1, newestSeq: 3, nextCursor: '2',
+    audit: [auditRow(1), auditRow(2, 'deny')],
+  });
+  const pageB = pageOf({
+    version: 1, total: 3, oldestSeq: 1, newestSeq: 3, nextCursor: null,
+    audit: [auditRow(3)],
+  });
+  const reset = resetOf({ oldestSeq: 5, newestSeq: 6 });
+  const pageC = pageOf({
+    version: 2, total: 1, oldestSeq: 5, newestSeq: 6, nextCursor: null,
+    audit: [auditRow(6)],
+  });
+  const raw = 'retry: 3000\n\n'
+    + streamFrame('audit_page', pageA, '2')
+    + ': keepalive\n\n'
+    + streamFrame('audit_page', pageB, '3')
+    + streamFrame('reset', reset)
+    + streamFrame('audit_page', pageC, '6')
+    + streamFrame('end', { schema: OBSERVABILITY_STREAM_SCHEMA });
+  const server = await startServer(() => ({
+    status: 200, raw, headers: { 'content-type': 'text/event-stream' },
+  }));
+  try {
+    const transport = createTransport({ baseUrl: server.url });
+    const client = createObservabilityClient({ transport, session: 'sess-stream' });
+    const updates = await drain(client.streamAudit({ limit: 2 }));
+    assert.equal(server.requests[0]!.path, '/gateway/observability/stream');
+    assert.deepEqual(server.requests[0]!.query, { limit: '2' });
+    assert.equal(server.requests[0]!.headers.accept, 'text/event-stream');
+    assert.equal(server.requests[0]!.headers['x-operon-session'], 'sess-stream');
+    assert.equal(server.requests[0]!.headers.authorization, undefined);
+    assert.equal(updates.length, 5);
+    const firstPage = pageOfUpdate(updates[0]!);
+    assert.deepEqual(firstPage.audit.map((row) => row.seq), [1, 2]);
+    assert.equal(firstPage.nextCursor, '2');
+    assert.deepEqual(pageOfUpdate(updates[1]!).audit.map((row) => row.seq), [3]);
+    assert.equal(updates[2]!.event, 'reset');
+    assert.equal((updates[2] as { reset: { oldestSeq: number } }).reset.oldestSeq, 5);
+    assert.deepEqual(pageOfUpdate(updates[3]!).audit.map((row) => row.seq), [6]);
+    assert.equal(updates[4]!.event, 'end');
+    assert.equal((updates[4] as { end: { schema: string } }).end.schema, OBSERVABILITY_STREAM_SCHEMA);
+  } finally {
+    await server.close();
+  }
+});
+
+test('streamAudit forwards the cursor and filters and handles an empty stream', async () => {
+  const server = await startServer(() => ({
+    status: 200, raw: '', headers: { 'content-type': 'text/event-stream' },
+  }));
+  try {
+    const transport = createTransport({ baseUrl: server.url });
+    const client = createObservabilityClient({ transport, session: null });
+    const updates = await drain(client.streamAudit({
+      cursor: '2', decision: 'deny', method: 'GET', host: 'api.example.test', status: 403, limit: 3,
+    }));
+    assert.deepEqual(updates, []);
+    assert.equal(server.requests[0]!.path, '/gateway/observability/stream');
+    assert.deepEqual(server.requests[0]!.query, {
+      cursor: '2', limit: '3', decision: 'deny', method: 'GET', host: 'api.example.test', status: '403',
+    });
+    assert.equal(server.requests[0]!.headers['x-operon-session'], undefined);
+  } finally {
+    await server.close();
+  }
+
+  for (const badInput of [bad(null), bad('text'), bad({ extra: 1 }), bad({ limit: 0 }), bad({ cursor: 'x' })]) {
+    const transport = createTransport({ baseUrl: 'http://127.0.0.1:1', fetchImpl: async () => new Response('') });
+    const client = createObservabilityClient({ transport });
+    await assert.rejects(drain(client.streamAudit(badInput)), code(PLAYGROUND_ERRORS.OBSERVABILITY));
+  }
+});
+
+test('streamAudit refuses malformed frames and cursor regressions', async () => {
+  const pageOneTwo = pageOf({
+    version: 1, total: 3, oldestSeq: 1, newestSeq: 3, nextCursor: '2',
+    audit: [auditRow(1), auditRow(2, 'deny')],
+  });
+  const serve = async (raw: string, input?: Record<string, unknown>) => {
+    const server = await startServer(() => ({
+      status: 200, raw, headers: { 'content-type': 'text/event-stream' },
+    }));
+    try {
+      const transport = createTransport({ baseUrl: server.url });
+      const client = createObservabilityClient({ transport, session: 'sess-stream' });
+      return await drain(client.streamAudit(input));
+    } finally {
+      await server.close();
+    }
+  };
+  const rejects = async (raw: string, expected: unknown, input?: Record<string, unknown>) => {
+    await assert.rejects(serve(raw, input), code(expected), raw);
+  };
+
+  await rejects('event: audit_page\ndata: {not json\n\n', PLAYGROUND_ERRORS.SSE);
+  await rejects(streamFrame('message', {}), PLAYGROUND_ERRORS.SSE);
+  await rejects(streamFrame('audit_page', pageOneTwo), PLAYGROUND_ERRORS.SSE);
+  await rejects(streamFrame('audit_page', pageOneTwo, '99'), PLAYGROUND_ERRORS.SSE);
+  await rejects(
+    streamFrame('audit_page', pageOneTwo, '2')
+    + streamFrame('audit_page', pageOf({ total: 1, oldestSeq: 1, newestSeq: 2, audit: [auditRow(2)] }), '2'),
+    PLAYGROUND_ERRORS.OBSERVABILITY,
+  );
+  await rejects(
+    streamFrame('audit_page', pageOneTwo, '2')
+    + streamFrame('audit_page', pageOf({
+      total: 1, oldestSeq: 5, newestSeq: 6, audit: [auditRow(6)],
+    }), '6'),
+    PLAYGROUND_ERRORS.OBSERVABILITY,
+  );
+  await rejects(streamFrame('reset', resetOf({ oldestSeq: 5 })), PLAYGROUND_ERRORS.OBSERVABILITY);
+  await rejects(
+    streamFrame('audit_page', pageOneTwo, '2') + streamFrame('reset', resetOf({ oldestSeq: 2 })),
+    PLAYGROUND_ERRORS.OBSERVABILITY,
+  );
+  await rejects(streamFrame('reset', resetOf({ oldestSeq: 0 })), PLAYGROUND_ERRORS.OBSERVABILITY);
+  await rejects(streamFrame('end', { schema: OBSERVABILITY_PAGE_SCHEMA }), PLAYGROUND_ERRORS.OBSERVABILITY);
+
+  // An empty first page carries no id and is accepted; an end frame closes
+  // the sequence even if a later frame sits in the same chunk.
+  const emptyPage = pageOf({ total: 0, oldestSeq: 0, newestSeq: 0, audit: [] });
+  const updates = await serve(
+    streamFrame('audit_page', pageOneTwo, '2')
+    + streamFrame('audit_page', emptyPage)
+    + streamFrame('end', { schema: OBSERVABILITY_STREAM_SCHEMA })
+    + streamFrame('audit_page', pageOf({ audit: [auditRow(9)], total: 1, oldestSeq: 9, newestSeq: 9 }), '9'),
+  );
+  assert.equal(updates.length, 3);
+  assert.deepEqual(updates.map((update) => update.event), ['audit_page', 'audit_page', 'end']);
+  assert.deepEqual(pageOfUpdate(updates[1]!).audit, []);
+
+  // A caller cursor makes an older page a regression.
+  await rejects(
+    streamFrame('audit_page', pageOneTwo, '2'),
+    PLAYGROUND_ERRORS.OBSERVABILITY,
+    { cursor: '2' },
+  );
+  // A reset must name a gap strictly after the cursor.
+  await rejects(
+    streamFrame('audit_page', pageOneTwo, '2') + streamFrame('reset', resetOf({ oldestSeq: 3 })),
+    PLAYGROUND_ERRORS.OBSERVABILITY,
+  );
+
+  // Stopping the iteration early cancels the response body.
+  const server = await startServer(() => ({
+    status: 200,
+    raw: streamFrame('audit_page', pageOneTwo, '2')
+      + streamFrame('audit_page', pageOf({
+        total: 3, oldestSeq: 1, newestSeq: 3, audit: [auditRow(3)],
+      }), '3'),
+    headers: { 'content-type': 'text/event-stream' },
+  }));
+  try {
+    const transport = createTransport({ baseUrl: server.url });
+    const client = createObservabilityClient({ transport });
+    const seen: string[] = [];
+    for await (const update of client.streamAudit()) {
+      seen.push(update.event);
+      break;
+    }
+    assert.deepEqual(seen, ['audit_page']);
+  } finally {
+    await server.close();
+  }
+
+  // A transport that yields a body-less response is a response refusal.
+  const headless: Transport = {
+    baseUrl: 'http://stub.invalid',
+    request: async () => ({}),
+    requestEnvelope: async () => bad({}),
+    stream: async () => new Response(null, { status: 200 }),
+  };
+  const client = createObservabilityClient({ transport: headless });
+  await assert.rejects(drain(client.streamAudit()), code(PLAYGROUND_ERRORS.RESPONSE));
 });

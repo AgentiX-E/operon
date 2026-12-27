@@ -22,7 +22,7 @@
 
 import {
   CAPABILITIES, OAUTH_PROTECTED_RESOURCE_PATH, buildBearerChallenge, normalizeProtectedResourceMetadata,
-  normalizeScopes, protectedResourceMetadataUrl, normalizeObservabilityQuery,
+  normalizeScopes, protectedResourceMetadataUrl, normalizeObservabilityQuery, OBSERVABILITY_STREAM_SCHEMA,
 } from '@agentix-e/operon-specs';
 import type { AuthChallengeError, ProtectedResourceInput, ProtectedResourceMetadata } from '@agentix-e/operon-specs';
 import { digestOf } from './hash.js';
@@ -32,8 +32,11 @@ import { ACTION_ERRORS } from './actions.js';
 import type { ActionPath } from './actions.js';
 import type { BusEvent, LinkageBus } from './bus.js';
 import { gatewayError as fail } from './errors.js';
-import { OBSERVABILITY_ERRORS, OBSERVABILITY_ROUTE, isObservabilityPort } from './observability.js';
-import type { ObservabilityPort } from './observability.js';
+import {
+  OBSERVABILITY_ERRORS, OBSERVABILITY_ROUTE, OBSERVABILITY_STREAM_ROUTE, isObservabilityPort,
+  isObservabilityStreamUpdate, isObservabilityWatch,
+} from './observability.js';
+import type { ObservabilityPort, ObservabilityStreamUpdate, ObservabilityWatch } from './observability.js';
 
 export { ACTION_ERRORS };
 
@@ -57,6 +60,7 @@ export const GATEWAY_ROUTES = Object.freeze([
   Object.freeze({ method: 'GET', path: '/gateway/snapshot/{viewId}' }),
   Object.freeze({ method: 'POST', path: '/gateway/drafts' }),
   Object.freeze({ method: 'GET', path: OBSERVABILITY_ROUTE }),
+  Object.freeze({ method: 'GET', path: OBSERVABILITY_STREAM_ROUTE }),
   Object.freeze({ method: 'POST', path: '/gateway/agent/delegate' }),
   Object.freeze({ method: 'GET', path: OAUTH_PROTECTED_RESOURCE_PATH }),
 ] as const);
@@ -148,6 +152,16 @@ export interface GatewayResponse {
   status: number;
   body: Record<string, unknown>;
   headers?: Record<string, string>;
+  /**
+   * A long-lived update stream for transports that can pump frames. When
+   * present the adapter writes `frames()` and never serialises `body`.
+   */
+  live?: GatewayLiveStream;
+}
+
+export interface GatewayLiveStream {
+  frames(): AsyncIterable<ObservabilityStreamUpdate>;
+  close(): void;
 }
 
 export interface GatewayOptions {
@@ -488,6 +502,31 @@ export class Gateway {
       return this.#observabilityAnswer(() => answer.call(port, sessionId, normalized));
     }
 
+    if (method === 'GET' && path === OBSERVABILITY_STREAM_ROUTE) {
+      if (!this.#sessionLive(sessionId)) {
+        return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
+      }
+      const port = this.#observability;
+      if (port === null) return { status: 501, body: { code: OBSERVABILITY_ERRORS.UNWIRED } };
+      const raw: Record<string, unknown> = query === undefined ? {} : { ...query };
+      const lastEventId = headers['last-event-id'];
+      if (typeof lastEventId === 'string' && lastEventId !== '') {
+        if (raw.cursor !== undefined && raw.cursor !== lastEventId) {
+          return { status: 400, body: { code: OBSERVABILITY_ERRORS.QUERY } };
+        }
+        raw.cursor = lastEventId;
+      }
+      const normalized = normalizeObservabilityQuery(raw);
+      if (normalized === null || normalized.format !== null) {
+        return { status: 400, body: { code: OBSERVABILITY_ERRORS.QUERY } };
+      }
+      const watch = port.watch;
+      if (typeof watch !== 'function') {
+        return { status: 501, body: { code: OBSERVABILITY_ERRORS.STREAM_UNWIRED } };
+      }
+      return this.#observabilityStreamAnswer(() => watch.call(port, sessionId, normalized));
+    }
+
     if (method === 'GET' && path === '/gateway/stream') {
       if (this.#liveSession(sessionId) === null) {
         return { status: 404, body: { code: STREAM_ERRORS.SESSION_UNKNOWN } };
@@ -526,6 +565,37 @@ export class Gateway {
     }
     if (!isPlainObject(value)) return { status: 500, body: { code: STREAM_ERRORS.INTERNAL } };
     return { status: 200, body: value };
+  }
+
+  /** One live stream: a closed response head plus a validated frame iterator. */
+  #observabilityStreamAnswer(open: () => unknown): GatewayResponse {
+    let handle: unknown;
+    try {
+      handle = open();
+    } catch {
+      return { status: 500, body: { code: STREAM_ERRORS.INTERNAL } };
+    }
+    if (!isObservabilityWatch(handle)) return { status: 500, body: { code: STREAM_ERRORS.INTERNAL } };
+    const watch = handle;
+    return {
+      status: 200,
+      body: { schema: OBSERVABILITY_STREAM_SCHEMA },
+      headers: { 'content-type': 'text/event-stream' },
+      live: {
+        frames: () => this.#observabilityFrames(watch),
+        close: () => { watch.close(); },
+      },
+    };
+  }
+
+  /** Yield only closed host updates; a misbehaving port ends the stream. */
+  async *#observabilityFrames(watch: ObservabilityWatch): AsyncGenerator<ObservabilityStreamUpdate> {
+    for await (const update of watch) {
+      if (!isObservabilityStreamUpdate(update)) {
+        throw fail(STREAM_ERRORS.INTERNAL, 'observability stream updates are audit_page or reset frames', {});
+      }
+      yield update;
+    }
   }
 
   /**

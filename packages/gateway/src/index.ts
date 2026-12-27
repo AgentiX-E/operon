@@ -21,8 +21,13 @@ export { LinkageBus, BUS_ERRORS } from './bus.js';
 export type { BusEvent, SubscribeInput, PublishInput } from './bus.js';
 export { arbitrate, ARBITER_ERRORS, RENDER_CAPABILITIES } from './arbitrate.js';
 export type { Renderer, ArbitrateInput, ArbitrationResult, LosingRenderer } from './arbitrate.js';
-export { OBSERVABILITY_ROUTE, OBSERVABILITY_ERRORS, isObservabilityPort } from './observability.js';
-export type { ObservabilityPort } from './observability.js';
+export {
+  OBSERVABILITY_ROUTE, OBSERVABILITY_STREAM_ROUTE, OBSERVABILITY_ERRORS, isObservabilityPort,
+  isObservabilityStreamUpdate, isObservabilityWatch,
+} from './observability.js';
+export type {
+  ObservabilityPort, ObservabilityWatch, ObservabilityStreamUpdate,
+} from './observability.js';
 export { subjectFromSession } from './subject.js';
 export type { Subject } from './subject.js';
 export { createActionPath, createDispatcher, ACTION_ERRORS, redactHeaders } from './actions.js';
@@ -38,9 +43,9 @@ export {
 export type {
   DraftState, DraftsPort, SessionsPort, Capabilities, StreamSnapshot, SnapshotStream, ResumeStream,
   GatewayStream, GatewayRequest, GatewayResponse, GatewayOptions, OpenStreamInput, FoldableEvent,
-  AgentDelegateRequest, AgentDelegatePort,
+  GatewayLiveStream, AgentDelegateRequest, AgentDelegatePort,
 } from './stream.js';
-export { GATEWAY_HTTP_DEFAULTS, createGatewayServer, encodeFrame, encodeStream } from './http.js';
+export { GATEWAY_HTTP_DEFAULTS, createGatewayServer, encodeFrame, encodeStream, encodeStreamUpdate } from './http.js';
 export type { BoundAddress, FrameInput, EncodableStream, GatewayLike, GatewayServerOptions, GatewayServer, LoadedTls } from './http.js';
 export {
   SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions,

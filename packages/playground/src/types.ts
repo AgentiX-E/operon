@@ -6,12 +6,13 @@
 // implementation.
 
 import type {
-  PLAYGROUND_VIEW_KINDS, REVIEW_DECISIONS, OBSERVABILITY_EXPORT_FORMATS,
+  PLAYGROUND_VIEW_KINDS, REVIEW_DECISIONS, OBSERVABILITY_EXPORT_FORMATS, OBSERVABILITY_STREAM_RESET_REASONS,
 } from '@agentix-e/operon-specs';
 
 export type PlaygroundViewKind = (typeof PLAYGROUND_VIEW_KINDS)[number];
 export type ReviewDecision = (typeof REVIEW_DECISIONS)[number];
 export type ObservabilityExportFormat = (typeof OBSERVABILITY_EXPORT_FORMATS)[number];
+export type ObservabilityStreamResetReason = (typeof OBSERVABILITY_STREAM_RESET_REASONS)[number];
 
 // ── HTTP edge ──────────────────────────────────────────────────────────────
 
@@ -694,12 +695,31 @@ export interface ObservabilityAuditExport {
   readonly digest: string;
 }
 
+export interface ObservabilityAuditReset {
+  readonly schema: string;
+  readonly reason: ObservabilityStreamResetReason;
+  readonly oldestSeq: number;
+  readonly newestSeq: number;
+  readonly digest: string;
+}
+
+export interface ObservabilityStreamEnd {
+  readonly schema: string;
+  readonly digest: string;
+}
+
+export type ObservabilityAuditStreamUpdate =
+  | { readonly event: 'audit_page'; readonly page: ObservabilityAuditPage }
+  | { readonly event: 'reset'; readonly reset: ObservabilityAuditReset }
+  | { readonly event: 'end'; readonly end: ObservabilityStreamEnd };
+
 export interface ObservabilityClient {
   refresh(): Promise<ObservabilityModel>;
   latest(): ObservabilityModel | null;
   page(request?: ObservabilityPageRequest): Promise<ObservabilityAuditPage>;
   collectAudit(request?: ObservabilityAuditWalk): Promise<readonly ObservabilityAudit[]>;
   exportAudit(request: ObservabilityExportRequest): Promise<ObservabilityAuditExport>;
+  streamAudit(request?: ObservabilityPageRequest): AsyncGenerator<ObservabilityAuditStreamUpdate>;
 }
 
 export interface ObservabilityClientOptions {

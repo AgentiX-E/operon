@@ -13,15 +13,21 @@ import { createServer as createHttpServer } from 'node:http';
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import type { Server as HttpsServer } from 'node:https';
+import {
+  OBSERVABILITY_STREAM_HEARTBEAT_MS, OBSERVABILITY_STREAM_RETRY_MS, OBSERVABILITY_STREAM_SCHEMA,
+} from '@agentix-e/operon-specs';
 import { ACTION_ERRORS } from './actions.js';
 import { STREAM_ERRORS } from './stream.js';
-import type { GatewayRequest, GatewayResponse, StreamSnapshot } from './stream.js';
+import type { GatewayLiveStream, GatewayRequest, GatewayResponse, StreamSnapshot } from './stream.js';
+import type { ObservabilityStreamUpdate } from './observability.js';
 import type { BusEvent } from './bus.js';
 
 export const GATEWAY_HTTP_DEFAULTS = Object.freeze({
   host: '127.0.0.1',
   port: 0,
   maxBodyBytes: 1048576,
+  streamHeartbeatMs: OBSERVABILITY_STREAM_HEARTBEAT_MS,
+  maxStreamBacklogBytes: 1048576,
 });
 
 export interface BoundAddress {
@@ -31,7 +37,7 @@ export interface BoundAddress {
 }
 
 export interface FrameInput {
-  id?: number | undefined;
+  id?: number | string | undefined;
   event: string;
   data: unknown;
   retry?: number | undefined;
@@ -60,6 +66,8 @@ export interface GatewayServerOptions {
   port?: number;
   tls?: unknown;
   maxBodyBytes?: unknown;
+  streamHeartbeatMs?: unknown;
+  maxStreamBacklogBytes?: unknown;
 }
 
 export interface GatewayServer {
@@ -77,6 +85,15 @@ export interface LoadedTls {
 
 const failConfig = (message: string): Error & { code: string } => Object.assign(new Error(message), { code: STREAM_ERRORS.CONFIG });
 const isPem = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+const MAX_STREAM_HEARTBEAT_MS = 3600000;
+const MAX_STREAM_BACKLOG_BYTES = 1073741824;
+
+function boundedInteger(value: unknown, name: string, max: number): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > max) {
+    throw failConfig(`${name} must be an integer in [1, ${max}]`);
+  }
+  return value;
+}
 
 function tlsMaterial(tls: unknown): LoadedTls | null {
   if (tls === null) return null;
@@ -132,6 +149,17 @@ export function encodeStream(stream: EncodableStream): string {
   return `${frames.join('')}${end}`;
 }
 
+/** Encode one audit-stream update as an SSE frame. */
+export function encodeStreamUpdate(update: ObservabilityStreamUpdate): string {
+  return encodeFrame({
+    ...(update.id === undefined ? {} : { id: update.id }),
+    event: update.event,
+    data: update.data,
+  });
+}
+
+const STREAM_END_FRAME = encodeFrame({ event: 'end', data: { schema: OBSERVABILITY_STREAM_SCHEMA } });
+
 /**
  * Collect the URL query into a plain record: one string per key, or an array
  * for a repeated key (which the closed query normaliser then refuses). Built
@@ -168,6 +196,8 @@ export function createGatewayServer(input: GatewayServerOptions = {}): GatewaySe
     port = GATEWAY_HTTP_DEFAULTS.port,
     tls = null,
     maxBodyBytes = GATEWAY_HTTP_DEFAULTS.maxBodyBytes,
+    streamHeartbeatMs = GATEWAY_HTTP_DEFAULTS.streamHeartbeatMs,
+    maxStreamBacklogBytes = GATEWAY_HTTP_DEFAULTS.maxStreamBacklogBytes,
   } = input;
   if (!gateway || typeof gateway !== 'object' || typeof (gateway as GatewayLike).handle !== 'function') {
     throw new TypeError('gateway server requires a gateway with handle()');
@@ -175,8 +205,60 @@ export function createGatewayServer(input: GatewayServerOptions = {}): GatewaySe
   if (typeof maxBodyBytes !== 'number' || !Number.isInteger(maxBodyBytes) || maxBodyBytes < 1) {
     throw failConfig('maxBodyBytes must be a positive integer');
   }
+  const heartbeatMs = boundedInteger(streamHeartbeatMs, 'streamHeartbeatMs', MAX_STREAM_HEARTBEAT_MS);
+  const maxBacklogBytes = boundedInteger(maxStreamBacklogBytes, 'maxStreamBacklogBytes', MAX_STREAM_BACKLOG_BYTES);
   const handleGateway = gateway as GatewayLike;
   const secure = tlsMaterial(tls);
+  const activeStreams = new Set<{ shutdown(): void }>();
+
+  const pumpStream = async (live: GatewayLiveStream, res: ServerResponse): Promise<void> => {
+    let settlePromise!: (reason: 'shutdown' | 'closed') => void;
+    const stopping = new Promise<'shutdown' | 'closed'>((resolve) => { settlePromise = resolve; });
+    let closed = false;
+    const active = { shutdown: () => settlePromise('shutdown') };
+    const onClose = (): void => {
+      closed = true;
+      settlePromise('closed');
+    };
+    res.on('close', onClose);
+    activeStreams.add(active);
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    res.write(`retry: ${OBSERVABILITY_STREAM_RETRY_MS}\n\n`);
+    const heartbeat = setInterval(() => { res.write(': keepalive\n\n'); }, heartbeatMs);
+    try {
+      const frames = live.frames()[Symbol.asyncIterator]();
+      for (;;) {
+        const next = await Promise.race([
+          frames.next().then((result) => ({ kind: 'next' as const, result })),
+          stopping.then((reason) => ({ kind: reason })),
+        ]);
+        if (next.kind !== 'next') {
+          if (next.kind === 'shutdown') res.write(STREAM_END_FRAME);
+          break;
+        }
+        if (next.result.done === true) {
+          res.write(STREAM_END_FRAME);
+          break;
+        }
+        res.write(encodeStreamUpdate(next.result.value));
+        if (res.writableLength > maxBacklogBytes) break;
+      }
+    } catch {
+      // A port that breaks its contract ends the connection; the client
+      // resumes from its cursor instead of receiving a fabricated frame.
+    } finally {
+      clearInterval(heartbeat);
+      res.off('close', onClose);
+      activeStreams.delete(active);
+      try { live.close(); } catch { /* close is best-effort on a failing port */ }
+      if (!closed) res.end();
+    }
+  };
   const listener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
       const url = new URL(req.url as string, 'http://localhost');
@@ -210,6 +292,10 @@ export function createGatewayServer(input: GatewayServerOptions = {}): GatewaySe
       // failed commit throws and becomes the 500 below, never a silent 2xx.
       if (req.method === 'POST' && typeof handleGateway.settle === 'function') {
         await handleGateway.settle();
+      }
+      if (result.live !== undefined) {
+        await pumpStream(result.live, res);
+        return;
       }
       if (result.headers && result.headers['content-type'] === 'text/event-stream') {
         res.writeHead(result.status, {
@@ -247,6 +333,7 @@ export function createGatewayServer(input: GatewayServerOptions = {}): GatewaySe
       });
     }),
     close: () => new Promise((resolve) => {
+      for (const stream of activeStreams) stream.shutdown();
       server.close(() => resolve());
     }),
     closeNow: () => new Promise((resolve) => {

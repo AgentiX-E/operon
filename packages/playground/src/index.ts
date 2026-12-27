@@ -68,8 +68,12 @@ export {
   OBSERVABILITY_PAGE_SCHEMA, OBSERVABILITY_EXPORT_SCHEMA, OBSERVABILITY_EXPORT_FORMATS,
   OBSERVABILITY_QUERY_KEYS, OBSERVABILITY_PAGE_LIMIT_DEFAULT, OBSERVABILITY_PAGE_LIMIT_MAX,
   OBSERVABILITY_AUDIT_COLUMNS, normalizeObservabilityQuery,
+  OBSERVABILITY_STREAM_SCHEMA, OBSERVABILITY_STREAM_EVENTS, OBSERVABILITY_STREAM_RESET_REASONS,
+  OBSERVABILITY_STREAM_RETRY_MS, OBSERVABILITY_STREAM_HEARTBEAT_MS,
+  OBSERVABILITY_STREAM_POLL_MS_DEFAULT, OBSERVABILITY_STREAM_POLL_MS_MAX,
   normalizeObservability, buildObservabilityModel, buildObservabilityPanel, createObservabilityClient,
   normalizeObservabilityAuditPage, normalizeObservabilityAuditExport,
+  normalizeObservabilityAuditReset, normalizeObservabilityStreamEnd,
 } from './observability.js';
 
 export type * from './types.js';

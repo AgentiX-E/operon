@@ -63,6 +63,7 @@ export {
 } from './observability.js';
 export type {
   StaffProxyObservabilityOptions, StaffProxyObservabilityPort, StaffProxyObservabilitySource,
+  StaffProxyObservabilityWatch, ObservabilityStreamUpdate,
 } from './observability.js';
 export {
   API_SKILL_STAFF_PROXY_SCHEMA, API_SKILL_STAFF_PROXY_METRICS_SCHEMA, CREDENTIAL_REAUTH_TASK_KIND,

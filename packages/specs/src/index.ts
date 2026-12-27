@@ -3178,8 +3178,11 @@ export const OBSERVABILITY_METRIC_KEYS = Object.freeze([
 
 export const OBSERVABILITY_PAGE_SCHEMA = 'operon.playground.observability.audit-page/v1' as const;
 export const OBSERVABILITY_EXPORT_SCHEMA = 'operon.playground.observability.audit-export/v1' as const;
+export const OBSERVABILITY_PAGE_QUERY_KEYS = Object.freeze([
+  'cursor', 'limit', 'decision', 'method', 'host', 'status',
+] as const);
 export const OBSERVABILITY_QUERY_KEYS = Object.freeze([
-  'cursor', 'limit', 'decision', 'method', 'host', 'status', 'format',
+  ...OBSERVABILITY_PAGE_QUERY_KEYS, 'format',
 ] as const);
 export const OBSERVABILITY_EXPORT_FORMATS = Object.freeze(['csv', 'ndjson'] as const);
 export const OBSERVABILITY_PAGE_LIMIT_DEFAULT = 50;
@@ -3188,8 +3191,24 @@ export const OBSERVABILITY_AUDIT_COLUMNS = Object.freeze([
   'seq', 'at', 'decision', 'method', 'host', 'path', 'status', 'attempts', 'retries', 'code',
 ] as const);
 
+// ── Observability live audit stream vocabulary ────────────────────────────
+// An audit trail can be followed instead of re-read: the stream route pushes
+// closed `audit_page` frames, a `reset` frame when the retained window moved
+// past the cursor, and an `end` frame on a graceful stop. The retry and poll
+// intervals are shared so the transport, the host port and the client agree.
+
+export const OBSERVABILITY_STREAM_SCHEMA = 'operon.playground.observability.audit-stream/v1' as const;
+export const OBSERVABILITY_STREAM_EVENTS = Object.freeze(['audit_page', 'reset', 'end'] as const);
+export const OBSERVABILITY_STREAM_RESET_REASONS = Object.freeze(['CURSOR_GAP'] as const);
+export const OBSERVABILITY_STREAM_RETRY_MS = 3000;
+export const OBSERVABILITY_STREAM_HEARTBEAT_MS = 15000;
+export const OBSERVABILITY_STREAM_POLL_MS_DEFAULT = 250;
+export const OBSERVABILITY_STREAM_POLL_MS_MAX = 60000;
+
 export type ObservabilityDecision = (typeof OBSERVABILITY_DECISIONS)[number];
 export type ObservabilityExportFormat = (typeof OBSERVABILITY_EXPORT_FORMATS)[number];
+export type ObservabilityStreamEventName = (typeof OBSERVABILITY_STREAM_EVENTS)[number];
+export type ObservabilityStreamResetReason = (typeof OBSERVABILITY_STREAM_RESET_REASONS)[number];
 
 export interface ObservabilityQuery {
   readonly cursor: number | null;
