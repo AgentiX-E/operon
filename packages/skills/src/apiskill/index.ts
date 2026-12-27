@@ -52,6 +52,10 @@ export {
   fingerprintCredential, createCredentialGate, createStaffProxy, createStaffProxyClient,
 } from './staff-proxy.js';
 export {
+  STAFF_PROXY_RPC_SCHEMA, STAFF_PROXY_RPC_DEFAULTS,
+  createStaffProxyRpcServer, createStaffProxyRpcClient,
+} from './staff-proxy-rpc.js';
+export {
   HITL_HTTP_DEFAULTS, createHitlHttpClient,
 } from './hitl-http.js';
 export {

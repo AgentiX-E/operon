@@ -55,6 +55,8 @@ export {
   API_SKILL_STAFF_PROXY_SCHEMA, API_SKILL_STAFF_PROXY_METRICS_SCHEMA, CREDENTIAL_REAUTH_TASK_KIND,
   API_SKILL_PROXY_DEFAULTS, STAFF_PROXY_RETRY_DEFAULTS,
   fingerprintCredential, createCredentialGate, createStaffProxy, createStaffProxyClient,
+  STAFF_PROXY_RPC_SCHEMA, STAFF_PROXY_RPC_DEFAULTS,
+  createStaffProxyRpcServer, createStaffProxyRpcClient,
   HITL_HTTP_DEFAULTS, createHitlHttpClient,
   ACCESS_MAPPING_SCHEMA, ACCESS_MAPPING_PURPOSE, ACCESS_MAPPING_TASK_KIND, ACCESS_MAPPING_EFFECTS,
   requestMappingTask, mappingAnswerValidator, submitMappingAnswer,

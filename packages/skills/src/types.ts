@@ -531,6 +531,34 @@ export interface StaffProxy {
   metrics(): StaffProxyMetrics;
 }
 
+export interface StaffProxyRpcServer {
+  readonly schema: 'operon.apiskill.staff-proxy.rpc/v1';
+  listen(): Promise<{ host: string; port: number }>;
+  address(): { host: string; port: number } | null;
+  connections(): number;
+  close(): Promise<void>;
+  closeNow(): Promise<void>;
+}
+
+export interface StaffProxyRpcClient {
+  readonly schema: 'operon.apiskill.staff-proxy.rpc/v1';
+  open(input: { sessionId: string; principal: string; token: string; runId?: string }): Promise<Readonly<Record<string, unknown>>>;
+  submitCredential(input: { sessionId: string; interruptId: string; credential: string; by: string }): Promise<Readonly<Record<string, unknown>>>;
+  call(input: {
+    sessionId: string;
+    method: string;
+    url: string;
+    headers?: Record<string, string>;
+    body?: unknown;
+    tool?: string;
+  }): Promise<Readonly<Record<string, unknown>>>;
+  audit(): Promise<ReadonlyArray<Readonly<Record<string, unknown>>>>;
+  auditJsonl(): Promise<string>;
+  credentialAudit(): Promise<ReadonlyArray<Readonly<Record<string, unknown>>>>;
+  metrics(): Promise<StaffProxyMetrics>;
+  close(): void;
+}
+
 export interface NetworkWhitelistItem {
   environment: 'non-prod' | 'prod';
   permanent: boolean;
