@@ -8,12 +8,15 @@
 // specifies the vkey encoding (`name+keyid+base64(type || publicKey)`).
 //
 // This module parses and formats policy files strictly, validates every vkey
-// against its Ed25519 key material and derived key id, and verifies a signed
-// checkpoint against the policy: one listed log signature must verify, every
-// trusted witness signature that is present must verify, and the configured
-// quorum of witnesses must have cosigned. It keeps the wire-level strictness
-// of the rest of the transparency stack: LF-only lines, opaque non-ASCII
-// octets, canonical base64, and fail-closed errors for anything malformed.
+// against its Ed25519 or ML-DSA-44 key material and derived key id, and
+// verifies a signed checkpoint against the policy: one listed log signature
+// must verify, every trusted witness signature that is present must verify,
+// and the configured quorum of witnesses must have cosigned. ML-DSA-44
+// (signature type 0x06) witnesses are verified by the post-quantum module;
+// Ed25519 log signatures and witnesses use the unchanged Ed25519 path. It
+// keeps the wire-level strictness of the rest of the transparency stack:
+// LF-only lines, opaque non-ASCII octets, canonical base64, and fail-closed
+// errors for anything malformed.
 
 import { createPublicKey } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
@@ -22,6 +25,9 @@ import {
   parseTransparencySignedNote, transparencyNoteKeyId,
   verifyTransparencyLogSignatures, verifyTransparencyNoteCosignatures,
 } from './transparency-witness.js';
+import {
+  parseTransparencyMldsaVKey, verifyTransparencyMldsaCosignatures,
+} from './transparency-mldsa.js';
 import type {
   TransparencyCosignature, TransparencyNoteCheckpoint,
 } from './transparency-witness.js';
@@ -53,6 +59,7 @@ const RESERVED_NONE = 'none';
 export type TransparencyVKeyRole = 'log' | 'witness';
 
 export interface TransparencyVKey {
+  readonly keyType: 'ed25519' | 'ml-dsa-44';
   readonly role: TransparencyVKeyRole;
   readonly name: string;
   readonly keyId: string;
@@ -192,11 +199,7 @@ function keyMaterialOf(value: unknown): Buffer {
   if (typeof value !== 'string' || value.length === 0 || !BASE64.test(value)) {
     throw bad('transparency vkey material must be canonical base64');
   }
-  const buffer = Buffer.from(value, 'base64');
-  if (buffer.length !== 33) {
-    throw bad('transparency vkey material must decode to 33 bytes');
-  }
-  return buffer;
+  return Buffer.from(value, 'base64');
 }
 
 function rawPublicKeyOfPem(pem: unknown, label: string): Buffer {
@@ -264,10 +267,23 @@ export function parseTransparencyVKey(
   }
   const material = keyMaterialOf(vkey.slice(second + 1));
   const typeByte = material[0]!;
-  let role: TransparencyVKeyRole;
-  if (typeByte === 0x01) role = 'log';
-  else if (typeByte === 0x04) role = 'witness';
-  else throw bad('transparency vkey must use signature type 0x01 or 0x04');
+  if (typeByte === 0x06) {
+    if (expected === 'log') {
+      throw bad('transparency vkey is a witness key but a log key was required');
+    }
+    const mldsa = parseTransparencyMldsaVKey(vkey);
+    return Object.freeze({
+      keyType: 'ml-dsa-44', role: 'witness', name: mldsa.name, keyId: mldsa.keyId,
+      publicKey: mldsa.publicKey, rawPublicKey: mldsa.publicKey, text: mldsa.text,
+    });
+  }
+  if (typeByte !== 0x01 && typeByte !== 0x04) {
+    throw bad('transparency vkey must use signature type 0x01, 0x04, or 0x06');
+  }
+  if (material.length !== 33) {
+    throw bad('transparency vkey material must decode to 33 bytes');
+  }
+  const role: TransparencyVKeyRole = typeByte === 0x01 ? 'log' : 'witness';
   if (expected !== undefined && role !== expected) {
     throw bad(`transparency vkey is a ${role} key but a ${expected} key was required`);
   }
@@ -279,7 +295,7 @@ export function parseTransparencyVKey(
     throw bad('transparency vkey key id does not match its name, role, and public key');
   }
   return Object.freeze({
-    role, name, keyId, publicKey,
+    keyType: 'ed25519', role, name, keyId, publicKey,
     rawPublicKey: raw.toString('hex'),
     text: `${name}+${keyId}+${material.toString('base64')}`,
   });
@@ -581,9 +597,13 @@ export function verifyTransparencyPolicyCheckpoint(
         && signature.keyId === witness.key.keyId,
     );
     if (!present) continue;
-    const verified: readonly TransparencyCosignature[] = verifyTransparencyNoteCosignatures(
-      parsed, { [witness.key.name]: witness.key.publicKey }, cosignatureOptions,
-    );
+    const verified: readonly TransparencyCosignature[] = witness.key.keyType === 'ml-dsa-44'
+      ? verifyTransparencyMldsaCosignatures(
+        parsed, { [witness.key.name]: witness.key.rawPublicKey }, cosignatureOptions,
+      )
+      : verifyTransparencyNoteCosignatures(
+        parsed, { [witness.key.name]: witness.key.publicKey }, cosignatureOptions,
+      );
     const cosigner = verified[0]!;
     witnessed.add(witness.name);
     cosigners.push(Object.freeze({

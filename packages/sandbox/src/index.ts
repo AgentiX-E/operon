@@ -164,6 +164,22 @@ export type {
   ParsedTransparencyProof, TransparencyProofInput,
   TransparencyProofVerificationOptions, VerifiedTransparencyProof,
 } from './transparency-proof.js';
+export {
+  TRANSPARENCY_MLDSA_SCHEMA_VERSION, TRANSPARENCY_MLDSA_SIGNATURE_TYPE,
+  TRANSPARENCY_MLDSA_LENGTHS, TRANSPARENCY_MLDSA_ERRORS,
+  isTransparencySubtree, encodeTransparencyMldsaCosignatureInput,
+  createTransparencyMldsaKeyPair, transparencyMldsaKeyId,
+  encodeTransparencyMldsaVKey, parseTransparencyMldsaVKey,
+  createTransparencyMldsaCosigner, verifyTransparencyMldsaCosignatures,
+  verifyTransparencyMldsaSubtreeCosignature,
+} from './transparency-mldsa.js';
+export type {
+  TransparencyMldsaKeyPair, TransparencyMldsaVKeyOptions, TransparencyMldsaVKey,
+  TransparencyMldsaCosignerOptions, TransparencyMldsaSubtree,
+  TransparencyMldsaCosigner, TransparencyMldsaCosignatureOptions,
+  TransparencyMldsaCosignatureInput, TransparencyMldsaSubtreeCosignatureInput,
+  VerifiedTransparencyMldsaSubtreeCosignature,
+} from './transparency-mldsa.js';
 export { scriptedChannel, queuedChannel } from './hitl.js';
 export type { ScriptedChannel, QueuedChannel } from './hitl.js';
 export { createSandboxGateway, runResultToJson } from './gateway.js';

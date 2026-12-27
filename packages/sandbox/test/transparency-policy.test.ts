@@ -7,6 +7,8 @@ import {
   parseTransparencyPolicy, formatTransparencyPolicy,
   verifyTransparencyPolicyCheckpoint,
   transparencyNoteKeyId, createTransparencyNoteSigner, createTransparencyCosigner,
+  createTransparencyMldsaKeyPair, encodeTransparencyMldsaVKey,
+  createTransparencyMldsaCosigner, transparencyMldsaKeyId,
 } from '../dist/index.js';
 import type { TransparencyCosigner } from '../dist/index.js';
 
@@ -60,6 +62,10 @@ const NOTE_SIGNER = createTransparencyNoteSigner({
   origin: LOG_ORIGIN, privateKey: LOG_KEY.privatePem,
 });
 
+const PQ_PAIR = createTransparencyMldsaKeyPair(new Uint8Array(32).fill(0x5a));
+const PQ_WITNESS = 'witness.example/pq';
+const PQ_VKEY = encodeTransparencyMldsaVKey({ name: PQ_WITNESS, publicKey: PQ_PAIR.publicKey });
+
 function signedNote(treeSize = 3, rootHash = 'ab'.repeat(32)): string {
   return NOTE_SIGNER.signCheckpoint({ treeSize, rootHash });
 }
@@ -72,7 +78,9 @@ function cosignAt(
   });
 }
 
-function withCosignatures(note: string, ...cosigners: TransparencyCosigner[]): string {
+function withCosignatures(
+  note: string, ...cosigners: Array<{ cosign(note: string): string }>
+): string {
   return note + cosigners.map((cosigner) => cosigner.cosign(note)).join('');
 }
 
@@ -510,5 +518,96 @@ test('rejects unknown logs, forged signatures, invalid cosignatures, and bad opt
   assert.throws(
     () => verifyTransparencyPolicyCheckpoint(validNote, directPolicy, { now: () => Number.NaN }),
     isCode(MALFORMED),
+  );
+});
+
+
+test('accepts C2SP ML-DSA-44 witness keys in policies and verifies their cosignatures', () => {
+  const policyText = [
+    `log ${LOG_VKEY}`,
+    `witness ${W1} ${W_VKEY.w1}`,
+    `witness pq ${PQ_VKEY}`,
+    `group both2 all ${W1} pq`,
+    'quorum both2',
+    '',
+  ].join('\n');
+  const policy = parseTransparencyPolicy(policyText);
+  const pq = policy.witnesses.find((entry) => entry.name === 'pq')!;
+  assert.equal(pq.key.keyType, 'ml-dsa-44');
+  assert.equal(pq.key.role, 'witness');
+  assert.equal(pq.key.name, PQ_WITNESS);
+  assert.equal(pq.key.keyId, transparencyMldsaKeyId(PQ_WITNESS, PQ_PAIR.publicKey));
+  assert.equal(pq.key.rawPublicKey, PQ_PAIR.publicKey);
+  assert.equal(pq.key.publicKey, PQ_PAIR.publicKey);
+  assert.equal(pq.key.text, PQ_VKEY);
+  const formatted = formatTransparencyPolicy(policy);
+  assert.equal(formatted, policyText);
+  assert.deepEqual(parseTransparencyPolicy(formatted), policy);
+
+  const parsedVkey = parseTransparencyVKey(PQ_VKEY);
+  assert.equal(parsedVkey.keyType, 'ml-dsa-44');
+  assert.equal(parsedVkey.role, 'witness');
+  assert.equal(parsedVkey.keyId, pq.key.keyId);
+  assert.throws(() => parseTransparencyVKey(PQ_VKEY, 'log'), isCode(MALFORMED));
+  assert.throws(
+    () => parseTransparencyPolicy(`log ${PQ_VKEY}\nquorum none\n`), isCode(MALFORMED),
+  );
+  const shortEd25519 = `x.example+00000000+${Buffer.concat([Buffer.from([0x01]), Buffer.alloc(31)]).toString('base64')}`;
+  const shortPq = `x.example+00000000+${Buffer.concat([Buffer.from([0x06]), Buffer.alloc(1311)]).toString('base64')}`;
+  assert.throws(() => parseTransparencyVKey(shortEd25519), isCode(MALFORMED));
+  assert.throws(() => parseTransparencyVKey(shortPq), isCode(MALFORMED));
+
+  const now = 1_700_000_000;
+  const pqCosigner = createTransparencyMldsaCosigner({
+    name: PQ_WITNESS, secretKey: PQ_PAIR.secretKey, now: () => now * 1000,
+  });
+  const w1Cosigner = cosignAt(WITNESS_KEY.w1, 'witness.example/w1', now);
+  const note = signedNote(9, 'cd'.repeat(32));
+  const options = { now: () => now * 1000 };
+
+  assert.throws(
+    () => verifyTransparencyPolicyCheckpoint(
+      withCosignatures(note, pqCosigner), policy, options,
+    ),
+    isCode(QUORUM),
+  );
+  assert.throws(
+    () => verifyTransparencyPolicyCheckpoint(
+      withCosignatures(note, w1Cosigner), policy, options,
+    ),
+    isCode(QUORUM),
+  );
+  const verified = verifyTransparencyPolicyCheckpoint(
+    withCosignatures(note, w1Cosigner, pqCosigner), policy, options,
+  );
+  assert.equal(verified.logOrigin, LOG_ORIGIN);
+  assert.deepEqual(verified.cosigners, [
+    { name: W1, keyName: 'witness.example/w1', keyId: W_VKEY.w1.split('+')[1], timestamp: now },
+    { name: 'pq', keyName: PQ_WITNESS, keyId: pq.key.keyId, timestamp: now },
+  ]);
+  assert.equal(verified.quorum, 'both2');
+  assert.deepEqual(
+    verifyTransparencyPolicyCheckpoint(
+      withCosignatures(note, pqCosigner),
+      parseTransparencyPolicy(`log ${LOG_VKEY}\nwitness pq ${PQ_VKEY}\nquorum pq\n`),
+      options,
+    ).cosigners,
+    [{ name: 'pq', keyName: PQ_WITNESS, keyId: pq.key.keyId, timestamp: now }],
+  );
+  assert.throws(
+    () => verifyTransparencyPolicyCheckpoint(
+      tamperSignature(withCosignatures(note, w1Cosigner, pqCosigner), PQ_WITNESS),
+      policy, options,
+    ),
+    isCode(FORGED),
+  );
+  const futurePq = createTransparencyMldsaCosigner({
+    name: PQ_WITNESS, secretKey: PQ_PAIR.secretKey, now: () => (now + 1000) * 1000,
+  });
+  assert.throws(
+    () => verifyTransparencyPolicyCheckpoint(
+      withCosignatures(note, w1Cosigner, futurePq), policy, options,
+    ),
+    isCode(FORGED),
   );
 });
