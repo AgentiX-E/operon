@@ -144,6 +144,26 @@ export type {
   TransparencyEquivocationEvidence, TransparencyGossipResult,
   TransparencyGossipMonitorOptions, TransparencyGossipMonitor,
 } from './transparency-gossip.js';
+export {
+  TRANSPARENCY_POLICY_SCHEMA_VERSION, TRANSPARENCY_POLICY_LIMITS,
+  TRANSPARENCY_POLICY_ERRORS, encodeTransparencyVKey, parseTransparencyVKey,
+  parseTransparencyPolicy, formatTransparencyPolicy,
+  verifyTransparencyPolicyCheckpoint,
+} from './transparency-policy.js';
+export type {
+  TransparencyVKeyRole, TransparencyVKey, TransparencyVKeyOptions,
+  TransparencyPolicyLog, TransparencyPolicyWitness, TransparencyPolicyGroupMode,
+  TransparencyPolicyGroup, TransparencyPolicy, TransparencyPolicyOptions,
+  TransparencyPolicyCosigner, TransparencyPolicyCheckpoint,
+} from './transparency-policy.js';
+export {
+  TRANSPARENCY_PROOF_SCHEMA, TRANSPARENCY_PROOF_LIMITS, TRANSPARENCY_PROOF_ERRORS,
+  encodeTransparencyProof, parseTransparencyProof, verifyTransparencyProof,
+} from './transparency-proof.js';
+export type {
+  ParsedTransparencyProof, TransparencyProofInput,
+  TransparencyProofVerificationOptions, VerifiedTransparencyProof,
+} from './transparency-proof.js';
 export { scriptedChannel, queuedChannel } from './hitl.js';
 export type { ScriptedChannel, QueuedChannel } from './hitl.js';
 export { createSandboxGateway, runResultToJson } from './gateway.js';
