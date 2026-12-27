@@ -3151,3 +3151,20 @@ export function normalizeProtectedResourceMetadata(input: unknown): ProtectedRes
     ...(documentation === undefined ? {} : { resource_documentation: documentation }),
   });
 }
+
+// ── Observability snapshot wire vocabulary ────────────────────────────────
+// One closed snapshot crosses the host -> gateway -> browser boundary. The
+// host adapter, the gateway route and the Playground validator all switch on
+// these names; keeping them here means no package can drift its own copy.
+
+export const OBSERVABILITY_SCHEMA = 'operon.playground.observability/v1' as const;
+export const OBSERVABILITY_LIMIT = 200;
+export const OBSERVABILITY_STATUSES = Object.freeze([
+  'admitted', 'retry', 'hitl', 'awaiting-human', 'reset',
+] as const);
+export const OBSERVABILITY_DECISIONS = Object.freeze(['allow', 'deny'] as const);
+export const OBSERVABILITY_METRIC_KEYS = Object.freeze([
+  'calls', 'denied', 'attempts', 'retries', 'rateLimited', 'serverErrors', 'timeouts',
+  'budgetBlocked', 'recovered', 'exhausted', 'writesNotRetried', 'transportErrors',
+  'backoffMs', 'retryTokens', 'retryBudgetCapacity',
+] as const);

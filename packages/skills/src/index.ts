@@ -32,6 +32,9 @@ export type {
   SkillDelegateResult, SkillDelegateTool,
 } from './delegate.js';
 export type {
+  StaffProxyObservabilityOptions, StaffProxyObservabilityPort, StaffProxyObservabilitySource,
+} from './apiskill/index.js';
+export type {
   OperationAuthInjection, OperationAuthOptions, OAuth2RefreshTokenWriteback, OAuth2RefreshTokenWriter,
   OAuth2TokenFetcher, OAuth2TokenLease, OAuth2TokenRequest, OAuth2TokenSource, OAuth2TokenSourceOptions,
   OperationTokenSource,
@@ -65,6 +68,7 @@ export {
   API_SKILL_STAFF_PROXY_SCHEMA, API_SKILL_STAFF_PROXY_METRICS_SCHEMA, CREDENTIAL_REAUTH_TASK_KIND,
   API_SKILL_PROXY_DEFAULTS, STAFF_PROXY_RETRY_DEFAULTS,
   fingerprintCredential, createCredentialGate, createStaffProxy, createStaffProxyClient,
+  createStaffProxyObservabilityPort,
   STAFF_PROXY_RPC_SCHEMA, STAFF_PROXY_RPC_DEFAULTS,
   createStaffProxyRpcServer, createStaffProxyRpcClient,
   HITL_HTTP_DEFAULTS, createHitlHttpClient,

@@ -371,6 +371,7 @@ const required = {
     'STAFF_PROXY_RETRY_DEFAULTS',
     'createStaffProxy',
     'createStaffProxyClient',
+    'createStaffProxyObservabilityPort',
     'STAFF_PROXY_RPC_SCHEMA',
     'STAFF_PROXY_RPC_DEFAULTS',
     'createStaffProxyRpcServer',

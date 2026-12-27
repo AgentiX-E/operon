@@ -597,13 +597,17 @@ export function createStaffProxy(options: unknown = {}): StaffProxy {
     } catch (err) {
       counters.denied += 1;
       appendAudit({
-        ...base, decision: 'deny', via: null, rule: null, code: isObject(err) && typeof err.code === 'string' ? err.code : null,
+        ...base, decision: 'deny', via: null, rule: null,
+        code: isObject(err) && typeof err.code === 'string' ? err.code : null, status: null,
       });
       throw err;
     }
     if (!isObject(decision) || decision.allowed !== true) {
       counters.denied += 1;
-      appendAudit({ ...base, decision: 'deny', via: null, rule: null, code: API_SKILL_ERRORS.EGRESS_NOT_WHITELISTED });
+      appendAudit({
+        ...base, decision: 'deny', via: null, rule: null,
+        code: API_SKILL_ERRORS.EGRESS_NOT_WHITELISTED, status: null,
+      });
       throw new ProxyError(API_SKILL_ERRORS.EGRESS_NOT_WHITELISTED, 'egress policy refused the call',
         { exchangeId, host: target.host, method: verb });
     }
@@ -650,7 +654,7 @@ export function createStaffProxy(options: unknown = {}): StaffProxy {
           else counters.writesNotRetried += 1;
           appendAudit({
             ...base, host, decision: 'allow', via, rule, code: API_SKILL_ERRORS.EGRESS_TIMEOUT,
-            attempts, retries,
+            attempts, retries, status: null,
           });
           throw new ProxyError(API_SKILL_ERRORS.EGRESS_TIMEOUT, 'staff proxy transport timed out',
             { exchangeId, cause: 'timeout', attempts, retries });
@@ -658,7 +662,7 @@ export function createStaffProxy(options: unknown = {}): StaffProxy {
         counters.transportErrors += 1;
         appendAudit({
           ...base, host, decision: 'allow', via, rule, code: API_SKILL_ERRORS.EGRESS_TRANSPORT,
-          attempts, retries,
+          attempts, retries, status: null,
         });
         throw new ProxyError(API_SKILL_ERRORS.EGRESS_TRANSPORT, 'staff proxy transport failed',
           { exchangeId, cause: 'transport', attempts, retries });
@@ -692,6 +696,7 @@ export function createStaffProxy(options: unknown = {}): StaffProxy {
     }
     appendAudit({
       ...base, host, decision: 'allow', via, rule, code: null, attempts, retries,
+      status: finalStatus,
     });
     const result = isObject(raw) ? raw : {};
     const sized = boundedBody(result.body, config.maxResponseBytes);

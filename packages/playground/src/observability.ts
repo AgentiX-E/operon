@@ -12,6 +12,10 @@
 // (section, heading, description list and tables), so a host mounts it with
 // the same DOM walker as a view and label text can never become markup.
 
+import {
+  OBSERVABILITY_SCHEMA, OBSERVABILITY_LIMIT, OBSERVABILITY_STATUSES,
+  OBSERVABILITY_DECISIONS, OBSERVABILITY_METRIC_KEYS,
+} from '@agentix-e/operon-specs';
 import { PLAYGROUND_ERRORS, fail } from './errors.js';
 import { isInteger, isNonEmptyString, isPlainObject, isUnknownArray } from './guards.js';
 import type { Dict } from './guards.js';
@@ -23,18 +27,11 @@ import type {
   ObservabilityModel, ObservabilitySnapshot, RenderElement, RenderNode, Transport, TransportRequest,
 } from './types.js';
 
-export const OBSERVABILITY_SCHEMA = 'operon.playground.observability/v1' as const;
+export {
+  OBSERVABILITY_SCHEMA, OBSERVABILITY_LIMIT, OBSERVABILITY_STATUSES,
+  OBSERVABILITY_DECISIONS, OBSERVABILITY_METRIC_KEYS,
+};
 export const OBSERVABILITY_PATH = '/gateway/observability' as const;
-export const OBSERVABILITY_LIMIT = 200;
-export const OBSERVABILITY_STATUSES: readonly ObservabilityCredentialStatus[] = Object.freeze([
-  'admitted', 'retry', 'hitl', 'awaiting-human', 'reset',
-]);
-export const OBSERVABILITY_DECISIONS: readonly ObservabilityDecision[] = Object.freeze(['allow', 'deny']);
-export const OBSERVABILITY_METRIC_KEYS = Object.freeze([
-  'calls', 'denied', 'attempts', 'retries', 'rateLimited', 'serverErrors', 'timeouts',
-  'budgetBlocked', 'recovered', 'exhausted', 'writesNotRetried', 'transportErrors',
-  'backoffMs', 'retryTokens', 'retryBudgetCapacity',
-] as const);
 
 const SNAPSHOT_KEYS = Object.freeze(['schema', 'version', 'metrics', 'credentials', 'audit']);
 const CREDENTIAL_KEYS = Object.freeze([

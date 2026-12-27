@@ -130,8 +130,11 @@ export function createFilePermitLedgerStore(options: FilePermitLedgerStoreOption
         }
         return token;
       }
-      if (now() - statSync(lockFile).mtimeMs > lockStaleMs) {
-        unlinkSync(lockFile);
+      // Another writer can release or replace the lock between our failed
+      // open and the stat; a vanished lock is not stale, it is simply gone.
+      const lockStat = statSync(lockFile, { throwIfNoEntry: false });
+      if (lockStat !== undefined && now() - lockStat.mtimeMs > lockStaleMs) {
+        rmSync(lockFile, { force: true });
         continue;
       }
       if (now() >= deadline) {

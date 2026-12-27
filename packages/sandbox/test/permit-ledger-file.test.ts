@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -189,6 +189,17 @@ test('FILE LEDGER bounds lock wait, reclaims stale locks and preserves owner fen
     retrying.update((state) => state);
     await new Promise<void>((resolve) => { holder.on('close', () => resolve()); });
     assert.equal(existsSync(lock), false);
+
+    // A dangling symlink at the lock path makes open fail with EEXIST while
+    // stat reports ENOENT: the waiter retries until the timeout instead of
+    // crashing with the transient ENOENT from the filesystem.
+    const dangling = `${lock}.dangling`;
+    symlinkSync(join(dir, 'never-created.lock'), dangling);
+    const danglingStore = createFilePermitLedgerStore({
+      path, lockFile: dangling, lockStaleMs: 5_000, lockTimeoutMs: 15, now: fixed,
+    });
+    assert.throws(() => danglingStore.update((state) => state), isCode(LOCKED));
+    rmSync(dangling, { force: true });
 
     // A stale lock is reclaimed after aging out.
     writeFileSync(lock, JSON.stringify({ pid: 999999, token: 'stale', acquiredAt: '2000-01-01T00:00:00.000Z' }));
