@@ -116,6 +116,34 @@ export type {
   TransparencyVerifier, TransparencyVerifierOptions,
   TransparencyLogOptions, TransparencyLog,
 } from './transparency-log.js';
+export {
+  TRANSPARENCY_WITNESS_SCHEMA_VERSION, TRANSPARENCY_WITNESS_DEFAULTS,
+  TRANSPARENCY_WITNESS_MAX_ATTEMPTS, TRANSPARENCY_WITNESS_ERRORS,
+  TRANSPARENCY_WITNESS_STATUS, transparencyNoteKeyId,
+  encodeTransparencyCheckpointNote, parseTransparencySignedNote,
+  createTransparencyNoteSigner, createTransparencyCosigner,
+  verifyTransparencyLogSignatures, verifyTransparencyNoteCosignatures,
+  verifyTransparencyCosignedCheckpoint, transparencyOriginHash,
+  createTransparencyWitness, startTransparencyWitnessServer,
+} from './transparency-witness.js';
+export type {
+  TransparencyNoteCheckpoint, TransparencyNoteSignature, ParsedTransparencyNote,
+  TransparencyNoteSignerOptions, TransparencyNoteSigner,
+  TransparencyCosignerOptions, TransparencyCosigner, TransparencyCosignature,
+  TransparencyCosignatureOptions, TransparencyCosignedCheckpointOptions,
+  TransparencyCosignedCheckpoint, TransparencyWitnessResponse,
+  TransparencyWitnessHttpRequest, TransparencyWitnessCheckpoint,
+  TransparencyWitnessOptions, TransparencyWitness, TransparencyWitnessTlsOptions,
+  TransparencyWitnessServerOptions, TransparencyWitnessServer,
+} from './transparency-witness.js';
+export { createTransparencyGossipMonitor } from './transparency-gossip.js';
+export type {
+  TransparencyGossipStatus, TransparencyEquivocationReason,
+  TransparencyGossipCheckpoint, TransparencyGossipProof,
+  TransparencyGossipObservation, TransparencyEquivocationParty,
+  TransparencyEquivocationEvidence, TransparencyGossipResult,
+  TransparencyGossipMonitorOptions, TransparencyGossipMonitor,
+} from './transparency-gossip.js';
 export { scriptedChannel, queuedChannel } from './hitl.js';
 export type { ScriptedChannel, QueuedChannel } from './hitl.js';
 export { createSandboxGateway, runResultToJson } from './gateway.js';
