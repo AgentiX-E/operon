@@ -13,6 +13,18 @@
 // one in-flight fetch. Any refresh failure or malformed lease fails closed
 // with `E_APISKILL_SECRET_MISSING` carrying only the credential id; resolved
 // token values never enter errors, traces, digests or audit records.
+//
+// Refresh-token rotation write-back (RFC 9700 / OAuth 2.0 Security BCP): a
+// lease may carry `refreshToken`; the source forwards the currently held
+// refresh token in the next `fetchToken` request, never reuses a superseded
+// refresh token, and writes every new or not-yet-persisted refresh token back
+// through the optional `writeRefreshToken` port before the new access token is
+// returned or cached. A write-back failure fails closed: the new access token
+// is discarded from the cache, the superseded refresh token stays retired in
+// memory, and the next call retries the write-back (or accepts a further
+// rotation) instead of replaying a token the authorization server already
+// consumed. A lease that introduces a refresh token without a write-back port
+// fails closed as malformed configuration for that credential.
 
 import { API_SKILL_ERRORS, ApiSkillError, inputError, isObject } from './internal.js';
 
@@ -23,16 +35,29 @@ export const OAUTH2_TOKEN_DEFAULTS = Object.freeze({
 export interface OAuth2TokenLease {
   accessToken: string;
   expiresAt: number;
+  refreshToken?: string;
 }
 
 export interface OAuth2TokenRequest {
   credentialId: string;
   now: number;
+  refreshToken?: string;
 }
 
 export type OAuth2TokenFetcher = (
   request: OAuth2TokenRequest,
 ) => Promise<OAuth2TokenLease> | OAuth2TokenLease;
+
+/** One durable refresh-token rotation the host must persist. */
+export interface OAuth2RefreshTokenWriteback {
+  credentialId: string;
+  refreshToken: string;
+  now: number;
+}
+
+export type OAuth2RefreshTokenWriter = (
+  writeback: OAuth2RefreshTokenWriteback,
+) => Promise<void> | void;
 
 /** The minimal host-injected token port used by the skill runtime. */
 export interface OperationTokenSource {
@@ -49,6 +74,7 @@ export interface OAuth2TokenSourceOptions {
   fetchToken: OAuth2TokenFetcher;
   refreshSkewMs?: number;
   now?: () => number;
+  writeRefreshToken?: OAuth2RefreshTokenWriter;
 }
 
 interface CachedToken {
@@ -71,7 +97,15 @@ function requireCredentialId(credentialId: unknown): string {
   return credentialId;
 }
 
-function validateLease(lease: unknown, credentialId: string, currentTime: number): CachedToken {
+function validRefreshToken(value: unknown): value is string {
+  return typeof value === 'string' && value !== '' && !/[\r\n]/.test(value);
+}
+
+function validateLease(
+  lease: unknown,
+  credentialId: string,
+  currentTime: number,
+): CachedToken & { refreshToken: string | undefined } {
   if (!isObject(lease)) throw unavailable(credentialId);
   const accessToken = lease.accessToken;
   if (typeof accessToken !== 'string' || accessToken === '' || /[\r\n]/.test(accessToken)) {
@@ -81,14 +115,19 @@ function validateLease(lease: unknown, credentialId: string, currentTime: number
   if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= currentTime) {
     throw unavailable(credentialId);
   }
-  return { accessToken, expiresAt };
+  const refreshToken = lease.refreshToken;
+  if (refreshToken !== undefined && !validRefreshToken(refreshToken)) {
+    throw unavailable(credentialId);
+  }
+  return { accessToken, expiresAt, refreshToken };
 }
 
 /**
- * Create a caching OAuth2 token source with early refresh and single-flight
- * coalescing. `fetchToken` is the only egress and stays provider-agnostic: the
- * host decides which token endpoint, client credentials or token exchange it
- * performs, and the source only validates and caches the resulting lease.
+ * Create a caching OAuth2 token source with early refresh, single-flight
+ * coalescing and fail-closed refresh-token rotation write-back. `fetchToken`
+ * is the only egress and stays provider-agnostic: the host decides which token
+ * endpoint, client credentials or token exchange it performs, and the source
+ * only validates, rotates and caches the resulting lease.
  */
 export function createOAuth2TokenSource(options: unknown): OAuth2TokenSource {
   if (!isObject(options) || typeof options.fetchToken !== 'function') {
@@ -103,18 +142,45 @@ export function createOAuth2TokenSource(options: unknown): OAuth2TokenSource {
   if (options.now !== undefined && typeof options.now !== 'function') {
     throw inputError('oauth2 token source now must be a function');
   }
+  if (options.writeRefreshToken !== undefined && typeof options.writeRefreshToken !== 'function') {
+    throw inputError('oauth2 writeRefreshToken must be a function');
+  }
   const now = (options.now === undefined ? Date.now : options.now) as () => number;
+  const writer = options.writeRefreshToken as OAuth2RefreshTokenWriter | undefined;
   const cache = new Map<string, CachedToken>();
   const pending = new Map<string, Promise<CachedToken>>();
+  // Latest refresh token learned from the authorization server; superseded
+  // values are dropped immediately so they can never be replayed.
+  const heldRefreshTokens = new Map<string, string>();
+  // Last refresh token durably persisted through `writeRefreshToken`.
+  const writtenRefreshTokens = new Map<string, string>();
 
   const fetchLease = async (credentialId: string): Promise<CachedToken> => {
+    const held = heldRefreshTokens.get(credentialId);
+    const request: OAuth2TokenRequest = held === undefined
+      ? { credentialId, now: now() }
+      : { credentialId, now: now(), refreshToken: held };
     let raw: unknown;
     try {
-      raw = await fetchToken({ credentialId, now: now() });
+      raw = await fetchToken(request);
     } catch {
       throw unavailable(credentialId);
     }
-    return validateLease(raw, credentialId, now());
+    const lease = validateLease(raw, credentialId, now());
+    if (lease.refreshToken !== undefined && lease.refreshToken !== held) {
+      heldRefreshTokens.set(credentialId, lease.refreshToken);
+    }
+    const target = heldRefreshTokens.get(credentialId);
+    if (target !== undefined && writtenRefreshTokens.get(credentialId) !== target) {
+      if (writer === undefined) throw unavailable(credentialId);
+      try {
+        await writer({ credentialId, refreshToken: target, now: now() });
+      } catch {
+        throw unavailable(credentialId);
+      }
+      writtenRefreshTokens.set(credentialId, target);
+    }
+    return { accessToken: lease.accessToken, expiresAt: lease.expiresAt };
   };
 
   const token = async (credentialId: string): Promise<string> => {

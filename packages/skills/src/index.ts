@@ -32,8 +32,9 @@ export type {
   SkillDelegateResult, SkillDelegateTool,
 } from './delegate.js';
 export type {
-  OperationAuthInjection, OperationAuthOptions, OAuth2TokenFetcher, OAuth2TokenLease, OAuth2TokenRequest,
-  OAuth2TokenSource, OAuth2TokenSourceOptions, OperationTokenSource,
+  OperationAuthInjection, OperationAuthOptions, OAuth2RefreshTokenWriteback, OAuth2RefreshTokenWriter,
+  OAuth2TokenFetcher, OAuth2TokenLease, OAuth2TokenRequest, OAuth2TokenSource, OAuth2TokenSourceOptions,
+  OperationTokenSource,
 } from './apiskill/index.js';
 export {
   API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError, ProxyError, PlannerError,

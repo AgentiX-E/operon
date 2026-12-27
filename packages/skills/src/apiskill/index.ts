@@ -17,8 +17,8 @@ export { operationArgumentDigest, ARGUMENT_DIGEST_PREFIX } from './argument-dige
 export type { OperationAuthInjection, OperationAuthOptions } from './auth.js';
 export { createOAuth2TokenSource, OAUTH2_TOKEN_DEFAULTS } from './oauth.js';
 export type {
-  OAuth2TokenFetcher, OAuth2TokenLease, OAuth2TokenRequest, OAuth2TokenSource, OAuth2TokenSourceOptions,
-  OperationTokenSource,
+  OAuth2RefreshTokenWriteback, OAuth2RefreshTokenWriter, OAuth2TokenFetcher, OAuth2TokenLease,
+  OAuth2TokenRequest, OAuth2TokenSource, OAuth2TokenSourceOptions, OperationTokenSource,
 } from './oauth.js';
 export { toArazzo, ARAZZO_VERSION } from './arazzo.js';
 export {
