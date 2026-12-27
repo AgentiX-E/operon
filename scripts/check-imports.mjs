@@ -300,6 +300,7 @@ const required = {
     'API_SKILL_EXECUTION_SCHEMA',
     'executeReleasedSkill',
     'executionIsCurrent',
+    'resolveOperationAuth',
     'reduceApiSkillFacts',
     'materializeApiSkillWhitelist',
     'HITL_HTTP_DEFAULTS',

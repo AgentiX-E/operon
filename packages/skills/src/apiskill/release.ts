@@ -18,6 +18,7 @@ import { validateSkill } from './validate.js';
 import { API_SKILL_ENVIRONMENTS, resolveTarget } from './environment.js';
 import { projectResponse } from './projection.js';
 import { resolveStepRequest, stepSucceeded } from './arazzo-runtime.js';
+import { resolveOperationAuth } from './auth.js';
 import {
   auditJudgeEvidence, normalizeJudgeEvidence, normalizeIntervalEvidence,
 } from './judge-audit.js';
@@ -248,9 +249,10 @@ async function runSkillSteps(
     const request = resolveStepRequest(step, inputs, outputs, secrets);
     const operation = catalogDoc.operations.find((candidate) => isObject(candidate)
       && candidate.operationId === step.operationId);
+    const auth = resolveOperationAuth(operation, secrets);
     const target: ApiSkillTarget = resolveTarget(catalogDoc, operation, environment, {
       path: request.parameters.path,
-      query: request.parameters.query,
+      query: { ...request.parameters.query, ...auth.query },
     });
     let response;
     try {
@@ -265,7 +267,8 @@ async function runSkillSteps(
         hostKey: target.hostKey,
         path: target.path,
         pathTemplate: target.pathTemplate,
-        query: request.parameters.query,
+        query: { ...request.parameters.query, ...auth.query },
+        headers: auth.headers,
         body: request.body,
       });
     } catch (err) {

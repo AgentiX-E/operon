@@ -750,7 +750,7 @@ export function createStaffProxyClient(proxy: unknown, options: unknown = {}): S
       sessionId,
       method: request.method,
       url: request.url,
-      headers: {},
+      headers: isObject(request.headers) ? request.headers : {},
       body: request.body,
       tool,
     }),

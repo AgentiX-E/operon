@@ -1,0 +1,99 @@
+name: staff-proxy-external
+
+# Measured run of the Staff Proxy boundary against a real external API backend
+# (DeepSeek chat completions). The orchestrator process holds only the RPC
+# client, the evaluation entry and the org-level `DEEPSEEK_API_KEY` secret; a
+# separate authority process owns the egress policy, whitelist store, HTTP
+# transport, Staff Proxy and audit ledger. Two measured cases:
+#   * allowed: an authorized POST /chat/completions to api.deepseek.com through
+#     the Staff Proxy returns 200 and projects the reply plus token usage;
+#   * denied: an un-whitelisted public host records exactly one deny audit line
+#     and zero proxy transport attempts.
+# The raw key is never written to the authority config, a report, or an audit
+# line; the report carries only salted fingerprints, outputs and metrics.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: 'DeepSeek model id for the measured completion'
+        required: false
+        default: 'deepseek-chat'
+        type: string
+      max_tokens:
+        description: 'max_tokens for the measured completion (<= 256)'
+        required: false
+        default: '16'
+        type: string
+      timeout_ms:
+        description: 'Per-request timeout in milliseconds'
+        required: false
+        default: '45000'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  staff-proxy-external:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build packages
+        run: npm run build
+
+      - name: Run the real external API backend measurement
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          OPERON_EXT_MODEL: ${{ inputs.model }}
+          OPERON_EXT_MAX_TOKENS: ${{ inputs.max_tokens }}
+          OPERON_EXT_TIMEOUT_MS: ${{ inputs.timeout_ms }}
+        run: |
+          set -euo pipefail
+          node scripts/staff-proxy-external-evidence.mjs \
+            --out staff-proxy-external.json \
+            --model "$OPERON_EXT_MODEL" \
+            --max-tokens "$OPERON_EXT_MAX_TOKENS" \
+            --timeout-ms "$OPERON_EXT_TIMEOUT_MS"
+
+      - name: Publish measurement summary
+        if: always()
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const lines = ['# Staff Proxy external backend measurement', ''];
+          if (!fs.existsSync('staff-proxy-external.json')) {
+            lines.push('report missing');
+          } else {
+            const e = JSON.parse(fs.readFileSync('staff-proxy-external.json', 'utf8'));
+            lines.push(
+              `schema ${e.schema}; at ${e.at}; model ${e.model}; transport ${e.transport}`,
+              `allowed: status ${e.allowed.status}; via ${e.allowed.via}; exchange ${e.allowed.exchangeId}; reply ${JSON.stringify(e.allowed.outputs.chat.reply)}`,
+              `denied: error ${e.denied.error}; via ${String(e.denied.via)}; exchange ${String(e.denied.exchangeId)}`,
+              `metrics: calls ${e.metrics.afterAllowed.calls}; attempts ${e.metrics.afterAllowed.attempts}; denied ${e.metrics.afterDenied.denied}`,
+              `audit: ${e.audit.decisions.map((d) => `${d.decision}:${d.host}:${d.method}:${String(d.via)}`).join(' | ')}`,
+              `usage: prompt ${e.usage.promptTokens}; completion ${e.usage.completionTokens}; total ${e.usage.totalTokens}`,
+              `secrets: rawTokenInConfig ${e.secrets.rawTokenInConfig}; rawTokenInAudit ${e.secrets.rawTokenInAudit}; rawTokenInEvidence ${e.secrets.rawTokenInEvidence}`,
+            );
+          }
+          fs.writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+          console.log(lines.join('\n'));
+          NODE
+
+      - name: Upload measurement report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staff-proxy-external-report
+          path: staff-proxy-external.json
+          if-no-files-found: ignore
