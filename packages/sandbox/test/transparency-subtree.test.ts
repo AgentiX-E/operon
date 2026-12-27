@@ -194,7 +194,7 @@ test('rejects malformed subtree consistency proof documents', () => {
   for (const [key, value] of [
     ['start', -1], ['start', 1.5], ['start', '4'], ['start', null], ['start', Number.MAX_SAFE_INTEGER + 1],
     ['end', -1], ['end', 4.5], ['end', '8'], ['end', undefined],
-    ['treeSize', -1], ['treeSize', 9.5], ['treeSize', '9'], ['treeSize', []]]) {
+    ['treeSize', -1], ['treeSize', 9.5], ['treeSize', '9'], ['treeSize', []]] as Array<[string, unknown]>) {
     assert.throws(
       () => verifyTransparencySubtreeConsistency({ ...valid, [key]: value }),
       isCode(MALFORMED),

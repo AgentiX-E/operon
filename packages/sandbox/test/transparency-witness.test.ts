@@ -984,6 +984,7 @@ test('witness HTTP server serves add-checkpoint, monitoring, limits and internal
   const broken = await startTransparencyWitnessServer({
     witness: {
       addCheckpoint: () => { throw new Error('unused'); },
+      signSubtree: () => { throw new Error('unused'); },
       handle: () => { throw new Error('secret detail'); },
       latest: async () => null,
     },

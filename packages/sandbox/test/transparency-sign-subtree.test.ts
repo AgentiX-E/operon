@@ -410,7 +410,7 @@ test('witness cosigner configuration validates ML-DSA-44 and Ed25519 shapes stri
 });
 
 test('sign-subtree signs every valid subtree and serves the C2SP HTTP surface', async () => {
-  const { mem, log, roots, leaves: leafHexes } = await seed(14);
+  const { mem, roots, leaves: leafHexes } = await seed(14);
   const leaves = leafHexes.map((leaf) => Buffer.from(leaf, 'hex'));
   const cosigner = witnessCosigner();
   const witness = createTransparencyWitness({
