@@ -190,7 +190,7 @@ function orderSkill() {
   };
 }
 
-function oauthCatalog(catalog: ApiCatalog, auth: unknown): ApiCatalog {
+function attachOperationAuth(catalog: ApiCatalog, auth: unknown): ApiCatalog {
   const operations = catalog.operations.map((operation) => (operation.operationId === 'createOrder'
     ? { ...operation, auth: auth as Record<string, unknown> | null }
     : operation));
@@ -242,7 +242,7 @@ test('oauth2 credential token is refreshed through the injected source and injec
     const registry = {
       oauth: { type: 'oauth2', headerName: 'Authorization', prefix: 'Bearer' },
     };
-    const catalog = oauthCatalog(
+    const catalog = attachOperationAuth(
       ingestApiSkill({
         openapi: [orderOpenApi()],
         overrides: {
