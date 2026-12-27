@@ -51,6 +51,10 @@ export type {
   PermitVerifier, PermitLedgerState, PermitLedgerStore, PermitLedgerOptions,
   PermitLedgerConsumption, PermitLedger,
 } from './permit-receipt.js';
+export {
+  FILE_PERMIT_LEDGER_DEFAULTS, createFilePermitLedgerStore,
+} from './permit-ledger-file.js';
+export type { FilePermitLedgerStoreOptions } from './permit-ledger-file.js';
 export { scriptedChannel, queuedChannel } from './hitl.js';
 export type { ScriptedChannel, QueuedChannel } from './hitl.js';
 export { createSandboxGateway, runResultToJson } from './gateway.js';
