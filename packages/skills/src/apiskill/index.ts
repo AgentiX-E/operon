@@ -31,9 +31,10 @@ export {
 export { jcsStringify, jcsBytes } from './jcs.js';
 export { API_SKILL_ENVIRONMENTS, resolveTarget } from './environment.js';
 export {
-  API_SKILL_EVALUATION_SCHEMA, API_SKILL_RELEASE_SCHEMA, API_SKILL_EVALUATION_TRANSPORT, ReleaseError,
-  evaluateSkill, evaluationIsCurrent, releaseManifest, buildReleaseChangeSet,
-  networkFootprint, verifyChangeSetDigest,
+  API_SKILL_EVALUATION_SCHEMA, API_SKILL_EXECUTION_SCHEMA, API_SKILL_RELEASE_SCHEMA,
+  API_SKILL_EVALUATION_TRANSPORT, ReleaseError,
+  evaluateSkill, evaluationIsCurrent, executeReleasedSkill, executionIsCurrent,
+  releaseManifest, buildReleaseChangeSet, networkFootprint, verifyChangeSetDigest,
 } from './release.js';
 export {
   API_SKILL_RELEASE_TASK_KIND, createReleaseHub, requestRelease, decideRelease,

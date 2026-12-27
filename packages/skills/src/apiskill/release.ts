@@ -22,11 +22,12 @@ import {
   auditJudgeEvidence, normalizeJudgeEvidence, normalizeIntervalEvidence,
 } from './judge-audit.js';
 import type {
-  ApiSkillEvaluation, ApiSkillEvaluationInterval, ApiSkillJudgeEvidence, ApiSkillReleaseChangeSet,
-  ApiSkillTarget, NetworkWhitelistItem, StaffProxyClient,
+  ApiSkillEvaluation, ApiSkillEvaluationInterval, ApiSkillExecution, ApiSkillJudgeEvidence,
+  ApiSkillReleaseChangeSet, ApiSkillTarget, NetworkWhitelistItem, StaffProxyClient,
 } from '../types.js';
 
 export const API_SKILL_EVALUATION_SCHEMA = 'operon.apiskill.evaluation/v1';
+export const API_SKILL_EXECUTION_SCHEMA = 'operon.apiskill.execution/v1';
 export const API_SKILL_RELEASE_SCHEMA = 'operon.apiskill.release/v1';
 export const API_SKILL_EVALUATION_TRANSPORT = 'staff-proxy';
 
@@ -85,6 +86,25 @@ function evaluationDigestOf(evaluation: ApiSkillEvaluation | Record<string, unkn
   if (record.judge !== undefined) canonical.judge = record.judge;
   if (record.interval !== undefined) canonical.interval = record.interval;
   return hash(canonical);
+}
+
+// The released-execution digest binds the manifest the human approved (change
+// set id and manifest digest), the current skill and catalog, the environment
+// and the step trace. It is a separate evidence object from the Non-Prod
+// evaluation: neither is derivable from the other.
+function executionDigestOf(execution: ApiSkillExecution | Record<string, unknown>): string {
+  const record = execution as Record<string, unknown>;
+  return hash({
+    changeSetId: record.changeSetId,
+    manifestDigest: record.manifestDigest,
+    skillDigest: record.skillDigest,
+    catalogDigest: record.catalogDigest,
+    environment: record.environment,
+    ok: record.ok,
+    error: record.error ?? null,
+    trace: record.trace,
+    outputs: record.outputs,
+  });
 }
 
 function validJudgeEvidence(value: unknown): boolean {
@@ -200,40 +220,27 @@ export function networkFootprint(skill: unknown, catalog: unknown, environment: 
   return deepFreeze(uniqueFootprint(items));
 }
 
-/**
- * Evaluate a validated skill against `non-prod` through an injected Staff
- * Proxy client (`{ transport: 'staff-proxy', invoke(request) }`). The proxy is
- * the only egress: a response that does not report `via: 'staff-proxy'` or
- * that is denied makes the evaluation fail closed. Returns a frozen
- * `operon.apiskill.evaluation/v1` evidence object.
- */
-export async function evaluateSkill(options: unknown = {}): Promise<ApiSkillEvaluation> {
-  if (!isObject(options)) throw inputError('evaluateSkill needs an options object');
-  const { skill, catalog, proxy } = options;
-  const environment = options.environment === undefined ? 'non-prod' : options.environment;
-  if (environment !== 'non-prod') {
-    throw new ReleaseError(API_SKILL_ERRORS.ENVIRONMENT_NOT_EVALUABLE, 'evaluation runs against non-prod only', {
-      environment,
-    });
-  }
-  validateSkill(skill, catalog);
-  const skillDoc = skill as SkillDoc;
-  const catalogDoc = catalog as CatalogDoc;
-  if (!isStaffProxy(proxy)) {
-    throw new ReleaseError(API_SKILL_ERRORS.EVALUATION_UNAVAILABLE,
-      'evaluation requires an injected staff-proxy transport');
-  }
-  const inputs = options.inputs === undefined ? {} : options.inputs;
-  if (!isObject(inputs)) throw inputError('evaluateSkill inputs must be an object');
-  const secrets = options.secrets === undefined ? {} : options.secrets;
-  if (!isObject(secrets)) throw inputError('evaluateSkill secrets must be an object');
-  const judge: ApiSkillJudgeEvidence | null = options.judge === undefined
-    ? null : normalizeJudgeEvidence(options.judge);
-  const interval: ApiSkillEvaluationInterval | null = options.interval === undefined
-    ? null : normalizeIntervalEvidence(options.interval);
+interface StepRunResult {
+  trace: ApiSkillEvaluation['trace'];
+  outputs: Record<string, Record<string, unknown>>;
+  errorCode: string | null;
+  complete: boolean;
+}
 
-  const skillDigest = hash(skill);
-  const catalogDigest = catalogDigestOf(catalog);
+// Shared fail-closed step loop for Non-Prod evaluation and Prod released
+// execution: resolve each step against the chosen environment, invoke only the
+// injected Staff Proxy client, project declared outputs and stop at the first
+// step that is not a verified Staff Proxy success. `fallbackCode` names the
+// error when the proxy throws a value without a typed code.
+async function runSkillSteps(
+  skillDoc: SkillDoc,
+  catalogDoc: CatalogDoc,
+  environment: 'non-prod' | 'prod',
+  proxy: StaffProxyClient,
+  inputs: Record<string, unknown>,
+  secrets: Record<string, unknown>,
+  fallbackCode: string,
+): Promise<StepRunResult> {
   const outputs: Record<string, Record<string, unknown>> = {};
   const trace: ApiSkillEvaluation['trace'] = [];
   let errorCode: string | null = null;
@@ -241,7 +248,7 @@ export async function evaluateSkill(options: unknown = {}): Promise<ApiSkillEval
     const request = resolveStepRequest(step, inputs, outputs, secrets);
     const operation = catalogDoc.operations.find((candidate) => isObject(candidate)
       && candidate.operationId === step.operationId);
-    const target: ApiSkillTarget = resolveTarget(catalogDoc, operation, 'non-prod', {
+    const target: ApiSkillTarget = resolveTarget(catalogDoc, operation, environment, {
       path: request.parameters.path,
       query: request.parameters.query,
     });
@@ -251,7 +258,7 @@ export async function evaluateSkill(options: unknown = {}): Promise<ApiSkillEval
         stepId: step.stepId,
         operationId: step.operationId,
         method: step.method,
-        environment: 'non-prod',
+        environment,
         url: target.url,
         host: target.host,
         port: target.port,
@@ -263,7 +270,7 @@ export async function evaluateSkill(options: unknown = {}): Promise<ApiSkillEval
       });
     } catch (err) {
       errorCode = isObject(err) && typeof err.code === 'string' && err.code !== ''
-        ? err.code : API_SKILL_ERRORS.EVALUATION_UNAVAILABLE;
+        ? err.code : fallbackCode;
       trace.push({
         stepId: step.stepId,
         operationId: step.operationId,
@@ -313,9 +320,50 @@ export async function evaluateSkill(options: unknown = {}): Promise<ApiSkillEval
     });
     if (!ok) break;
   }
-  const pass = trace.length === skillDoc.steps.length
+  const complete = trace.length === skillDoc.steps.length
     && trace.every((entry) => entry.ok && entry.allowed && entry.via === API_SKILL_EVALUATION_TRANSPORT
       && typeof entry.exchangeId === 'string');
+  return { trace, outputs, errorCode, complete };
+}
+
+/**
+ * Evaluate a validated skill against `non-prod` through an injected Staff
+ * Proxy client (`{ transport: 'staff-proxy', invoke(request) }`). The proxy is
+ * the only egress: a response that does not report `via: 'staff-proxy'` or
+ * that is denied makes the evaluation fail closed. Returns a frozen
+ * `operon.apiskill.evaluation/v1` evidence object.
+ */
+export async function evaluateSkill(options: unknown = {}): Promise<ApiSkillEvaluation> {
+  if (!isObject(options)) throw inputError('evaluateSkill needs an options object');
+  const { skill, catalog, proxy } = options;
+  const environment = options.environment === undefined ? 'non-prod' : options.environment;
+  if (environment !== 'non-prod') {
+    throw new ReleaseError(API_SKILL_ERRORS.ENVIRONMENT_NOT_EVALUABLE, 'evaluation runs against non-prod only', {
+      environment,
+    });
+  }
+  validateSkill(skill, catalog);
+  const skillDoc = skill as SkillDoc;
+  const catalogDoc = catalog as CatalogDoc;
+  if (!isStaffProxy(proxy)) {
+    throw new ReleaseError(API_SKILL_ERRORS.EVALUATION_UNAVAILABLE,
+      'evaluation requires an injected staff-proxy transport');
+  }
+  const inputs = options.inputs === undefined ? {} : options.inputs;
+  if (!isObject(inputs)) throw inputError('evaluateSkill inputs must be an object');
+  const secrets = options.secrets === undefined ? {} : options.secrets;
+  if (!isObject(secrets)) throw inputError('evaluateSkill secrets must be an object');
+  const judge: ApiSkillJudgeEvidence | null = options.judge === undefined
+    ? null : normalizeJudgeEvidence(options.judge);
+  const interval: ApiSkillEvaluationInterval | null = options.interval === undefined
+    ? null : normalizeIntervalEvidence(options.interval);
+
+  const skillDigest = hash(skill);
+  const catalogDigest = catalogDigestOf(catalog);
+  const run = await runSkillSteps(
+    skillDoc, catalogDoc, 'non-prod', proxy, inputs, secrets, API_SKILL_ERRORS.EVALUATION_UNAVAILABLE,
+  );
+  const pass = run.complete;
   const evaluation: ApiSkillEvaluation = {
     schema: API_SKILL_EVALUATION_SCHEMA,
     pass,
@@ -323,9 +371,9 @@ export async function evaluateSkill(options: unknown = {}): Promise<ApiSkillEval
     transport: API_SKILL_EVALUATION_TRANSPORT,
     skillDigest,
     catalogDigest,
-    error: pass ? null : errorCode,
-    trace,
-    outputs,
+    error: pass ? null : run.errorCode,
+    trace: run.trace,
+    outputs: run.outputs,
     digest: '',
   };
   if (judge !== null) evaluation.judge = judge;
@@ -346,6 +394,98 @@ export function evaluationIsCurrent(evaluation: unknown, skill: unknown, catalog
   if (evaluation.skillDigest !== hash(skill)) return false;
   if (evaluation.catalogDigest !== catalogDigestOf(catalog)) return false;
   return evaluation.digest === evaluationDigestOf(evaluation);
+}
+
+/**
+ * Execute a released skill against `prod` through an injected Staff Proxy
+ * client. The change set must verify and still match the current skill and
+ * catalog: a release is stale after either digest moves. There is no other
+ * egress and no implicit approval — whether a Prod call is allowed is decided
+ * by the egress policy's whitelist entries, so an unapproved origin is denied
+ * with one audit line and zero connections. Returns a frozen
+ * `operon.apiskill.execution/v1` evidence object, separate from the Non-Prod
+ * evaluation.
+ */
+export async function executeReleasedSkill(options: unknown = {}): Promise<ApiSkillExecution> {
+  if (!isObject(options)) throw inputError('executeReleasedSkill needs an options object');
+  const { skill, catalog, proxy, changeSet } = options;
+  const environment = options.environment === undefined ? 'prod' : options.environment;
+  if (environment !== 'prod') {
+    throw new ReleaseError(API_SKILL_ERRORS.NOT_PROD, 'released skills execute against prod only', {
+      environment,
+    });
+  }
+  validateSkill(skill, catalog);
+  if (!verifyChangeSetDigest(changeSet)) {
+    throw inputError('released execution needs a change set whose digest verifies');
+  }
+  const verified = changeSet as ApiSkillReleaseChangeSet;
+  const skillDigest = hash(skill);
+  const catalogDigest = catalogDigestOf(catalog);
+  if (verified.skill.digest !== skillDigest || verified.catalogDigest !== catalogDigest) {
+    throw new ReleaseError(API_SKILL_ERRORS.RELEASE_STALE,
+      'release change set does not match the current skill and catalog', {
+        changeSetId: verified.id,
+        expectedSkillDigest: verified.skill.digest,
+        actualSkillDigest: skillDigest,
+        expectedCatalogDigest: verified.catalogDigest,
+        actualCatalogDigest: catalogDigest,
+      });
+  }
+  if (!isStaffProxy(proxy)) {
+    throw inputError('released execution requires an injected staff-proxy transport');
+  }
+  const inputs = options.inputs === undefined ? {} : options.inputs;
+  if (!isObject(inputs)) throw inputError('executeReleasedSkill inputs must be an object');
+  const secrets = options.secrets === undefined ? {} : options.secrets;
+  if (!isObject(secrets)) throw inputError('executeReleasedSkill secrets must be an object');
+  const run = await runSkillSteps(
+    skill as SkillDoc, catalog as CatalogDoc, 'prod', proxy, inputs, secrets,
+    API_SKILL_ERRORS.EGRESS_TRANSPORT,
+  );
+  const execution: ApiSkillExecution = {
+    schema: API_SKILL_EXECUTION_SCHEMA,
+    ok: run.complete,
+    environment: 'prod',
+    transport: API_SKILL_EVALUATION_TRANSPORT,
+    changeSetId: verified.id,
+    manifestDigest: verified.manifestDigest,
+    skillDigest,
+    catalogDigest,
+    error: run.complete ? null : run.errorCode,
+    trace: run.trace,
+    outputs: run.outputs,
+    digest: '',
+  };
+  execution.digest = executionDigestOf(execution);
+  return deepFreeze(execution);
+}
+
+/**
+ * True only when the execution verifies against the current skill, catalog and
+ * release change set: schema, environment, transport, bound digests and the
+ * recomputed content digest.
+ */
+export function executionIsCurrent(
+  execution: unknown, skill: unknown, catalog: unknown, changeSet: unknown,
+): boolean {
+  if (!isObject(execution)) return false;
+  if (execution.schema !== API_SKILL_EXECUTION_SCHEMA) return false;
+  if (execution.environment !== 'prod') return false;
+  if (execution.transport !== API_SKILL_EVALUATION_TRANSPORT) return false;
+  if (typeof execution.digest !== 'string') return false;
+  if (!Array.isArray(execution.trace) || !isObject(execution.outputs)) return false;
+  if (execution.error !== undefined && execution.error !== null && typeof execution.error !== 'string') {
+    return false;
+  }
+  if (!verifyChangeSetDigest(changeSet)) return false;
+  const verified = changeSet as ApiSkillReleaseChangeSet;
+  if (execution.changeSetId !== verified.id || execution.manifestDigest !== verified.manifestDigest) {
+    return false;
+  }
+  if (execution.skillDigest !== hash(skill)) return false;
+  if (execution.catalogDigest !== catalogDigestOf(catalog)) return false;
+  return execution.digest === executionDigestOf(execution);
 }
 
 /** The manifest bytes approved by a reviewer (the change set without envelope fields). */

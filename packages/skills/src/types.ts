@@ -464,6 +464,21 @@ export interface ApiSkillEvaluation {
   interval?: ApiSkillEvaluationInterval;
 }
 
+export interface ApiSkillExecution {
+  schema: 'operon.apiskill.execution/v1';
+  ok: boolean;
+  environment: 'prod';
+  transport: 'staff-proxy';
+  changeSetId: string;
+  manifestDigest: string;
+  skillDigest: string;
+  catalogDigest: string;
+  error: string | null;
+  trace: ApiSkillEvaluationTraceEntry[];
+  outputs: Record<string, Record<string, unknown>>;
+  digest: string;
+}
+
 export interface StaffProxyClient {
   transport: 'staff-proxy';
   invoke(request: Record<string, unknown>): unknown | Promise<unknown>;
