@@ -37,6 +37,8 @@ export type {
 export type {
   OperationAuthInjection, OperationAuthOptions, OAuth2RefreshTokenWriteback, OAuth2RefreshTokenWriter,
   OAuth2TokenFetcher, OAuth2TokenLease, OAuth2TokenRequest, OAuth2TokenSource, OAuth2TokenSourceOptions,
+  OAuth2DpopSigner, OAuth2DpopTokenRequest, OAuth2DpopTokenResponse,
+  OAuth2DpopTokenFetcher, OAuth2DpopTokenFetcherOptions,
   OperationTokenSource,
 } from './apiskill/index.js';
 export {
@@ -48,6 +50,8 @@ export {
   assertOperationCredentialHosts,
   operationArgumentDigest, ARGUMENT_DIGEST_PREFIX,
   createOAuth2TokenSource, OAUTH2_TOKEN_DEFAULTS,
+  OAUTH2_DPOP_DEFAULTS, OAUTH2_DPOP_MAX_NONCE_RETRIES, OAuth2DpopNonceChallenge,
+  createOAuth2DpopTokenFetcher,
   toArazzo, ARAZZO_VERSION,
   API_SKILL_SEMANTICS_SCHEMA, singularEntity, semanticTypeOfField, deriveSemantics, responseIdPath,
   PROJECTION_DEFAULT_MAX_BYTES, projectResponse,

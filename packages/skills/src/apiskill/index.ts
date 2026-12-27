@@ -20,6 +20,14 @@ export type {
   OAuth2RefreshTokenWriteback, OAuth2RefreshTokenWriter, OAuth2TokenFetcher, OAuth2TokenLease,
   OAuth2TokenRequest, OAuth2TokenSource, OAuth2TokenSourceOptions, OperationTokenSource,
 } from './oauth.js';
+export {
+  OAUTH2_DPOP_DEFAULTS, OAUTH2_DPOP_MAX_NONCE_RETRIES, OAuth2DpopNonceChallenge,
+  createOAuth2DpopTokenFetcher,
+} from './oauth-dpop.js';
+export type {
+  OAuth2DpopSigner, OAuth2DpopTokenRequest, OAuth2DpopTokenResponse,
+  OAuth2DpopTokenFetcher, OAuth2DpopTokenFetcherOptions,
+} from './oauth-dpop.js';
 export { toArazzo, ARAZZO_VERSION } from './arazzo.js';
 export {
   API_SKILL_SEMANTICS_SCHEMA, singularEntity, semanticTypeOfField, deriveSemantics, responseIdPath,

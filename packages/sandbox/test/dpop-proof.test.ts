@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
 import {
-  SandboxError, DPOP_PROOF_TYP, DPOP_PROOF_ALG, DPOP_DEFAULTS, DPOP_ERRORS,
+  createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify as verifySignature,
+} from 'node:crypto';
+import {
+  SandboxError, DPOP_PROOF_TYP, DPOP_PROOF_ALG, DPOP_PROOF_ALGS, DPOP_DEFAULTS, DPOP_ERRORS,
   generateDpopKeyPair, dpopThumbprintOfPublicKey, dpopHtuOf,
   createDpopProver, createDpopNonceIssuer, createDpopVerifier,
   createEgressPolicy, createMemoryWhitelistStore,
@@ -605,4 +607,146 @@ test('egress permit budget mode verifies DPoP before an atomic charge and expose
   assert.equal(gate.capability('cap_dpop')?.reserved, 2);
   assert.equal(gate.operation('cap_dpop', 'op_dpop')?.amount, 2);
 
+});
+
+test('dpop ES256 proofs use P-256 JWKs, IEEE P1363 signatures and RFC 7638 thumbprints', () => {
+  assert.equal(Object.isFrozen(DPOP_PROOF_ALGS), true);
+  assert.deepEqual([...DPOP_PROOF_ALGS], ['EdDSA', 'ES256']);
+  for (const alg of ['RS256', '', null, 5]) {
+    assert.throws(() => generateDpopKeyPair(alg as never), isCode(BAD), String(alg));
+  }
+
+  const ec = generateDpopKeyPair('ES256');
+  const ecPublic = createPublicKey(ec.publicKey);
+  assert.equal(ecPublic.asymmetricKeyType, 'ec');
+  assert.equal(ecPublic.asymmetricKeyDetails?.namedCurve, 'prime256v1');
+  const exported = ecPublic.export({ format: 'jwk' }) as {
+    kty: string; crv: string; x: string; y: string;
+  };
+  assert.equal(exported.kty, 'EC');
+  assert.equal(exported.crv, 'P-256');
+  const expectedThumb = createHash('sha256')
+    .update(`{"crv":"P-256","kty":"EC","x":"${exported.x}","y":"${exported.y}"}`)
+    .digest('base64url');
+  assert.equal(dpopThumbprintOfPublicKey(ec.publicKey), expectedThumb);
+
+  const prover = createDpopProver({ privateKey: ec.privateKey, now: () => T0 });
+  assert.equal(prover.jkt, expectedThumb);
+  const nonceIssuer = createDpopNonceIssuer({ now: () => T0 });
+  const issuedNonce = nonceIssuer.issue();
+  const proof = prover.prove({
+    method: 'POST', url: 'https://AS.example.test/token?x=1#frag',
+    nonce: issuedNonce, accessToken: 'tok-es256', jti: 'jti-es256', iat: IAT,
+  });
+  const [h, p, s] = proof.split('.') as [string, string, string];
+  const header = JSON.parse(Buffer.from(h, 'base64url').toString('utf8'));
+  assert.equal(header.typ, 'dpop+jwt');
+  assert.equal(header.alg, 'ES256');
+  assert.deepEqual(Object.keys(header).sort(), ['alg', 'jwk', 'typ']);
+  assert.deepEqual(header.jwk, { kty: 'EC', crv: 'P-256', x: exported.x, y: exported.y });
+  const payload = JSON.parse(Buffer.from(p, 'base64url').toString('utf8'));
+  assert.equal(payload.htm, 'POST');
+  assert.equal(payload.htu, 'https://as.example.test/token');
+  assert.equal(payload.nonce, issuedNonce);
+  assert.equal(payload.jti, 'jti-es256');
+  assert.equal(payload.iat, IAT);
+  assert.equal(payload.ath, createHash('sha256').update('tok-es256').digest('base64url'));
+
+  // Independent RFC 7515/7518 check: SHA-256 over the signing input and a raw 64-byte r||s signature.
+  const signature = Buffer.from(s, 'base64url');
+  assert.equal(signature.length, 64);
+  assert.equal(verifySignature('sha256', Buffer.from(`${h}.${p}`), {
+    key: ecPublic, dsaEncoding: 'ieee-p1363',
+  }, signature), true);
+  assert.equal(verifySignature('sha256', Buffer.from(`${h}.${p}`), {
+    key: ecPublic, dsaEncoding: 'ieee-p1363',
+  }, Buffer.concat([signature.subarray(0, 32), Buffer.alloc(32)])), false);
+
+  const verifier = createDpopVerifier({
+    senderKeys: { 'holder-ec': ec.publicKey }, nonces: nonceIssuer, now: () => T0,
+  });
+  const claims = verifier.verify(proof, {
+    method: 'POST', url: 'https://as.example.test/token', holder: 'holder-ec', accessToken: 'tok-es256',
+  });
+  assert.equal(claims.jkt, expectedThumb);
+  assert.equal(claims.nonce, issuedNonce);
+  // External servers may use dotted base64url nonces; the nonce survives proof round-trip.
+  const dotted = createDpopProver({ privateKey: ec.privateKey, now: () => T0 }).prove({
+    method: 'POST', url: 'https://as.example.test/token',
+    nonce: 'nonce.1234567890-abc_XYZ', jti: 'jti-dotted',
+  });
+  assert.equal(claims.ath, createHash('sha256').update('tok-es256').digest('base64url'));
+
+  // A P-256 proof signed by a different P-256 key is forged, and a P-256 key
+  // presented under EdDSA (or an Ed25519 key under ES256) is structurally wrong.
+  const otherEc = generateDpopKeyPair('ES256');
+  const forged = createDpopProver({ privateKey: otherEc.privateKey, now: () => T0 })
+    .prove({ method: 'POST', url: 'https://as.example.test/token', jti: 'jti-forged' });
+  assert.throws(() => verifier.verify(forged, {
+    method: 'POST', url: 'https://as.example.test/token', holder: 'holder-ec',
+  }), isCode(MISMATCH));
+  // The dotted nonce verifies through a nonce port and the same proof then replays.
+  const dottedVerifier = createDpopVerifier({
+    senderKeys: { 'holder-ec': ec.publicKey }, nonces: { consume: () => {} } as never, now: () => T0,
+  });
+  assert.equal(dottedVerifier.verify(dotted, {
+    method: 'POST', url: 'https://as.example.test/token', holder: 'holder-ec',
+  }).nonce, 'nonce.1234567890-abc_XYZ');
+  assert.throws(() => dottedVerifier.verify(dotted, {
+    method: 'POST', url: 'https://as.example.test/token', holder: 'holder-ec',
+  }), isCode(REPLAY));
+  const ecJwk = header.jwk as Record<string, unknown>;
+  const edJwk = jwkOfPem(keys.publicKey);
+  for (const badHeader of [
+    { typ: 'dpop+jwt', alg: 'EdDSA', jwk: ecJwk },
+    { typ: 'dpop+jwt', alg: 'ES256', jwk: edJwk },
+    { typ: 'dpop+jwt', alg: 'ES256', jwk: { ...ecJwk, kty: 'OKP' } },
+    { typ: 'dpop+jwt', alg: 'ES256', jwk: { ...ecJwk, crv: 'P-384' } },
+    { typ: 'dpop+jwt', alg: 'ES256', jwk: { kty: 'EC', crv: 'P-256', x: ecJwk.x } },
+    { typ: 'dpop+jwt', alg: 'ES256', jwk: { ...ecJwk, extra: true } },
+    { typ: 'dpop+jwt', alg: 'ES256', jwk: { ...ecJwk, x: 5 } },
+    { typ: 'dpop+jwt', alg: 'ES256', jwk: { ...ecJwk, y: 'short' } },
+    { typ: 'dpop+jwt', alg: 'ES256', jwk: { ...ecJwk, x: 'A'.repeat(43), y: 'A'.repeat(43) } },
+  ]) {
+    assert.throws(() => verifier.verify(
+      signed(badHeader, goodPayload(), ec.privateKey), {
+        method: 'POST', url: URL_ORDERS, holder: 'holder-ec',
+      },
+    ), isCode(BAD), JSON.stringify(badHeader));
+  }
+  assert.throws(() => prover.prove({ method: 'POST', url: URL_ORDERS, nonce: 'short' }), isCode(BAD));
+  assert.throws(() => dpopThumbprintOfPublicKey(5), isCode(BAD));
+  assert.throws(() => createDpopProver({ privateKey: ec.privateKey }).prove({ method: '', url: URL_ORDERS }), isCode(BAD));
+});
+
+test('egress policy accepts ES256 DPoP sender proofs against P-256 sender keys', () => {
+  const ec = generateDpopKeyPair('ES256');
+  const store = createMemoryWhitelistStore();
+  const policy = createEgressPolicy({
+    store, now: () => T0,
+    permits: {
+      trustedKeys: { 'issuer-a': authorityKeys.publicKey },
+      holderKeys: { 'holder-a': holderKeys.publicKey },
+      requireHolderProof: true,
+      dpop: { senderKeys: { 'holder-a': ec.publicKey } },
+    },
+  });
+  const permit = issuePermit('pr_dpop_es256');
+  const prover = createDpopProver({ privateKey: ec.privateKey, now: () => T0 });
+  const result = policy.authorize({
+    runId: 'run-es256', url: URL_ORDERS, method: 'POST', argumentDigest: DIGEST,
+    permit, proof: holderProofFor(permit), accessToken: 'tok-es256',
+    dpop: prover.prove({ method: 'POST', url: URL_ORDERS, accessToken: 'tok-es256', jti: 'jti-e2e' }),
+  } as never);
+  assert.deepEqual(result, {
+    allowed: true, via: 'permit', host: 'api.example.test', port: 443, method: 'POST',
+    rule: { expiresAt: T_HOUR, grantedBy: 'permit:issuer-a' },
+  });
+  const badPermit = issuePermit('pr_dpop_es256_bad');
+  assert.throws(() => policy.authorize({
+    runId: 'run-es256', url: URL_ORDERS, method: 'POST', argumentDigest: DIGEST,
+    permit: badPermit, proof: holderProofFor(badPermit), accessToken: 'tok-es256',
+    dpop: createDpopProver({ privateKey: holderKeys.privateKey, now: () => T0 })
+      .prove({ method: 'POST', url: URL_ORDERS, accessToken: 'tok-es256', jti: 'jti-ed-mismatch' }),
+  } as never), isCode(MISMATCH));
 });

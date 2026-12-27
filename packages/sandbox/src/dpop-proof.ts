@@ -1,9 +1,13 @@
 // Sender-constrained DPoP proofs (RFC 9449) for permit-bound calls.
 //
-// A DPoP proof is a compact EdDSA JWS with header `{ typ: 'dpop+jwt', alg:
-// 'EdDSA', jwk }` and a closed payload `{ htm, htu, iat, jti, ath?, nonce? }`.
-// The verifier checks structure, the proof signature, the request method and
-// the normalized target URL (no query or fragment), an optional access-token
+// A DPoP proof is a compact JWS with header `{ typ: 'dpop+jwt', alg, jwk }`
+// and a closed payload `{ htm, htu, iat, jti, ath?, nonce? }`. Both the EdDSA
+// (Ed25519) and ES256 (P-256, IEEE P1363 raw signature) algorithms interoperate
+// with external authorization servers: the JWK is either `{ kty: 'OKP', crv:
+// 'Ed25519', x }` or `{ kty: 'EC', crv: 'P-256', x, y }`, and the thumbprint is
+// the RFC 7638 SHA-256 digest over the canonical member subset for that key
+// type. The verifier checks structure, the proof signature, the request method
+// and the normalized target URL (no query or fragment), an optional access-token
 // hash (`ath`), the binding of the proof key thumbprint to the trusted sender
 // key of a permit holder, a single-use server nonce, the freshness window and
 // a bounded replay window keyed by `(jkt, jti)`. Every refusal fails closed
@@ -18,6 +22,8 @@ import { SandboxError, SANDBOX_ERRORS } from './errors.js';
 
 export const DPOP_PROOF_TYP = 'dpop+jwt';
 export const DPOP_PROOF_ALG = 'EdDSA';
+export const DPOP_PROOF_ALGS = Object.freeze(['EdDSA', 'ES256'] as const);
+export type DpopProofAlg = (typeof DPOP_PROOF_ALGS)[number];
 export const DPOP_DEFAULTS = Object.freeze({
   maxAgeMs: 300_000,
   nonceTtlMs: 300_000,
@@ -38,7 +44,7 @@ const bad = (code: string, message: string): SandboxError => new SandboxError(co
 const METHOD = /^[A-Z][A-Z0-9-]*$/;
 const KEY_ID = /^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/;
 const JTI = /^[A-Za-z0-9_.:-]{1,128}$/;
-const NONCE = /^[A-Za-z0-9_-]{16,128}$/;
+const NONCE = /^[A-Za-z0-9._~-]{16,128}$/;
 const COORDINATE = /^[A-Za-z0-9_-]{43}$/;
 const TOKEN = /^[A-Za-z0-9_-]+$/;
 const MAX_IAT = 9_000_000_000_000;
@@ -55,13 +61,51 @@ export interface DpopJwk {
   readonly x: string;
 }
 
-/** Generate an Ed25519 key pair in SPKI/PKCS#8 PEM form for DPoP proofs. */
-export function generateDpopKeyPair(): DpopKeyPair {
-  const pair = generateKeyPairSync('ed25519');
+export interface DpopEcJwk {
+  readonly kty: 'EC';
+  readonly crv: 'P-256';
+  readonly x: string;
+  readonly y: string;
+}
+
+export type DpopPublicJwk = DpopJwk | DpopEcJwk;
+
+/** Generate a DPoP key pair in SPKI/PKCS#8 PEM form for EdDSA or ES256 proofs. */
+export function generateDpopKeyPair(alg: DpopProofAlg = DPOP_PROOF_ALG): DpopKeyPair {
+  if (alg !== 'EdDSA' && alg !== 'ES256') {
+    throw bad(DPOP_ERRORS.MALFORMED, 'dpop alg must be EdDSA or ES256');
+  }
+  const pair = alg === 'ES256'
+    ? generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+    : generateKeyPairSync('ed25519');
   return {
     publicKey: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
     privateKey: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
   };
+}
+
+interface DpopKeyMaterial {
+  readonly alg: DpopProofAlg;
+  readonly jwk: DpopPublicJwk;
+}
+
+function materialOf(key: KeyObject): DpopKeyMaterial {
+  const exported = key.export({ format: 'jwk' }) as { x?: unknown; y?: unknown };
+  if (key.asymmetricKeyType === 'ed25519') {
+    return {
+      alg: 'EdDSA',
+      jwk: Object.freeze({ kty: 'OKP', crv: 'Ed25519', x: exported.x as string }),
+    };
+  }
+  if (key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1') {
+    return {
+      alg: 'ES256',
+      jwk: Object.freeze({
+        kty: 'EC', crv: 'P-256', x: exported.x as string, y: exported.y as string,
+      }),
+    };
+  }
+  throw bad(DPOP_ERRORS.MALFORMED, 'dpop key must be an Ed25519 or P-256 key');
 }
 
 function privateKeyOf(value: unknown): KeyObject {
@@ -74,9 +118,7 @@ function privateKeyOf(value: unknown): KeyObject {
   } catch {
     throw bad(DPOP_ERRORS.MALFORMED, 'dpop privateKey is not a valid key');
   }
-  if (key.asymmetricKeyType !== 'ed25519') {
-    throw bad(DPOP_ERRORS.MALFORMED, 'dpop privateKey must be an Ed25519 key');
-  }
+  materialOf(key);
   return key;
 }
 
@@ -90,21 +132,46 @@ function publicKeyOf(value: unknown): KeyObject {
   } catch {
     throw bad(DPOP_ERRORS.MALFORMED, 'dpop publicKey is not a valid key');
   }
-  if (key.asymmetricKeyType !== 'ed25519') {
-    throw bad(DPOP_ERRORS.MALFORMED, 'dpop publicKey must be an Ed25519 key');
-  }
+  materialOf(key);
   return key;
 }
 
-function jwkOfKey(key: KeyObject): DpopJwk {
-  const exported = key.export({ format: 'jwk' }) as { x?: unknown };
-  return Object.freeze({ kty: 'OKP', crv: 'Ed25519', x: exported.x as string });
+function jwkOfKey(key: KeyObject): DpopPublicJwk {
+  return materialOf(key).jwk;
 }
 
-function thumbprintOfJwk(jwk: DpopJwk): string {
-  return createHash('sha256')
-    .update(JSON.stringify({ crv: 'Ed25519', kty: 'OKP', x: jwk.x }))
-    .digest('base64url');
+function thumbprintOfJwk(jwk: DpopPublicJwk): string {
+  const canonical = jwk.kty === 'OKP'
+    ? JSON.stringify({ crv: 'Ed25519', kty: 'OKP', x: jwk.x })
+    : JSON.stringify({ crv: 'P-256', kty: 'EC', x: jwk.x, y: jwk.y });
+  return createHash('sha256').update(canonical).digest('base64url');
+}
+
+function parseProofJwk(alg: DpopProofAlg, record: Record<string, unknown>): DpopPublicJwk {
+  const keys = Object.keys(record).sort();
+  if (alg === 'EdDSA') {
+    if (keys.length !== 3 || keys[0] !== 'crv' || keys[1] !== 'kty' || keys[2] !== 'x') {
+      throw bad(DPOP_ERRORS.MALFORMED, 'dpop header jwk must contain exactly crv, kty and x');
+    }
+    if (record.kty !== 'OKP' || record.crv !== 'Ed25519'
+      || typeof record.x !== 'string' || !COORDINATE.test(record.x)) {
+      throw bad(DPOP_ERRORS.MALFORMED, 'dpop header jwk must be an Ed25519 OKP public key');
+    }
+    const jwk: DpopJwk = Object.freeze({ kty: 'OKP', crv: 'Ed25519', x: record.x });
+    return jwk;
+  }
+  if (keys.length !== 4 || keys[0] !== 'crv' || keys[1] !== 'kty'
+    || keys[2] !== 'x' || keys[3] !== 'y') {
+    throw bad(DPOP_ERRORS.MALFORMED, 'dpop header jwk must contain exactly crv, kty, x and y');
+  }
+  if (record.kty !== 'EC' || record.crv !== 'P-256' || typeof record.x !== 'string'
+    || !COORDINATE.test(record.x) || typeof record.y !== 'string' || !COORDINATE.test(record.y)) {
+    throw bad(DPOP_ERRORS.MALFORMED, 'dpop header jwk must be a P-256 EC public key');
+  }
+  const jwk: DpopEcJwk = Object.freeze({
+    kty: 'EC', crv: 'P-256', x: record.x, y: record.y,
+  });
+  return jwk;
 }
 
 /** RFC 7638 JWK thumbprint of an Ed25519 public key in PEM form. */
@@ -218,7 +285,8 @@ export interface DpopProver {
 export function createDpopProver(options: DpopProverOptions): DpopProver {
   const record = optionsOf(options, 'dpop prover options');
   const privateKey = privateKeyOf(record.privateKey);
-  const jwk = jwkOfKey(createPublicKey(privateKey));
+  const material = materialOf(createPublicKey(privateKey));
+  const jwk = material.jwk;
   const jkt = thumbprintOfJwk(jwk);
   const clock = clockOf(record.now);
   return Object.freeze({
@@ -246,10 +314,13 @@ export function createDpopProver(options: DpopProverOptions): DpopProver {
       const payload: Record<string, unknown> = { jti, htm, htu, iat };
       if (ath !== null) payload.ath = ath;
       if (nonce !== null) payload.nonce = nonce;
-      const header = { typ: DPOP_PROOF_TYP, alg: DPOP_PROOF_ALG, jwk };
+      const header = { typ: DPOP_PROOF_TYP, alg: material.alg, jwk };
       const signingInput = `${Buffer.from(JSON.stringify(header)).toString('base64url')}.${
         Buffer.from(JSON.stringify(payload)).toString('base64url')}`;
-      const signature = sign(null, Buffer.from(signingInput), privateKey).toString('base64url');
+      const data = Buffer.from(signingInput);
+      const signature = (material.alg === 'ES256'
+        ? sign('sha256', data, { key: privateKey, dsaEncoding: 'ieee-p1363' })
+        : sign(null, data, privateKey)).toString('base64url');
       return `${signingInput}.${signature}`;
     },
   });
@@ -379,26 +450,25 @@ export function createDpopVerifier(options: DpopVerifierOptions = {}): DpopVerif
         || headerKeys[2] !== 'typ') {
         throw bad(DPOP_ERRORS.MALFORMED, 'dpop header must contain exactly alg, jwk and typ');
       }
-      if (header.typ !== DPOP_PROOF_TYP || header.alg !== DPOP_PROOF_ALG) {
-        throw bad(DPOP_ERRORS.MALFORMED, 'dpop header must use typ dpop+jwt and alg EdDSA');
+      if (header.typ !== DPOP_PROOF_TYP) {
+        throw bad(DPOP_ERRORS.MALFORMED, 'dpop header must use typ dpop+jwt');
+      }
+      const alg = header.alg;
+      if (alg !== 'EdDSA' && alg !== 'ES256') {
+        throw bad(DPOP_ERRORS.MALFORMED, 'dpop header alg must be EdDSA or ES256');
       }
       const rawJwk = header.jwk;
       if (rawJwk === null || typeof rawJwk !== 'object' || Array.isArray(rawJwk)) {
         throw bad(DPOP_ERRORS.MALFORMED, 'dpop header jwk must be an object');
       }
-      const jwkRecord = rawJwk as Record<string, unknown>;
-      const jwkKeys = Object.keys(jwkRecord).sort();
-      if (jwkKeys.length !== 3 || jwkKeys[0] !== 'crv' || jwkKeys[1] !== 'kty'
-        || jwkKeys[2] !== 'x') {
-        throw bad(DPOP_ERRORS.MALFORMED, 'dpop header jwk must contain exactly crv, kty and x');
-      }
-      if (jwkRecord.kty !== 'OKP' || jwkRecord.crv !== 'Ed25519'
-        || typeof jwkRecord.x !== 'string' || !COORDINATE.test(jwkRecord.x)) {
-        throw bad(DPOP_ERRORS.MALFORMED, 'dpop header jwk must be an Ed25519 OKP public key');
-      }
-      const jwk: DpopJwk = Object.freeze({ kty: 'OKP', crv: 'Ed25519', x: jwkRecord.x });
+      const jwk = parseProofJwk(alg, rawJwk as Record<string, unknown>);
       const jkt = thumbprintOfJwk(jwk);
-      const key = createPublicKey({ key: jwk, format: 'jwk' });
+      let key: KeyObject;
+      try {
+        key = createPublicKey({ key: jwk, format: 'jwk' });
+      } catch {
+        throw bad(DPOP_ERRORS.MALFORMED, 'dpop header jwk is not a valid public key');
+      }
 
       const payload = decodeJsonRecord(payloadSegment, 'payload');
       for (const name of Object.keys(payload)) {
@@ -451,10 +521,11 @@ export function createDpopVerifier(options: DpopVerifierOptions = {}): DpopVerif
         accessToken = demand.accessToken;
       }
 
-      const ok = verifySignature(
-        null, Buffer.from(`${headerSegment}.${payloadSegment}`), key,
-        Buffer.from(signatureSegment, 'base64url'),
-      );
+      const data = Buffer.from(`${headerSegment}.${payloadSegment}`);
+      const signature = Buffer.from(signatureSegment, 'base64url');
+      const ok = alg === 'ES256'
+        ? verifySignature('sha256', data, { key, dsaEncoding: 'ieee-p1363' }, signature)
+        : verifySignature(null, data, key, signature);
       if (!ok) throw bad(DPOP_ERRORS.FORGED, 'dpop signature does not verify');
       if (htm !== method) throw bad(DPOP_ERRORS.MISMATCH, 'dpop htm does not match the request method');
       if (htu !== expectedHtu) throw bad(DPOP_ERRORS.MISMATCH, 'dpop htu does not match the request URL');

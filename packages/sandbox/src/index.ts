@@ -30,12 +30,13 @@ export type {
   EgressPermitDpopOptions,
 } from './egress.js';
 export {
-  DPOP_PROOF_TYP, DPOP_PROOF_ALG, DPOP_DEFAULTS, DPOP_ERRORS,
+  DPOP_PROOF_TYP, DPOP_PROOF_ALG, DPOP_PROOF_ALGS, DPOP_DEFAULTS, DPOP_ERRORS,
   generateDpopKeyPair, dpopThumbprintOfPublicKey, dpopHtuOf,
   createDpopProver, createDpopNonceIssuer, createDpopVerifier,
 } from './dpop-proof.js';
 export type {
-  DpopKeyPair, DpopJwk, DpopProveInput, DpopProverOptions, DpopProver,
+  DpopKeyPair, DpopProofAlg, DpopJwk, DpopEcJwk, DpopPublicJwk,
+  DpopProveInput, DpopProverOptions, DpopProver,
   DpopNonceIssuerOptions, DpopNonceIssuer, DpopVerifyDemand, DpopVerification,
   DpopVerifierOptions, DpopVerifier,
 } from './dpop-proof.js';
