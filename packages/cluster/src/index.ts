@@ -44,6 +44,13 @@ export type {
 export { ACCESS_REPLICA_KINDS, createAccessReplicaEntry, createAccessControl } from './access.js';
 export { CLUSTER_HTTP_DEFAULTS, createClusterServer } from './http.js';
 export {
+  createClusterDecisionLog, createClusterDecisionReplica,
+} from './consensus.js';
+export type {
+  ClusterDecisionOutcome, ClusterDecisionLogOptions, ClusterDecisionLog,
+  ClusterDecisionReplicaOptions, ClusterDecisionReplica,
+} from './consensus.js';
+export {
   SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions,
   loadTlsMaterial, startServe,
 } from './serve.js';

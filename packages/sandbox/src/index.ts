@@ -91,6 +91,14 @@ export type {
   PermitBudgetState, PermitBudgetStore, FilePermitBudgetStoreOptions,
   PermitBudgetGateOptions, PermitBudgetChargeInput, PermitBudgetCharge, PermitBudgetGate,
 } from './permit-budget.js';
+export {
+  CONSENSUS_SPEND_DEFAULTS, CONSENSUS_SPEND_MAX_ATTEMPTS, CONSENSUS_SPEND_ERRORS,
+  createConsensusSpendLedger,
+} from './consensus-spend.js';
+export type {
+  ConsensusDecisionOutcome, ConsensusDecisionLog, ConsensusSpendLedgerOptions,
+  ConsensusSpendLedger,
+} from './consensus-spend.js';
 export { scriptedChannel, queuedChannel } from './hitl.js';
 export type { ScriptedChannel, QueuedChannel } from './hitl.js';
 export { createSandboxGateway, runResultToJson } from './gateway.js';
