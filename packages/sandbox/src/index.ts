@@ -27,7 +27,18 @@ export {
 export type {
   NormalizedUrl, EgressAuthorizeArgs, EgressAuthorizeResult, EgressPolicy, EgressAsk,
   EgressPolicyOptions, EgressDecisionKind, EgressPermitsOptions, EgressPermitBudgetOptions,
+  EgressPermitDpopOptions,
 } from './egress.js';
+export {
+  DPOP_PROOF_TYP, DPOP_PROOF_ALG, DPOP_DEFAULTS, DPOP_ERRORS,
+  generateDpopKeyPair, dpopThumbprintOfPublicKey, dpopHtuOf,
+  createDpopProver, createDpopNonceIssuer, createDpopVerifier,
+} from './dpop-proof.js';
+export type {
+  DpopKeyPair, DpopJwk, DpopProveInput, DpopProverOptions, DpopProver,
+  DpopNonceIssuerOptions, DpopNonceIssuer, DpopVerifyDemand, DpopVerification,
+  DpopVerifierOptions, DpopVerifier,
+} from './dpop-proof.js';
 export { createEgressGuard } from './egress-guard.js';
 export { createEgressFetch, EGRESS_FETCH_DEFAULTS } from './egress-fetch.js';
 export type {

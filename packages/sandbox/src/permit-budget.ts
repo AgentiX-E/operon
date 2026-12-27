@@ -89,6 +89,7 @@ export interface PermitBudgetCharge {
 }
 
 export interface PermitBudgetGate {
+  verify(input: PermitBudgetChargeInput): VerifiedPermit;
   charge(input: PermitBudgetChargeInput): PermitBudgetCharge;
   registerCapability(input: SpendRegisterInput): SpendCapabilityView;
   revokeCapability(input: SpendRevokeInput): SpendCapabilityView;
@@ -228,13 +229,22 @@ export function createPermitBudgetGate(options: PermitBudgetGateOptions): Permit
     return result as T;
   };
 
+  const verifyInput = (input: PermitBudgetChargeInput): VerifiedPermit => {
+    const fields = recordOf(input, 'permit budget charge input must be an object');
+    const demand = recordOf(fields.demand, 'permit budget charge demand must be an object');
+    return fields.epoch === undefined
+      ? verifier.verify(fields.chain, demand as unknown as PermitDemand, undefined, fields.proof)
+      : verifier.verify(fields.chain, demand as unknown as PermitDemand, fields.epoch as string, fields.proof);
+  };
+
   return Object.freeze({
+    verify(input: PermitBudgetChargeInput): VerifiedPermit {
+      return verifyInput(input);
+    },
     charge(input: PermitBudgetChargeInput): PermitBudgetCharge {
       const fields = recordOf(input, 'permit budget charge input must be an object');
       const demand = recordOf(fields.demand, 'permit budget charge demand must be an object');
-      const verified: VerifiedPermit = fields.epoch === undefined
-        ? verifier.verify(fields.chain, demand as unknown as PermitDemand, undefined, fields.proof)
-        : verifier.verify(fields.chain, demand as unknown as PermitDemand, fields.epoch as string, fields.proof);
+      const verified: VerifiedPermit = verifyInput(input);
       const demandKey = permitOperationKeyOf(demand.operationKey);
       const operationKey = demandKey ?? verified.leaf.id;
       return transact(() => {

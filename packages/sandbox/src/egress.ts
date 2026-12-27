@@ -20,6 +20,8 @@ import {
   type PermitDemand, type PermitLedger, type PermitVerifier,
 } from './permit-receipt.js';
 import type { PermitBudgetGate } from './permit-budget.js';
+import { createDpopVerifier } from './dpop-proof.js';
+import type { DpopNonceIssuer, DpopVerifier } from './dpop-proof.js';
 
 export { normalizeHost };
 
@@ -44,6 +46,8 @@ export interface EgressAuthorizeArgs {
   permit?: unknown;
   proof?: unknown;
   operationKey?: unknown;
+  dpop?: unknown;
+  accessToken?: unknown;
 }
 
 export interface EgressAuthorizeResult {
@@ -69,6 +73,13 @@ export interface EgressPermitBudgetOptions {
   amount: number;
 }
 
+export interface EgressPermitDpopOptions {
+  senderKeys: Record<string, string>;
+  nonces?: DpopNonceIssuer;
+  maxAgeMs?: number;
+  maxReplayEntries?: number;
+}
+
 export interface EgressPermitsOptions {
   trustedKeys?: Record<string, string>;
   holderKeys?: Record<string, string>;
@@ -78,6 +89,7 @@ export interface EgressPermitsOptions {
   ledger?: PermitLedger;
   maxEntries?: number;
   budget?: EgressPermitBudgetOptions;
+  dpop?: EgressPermitDpopOptions;
 }
 
 export interface EgressPolicyOptions {
@@ -255,6 +267,32 @@ export function createEgressPolicy({
       permitsRuntime = { kind: 'ledger', verifier, ledger };
     }
   }
+  let dpopVerifier: DpopVerifier | null = null;
+  if (permits !== undefined && permits.dpop !== undefined) {
+    const rawDpop: unknown = permits.dpop;
+    if (rawDpop === null || typeof rawDpop !== 'object' || Array.isArray(rawDpop)) {
+      throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress permits dpop must be an object');
+    }
+    const dpopRecord = rawDpop as Record<string, unknown>;
+    if (dpopRecord.senderKeys === undefined) {
+      throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress permits dpop requires senderKeys');
+    }
+    if (permitsRuntime !== null && permitsRuntime.kind === 'budget'
+      && typeof (permitsRuntime.gate as { verify?: unknown }).verify !== 'function') {
+      throw bad(
+        SANDBOX_ERRORS.EGRESS_BAD_REQUEST,
+        'egress permit budget gate must expose verify for dpop sender constraints',
+      );
+    }
+    dpopVerifier = createDpopVerifier({
+      senderKeys: dpopRecord.senderKeys as Record<string, string>,
+      ...(dpopRecord.nonces === undefined ? {} : { nonces: dpopRecord.nonces as DpopNonceIssuer }),
+      ...(dpopRecord.maxAgeMs === undefined ? {} : { maxAgeMs: dpopRecord.maxAgeMs as number }),
+      ...(dpopRecord.maxReplayEntries === undefined
+        ? {} : { maxReplayEntries: dpopRecord.maxReplayEntries as number }),
+      now,
+    });
+  }
   const allowOnce = new Map<string, boolean>();
   const denied = new Map<string, Set<string>>();
 
@@ -342,7 +380,9 @@ export function createEgressPolicy({
   };
 
   function authorize(args: EgressAuthorizeArgs = {}): EgressAuthorizeResult {
-    const { runId, url, method = 'GET', tenant, argumentDigest, permit, proof, operationKey } = args;
+    const {
+      runId, url, method = 'GET', tenant, argumentDigest, permit, proof, operationKey, dpop, accessToken,
+    } = args;
     if (typeof runId !== 'string' || runId === '') throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'runId is required');
     let tenantKey: string | null = null;
     if (tenant !== undefined && tenant !== null) {
@@ -360,6 +400,22 @@ export function createEgressPolicy({
     const nowMs = now();
     const currentEpoch = resolveEpoch();
     const digest = typeof argumentDigest === 'string' && argumentDigest !== '' ? argumentDigest : null;
+    const wantsDpop = dpop !== undefined || accessToken !== undefined;
+    if (dpopVerifier === null && wantsDpop) {
+      throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress policy has no dpop sender constraint configured');
+    }
+    if (permit === undefined && wantsDpop) {
+      throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress dpop proof requires a permit');
+    }
+    const verifyDpop = (holder: string): void => {
+      if (dpopVerifier === null) return;
+      dpopVerifier.verify(dpop, {
+        holder,
+        method: verb,
+        url: target.url,
+        ...(accessToken === undefined ? {} : { accessToken: accessToken as string }),
+      });
+    };
     if (permit !== undefined) {
       if (permitsRuntime === null) {
         throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress policy has no permit verifier configured');
@@ -370,6 +426,7 @@ export function createEgressPolicy({
       } as unknown as PermitDemand;
       if (permitsRuntime.kind === 'ledger') {
         const verified = permitsRuntime.verifier.verify(permit, demand, currentEpoch, proof);
+        verifyDpop(verified.leaf.holder);
         permitsRuntime.ledger.consume(verified);
         return {
           allowed: true,
@@ -380,14 +437,19 @@ export function createEgressPolicy({
           rule: { expiresAt: verified.leaf.expiresAt, grantedBy: `permit:${verified.leaf.issuer}` },
         };
       }
-      const charged = permitsRuntime.gate.charge({
+      const chargeInput = {
         chain: permit,
         demand,
         ...(currentEpoch === undefined ? {} : { epoch: currentEpoch }),
         ...(proof === undefined ? {} : { proof }),
         capabilityId: permitsRuntime.capabilityId,
         amount: permitsRuntime.amount,
-      });
+      };
+      if (dpopVerifier !== null) {
+        const verified = permitsRuntime.gate.verify(chargeInput);
+        verifyDpop(verified.leaf.holder);
+      }
+      const charged = permitsRuntime.gate.charge(chargeInput);
       return {
         allowed: true,
         via: 'permit',
