@@ -26,7 +26,7 @@ export {
 } from './egress.js';
 export type {
   NormalizedUrl, EgressAuthorizeArgs, EgressAuthorizeResult, EgressPolicy, EgressAsk,
-  EgressPolicyOptions, EgressDecisionKind,
+  EgressPolicyOptions, EgressDecisionKind, EgressPermitsOptions,
 } from './egress.js';
 export { createEgressGuard } from './egress-guard.js';
 export { createEgressFetch, EGRESS_FETCH_DEFAULTS } from './egress-fetch.js';
@@ -39,6 +39,18 @@ export type {
 } from './egress-guard.js';
 export { createApprovalAuthority } from './approval.js';
 export type { ApprovalToken, MintArgs, RedeemArgs, RedeemReceipt, ApprovalAuthority } from './approval.js';
+export {
+  PERMIT_RECEIPT_SCHEMA, PERMIT_LEDGER_SCHEMA_VERSION, PERMIT_MAX_USES, PERMIT_ERRORS,
+  generatePermitKeyPair, permitReceiptSigningInput, permitReceiptDigest,
+  createPermitSigner, createPermitVerifier, createPermitLedger,
+  createMemoryPermitLedgerStore, validatePermitLedgerState,
+} from './permit-receipt.js';
+export type {
+  PermitReceiptClaims, PermitReceipt, PermitIssueInput, PermitDelegateInput,
+  PermitSignerOptions, PermitSigner, PermitDemand, PermitVerifierOptions, VerifiedPermit,
+  PermitVerifier, PermitLedgerState, PermitLedgerStore, PermitLedgerOptions,
+  PermitLedgerConsumption, PermitLedger,
+} from './permit-receipt.js';
 export { scriptedChannel, queuedChannel } from './hitl.js';
 export type { ScriptedChannel, QueuedChannel } from './hitl.js';
 export { createSandboxGateway, runResultToJson } from './gateway.js';

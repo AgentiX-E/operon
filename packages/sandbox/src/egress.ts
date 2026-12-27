@@ -15,6 +15,10 @@ import {
   normalizeHost, normalizeWhitelistMethods,
   type EgressRule, type WhitelistState, type WhitelistStore,
 } from './whitelist.js';
+import {
+  createPermitLedger, createPermitVerifier,
+  type PermitLedger, type PermitVerifier,
+} from './permit-receipt.js';
 
 export { normalizeHost };
 
@@ -36,6 +40,7 @@ export interface EgressAuthorizeArgs {
   method?: unknown;
   tenant?: unknown;
   argumentDigest?: unknown;
+  permit?: unknown;
 }
 
 export interface EgressAuthorizeResult {
@@ -55,11 +60,19 @@ export interface EgressPolicy {
 
 export type EgressAsk = (request: Record<string, unknown>) => unknown;
 
+export interface EgressPermitsOptions {
+  trustedKeys: Record<string, string>;
+  maxDepth?: number;
+  ledger?: PermitLedger;
+  maxEntries?: number;
+}
+
 export interface EgressPolicyOptions {
   store?: WhitelistStore;
   ask?: EgressAsk | null;
   now?: () => number;
   epoch?: string | (() => string);
+  permits?: EgressPermitsOptions;
 }
 
 const bad = (code: string, message: string, details: Record<string, unknown> = {}): SandboxError => (
@@ -159,7 +172,7 @@ export function createEgressRule(rule: unknown, nowMs: number): Readonly<EgressR
 }
 
 export function createEgressPolicy({
-  store, ask = null, now = () => Date.now(), epoch,
+  store, ask = null, now = () => Date.now(), epoch, permits,
 }: EgressPolicyOptions = {}): EgressPolicy {
   if (!store) throw new TypeError('egress policy requires a whitelist store');
   if (epoch !== undefined && typeof epoch !== 'string' && typeof epoch !== 'function') {
@@ -169,6 +182,30 @@ export function createEgressPolicy({
     throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress policy epoch must be a non-empty string');
   }
   const whitelist = store;
+  let permitsRuntime: { verifier: PermitVerifier; ledger: PermitLedger } | null = null;
+  if (permits !== undefined) {
+    if (permits === null || typeof permits !== 'object' || Array.isArray(permits)) {
+      throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress permits options must be an object');
+    }
+    const verifier = createPermitVerifier({
+      trustedKeys: permits.trustedKeys,
+      now,
+      ...(permits.maxDepth === undefined ? {} : { maxDepth: permits.maxDepth }),
+    });
+    let ledger: PermitLedger;
+    if (permits.ledger === undefined) {
+      ledger = createPermitLedger({
+        now,
+        ...(permits.maxEntries === undefined ? {} : { maxEntries: permits.maxEntries }),
+      });
+    } else if (permits.ledger === null || typeof permits.ledger !== 'object'
+      || typeof permits.ledger.consume !== 'function') {
+      throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress permits ledger must expose consume');
+    } else {
+      ledger = permits.ledger;
+    }
+    permitsRuntime = { verifier, ledger };
+  }
   const allowOnce = new Map<string, boolean>();
   const denied = new Map<string, Set<string>>();
 
@@ -256,7 +293,7 @@ export function createEgressPolicy({
   };
 
   function authorize(args: EgressAuthorizeArgs = {}): EgressAuthorizeResult {
-    const { runId, url, method = 'GET', tenant, argumentDigest } = args;
+    const { runId, url, method = 'GET', tenant, argumentDigest, permit } = args;
     if (typeof runId !== 'string' || runId === '') throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'runId is required');
     let tenantKey: string | null = null;
     if (tenant !== undefined && tenant !== null) {
@@ -274,6 +311,23 @@ export function createEgressPolicy({
     const nowMs = now();
     const currentEpoch = resolveEpoch();
     const digest = typeof argumentDigest === 'string' && argumentDigest !== '' ? argumentDigest : null;
+    if (permit !== undefined) {
+      if (permitsRuntime === null) {
+        throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress policy has no permit verifier configured');
+      }
+      const verified = permitsRuntime.verifier.verify(permit, {
+        host: target.host, port: target.effectivePort, method: verb, argumentDigest: digest ?? '',
+      }, currentEpoch);
+      permitsRuntime.ledger.consume(verified);
+      return {
+        allowed: true,
+        via: 'permit',
+        host: target.host,
+        port: target.effectivePort,
+        method: verb,
+        rule: { expiresAt: verified.leaf.expiresAt, grantedBy: `permit:${verified.leaf.issuer}` },
+      };
+    }
     let matched = matchWhitelist(whitelist.read(), target, verb, nowMs, digest, currentEpoch);
     if (matched !== undefined && matched.singleUse === true) {
       if (consumeSingleUsePermit(target, verb, nowMs, digest as string, currentEpoch)) {
