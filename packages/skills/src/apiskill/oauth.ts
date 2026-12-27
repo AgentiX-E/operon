@@ -84,42 +84,48 @@ interface CachedToken {
 
 const CREDENTIAL_ID = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
 
-function unavailable(credentialId: string): ApiSkillError {
+/** Fail-closed token unavailability carrying only the credential id. */
+export function oauth2Unavailable(credentialId: string): ApiSkillError {
   return new ApiSkillError(API_SKILL_ERRORS.SECRET_MISSING, 'oauth2 token is not available', {
     ref: credentialId,
   });
 }
 
-function requireCredentialId(credentialId: unknown): string {
+/** Validate a credential identifier before any cache or vault access. */
+export function requireOAuth2CredentialId(credentialId: unknown): string {
   if (typeof credentialId !== 'string' || !CREDENTIAL_ID.test(credentialId)) {
     throw inputError('oauth2 credential id must be a valid identifier');
   }
   return credentialId;
 }
 
-function validRefreshToken(value: unknown): value is string {
+/** A refresh token is a non-empty single-line string. */
+export function validOAuth2RefreshToken(value: unknown): value is string {
   return typeof value === 'string' && value !== '' && !/[\r\n]/.test(value);
 }
 
-function validateLease(
+/** Validate a token-endpoint lease and fail closed on any malformed field. */
+export function validateOAuth2Lease(
   lease: unknown,
   credentialId: string,
   currentTime: number,
-): CachedToken & { refreshToken: string | undefined } {
-  if (!isObject(lease)) throw unavailable(credentialId);
+): OAuth2TokenLease {
+  if (!isObject(lease)) throw oauth2Unavailable(credentialId);
   const accessToken = lease.accessToken;
   if (typeof accessToken !== 'string' || accessToken === '' || /[\r\n]/.test(accessToken)) {
-    throw unavailable(credentialId);
+    throw oauth2Unavailable(credentialId);
   }
   const expiresAt = lease.expiresAt;
   if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= currentTime) {
-    throw unavailable(credentialId);
+    throw oauth2Unavailable(credentialId);
   }
   const refreshToken = lease.refreshToken;
-  if (refreshToken !== undefined && !validRefreshToken(refreshToken)) {
-    throw unavailable(credentialId);
+  if (refreshToken !== undefined && !validOAuth2RefreshToken(refreshToken)) {
+    throw oauth2Unavailable(credentialId);
   }
-  return { accessToken, expiresAt, refreshToken };
+  return refreshToken === undefined
+    ? { accessToken, expiresAt }
+    : { accessToken, expiresAt, refreshToken };
 }
 
 /**
@@ -164,19 +170,19 @@ export function createOAuth2TokenSource(options: unknown): OAuth2TokenSource {
     try {
       raw = await fetchToken(request);
     } catch {
-      throw unavailable(credentialId);
+      throw oauth2Unavailable(credentialId);
     }
-    const lease = validateLease(raw, credentialId, now());
+    const lease = validateOAuth2Lease(raw, credentialId, now());
     if (lease.refreshToken !== undefined && lease.refreshToken !== held) {
       heldRefreshTokens.set(credentialId, lease.refreshToken);
     }
     const target = heldRefreshTokens.get(credentialId);
     if (target !== undefined && writtenRefreshTokens.get(credentialId) !== target) {
-      if (writer === undefined) throw unavailable(credentialId);
+      if (writer === undefined) throw oauth2Unavailable(credentialId);
       try {
         await writer({ credentialId, refreshToken: target, now: now() });
       } catch {
-        throw unavailable(credentialId);
+        throw oauth2Unavailable(credentialId);
       }
       writtenRefreshTokens.set(credentialId, target);
     }
@@ -184,7 +190,7 @@ export function createOAuth2TokenSource(options: unknown): OAuth2TokenSource {
   };
 
   const token = async (credentialId: string): Promise<string> => {
-    const id = requireCredentialId(credentialId);
+    const id = requireOAuth2CredentialId(credentialId);
     const cached = cache.get(id);
     if (cached !== undefined) {
       if (cached.expiresAt - now() > skew) return cached.accessToken;
@@ -204,7 +210,7 @@ export function createOAuth2TokenSource(options: unknown): OAuth2TokenSource {
   };
 
   const refresh = async (credentialId: string, staleToken: string): Promise<string> => {
-    const id = requireCredentialId(credentialId);
+    const id = requireOAuth2CredentialId(credentialId);
     if (typeof staleToken !== 'string' || staleToken === '' || /[\r\n]/.test(staleToken)) {
       throw inputError('oauth2 stale token must be a single-line string');
     }
@@ -218,7 +224,7 @@ export function createOAuth2TokenSource(options: unknown): OAuth2TokenSource {
   };
 
   const invalidate = (credentialId: string): void => {
-    const id = requireCredentialId(credentialId);
+    const id = requireOAuth2CredentialId(credentialId);
     cache.delete(id);
     pending.delete(id);
   };

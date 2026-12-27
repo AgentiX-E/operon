@@ -24,6 +24,13 @@ export {
   OAUTH2_DPOP_DEFAULTS, OAUTH2_DPOP_MAX_NONCE_RETRIES, OAuth2DpopNonceChallenge,
   createOAuth2DpopTokenFetcher,
 } from './oauth-dpop.js';
+export {
+  OAUTH2_FENCE_DEFAULTS, OAUTH2_FENCE_MAX_CLAIMS, createFencedOAuth2TokenSource,
+} from './oauth-fence.js';
+export type {
+  FencedOAuth2TokenSourceOptions, OAuth2FencedRefreshTokenWriteback,
+  OAuth2FencedRefreshTokenWriter, OAuth2RefreshRecord, OAuth2RefreshVault,
+} from './oauth-fence.js';
 export type {
   OAuth2DpopSigner, OAuth2DpopTokenRequest, OAuth2DpopTokenResponse,
   OAuth2DpopTokenFetcher, OAuth2DpopTokenFetcherOptions,

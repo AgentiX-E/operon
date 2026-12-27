@@ -39,6 +39,8 @@ export type {
   OAuth2TokenFetcher, OAuth2TokenLease, OAuth2TokenRequest, OAuth2TokenSource, OAuth2TokenSourceOptions,
   OAuth2DpopSigner, OAuth2DpopTokenRequest, OAuth2DpopTokenResponse,
   OAuth2DpopTokenFetcher, OAuth2DpopTokenFetcherOptions,
+  FencedOAuth2TokenSourceOptions, OAuth2FencedRefreshTokenWriteback,
+  OAuth2FencedRefreshTokenWriter, OAuth2RefreshRecord, OAuth2RefreshVault,
   OperationTokenSource,
 } from './apiskill/index.js';
 export {
@@ -52,6 +54,7 @@ export {
   createOAuth2TokenSource, OAUTH2_TOKEN_DEFAULTS,
   OAUTH2_DPOP_DEFAULTS, OAUTH2_DPOP_MAX_NONCE_RETRIES, OAuth2DpopNonceChallenge,
   createOAuth2DpopTokenFetcher,
+  OAUTH2_FENCE_DEFAULTS, OAUTH2_FENCE_MAX_CLAIMS, createFencedOAuth2TokenSource,
   toArazzo, ARAZZO_VERSION,
   API_SKILL_SEMANTICS_SCHEMA, singularEntity, semanticTypeOfField, deriveSemantics, responseIdPath,
   PROJECTION_DEFAULT_MAX_BYTES, projectResponse,
