@@ -17,8 +17,9 @@ import {
 } from './whitelist.js';
 import {
   createPermitLedger, createPermitVerifier,
-  type PermitLedger, type PermitVerifier,
+  type PermitDemand, type PermitLedger, type PermitVerifier,
 } from './permit-receipt.js';
+import type { PermitBudgetGate } from './permit-budget.js';
 
 export { normalizeHost };
 
@@ -42,6 +43,7 @@ export interface EgressAuthorizeArgs {
   argumentDigest?: unknown;
   permit?: unknown;
   proof?: unknown;
+  operationKey?: unknown;
 }
 
 export interface EgressAuthorizeResult {
@@ -61,14 +63,21 @@ export interface EgressPolicy {
 
 export type EgressAsk = (request: Record<string, unknown>) => unknown;
 
+export interface EgressPermitBudgetOptions {
+  gate: PermitBudgetGate;
+  capabilityId: string;
+  amount: number;
+}
+
 export interface EgressPermitsOptions {
-  trustedKeys: Record<string, string>;
+  trustedKeys?: Record<string, string>;
   holderKeys?: Record<string, string>;
   requireHolderProof?: boolean;
   proofMaxAgeMs?: number;
   maxDepth?: number;
   ledger?: PermitLedger;
   maxEntries?: number;
+  budget?: EgressPermitBudgetOptions;
 }
 
 export interface EgressPolicyOptions {
@@ -186,32 +195,65 @@ export function createEgressPolicy({
     throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress policy epoch must be a non-empty string');
   }
   const whitelist = store;
-  let permitsRuntime: { verifier: PermitVerifier; ledger: PermitLedger } | null = null;
+  type PermitsRuntime =
+    | { readonly kind: 'ledger'; readonly verifier: PermitVerifier; readonly ledger: PermitLedger }
+    | { readonly kind: 'budget'; readonly gate: PermitBudgetGate; readonly capabilityId: string; readonly amount: number };
+  let permitsRuntime: PermitsRuntime | null = null;
   if (permits !== undefined) {
     if (permits === null || typeof permits !== 'object' || Array.isArray(permits)) {
       throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress permits options must be an object');
     }
-    const verifier = createPermitVerifier({
-      trustedKeys: permits.trustedKeys,
-      now,
-      ...(permits.holderKeys === undefined ? {} : { holderKeys: permits.holderKeys }),
-      ...(permits.requireHolderProof === undefined ? {} : { requireHolderProof: permits.requireHolderProof }),
-      ...(permits.proofMaxAgeMs === undefined ? {} : { proofMaxAgeMs: permits.proofMaxAgeMs }),
-      ...(permits.maxDepth === undefined ? {} : { maxDepth: permits.maxDepth }),
-    });
-    let ledger: PermitLedger;
-    if (permits.ledger === undefined) {
-      ledger = createPermitLedger({
-        now,
-        ...(permits.maxEntries === undefined ? {} : { maxEntries: permits.maxEntries }),
-      });
-    } else if (permits.ledger === null || typeof permits.ledger !== 'object'
-      || typeof permits.ledger.consume !== 'function') {
-      throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress permits ledger must expose consume');
+    if (permits.budget !== undefined) {
+      if (permits.trustedKeys !== undefined || permits.holderKeys !== undefined
+        || permits.requireHolderProof !== undefined || permits.proofMaxAgeMs !== undefined
+        || permits.maxDepth !== undefined || permits.ledger !== undefined || permits.maxEntries !== undefined) {
+        throw bad(
+          SANDBOX_ERRORS.EGRESS_BAD_REQUEST,
+          'egress permit budget cannot be combined with a standalone permit verifier or ledger',
+        );
+      }
+      const budget: unknown = permits.budget;
+      if (budget === null || typeof budget !== 'object' || Array.isArray(budget)) {
+        throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress permit budget must be an object');
+      }
+      const budgetRecord = budget as Record<string, unknown>;
+      const gate = budgetRecord.gate;
+      if (gate === null || typeof gate !== 'object'
+        || typeof (gate as { charge?: unknown }).charge !== 'function') {
+        throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress permit budget gate must expose charge');
+      }
+      const capabilityId = budgetRecord.capabilityId;
+      if (typeof capabilityId !== 'string' || !/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(capabilityId)) {
+        throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress permit budget capabilityId must be a valid identifier');
+      }
+      const amount = budgetRecord.amount;
+      if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount < 1) {
+        throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress permit budget amount must be a positive safe integer');
+      }
+      permitsRuntime = { kind: 'budget', gate: gate as PermitBudgetGate, capabilityId, amount };
     } else {
-      ledger = permits.ledger;
+      const verifier = createPermitVerifier({
+        trustedKeys: permits.trustedKeys as Record<string, string>,
+        now,
+        ...(permits.holderKeys === undefined ? {} : { holderKeys: permits.holderKeys }),
+        ...(permits.requireHolderProof === undefined ? {} : { requireHolderProof: permits.requireHolderProof }),
+        ...(permits.proofMaxAgeMs === undefined ? {} : { proofMaxAgeMs: permits.proofMaxAgeMs }),
+        ...(permits.maxDepth === undefined ? {} : { maxDepth: permits.maxDepth }),
+      });
+      let ledger: PermitLedger;
+      if (permits.ledger === undefined) {
+        ledger = createPermitLedger({
+          now,
+          ...(permits.maxEntries === undefined ? {} : { maxEntries: permits.maxEntries }),
+        });
+      } else if (permits.ledger === null || typeof permits.ledger !== 'object'
+        || typeof permits.ledger.consume !== 'function') {
+        throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress permits ledger must expose consume');
+      } else {
+        ledger = permits.ledger;
+      }
+      permitsRuntime = { kind: 'ledger', verifier, ledger };
     }
-    permitsRuntime = { verifier, ledger };
   }
   const allowOnce = new Map<string, boolean>();
   const denied = new Map<string, Set<string>>();
@@ -300,7 +342,7 @@ export function createEgressPolicy({
   };
 
   function authorize(args: EgressAuthorizeArgs = {}): EgressAuthorizeResult {
-    const { runId, url, method = 'GET', tenant, argumentDigest, permit, proof } = args;
+    const { runId, url, method = 'GET', tenant, argumentDigest, permit, proof, operationKey } = args;
     if (typeof runId !== 'string' || runId === '') throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'runId is required');
     let tenantKey: string | null = null;
     if (tenant !== undefined && tenant !== null) {
@@ -322,17 +364,37 @@ export function createEgressPolicy({
       if (permitsRuntime === null) {
         throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'egress policy has no permit verifier configured');
       }
-      const verified = permitsRuntime.verifier.verify(permit, {
+      const demand = {
         host: target.host, port: target.effectivePort, method: verb, argumentDigest: digest ?? '',
-      }, currentEpoch, proof);
-      permitsRuntime.ledger.consume(verified);
+        ...(operationKey === undefined ? {} : { operationKey }),
+      } as unknown as PermitDemand;
+      if (permitsRuntime.kind === 'ledger') {
+        const verified = permitsRuntime.verifier.verify(permit, demand, currentEpoch, proof);
+        permitsRuntime.ledger.consume(verified);
+        return {
+          allowed: true,
+          via: 'permit',
+          host: target.host,
+          port: target.effectivePort,
+          method: verb,
+          rule: { expiresAt: verified.leaf.expiresAt, grantedBy: `permit:${verified.leaf.issuer}` },
+        };
+      }
+      const charged = permitsRuntime.gate.charge({
+        chain: permit,
+        demand,
+        ...(currentEpoch === undefined ? {} : { epoch: currentEpoch }),
+        ...(proof === undefined ? {} : { proof }),
+        capabilityId: permitsRuntime.capabilityId,
+        amount: permitsRuntime.amount,
+      });
       return {
         allowed: true,
         via: 'permit',
         host: target.host,
         port: target.effectivePort,
         method: verb,
-        rule: { expiresAt: verified.leaf.expiresAt, grantedBy: `permit:${verified.leaf.issuer}` },
+        rule: { expiresAt: charged.permit.expiresAt, grantedBy: `permit:${charged.permit.issuer}` },
       };
     }
     let matched = matchWhitelist(whitelist.read(), target, verb, nowMs, digest, currentEpoch);

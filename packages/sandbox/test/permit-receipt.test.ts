@@ -6,7 +6,7 @@ import {
   generatePermitKeyPair, permitReceiptSigningInput, permitReceiptDigest,
   createPermitSigner, createPermitVerifier, createPermitLedger,
   createMemoryPermitLedgerStore, validatePermitLedgerState,
-  PERMIT_RECEIPT_SCHEMA, PERMIT_LEDGER_SCHEMA_VERSION, PERMIT_MAX_USES, PERMIT_ERRORS,
+  PERMIT_RECEIPT_SCHEMA, PERMIT_LEDGER_SCHEMA_VERSION, PERMIT_MAX_USES, PERMIT_REVOCATION_MODES, PERMIT_ERRORS,
   SandboxError,
 } from '../dist/index.js';
 import type { PermitReceipt, PermitReceiptClaims } from '../dist/index.js';
@@ -110,6 +110,8 @@ test('permit keys, signer validation and root issuance normalize and fail closed
   assert.equal(auto.epoch, null);
   assert.equal(auto.issuedAt, T_MIN);
   assert.equal(auto.maxUses, 1);
+  assert.equal(auto.revocationMode, 'direct');
+  assert.equal(auto.operationKey, null);
   assert.equal(auto.parentId, null);
   assert.equal(auto.parentDigest, null);
   assert.match(auto.signature, /^[A-Za-z0-9_-]+$/);
@@ -117,6 +119,7 @@ test('permit keys, signer validation and root issuance normalize and fail closed
     schema: PERMIT_RECEIPT_SCHEMA, id: auto.id, issuer: auto.issuer, holder: auto.holder, host: auto.host,
     port: auto.port, methods: auto.methods, argumentDigest: auto.argumentDigest, epoch: auto.epoch,
     issuedAt: auto.issuedAt, expiresAt: auto.expiresAt, maxUses: auto.maxUses,
+    revocationMode: auto.revocationMode, operationKey: auto.operationKey,
     parentId: auto.parentId, parentDigest: auto.parentDigest,
   }));
   assert.match(permitReceiptDigest(auto), /^sha256:[0-9a-f]{64}$/);
@@ -570,4 +573,99 @@ test('egress policy authorizes verified permits, enforces epoch and replays thro
     runId: 'run-shallow', url: 'https://api.example.test/orders', method: 'POST',
     argumentDigest: digits, permit: [chainRoot, chainChild],
   } as never), isCode(PERMIT_ERRORS.MISMATCH));
+});
+
+test('permit receipts sign revocation mode and operation key bindings', () => {
+  assert.deepEqual(PERMIT_REVOCATION_MODES, ['direct', 'cascade']);
+  const signer = createPermitSigner({ keyId: 'root-authority', privateKey: rootKeys.privateKey, now: () => T0 });
+  const base = {
+    holder: 'delegate-holder', host: 'api.example.test', methods: ['GET'],
+    argumentDigest: DIGEST, expiresAt: T_HOUR,
+  };
+  for (const bad of [
+    { ...base, revocationMode: 'partial' }, { ...base, revocationMode: 5 }, { ...base, revocationMode: null },
+    { ...base, operationKey: 5 }, { ...base, operationKey: '' }, { ...base, operationKey: 'bad key' },
+    { ...base, operationKey: 'k'.repeat(129) }, { ...base, holder: 'h'.repeat(129) },
+    { ...base, id: `pr-${'x'.repeat(126)}` },
+  ]) {
+    assert.throws(() => signer.issue(bad as never), isCode(BAD), JSON.stringify(bad));
+  }
+  assert.equal(signer.issue({ ...base, id: `pr-${'x'.repeat(125)}` }).id.length, 128);
+
+  const bound = signer.issue({
+    ...base, id: 'pr-bound', revocationMode: 'cascade', operationKey: 'op_bound', maxUses: 3,
+  });
+  assert.equal(bound.revocationMode, 'cascade');
+  assert.equal(bound.operationKey, 'op_bound');
+  assert.equal(signer.issue({ ...base, operationKey: null }).operationKey, null);
+
+  const delegate = createPermitSigner({
+    keyId: 'delegate-holder', privateKey: delegateKeys.privateKey, now: () => T0,
+  });
+  const inherited = delegate.delegate(bound, { id: 'pr-bound-child', holder: 'leaf-holder', issuedAt: T_MIN });
+  assert.equal(inherited.revocationMode, 'cascade');
+  assert.equal(inherited.operationKey, 'op_bound');
+  assert.equal(delegate.delegate(bound, {
+    id: 'pr-bound-same-key', holder: 'leaf-holder', issuedAt: T_MIN, operationKey: 'op_bound',
+  }).operationKey, 'op_bound');
+  assert.throws(() => delegate.delegate(bound, {
+    id: 'pr-bound-weak', holder: 'leaf-holder', issuedAt: T_MIN, revocationMode: 'direct',
+  }), isCode(PERMIT_ERRORS.MISMATCH));
+  assert.throws(() => delegate.delegate(bound, {
+    id: 'pr-bound-key', holder: 'leaf-holder', issuedAt: T_MIN, operationKey: 'op_other',
+  }), isCode(PERMIT_ERRORS.MISMATCH));
+  assert.throws(() => delegate.delegate(bound, {
+    id: 'pr-bound-badmode', holder: 'leaf-holder', issuedAt: T_MIN, revocationMode: 'partial' as never,
+  }), isCode(BAD));
+
+  const directRoot = issueRoot({ id: 'pr-direct-root', maxUses: 2, operationKey: 'op_root' });
+  assert.equal(directRoot.revocationMode, 'direct');
+  const strengthened = delegate.delegate(directRoot, {
+    id: 'pr-strengthened', holder: 'leaf-holder', issuedAt: T_MIN, revocationMode: 'cascade',
+  });
+  assert.equal(strengthened.revocationMode, 'cascade');
+  assert.equal(strengthened.operationKey, 'op_root');
+
+  const verifier = verifierOf();
+  const verified = verifier.verify(bound, demandOf({ method: 'GET', operationKey: 'op_bound' }));
+  assert.equal(verified.revocationMode, 'cascade');
+  assert.equal(verified.operationKey, 'op_bound');
+  const plain = verifier.verify(issueRoot({ id: 'pr-plain-bound' }), demandOf({ operationKey: 'op_call' }));
+  assert.equal(plain.revocationMode, 'direct');
+  assert.equal(plain.operationKey, null);
+  assert.throws(() => verifier.verify(bound, demandOf({ method: 'GET' })), isCode(PERMIT_ERRORS.MISMATCH));
+  assert.throws(() => verifier.verify(bound, demandOf({ method: 'GET', operationKey: 'op_other' })),
+    isCode(PERMIT_ERRORS.MISMATCH));
+
+  for (const badDemand of [
+    { ...demandOf(), operationKey: 5 }, { ...demandOf(), operationKey: '' },
+    { ...demandOf(), operationKey: 'bad key' },
+  ]) {
+    assert.throws(() => verifier.verify(bound, { ...badDemand, method: 'GET' } as never), isCode(BAD), JSON.stringify(badDemand));
+  }
+
+  for (const malformed of [
+    { ...bound, revocationMode: undefined }, { ...bound, revocationMode: 'partial' },
+    { ...bound, operationKey: undefined }, { ...bound, operationKey: 5 }, { ...bound, operationKey: 'bad key' },
+  ]) {
+    assert.throws(() => verifier.verify(malformed as never, demandOf({ method: 'GET', operationKey: 'op_bound' })),
+      isCode(BAD), JSON.stringify(malformed));
+  }
+
+  const forged = signClaims({ ...bound, id: 'pr-forged-weak', revocationMode: 'direct', parentId: null, parentDigest: null },
+    rootKeys.privateKey);
+  assert.equal(verifier.verify(forged, demandOf({ method: 'GET', operationKey: 'op_bound' })).revocationMode, 'direct');
+  const weakChild = signClaims({
+    ...inherited, id: 'pr-weak-child', revocationMode: 'direct',
+  }, delegateKeys.privateKey);
+  assert.throws(() => verifier.verify([bound, weakChild], demandOf({ method: 'GET', operationKey: 'op_bound' })),
+    isCode(PERMIT_ERRORS.MISMATCH));
+  const keyedChild = signClaims({
+    ...inherited, id: 'pr-keyed-child', operationKey: 'op_other',
+    parentDigest: permitReceiptDigest(bound),
+  }, delegateKeys.privateKey);
+  assert.throws(() => verifier.verify([bound, keyedChild], demandOf({ method: 'GET', operationKey: 'op_other' })),
+    isCode(PERMIT_ERRORS.MISMATCH));
+  const sameKeyChild = signClaims({ ...inherited, id: 'pr-same-child' }, delegateKeys.privateKey);
+  assert.equal(verifier.verify([bound, sameKeyChild], demandOf({ method: 'GET', operationKey: 'op_bound' })).depth, 1);
 });

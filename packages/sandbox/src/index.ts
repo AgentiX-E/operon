@@ -26,7 +26,7 @@ export {
 } from './egress.js';
 export type {
   NormalizedUrl, EgressAuthorizeArgs, EgressAuthorizeResult, EgressPolicy, EgressAsk,
-  EgressPolicyOptions, EgressDecisionKind, EgressPermitsOptions,
+  EgressPolicyOptions, EgressDecisionKind, EgressPermitsOptions, EgressPermitBudgetOptions,
 } from './egress.js';
 export { createEgressGuard } from './egress-guard.js';
 export { createEgressFetch, EGRESS_FETCH_DEFAULTS } from './egress-fetch.js';
@@ -41,8 +41,8 @@ export { createApprovalAuthority } from './approval.js';
 export type { ApprovalToken, MintArgs, RedeemArgs, RedeemReceipt, ApprovalAuthority } from './approval.js';
 export {
   PERMIT_RECEIPT_SCHEMA, PERMIT_HOLDER_PROOF_SCHEMA, PERMIT_HOLDER_PROOF_DEFAULTS,
-  PERMIT_LEDGER_SCHEMA_VERSION, PERMIT_MAX_USES, PERMIT_ERRORS,
-  generatePermitKeyPair, permitReceiptSigningInput, permitReceiptDigest,
+  PERMIT_LEDGER_SCHEMA_VERSION, PERMIT_MAX_USES, PERMIT_REVOCATION_MODES, PERMIT_ERRORS,
+  generatePermitKeyPair, permitReceiptSigningInput, permitReceiptDigest, permitOperationKeyOf,
   permitHolderProofSigningInput, createPermitSigner, createPermitHolderProofSigner,
   createPermitVerifier, createPermitLedger,
   createMemoryPermitLedgerStore, validatePermitLedgerState,
@@ -51,7 +51,7 @@ export type {
   PermitReceiptClaims, PermitReceipt, PermitIssueInput, PermitDelegateInput,
   PermitHolderProofClaims, PermitHolderProof, PermitHolderProofInput,
   PermitHolderProofSignerOptions, PermitHolderProofSigner,
-  PermitSignerOptions, PermitSigner, PermitDemand, PermitVerifierOptions, VerifiedPermit,
+  PermitRevocationMode, PermitSignerOptions, PermitSigner, PermitDemand, PermitVerifierOptions, VerifiedPermit,
   PermitVerifier, PermitLedgerState, PermitLedgerStore, PermitLedgerOptions,
   PermitLedgerConsumption, PermitLedger,
 } from './permit-receipt.js';
@@ -72,6 +72,14 @@ export type {
   SpendOperationView, SpendRegisterInput, SpendRevokeInput, SpendReserveInput,
   SpendCommitInput, SpendReconcileInput, SpendLedger,
 } from './spend-ledger.js';
+export {
+  PERMIT_BUDGET_SCHEMA_VERSION, validatePermitBudgetState,
+  createMemoryPermitBudgetStore, createFilePermitBudgetStore, createPermitBudgetGate,
+} from './permit-budget.js';
+export type {
+  PermitBudgetState, PermitBudgetStore, FilePermitBudgetStoreOptions,
+  PermitBudgetGateOptions, PermitBudgetChargeInput, PermitBudgetCharge, PermitBudgetGate,
+} from './permit-budget.js';
 export { scriptedChannel, queuedChannel } from './hitl.js';
 export type { ScriptedChannel, QueuedChannel } from './hitl.js';
 export { createSandboxGateway, runResultToJson } from './gateway.js';

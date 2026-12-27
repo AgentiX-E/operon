@@ -33,7 +33,7 @@ function makeLedger(overrides: Record<string, unknown> = {}) {
 }
 
 test('spend ledger validates options, registers capabilities idempotently and enforces the capability cap', () => {
-  assert.equal(SPEND_LEDGER_SCHEMA_VERSION, 1);
+  assert.equal(SPEND_LEDGER_SCHEMA_VERSION, 2);
   assert.deepEqual(SPEND_LEDGER_DEFAULTS, { maxCapabilities: 1024, maxOperations: 4096 });
   assert.deepEqual(SPEND_REVOCATION_MODES, ['direct', 'cascade']);
   assert.deepEqual(SPEND_OPERATION_OUTCOMES, ['executed', 'indeterminate', 'not-entered']);
@@ -72,7 +72,7 @@ test('spend ledger validates options, registers capabilities idempotently and en
   assert.equal(Object.isFrozen(view), true);
   assert.deepEqual(view, {
     capabilityId: 'cap_root', total: 100, consumed: 0, reserved: 0, allocated: 0,
-    remaining: 100, parentId: null, revoked: null,
+    remaining: 100, parentId: null, revocationMode: 'direct', revoked: null,
   });
   const digest = ledger.digest();
   assert.equal(ledger.register({ capabilityId: 'cap_root', total: 100, parentId: null }).remaining, 100);
@@ -88,7 +88,7 @@ test('spend ledger validates options, registers capabilities idempotently and en
   assert.equal(child.remaining, 40);
   assert.deepEqual(ledger.capability('cap_root'), {
     capabilityId: 'cap_root', total: 100, consumed: 0, reserved: 0, allocated: 40,
-    remaining: 60, parentId: null, revoked: null,
+    remaining: 60, parentId: null, revocationMode: 'direct', revoked: null,
   });
   assert.throws(() => ledger.register({ capabilityId: 'cap_big', total: 61, parentId: 'cap_root' }),
     isCode(BUDGET));
@@ -129,7 +129,7 @@ test('spend ledger reserves, fences with a token, commits outcomes and keeps rep
   assert.match(first.token, /^[A-Za-z0-9_-]{16,}$/);
   assert.deepEqual(ledger.capability('cap_a'), {
     capabilityId: 'cap_a', total: 100, consumed: 0, reserved: 30, allocated: 0,
-    remaining: 70, parentId: null, revoked: null,
+    remaining: 70, parentId: null, revocationMode: 'direct', revoked: null,
   });
   assert.equal(ledger.operation('cap_a', 'op_1')?.state, 'reserved');
   assert.equal(ledger.operation('cap_a', 'op_1')?.committedAt, null);
@@ -174,7 +174,7 @@ test('spend ledger reserves, fences with a token, commits outcomes and keeps rep
   ledger.commit({ capabilityId: 'cap_a', operationKey: 'op_2', token: second.token, outcome: 'executed' });
   assert.deepEqual(ledger.capability('cap_a'), {
     capabilityId: 'cap_a', total: 100, consumed: 40, reserved: 0, allocated: 0,
-    remaining: 60, parentId: null, revoked: null,
+    remaining: 60, parentId: null, revocationMode: 'direct', revoked: null,
   });
   const op2 = ledger.operation('cap_a', 'op_2');
   assert.equal(op2?.state, 'executed');
@@ -184,7 +184,7 @@ test('spend ledger reserves, fences with a token, commits outcomes and keeps rep
   ledger.commit({ capabilityId: 'cap_a', operationKey: 'op_3', token: third.token, outcome: 'indeterminate' });
   assert.deepEqual(ledger.capability('cap_a'), {
     capabilityId: 'cap_a', total: 100, consumed: 60, reserved: 0, allocated: 0,
-    remaining: 40, parentId: null, revoked: null,
+    remaining: 40, parentId: null, revocationMode: 'direct', revoked: null,
   });
   assert.equal(ledger.operation('cap_a', 'op_3')?.state, 'indeterminate');
 
@@ -273,7 +273,7 @@ test('spend ledger revokes direct and cascade lineages and transfers parent budg
   assert.equal(delegated.amount, 1);
 
   const cascading = makeLedger();
-  cascading.register({ capabilityId: 'cap_root', total: 100 });
+  cascading.register({ capabilityId: 'cap_root', total: 100, revocationMode: 'cascade' });
   cascading.register({ capabilityId: 'cap_mid', total: 50, parentId: 'cap_root' });
   cascading.register({ capabilityId: 'cap_leaf', total: 20, parentId: 'cap_mid' });
   cascading.register({ capabilityId: 'cap_other', total: 10, parentId: 'cap_root' });
@@ -291,6 +291,24 @@ test('spend ledger revokes direct and cascade lineages and transfers parent budg
   // The cascade revocation never rewrites a descendant's own mode.
   assert.equal(cascading.capability('cap_leaf')?.revoked, null);
   assert.equal(cascading.revoke({ capabilityId: 'cap_leaf', mode: 'direct' }).revoked, 'direct');
+
+  // A capability declares its revocation mode at registration and can only be
+  // revoked with that signed policy; re-registration must repeat the policy.
+  const declared = makeLedger();
+  const cascadeCap = declared.register({ capabilityId: 'cap_policy', total: 10, revocationMode: 'cascade' });
+  assert.equal(cascadeCap.revocationMode, 'cascade');
+  assert.equal(cascadeCap.revoked, null);
+  assert.throws(() => declared.register({ capabilityId: 'cap_policy', total: 10 }), isCode(MISMATCH));
+  assert.throws(() => declared.register({ capabilityId: 'cap_policy', total: 10, revocationMode: 'direct' }),
+    isCode(MISMATCH));
+  assert.equal(declared.register({ capabilityId: 'cap_policy', total: 10, revocationMode: 'cascade' })
+    .revocationMode, 'cascade');
+  assert.throws(() => declared.revoke({ capabilityId: 'cap_policy', mode: 'direct' }), isCode(MISMATCH));
+  assert.equal(declared.capability('cap_policy')?.revoked, null);
+  assert.equal(declared.revoke({ capabilityId: 'cap_policy', mode: 'cascade' }).revoked, 'cascade');
+  assert.equal(declared.revoke({ capabilityId: 'cap_policy', mode: 'cascade' }).revoked, 'cascade');
+  assert.throws(() => declared.register({ capabilityId: 'cap_badmode', total: 10, revocationMode: 'partial' as never }),
+    isCode(BAD));
 });
 
 test('spend ledger reconciles reserved and indeterminate operations idempotently', () => {
@@ -409,7 +427,7 @@ test('spend ledger state validation rejects every malformed or inconsistent fiel
 
   for (const bad of [
     null, [], 'x', 5,
-    { ...clone(fixture.state), schemaVersion: 2 },
+    { ...clone(fixture.state), schemaVersion: 3 },
     { ...clone(fixture.state), capabilities: [] },
     { ...clone(fixture.state), operations: null },
   ]) {
@@ -435,7 +453,7 @@ test('spend ledger state validation rejects every malformed or inconsistent fiel
   mutate('counters overflow safe integer', (s) => {
     s.capabilities.cap_root = {
       total: Number.MAX_SAFE_INTEGER, consumed: Number.MAX_SAFE_INTEGER, reserved: 1, allocated: 0,
-      parentId: null, revoked: null,
+      parentId: null, revocationMode: 'direct', revoked: null,
     };
     s.operations = { cap_root: s.operations.cap_root! };
     delete s.capabilities.cap_child;
@@ -447,6 +465,15 @@ test('spend ledger state validation rejects every malformed or inconsistent fiel
   mutate('parent id missing', (s) => { s.capabilities.cap_child!.parentId = 'cap_ghost'; });
   mutate('lineage cycle', (s) => {
     s.capabilities.cap_root!.parentId = 'cap_child';
+  });
+  mutate('revocationMode missing', (s) => {
+    delete (s.capabilities.cap_child as unknown as Record<string, unknown>).revocationMode;
+  });
+  mutate('revocationMode invalid', (s) => {
+    (s.capabilities.cap_child as unknown as Record<string, unknown>).revocationMode = 'partial';
+  });
+  mutate('revoked disagrees with declared mode', (s) => {
+    s.capabilities.cap_child!.revoked = 'cascade';
   });
   mutate('revoked number', (s) => {
     (s.capabilities.cap_child as unknown as Record<string, unknown>).revoked = 5;
@@ -545,7 +572,7 @@ test('spend ledger file store persists budget state across reopen and rejects da
 
     writeFileSync(path, '{not json');
     assert.throws(() => store.read(), isCode(BAD));
-    writeFileSync(path, JSON.stringify({ schemaVersion: 2 }));
+    writeFileSync(path, JSON.stringify({ schemaVersion: 1 }));
     assert.throws(() => store.read(), isCode(BAD));
     assert.equal(existsSync(`${path}.lock`), false);
   } finally {

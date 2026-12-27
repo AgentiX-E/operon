@@ -23,7 +23,10 @@ export const PERMIT_RECEIPT_SCHEMA = 'operon.permit.receipt/v1';
 export const PERMIT_HOLDER_PROOF_SCHEMA = 'operon.permit.holder-proof/v1';
 export const PERMIT_LEDGER_SCHEMA_VERSION = 1;
 export const PERMIT_MAX_USES = 1_000_000;
+export const PERMIT_REVOCATION_MODES = Object.freeze(['direct', 'cascade'] as const);
 export const PERMIT_HOLDER_PROOF_DEFAULTS = Object.freeze({ maxAgeMs: 300_000 });
+
+export type PermitRevocationMode = (typeof PERMIT_REVOCATION_MODES)[number];
 
 export const PERMIT_ERRORS = Object.freeze({
   MALFORMED: SANDBOX_ERRORS.EGRESS_BAD_REQUEST,
@@ -37,11 +40,12 @@ export const PERMIT_ERRORS = Object.freeze({
 
 const SIGNING_DOMAIN = 'operon.permit.receipt/v1\0';
 const HOLDER_PROOF_DOMAIN = 'operon.permit.holder-proof/v1\0';
-const KEY_ID = /^[A-Za-z_][A-Za-z0-9_.:-]*$/;
-const RECEIPT_ID = /^[A-Za-z_][A-Za-z0-9_.:-]*$/;
+const KEY_ID = /^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/;
+const RECEIPT_ID = /^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/;
 const METHOD = /^[A-Z][A-Z0-9-]*$/;
 const ARGUMENT_DIGEST = /^sha256:[0-9a-f]{64}$/;
 const SIGNATURE = /^[A-Za-z0-9_-]+$/;
+const OPERATION_KEY = /^[A-Za-z0-9_.:-]{1,128}$/;
 
 export interface PermitReceiptClaims {
   schema: typeof PERMIT_RECEIPT_SCHEMA;
@@ -56,6 +60,8 @@ export interface PermitReceiptClaims {
   issuedAt: string;
   expiresAt: string;
   maxUses: number;
+  revocationMode: PermitRevocationMode;
+  operationKey: string | null;
   parentId: string | null;
   parentDigest: string | null;
 }
@@ -112,6 +118,8 @@ export interface PermitIssueInput {
   issuedAt?: string;
   expiresAt: string;
   maxUses?: number;
+  revocationMode?: PermitRevocationMode;
+  operationKey?: string | null;
 }
 
 export interface PermitDelegateInput {
@@ -122,6 +130,8 @@ export interface PermitDelegateInput {
   expiresAt?: string;
   issuedAt?: string;
   maxUses?: number;
+  revocationMode?: PermitRevocationMode;
+  operationKey?: string | null;
 }
 
 export interface PermitSignerOptions {
@@ -141,6 +151,7 @@ export interface PermitDemand {
   port: number;
   method: string;
   argumentDigest: string;
+  operationKey?: string | null;
 }
 
 export interface PermitVerifierOptions {
@@ -157,6 +168,8 @@ export interface VerifiedPermit {
   readonly chain: readonly PermitReceipt[];
   readonly depth: number;
   readonly digest: string;
+  readonly revocationMode: PermitRevocationMode;
+  readonly operationKey: string | null;
   readonly holderProofDigest?: string;
 }
 
@@ -298,6 +311,25 @@ function maxUsesOf(value: unknown): number {
   return value;
 }
 
+function revocationModeOf(value: unknown): PermitRevocationMode {
+  if (value !== 'direct' && value !== 'cascade') {
+    throw bad(PERMIT_ERRORS.MALFORMED, 'permit revocationMode must be direct or cascade');
+  }
+  return value;
+}
+
+/**
+ * Normalize a permit operation key: null is the unbound wildcard, and any
+ * other value must be a bounded operation key shared with the spend ledger.
+ */
+export function permitOperationKeyOf(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' || !OPERATION_KEY.test(value)) {
+    throw bad(PERMIT_ERRORS.MALFORMED, 'permit operationKey must be null or a valid operation key');
+  }
+  return value;
+}
+
 function clockOf(value: unknown): Clock {
   if (value === undefined) return () => Date.now();
   if (typeof value !== 'function') throw bad(PERMIT_ERRORS.MALFORMED, 'permit clock must be a function');
@@ -357,6 +389,8 @@ function unsignedOf(receipt: PermitReceipt): PermitReceiptClaims {
     issuedAt: receipt.issuedAt,
     expiresAt: receipt.expiresAt,
     maxUses: receipt.maxUses,
+    revocationMode: receipt.revocationMode,
+    operationKey: receipt.operationKey,
     parentId: receipt.parentId,
     parentDigest: receipt.parentDigest,
   };
@@ -464,6 +498,11 @@ function parseReceipt(value: unknown): PermitReceipt {
     throw bad(PERMIT_ERRORS.MALFORMED, 'permit expiresAt must be after issuedAt');
   }
   const maxUses = maxUsesOf(record.maxUses);
+  const revocationMode = revocationModeOf(record.revocationMode);
+  const operationKey = permitOperationKeyOf(record.operationKey);
+  if (record.operationKey === undefined) {
+    throw bad(PERMIT_ERRORS.MALFORMED, 'permit operationKey must be null or a valid operation key');
+  }
   const parentId = record.parentId === null ? null : receiptIdOf(record.parentId);
   const parentDigest = record.parentDigest === null ? null : digestOf(record.parentDigest);
   if ((parentId === null) !== (parentDigest === null)) {
@@ -475,7 +514,7 @@ function parseReceipt(value: unknown): PermitReceipt {
   }
   return Object.freeze({
     schema: PERMIT_RECEIPT_SCHEMA, id, issuer, holder, host, port, methods, argumentDigest, epoch,
-    issuedAt, expiresAt, maxUses, parentId, parentDigest, signature,
+    issuedAt, expiresAt, maxUses, revocationMode, operationKey, parentId, parentDigest, signature,
   });
 }
 
@@ -509,9 +548,11 @@ export function createPermitSigner(options: PermitSignerOptions): PermitSigner {
         throw bad(PERMIT_ERRORS.MALFORMED, 'permit expiresAt must be after issuedAt');
       }
       const maxUses = fields.maxUses === undefined ? 1 : maxUsesOf(fields.maxUses);
+      const revocationMode = fields.revocationMode === undefined ? 'direct' : revocationModeOf(fields.revocationMode);
+      const operationKey = permitOperationKeyOf(fields.operationKey);
       return signedReceipt({
         schema: PERMIT_RECEIPT_SCHEMA, id, issuer: keyId, holder, host, port, methods, argumentDigest,
-        epoch, issuedAt, expiresAt, maxUses, parentId: null, parentDigest: null,
+        epoch, issuedAt, expiresAt, maxUses, revocationMode, operationKey, parentId: null, parentDigest: null,
       }, privateKey);
     },
     delegate(parent: PermitReceipt, input: PermitDelegateInput): PermitReceipt {
@@ -540,6 +581,14 @@ export function createPermitSigner(options: PermitSignerOptions): PermitSigner {
       if (Date.parse(expiresAt) > Date.parse(base.expiresAt)) {
         throw bad(PERMIT_ERRORS.MISMATCH, 'delegated permit cannot outlive its parent');
       }
+      const revocationMode = fields.revocationMode === undefined
+        ? base.revocationMode : revocationModeOf(fields.revocationMode);
+      if (base.revocationMode === 'cascade' && revocationMode !== 'cascade') {
+        throw bad(PERMIT_ERRORS.MISMATCH, 'delegated permit cannot weaken revocationMode');
+      }
+      if (fields.operationKey !== undefined && fields.operationKey !== base.operationKey) {
+        throw bad(PERMIT_ERRORS.MISMATCH, 'delegated permit cannot change operationKey');
+      }
       const issuedAt = fields.issuedAt === undefined
         ? new Date(clock()).toISOString() : timestampOf(fields.issuedAt, 'permit issuedAt');
       if (Date.parse(issuedAt) < Date.parse(base.issuedAt)) {
@@ -551,6 +600,7 @@ export function createPermitSigner(options: PermitSignerOptions): PermitSigner {
       return signedReceipt({
         schema: PERMIT_RECEIPT_SCHEMA, id, issuer: keyId, holder, host: base.host, port, methods,
         argumentDigest: base.argumentDigest, epoch: base.epoch, issuedAt, expiresAt, maxUses,
+        revocationMode, operationKey: base.operationKey,
         parentId: base.id, parentDigest: permitReceiptDigest(base),
       }, privateKey);
     },
@@ -602,7 +652,8 @@ function parseDemand(value: unknown): PermitDemand {
   }
   const method = methodOf(record.method, 'permit demand method');
   const argumentDigest = digestOf(record.argumentDigest);
-  return { host, port, method, argumentDigest };
+  const operationKey = permitOperationKeyOf(record.operationKey);
+  return { host, port, method, argumentDigest, operationKey };
 }
 
 export function createPermitVerifier(options: PermitVerifierOptions): PermitVerifier {
@@ -695,6 +746,12 @@ export function createPermitVerifier(options: PermitVerifierOptions): PermitVeri
         if (current.maxUses > parent.maxUses) {
           throw bad(PERMIT_ERRORS.MISMATCH, 'delegated permit increases maxUses');
         }
+        if (parent.revocationMode === 'cascade' && current.revocationMode !== 'cascade') {
+          throw bad(PERMIT_ERRORS.MISMATCH, 'delegated permit weakens revocationMode');
+        }
+        if (current.operationKey !== parent.operationKey) {
+          throw bad(PERMIT_ERRORS.MISMATCH, 'delegated permit changed operationKey');
+        }
         if (Date.parse(current.expiresAt) > Date.parse(parent.expiresAt)) {
           throw bad(PERMIT_ERRORS.MISMATCH, 'delegated permit outlives its parent');
         }
@@ -721,6 +778,9 @@ export function createPermitVerifier(options: PermitVerifierOptions): PermitVeri
       }
       if (leaf.argumentDigest !== demand.argumentDigest) {
         throw bad(PERMIT_ERRORS.MISMATCH, 'permit argument digest does not match the call');
+      }
+      if (leaf.operationKey !== null && leaf.operationKey !== demand.operationKey) {
+        throw bad(PERMIT_ERRORS.MISMATCH, 'permit operation key does not match the call');
       }
       const nowMs = clock();
       const leafDigest = permitReceiptDigest(leaf);
@@ -768,6 +828,7 @@ export function createPermitVerifier(options: PermitVerifierOptions): PermitVeri
       if (Date.parse(leaf.expiresAt) <= nowMs) throw bad(PERMIT_ERRORS.EXPIRED, 'permit has expired');
       return Object.freeze({
         leaf, chain: Object.freeze(chain), depth: chain.length - 1, digest: leafDigest,
+        revocationMode: leaf.revocationMode, operationKey: leaf.operationKey,
         ...(holderProofDigest === undefined ? {} : { holderProofDigest }),
       });
     },

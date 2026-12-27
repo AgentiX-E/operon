@@ -21,7 +21,7 @@ import { SandboxError } from './errors.js';
 import { hash } from './hash.js';
 import { PERMIT_ERRORS } from './permit-receipt.js';
 
-export const SPEND_LEDGER_SCHEMA_VERSION = 1;
+export const SPEND_LEDGER_SCHEMA_VERSION = 2;
 export const SPEND_LEDGER_DEFAULTS = Object.freeze({ maxCapabilities: 1024, maxOperations: 4096 });
 export const SPEND_REVOCATION_MODES = Object.freeze(['direct', 'cascade'] as const);
 export const SPEND_OPERATION_OUTCOMES = Object.freeze(['executed', 'indeterminate', 'not-entered'] as const);
@@ -38,6 +38,7 @@ export interface SpendCapabilityState {
   reserved: number;
   allocated: number;
   parentId: string | null;
+  revocationMode: SpendRevocationMode;
   revoked: SpendRevocationMode | null;
 }
 
@@ -83,6 +84,7 @@ export interface SpendCapabilityView {
   readonly allocated: number;
   readonly remaining: number;
   readonly parentId: string | null;
+  readonly revocationMode: SpendRevocationMode;
   readonly revoked: SpendRevocationMode | null;
 }
 
@@ -107,6 +109,7 @@ export interface SpendRegisterInput {
   capabilityId: string;
   total: number;
   parentId?: string | null;
+  revocationMode?: SpendRevocationMode;
 }
 
 export interface SpendRevokeInput {
@@ -279,6 +282,7 @@ function capabilityView(id: string, cap: SpendCapabilityState): SpendCapabilityV
     allocated: cap.allocated,
     remaining: cap.total - cap.consumed - cap.reserved - cap.allocated,
     parentId: cap.parentId,
+    revocationMode: cap.revocationMode,
     revoked: cap.revoked,
   });
 }
@@ -337,11 +341,18 @@ export function validateSpendLedgerState(value: unknown): SpendLedgerState {
     if (parentId !== null && (typeof parentId !== 'string' || !CAPABILITY_ID.test(parentId))) {
       throw bad(MALFORMED, 'spend capability parentId must be null or a valid identifier');
     }
+    const revocationMode = raw.revocationMode;
+    if (revocationMode !== 'direct' && revocationMode !== 'cascade') {
+      throw bad(MALFORMED, 'spend capability revocationMode must be direct or cascade');
+    }
     const revoked = raw.revoked;
     if (revoked !== null && revoked !== 'direct' && revoked !== 'cascade') {
       throw bad(MALFORMED, 'spend capability revoked must be null, direct or cascade');
     }
-    setOwn(capabilities, id, { total, consumed, reserved, allocated, parentId, revoked });
+    if (revoked !== null && revoked !== revocationMode) {
+      throw bad(MALFORMED, 'spend capability revocation must match its declared revocationMode');
+    }
+    setOwn(capabilities, id, { total, consumed, reserved, allocated, parentId, revocationMode, revoked });
   }
   for (const [id, cap] of Object.entries(capabilities)) {
     const seen = new Set<string>([id]);
@@ -464,12 +475,14 @@ export function createSpendLedger(options: SpendLedgerOptions = {}): SpendLedger
       const total = amountOf(fields.total, 'spend capability total');
       const rawParent = fields.parentId === undefined ? null : fields.parentId;
       const parentId = rawParent === null ? null : capabilityIdOf(rawParent);
+      const revocationMode = fields.revocationMode === undefined ? 'direct' : modeOf(fields.revocationMode);
       let view: SpendCapabilityView | null = null;
       store.update((current) => {
         const state = copyOf(current);
         const existing = ownOf(state.capabilities, id);
         if (existing !== undefined) {
-          if (existing.total !== total || existing.parentId !== parentId) {
+          if (existing.total !== total || existing.parentId !== parentId
+            || existing.revocationMode !== revocationMode) {
             throw bad(MISMATCH, 'spend capability registration conflicts with the registered capability');
           }
           view = capabilityView(id, existing);
@@ -489,7 +502,7 @@ export function createSpendLedger(options: SpendLedgerOptions = {}): SpendLedger
           setOwn(state.capabilities, parentId, { ...parent, allocated: parent.allocated + total });
         }
         const cap: SpendCapabilityState = {
-          total, consumed: 0, reserved: 0, allocated: 0, parentId, revoked: null,
+          total, consumed: 0, reserved: 0, allocated: 0, parentId, revocationMode, revoked: null,
         };
         setOwn(state.capabilities, id, cap);
         view = capabilityView(id, cap);
@@ -507,8 +520,8 @@ export function createSpendLedger(options: SpendLedgerOptions = {}): SpendLedger
         const state = copyOf(current);
         const existing = ownOf(state.capabilities, id);
         if (existing === undefined) throw bad(MISMATCH, 'spend capability is not registered');
-        if (existing.revoked !== null && existing.revoked !== mode) {
-          throw bad(MISMATCH, 'spend capability is already revoked with another mode');
+        if (existing.revocationMode !== mode) {
+          throw bad(MISMATCH, 'spend capability revocation mode differs from its declared policy');
         }
         const next = existing.revoked === mode ? existing : { ...existing, revoked: mode };
         setOwn(state.capabilities, id, next);
