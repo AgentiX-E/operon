@@ -170,7 +170,8 @@ export {
   encodeTransparencyMldsaCosignatureInput,
   createTransparencyMldsaKeyPair, transparencyMldsaKeyId,
   encodeTransparencyMldsaVKey, parseTransparencyMldsaVKey,
-  createTransparencyMldsaCosigner, verifyTransparencyMldsaCosignatures,
+  createTransparencyMldsaCosigner, createTransparencyMldsaNoteSigner,
+  verifyTransparencyMldsaCosignatures,
   verifyTransparencyMldsaSubtreeCosignature, verifyTransparencyMldsaCosignatureLine,
 } from './transparency-mldsa.js';
 export {
@@ -182,7 +183,8 @@ export type {
 } from './transparency-subtree.js';
 export type {
   TransparencyMldsaKeyPair, TransparencyMldsaVKeyOptions, TransparencyMldsaVKey,
-  TransparencyMldsaCosignerOptions, TransparencyMldsaSubtree,
+  TransparencyMldsaCosignerOptions, TransparencyMldsaNoteSignerOptions,
+  TransparencyMldsaSubtree,
   TransparencyMldsaCosigner, TransparencyMldsaCosignatureOptions,
   TransparencyMldsaCosignatureInput, TransparencyMldsaSubtreeCosignatureInput,
   VerifiedTransparencyMldsaSubtreeCosignature,

@@ -522,7 +522,7 @@ test('rejects unknown logs, forged signatures, invalid cosignatures, and bad opt
 });
 
 
-test('accepts C2SP ML-DSA-44 witness keys in policies and verifies their cosignatures', () => {
+test('accepts C2SP ML-DSA-44 witness and log keys in policies and verifies their signatures', () => {
   const policyText = [
     `log ${LOG_VKEY}`,
     `witness ${W1} ${W_VKEY.w1}`,
@@ -548,10 +548,17 @@ test('accepts C2SP ML-DSA-44 witness keys in policies and verifies their cosigna
   assert.equal(parsedVkey.keyType, 'ml-dsa-44');
   assert.equal(parsedVkey.role, 'witness');
   assert.equal(parsedVkey.keyId, pq.key.keyId);
-  assert.throws(() => parseTransparencyVKey(PQ_VKEY, 'log'), isCode(MALFORMED));
-  assert.throws(
-    () => parseTransparencyPolicy(`log ${PQ_VKEY}\nquorum none\n`), isCode(MALFORMED),
-  );
+  const parsedLogVkey = parseTransparencyVKey(PQ_VKEY, 'log');
+  assert.equal(parsedLogVkey.keyType, 'ml-dsa-44');
+  assert.equal(parsedLogVkey.role, 'log');
+  assert.equal(parsedLogVkey.keyId, pq.key.keyId);
+  assert.equal(parsedLogVkey.publicKey, PQ_PAIR.publicKey);
+  assert.equal(parseTransparencyVKey(PQ_VKEY, 'witness').role, 'witness');
+  const logPolicy = parseTransparencyPolicy(`log ${PQ_VKEY}\nquorum none\n`);
+  assert.equal(logPolicy.logs.length, 1);
+  assert.equal(logPolicy.logs[0]!.key.role, 'log');
+  assert.equal(logPolicy.logs[0]!.key.keyType, 'ml-dsa-44');
+  assert.equal(logPolicy.logs[0]!.key.keyId, pq.key.keyId);
   const shortEd25519 = `x.example+00000000+${Buffer.concat([Buffer.from([0x01]), Buffer.alloc(31)]).toString('base64')}`;
   const shortPq = `x.example+00000000+${Buffer.concat([Buffer.from([0x06]), Buffer.alloc(1311)]).toString('base64')}`;
   assert.throws(() => parseTransparencyVKey(shortEd25519), isCode(MALFORMED));

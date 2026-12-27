@@ -12,8 +12,9 @@
 // verifies a signed checkpoint against the policy: one listed log signature
 // must verify, every trusted witness signature that is present must verify,
 // and the configured quorum of witnesses must have cosigned. ML-DSA-44
-// (signature type 0x06) witnesses are verified by the post-quantum module;
-// Ed25519 log signatures and witnesses use the unchanged Ed25519 path. It
+// (signature type 0x06) keys are verified by the post-quantum module, both as
+// witnesses and as self-authenticating logs; Ed25519 log signatures and
+// witnesses use the unchanged Ed25519 path. It
 // keeps the wire-level strictness of the rest of the transparency stack:
 // LF-only lines, opaque non-ASCII octets, canonical base64, and fail-closed
 // errors for anything malformed.
@@ -246,8 +247,10 @@ export function encodeTransparencyVKey(options: TransparencyVKeyOptions): string
 }
 
 /**
- * Parse a C2SP signed-note verifier key. Only Ed25519 log keys (type 0x01)
- * and timestamped Ed25519 cosignature keys (type 0x04) are accepted.
+ * Parse a C2SP signed-note verifier key. Type 0x01 is an Ed25519 log key,
+ * type 0x04 is an Ed25519 witness key, and type 0x06 is an ML-DSA-44 key that
+ * may authenticate a log itself or act as a witness; when the expected role is
+ * omitted an ML-DSA-44 key is reported as a witness key.
  */
 export function parseTransparencyVKey(
   vkey: unknown, expectedRole?: TransparencyVKeyRole,
@@ -268,12 +271,10 @@ export function parseTransparencyVKey(
   const material = keyMaterialOf(vkey.slice(second + 1));
   const typeByte = material[0]!;
   if (typeByte === 0x06) {
-    if (expected === 'log') {
-      throw bad('transparency vkey is a witness key but a log key was required');
-    }
     const mldsa = parseTransparencyMldsaVKey(vkey);
+    const role: TransparencyVKeyRole = expected === 'log' ? 'log' : 'witness';
     return Object.freeze({
-      keyType: 'ml-dsa-44', role: 'witness', name: mldsa.name, keyId: mldsa.keyId,
+      keyType: 'ml-dsa-44', role, name: mldsa.name, keyId: mldsa.keyId,
       publicKey: mldsa.publicKey, rawPublicKey: mldsa.publicKey, text: mldsa.text,
     });
   }
@@ -585,10 +586,10 @@ export function verifyTransparencyPolicyCheckpoint(
   if (logKeys.length === 0) {
     throw unknownLog(`transparency log origin ${origin} is not listed by the policy`);
   }
-  const verifiedLog = verifyTransparencyLogSignatures(
-    parsed, { [origin]: logKeys.length === 1 ? logKeys[0]! : logKeys },
-  );
   const cosignatureOptions = cosignerVerificationOptions(now, maxFutureSkewSeconds);
+  const verifiedLog = verifyTransparencyLogSignatures(
+    parsed, { [origin]: logKeys.length === 1 ? logKeys[0]! : logKeys }, cosignatureOptions,
+  );
   const cosigners: TransparencyPolicyCosigner[] = [];
   const witnessed = new Set<string>();
   for (const witness of parsedPolicy.witnesses) {

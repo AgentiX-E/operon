@@ -34,7 +34,9 @@ import { SandboxError, SANDBOX_ERRORS } from './errors.js';
 import { verifyTransparencyConsistency } from './transparency-log.js';
 import { isTransparencySubtree, verifyTransparencySubtreeConsistency } from './transparency-subtree.js';
 import {
-  verifyTransparencyMldsaCosignatureLine, verifyTransparencyMldsaSubtreeCosignature,
+  TRANSPARENCY_MLDSA_LENGTHS,
+  transparencyMldsaKeyId, verifyTransparencyMldsaCosignatureLine,
+  verifyTransparencyMldsaSubtreeCosignature,
 } from './transparency-mldsa.js';
 
 export const TRANSPARENCY_WITNESS_SCHEMA_VERSION = 1;
@@ -77,6 +79,7 @@ const HEX = /^[0-9a-f]{64}$/;
 const KEY_ID = /^[0-9a-f]{8}$/;
 const DECIMAL = /^(0|[1-9][0-9]{0,15})$/;
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const MLDSA_PUBLIC_KEY = /^[0-9a-f]{2624}$/;
 const EM_DASH = '\u2014';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -457,6 +460,12 @@ function parseNoteWithLimit(note: unknown, maxNoteBytes: number): ParsedTranspar
   });
 }
 
+function validateLogKey(value: unknown, label: string): string {
+  if (typeof value === 'string' && MLDSA_PUBLIC_KEY.test(value)) return value;
+  ed25519PublicKey(value, label);
+  return value as string;
+}
+
 function logsOf(value: unknown): Readonly<Record<string, string | readonly string[]>> {
   if (!isRecord(value)) throw bad('transparency log keys must be an object');
   const origins = Object.keys(value);
@@ -465,18 +474,15 @@ function logsOf(value: unknown): Readonly<Record<string, string | readonly strin
   for (const origin of origins) {
     nameOf(origin, 'transparency log origin');
     const entry = value[origin];
+    const label = `transparency log key for ${origin}`;
     if (typeof entry === 'string') {
-      ed25519PublicKey(entry, `transparency log key for ${origin}`);
-      result[origin] = entry;
+      result[origin] = validateLogKey(entry, label);
     } else if (Array.isArray(entry) && entry.length > 0) {
       const keys: string[] = [];
-      for (const pem of entry) {
-        ed25519PublicKey(pem, `transparency log key for ${origin}`);
-        keys.push(pem as string);
-      }
+      for (const key of entry) keys.push(validateLogKey(key, label));
       result[origin] = Object.freeze(keys);
     } else {
-      throw bad(`transparency log keys for ${origin} must be a PEM string or a non-empty array`);
+      throw bad(`transparency log keys for ${origin} must be a PEM or ML-DSA-44 public key string or a non-empty array`);
     }
   }
   return Object.freeze(result);
@@ -678,14 +684,28 @@ export function createTransparencyCosigner(
 }
 
 /**
- * Verify that a parsed note carries a valid Ed25519 log signature from one of
- * the trusted keys for its origin. Unknown signatures are ignored; a signature
- * whose name and key id match a trusted key must verify or the note is refused.
- * Returns the verified signer key ids and the canonical signature lines.
+ * Verify that a parsed note carries a valid log signature from one of the
+ * trusted keys for its origin. Ed25519 keys use the type 0x01 signature over
+ * the note text; ML-DSA-44 keys (2624-character lowercase hex, type 0x06) use
+ * a timestamped CosignedSubtree signature whose cosigner name is the log
+ * origin. Unknown signatures are ignored; a signature whose name and key id
+ * match a trusted key must verify or the note is refused. ML-DSA-44
+ * timestamps must not exceed the allowed future skew. Returns the verified
+ * signer key ids and the canonical signature lines.
  */
 export function verifyTransparencyLogSignatures(
-  parsed: ParsedTransparencyNote, logs: unknown,
+  parsed: ParsedTransparencyNote, logs: unknown, options?: TransparencyCosignatureOptions,
 ): { readonly origin: string; readonly signerKeyIds: readonly string[]; readonly signatureLines: readonly string[] } {
+  const optionRecord = options === undefined
+    ? {}
+    : recordOf(options, [], ['now', 'maxFutureSkewSeconds'], 'transparency log signature options');
+  const clock = clockOf(optionRecord.now, 'transparency log signature now');
+  const maxFutureSkew = optionalInteger(
+    optionRecord.maxFutureSkewSeconds,
+    TRANSPARENCY_WITNESS_DEFAULTS.maxFutureSkewSeconds,
+    MAX_FUTURE_SKEW_SECONDS,
+    'transparency log signature maxFutureSkewSeconds',
+  );
   const trusted = logsOf(logs);
   const origin = parsed.checkpoint.origin;
   if (!Object.hasOwn(trusted, origin)) {
@@ -696,6 +716,36 @@ export function verifyTransparencyLogSignatures(
   const signerKeyIds: string[] = [];
   const signatureLines: string[] = [];
   for (const pem of pems) {
+    if (MLDSA_PUBLIC_KEY.test(pem)) {
+      const keyId = transparencyMldsaKeyId(origin, pem);
+      const matching = parsed.signatures.filter(
+        (signature) => signature.name === origin && signature.keyId === keyId,
+      );
+      if (matching.length === 0) continue;
+      const signature = matching[0]!;
+      const payload = base64Buffer(signature.signature, 'transparency note signature payload');
+      const expectedBytes = TRANSPARENCY_MLDSA_LENGTHS.keyId
+        + TRANSPARENCY_MLDSA_LENGTHS.timestamp + TRANSPARENCY_MLDSA_LENGTHS.signature;
+      if (payload.length !== expectedBytes) {
+        throw forged(`trusted transparency log ML-DSA signature payload must be ${expectedBytes} bytes`);
+      }
+      const line = `${EM_DASH} ${origin} ${signature.signature}\n`;
+      let timestamp: number;
+      try {
+        timestamp = verifyTransparencyMldsaCosignatureLine({
+          name: origin, publicKey: pem, note: `${parsed.body}\n${line}`, line,
+        }).timestamp;
+      } catch {
+        throw forged('trusted transparency log ML-DSA signature is invalid');
+      }
+      const nowSeconds = secondsNowOf(clock, 'transparency log signature');
+      if (timestamp > nowSeconds + maxFutureSkew) {
+        throw forged('trusted transparency log ML-DSA signature timestamp is in the future');
+      }
+      signerKeyIds.push(keyId);
+      signatureLines.push(line);
+      continue;
+    }
     const { key, raw } = ed25519PublicKey(pem, `transparency log key for ${origin}`);
     const keyId = keyIdBytesOf('log', origin, raw).toString('hex');
     const matching = parsed.signatures.filter(
@@ -779,14 +829,14 @@ export function verifyTransparencyCosignedCheckpoint(
     ? 1
     : integerOf(record.minWitnesses, 1, MAX_NOTE_SIGNATURES, 'transparency minWitnesses');
   const parsed = parseNoteWithLimit(note, TRANSPARENCY_WITNESS_DEFAULTS.maxNoteBytes);
-  const verified = verifyTransparencyLogSignatures(parsed, record.logs);
+  const cosignatureOptions = {
+    ...(record.now === undefined ? {} : { now: record.now as () => number }),
+    ...(record.maxFutureSkewSeconds === undefined
+      ? {} : { maxFutureSkewSeconds: record.maxFutureSkewSeconds as number }),
+  };
+  const verified = verifyTransparencyLogSignatures(parsed, record.logs, cosignatureOptions);
   const cosigners = verifyTransparencyNoteCosignatures(
-    parsed, record.witnesses,
-    {
-      ...(record.now === undefined ? {} : { now: record.now as () => number }),
-      ...(record.maxFutureSkewSeconds === undefined
-        ? {} : { maxFutureSkewSeconds: record.maxFutureSkewSeconds as number }),
-    },
+    parsed, record.witnesses, cosignatureOptions,
   );
   if (cosigners.length < minWitnesses) {
     throw quorumShortfall(

@@ -19,8 +19,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
 import { SandboxError, SANDBOX_ERRORS } from './errors.js';
-import { parseTransparencySignedNote } from './transparency-witness.js';
-import type { ParsedTransparencyNote, TransparencyCosignature } from './transparency-witness.js';
+import { encodeTransparencyCheckpointNote, parseTransparencySignedNote } from './transparency-witness.js';
+import type {
+  ParsedTransparencyNote, TransparencyCosignature, TransparencyNoteSigner,
+} from './transparency-witness.js';
 import { isTransparencySubtree } from './transparency-subtree.js';
 
 export const TRANSPARENCY_MLDSA_SCHEMA_VERSION = 1;
@@ -71,6 +73,12 @@ export interface TransparencyMldsaVKey {
 
 export interface TransparencyMldsaCosignerOptions {
   readonly name: string;
+  readonly secretKey: string;
+  readonly now?: () => number;
+}
+
+export interface TransparencyMldsaNoteSignerOptions {
+  readonly origin: string;
   readonly secretKey: string;
   readonly now?: () => number;
 }
@@ -424,6 +432,62 @@ export function createTransparencyMldsaCosigner(
         cosigner: name, timestamp: 0, origin, start, end, hash,
       });
       return Buffer.from(ml_dsa44.sign(message, secretKey)).toString('base64');
+    },
+  });
+}
+
+/**
+ * Build an ML-DSA-44 log signer that authenticates a log over C2SP
+ * signed-note checkpoints. c2sp.org/tlog-checkpoint v1.1.0 allows signature
+ * type 0x06 either for a cosigner or for the log itself, with the cosigner
+ * name set to the log origin and the same CosignedSubtree input (start zero,
+ * the tree size as end, the root hash, and the current timestamp). Extension
+ * lines are part of the note body but are not covered by the signature. The
+ * secret key stays inside the closure, and the returned public key is the
+ * 2624-character lowercase hex encoding of the 1312-byte ML-DSA-44 key.
+ */
+export function createTransparencyMldsaNoteSigner(
+  options: unknown,
+): TransparencyNoteSigner {
+  const record = closedRecord(
+    options, ['origin', 'secretKey'], ['now'], 'transparency ML-DSA note signer options',
+  );
+  const origin = nameOf(record.origin, 'transparency ML-DSA note signer origin');
+  const secretKey = bytesOfHex(
+    record.secretKey, TRANSPARENCY_MLDSA_LENGTHS.secretKey,
+    'transparency ML-DSA note signer secretKey',
+  );
+  const rawPublic = Buffer.from(ml_dsa44.getPublicKey(secretKey));
+  const keyIdBytes = keyIdOf(origin, rawPublic);
+  const clock = clockOf(record.now, 'transparency ML-DSA note signer now');
+  return Object.freeze({
+    origin,
+    keyId: keyIdBytes.toString('hex'),
+    publicKey: rawPublic.toString('hex'),
+    signCheckpoint(checkpoint: unknown): string {
+      const input = closedRecord(
+        checkpoint, ['treeSize', 'rootHash'], ['extensions'],
+        'transparency ML-DSA note signer checkpoint',
+      );
+      const treeSize = integerOf(
+        input.treeSize, 'transparency ML-DSA note signer checkpoint treeSize',
+      );
+      const rootHash = hashOf(input.rootHash, 'transparency ML-DSA note signer checkpoint rootHash');
+      const body = encodeTransparencyCheckpointNote({
+        origin,
+        treeSize,
+        rootHash: rootHash.toString('hex'),
+        ...(input.extensions === undefined ? {} : { extensions: input.extensions }),
+      });
+      const timestamp = secondsNowOf(clock, 'transparency ML-DSA note signer');
+      const message = cosignedSubtreeBytesOf({
+        cosigner: origin, timestamp, origin, start: 0, end: treeSize, hash: rootHash,
+      });
+      const signature = ml_dsa44.sign(message, secretKey);
+      const timestampBytes = Buffer.alloc(TRANSPARENCY_MLDSA_LENGTHS.timestamp);
+      timestampBytes.writeBigUInt64BE(BigInt(timestamp));
+      const payload = Buffer.concat([keyIdBytes, timestampBytes, Buffer.from(signature)]);
+      return `${body}\n${EM_DASH} ${origin} ${payload.toString('base64')}\n`;
     },
   });
 }
