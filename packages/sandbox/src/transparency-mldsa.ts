@@ -21,6 +21,7 @@ import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
 import { SandboxError, SANDBOX_ERRORS } from './errors.js';
 import { parseTransparencySignedNote } from './transparency-witness.js';
 import type { ParsedTransparencyNote, TransparencyCosignature } from './transparency-witness.js';
+import { isTransparencySubtree } from './transparency-subtree.js';
 
 export const TRANSPARENCY_MLDSA_SCHEMA_VERSION = 1;
 export const TRANSPARENCY_MLDSA_SIGNATURE_TYPE = 0x06;
@@ -219,20 +220,6 @@ function keyIdOf(name: string, rawPublic: Buffer): Buffer {
     .update(rawPublic)
     .digest()
     .subarray(0, TRANSPARENCY_MLDSA_LENGTHS.keyId);
-}
-
-function bitCeilOf(size: number): number {
-  let power = 1;
-  while (power < size) power *= 2;
-  return power;
-}
-
-/** Whether [start, end) is a valid Merkle subtree per draft-ietf-plants-merkle-tree-certs-07. */
-export function isTransparencySubtree(start: unknown, end: unknown): boolean {
-  if (typeof start !== 'number' || typeof end !== 'number') return false;
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return false;
-  if (start < 0 || start > end) return false;
-  return start % bitCeilOf(end - start) === 0;
 }
 
 function subtreeRangeOf(
@@ -500,6 +487,72 @@ export function verifyTransparencyMldsaCosignatures(
     cosigners.push(Object.freeze({ name: validName, keyId, timestamp }));
   }
   return Object.freeze(cosigners);
+}
+
+export interface VerifiedTransparencyMldsaCosignatureLine {
+  readonly name: string;
+  readonly keyId: string;
+  readonly timestamp: number;
+}
+
+/**
+ * Verify one timestamped type 0x06 checkpoint cosignature line against a
+ * signed-note checkpoint and a single ML-DSA-44 key. The witness calls this
+ * both to validate the line its own cosigner produced and to verify the
+ * reference checkpoint of a sign-subtree request.
+ */
+export function verifyTransparencyMldsaCosignatureLine(
+  input: unknown,
+): VerifiedTransparencyMldsaCosignatureLine {
+  const record = closedRecord(
+    input, ['name', 'publicKey', 'note', 'line'], [],
+    'transparency ML-DSA cosignature line verification',
+  );
+  const name = nameOf(record.name, 'transparency ML-DSA cosignature line name');
+  const raw = bytesOfHex(
+    record.publicKey, TRANSPARENCY_MLDSA_LENGTHS.publicKey,
+    'transparency ML-DSA cosignature line publicKey',
+  );
+  const parsed = parseTransparencySignedNote(record.note);
+  const prefix = `${EM_DASH} ${name} `;
+  if (typeof record.line !== 'string' || !record.line.startsWith(prefix)
+    || !record.line.endsWith('\n') || record.line.indexOf('\n') !== record.line.length - 1) {
+    throw forged('transparency ML-DSA cosignature line must be one signature line for its name');
+  }
+  const payloadText = record.line.slice(prefix.length, -1);
+  if (payloadText.length === 0 || !BASE64.test(payloadText)
+    || Buffer.from(payloadText, 'base64').toString('base64') !== payloadText) {
+    throw forged('transparency ML-DSA cosignature line payload must be canonical base64');
+  }
+  const payload = Buffer.from(payloadText, 'base64');
+  if (payload.length !== PAYLOAD_BYTES) {
+    throw forged(`transparency ML-DSA cosignature payload must be ${PAYLOAD_BYTES} bytes`);
+  }
+  const keyId = keyIdOf(name, raw);
+  if (!payload.subarray(0, TRANSPARENCY_MLDSA_LENGTHS.keyId).equals(keyId)) {
+    throw forged('transparency ML-DSA cosignature payload key id does not match its key');
+  }
+  const rawTimestamp = payload.readBigUInt64BE(TRANSPARENCY_MLDSA_LENGTHS.keyId);
+  if (rawTimestamp > BigInt(MAX_SAFE)) {
+    throw forged('transparency ML-DSA cosignature timestamp exceeds the safe integer range');
+  }
+  const timestamp = Number(rawTimestamp);
+  const message = cosignedSubtreeBytesOf({
+    cosigner: name,
+    timestamp,
+    origin: parsed.checkpoint.origin,
+    start: 0,
+    end: parsed.checkpoint.treeSize,
+    hash: Buffer.from(parsed.checkpoint.rootHash, 'hex'),
+  });
+  if (!ml_dsa44.verify(
+    payload.subarray(TRANSPARENCY_MLDSA_LENGTHS.keyId + TRANSPARENCY_MLDSA_LENGTHS.timestamp),
+    message,
+    raw,
+  )) {
+    throw forged('transparency ML-DSA cosignature line signature is invalid');
+  }
+  return Object.freeze({ name, keyId: keyId.toString('hex'), timestamp });
 }
 
 /** Verify a base64 subtree cosignature against a C2SP CosignedSubtree statement. */

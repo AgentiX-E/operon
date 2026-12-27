@@ -167,12 +167,19 @@ export type {
 export {
   TRANSPARENCY_MLDSA_SCHEMA_VERSION, TRANSPARENCY_MLDSA_SIGNATURE_TYPE,
   TRANSPARENCY_MLDSA_LENGTHS, TRANSPARENCY_MLDSA_ERRORS,
-  isTransparencySubtree, encodeTransparencyMldsaCosignatureInput,
+  encodeTransparencyMldsaCosignatureInput,
   createTransparencyMldsaKeyPair, transparencyMldsaKeyId,
   encodeTransparencyMldsaVKey, parseTransparencyMldsaVKey,
   createTransparencyMldsaCosigner, verifyTransparencyMldsaCosignatures,
-  verifyTransparencyMldsaSubtreeCosignature,
+  verifyTransparencyMldsaSubtreeCosignature, verifyTransparencyMldsaCosignatureLine,
 } from './transparency-mldsa.js';
+export {
+  TRANSPARENCY_SUBTREE_ERRORS, isTransparencySubtree,
+  verifyTransparencySubtreeConsistency,
+} from './transparency-subtree.js';
+export type {
+  TransparencySubtreeConsistencyProof,
+} from './transparency-subtree.js';
 export type {
   TransparencyMldsaKeyPair, TransparencyMldsaVKeyOptions, TransparencyMldsaVKey,
   TransparencyMldsaCosignerOptions, TransparencyMldsaSubtree,

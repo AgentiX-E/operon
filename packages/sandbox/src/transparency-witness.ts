@@ -12,11 +12,14 @@
 // This module implements the wire formats of c2sp.org/tlog-checkpoint and
 // c2sp.org/tlog-cosignature (Ed25519 log signatures and Ed25519 checkpoint
 // cosignatures over the `cosignature/v1` domain-separated message) and the
-// request/response semantics of c2sp.org/tlog-witness (`POST /add-checkpoint`
-// plus `GET /<origin hash>/checkpoint`). The witness keeps its latest cosigned
-// checkpoint per log in a `ConsensusDecisionLog` port and advances it with
-// compare-and-set, so the check-then-persist step is atomic across replicas
-// and a restarted witness never rolls its state back.
+// request/response semantics of c2sp.org/tlog-witness (`POST /add-checkpoint`,
+// `POST /sign-subtree`, and `GET /<origin hash>/checkpoint`). A witness
+// cosigner is either Ed25519 (checkpoints only) or ML-DSA-44 (checkpoints and
+// timestamp-free subtree cosignatures); sign-subtree is exposed only for an
+// ML-DSA-44 witness. The witness keeps its latest cosigned checkpoint per log
+// in a `ConsensusDecisionLog` port and advances it with compare-and-set, so
+// the check-then-persist step is atomic across replicas and a restarted
+// witness never rolls its state back.
 
 import {
   createHash, createPrivateKey, createPublicKey, sign as signBytes, verify as verifyBytes,
@@ -29,6 +32,10 @@ import type { AddressInfo } from 'node:net';
 import type { ConsensusDecisionLog } from './consensus-spend.js';
 import { SandboxError, SANDBOX_ERRORS } from './errors.js';
 import { verifyTransparencyConsistency } from './transparency-log.js';
+import { isTransparencySubtree, verifyTransparencySubtreeConsistency } from './transparency-subtree.js';
+import {
+  verifyTransparencyMldsaCosignatureLine, verifyTransparencyMldsaSubtreeCosignature,
+} from './transparency-mldsa.js';
 
 export const TRANSPARENCY_WITNESS_SCHEMA_VERSION = 1;
 export const TRANSPARENCY_WITNESS_DEFAULTS = Object.freeze({
@@ -186,6 +193,7 @@ export interface TransparencyWitnessOptions {
 
 export interface TransparencyWitness {
   addCheckpoint(body: unknown): Promise<TransparencyWitnessResponse>;
+  signSubtree(body: unknown): Promise<TransparencyWitnessResponse>;
   handle(request: TransparencyWitnessHttpRequest): Promise<TransparencyWitnessResponse>;
   latest(origin: string): Promise<TransparencyWitnessCheckpoint | null>;
 }
@@ -223,6 +231,25 @@ interface ParsedWitnessAdd {
   readonly proofHashes: readonly string[];
   readonly note: ParsedTransparencyNote;
   readonly noteText: string;
+}
+
+interface ParsedSignSubtree {
+  readonly start: number;
+  readonly end: number;
+  readonly subtreeHash: string;
+  readonly path: readonly string[];
+  readonly note: ParsedTransparencyNote;
+  readonly noteText: string;
+}
+
+interface WitnessCosigner {
+  readonly kind: 'ed25519' | 'ml-dsa-44';
+  readonly name: string;
+  readonly keyId: string;
+  readonly cosign: (note: unknown) => string;
+  readonly cosignSubtree: ((tree: unknown) => string) | null;
+  readonly ed25519Key: KeyObject | null;
+  readonly mldsaPublicKey: string | null;
 }
 
 function recordOf(
@@ -455,23 +482,60 @@ function logsOf(value: unknown): Readonly<Record<string, string | readonly strin
   return Object.freeze(result);
 }
 
-function cosignerOf(value: unknown): TransparencyCosigner {
+function cosignerOf(value: unknown): WitnessCosigner {
   const record = recordOf(
-    value, ['name', 'keyId', 'publicKey', 'cosign'], [], 'transparency witness cosigner',
+    value, ['name', 'keyId', 'publicKey', 'cosign'], ['cosignSubtree'],
+    'transparency witness cosigner',
   );
   const name = nameOf(record.name, 'transparency witness cosigner name');
   if (typeof record.keyId !== 'string' || !KEY_ID.test(record.keyId)) {
     throw bad('transparency witness cosigner keyId must be 8 lowercase hex characters');
   }
-  const { raw } = ed25519PublicKey(record.publicKey, 'transparency witness cosigner publicKey');
+  if (typeof record.cosign !== 'function') {
+    throw bad('transparency witness cosigner must expose cosign()');
+  }
+  if (typeof record.publicKey === 'string' && /^[0-9a-f]{2624}$/.test(record.publicKey)) {
+    const derived = createHash('sha256')
+      .update(name, 'utf8')
+      .update('\n')
+      .update(Buffer.from([0x06]))
+      .update(Buffer.from(record.publicKey, 'hex'))
+      .digest()
+      .subarray(0, 4)
+      .toString('hex');
+    if (derived !== record.keyId) {
+      throw bad('transparency ML-DSA witness cosigner keyId does not match its name and public key');
+    }
+    if (typeof record.cosignSubtree !== 'function') {
+      throw bad('transparency ML-DSA witness cosigner must expose cosignSubtree()');
+    }
+    return {
+      kind: 'ml-dsa-44',
+      name,
+      keyId: record.keyId,
+      cosign: record.cosign as (note: unknown) => string,
+      cosignSubtree: record.cosignSubtree as (tree: unknown) => string,
+      ed25519Key: null,
+      mldsaPublicKey: record.publicKey,
+    };
+  }
+  if (record.cosignSubtree !== undefined) {
+    throw bad('transparency Ed25519 witness cosigner cannot sign subtrees');
+  }
+  const { key, raw } = ed25519PublicKey(record.publicKey, 'transparency witness cosigner publicKey');
   const derived = keyIdBytesOf('cosigner', name, raw).toString('hex');
   if (derived !== record.keyId) {
     throw bad('transparency witness cosigner keyId does not match its name and public key');
   }
-  if (typeof record.cosign !== 'function') {
-    throw bad('transparency witness cosigner must expose cosign()');
-  }
-  return record as unknown as TransparencyCosigner;
+  return {
+    kind: 'ed25519',
+    name,
+    keyId: record.keyId,
+    cosign: record.cosign as (note: unknown) => string,
+    cosignSubtree: null,
+    ed25519Key: key,
+    mldsaPublicKey: null,
+  };
 }
 
 function cosignatureInput(checkpoint: TransparencyNoteCheckpoint, timestamp: number): string {
@@ -777,6 +841,49 @@ function parseWitnessAddRequest(
   return { oldSize, proofHashes, note, noteText };
 }
 
+function parseSignSubtreeRequest(
+  body: unknown, maxNoteBytes: number,
+): ParsedSignSubtree {
+  if (typeof body !== 'string' || body.length === 0) {
+    throw bad('witness sign-subtree body must be a non-empty string');
+  }
+  if (Buffer.byteLength(body, 'utf8') > maxNoteBytes + REQUEST_OVERHEAD_BYTES) {
+    throw bad('witness sign-subtree body exceeds the request byte limit');
+  }
+  if (body.includes('\r')) throw bad('witness sign-subtree body must use LF line endings');
+  if (!body.endsWith('\n')) throw bad('witness sign-subtree body must end with a newline');
+  const lines = body.slice(0, -1).split('\n');
+  const separator = lines.indexOf('');
+  if (separator < 2) {
+    throw bad('witness sign-subtree needs a range line, a hash line, and an empty separator line');
+  }
+  const header = lines.slice(0, separator);
+  const rangeLine = header[0]!;
+  if (!rangeLine.startsWith('subtree ')) {
+    throw bad('witness sign-subtree first line must be "subtree <start> <end>"');
+  }
+  const rangeParts = rangeLine.slice('subtree '.length).split(' ');
+  if (rangeParts.length !== 2) {
+    throw bad('witness sign-subtree range line must carry a start and an end');
+  }
+  const start = decimalOf(rangeParts[0], 'witness sign-subtree start');
+  const end = decimalOf(rangeParts[1], 'witness sign-subtree end');
+  if (!isTransparencySubtree(start, end)) {
+    throw bad('witness sign-subtree range must be a valid subtree');
+  }
+  const subtreeHash = base64Buffer(header[1], 'witness sign-subtree hash', 32).toString('hex');
+  const proofLines = header.slice(2);
+  if (proofLines.length > MAX_PROOF_NODES) {
+    throw bad(`witness sign-subtree carries more than ${MAX_PROOF_NODES} proof nodes`);
+  }
+  const path = proofLines.map(
+    (line) => base64Buffer(line, 'witness subtree consistency proof node', 32).toString('hex'),
+  );
+  const noteText = lines.slice(separator + 1).join('\n') + '\n';
+  const note = parseNoteWithLimit(noteText, maxNoteBytes);
+  return { start, end, subtreeHash, path, note, noteText };
+}
+
 function parseStoredState(
   raw: unknown, originHash: string, maxNoteBytes: number,
 ): WitnessStoredState {
@@ -821,7 +928,7 @@ function methodNotAllowed(allow: string): TransparencyWitnessResponse {
 }
 
 function validateOwnCosignature(
-  line: unknown, cosigner: TransparencyCosigner, key: KeyObject,
+  line: unknown, cosigner: WitnessCosigner, noteText: string,
   checkpoint: TransparencyNoteCheckpoint,
 ): string {
   const prefix = `${EM_DASH} ${cosigner.name} `;
@@ -829,12 +936,22 @@ function validateOwnCosignature(
     || line.indexOf('\n') !== line.length - 1) {
     throw bad('witness cosigner must return one signature line for its own name');
   }
+  if (cosigner.kind === 'ml-dsa-44') {
+    try {
+      verifyTransparencyMldsaCosignatureLine({
+        name: cosigner.name, publicKey: cosigner.mldsaPublicKey, note: noteText, line,
+      });
+    } catch {
+      throw bad('witness cosigner produced an invalid ML-DSA-44 cosignature');
+    }
+    return line;
+  }
   const payload = base64Buffer(line.slice(prefix.length, -1), 'witness cosigner payload', 76);
   if (payload.subarray(0, 4).toString('hex') !== cosigner.keyId) {
     throw bad('witness cosigner payload key id does not match the configured key');
   }
   try {
-    verifyCosignaturePayload(checkpoint, payload, key);
+    verifyCosignaturePayload(checkpoint, payload, cosigner.ed25519Key!);
   } catch {
     throw bad('witness cosigner produced an invalid cosignature');
   }
@@ -861,9 +978,6 @@ export function createTransparencyWitness(
   const state = record.state as unknown as ConsensusDecisionLog;
   const logs = logsOf(record.logs);
   const cosigner = cosignerOf(record.cosigner);
-  const cosignerKey = ed25519PublicKey(
-    cosigner.publicKey, 'transparency witness cosigner publicKey',
-  ).key;
   const key = record.key === undefined ? TRANSPARENCY_WITNESS_DEFAULTS.key : record.key;
   if (typeof key !== 'string' || key.trim().length === 0 || key.length > 256) {
     throw bad('transparency witness key must be a non-empty string of at most 256 characters');
@@ -951,7 +1065,7 @@ export function createTransparencyWitness(
       let cosignatureLine: string;
       try {
         cosignatureLine = validateOwnCosignature(
-          cosigner.cosign(noteText), cosigner, cosignerKey, note.checkpoint,
+          cosigner.cosign(noteText), cosigner, noteText, note.checkpoint,
         );
       } catch (error) {
         if (error instanceof SandboxError) throw error;
@@ -981,6 +1095,97 @@ export function createTransparencyWitness(
     );
   };
 
+  const signSubtree = async (raw: unknown): Promise<TransparencyWitnessResponse> => {
+    if (cosigner.kind !== 'ml-dsa-44') {
+      return plainResponse(TRANSPARENCY_WITNESS_STATUS.NOT_FOUND, 'not found\n');
+    }
+    let request: ParsedSignSubtree;
+    try {
+      request = parseSignSubtreeRequest(raw, maxNoteBytes);
+    } catch {
+      return plainResponse(
+        TRANSPARENCY_WITNESS_STATUS.BAD_REQUEST, 'malformed sign-subtree request\n',
+      );
+    }
+    const { start, end, subtreeHash, path, note, noteText } = request;
+    const origin = note.checkpoint.origin;
+    if (!Object.hasOwn(logs, origin)) {
+      return plainResponse(TRANSPARENCY_WITNESS_STATUS.NOT_FOUND, 'unknown log origin\n');
+    }
+    if (end > note.checkpoint.treeSize) {
+      return plainResponse(
+        TRANSPARENCY_WITNESS_STATUS.BAD_REQUEST,
+        'subtree end exceeds the checkpoint tree size\n',
+      );
+    }
+    if (note.signatures.length !== 1) {
+      return plainResponse(
+        TRANSPARENCY_WITNESS_STATUS.BAD_REQUEST,
+        'reference checkpoint must carry exactly one signature\n',
+      );
+    }
+    const signature = note.signatures[0]!;
+    if (signature.name !== cosigner.name || signature.keyId !== cosigner.keyId) {
+      return plainResponse(
+        TRANSPARENCY_WITNESS_STATUS.FORBIDDEN,
+        'reference checkpoint is not signed by this witness\n',
+      );
+    }
+    try {
+      verifyTransparencyMldsaCosignatureLine({
+        name: cosigner.name,
+        publicKey: cosigner.mldsaPublicKey,
+        note: noteText,
+        line: `${EM_DASH} ${signature.name} ${signature.signature}\n`,
+      });
+    } catch {
+      return plainResponse(
+        TRANSPARENCY_WITNESS_STATUS.FORBIDDEN, 'reference checkpoint signature is invalid\n',
+      );
+    }
+    try {
+      verifyTransparencySubtreeConsistency({
+        start,
+        end,
+        treeSize: note.checkpoint.treeSize,
+        subtreeHash,
+        rootHash: note.checkpoint.rootHash,
+        path,
+      });
+    } catch {
+      return plainResponse(
+        TRANSPARENCY_WITNESS_STATUS.UNPROCESSABLE,
+        'subtree consistency proof does not verify\n',
+      );
+    }
+    let line: string;
+    try {
+      const produced: unknown = cosigner.cosignSubtree!({
+        origin, start, end, hash: subtreeHash,
+      });
+      if (typeof produced !== 'string') {
+        throw new Error('subtree cosigner returned a non-string');
+      }
+      verifyTransparencyMldsaSubtreeCosignature({
+        name: cosigner.name,
+        publicKey: cosigner.mldsaPublicKey,
+        origin,
+        start,
+        end,
+        hash: subtreeHash,
+        signature: produced,
+      });
+      line = produced;
+    } catch {
+      throw bad('witness subtree cosigner produced an invalid subtree cosignature');
+    }
+    return Object.freeze({
+      status: TRANSPARENCY_WITNESS_STATUS.OK,
+      headers: Object.freeze({ 'content-type': PLAIN }),
+      body: `${line}\n`,
+    });
+  };
+
   const latest = async (origin: string): Promise<TransparencyWitnessCheckpoint | null> => {
     const originHash = transparencyOriginHash(origin);
     const raw = await state.read<unknown>(stateKey(originHash));
@@ -1003,6 +1208,13 @@ export function createTransparencyWitness(
       if (request.method !== 'POST') return methodNotAllowed('POST');
       return addCheckpoint(request.body);
     }
+    if (request.path === '/sign-subtree') {
+      if (cosigner.kind !== 'ml-dsa-44') {
+        return plainResponse(TRANSPARENCY_WITNESS_STATUS.NOT_FOUND, 'not found\n');
+      }
+      if (request.method !== 'POST') return methodNotAllowed('POST');
+      return signSubtree(request.body);
+    }
     const match = ORIGIN_HASH.exec(request.path);
     if (match !== null) {
       if (request.method !== 'GET') return methodNotAllowed('GET');
@@ -1017,7 +1229,7 @@ export function createTransparencyWitness(
     return plainResponse(TRANSPARENCY_WITNESS_STATUS.NOT_FOUND, 'not found\n');
   };
 
-  return Object.freeze({ addCheckpoint, handle, latest });
+  return Object.freeze({ addCheckpoint, signSubtree, handle, latest });
 }
 
 function tlsMaterialOf(value: unknown): { key: string; cert: string; ca: string | null } | null {
