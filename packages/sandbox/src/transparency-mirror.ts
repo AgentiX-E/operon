@@ -30,13 +30,14 @@ import { verifyTransparencyConsistency } from './transparency-log.js';
 import { verifyTransparencySubtreeConsistency } from './transparency-subtree.js';
 import {
   parseTransparencyAddCheckpointRequest, parseTransparencySignedNote,
+  parseTransparencySignSubtreeRequest, signTransparencySubtreeCosignature,
   transparencyOriginHash, validateTransparencyCosigner,
   validateTransparencyCosignatureLine, validateTransparencyLogs,
   verifyTransparencyLogSignatures,
 } from './transparency-witness.js';
 import type {
   ParsedTransparencyAddCheckpointRequest, ParsedTransparencyNote,
-  ValidatedTransparencyCosigner,
+  ParsedTransparencySignSubtreeRequest, ValidatedTransparencyCosigner,
 } from './transparency-witness.js';
 
 export const TRANSPARENCY_MIRROR_SCHEMA_VERSION = 1;
@@ -88,6 +89,7 @@ const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$
 const NAME_FORBIDDEN = /[\p{C}\p{Z}+]/u;
 const LEAF_PREFIX = Buffer.from([0x00]);
 const NODE_PREFIX = Buffer.from([0x01]);
+const EM_DASH = '\u2014';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -131,6 +133,7 @@ export interface TransparencyMirrorOptions {
 export interface TransparencyMirror {
   addCheckpoint(body: unknown): Promise<TransparencyMirrorResponse>;
   addEntries(body: unknown, contentEncoding?: unknown): Promise<TransparencyMirrorResponse>;
+  signSubtree(body: unknown): Promise<TransparencyMirrorResponse>;
   handle(request: TransparencyMirrorHttpRequest): Promise<TransparencyMirrorResponse>;
   checkpoint(origin: string): Promise<TransparencyMirrorCheckpoint | null>;
   nextEntry(origin: string): Promise<number | null>;
@@ -876,6 +879,73 @@ export function createTransparencyMirror(
     );
   };
 
+  const signSubtree = async (raw: unknown): Promise<TransparencyMirrorResponse> => {
+    if (cosigner.kind !== 'ml-dsa-44') {
+      return plainResponse(TRANSPARENCY_MIRROR_STATUS.NOT_FOUND, 'not found\n');
+    }
+    let request: ParsedTransparencySignSubtreeRequest;
+    try {
+      request = parseTransparencySignSubtreeRequest(raw, maxNoteBytes);
+    } catch {
+      return plainResponse(
+        TRANSPARENCY_MIRROR_STATUS.BAD_REQUEST, 'malformed sign-subtree request\n',
+      );
+    }
+    const { start, end, subtreeHash, path, note, noteText } = request;
+    const origin = note.checkpoint.origin;
+    if (!Object.hasOwn(logs, origin)) {
+      return plainResponse(TRANSPARENCY_MIRROR_STATUS.NOT_FOUND, 'unknown log origin\n');
+    }
+    if (end > note.checkpoint.treeSize) {
+      return plainResponse(
+        TRANSPARENCY_MIRROR_STATUS.BAD_REQUEST,
+        'subtree end exceeds the checkpoint tree size\n',
+      );
+    }
+    if (note.signatures.length !== 1) {
+      return plainResponse(
+        TRANSPARENCY_MIRROR_STATUS.BAD_REQUEST,
+        'reference checkpoint must carry exactly one signature\n',
+      );
+    }
+    const signature = note.signatures[0]!;
+    if (signature.name !== cosigner.name || signature.keyId !== cosigner.keyId) {
+      return plainResponse(
+        TRANSPARENCY_MIRROR_STATUS.FORBIDDEN,
+        'reference checkpoint is not signed by this mirror\n',
+      );
+    }
+    try {
+      validateTransparencyCosignatureLine(
+        `${EM_DASH} ${signature.name} ${signature.signature}\n`,
+        cosigner, noteText, note.checkpoint,
+      );
+    } catch {
+      return plainResponse(
+        TRANSPARENCY_MIRROR_STATUS.FORBIDDEN, 'reference checkpoint signature is invalid\n',
+      );
+    }
+    try {
+      verifyTransparencySubtreeConsistency({
+        start,
+        end,
+        treeSize: note.checkpoint.treeSize,
+        subtreeHash,
+        rootHash: note.checkpoint.rootHash,
+        path,
+      });
+    } catch {
+      return plainResponse(
+        TRANSPARENCY_MIRROR_STATUS.UNPROCESSABLE,
+        'subtree consistency proof does not verify\n',
+      );
+    }
+    const line = signTransparencySubtreeCosignature(cosigner, {
+      origin, start, end, hash: subtreeHash,
+    });
+    return plainResponse(TRANSPARENCY_MIRROR_STATUS.OK, `${line}\n`);
+  };
+
   const readCheckpoint = async (origin: string): Promise<TransparencyMirrorCheckpoint | null> => {
     const originHash = transparencyOriginHash(origin);
     const rawState = await state.read<unknown>(stateKey(originHash));
@@ -918,6 +988,15 @@ export function createTransparencyMirror(
       if (request.method !== 'POST') return methodNotAllowed('POST');
       return addEntries(request.body, headerOf(request.headers, 'content-encoding'));
     }
+    if (request.path === '/sign-subtree') {
+      if (cosigner.kind !== 'ml-dsa-44') {
+        return plainResponse(TRANSPARENCY_MIRROR_STATUS.NOT_FOUND, 'not found\n');
+      }
+      if (request.method !== 'POST') return methodNotAllowed('POST');
+      const body = request.body instanceof Uint8Array
+        ? Buffer.from(request.body).toString('utf8') : request.body;
+      return signSubtree(body);
+    }
     const match = ORIGIN_HASH.exec(request.path);
     if (match !== null) {
       if (request.method !== 'GET') return methodNotAllowed('GET');
@@ -941,6 +1020,7 @@ export function createTransparencyMirror(
   return Object.freeze({
     addCheckpoint,
     addEntries,
+    signSubtree,
     handle,
     checkpoint: readCheckpoint,
     nextEntry: readNextEntry,

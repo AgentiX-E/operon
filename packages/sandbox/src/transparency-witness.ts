@@ -236,13 +236,20 @@ export interface ParsedTransparencyAddCheckpointRequest {
   readonly noteText: string;
 }
 
-interface ParsedSignSubtree {
+export interface ParsedTransparencySignSubtreeRequest {
   readonly start: number;
   readonly end: number;
   readonly subtreeHash: string;
   readonly path: readonly string[];
   readonly note: ParsedTransparencyNote;
   readonly noteText: string;
+}
+
+export interface TransparencySubtreeSigningInput {
+  readonly origin: string;
+  readonly start: number;
+  readonly end: number;
+  readonly hash: string;
 }
 
 export interface ValidatedTransparencyCosigner {
@@ -891,40 +898,40 @@ export function parseTransparencyAddCheckpointRequest(
   return { oldSize, proofHashes, note, noteText };
 }
 
-function parseSignSubtreeRequest(
+export function parseTransparencySignSubtreeRequest(
   body: unknown, maxNoteBytes: number,
-): ParsedSignSubtree {
+): ParsedTransparencySignSubtreeRequest {
   if (typeof body !== 'string' || body.length === 0) {
-    throw bad('witness sign-subtree body must be a non-empty string');
+    throw bad('transparency sign-subtree body must be a non-empty string');
   }
   if (Buffer.byteLength(body, 'utf8') > maxNoteBytes + REQUEST_OVERHEAD_BYTES) {
-    throw bad('witness sign-subtree body exceeds the request byte limit');
+    throw bad('transparency sign-subtree body exceeds the request byte limit');
   }
-  if (body.includes('\r')) throw bad('witness sign-subtree body must use LF line endings');
-  if (!body.endsWith('\n')) throw bad('witness sign-subtree body must end with a newline');
+  if (body.includes('\r')) throw bad('transparency sign-subtree body must use LF line endings');
+  if (!body.endsWith('\n')) throw bad('transparency sign-subtree body must end with a newline');
   const lines = body.slice(0, -1).split('\n');
   const separator = lines.indexOf('');
   if (separator < 2) {
-    throw bad('witness sign-subtree needs a range line, a hash line, and an empty separator line');
+    throw bad('transparency sign-subtree needs a range line, a hash line, and an empty separator line');
   }
   const header = lines.slice(0, separator);
   const rangeLine = header[0]!;
   if (!rangeLine.startsWith('subtree ')) {
-    throw bad('witness sign-subtree first line must be "subtree <start> <end>"');
+    throw bad('transparency sign-subtree first line must be "subtree <start> <end>"');
   }
   const rangeParts = rangeLine.slice('subtree '.length).split(' ');
   if (rangeParts.length !== 2) {
-    throw bad('witness sign-subtree range line must carry a start and an end');
+    throw bad('transparency sign-subtree range line must carry a start and an end');
   }
-  const start = decimalOf(rangeParts[0], 'witness sign-subtree start');
-  const end = decimalOf(rangeParts[1], 'witness sign-subtree end');
+  const start = decimalOf(rangeParts[0], 'transparency sign-subtree start');
+  const end = decimalOf(rangeParts[1], 'transparency sign-subtree end');
   if (!isTransparencySubtree(start, end)) {
-    throw bad('witness sign-subtree range must be a valid subtree');
+    throw bad('transparency sign-subtree range must be a valid subtree');
   }
-  const subtreeHash = base64Buffer(header[1], 'witness sign-subtree hash', 32).toString('hex');
+  const subtreeHash = base64Buffer(header[1], 'transparency sign-subtree hash', 32).toString('hex');
   const proofLines = header.slice(2);
   if (proofLines.length > MAX_PROOF_NODES) {
-    throw bad(`witness sign-subtree carries more than ${MAX_PROOF_NODES} proof nodes`);
+    throw bad(`transparency sign-subtree carries more than ${MAX_PROOF_NODES} proof nodes`);
   }
   const path = proofLines.map(
     (line) => base64Buffer(line, 'witness subtree consistency proof node', 32).toString('hex'),
@@ -975,6 +982,37 @@ function methodNotAllowed(allow: string): TransparencyWitnessResponse {
     headers: Object.freeze({ allow, 'content-type': PLAIN }),
     body: 'method not allowed\n',
   });
+}
+
+/**
+ * Ask an ML-DSA-44 cosigner for a timestamp-free subtree cosignature and
+ * verify that the produced value authenticates the exact requested subtree
+ * before returning it. Callers validate the range and consistency proof first.
+ */
+export function signTransparencySubtreeCosignature(
+  cosigner: ValidatedTransparencyCosigner,
+  request: TransparencySubtreeSigningInput,
+): string {
+  const { origin, start, end, hash } = request;
+  let produced: unknown;
+  try {
+    produced = cosigner.cosignSubtree!({ origin, start, end, hash });
+    if (typeof produced !== 'string') {
+      throw new Error('subtree cosigner returned a non-string');
+    }
+    verifyTransparencyMldsaSubtreeCosignature({
+      name: cosigner.name,
+      publicKey: cosigner.mldsaPublicKey,
+      origin,
+      start,
+      end,
+      hash,
+      signature: produced,
+    });
+  } catch {
+    throw bad('transparency subtree cosigner produced an invalid subtree cosignature');
+  }
+  return produced;
 }
 
 export function validateTransparencyCosignatureLine(
@@ -1149,9 +1187,9 @@ export function createTransparencyWitness(
     if (cosigner.kind !== 'ml-dsa-44') {
       return plainResponse(TRANSPARENCY_WITNESS_STATUS.NOT_FOUND, 'not found\n');
     }
-    let request: ParsedSignSubtree;
+    let request: ParsedTransparencySignSubtreeRequest;
     try {
-      request = parseSignSubtreeRequest(raw, maxNoteBytes);
+      request = parseTransparencySignSubtreeRequest(raw, maxNoteBytes);
     } catch {
       return plainResponse(
         TRANSPARENCY_WITNESS_STATUS.BAD_REQUEST, 'malformed sign-subtree request\n',
@@ -1208,27 +1246,9 @@ export function createTransparencyWitness(
         'subtree consistency proof does not verify\n',
       );
     }
-    let line: string;
-    try {
-      const produced: unknown = cosigner.cosignSubtree!({
-        origin, start, end, hash: subtreeHash,
-      });
-      if (typeof produced !== 'string') {
-        throw new Error('subtree cosigner returned a non-string');
-      }
-      verifyTransparencyMldsaSubtreeCosignature({
-        name: cosigner.name,
-        publicKey: cosigner.mldsaPublicKey,
-        origin,
-        start,
-        end,
-        hash: subtreeHash,
-        signature: produced,
-      });
-      line = produced;
-    } catch {
-      throw bad('witness subtree cosigner produced an invalid subtree cosignature');
-    }
+    const line = signTransparencySubtreeCosignature(cosigner, {
+      origin, start, end, hash: subtreeHash,
+    });
     return Object.freeze({
       status: TRANSPARENCY_WITNESS_STATUS.OK,
       headers: Object.freeze({ 'content-type': PLAIN }),

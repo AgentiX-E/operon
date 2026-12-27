@@ -19,6 +19,7 @@ import {
   transparencyOriginHash,
   verifyTransparencyCosignedCheckpoint,
   verifyTransparencyMldsaCosignatures,
+  verifyTransparencyMldsaSubtreeCosignature,
 } from '../dist/index.js';
 import type { TransparencyMirror } from '../dist/index.js';
 
@@ -153,6 +154,18 @@ function proofBase64(first: number, second: number): string[] {
 
 function addCheckpointBody(oldSize: number, proof: readonly string[], note: string): string {
   return [`old ${oldSize}`, ...proof, '', note].join('\n');
+}
+
+function signSubtreeBody(
+  start: number, end: number, hashHex: string, proof: readonly Buffer[], checkpoint: string,
+): string {
+  return [
+    `subtree ${start} ${end}`,
+    Buffer.from(hashHex, 'hex').toString('base64'),
+    ...proof.map((node) => node.toString('base64')),
+    '',
+    checkpoint,
+  ].join('\n');
 }
 
 function entriesPayload(start: number, end: number): Buffer {
@@ -1198,5 +1211,147 @@ test('mirror HTTP server serves checkpoints, binary gzip entries, and TLS', asyn
     assert.match(mutual.url, /^https:\/\//);
   } finally {
     await mutual.close();
+  }
+});
+
+test('mirror signs subtrees with its ML-DSA-44 key and rejects unsupported or invalid requests', async () => {
+  const edMem = memoryState();
+  const edMirror = createMirror(edMem);
+  assert.equal((await edMirror.signSubtree('body')).status, 404);
+  assert.equal((await edMirror.handle({
+    method: 'POST', path: '/sign-subtree', body: 'body',
+  })).status, 404);
+  assert.equal((await edMirror.handle({
+    method: 'GET', path: '/sign-subtree',
+  })).status, 404);
+
+  const pair = createTransparencyMldsaKeyPair(new Uint8Array(32).fill(0x51));
+  const otherPair = createTransparencyMldsaKeyPair(new Uint8Array(32).fill(0x52));
+  const cosigner = createTransparencyMldsaCosigner({
+    name: MIRROR_NAME, secretKey: pair.secretKey, now: () => NOW_MS,
+  });
+  const mem = memoryState();
+  const mirror = createMirror(mem, { cosigner });
+  assert.equal((await mirror.addCheckpoint(addCheckpointBody(0, [], noteAt(8)))).status, 200);
+  assert.equal((await mirror.addEntries(uploadBody(0, 8, payloadOf(0, 8)))).status, 200);
+  const stored = (await mirror.checkpoint(LOG_ORIGIN))!.note;
+  const parsedStored = parseTransparencySignedNote(stored);
+  const mirrorLine = parsedStored.signatures.find((entry) => entry.name === MIRROR_NAME)!;
+  const reference = `${parsedStored.body}\n\u2014 ${mirrorLine.name} ${mirrorLine.signature}\n`;
+  const leaves = LEAF_HASHES.slice(0, 8);
+  const hashHex = mthRange(leaves, 4, 8).toString('hex');
+  const proof = subtreeProof(leaves, 4, 8);
+  const body = signSubtreeBody(4, 8, hashHex, proof, reference);
+
+  const signed = await mirror.signSubtree(body);
+  assert.equal(signed.status, 200);
+  assert.equal(signed.headers['content-type'], 'text/plain; charset=utf-8');
+  assert.ok(signed.body.endsWith('\n'));
+  const signature = signed.body.slice(0, -1);
+  verifyTransparencyMldsaSubtreeCosignature({
+    name: MIRROR_NAME, publicKey: pair.publicKey, origin: LOG_ORIGIN,
+    start: 4, end: 8, hash: hashHex, signature,
+  });
+  const emptySubtree = await mirror.signSubtree(signSubtreeBody(
+    0, 0, sha256([]).toString('hex'), [], reference,
+  ));
+  assert.equal(emptySubtree.status, 200);
+  const routed = await mirror.handle({
+    method: 'POST', path: '/sign-subtree', body: Buffer.from(body, 'utf8'),
+  });
+  assert.equal(routed.status, 200);
+  verifyTransparencyMldsaSubtreeCosignature({
+    name: MIRROR_NAME, publicKey: pair.publicKey, origin: LOG_ORIGIN,
+    start: 4, end: 8, hash: hashHex, signature: routed.body.slice(0, -1),
+  });
+  const routedText = await mirror.handle({
+    method: 'POST', path: '/sign-subtree', body,
+  });
+  assert.equal(routedText.status, 200);
+  assert.equal(routedText.headers['content-type'], 'text/plain; charset=utf-8');
+  const wrongMethod = await mirror.handle({ method: 'GET', path: '/sign-subtree' });
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(wrongMethod.headers.allow, 'POST');
+  assert.equal(wrongMethod.body, 'method not allowed\n');
+
+  for (const bad of [null, 42, '', body.slice(0, -1)]) {
+    const reply = await mirror.signSubtree(bad);
+    assert.equal(reply.status, 400);
+    assert.equal(reply.body, 'malformed sign-subtree request\n');
+  }
+  const otherLog = 'other.example/sign-subtree';
+  const otherNote = signerFor(otherLog).signCheckpoint({ treeSize: 8, rootHash: rootHex(8) });
+  const otherLine = cosigner.cosign(otherNote);
+  const otherReference = `${parseTransparencySignedNote(otherNote).body}\n${otherLine}`;
+  const unknownOrigin = await mirror.signSubtree(signSubtreeBody(
+    0, 4, mthRange(leaves, 0, 4).toString('hex'), subtreeProof(leaves, 0, 4), otherReference,
+  ));
+  assert.equal(unknownOrigin.status, 404);
+  assert.equal(unknownOrigin.body, 'unknown log origin\n');
+  const beyond = await mirror.signSubtree(signSubtreeBody(
+    8, 16, hashHex, [], reference,
+  ));
+  assert.equal(beyond.status, 400);
+  assert.equal(beyond.body, 'subtree end exceeds the checkpoint tree size\n');
+  const twoSignatures = await mirror.signSubtree(signSubtreeBody(4, 8, hashHex, proof, stored));
+  assert.equal(twoSignatures.status, 400);
+  assert.equal(twoSignatures.body, 'reference checkpoint must carry exactly one signature\n');
+  const logOnly = await mirror.signSubtree(signSubtreeBody(4, 8, hashHex, proof, noteAt(8)));
+  assert.equal(logOnly.status, 403);
+  assert.equal(logOnly.body, 'reference checkpoint is not signed by this mirror\n');
+  const otherKey = createTransparencyMldsaCosigner({
+    name: MIRROR_NAME, secretKey: otherPair.secretKey, now: () => NOW_MS,
+  });
+  const otherKeyReference = `${parsedStored.body}\n${otherKey.cosign(noteAt(8))}`;
+  const wrongKey = await mirror.signSubtree(signSubtreeBody(
+    4, 8, hashHex, proof, otherKeyReference,
+  ));
+  assert.equal(wrongKey.status, 403);
+  assert.equal(wrongKey.body, 'reference checkpoint is not signed by this mirror\n');
+
+  const tamperedLines = reference.slice(0, -1).split('\n');
+  const lineIndex = tamperedLines.findIndex((line) => line.startsWith(`\u2014 ${MIRROR_NAME} `));
+  const payload = Buffer.from(tamperedLines[lineIndex]!.slice(`\u2014 ${MIRROR_NAME} `.length), 'base64');
+  payload[payload.length - 1] = payload[payload.length - 1]! ^ 0x01;
+  tamperedLines[lineIndex] = `\u2014 ${MIRROR_NAME} ${payload.toString('base64')}`;
+  const tampered = await mirror.signSubtree(signSubtreeBody(
+    4, 8, hashHex, proof, `${tamperedLines.join('\n')}\n`,
+  ));
+  assert.equal(tampered.status, 403);
+  assert.equal(tampered.body, 'reference checkpoint signature is invalid\n');
+
+  for (const invalid of [
+    signSubtreeBody(4, 8, mthRange(leaves, 0, 4).toString('hex'), proof, reference),
+    signSubtreeBody(4, 8, hashHex, proof.slice(0, -1), reference),
+    signSubtreeBody(4, 8, hashHex, [...proof, Buffer.alloc(32, 0x99)], reference),
+  ]) {
+    const reply = await mirror.signSubtree(invalid);
+    assert.equal(reply.status, 422);
+    assert.equal(reply.body, 'subtree consistency proof does not verify\n');
+  }
+
+  const brokenMem = memoryState();
+  const broken = createMirror(brokenMem, {
+    cosigner: { ...cosigner, cosignSubtree: () => 42 },
+  });
+  assert.equal((await broken.addCheckpoint(addCheckpointBody(0, [], noteAt(8)))).status, 200);
+  assert.equal((await broken.addEntries(uploadBody(0, 8, payloadOf(0, 8)))).status, 200);
+  await assert.rejects(broken.signSubtree(body), isCode(MALFORMED));
+
+  const server = await startTransparencyMirrorServer({ mirror });
+  try {
+    const reply = await requestBuffer(
+      `${server.url}/sign-subtree`, 'POST', body, { 'content-type': 'text/plain' },
+    );
+    assert.equal(reply.status, 200);
+    verifyTransparencyMldsaSubtreeCosignature({
+      name: MIRROR_NAME, publicKey: pair.publicKey, origin: LOG_ORIGIN,
+      start: 4, end: 8, hash: hashHex, signature: reply.body.toString('utf8').slice(0, -1),
+    });
+    const getReply = await requestBuffer(`${server.url}/sign-subtree`, 'GET', Buffer.alloc(0));
+    assert.equal(getReply.status, 405);
+    assert.equal(getReply.headers.allow, 'POST');
+  } finally {
+    await server.close();
   }
 });
