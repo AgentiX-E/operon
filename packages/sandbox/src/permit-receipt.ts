@@ -20,8 +20,10 @@ import { canonical, hash } from './hash.js';
 import { normalizeHost } from './whitelist.js';
 
 export const PERMIT_RECEIPT_SCHEMA = 'operon.permit.receipt/v1';
+export const PERMIT_HOLDER_PROOF_SCHEMA = 'operon.permit.holder-proof/v1';
 export const PERMIT_LEDGER_SCHEMA_VERSION = 1;
 export const PERMIT_MAX_USES = 1_000_000;
+export const PERMIT_HOLDER_PROOF_DEFAULTS = Object.freeze({ maxAgeMs: 300_000 });
 
 export const PERMIT_ERRORS = Object.freeze({
   MALFORMED: SANDBOX_ERRORS.EGRESS_BAD_REQUEST,
@@ -33,6 +35,7 @@ export const PERMIT_ERRORS = Object.freeze({
 });
 
 const SIGNING_DOMAIN = 'operon.permit.receipt/v1\0';
+const HOLDER_PROOF_DOMAIN = 'operon.permit.holder-proof/v1\0';
 const KEY_ID = /^[A-Za-z_][A-Za-z0-9_.:-]*$/;
 const RECEIPT_ID = /^[A-Za-z_][A-Za-z0-9_.:-]*$/;
 const METHOD = /^[A-Z][A-Z0-9-]*$/;
@@ -58,6 +61,43 @@ export interface PermitReceiptClaims {
 
 export interface PermitReceipt extends PermitReceiptClaims {
   signature: string;
+}
+
+export interface PermitHolderProofClaims {
+  schema: typeof PERMIT_HOLDER_PROOF_SCHEMA;
+  holder: string;
+  receiptId: string;
+  receiptDigest: string;
+  host: string;
+  port: number;
+  method: string;
+  argumentDigest: string;
+  epoch: string | null;
+  issuedAt: string;
+}
+
+export interface PermitHolderProof extends PermitHolderProofClaims {
+  signature: string;
+}
+
+export interface PermitHolderProofInput {
+  receipt: PermitReceipt;
+  host: string;
+  port: number;
+  method: string;
+  argumentDigest: string;
+  issuedAt?: string;
+}
+
+export interface PermitHolderProofSignerOptions {
+  keyId: string;
+  privateKey: string;
+  now?: () => number;
+}
+
+export interface PermitHolderProofSigner {
+  readonly keyId: string;
+  prove(input: PermitHolderProofInput): PermitHolderProof;
 }
 
 export interface PermitIssueInput {
@@ -104,6 +144,9 @@ export interface PermitDemand {
 
 export interface PermitVerifierOptions {
   trustedKeys: Record<string, string>;
+  holderKeys?: Record<string, string>;
+  requireHolderProof?: boolean;
+  proofMaxAgeMs?: number;
   now?: () => number;
   maxDepth?: number;
 }
@@ -113,10 +156,11 @@ export interface VerifiedPermit {
   readonly chain: readonly PermitReceipt[];
   readonly depth: number;
   readonly digest: string;
+  readonly holderProofDigest?: string;
 }
 
 export interface PermitVerifier {
-  verify(chain: unknown, demand: PermitDemand, epoch?: string): VerifiedPermit;
+  verify(chain: unknown, demand: PermitDemand, epoch?: string, holderProof?: unknown): VerifiedPermit;
 }
 
 export interface PermitLedgerState {
@@ -197,6 +241,15 @@ function portOf(value: unknown): number | null {
     throw bad(PERMIT_ERRORS.MALFORMED, 'permit port must be null or 1..65535');
   }
   return value;
+}
+
+function methodOf(value: unknown, label: string): string {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw bad(PERMIT_ERRORS.MALFORMED, `${label} must be a non-empty string`);
+  }
+  const method = value.trim().toUpperCase();
+  if (!METHOD.test(method)) throw bad(PERMIT_ERRORS.MALFORMED, `${label} is not a valid HTTP token`);
+  return method;
 }
 
 function methodsOf(value: unknown): string[] {
@@ -317,6 +370,65 @@ export function permitReceiptSigningInput(claims: PermitReceiptClaims): string {
 export function permitReceiptDigest(receipt: PermitReceipt): string {
   const unsigned = unsignedOf(receipt);
   return `sha256:${hash({ ...unsigned, signature: receipt.signature })}`;
+}
+
+function unsignedProofOf(proof: PermitHolderProofClaims): PermitHolderProofClaims {
+  return {
+    schema: proof.schema,
+    holder: proof.holder,
+    receiptId: proof.receiptId,
+    receiptDigest: proof.receiptDigest,
+    host: proof.host,
+    port: proof.port,
+    method: proof.method,
+    argumentDigest: proof.argumentDigest,
+    epoch: proof.epoch,
+    issuedAt: proof.issuedAt,
+  };
+}
+
+/** Deterministic signing payload for a holder proof of possession. */
+export function permitHolderProofSigningInput(
+  claims: PermitHolderProofClaims | PermitHolderProof,
+): string {
+  return `${HOLDER_PROOF_DOMAIN}${canonical(unsignedProofOf(claims))}`;
+}
+
+const HOLDER_PROOF_KEYS = Object.freeze([
+  'argumentDigest', 'epoch', 'holder', 'host', 'issuedAt', 'method',
+  'port', 'receiptDigest', 'receiptId', 'schema', 'signature',
+]);
+
+function parseHolderProof(value: unknown): PermitHolderProof {
+  const record = recordOf(value, 'holder proof must be an object');
+  const keys = Object.keys(record).sort();
+  if (keys.length !== HOLDER_PROOF_KEYS.length
+    || keys.some((key, index) => key !== HOLDER_PROOF_KEYS[index])) {
+    throw bad(PERMIT_ERRORS.MALFORMED, 'holder proof must contain exactly the closed fields');
+  }
+  if (record.schema !== PERMIT_HOLDER_PROOF_SCHEMA) {
+    throw bad(PERMIT_ERRORS.MALFORMED, `holder proof schema must be ${PERMIT_HOLDER_PROOF_SCHEMA}`);
+  }
+  const holder = keyIdOf(record.holder, 'holder proof holder');
+  const receiptId = receiptIdOf(record.receiptId);
+  const receiptDigest = digestOf(record.receiptDigest);
+  const host = hostOf(record.host);
+  if (host !== record.host) throw bad(PERMIT_ERRORS.MALFORMED, 'holder proof host must be normalized');
+  const port = portOf(record.port);
+  if (port === null) throw bad(PERMIT_ERRORS.MALFORMED, 'holder proof port must be 1..65535');
+  const method = methodOf(record.method, 'holder proof method');
+  if (method !== record.method) throw bad(PERMIT_ERRORS.MALFORMED, 'holder proof method must be upper-case');
+  const argumentDigest = digestOf(record.argumentDigest);
+  const epoch = epochOf(record.epoch);
+  const issuedAt = timestampOf(record.issuedAt, 'holder proof issuedAt');
+  const signature = record.signature;
+  if (typeof signature !== 'string' || !SIGNATURE.test(signature)) {
+    throw bad(PERMIT_ERRORS.MALFORMED, 'holder proof signature must be a base64url string');
+  }
+  return Object.freeze({
+    schema: PERMIT_HOLDER_PROOF_SCHEMA, holder, receiptId, receiptDigest, host, port, method,
+    argumentDigest, epoch, issuedAt, signature,
+  });
 }
 
 /** Generate an Ed25519 key pair in SPKI/PKCS#8 PEM form for permit issuers and holders. */
@@ -444,6 +556,42 @@ export function createPermitSigner(options: PermitSignerOptions): PermitSigner {
   });
 }
 
+export function createPermitHolderProofSigner(
+  options: PermitHolderProofSignerOptions,
+): PermitHolderProofSigner {
+  const record = recordOf(options, 'holder proof signer options must be an object');
+  const keyId = keyIdOf(record.keyId, 'holder proof signer keyId');
+  const privateKey = privateKeyOf(record.privateKey);
+  const clock = clockOf(record.now);
+  return Object.freeze({
+    keyId,
+    prove(input: PermitHolderProofInput): PermitHolderProof {
+      const fields = recordOf(input, 'holder proof input must be an object');
+      const receipt = parseReceipt(fields.receipt);
+      if (receipt.holder !== keyId) {
+        throw bad(PERMIT_ERRORS.MISMATCH, 'permit holder does not match this proof signer');
+      }
+      const host = hostOf(fields.host);
+      const port = portOf(fields.port);
+      if (port === null) throw bad(PERMIT_ERRORS.MALFORMED, 'holder proof port must be 1..65535');
+      const method = methodOf(fields.method, 'holder proof method');
+      const argumentDigest = digestOf(fields.argumentDigest);
+      const issuedAt = fields.issuedAt === undefined
+        ? new Date(clock()).toISOString()
+        : timestampOf(fields.issuedAt, 'holder proof issuedAt');
+      const claims: PermitHolderProofClaims = {
+        schema: PERMIT_HOLDER_PROOF_SCHEMA, holder: keyId, receiptId: receipt.id,
+        receiptDigest: permitReceiptDigest(receipt), host, port, method, argumentDigest,
+        epoch: receipt.epoch, issuedAt,
+      };
+      const signature = sign(
+        null, Buffer.from(permitHolderProofSigningInput(claims)), privateKey,
+      ).toString('base64url');
+      return Object.freeze({ ...claims, signature });
+    },
+  });
+}
+
 function parseDemand(value: unknown): PermitDemand {
   const record = recordOf(value, 'permit demand must be an object');
   const host = hostOf(record.host);
@@ -451,12 +599,7 @@ function parseDemand(value: unknown): PermitDemand {
   if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw bad(PERMIT_ERRORS.MALFORMED, 'permit demand port must be 1..65535');
   }
-  const rawMethod = record.method;
-  if (typeof rawMethod !== 'string' || rawMethod.trim() === '') {
-    throw bad(PERMIT_ERRORS.MALFORMED, 'permit demand method must be a non-empty string');
-  }
-  const method = rawMethod.trim().toUpperCase();
-  if (!METHOD.test(method)) throw bad(PERMIT_ERRORS.MALFORMED, 'permit demand method is not a valid HTTP token');
+  const method = methodOf(record.method, 'permit demand method');
   const argumentDigest = digestOf(record.argumentDigest);
   return { host, port, method, argumentDigest };
 }
@@ -470,6 +613,31 @@ export function createPermitVerifier(options: PermitVerifierOptions): PermitVeri
   for (const [id, pem] of Object.entries(record.trustedKeys)) {
     keys.set(keyIdOf(id, 'trusted key id'), publicKeyOf(pem));
   }
+  const holderKeys = new Map<string, KeyObject>();
+  if (record.holderKeys !== undefined) {
+    if (!isRecord(record.holderKeys) || Object.keys(record.holderKeys).length === 0) {
+      throw bad(PERMIT_ERRORS.MALFORMED, 'permit verifier holderKeys must be a non-empty object');
+    }
+    for (const [id, pem] of Object.entries(record.holderKeys)) {
+      holderKeys.set(keyIdOf(id, 'holder key id'), publicKeyOf(pem));
+    }
+  }
+  const rawRequireProof = record.requireHolderProof;
+  if (rawRequireProof !== undefined && typeof rawRequireProof !== 'boolean') {
+    throw bad(PERMIT_ERRORS.MALFORMED, 'permit verifier requireHolderProof must be a boolean');
+  }
+  const requireHolderProof = rawRequireProof === true;
+  if (requireHolderProof && holderKeys.size === 0) {
+    throw bad(PERMIT_ERRORS.MALFORMED, 'permit verifier requireHolderProof needs holderKeys');
+  }
+  let proofMaxAgeMs: number = PERMIT_HOLDER_PROOF_DEFAULTS.maxAgeMs;
+  if (record.proofMaxAgeMs !== undefined) {
+    if (typeof record.proofMaxAgeMs !== 'number' || !Number.isInteger(record.proofMaxAgeMs)
+      || record.proofMaxAgeMs < 1) {
+      throw bad(PERMIT_ERRORS.MALFORMED, 'permit verifier proofMaxAgeMs must be a positive integer');
+    }
+    proofMaxAgeMs = record.proofMaxAgeMs;
+  }
   let maxDepth = 8;
   if (record.maxDepth !== undefined) {
     maxDepth = record.maxDepth as number;
@@ -480,7 +648,9 @@ export function createPermitVerifier(options: PermitVerifierOptions): PermitVeri
   const clock = clockOf(record.now);
 
   return Object.freeze({
-    verify(chainInput: unknown, demandInput: PermitDemand, epochInput?: string): VerifiedPermit {
+    verify(
+      chainInput: unknown, demandInput: PermitDemand, epochInput?: string, holderProofInput?: unknown,
+    ): VerifiedPermit {
       const list: unknown[] = Array.isArray(chainInput) ? [...chainInput] : [chainInput];
       if (list.length === 0) throw bad(PERMIT_ERRORS.MALFORMED, 'permit chain must not be empty');
       if (list.length - 1 > maxDepth) throw bad(PERMIT_ERRORS.MISMATCH, 'permit delegation exceeds maxDepth');
@@ -552,10 +722,52 @@ export function createPermitVerifier(options: PermitVerifierOptions): PermitVeri
         throw bad(PERMIT_ERRORS.MISMATCH, 'permit argument digest does not match the call');
       }
       const nowMs = clock();
+      const leafDigest = permitReceiptDigest(leaf);
+      let holderProofDigest: string | undefined;
+      if (holderProofInput !== undefined) {
+        if (holderKeys.size === 0) throw bad(PERMIT_ERRORS.FORGED, 'holder proof key is not trusted');
+        const proof = parseHolderProof(holderProofInput);
+        if (proof.holder !== leaf.holder) {
+          throw bad(PERMIT_ERRORS.MISMATCH, 'holder proof holder does not match the permit');
+        }
+        if (proof.receiptId !== leaf.id) {
+          throw bad(PERMIT_ERRORS.MISMATCH, 'holder proof receipt does not match the permit');
+        }
+        if (proof.receiptDigest !== leafDigest) {
+          throw bad(PERMIT_ERRORS.MISMATCH, 'holder proof digest does not match the permit');
+        }
+        if (proof.host !== demand.host) {
+          throw bad(PERMIT_ERRORS.MISMATCH, 'holder proof host does not match the call');
+        }
+        if (proof.port !== demand.port) {
+          throw bad(PERMIT_ERRORS.MISMATCH, 'holder proof port does not match the call');
+        }
+        if (proof.method !== demand.method) {
+          throw bad(PERMIT_ERRORS.MISMATCH, 'holder proof method does not match the call');
+        }
+        if (proof.argumentDigest !== demand.argumentDigest) {
+          throw bad(PERMIT_ERRORS.MISMATCH, 'holder proof argument digest does not match the call');
+        }
+        if (proof.epoch !== leaf.epoch) {
+          throw bad(PERMIT_ERRORS.MISMATCH, 'holder proof epoch does not match the permit');
+        }
+        const holderKey = holderKeys.get(proof.holder);
+        if (holderKey === undefined) throw bad(PERMIT_ERRORS.FORGED, 'holder proof key is not trusted');
+        const ok = verify(null, Buffer.from(permitHolderProofSigningInput(proof)), holderKey,
+          Buffer.from(proof.signature, 'base64url'));
+        if (!ok) throw bad(PERMIT_ERRORS.FORGED, 'holder proof signature does not verify');
+        const issuedMs = Date.parse(proof.issuedAt);
+        if (issuedMs > nowMs) throw bad(PERMIT_ERRORS.MISMATCH, 'holder proof is not yet valid');
+        if (nowMs - issuedMs > proofMaxAgeMs) throw bad(PERMIT_ERRORS.EXPIRED, 'holder proof has expired');
+        holderProofDigest = `sha256:${hash(proof)}`;
+      } else if (requireHolderProof) {
+        throw bad(PERMIT_ERRORS.MISMATCH, 'holder proof is required');
+      }
       if (Date.parse(leaf.issuedAt) > nowMs) throw bad(PERMIT_ERRORS.MISMATCH, 'permit is not yet valid');
       if (Date.parse(leaf.expiresAt) <= nowMs) throw bad(PERMIT_ERRORS.EXPIRED, 'permit has expired');
       return Object.freeze({
-        leaf, chain: Object.freeze(chain), depth: chain.length - 1, digest: permitReceiptDigest(leaf),
+        leaf, chain: Object.freeze(chain), depth: chain.length - 1, digest: leafDigest,
+        ...(holderProofDigest === undefined ? {} : { holderProofDigest }),
       });
     },
   });

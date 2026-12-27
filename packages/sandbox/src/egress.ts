@@ -41,6 +41,7 @@ export interface EgressAuthorizeArgs {
   tenant?: unknown;
   argumentDigest?: unknown;
   permit?: unknown;
+  proof?: unknown;
 }
 
 export interface EgressAuthorizeResult {
@@ -62,6 +63,9 @@ export type EgressAsk = (request: Record<string, unknown>) => unknown;
 
 export interface EgressPermitsOptions {
   trustedKeys: Record<string, string>;
+  holderKeys?: Record<string, string>;
+  requireHolderProof?: boolean;
+  proofMaxAgeMs?: number;
   maxDepth?: number;
   ledger?: PermitLedger;
   maxEntries?: number;
@@ -190,6 +194,9 @@ export function createEgressPolicy({
     const verifier = createPermitVerifier({
       trustedKeys: permits.trustedKeys,
       now,
+      ...(permits.holderKeys === undefined ? {} : { holderKeys: permits.holderKeys }),
+      ...(permits.requireHolderProof === undefined ? {} : { requireHolderProof: permits.requireHolderProof }),
+      ...(permits.proofMaxAgeMs === undefined ? {} : { proofMaxAgeMs: permits.proofMaxAgeMs }),
       ...(permits.maxDepth === undefined ? {} : { maxDepth: permits.maxDepth }),
     });
     let ledger: PermitLedger;
@@ -293,7 +300,7 @@ export function createEgressPolicy({
   };
 
   function authorize(args: EgressAuthorizeArgs = {}): EgressAuthorizeResult {
-    const { runId, url, method = 'GET', tenant, argumentDigest, permit } = args;
+    const { runId, url, method = 'GET', tenant, argumentDigest, permit, proof } = args;
     if (typeof runId !== 'string' || runId === '') throw bad(SANDBOX_ERRORS.EGRESS_BAD_REQUEST, 'runId is required');
     let tenantKey: string | null = null;
     if (tenant !== undefined && tenant !== null) {
@@ -317,7 +324,7 @@ export function createEgressPolicy({
       }
       const verified = permitsRuntime.verifier.verify(permit, {
         host: target.host, port: target.effectivePort, method: verb, argumentDigest: digest ?? '',
-      }, currentEpoch);
+      }, currentEpoch, proof);
       permitsRuntime.ledger.consume(verified);
       return {
         allowed: true,

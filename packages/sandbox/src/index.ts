@@ -40,13 +40,17 @@ export type {
 export { createApprovalAuthority } from './approval.js';
 export type { ApprovalToken, MintArgs, RedeemArgs, RedeemReceipt, ApprovalAuthority } from './approval.js';
 export {
-  PERMIT_RECEIPT_SCHEMA, PERMIT_LEDGER_SCHEMA_VERSION, PERMIT_MAX_USES, PERMIT_ERRORS,
+  PERMIT_RECEIPT_SCHEMA, PERMIT_HOLDER_PROOF_SCHEMA, PERMIT_HOLDER_PROOF_DEFAULTS,
+  PERMIT_LEDGER_SCHEMA_VERSION, PERMIT_MAX_USES, PERMIT_ERRORS,
   generatePermitKeyPair, permitReceiptSigningInput, permitReceiptDigest,
-  createPermitSigner, createPermitVerifier, createPermitLedger,
+  permitHolderProofSigningInput, createPermitSigner, createPermitHolderProofSigner,
+  createPermitVerifier, createPermitLedger,
   createMemoryPermitLedgerStore, validatePermitLedgerState,
 } from './permit-receipt.js';
 export type {
   PermitReceiptClaims, PermitReceipt, PermitIssueInput, PermitDelegateInput,
+  PermitHolderProofClaims, PermitHolderProof, PermitHolderProofInput,
+  PermitHolderProofSignerOptions, PermitHolderProofSigner,
   PermitSignerOptions, PermitSigner, PermitDemand, PermitVerifierOptions, VerifiedPermit,
   PermitVerifier, PermitLedgerState, PermitLedgerStore, PermitLedgerOptions,
   PermitLedgerConsumption, PermitLedger,
