@@ -216,7 +216,7 @@ test('parses C2SP tlog-policy files with comments, URLs, groups and quorum', () 
   assert.equal(unicode.witnesses[0]!.name, 'w-\u00e9');
   assert.equal(unicode.quorum, 'g');
 
-  const none = parseTransparencyPolicy('  # comment\n\t\nquorum none\n');
+  const none = parseTransparencyPolicy('  # comment\n\t\nquorum  none \t\n');
   assert.equal(none.quorum, 'none');
   assert.equal(none.logs.length, 0);
   assert.equal(formatTransparencyPolicy(none), 'quorum none\n');

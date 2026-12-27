@@ -48,7 +48,6 @@ const KEY_ID = /^[0-9a-f]{8}$/;
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const THRESHOLD = /^[1-9][0-9]*$/;
 const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F]/;
-const WHITESPACE = /[ \t]+/;
 const RESERVED_NONE = 'none';
 
 export type TransparencyVKeyRole = 'log' | 'witness';
@@ -378,13 +377,29 @@ function addLog(parsed: ParsedPolicy, tokens: readonly string[]): void {
   parsed.logs.push(Object.freeze({ key, url: tokens[2] ?? null }));
 }
 
+function isPolicySpace(code: number): boolean {
+  return code === 0x20 || code === 0x09;
+}
+
 function tokenizeLine(line: string, lineNumber: number): readonly string[] | null {
   if (Buffer.byteLength(line, 'utf8') > TRANSPARENCY_POLICY_LIMITS.maxLineBytes) {
     throw bad(`policy line ${lineNumber} exceeds ${TRANSPARENCY_POLICY_LIMITS.maxLineBytes} bytes`);
   }
-  const trimmed = line.replace(/^[ \t]+/, '').replace(/[ \t]+$/, '');
-  if (trimmed.length === 0 || trimmed.startsWith('#')) return null;
-  return Object.freeze(trimmed.split(WHITESPACE));
+  let start = 0;
+  while (start < line.length && isPolicySpace(line.charCodeAt(start))) start += 1;
+  if (start === line.length || line.charCodeAt(start) === 0x23) return null;
+  let end = line.length;
+  while (end > start && isPolicySpace(line.charCodeAt(end - 1))) end -= 1;
+  const tokens: string[] = [];
+  let index = start;
+  while (index < end) {
+    let next = index;
+    while (next < end && !isPolicySpace(line.charCodeAt(next))) next += 1;
+    tokens.push(line.slice(index, next));
+    index = next;
+    while (index < end && isPolicySpace(line.charCodeAt(index))) index += 1;
+  }
+  return Object.freeze(tokens);
 }
 
 /**
