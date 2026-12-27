@@ -165,6 +165,14 @@ export type {
   TransparencyProofVerificationOptions, VerifiedTransparencyProof,
 } from './transparency-proof.js';
 export {
+  TRANSPARENCY_LIST_SCHEMA, TRANSPARENCY_LIST_LIMITS, TRANSPARENCY_LIST_ERRORS,
+  parseTransparencyList, formatTransparencyList, verifyTransparencyListCheckpoint,
+} from './transparency-list.js';
+export type {
+  TransparencyListLog, TransparencyList, TransparencyListCheckpointOptions,
+  VerifiedTransparencyListCheckpoint,
+} from './transparency-list.js';
+export {
   TRANSPARENCY_MLDSA_SCHEMA_VERSION, TRANSPARENCY_MLDSA_SIGNATURE_TYPE,
   TRANSPARENCY_MLDSA_LENGTHS, TRANSPARENCY_MLDSA_ERRORS,
   encodeTransparencyMldsaCosignatureInput,

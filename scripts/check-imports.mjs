@@ -462,6 +462,8 @@ const required = {
     'verifyTransparencyPolicyCheckpoint',
     'TRANSPARENCY_PROOF_SCHEMA', 'TRANSPARENCY_PROOF_LIMITS', 'TRANSPARENCY_PROOF_ERRORS',
     'encodeTransparencyProof', 'parseTransparencyProof', 'verifyTransparencyProof',
+    'TRANSPARENCY_LIST_SCHEMA', 'TRANSPARENCY_LIST_LIMITS', 'TRANSPARENCY_LIST_ERRORS',
+    'parseTransparencyList', 'formatTransparencyList', 'verifyTransparencyListCheckpoint',
     'DPOP_PROOF_TYP', 'DPOP_PROOF_ALG', 'DPOP_PROOF_ALGS', 'DPOP_DEFAULTS', 'DPOP_ERRORS',
     'generateDpopKeyPair', 'dpopThumbprintOfPublicKey', 'dpopHtuOf',
     'createDpopProver', 'createDpopNonceIssuer', 'createDpopVerifier'],
