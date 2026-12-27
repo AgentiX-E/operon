@@ -1031,8 +1031,13 @@ function selfSignedTls(): { readonly key: string; readonly cert: string } {
   const algorithm = derSequence(derOid(0x2b, 0x65, 0x70));
   const name = derSequence(derSet(derSequence(derOid(0x55, 0x04, 0x03), derUtf8('witness.test'))));
   const validity = derSequence(derUtcTime('250101000000Z'), derUtcTime('350101000000Z'));
+  const san = derSequence(
+    derOid(0x55, 0x1d, 0x11),
+    derElement(0x04, derSequence(derElement(0x87, Buffer.from([127, 0, 0, 1])))),
+  );
   const tbs = derSequence(
     derElement(0xa0, derInteger(2)), derInteger(1), algorithm, name, validity, name, publicInfo,
+    derElement(0xa3, derSequence(san)),
   );
   const signature = signBytes(null, tbs, pair.privateKey);
   const certificate = derSequence(tbs, algorithm, derBitString(signature));
@@ -1043,11 +1048,11 @@ function selfSignedTls(): { readonly key: string; readonly cert: string } {
 }
 
 function requestHttpsText(
-  url: string, method: string, body: string,
+  url: string, method: string, body: string, ca: string,
 ): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const req = httpsRequest(url, {
-      method, rejectUnauthorized: false, headers: { 'content-type': 'text/plain' },
+      method, ca, headers: { 'content-type': 'text/plain' },
     }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (chunk: Buffer) => { chunks.push(chunk); });
@@ -1071,12 +1076,12 @@ test('witness HTTPS server supports one-way TLS, explicit null tls and a CA opti
     assert.match(secure.url, /^https:\/\/127\.0\.0\.1:\d+$/);
     const note = noteFor(2, roots[2]!);
     const posted = await requestHttpsText(
-      `${secure.url}/add-checkpoint`, 'POST', addBody(0, [], note),
+      `${secure.url}/add-checkpoint`, 'POST', addBody(0, [], note), material.cert,
     );
     assert.equal(posted.status, 200);
     assert.match(posted.body, new RegExp(`^\u2014 ${WITNESS_NAME} `));
     const monitored = await requestHttpsText(
-      `${secure.url}/${transparencyOriginHash(LOG_ORIGIN)}/checkpoint`, 'GET', '',
+      `${secure.url}/${transparencyOriginHash(LOG_ORIGIN)}/checkpoint`, 'GET', '', material.cert,
     );
     assert.equal(monitored.status, 200);
     assert.ok(monitored.body.startsWith(note));
