@@ -5,13 +5,11 @@ import {
   SandboxError, DPOP_PROOF_TYP, DPOP_PROOF_ALG, DPOP_DEFAULTS, DPOP_ERRORS,
   generateDpopKeyPair, dpopThumbprintOfPublicKey, dpopHtuOf,
   createDpopProver, createDpopNonceIssuer, createDpopVerifier,
-  createEgressPolicy, createMemoryWhitelistStore, createMemoryPermitBudgetStore,
+  createEgressPolicy, createMemoryWhitelistStore,
   createPermitBudgetGate, generatePermitKeyPair, createPermitSigner,
-  createPermitHolderProofSigner, PERMIT_ERRORS,
+  createPermitHolderProofSigner,
 } from '../dist/index.js';
-import type {
-  DpopNonceIssuer, DpopVerifier, PermitReceipt,
-} from '../dist/index.js';
+import type { PermitReceipt } from '../dist/index.js';
 
 const isCode = (code: string) => (error: unknown): boolean => error instanceof SandboxError && error.code === code;
 const BAD = DPOP_ERRORS.MALFORMED;
@@ -496,7 +494,8 @@ test('egress policy verifies DPoP sender proofs before consuming permits', () =>
     permit: replayPermit, proof: holderProofFor(replayPermit), dpop: replayProof,
   } as never), isCode(REPLAY));
 
-  const foreign = prover.prove({ method: 'POST', url: URL_ORDERS, iat: IAT }, otherKeys);
+  const foreign = createDpopProver({ privateKey: otherKeys.privateKey, now: () => T0 })
+    .prove({ method: 'POST', url: URL_ORDERS });
   const foreignPermit = issuePermit('pr_dpop_foreign');
   assert.throws(() => policy.authorize({
     runId: 'run-dpop', url: URL_ORDERS, method: 'POST', argumentDigest: DIGEST,
@@ -510,7 +509,9 @@ test('egress policy verifies DPoP sender proofs before consuming permits', () =>
   const unknownPermit = issuePermit('pr_dpop_unknown', { holder: 'holder-b' });
   assert.throws(() => loosePolicy.authorize({
     runId: 'run-loose', url: URL_ORDERS, method: 'POST', argumentDigest: DIGEST,
-    permit: unknownPermit, dpop: prover.prove({ method: 'POST', url: URL_ORDERS }, otherKeys),
+    permit: unknownPermit,
+    dpop: createDpopProver({ privateKey: otherKeys.privateKey, now: () => T0 })
+      .prove({ method: 'POST', url: URL_ORDERS }),
   } as never), isCode(MISMATCH));
 
   const plainPolicy = createEgressPolicy({
