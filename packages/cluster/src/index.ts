@@ -12,6 +12,8 @@
 // Fencing:  FENCING_TOKEN_HEADER, parseClusterFencingToken, createClusterFence
 // Memory:   createClusterMemoryPorts, CLUSTER_MEMORY_DEFAULTS, CLUSTER_MEMORY_VISIBILITIES,
 //           createClusterCortexMemoryBackend, CLUSTER_CORTEX_DEFAULTS
+// Budgets:  createClusterBudgetPorts, CLUSTER_BUDGET_* (from budgets)
+// TLog:     createClusterTransparencyPorts
 // Assembly: createCluster, createClusterServer, CLUSTER_HTTP_DEFAULTS
 // Serve:    SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig,
 //           resolveServeOptions, loadTlsMaterial, startServe
@@ -58,6 +60,11 @@ export type {
   ClusterDecisionOutcome, ClusterDecisionLogOptions, ClusterDecisionLog,
   ClusterDecisionReplicaOptions, ClusterDecisionReplica,
 } from './consensus.js';
+export { createClusterTransparencyPorts } from './transparency.js';
+export type {
+  ClusterTransparencyAppendInput, ClusterTransparencyLog, ClusterTransparencyPorts,
+  ClusterTransparencyPortsOptions,
+} from './transparency.js';
 export {
   SERVE_DEFAULTS, SERVE_SIGNALS, parseServeArgs, loadServeConfig, resolveServeOptions,
   loadTlsMaterial, startServe,

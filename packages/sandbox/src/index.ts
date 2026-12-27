@@ -100,6 +100,22 @@ export type {
   ConsensusDecisionOutcome, ConsensusDecisionLog, ConsensusSpendLedgerOptions,
   ConsensusSpendLedger,
 } from './consensus-spend.js';
+export {
+  TRANSPARENCY_LOG_SCHEMA_VERSION, TRANSPARENCY_LOG_DEFAULTS,
+  TRANSPARENCY_LOG_MAX_ATTEMPTS, TRANSPARENCY_LOG_ERRORS,
+  transparencyLeafHash, transparencyCheckpointInput,
+  createTransparencySigner, createTransparencyVerifier,
+  verifyTransparencyInclusion, verifyTransparencyConsistency,
+  createTransparencyLog,
+} from './transparency-log.js';
+export type {
+  TransparencyLogEntryInput, TransparencyLogEntry, TransparencyLogState,
+  TransparencyLogCheckpoint, SignedTransparencyCheckpoint, TransparencyAppendResult,
+  TransparencyLogLeaf, TransparencyInclusionProof, TransparencyConsistencyProof,
+  TransparencySigner, Ed25519TransparencySignerOptions,
+  TransparencyVerifier, TransparencyVerifierOptions,
+  TransparencyLogOptions, TransparencyLog,
+} from './transparency-log.js';
 export { scriptedChannel, queuedChannel } from './hitl.js';
 export type { ScriptedChannel, QueuedChannel } from './hitl.js';
 export { createSandboxGateway, runResultToJson } from './gateway.js';

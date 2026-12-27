@@ -147,6 +147,12 @@ export const CLUSTER_ROUTES: readonly ClusterRoute[] = Object.freeze([
   route('GET', '/control/budgets/capabilities/{capabilityId}/operations/{operationKey}', 'budgets.operation', 'read'),
   route('POST', '/control/budgets/capabilities/{capabilityId}/operations/{operationKey}/commit', 'budgets.commit', 'admin'),
   route('POST', '/control/budgets/capabilities/{capabilityId}/operations/{operationKey}/reconcile', 'budgets.reconcile', 'admin'),
+  // §14.10 Cross-state-domain transparency log
+  route('GET', '/control/transparency/checkpoint', 'transparency.checkpoint', 'read'),
+  route('POST', '/control/transparency/entries', 'transparency.append', 'admin', { idempotent: false }),
+  route('GET', '/control/transparency/entries/{index}', 'transparency.leaf', 'read'),
+  route('GET', '/control/transparency/proofs/inclusion/{index}', 'transparency.inclusion', 'read'),
+  route('GET', '/control/transparency/proofs/consistency/{first}/{second}', 'transparency.consistency', 'read'),
   // §15.4 Gateway routes (transport adapters; the gateway owns their semantics)
   route('POST', '/gateway/actions', 'gateway.actions', 'admin', { idempotent: false }),
   route('GET', '/gateway/stream', 'gateway.stream', 'read'),
