@@ -137,6 +137,16 @@ export const CLUSTER_ROUTES: readonly ClusterRoute[] = Object.freeze([
   route('GET', '/sandbox/audit', 'sandbox.audit', 'audit'),
   route('POST', '/sandbox/replay', 'sandbox.replay', 'audit', { idempotent: false }),
   route('GET', '/sandbox/stream', 'sandbox.stream', 'read'),
+  // §14.9 Consensus-ordered spend budgets
+  route('GET', '/control/budgets/state', 'budgets.state', 'read'),
+  route('GET', '/control/budgets/digest', 'budgets.digest', 'read'),
+  route('POST', '/control/budgets/capabilities', 'budgets.register', 'admin'),
+  route('GET', '/control/budgets/capabilities/{capabilityId}', 'budgets.capability', 'read'),
+  route('POST', '/control/budgets/capabilities/{capabilityId}/revoke', 'budgets.revoke', 'admin'),
+  route('POST', '/control/budgets/capabilities/{capabilityId}/reserve', 'budgets.reserve', 'admin'),
+  route('GET', '/control/budgets/capabilities/{capabilityId}/operations/{operationKey}', 'budgets.operation', 'read'),
+  route('POST', '/control/budgets/capabilities/{capabilityId}/operations/{operationKey}/commit', 'budgets.commit', 'admin'),
+  route('POST', '/control/budgets/capabilities/{capabilityId}/operations/{operationKey}/reconcile', 'budgets.reconcile', 'admin'),
   // §15.4 Gateway routes (transport adapters; the gateway owns their semantics)
   route('POST', '/gateway/actions', 'gateway.actions', 'admin', { idempotent: false }),
   route('GET', '/gateway/stream', 'gateway.stream', 'read'),

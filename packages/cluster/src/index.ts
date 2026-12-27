@@ -44,6 +44,14 @@ export type {
 export { ACCESS_REPLICA_KINDS, createAccessReplicaEntry, createAccessControl } from './access.js';
 export { CLUSTER_HTTP_DEFAULTS, createClusterServer } from './http.js';
 export {
+  CLUSTER_BUDGET_OUTCOMES, CLUSTER_BUDGET_REVOCATION_MODES, createClusterBudgetPorts,
+} from './budgets.js';
+export type {
+  ClusterBudgetCommitInput, ClusterBudgetLedger, ClusterBudgetOutcome, ClusterBudgetPorts,
+  ClusterBudgetPortsOptions, ClusterBudgetReconcileInput, ClusterBudgetRegisterInput,
+  ClusterBudgetReserveInput, ClusterBudgetRevocationMode, ClusterBudgetRevokeInput,
+} from './budgets.js';
+export {
   createClusterDecisionLog, createClusterDecisionReplica,
 } from './consensus.js';
 export type {
