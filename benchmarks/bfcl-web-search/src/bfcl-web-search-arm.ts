@@ -13,9 +13,12 @@
 // engine itself; the provider lives in `bfcl-web-search.ts` and is wired by
 // the benchmark script. Nothing here is exported from any product package.
 
-import { API_SKILL_ERRORS, toolCallArgumentText } from '@agentix-e/operon-skills';
-import { BehaviorLog, createAgent } from '@agentix-e/operon-agent';
-import type { LoopState } from '@agentix-e/operon-agent';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { API_SKILL_ERRORS, toolCallArgumentText } = __skills;
+import { agent as __agent } from '@agentix-e/operon-runtime';
+const { BehaviorLog, createAgent } = __agent;
+type LoopState = __agent.LoopState;
+
 import { decodeBfclModelStep, evaluateBfclAgentic, resultString, standardizeAgenticText } from '../../bfcl/dist/index.js';
 
 const isObject = (value: unknown): value is Record<string, unknown> => (

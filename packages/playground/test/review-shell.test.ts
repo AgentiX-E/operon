@@ -6,13 +6,15 @@ import { join } from 'node:path';
 import { launchBrowser } from './browser.ts';
 import type { Browser } from './browser.ts';
 import { until, normalizeAx, startShellServer } from './shell-harness.ts';
-import {
-  ViewRegistry, LinkageBus,
-} from '../../gateway/dist/index.js';
-import type { Frame } from '../../gateway/dist/index.js';
+import { gateway as __gateway } from '@agentix-e/operon-runtime';
+const { ViewRegistry, LinkageBus } = __gateway;
+type Frame = __gateway.Frame;
+
 import { createHost, createReviewBoard, createSkillReviewHost } from '@agentix-e/operon-example-host';
-import { ReviewStore } from '../../agent/dist/index.js';
-import { SkillWiki, createSkillReview } from '../../skills/dist/index.js';
+import { agent as __agent } from '@agentix-e/operon-runtime';
+const { ReviewStore } = __agent;
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { SkillWiki, createSkillReview } = __skills;
 
 const shellIndex = 'examples/shell/index.html';
 

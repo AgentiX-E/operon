@@ -1,6 +1,8 @@
 # Host integration guide
 
-> **Terminology.** A *host* in this guide is an application that embeds an Operon library package and injects ports, policies and storage. The repository's runnable hosts — `@agentix-e/operon-node`, `@agentix-e/operon-cluster`, `@agentix-e/operon-federation` and `@agentix-e/operon-browser` — are Operon's own environment adapters: each binds Operon to one environment, owns its process or tab lifecycle, and never imports another host. None of them owns the cross-engine composition: the composition root is a host-neutral package that imports the engines, takes environment ports from its caller and is shared by every host, internal or external. `@agentix-e/operon-gateway` is a projection-edge library attached to a host application; `examples/host` is an example of that host application's wiring, not a package.
+> **Terminology.** A *host* in this guide is an application that embeds an Operon library package and injects ports, policies and storage. The repository's runnable hosts — `@agentix-e/operon-node`, `@agentix-e/operon-cluster`, `@agentix-e/operon-federation` and `@agentix-e/operon-browser` — are Operon's own environment adapters: each binds Operon to one environment, owns its process or tab lifecycle, and never imports another host. None of them owns the cross-engine composition: the six engines (`oak`, `agent`, `skills`, `workflow`, `sandbox`, `gateway`) live inside the host-neutral `@agentix-e/operon-runtime` package and are exported as namespaces from its server entry; the browser-safe subset (`oak` core and `agent`) is exported from the `@agentix-e/operon-runtime/browser` subpath. Hosts and external applications depend on `@agentix-e/operon-runtime` (and the browser host on `./browser`), never on an engine package. `examples/host` is an example host application's wiring, not a package.
+>
+> **Former engine package names.** Before Round 234 the engines were published as `@agentix-e/operon-oak`, `operon-agent`, `operon-skills`, `operon-workflow`, `operon-sandbox` and `operon-gateway`. Those names now map to the `oak`, `agent`, `skills`, `workflow`, `sandbox` and `gateway` namespaces of `@agentix-e/operon-runtime`; the snippets on this page use the current form, while later round notes that mention the former names describe the same code.
 
 This guide shows how a host service embeds the public Operon packages without
 copying package internals or depending on any one storage, model or review
@@ -18,9 +20,8 @@ the resolved value back to `stepOnce` through a one-entry registry so the step
 still records the canonical `{ kind: 'call', name, out, resultDigest }` effect.
 
 ```js
-import {
-  compileDefinition, evaluate, initialState, stepOnce,
-} from '@agentix-e/operon-workflow';
+import { workflow as __workflow } from '@agentix-e/operon-runtime';
+const { compileDefinition, evaluate, initialState, stepOnce } = __workflow;
 
 async function runProgramAsync(program, functions, input = null) {
   let pc = 0;
@@ -90,8 +91,9 @@ flow maps `/steps/<index>` pointers, archives proposals and gates registration
 on an approval from an actor other than the author.
 
 ```js
-import { ReviewStore } from '@agentix-e/operon-agent';
-import { createSkillReview } from '@agentix-e/operon-skills';
+import { agent as __agent, skills as __skills } from '@agentix-e/operon-runtime';
+const { ReviewStore } = __agent;
+const { createSkillReview } = __skills;
 
 const store = new ReviewStore();
 const review = createSkillReview({
@@ -136,10 +138,11 @@ Providers are registered before the registry is frozen; a late registration is
 refused with `E_REGISTRY_FROZEN` instead of changing isolation after boot.
 
 ```js
-import {
+import { sandbox as __sandbox } from '@agentix-e/operon-runtime';
+const {
   createProviderRegistry, createSandboxGateway, resolveAdmission,
   scriptedChannel, queuedChannel,
-} from '@agentix-e/operon-sandbox';
+} = __sandbox;
 
 const registry = createProviderRegistry();
 registry.register('host-tool', {
@@ -183,7 +186,8 @@ logical outcome then produce the same digest.
 
 ```js
 import { createHash } from 'node:crypto';
-import { canonical, hash } from '@agentix-e/operon-workflow';
+import { workflow as __workflow } from '@agentix-e/operon-runtime';
+const { canonical, hash } = __workflow;
 
 function evidenceDigest(record) {
   const { startedAt, finishedAt, durationMs, ...stable } = record;
@@ -197,18 +201,18 @@ function evidenceDigest(record) {
 Each package exports its stable codes as a frozen constants object; branch on
 `error.code` (never on message text). The main vocabularies are:
 
-| Package | Constants object | Prefix / examples |
+| Package / namespace | Constants object | Prefix / examples |
 |---|---|---|
 | `@agentix-e/operon-specs` | `SKILL_ERRORS`, `STORAGE_ERRORS`, `REVIEW_ERRORS` | `E_SKILL_*`, `E_STORAGE_*`, `E_REVIEW_*` (e.g. `E_SKILL_REVIEW_REQUIRED`, `E_REVIEW_SELF_REVIEW`) |
-| `@agentix-e/operon-workflow` | `WORKFLOW_ERRORS` | `E_WORKFLOW_*`, `E_FUNCTION_DESCRIPTOR_INVALID`, `E_TOOL_UNRESOLVED`, `E_STEP_LIMIT` |
-| `@agentix-e/operon-sandbox` | `SANDBOX_ERRORS` | `E_SANDBOX_*`, `E_EGRESS_*`, `E_APPROVAL_*`, `E_HITL_*`, `E_REGISTRY_FROZEN` |
-| `@agentix-e/operon-skills` | `SkillReviewError` / `SKILL_REVIEW_PROVIDER_ERRORS` | review-flow refusals plus provider codes `E_HITL_PROVIDER_*` |
-| `@agentix-e/operon-agent` | `COMPILER_ERRORS`, `LOOP_ERRORS`, `VERDICT_ERRORS`, `AGUI_ERRORS`, `OUTBOX_ERRORS` | review/plan/loop refusal families |
+| `runtime` — `workflow` namespace | `WORKFLOW_ERRORS` | `E_WORKFLOW_*`, `E_FUNCTION_DESCRIPTOR_INVALID`, `E_TOOL_UNRESOLVED`, `E_STEP_LIMIT` |
+| `runtime` — `sandbox` namespace | `SANDBOX_ERRORS` | `E_SANDBOX_*`, `E_EGRESS_*`, `E_APPROVAL_*`, `E_HITL_*`, `E_REGISTRY_FROZEN` |
+| `runtime` — `skills` namespace | `SkillReviewError` / `SKILL_REVIEW_PROVIDER_ERRORS` | review-flow refusals plus provider codes `E_HITL_PROVIDER_*` |
+| `runtime` — `agent` namespace | `COMPILER_ERRORS`, `LOOP_ERRORS`, `VERDICT_ERRORS`, `AGUI_ERRORS`, `OUTBOX_ERRORS` | review/plan/loop refusal families |
 | `@agentix-e/operon-cluster` | `CLUSTER_ERRORS` | `E_CLUSTER_*` plus HTTP status mapping via `PROBLEM_STATUS` |
 | `@agentix-e/operon-federation` | `FEDERATION_ERRORS` | `E_FEDERATION_*` |
 | `@agentix-e/operon-node` | `NODE_ERRORS`, `STORAGE_ERROR_CODES` | storage and node port refusals |
 | `@agentix-e/operon-playground` | `PLAYGROUND_ERRORS` | `E_PLAYGROUND_*` |
-| `@agentix-e/operon-skills` (API skill layer) | `API_SKILL_ERRORS` | `E_APISKILL_*` and planner/HTTP codes |
+| `runtime` — `skills` namespace (API skill layer) | `API_SKILL_ERRORS` | `E_APISKILL_*` and planner/HTTP codes |
 
 ## 7. External evaluation harnesses with DeepSeek
 
@@ -265,6 +269,6 @@ Round 229 exposes the Open Workflow `run` task to hosts through two optional `Ow
 
 Round 230 exposes Open Workflow event, scheduling and extension controls to hosts. `OwsRunOptions.eventBus` accepts any `OwsEventBus` (the default per-run bus is in-memory and is not shared across runs); `createEventBus()` provides the in-memory bus and `readEventValue(event, read)` projects CloudEvents. Hosts that schedule workflow instances call `isValidCronExpression`/`nextCronTime`/`nextScheduledRunAt` and project triggering events with `scheduledWorkflowInput`, then launch `runOpenWorkflowDocument`; workflow `timeout` is enforced inside the run and aborts active event subscriptions through the `AbortSignal`, so hosts do not need a second timer. `use.extensions` executes in the same run and trace as the wrapped task, tagging before/after tasks under `/extensions/<name>/before|after`, so host audit consumers see the full chain; extension hooks never recurse into nested extensions.
 
-Round 231 exposes the compiled semantic kernel to hosts as `@agentix-e/operon-oak`. A host injects a store through `OakKernelProvider` (`operon.oak.provider/1`, validated by `assertOakProvider`) instead of depending on a concrete store: compile a kernel from a schema, records and pinned evaluator; read its frozen definition view; execute read-only queries that return a structured verdict (refused queries are 200 with `ok: false`, never transport errors); propose signed sigma patches and approve them as new generations; and read lineage, audit head, bundle and bounded read model. The built-in `createOakProvider()` is the reference implementation; it owns no host memory provider and the contract names no host type, so a host with its own storage or audit backend supplies its own implementation without changing the package. `createOakRouter(provider)` serves the seven §14.12 routes without a socket, and `createOakServer({ provider | router, tls, maxBodyBytes })` wraps it in `node:http` or `node:https`; supplying `tls.ca` enforces mutual TLS. Compile and patch-proposal posts honour `Idempotency-Key` (same key and body replay, same key with a different route or body is `409 E_OAK_IDEMPOTENCY_CONFLICT`). Audit entries are ordinary 13-element chain entries under `db-node/audit/chain/v1`, so a host audit verifier can check kernel events and compare heads with node events without translation; `buildBundle`/`verifyBundle` give a third party the evidence without the repository.
+Round 231 exposes the compiled semantic kernel to hosts as the `oak` namespace of `@agentix-e/operon-runtime`. A host injects a store through `OakKernelProvider` (`operon.oak.provider/1`, validated by `assertOakProvider`) instead of depending on a concrete store: compile a kernel from a schema, records and pinned evaluator; read its frozen definition view; execute read-only queries that return a structured verdict (refused queries are 200 with `ok: false`, never transport errors); propose signed sigma patches and approve them as new generations; and read lineage, audit head, bundle and bounded read model. The built-in `createOakProvider()` is the reference implementation; it owns no host memory provider and the contract names no host type, so a host with its own storage or audit backend supplies its own implementation without changing the package. `createOakRouter(provider)` serves the seven §14.12 routes without a socket, and `createOakServer({ provider | router, tls, maxBodyBytes })` wraps it in `node:http` or `node:https`; supplying `tls.ca` enforces mutual TLS. Compile and patch-proposal posts honour `Idempotency-Key` (same key and body replay, same key with a different route or body is `409 E_OAK_IDEMPOTENCY_CONFLICT`). Audit entries are ordinary 13-element chain entries under `db-node/audit/chain/v1`, so a host audit verifier can check kernel events and compare heads with node events without translation; `buildBundle`/`verifyBundle` give a third party the evidence without the repository.
 
-Round 232 makes OaK a host-injected capability. A host composes `agent` with `oak: createOakPort(kernel)` (or with one of the four cortex-backed reference ports `createBrowserOakKernelPort` / `createNodeOakKernelPort` / `createClusterOakKernelPort` / `createFederationOakKernelPort` from `@agentix-e/operon-{browser,node,cluster,federation}`). Each host adapter takes `{ cortex, ontology, records, functions?, evaluatorId? }`: cortex is injected as a value with `compileOntology(document)`, its returned `fingerprint` becomes the kernel evaluator digest, the ontology document is validated and compiled by `ontologyKernel`, and the result is wrapped by `createOakPort` into an `operon.oak.port/1` port. Pass `agent.oakTools()` (or `projectOakTools(port)`) into `resolveCapabilities(definition, { tools, skills })`; `agent.executeEffect({ type: 'tool', tool, args, slots? })` then calls the port and returns `kind: 'oak'` with the structured tool result. Cortex is never imported by a product package: `scripts/check-imports.mjs` allows the word only in host `memory-cortex.ts`, `oak-cortex.ts` and `index.ts`, and the oak root entry is browser-safety-gated. For a portable host, `createOakPort` accepts any frozen `OakKernel`; the `@agentix-e/operon-oak/http` subpath serves the seven routes over `node:http`/`node:https` with the same provider contract.
+Round 232 makes OaK a host-injected capability. A host composes `agent` with `oak: createOakPort(kernel)` (or with one of the four cortex-backed reference ports `createBrowserOakKernelPort` / `createNodeOakKernelPort` / `createClusterOakKernelPort` / `createFederationOakKernelPort` from `@agentix-e/operon-{browser,node,cluster,federation}`). Each host adapter takes `{ cortex, ontology, records, functions?, evaluatorId? }`: cortex is injected as a value with `compileOntology(document)`, its returned `fingerprint` becomes the kernel evaluator digest, the ontology document is validated and compiled by `ontologyKernel`, and the result is wrapped by `createOakPort` into an `operon.oak.port/1` port. Pass `agent.oakTools()` (or `projectOakTools(port)`) into `resolveCapabilities(definition, { tools, skills })`; `agent.executeEffect({ type: 'tool', tool, args, slots? })` then calls the port and returns `kind: 'oak'` with the structured tool result. Cortex is never imported by a product package: `scripts/check-imports.mjs` allows the word only in host `memory-cortex.ts`, `oak-cortex.ts` and `index.ts`, and the oak root entry is browser-safety-gated. For a portable host, `createOakPort` accepts any frozen `OakKernel`; the server entry's `oak.createOakServer` (the `oak` namespace re-exports the HTTP adapter; it is not reachable from `@agentix-e/operon-runtime/browser`) serves the seven routes over `node:http`/`node:https` with the same provider contract.

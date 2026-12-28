@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import { launchBrowser } from './browser.ts';
 import type { Browser } from './browser.ts';
 import { sleep, until, normalizeAx, startShellServer } from './shell-harness.ts';
-import {
-  ViewRegistry, LinkageBus,
-} from '../../gateway/dist/index.js';
-import type { Frame } from '../../gateway/dist/index.js';
+import { gateway as __gateway } from '@agentix-e/operon-runtime';
+const { ViewRegistry, LinkageBus } = __gateway;
+type Frame = __gateway.Frame;
+
 import { createHost } from '@agentix-e/operon-example-host';
 
 const shellIndex = 'examples/shell/index.html';

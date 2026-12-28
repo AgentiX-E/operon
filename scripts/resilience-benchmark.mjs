@@ -18,7 +18,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const {
   fingerprintCredential, createStaffProxy, createHttpTransport,
-} = await import(pathToFileURL(path.join(ROOT, 'packages', 'skills', 'dist', 'index.js')).href);
+} = await import(pathToFileURL(path.join(ROOT, 'packages', 'runtime', 'dist', 'skills', 'index.js')).href);
 
 const args = process.argv.slice(2);
 const option = (name, fallback = null) => {

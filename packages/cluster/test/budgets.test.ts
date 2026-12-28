@@ -7,7 +7,8 @@ import {
 } from '../dist/index.js';
 import type { Cluster, ClusterBudgetPorts, ClusterResponse } from '../dist/index.js';
 import type { PortContext } from '../dist/index.js';
-import { createConsensusSpendLedger } from '../../sandbox/dist/index.js';
+import { sandbox as __sandbox } from '@agentix-e/operon-runtime';
+const { createConsensusSpendLedger } = __sandbox;
 
 interface EnvelopeBody {
   readonly results: readonly unknown[];

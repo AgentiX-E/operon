@@ -2,9 +2,8 @@
 // gateway whose delegate port calls the cluster agents.delegate route.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  Gateway, LinkageBus, ViewRegistry, createGatewayServer, createRemoteAgentDelegate,
-} from '@agentix-e/operon-gateway';
+import { gateway as __gateway } from '@agentix-e/operon-runtime';
+const { Gateway, LinkageBus, ViewRegistry, createGatewayServer, createRemoteAgentDelegate } = __gateway;
 
 const clusterUrl = process.env.OPERON_E2E_CLUSTER_URL;
 const token = process.env.OPERON_E2E_TOKEN;

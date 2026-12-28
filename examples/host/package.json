@@ -17,7 +17,7 @@
     }
   },
   "dependencies": {
-    "@agentix-e/operon-gateway": "0.1.0",
+    "@agentix-e/operon-runtime": "0.1.0",
     "@agentix-e/operon-specs": "0.1.0"
   }
 }

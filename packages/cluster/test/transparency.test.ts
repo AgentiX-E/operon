@@ -5,11 +5,10 @@ import {
   CLUSTER_ERRORS, createCluster, createClusterTransparencyPorts, problemOf, resolveRoute,
 } from '../dist/index.js';
 import type { Cluster, ClusterResponse } from '../dist/index.js';
-import {
-  createTransparencyLog, createTransparencySigner, createTransparencyVerifier,
-  transparencyCheckpointInput, verifyTransparencyConsistency, verifyTransparencyInclusion,
-} from '../../sandbox/dist/index.js';
-import type { ConsensusDecisionLog, TransparencyLog } from '../../sandbox/dist/index.js';
+import { sandbox as __sandbox } from '@agentix-e/operon-runtime';
+const { createTransparencyLog, createTransparencySigner, createTransparencyVerifier, transparencyCheckpointInput, verifyTransparencyConsistency, verifyTransparencyInclusion } = __sandbox;
+type ConsensusDecisionLog = __sandbox.ConsensusDecisionLog;
+type TransparencyLog = __sandbox.TransparencyLog;
 
 interface EnvelopeBody {
   readonly results: readonly unknown[];

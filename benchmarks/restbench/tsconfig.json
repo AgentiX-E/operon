@@ -10,9 +10,7 @@
     ]
   },
   "references": [
-    {
-      "path": "../../packages/skills"
-    },
+    {"path": "../../packages/runtime"},
     {
       "path": "../../packages/specs"
     }

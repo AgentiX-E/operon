@@ -10,15 +10,11 @@
     ]
   },
   "references": [
-    {
-      "path": "../../packages/skills"
-    },
+    {"path": "../../packages/runtime"},
     {
       "path": "../bfcl"
     },
-    {
-      "path": "../../packages/agent"
-    }
+    {"path": "../../packages/runtime"}
   ],
   "include": [
     "src/**/*.ts"

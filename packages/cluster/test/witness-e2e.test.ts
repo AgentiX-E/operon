@@ -9,13 +9,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateClusterCerts, getFreePorts } from '@agentix-e/db-cluster/testing';
-import {
-  createTransparencyGossipMonitor, createTransparencyNoteSigner,
-  transparencyOriginHash, verifyTransparencyCosignedCheckpoint,
-} from '../../sandbox/dist/index.js';
-import type {
-  SignedTransparencyCheckpoint, TransparencyConsistencyProof,
-} from '../../sandbox/dist/index.js';
+import { sandbox as __sandbox } from '@agentix-e/operon-runtime';
+const { createTransparencyGossipMonitor, createTransparencyNoteSigner, transparencyOriginHash, verifyTransparencyCosignedCheckpoint } = __sandbox;
+type SignedTransparencyCheckpoint = __sandbox.SignedTransparencyCheckpoint;
+type TransparencyConsistencyProof = __sandbox.TransparencyConsistencyProof;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const NODE_SCRIPT = join(HERE, 'fixtures', 'witness-node.mjs');

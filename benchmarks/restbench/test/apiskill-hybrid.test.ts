@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { API_SKILL_ERRORS, createHashedEmbedding } from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { API_SKILL_ERRORS, createHashedEmbedding } = __skills;
 import {
   RRF_K, reciprocalRankFusion, rankCatalogOperationsHybrid,
   evaluateRestBenchHybridRecall,

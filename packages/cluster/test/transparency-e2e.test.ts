@@ -9,14 +9,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateClusterCerts, getFreePorts } from '@agentix-e/db-cluster/testing';
-import {
-  createTransparencyVerifier, transparencyLeafHash, verifyTransparencyConsistency,
-  verifyTransparencyInclusion,
-} from '../../sandbox/dist/index.js';
-import type {
-  SignedTransparencyCheckpoint, TransparencyConsistencyProof, TransparencyInclusionProof,
-  TransparencyLogEntry, TransparencyLogLeaf,
-} from '../../sandbox/dist/index.js';
+import { sandbox as __sandbox } from '@agentix-e/operon-runtime';
+const { createTransparencyVerifier, transparencyLeafHash, verifyTransparencyConsistency, verifyTransparencyInclusion } = __sandbox;
+type SignedTransparencyCheckpoint = __sandbox.SignedTransparencyCheckpoint;
+type TransparencyConsistencyProof = __sandbox.TransparencyConsistencyProof;
+type TransparencyInclusionProof = __sandbox.TransparencyInclusionProof;
+type TransparencyLogEntry = __sandbox.TransparencyLogEntry;
+type TransparencyLogLeaf = __sandbox.TransparencyLogLeaf;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const NODE_SCRIPT = join(HERE, 'fixtures', 'transparency-node.mjs');

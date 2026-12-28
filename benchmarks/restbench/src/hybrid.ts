@@ -3,7 +3,8 @@
 // injected (provider client or offline fallback), and every score is derived
 // from the catalog and the instruction alone, so results are reproducible.
 
-import { API_SKILL_ERRORS, ApiSkillError, cosineSimilarity } from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { API_SKILL_ERRORS, ApiSkillError, cosineSimilarity } = __skills;
 import { inputError, isObject, deepFreeze } from './support.js';
 import { rankCatalogOperations, normalizeRestBenchSolution } from './restbench.js';
 

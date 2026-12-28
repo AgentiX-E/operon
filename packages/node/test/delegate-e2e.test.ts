@@ -7,13 +7,14 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRemoteAgentDelegate, DELEGATE_ERRORS } from '@agentix-e/operon-gateway';
+import { gateway as __gateway } from '@agentix-e/operon-runtime';
+const { createRemoteAgentDelegate, DELEGATE_ERRORS } = __gateway;
 import { createBrowserAgentRuntime, BROWSER_ERRORS } from '@agentix-e/operon-browser';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TLS_DIR = join(HERE, 'fixtures', 'tls');
 const HOST_SCRIPT = join(HERE, 'fixtures', 'delegate-host.mjs');
-const GATEWAY_SCRIPT = join(HERE, '..', '..', 'gateway', 'test', 'fixtures', 'delegate-gateway.mjs');
+const GATEWAY_SCRIPT = join(HERE, '..', '..', 'runtime', 'test', 'gateway', 'fixtures', 'delegate-gateway.mjs');
 const pem = (name: string): string => readFileSync(join(TLS_DIR, name), 'utf8');
 
 interface Started {

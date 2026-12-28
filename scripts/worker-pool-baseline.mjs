@@ -25,7 +25,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const WORKER_SCRIPT = path.join(HERE, 'worker-pool-worker.mjs');
 const { createPooledAgentDelegate } = await import(
-  pathToFileURL(path.join(ROOT, 'packages', 'gateway', 'dist', 'index.js')).href
+  pathToFileURL(path.join(ROOT, 'packages', 'runtime', 'dist', 'gateway', 'index.js')).href
 );
 
 const args = process.argv.slice(2);

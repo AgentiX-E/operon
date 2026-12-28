@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { AgentHostDelegateRequest, CompiledProgram } from '@agentix-e/operon-agent';
+import { agent as __agent } from '@agentix-e/operon-runtime';
+type AgentHostDelegateRequest = __agent.AgentHostDelegateRequest;
+type CompiledProgram = __agent.CompiledProgram;
 import { BROWSER_ERRORS } from '@agentix-e/operon-specs';
 import {
   BrowserError, createGatewayDelegateTransport, createBrowserAgentRuntime,

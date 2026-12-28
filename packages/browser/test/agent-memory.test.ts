@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BROWSER_ERRORS } from '@agentix-e/operon-specs';
-import { createMemoryRuntime } from '@agentix-e/operon-agent';
-import type { MemoryRecallRequest, MemoryProposeRequest } from '@agentix-e/operon-agent';
+import { agent as __agent } from '@agentix-e/operon-runtime';
+const { createMemoryRuntime } = __agent;
+type MemoryRecallRequest = __agent.MemoryRecallRequest;
+type MemoryProposeRequest = __agent.MemoryProposeRequest;
+
 import {
   BrowserError, createWebStorageStore, createBrowserMemoryProvider,
 } from '../dist/index.js';

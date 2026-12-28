@@ -3,9 +3,8 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import {
-  API_SKILL_ERRORS, ApiSkillError, createChatClient, ingestApiSkill,
-} from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { API_SKILL_ERRORS, ApiSkillError, createChatClient, ingestApiSkill } = __skills;
 import type { CatalogHttpExecutor } from '../dist/index.js';
 import {
   API_SKILL_ANSWER_SCHEMA, ANSWER_DEFAULTS,

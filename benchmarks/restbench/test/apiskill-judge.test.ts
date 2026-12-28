@@ -3,9 +3,8 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import {
-  API_SKILL_ERRORS, ApiSkillError, PlannerError, createChatClient,
-} from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { API_SKILL_ERRORS, ApiSkillError, PlannerError, createChatClient } = __skills;
 import {
   API_SKILL_JUDGE_SCHEMA,
   buildJudgeMessages, parseJudgeVerdict, evaluateRestBenchWithJudge,

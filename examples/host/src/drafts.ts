@@ -21,7 +21,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { HOST_ERRORS, fail } from './errors.js';
 import { writeAtomicJson } from './atomic.js';
-import { DRAFT_KEY_MAX, DRAFT_VALUE_MAX } from '@agentix-e/operon-gateway';
+import { gateway as __gateway } from '@agentix-e/operon-runtime';
+const { DRAFT_KEY_MAX, DRAFT_VALUE_MAX } = __gateway;
 
 export const DRAFT_FILE_VERSION = 2;
 export const DRAFT_MAX_ENTRIES = 256;

@@ -8,7 +8,7 @@
     "types": ["node"]
   },
   "references": [
-    { "path": "../../packages/gateway" },
+    {"path": "../../packages/runtime"},
     { "path": "../../packages/specs" }
   ],
   "include": ["src/**/*.ts"]

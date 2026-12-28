@@ -7,7 +7,8 @@ import type { AddressInfo } from 'node:net';
 import {
   API_SKILL_ERRORS, BFCL_RUN_SCHEMA, BFCL_TOOL_DISCIPLINE_PROMPT, runBfclArm,
 } from '../dist/index.js';
-import { PlannerError, createToolCallClient } from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { PlannerError, createToolCallClient } = __skills;
 
 const isCode = (code: string) => (error: unknown): boolean =>
   (error as { code?: string }).code === code;

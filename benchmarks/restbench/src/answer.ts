@@ -4,10 +4,11 @@
 // hard step budget. Request and token budgets stay with the chat client, and
 // credentials stay with the executor — never in model-visible arguments.
 
-import {
-  API_SKILL_ERRORS, ApiSkillError, extractJsonObject, plannerCatalogView,
-} from '@agentix-e/operon-skills';
-import type { ChatMessage } from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { API_SKILL_ERRORS, ApiSkillError, extractJsonObject, plannerCatalogView } = __skills;
+type ApiSkillError = __skills.ApiSkillError;
+type ChatMessage = __skills.ChatMessage;
+
 import type {
   CatalogObservation, CatalogHttpExecutor, AnswerEpisodeStep, AnswerEpisodeRecord,
 } from './types.js';

@@ -6,7 +6,8 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRemoteAgentDelegate, DELEGATE_ERRORS } from '@agentix-e/operon-gateway';
+import { gateway as __gateway } from '@agentix-e/operon-runtime';
+const { createRemoteAgentDelegate, DELEGATE_ERRORS } = __gateway;
 import { createBrowserAgentRuntime } from '@agentix-e/operon-browser';
 
 const HERE = dirname(fileURLToPath(import.meta.url));

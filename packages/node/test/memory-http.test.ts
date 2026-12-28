@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { IncomingMessage } from 'node:http';
-import { createMemoryRuntime } from '@agentix-e/operon-agent';
+import { agent as __agent } from '@agentix-e/operon-runtime';
+const { createMemoryRuntime } = __agent;
 import {
   createBrowserMemoryProvider, createHttpMemoryRemote,
 } from '@agentix-e/operon-browser';

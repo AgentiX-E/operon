@@ -11,10 +11,10 @@
   },
   "references": [
     {
-      "path": "../agent"
+      "path": "../specs"
     },
     {
-      "path": "../specs"
+      "path": "../runtime"
     }
   ],
   "include": [

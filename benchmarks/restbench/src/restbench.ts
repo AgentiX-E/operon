@@ -3,7 +3,8 @@
 // of the prediction (Correct Path Rate), test exact sequence equality, and
 // aggregate the per-task delta against the gold solution length.
 
-import { deriveSemantics } from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { deriveSemantics } = __skills;
 import type { RestBenchPath } from './types.js';
 import { inputError, isObject, deepFreeze } from './support.js';
 
@@ -170,7 +171,6 @@ export function evaluateRestBench(options: unknown = {}): RestBenchEvaluation {
     tasks: records,
   };
 }
-
 
 // ── Semantic-aware operation recall ─────────────────────────────────────────
 //

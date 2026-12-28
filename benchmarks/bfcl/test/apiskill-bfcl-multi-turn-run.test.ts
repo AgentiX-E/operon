@@ -11,7 +11,8 @@ import {
   createBfclWorld, decodeBfclModelStep, pyRepr,
   runBfclMultiTurnArm,
 } from '../dist/index.js';
-import { createToolCallClient, toolCallArgumentText } from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { createToolCallClient, toolCallArgumentText } = __skills;
 
 const isInput = (error: unknown): boolean =>
   (error as { code?: string }).code === API_SKILL_ERRORS.INPUT;

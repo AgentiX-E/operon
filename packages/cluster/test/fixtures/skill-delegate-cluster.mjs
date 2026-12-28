@@ -6,9 +6,8 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { createCluster, createClusterServer } from '@agentix-e/operon-cluster';
 import { createNodeStorage, createNodeAgentDelegate } from '@agentix-e/operon-node';
-import {
-  createSkillDelegateExecutor, ingestApiSkill, composeSkill,
-} from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { createSkillDelegateExecutor, ingestApiSkill, composeSkill } = __skills;
 
 const dir = process.env.OPERON_E2E_DIR;
 const tlsDir = process.env.OPERON_E2E_TLS_DIR;

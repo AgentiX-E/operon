@@ -16,7 +16,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
 
-const PACKAGES = ['specs', 'oak', 'agent', 'skills', 'workflow', 'sandbox', 'browser', 'gateway', 'node', 'cluster', 'federation', 'playground'];
+const PACKAGES = ['specs', 'runtime', 'browser', 'node', 'cluster', 'federation', 'playground'];
+// The engines live inside runtime as internal modules; only the composition
+// root and the two entries may cross engine directories.
+const ENGINES = ['oak', 'agent', 'skills', 'workflow', 'sandbox', 'gateway'];
+const PUBLIC_NOT_PRIVATE = ['runtime', 'browser', 'node', 'cluster', 'federation', 'playground'];
 // Packages that are both runtime and host implementation: they own a host-side
 // memory server and may inject a cortex-backed provider through a seam.
 const HOST_PACKAGES = new Set(['browser', 'node', 'cluster', 'federation']);
@@ -50,18 +54,6 @@ for (const pkg of PACKAGES) {
       } else if (!(spec === '@agentix-e/operon-specs' || local || nodeBuiltin || declared)) {
         failures.push(`${rel}: disallowed import ${spec}`);
       }
-      if (pkg === 'agent' && (spec.includes('operon-skills') || spec.includes('skills'))) {
-        failures.push(`${rel}: agent must not import skills (${spec})`);
-      }
-      if (pkg === 'skills' && spec.includes('operon-agent')) {
-        failures.push(`${rel}: skills must not import agent (${spec})`);
-      }
-      if ((pkg === 'workflow' || pkg === 'sandbox') && (spec.includes('operon-agent') || spec.includes('operon-skills'))) {
-        failures.push(`${rel}: ${pkg} must not import agent or skills (${spec})`);
-      }
-      if (pkg === 'gateway' && (/\.\.\/(agent|skills|workflow|sandbox)\//.test(spec) || /operon-(agent|skills|workflow|sandbox)/.test(spec))) {
-        failures.push(`${rel}: gateway must not import a domain package (${spec})`);
-      }
       if (pkg === 'playground' && nodeBuiltin) {
         failures.push(`${rel}: playground is a browser client and must not import ${spec}`);
       }
@@ -84,7 +76,7 @@ for (const pkg of PACKAGES) {
     if (/\b(?:BFCL_[A-Z0-9_]+|Bfcl[A-Z]\w*|PyFloat|PyRaw|pyJsonDumps|pyAdd|pySub|pyMul|pyDiv|pyRound|dpsToPrec|mpmathLogRepr|parseBfclCallString)\b|py-runtime/.test(source)) {
       failures.push(`${rel}: product source must not embed BFCL evaluation fixtures`);
     }
-    if (pkg === 'skills' && /\b(?:evaluateRestBench\w*|scoreRestBenchTask|summarizeRestBench|restBenchRecordsToTasks|skillSolutionPaths|bootstrapPairedDelta|runRestBenchAnswerEpisode|createCatalogHttpExecutor|evaluateSkillTransfer|buildJudgeMessages|parseJudgeVerdict|adoptJudgePort|createHeuristicJudgePort|auditJudgeEvaluation|measureJudgeCalibration)\b/.test(source)) {
+    if (pkg === 'runtime' && file.startsWith('skills/') && /\b(?:evaluateRestBench\w*|scoreRestBenchTask|summarizeRestBench|restBenchRecordsToTasks|skillSolutionPaths|bootstrapPairedDelta|runRestBenchAnswerEpisode|createCatalogHttpExecutor|evaluateSkillTransfer|buildJudgeMessages|parseJudgeVerdict|adoptJudgePort|createHeuristicJudgePort|auditJudgeEvaluation|measureJudgeCalibration)\b/.test(source)) {
       failures.push(`${rel}: product source must not embed RESTBench evaluation harnesses (owned by benchmarks/restbench)`);
     }
     if (pkg === 'specs' && /process\.env/.test(source)) {
@@ -125,10 +117,67 @@ function assertBrowserSafe(entry, label) {
   }
 }
 assertBrowserSafe(join(root, 'packages', 'browser', 'src', 'index.ts'), 'browser runtime');
-for (const file of readdirSync(join(root, 'packages', 'agent', 'src'), { recursive: true }).filter((f) => f.endsWith('.ts'))) {
-  assertBrowserSafe(join(root, 'packages', 'agent', 'src', file), 'agent browser-safe');
+for (const file of readdirSync(join(root, 'packages', 'browser', 'src'), { recursive: true }).filter((f) => f.endsWith('.ts'))) {
+  const source = readFileSync(join(root, 'packages', 'browser', 'src', file), 'utf8');
+  for (const match of source.matchAll(importRe)) {
+    const spec = match[1];
+    if (spec === '@agentix-e/operon-runtime') {
+      failures.push(`packages/browser/src/${file}: browser host must import @agentix-e/operon-runtime/browser, not the server root (${spec})`);
+    }
+  }
 }
-assertBrowserSafe(join(root, 'packages', 'oak', 'src', 'index.ts'), 'oak core browser-safe');
+for (const file of readdirSync(join(root, 'packages', 'runtime', 'src', 'agent'), { recursive: true }).filter((f) => f.endsWith('.ts'))) {
+  assertBrowserSafe(join(root, 'packages', 'runtime', 'src', 'agent', file), 'agent browser-safe');
+}
+assertBrowserSafe(join(root, 'packages', 'runtime', 'src', 'oak', 'index.ts'), 'oak core browser-safe');
+assertBrowserSafe(join(root, 'packages', 'runtime', 'src', 'browser.ts'), 'runtime browser entry');
+for (const file of moduleGraph(join(root, 'packages', 'runtime', 'src', 'browser.ts'))) {
+  const rel = file.slice(join(root, 'packages', 'runtime', 'src').length + 1);
+  const top = rel.split('/')[0];
+  if (['skills', 'workflow', 'sandbox', 'gateway'].includes(top)) {
+    failures.push(`runtime browser entry reaches server engine module ${rel}`);
+  }
+  if (rel === 'oak/http.ts' || rel.startsWith('oak/http')) {
+    failures.push(`runtime browser entry reaches the oak HTTP adapter ${rel}`);
+  }
+}
+const runtimeSrc = join(root, 'packages', 'runtime', 'src');
+for (const engine of ENGINES) {
+  const dir = join(runtimeSrc, engine);
+  if (!existsSync(dir)) continue;
+  for (const file of readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('.ts'))) {
+    const abs = join(dir, file);
+    const source = readFileSync(abs, 'utf8');
+    for (const match of source.matchAll(importClauseRe)) {
+      const spec = match[1];
+      if (!spec.startsWith('./') && !spec.startsWith('../')) continue;
+      const target = resolve(dirname(abs), spec.replace(/\.js$/, '.ts'));
+      const rel = target.slice(runtimeSrc.length + 1);
+      const targetTop = rel.split('/')[0];
+      if (ENGINES.includes(targetTop) && targetTop !== engine) {
+        failures.push(`packages/runtime/src/${engine}/${file}: engine must not import ${targetTop} (${spec})`);
+      }
+      if (['compose', 'index.ts', 'browser.ts'].includes(targetTop)) {
+        failures.push(`packages/runtime/src/${engine}/${file}: engine must not import the composition layer (${spec})`);
+      }
+    }
+  }
+}
+for (const host of ['browser', 'node', 'cluster', 'federation']) {
+  const dir = join(root, 'packages', host, 'src');
+  for (const file of readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('.ts'))) {
+    const source = readFileSync(join(dir, file), 'utf8');
+    for (const match of source.matchAll(importRe)) {
+      const spec = match[1];
+      for (const other of ['browser', 'node', 'cluster', 'federation']) {
+        if (other === host) continue;
+        if (spec === `@agentix-e/operon-${other}` || spec.startsWith(`@agentix-e/operon-${other}/`)) {
+          failures.push(`packages/${host}/src/${file}: hosts must not import host ${other} (${spec})`);
+        }
+      }
+    }
+  }
+}
 
 // Benchmark harnesses are allowed to consume the product through its public
 // package entry points only. A benchmark that reaches into `packages/*/src`,
@@ -138,8 +187,7 @@ assertBrowserSafe(join(root, 'packages', 'oak', 'src', 'index.ts'), 'oak core br
 // federation must not be private) and is consumed here as a dataset backend;
 // the product never imports anything from `benchmarks/`.
 const BENCHMARK_ALLOWED_PRODUCT = new Set([
-  '@agentix-e/operon-skills',
-  '@agentix-e/operon-agent',
+  '@agentix-e/operon-runtime',
   '@agentix-e/operon-browser',
   '@agentix-e/operon-browser/page-control',
   '@agentix-e/operon-specs',
@@ -171,16 +219,11 @@ for (const entry of readdirSync(benchmarkRoot, { withFileTypes: true })) {
 
 const expectedDeps = {
   specs: [],
-  oak: ["@agentix-e/operon-specs"],
-  workflow: ["@agentix-e/operon-specs", "dockerode"],
-  sandbox: ["@agentix-e/operon-specs", "@noble/post-quantum"],
-  skills: ["@agentix-e/operon-specs"],
-  agent: ["@agentix-e/operon-specs"],
-  browser: ["@agentix-e/operon-agent", "@agentix-e/operon-oak", "@agentix-e/operon-specs"],
-  gateway: ["@agentix-e/operon-specs"],
-  node: ["@agentix-e/db-node", "@agentix-e/operon-oak", "@agentix-e/operon-specs"],
-  cluster: ["@agentix-e/db-cluster", "@agentix-e/operon-oak", "@agentix-e/operon-specs"],
-  federation: ["@agentix-e/db-federation", "@agentix-e/operon-oak", "@agentix-e/operon-specs"],
+  runtime: ["@agentix-e/operon-specs", "dockerode", "@noble/post-quantum"],
+  browser: ["@agentix-e/operon-runtime", "@agentix-e/operon-specs"],
+  node: ["@agentix-e/db-node", "@agentix-e/operon-runtime", "@agentix-e/operon-specs"],
+  cluster: ["@agentix-e/db-cluster", "@agentix-e/operon-runtime", "@agentix-e/operon-specs"],
+  federation: ["@agentix-e/db-federation", "@agentix-e/operon-runtime", "@agentix-e/operon-specs"],
   playground: ["@agentix-e/operon-specs"],
 };
 for (const [pkg, expected] of Object.entries(expectedDeps)) {
@@ -212,25 +255,10 @@ for (const pkg of PACKAGES) {
   }
 }
 
-for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'browser', 'node', 'cluster', 'federation', 'playground']) {
+for (const pkg of PUBLIC_NOT_PRIVATE) {
   const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
-  if (pkg === 'workflow' && manifest.private === true) {
-    failures.push('packages/workflow/package.json: must not be private');
-  }
-  if (pkg === 'sandbox' && manifest.private === true) {
-    failures.push('packages/sandbox/package.json: must not be private');
-  }
-  if (pkg === 'gateway' && manifest.private === true) {
-    failures.push('packages/gateway/package.json: must not be private');
-  }
-  if (pkg === 'node' && manifest.private === true) {
-    failures.push('packages/node/package.json: must not be private');
-  }
-  if (pkg === 'cluster' && manifest.private === true) {
-    failures.push('packages/cluster/package.json: must not be private');
-  }
-  if (pkg === 'federation' && manifest.private === true) {
-    failures.push('packages/federation/package.json: must not be private');
+  if (manifest.private === true) {
+    failures.push(`packages/${pkg}/package.json: must not be private`);
   }
   if (pkg === 'playground') {
     if (manifest.private === true) failures.push('packages/playground/package.json: must not be private');
@@ -604,31 +632,52 @@ const forbiddenProductExports = {
     'reciprocalRankFusion', 'rankCatalogOperationsHybrid', 'evaluateRestBenchHybridRecall',
   ],
 };
+const runtimeEntry = await import(pathToFileURL(join(root, 'packages', 'runtime', 'dist', 'index.js')).href);
+for (const engine of ENGINES) {
+  if (!(engine in runtimeEntry) || typeof runtimeEntry[engine] !== 'object') {
+    failures.push(`packages/runtime: missing engine namespace ${engine}`);
+  }
+}
 for (const [pkg, names] of Object.entries(forbiddenProductExports)) {
-  const manifest = manifests.get(pkg);
-  const entry = manifest.exports?.['.']?.default ?? manifest.main;
-  const mod = await import(pathToFileURL(join(root, 'packages', pkg, entry)).href);
+  const mod = runtimeEntry[pkg] ?? {};
   for (const name of names) {
-    if (name in mod) failures.push(`packages/${pkg}: evaluation harness export must live in benchmarks/restbench (${name})`);
+    if (name in mod) failures.push(`packages/runtime.${pkg}: evaluation harness export must live in benchmarks/restbench (${name})`);
   }
 }
 
 for (const [pkg, names] of Object.entries(required)) {
-  const manifest = manifests.get(pkg);
-  const entry = manifest.exports?.['.']?.default ?? manifest.main;
-  const mod = await import(pathToFileURL(join(root, 'packages', pkg, entry)).href);
+  let mod;
+  if (ENGINES.includes(pkg)) {
+    mod = runtimeEntry[pkg] ?? {};
+  } else {
+    const manifest = manifests.get(pkg);
+    const entry = manifest.exports?.['.']?.default ?? manifest.main;
+    mod = await import(pathToFileURL(join(root, 'packages', pkg, entry)).href);
+  }
   for (const name of names) {
-    if (!(name in mod)) failures.push(`packages/${pkg}: missing export ${name}`);
+    if (!(name in mod)) failures.push(`packages/runtime.${pkg}: missing export ${name}`);
+  }
+}
+const runtimeEntryBrowser = await import(pathToFileURL(join(root, 'packages', 'runtime', 'dist', 'browser.js')).href);
+for (const engine of ['oak', 'agent']) {
+  if (!(engine in runtimeEntryBrowser) || typeof runtimeEntryBrowser[engine] !== 'object') {
+    failures.push(`packages/runtime/browser: missing engine namespace ${engine}`);
+  }
+}
+for (const engine of ['skills', 'workflow', 'sandbox', 'gateway']) {
+  if (engine in runtimeEntryBrowser) {
+    failures.push(`packages/runtime/browser: must not expose server engine ${engine}`);
   }
 }
 
-const oakHttp = await import(pathToFileURL(join(root, 'packages', 'oak', 'dist', 'http.js')).href);
+const oakHttp = await import(pathToFileURL(join(root, 'packages', 'runtime', 'dist', 'oak', 'http.js')).href);
 for (const name of ['createOakServer', 'OAK_HTTP_DEFAULTS']) {
-  if (!(name in oakHttp)) failures.push(`packages/oak/http: missing export ${name}`);
+  if (!(name in oakHttp)) failures.push(`packages/runtime/oak/http: missing export ${name}`);
+  if (!(name in runtimeEntry.oak)) failures.push(`packages/runtime.oak: missing server export ${name}`);
+  if (name in runtimeEntryBrowser.oak) failures.push(`packages/runtime/browser.oak: ${name} must stay off the browser entry`);
 }
-const oakRoot = await import(pathToFileURL(join(root, 'packages', 'oak', 'dist', 'index.js')).href);
-for (const name of ['createOakServer', 'OAK_HTTP_DEFAULTS', 'createOakProvider']) {
-  if (name in oakRoot) failures.push(`packages/oak: ${name} must stay off the browser-safe root entry`);
+if ('createOakProvider' in runtimeEntry.oak || 'createOakProvider' in runtimeEntryBrowser.oak) {
+  failures.push('packages/runtime: createOakProvider must stay unexported (the provider is host-injected)');
 }
 const pageControl = await import(pathToFileURL(join(root, 'packages', 'browser', 'dist', 'page-control.js')).href);
 for (const name of ['createBrowserRuntime', 'createCdpBrowserProvider', 'createWebDriverBrowserProvider',

@@ -12,11 +12,19 @@
 // (CDP / WebDriver) is a separate, optional capability exported from
 // `@agentix-e/operon-browser/page-control`.
 
-import { createAgentHost, createMemoryRuntime } from '@agentix-e/operon-agent';
-import type {
-  AgentHostBudget, AgentHostOutcome, AgentHostPolicy, AgentHostRunOptions, AgentHostRuntime,
-  AguiEvent, CompiledProgram, MemoryProposeOutcome, MemoryRecallOutcome, MemoryRuntime,
-} from '@agentix-e/operon-agent';
+import { agent as __agent } from '@agentix-e/operon-runtime/browser';
+const { createAgentHost, createMemoryRuntime } = __agent;
+type AgentHostBudget = __agent.AgentHostBudget;
+type AgentHostOutcome = __agent.AgentHostOutcome;
+type AgentHostPolicy = __agent.AgentHostPolicy;
+type AgentHostRunOptions = __agent.AgentHostRunOptions;
+type AgentHostRuntime = __agent.AgentHostRuntime;
+type AguiEvent = __agent.AguiEvent;
+type CompiledProgram = __agent.CompiledProgram;
+type MemoryProposeOutcome = __agent.MemoryProposeOutcome;
+type MemoryRecallOutcome = __agent.MemoryRecallOutcome;
+type MemoryRuntime = __agent.MemoryRuntime;
+
 import { createBrowserMemoryProvider } from './memory.js';
 import type { BrowserMemoryProviderOptions } from './memory.js';
 import { createGatewayDelegateTransport } from './transport.js';

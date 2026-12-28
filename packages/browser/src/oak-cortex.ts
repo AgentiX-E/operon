@@ -8,7 +8,8 @@
 // kernel's typed functions as an `operon.oak.port/1` port. The agent and skills
 // packages consume the port through injection, so neither imports cortex.
 
-import { createOakPort, ontologyKernel } from '@agentix-e/operon-oak';
+import { oak as __oak } from '@agentix-e/operon-runtime/browser';
+const { createOakPort, ontologyKernel } = __oak;
 import type { OakKernelPort } from '@agentix-e/operon-specs';
 import { BrowserError, BROWSER_ERRORS } from './errors.js';
 

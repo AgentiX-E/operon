@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createToolCallClient } from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { createToolCallClient } = __skills;
 import {
   COMPETITOR_DEFAULT_PRICE_CNY_PER_MILLION_TOKENS, COMPETITOR_RUN_SCHEMA,
   COMPETITOR_SUITE_ERRORS, CompetitorSuiteError, joinSkillLensBfclItems,

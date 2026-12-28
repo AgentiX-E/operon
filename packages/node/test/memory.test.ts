@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMemoryRuntime } from '@agentix-e/operon-agent';
+import { agent as __agent } from '@agentix-e/operon-runtime';
+const { createMemoryRuntime } = __agent;
 import {
   createNodeMemoryHost, createNodeStorage, nodeMemoryProposeRequestInvalid,
   nodeMemoryRecallRequestInvalid, nodeMemoryTicketRequestInvalid, NODE_ERRORS, NODE_MEMORY_KINDS, NodeError,

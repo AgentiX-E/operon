@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { launchBrowser } from './browser.ts';
 import { startShellServer } from './shell-harness.ts';
 import { injectAxe, runAxe } from './axe.ts';
-import { ViewRegistry, LinkageBus } from '../../gateway/dist/index.js';
+import { gateway as __gateway } from '@agentix-e/operon-runtime';
+const { ViewRegistry, LinkageBus } = __gateway;
 import { createHost } from '@agentix-e/operon-example-host';
 
 const shellIndex = 'examples/shell/index.html';

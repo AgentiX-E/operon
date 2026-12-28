@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
-const pkg = await import(pathToFileURL(path.join(ROOT, 'packages', 'skills', 'dist', 'index.js')).href);
+const pkg = await import(pathToFileURL(path.join(ROOT, 'packages', 'runtime', 'dist', 'skills', 'index.js')).href);
 const suites = await import(pathToFileURL(path.join(ROOT, 'benchmarks', 'competitor-suites', 'dist', 'index.js')).href);
 
 const args = process.argv.slice(2);

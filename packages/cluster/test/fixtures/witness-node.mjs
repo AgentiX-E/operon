@@ -11,10 +11,8 @@ import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RaftAdapter, raftAdapterPort } from '@agentix-e/db-cluster';
-import {
-  createTransparencyCosigner, createTransparencyLog, createTransparencySigner,
-  createTransparencyWitness, startTransparencyWitnessServer,
-} from '@agentix-e/operon-sandbox';
+import { sandbox as __sandbox } from '@agentix-e/operon-runtime';
+const { createTransparencyCosigner, createTransparencyLog, createTransparencySigner, createTransparencyWitness, startTransparencyWitnessServer } = __sandbox;
 import {
   createCluster, createClusterDecisionLog, createClusterServer, createClusterTransparencyPorts,
 } from '@agentix-e/operon-cluster';

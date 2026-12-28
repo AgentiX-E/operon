@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { API_SKILL_ERRORS } from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { API_SKILL_ERRORS } = __skills;
 import { resultString } from '../../bfcl/dist/index.js';
 import {
   BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT, BFCL_WEB_SEARCH_ARM_SCHEMA, BFCL_WEB_SEARCH_FETCH_DISCIPLINE_PROMPT,

@@ -5,7 +5,9 @@
 // gateway is the only path to the server-side agent authority. The transport
 // fails closed with a named code instead of throwing across the loop.
 
-import type { AgentHostDelegateRequest, AgentHostDelegateResult } from '@agentix-e/operon-agent';
+import { agent as __agent } from '@agentix-e/operon-runtime/browser';
+type AgentHostDelegateRequest = __agent.AgentHostDelegateRequest;
+type AgentHostDelegateResult = __agent.AgentHostDelegateResult;
 import { BROWSER_ERRORS, BrowserError } from './errors.js';
 
 export interface FetchLike {

@@ -137,7 +137,7 @@ on:
   push:
     branches: [master]
     paths:
-      - 'packages/skills/src/**'
+      - 'packages/runtime/src/skills/**'
       - 'scripts/restbench-benchmark.mjs'
       - '.github/workflows/benchmark.yml'
 

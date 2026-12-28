@@ -523,7 +523,7 @@ export interface MemoryPort {
 // ── OakKernelPort: the compiled-kernel tool seam ─────────────────────────
 // A host injects one implementation of this port; the agent projects the
 // frozen kernel's typed functions as tools and executes them through it.
-// The kernel engine and the provider contract live in @agentix-e/operon-oak;
+// The kernel engine and the provider contract live in @agentix-e/operon-runtime (oak engine);
 // this closed vocabulary is the only shape agent and skills may depend on.
 
 export const OAK_KERNEL_PORT = 'operon.oak.port/1' as const;

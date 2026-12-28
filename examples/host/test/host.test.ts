@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ViewRegistry, LinkageBus, createGatewayServer } from '@agentix-e/operon-gateway';
-import type { Frame, Gateway } from '@agentix-e/operon-gateway';
+import { gateway as __gateway } from '@agentix-e/operon-runtime';
+const { ViewRegistry, LinkageBus, createGatewayServer, DRAFT_KEY_MAX, DRAFT_VALUE_MAX, STREAM_ERRORS } = __gateway;
+type Frame = __gateway.Frame;
+type Gateway = __gateway.Gateway;
+
 import {
   createFileSessionStore, createGrantPdp, createFileDecisionStore, createHost,
   createReviewBoard, REVIEW_BOARD_PENDING_MAX,
@@ -12,7 +15,6 @@ import {
   HOST_ERRORS, PDP_EFFECTS,
 } from '../dist/index.js';
 import type { DispatchSummary } from '../dist/index.js';
-import { DRAFT_KEY_MAX, DRAFT_VALUE_MAX, STREAM_ERRORS } from '@agentix-e/operon-gateway';
 
 const errorCode = (err: unknown): unknown => {
   if (err !== null && typeof err === 'object' && 'code' in err) return (err as { code?: unknown }).code;
@@ -863,7 +865,6 @@ test('the review board validates actions, context and documents and rejects inva
   assert.equal(snap.threads[0]?.resolvedBy, null);
 });
 
-
 const alice = { sub: 'alice', tenant: 't1' };
 const bob = { sub: 'bob', tenant: 't1' };
 const DRAFT_KEY = 'operon.review.draft.v1:rev-1:r2:d-abc';
@@ -1142,7 +1143,6 @@ test('the assembled host wires the draft route to per-user storage across sessio
     }).body, { revision: 2, entries: {}, tombstones: { [DRAFT_KEY]: 2 } });
   });
 });
-
 
 test('the assembled host enforces session liveness on stream and snapshot routes across revoke, expiry and restart', () => {
   const dir = mkdtempSync(join(tmpdir(), 'operon-host-live-'));

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BROWSER_ERRORS } from '@agentix-e/operon-specs';
-import type { MemoryProposeRequest, MemoryRecallRequest } from '@agentix-e/operon-agent';
+import { agent as __agent } from '@agentix-e/operon-runtime';
+type MemoryProposeRequest = __agent.MemoryProposeRequest;
+type MemoryRecallRequest = __agent.MemoryRecallRequest;
 import { BrowserError, createHttpMemoryRemote } from '../dist/index.js';
 import type { FetchLike } from '../dist/index.js';
 

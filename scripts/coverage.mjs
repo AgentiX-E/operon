@@ -20,7 +20,8 @@ const packages = readdirSync(join(root, 'packages')).sort();
 const testFiles = [];
 for (const pkg of packages) {
   const dir = join(root, 'packages', pkg, 'test');
-  for (const file of readdirSync(dir).sort()) {
+  for (const file of readdirSync(dir, { recursive: true }).sort()) {
+    if (typeof file !== 'string') continue;
     if (file.endsWith('.test.mjs') || file.endsWith('.test.ts')) testFiles.push(join(dir, file));
   }
 }

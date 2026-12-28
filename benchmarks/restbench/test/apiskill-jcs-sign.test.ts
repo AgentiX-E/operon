@@ -1,10 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import {
-  API_SKILL_ERRORS, jcsStringify, jcsBytes, signA2AAgentCard, verifyA2AAgentCard,
-  A2A_SIGNATURE_ALGORITHMS, toA2ASkills, ingestApiSkill,
-} from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { API_SKILL_ERRORS, jcsStringify, jcsBytes, signA2AAgentCard, verifyA2AAgentCard, A2A_SIGNATURE_ALGORITHMS, toA2ASkills, ingestApiSkill } = __skills;
 import { evaluateSkillTransfer, SKILL_TRANSFER_SCHEMA } from '../dist/index.js';
 
 const isCode = (code: string) => (err: unknown): boolean => (err as { code?: string }).code === code;

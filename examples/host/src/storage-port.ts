@@ -33,7 +33,8 @@ import {
   DRAFT_MAX_ENTRIES, draftBucketDigest, isValidDraftKey,
 } from './drafts.js';
 import type { DraftListState, DraftRecord, FileDraftStore } from './drafts.js';
-import { DRAFT_KEY_MAX, DRAFT_VALUE_MAX } from '@agentix-e/operon-gateway';
+import { gateway as __gateway } from '@agentix-e/operon-runtime';
+const { DRAFT_KEY_MAX, DRAFT_VALUE_MAX } = __gateway;
 
 export const STORAGE_PORT_DEFAULTS = Object.freeze({
   handleBytes: 24,

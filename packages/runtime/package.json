@@ -1,0 +1,51 @@
+{
+  "name": "@agentix-e/operon-runtime",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "description": "The Operon runtime: host-neutral composition root and the six internal engines (semantic kernel, agent kernel, skills, workflow, sandbox, gateway) behind one server entry and one browser-safe entry.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "default": "./dist/browser.js"
+    }
+  },
+  "files": [
+    "dist",
+    "bin"
+  ],
+  "bin": {
+    "agent-worker": "./bin/agent-worker",
+    "agent-dispatcher": "./bin/agent-dispatcher",
+    "operon-worker": "./bin/operon-worker",
+    "operon-gateway": "./bin/operon-gateway",
+    "sandbox-gateway": "./bin/sandbox-gateway",
+    "skill-worker": "./bin/skill-worker"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AgentiX-E/operon.git",
+    "directory": "packages/runtime"
+  },
+  "homepage": "https://github.com/AgentiX-E/operon#readme",
+  "bugs": {
+    "url": "https://github.com/AgentiX-E/operon/issues"
+  },
+  "dependencies": {
+    "@agentix-e/operon-specs": "0.1.0",
+    "@noble/post-quantum": "0.8.1",
+    "dockerode": "5.0.1"
+  },
+  "devDependencies": {
+    "@types/dockerode": "4.0.2"
+  }
+}

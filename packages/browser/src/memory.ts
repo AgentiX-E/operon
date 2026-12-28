@@ -11,10 +11,12 @@
 
 import { MEMORY_ERRORS, createMemoryRecallRanker } from '@agentix-e/operon-specs';
 import type { MemoryEmbedder } from '@agentix-e/operon-specs';
-import type {
-  MemoryProposeRequest, MemoryProvider, MemoryRecallRequest,
-} from '@agentix-e/operon-agent';
-import { hash } from '@agentix-e/operon-agent';
+import { agent as __agent } from '@agentix-e/operon-runtime/browser';
+const { hash } = __agent;
+type MemoryProposeRequest = __agent.MemoryProposeRequest;
+type MemoryProvider = __agent.MemoryProvider;
+type MemoryRecallRequest = __agent.MemoryRecallRequest;
+
 import { BROWSER_ERRORS, BrowserError, toBrowserError } from './errors.js';
 import type { FetchLike } from './transport.js';
 

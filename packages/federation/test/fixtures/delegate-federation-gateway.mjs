@@ -2,9 +2,8 @@
 // gateway whose delegate port forwards over mutual TLS to one federation site.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  Gateway, LinkageBus, ViewRegistry, createGatewayServer, createRemoteAgentDelegate,
-} from '@agentix-e/operon-gateway';
+import { gateway as __gateway } from '@agentix-e/operon-runtime';
+const { Gateway, LinkageBus, ViewRegistry, createGatewayServer, createRemoteAgentDelegate } = __gateway;
 
 const federationUrl = process.env.OPERON_E2E_FEDERATION_URL;
 const session = process.env.OPERON_E2E_SESSION ?? 'sess-federation';

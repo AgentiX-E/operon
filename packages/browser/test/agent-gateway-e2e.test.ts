@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  Gateway, ViewRegistry, LinkageBus, DELEGATE_ERRORS, createGatewayServer,
-} from '@agentix-e/operon-gateway';
-import type { AgentDelegateRequest, AgentDelegatePort } from '@agentix-e/operon-gateway';
+import { gateway as __gateway } from '@agentix-e/operon-runtime';
+const { Gateway, ViewRegistry, LinkageBus, DELEGATE_ERRORS, createGatewayServer } = __gateway;
+type AgentDelegateRequest = __gateway.AgentDelegateRequest;
+type AgentDelegatePort = __gateway.AgentDelegatePort;
+
 import { BROWSER_ERRORS } from '@agentix-e/operon-specs';
 import { createBrowserAgentRuntime } from '../dist/index.js';
 import type { BrowserAgentRuntime } from '../dist/index.js';

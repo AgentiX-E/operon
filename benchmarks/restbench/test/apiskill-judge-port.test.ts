@@ -4,7 +4,8 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import crypto from 'node:crypto';
-import { API_SKILL_ERRORS, ApiSkillError, createChatClient } from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { API_SKILL_ERRORS, ApiSkillError, createChatClient } = __skills;
 import {
   JUDGE_PORT_VERSION, JUDGE_PORT_VERDICTS, JUDGE_PORT_EVAL_SCHEMA, JUDGE_AUDIT_DEFAULTS,
   JUDGE_CALIBRATION_SCHEMA,
@@ -583,7 +584,6 @@ test('wilsonUpper and the fail-closed judge audit gate enforce every condition',
   assert.deepEqual(missingCalibration.checks,
     { identity: true, calibration: false, position: false, falseAccept: false, significance: true });
 });
-
 
 test('judge calibration measures agreement, kappa, false accepts and position stability', () => {
   assert.equal(JUDGE_CALIBRATION_SCHEMA, 'operon.apiskill.judge-calibration/v1');

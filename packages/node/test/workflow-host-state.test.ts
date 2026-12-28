@@ -4,10 +4,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createNodeStorage } from '../dist/index.js';
-import {
-  createHostStateStore, HOST_STATE_SCHEMA, HOST_STATE_DEFAULTS, WORKFLOW_ERRORS, WorkflowError,
-} from '@agentix-e/operon-workflow';
-import type { HostRunSnapshot, HostStatePort } from '@agentix-e/operon-workflow';
+import { workflow as __workflow } from '@agentix-e/operon-runtime';
+const { createHostStateStore, HOST_STATE_SCHEMA, HOST_STATE_DEFAULTS, WORKFLOW_ERRORS, WorkflowError } = __workflow;
+type HostRunSnapshot = __workflow.HostRunSnapshot;
+type HostStatePort = __workflow.HostStatePort;
 
 const isCode = (code: string) => (error: unknown): boolean =>
   error instanceof WorkflowError && error.code === code;

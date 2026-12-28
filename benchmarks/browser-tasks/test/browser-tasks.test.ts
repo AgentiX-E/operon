@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   BROWSER_SCREENSHOT_SCHEMA, BROWSER_SNAPSHOT_SCHEMA, type BrowserObservation, type BrowserScreenshot,
 } from '@agentix-e/operon-specs';
-import { API_SKILL_ERRORS } from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { API_SKILL_ERRORS } = __skills;
 import {
   BROWSER_TASKS,
   BROWSER_TASK_CANVAS_CODE,
@@ -846,7 +847,6 @@ test('the arm rejects malformed executor outputs and enforces the screenshot opt
     /screenshot must be a boolean/,
   );
 });
-
 
 test('the canvas page draws its code only on the panel and validates the posted code', () => {
   const canvas = site({ url: '/canvas' });

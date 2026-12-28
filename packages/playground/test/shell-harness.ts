@@ -8,8 +8,10 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
-import { encodeStream } from '../../gateway/dist/index.js';
-import type { EncodableStream, GatewayLike } from '../../gateway/dist/index.js';
+import { gateway as __gateway } from '@agentix-e/operon-runtime';
+const { encodeStream } = __gateway;
+type EncodableStream = __gateway.EncodableStream;
+type GatewayLike = __gateway.GatewayLike;
 
 const repoRoot = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const examplesRoot = resolve(repoRoot, 'examples', 'shell') + sep;

@@ -4,9 +4,8 @@ import {
   CLOCKS, SANDBOX_TIERS, NODE_ERRORS,
   createAssembly, validateStoragePort, createNodeStorage,
 } from '../dist/index.js';
-import {
-  ISOLATION_TIERS, resolveIsolationAdmission, SANDBOX_ERRORS,
-} from '@agentix-e/operon-sandbox';
+import { sandbox as __sandbox } from '@agentix-e/operon-runtime';
+const { ISOLATION_TIERS, resolveIsolationAdmission, SANDBOX_ERRORS } = __sandbox;
 
 const isCode = (code: string) => (err: unknown): boolean =>
   Boolean(err) && (err as { code?: unknown }).code === code;

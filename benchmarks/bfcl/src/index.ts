@@ -3,7 +3,8 @@
 // BFCL v4 fixture world, evaluators, prompt arms and Python-parity runtime.
 // Nothing here is exported from any product package.
 
-export { API_SKILL_ERRORS } from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+export const API_SKILL_ERRORS = __skills.API_SKILL_ERRORS;
 
 export {
   BFCL_EVALUATOR_SCHEMA, BFCL_CATEGORIES, evaluateBfclResponse,

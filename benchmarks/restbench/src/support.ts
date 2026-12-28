@@ -4,7 +4,9 @@
 // they describe the API-skill input contract; these small pure helpers keep
 // the harness independent of product internals.
 
-import { API_SKILL_ERRORS, ApiSkillError } from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { API_SKILL_ERRORS, ApiSkillError } = __skills;
+type ApiSkillError = __skills.ApiSkillError;
 
 export const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);

@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AgentHostError, HOST_ERRORS } from '@agentix-e/operon-agent';
-import type { AgentHostDelegateRequest, CompiledProgram } from '@agentix-e/operon-agent';
+import { agent as __agent } from '@agentix-e/operon-runtime';
+const { AgentHostError, HOST_ERRORS } = __agent;
+type AgentHostDelegateRequest = __agent.AgentHostDelegateRequest;
+type CompiledProgram = __agent.CompiledProgram;
+
 import { BROWSER_ERRORS } from '@agentix-e/operon-specs';
 import { BrowserError, createBrowserAgentRuntime } from '../dist/index.js';
 

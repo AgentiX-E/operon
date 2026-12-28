@@ -8,9 +8,8 @@
 // and the audit gate in this module decides whether a release may cite it.
 
 import { JUDGE_ERRORS } from '@agentix-e/operon-specs';
-import {
-  ApiSkillError, canonical, hash,
-} from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { ApiSkillError, canonical, hash } = __skills;
 import type {
   JudgeCalibrationReport, JudgeDecision, JudgePort, JudgePortEvaluationReport,
 } from './types.js';

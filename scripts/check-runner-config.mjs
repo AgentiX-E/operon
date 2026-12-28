@@ -242,7 +242,7 @@ function sameRetryDefaults(defaults, policy) {
 async function checkProductDefaults(config) {
   let pkg;
   try {
-    pkg = await import(pathToFileURL(path.join(ROOT, 'packages', 'skills', 'dist', 'index.js')).href);
+    pkg = await import(pathToFileURL(path.join(ROOT, 'packages', 'runtime', 'dist', 'skills', 'index.js')).href);
   } catch (error) {
     fail(`product defaults unavailable; build the packages first (${String(error)})`);
     return;

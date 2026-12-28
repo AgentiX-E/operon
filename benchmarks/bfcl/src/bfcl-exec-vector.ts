@@ -11,7 +11,8 @@
 // endpoint or the deterministic hashed fallback; calls are asynchronous and
 // must be driven through `BfclWorld.executeAsync`.
 
-import { createHashedEmbedding } from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { createHashedEmbedding } = __skills;
 import { BfclApiClass, signatures } from './bfcl-exec-base.js';
 import type { BfclWorldServices } from './bfcl-exec-base.js';
 import { isObject } from './support.js';

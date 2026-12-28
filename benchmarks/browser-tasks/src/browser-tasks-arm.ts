@@ -7,7 +7,8 @@
 // the model's own claim. The executor and client are injected, so this module
 // holds no browser, no network and no credentials.
 
-import { API_SKILL_ERRORS, toolCallArgumentText } from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { API_SKILL_ERRORS, toolCallArgumentText } = __skills;
 import { browserScreenshotProblem } from '@agentix-e/operon-specs';
 import type { BrowserObservation, BrowserScreenshot } from '@agentix-e/operon-specs';
 import {

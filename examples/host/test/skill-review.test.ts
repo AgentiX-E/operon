@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { REVIEW_DECISIONS, REVIEW_ERRORS, SKILL_ERRORS, SKILL_REVIEW_FILE } from '@agentix-e/operon-specs';
-import { ReviewStore } from '../../../packages/agent/dist/index.js';
-import { SkillWiki, canonical, createSkillReview } from '../../../packages/skills/dist/index.js';
+import { agent as __agent } from '@agentix-e/operon-runtime';
+const { ReviewStore } = __agent;
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { SkillWiki, canonical, createSkillReview } = __skills;
 import {
   HOST_ERRORS, REVIEW_BOARD_PENDING_MAX, createSkillReviewHost,
 } from '../dist/index.js';

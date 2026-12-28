@@ -1,10 +1,13 @@
 // BFCL fixture types (benchmark side only).
 //
-// Moved out of @agentix-e/operon-skills so the product export surface does
+// Moved out of the runtime skills engine so the product export surface does
 // not ship evaluation harness types. Shared tool-call types come from the
 // product package through its public type exports.
 
-import type { ChatStats, ToolCallMessage, ToolCallStats } from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+type ChatStats = __skills.ChatStats;
+type ToolCallMessage = __skills.ToolCallMessage;
+type ToolCallStats = __skills.ToolCallStats;
 
 export type BfclCategory =
   | 'simple_python' | 'multiple' | 'parallel' | 'parallel_multiple' | 'irrelevance'

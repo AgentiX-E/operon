@@ -13,9 +13,7 @@
     {
       "path": "../../packages/specs"
     },
-    {
-      "path": "../../packages/skills"
-    },
+    {"path": "../../packages/runtime"},
     {
       "path": "../../packages/browser"
     }

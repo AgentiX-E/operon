@@ -4,10 +4,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createNodeStorage } from '@agentix-e/operon-node';
-import {
-  createHostStateStore, HOST_STATE_SCHEMA, WORKFLOW_ERRORS, WorkflowError,
-} from '@agentix-e/operon-workflow';
-import type { HostRunSnapshot } from '@agentix-e/operon-workflow';
+import { workflow as __workflow } from '@agentix-e/operon-runtime';
+const { createHostStateStore, HOST_STATE_SCHEMA, WORKFLOW_ERRORS, WorkflowError } = __workflow;
+type HostRunSnapshot = __workflow.HostRunSnapshot;
+
 import { createClusterFence } from '../dist/index.js';
 
 const isCode = (code: string) => (error: unknown): boolean =>

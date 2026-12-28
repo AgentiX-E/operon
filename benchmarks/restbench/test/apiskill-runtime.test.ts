@@ -2,13 +2,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS,
-  ARAZZO_VERSION, ApiSkillError, ingestApiSkill, composeSkill, validateSkill, toArazzo,
-  fromArazzo, executeSkill, runArazzo,
-  API_SKILL_RUNTIME_SCHEMA, ARAZZO_RUNTIME_DEFAULT_MAX_TRANSITIONS,
-  API_SKILL_A2A_SCHEMA, A2A_PROTOCOL_VERSION, toA2ASkills,
-} from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ARAZZO_VERSION, ApiSkillError, ingestApiSkill, composeSkill, validateSkill, toArazzo, fromArazzo, executeSkill, runArazzo, API_SKILL_RUNTIME_SCHEMA, ARAZZO_RUNTIME_DEFAULT_MAX_TRANSITIONS, API_SKILL_A2A_SCHEMA, A2A_PROTOCOL_VERSION, toA2ASkills } = __skills;
 import {
   normalizeRestBenchPath, normalizeRestBenchSolution, isSubsequence, evaluateRestBench,
 } from '../dist/index.js';

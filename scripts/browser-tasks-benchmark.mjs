@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
-const pkg = await import(pathToFileURL(path.join(ROOT, 'packages', 'skills', 'dist', 'index.js')).href);
+const pkg = await import(pathToFileURL(path.join(ROOT, 'packages', 'runtime', 'dist', 'skills', 'index.js')).href);
 const browser = await import(pathToFileURL(path.join(ROOT, 'packages', 'browser', 'dist', 'index.js')).href);
 const bench = await import(pathToFileURL(path.join(ROOT, 'benchmarks', 'browser-tasks', 'dist', 'browser-tasks.js')).href);
 const arm = await import(pathToFileURL(path.join(ROOT, 'benchmarks', 'browser-tasks', 'dist', 'browser-tasks-arm.js')).href);

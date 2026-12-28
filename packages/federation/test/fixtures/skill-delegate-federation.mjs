@@ -7,9 +7,8 @@ import { join } from 'node:path';
 import {
   createFederationAgentDelegate, createFederationServer, createSite,
 } from '@agentix-e/operon-federation';
-import {
-  createSkillDelegateExecutor, ingestApiSkill, composeSkill,
-} from '@agentix-e/operon-skills';
+import { skills as __skills } from '@agentix-e/operon-runtime';
+const { createSkillDelegateExecutor, ingestApiSkill, composeSkill } = __skills;
 
 const dir = process.env.OPERON_E2E_DIR;
 const tlsDir = process.env.OPERON_E2E_TLS_DIR;

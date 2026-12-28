@@ -39,8 +39,8 @@ const expect = (condition, message) => {
   if (!condition) fail(message);
 };
 
-const skills = await import(pathToFileURL(path.join(ROOT, 'packages', 'skills', 'dist', 'index.js')).href);
-const sandbox = await import(pathToFileURL(path.join(ROOT, 'packages', 'sandbox', 'dist', 'index.js')).href);
+const skills = await import(pathToFileURL(path.join(ROOT, 'packages', 'runtime', 'dist', 'skills', 'index.js')).href);
+const sandbox = await import(pathToFileURL(path.join(ROOT, 'packages', 'runtime', 'dist', 'sandbox', 'index.js')).href);
 
 const {
   API_SKILL_SCHEMA, API_SKILL_ERRORS, ingestApiSkill, evaluateSkill, evaluationIsCurrent,
