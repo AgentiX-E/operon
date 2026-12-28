@@ -40,8 +40,8 @@ test('constants and document header validation cover every envelope defect', () 
   assert.equal(OWS_VERSION, '1.1.0');
   assert.equal(OWS_SCHEMA, 'operon.workflow.ows-document/v1');
   assert.equal(OWS_DEFAULTS.maxSteps, 10000);
-  assert.deepEqual([...OWS_SUPPORTED_KINDS], ['call', 'do', 'emit', 'for', 'raise', 'set', 'switch', 'try']);
-  assert.deepEqual([...OWS_UNSUPPORTED_KINDS], ['fork', 'listen', 'run', 'wait']);
+  assert.deepEqual([...OWS_SUPPORTED_KINDS], ['call', 'do', 'emit', 'for', 'fork', 'raise', 'set', 'switch', 'try', 'wait']);
+  assert.deepEqual([...OWS_UNSUPPORTED_KINDS], ['listen', 'run']);
 
   assert.equal(issuesOf(null)[0]!.path, '/');
   assert.equal(issuesOf(null)[0]!.message, 'document must be an object');

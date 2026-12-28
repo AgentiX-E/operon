@@ -89,10 +89,10 @@ export type {
   OwsArrayExpr, OwsArrayValue, OwsAuthenticationDef, OwsBackoff, OwsBinaryExpr, OwsBinaryOp,
   OwsCallExpr, OwsCallTask, OwsCatalogCall, OwsCatch, OwsCommaExpr, OwsCompiled, OwsDoTask,
   OwsDocumentInfo, OwsEmitTask, OwsEmptyExpr, OwsErrorDef, OwsEvent, OwsExport, OwsExpr,
-  OwsFault, OwsFlow, OwsForTask, OwsFunctionDef, OwsInput, OwsIssue, OwsLiteralExpr,
+  OwsFault, OwsFlow, OwsForTask, OwsForkTask, OwsFunctionDef, OwsInput, OwsIssue, OwsLiteralExpr,
   OwsNotExpr, OwsObjectExpr, OwsObjectValue, OwsPathBase, OwsPathExpr, OwsPipeExpr,
   OwsRaiseTask, OwsRetryPolicy, OwsRunOptions, OwsRunResult, OwsSetTask, OwsStringExpr,
   OwsSwitchCase, OwsSwitchTask, OwsTask, OwsTaskBase, OwsTraceEntry, OwsTryTask, OwsUse,
-  OwsValidation, OwsValue,
+  OwsValidation, OwsValue, OwsWaitTask,
 } from './ows.js';
 

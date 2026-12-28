@@ -8,10 +8,9 @@ import {
 import type { FunctionRegistry, GlobalFunction, OwsRunResult } from '../dist/index.js';
 
 // These cases mirror the 27 scenarios in the pinned Open Workflow CTK feature
-// files (`test/fixtures/openworkflow/ctk/*.feature`). Twenty-six run here
-// against real `node:http` loopback servers standing in for the external
-// petstore/httpbin services; only the `fork` branch scenario stays counted but
-// not executed.
+// files (`test/fixtures/openworkflow/ctk/*.feature`). All 27 run here against
+// real `node:http` loopback servers standing in for the external petstore and
+// httpbin services.
 
 const COMMUNICATION_ERROR = 'https://open-workflow-specification.org/spec/1.0.0/errors/communication';
 
@@ -733,4 +732,26 @@ test('CTK call: Call OpenAPI With Response Output', async () => {
     assert.equal(plain(out.content).id, 1);
     assert.equal(plain(out.content).status, 'available');
   });
+});
+
+test('CTK branch: Fork Task With Competing Concurrent Sub Tasks', async () => {
+  const result = await run(doc('fork', [
+    {
+      branchWithCompete: {
+        fork: {
+          compete: true,
+          branches: [
+            { setRed: { set: { colors: '${ .colors + ["red"] }' } } },
+            { setGreen: { set: { colors: '${ .colors + ["green"] }' } } },
+            { setBlue: { set: { colors: '${ .colors + ["blue"] }' } } },
+          ],
+        },
+      },
+    },
+  ]), { colors: [] });
+  assert.equal(result.status, 'completed');
+  const colors = plain(result.output).colors;
+  assert.ok(Array.isArray(colors));
+  assert.equal(colors.length, 1);
+  assert.ok(['red', 'green', 'blue'].includes(String(colors[0])));
 });

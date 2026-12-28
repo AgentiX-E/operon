@@ -7,7 +7,7 @@
 // the supported subset are reported with `E_WORKFLOW_OWS_UNSUPPORTED` and a
 // stable feature tag, so conformance coverage is counted rather than guessed:
 //
-//   supported kinds : call, do, emit, for, raise, set, switch, try
+//   supported kinds : call, do, emit, for, fork, raise, set, switch, try, wait
 //   flow directives : continue, exit, end, <task name in the same scope>
 //   expressions     : jq stream subset -- paths, `[]` iteration, literals,
 //                     string interpolation, object/array constructors, pipes,
@@ -23,15 +23,15 @@
 // counted against a step budget so a jump cycle fails with a named error.
 
 import { WorkflowError, WORKFLOW_ERRORS } from './errors.js';
-import { hash } from './hash.js';
+import { canonical, hash } from './hash.js';
 import { getOwn, setOwn } from './own.js';
 import type { FunctionRegistry, GlobalFunction } from './types.js';
 
 export const OWS_VERSION = '1.1.0';
 export const OWS_SCHEMA = 'operon.workflow.ows-document/v1';
 export const OWS_DEFAULTS = Object.freeze({ maxSteps: 10000 });
-export const OWS_SUPPORTED_KINDS = Object.freeze(['call', 'do', 'emit', 'for', 'raise', 'set', 'switch', 'try'] as const);
-export const OWS_UNSUPPORTED_KINDS = Object.freeze(['fork', 'listen', 'run', 'wait'] as const);
+export const OWS_SUPPORTED_KINDS = Object.freeze(['call', 'do', 'emit', 'for', 'fork', 'raise', 'set', 'switch', 'try', 'wait'] as const);
+export const OWS_UNSUPPORTED_KINDS = Object.freeze(['listen', 'run'] as const);
 
 export interface OwsIssue {
   readonly path: string;
@@ -212,9 +212,19 @@ export interface OwsRaiseTask extends OwsTaskBase {
   readonly title: string;
   readonly detail: OwsValue | null;
 }
+export interface OwsWaitTask extends OwsTaskBase {
+  readonly kind: 'wait';
+  readonly durationMs: number;
+}
+export interface OwsForkTask extends OwsTaskBase {
+  readonly kind: 'fork';
+  readonly compete: boolean;
+  readonly branches: readonly OwsTask[];
+}
 export type OwsTask =
   | OwsSetTask | OwsCallTask | OwsDoTask | OwsSwitchTask
-  | OwsTryTask | OwsForTask | OwsEmitTask | OwsRaiseTask;
+  | OwsTryTask | OwsForTask | OwsEmitTask | OwsRaiseTask
+  | OwsWaitTask | OwsForkTask;
 
 export interface OwsDocumentInfo {
   readonly dsl: string;
@@ -1144,6 +1154,35 @@ function parseCatch(raw: unknown, path: string, names: ReadonlySet<string>, ctx:
   return { bind: typeof bind === 'string' ? bind : 'error', filterType, filterStatus, retry, tasks, then };
 }
 
+const ISO_DURATION = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/;
+
+function parseWaitDuration(raw: unknown, path: string, ctx: ParseContext): number | null {
+  if (raw === undefined) {
+    invalid(ctx, path, 'wait duration is required');
+    return null;
+  }
+  if (typeof raw === 'string') {
+    const match = ISO_DURATION.exec(raw);
+    if (match === null) {
+      invalid(ctx, path, 'wait duration must be an ISO 8601 duration');
+      return null;
+    }
+    const [, weeks, days, hours, minutes, seconds] = match;
+    if (weeks === undefined && days === undefined && hours === undefined && minutes === undefined && seconds === undefined) {
+      invalid(ctx, path, 'wait duration must be an ISO 8601 duration');
+      return null;
+    }
+    return (
+      (weeks === undefined ? 0 : Number(weeks) * 7 * 86_400_000) +
+      (days === undefined ? 0 : Number(days) * 86_400_000) +
+      (hours === undefined ? 0 : Number(hours) * 3_600_000) +
+      (minutes === undefined ? 0 : Number(minutes) * 60_000) +
+      (seconds === undefined ? 0 : Math.round(Number(seconds) * 1000))
+    );
+  }
+  return parseDurationField(raw, path, ctx);
+}
+
 function parseTask(item: TaskItem, names: ReadonlySet<string>, ctx: ParseContext): OwsTask {
   const { name, body, path } = item;
   const detected = [...OWS_SUPPORTED_KINDS, ...OWS_UNSUPPORTED_KINDS].filter((kind) => kind in body);
@@ -1295,6 +1334,37 @@ function parseTask(item: TaskItem, names: ReadonlySet<string>, ctx: ParseContext
       const def = parseErrorDef(spec.error, `${path}/raise/error`, ctx);
       if (def === null) return placeholder(name);
       return { kind: 'raise', ...base, errorType: def.type, status: def.status, title: def.title, detail: def.detail };
+    }
+    case 'wait': {
+      const durationMs = parseWaitDuration(body.wait, `${path}/wait`, ctx);
+      if (durationMs === null) return placeholder(name);
+      return { kind: 'wait', ...base, durationMs };
+    }
+    case 'fork': {
+      const spec = body.fork;
+      if (!isPlain(spec)) {
+        invalid(ctx, `${path}/fork`, 'fork must be an object');
+        return placeholder(name);
+      }
+      for (const key of Object.keys(spec)) {
+        if (key !== 'compete' && key !== 'branches') {
+          invalid(ctx, `${path}/fork/${key}`, `unknown fork field ${key}`);
+        }
+      }
+      let compete = false;
+      if (spec.compete !== undefined) {
+        if (typeof spec.compete !== 'boolean') invalid(ctx, `${path}/fork/compete`, 'fork.compete must be a boolean');
+        else compete = spec.compete;
+      }
+      if (spec.branches === undefined) {
+        invalid(ctx, `${path}/fork/branches`, 'fork.branches is required');
+        return placeholder(name);
+      }
+      const branches = parseTasks(spec.branches, `${path}/fork/branches`, ctx);
+      if (Array.isArray(spec.branches) && spec.branches.length === 0) {
+        invalid(ctx, `${path}/fork/branches`, 'fork.branches must not be empty');
+      }
+      return { kind: 'fork', ...base, compete, branches };
     }
   }
 }
@@ -1993,6 +2063,76 @@ function applyAuthentication(args: Record<string, unknown>, run: RunInternal, sc
   }
 }
 
+function forkChild(run: RunInternal): RunInternal {
+  const context: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(run.context)) setOwn(context, key, value);
+  return { ...run, context, events: [], trace: [], steps: 0 };
+}
+
+function commitForkChild(
+  run: RunInternal,
+  child: RunInternal,
+  baseline: Readonly<Record<string, unknown>>,
+): void {
+  for (const [key, value] of Object.entries(child.context)) {
+    if (canonical(value) === canonical(getOwn(baseline, key))) continue;
+    setOwn(run.context, key, value);
+  }
+  for (const entry of child.trace) run.trace.push(entry);
+  for (const event of child.events) run.events.push(event);
+}
+
+async function runFork(
+  task: OwsForkTask,
+  input: unknown,
+  run: RunInternal,
+  path: string,
+): Promise<{ readonly raw: unknown; readonly flow: null }> {
+  const baseline: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(run.context)) setOwn(baseline, key, value);
+  const children = task.branches.map(() => forkChild(run));
+  const runs = task.branches.map((branch, index) =>
+    runScope([branch], input, children[index]!, `${path}/fork`, 'branches', index));
+  if (task.compete) {
+    const winner = await new Promise<{ readonly index: number; readonly output: unknown }>((resolve, reject) => {
+      const errors: Array<{ readonly index: number; readonly error: unknown }> = [];
+      let settled = false;
+      task.branches.forEach((_branch, index) => {
+        runs[index]!.then(
+          (outcome) => {
+            if (settled) return;
+            settled = true;
+            resolve({ index, output: outcome.output });
+          },
+          (error: unknown) => {
+            errors.push({ index, error });
+            if (!settled && errors.length === task.branches.length) {
+              settled = true;
+              errors.sort((left, right) => left.index - right.index);
+              reject(errors[0]!.error);
+            }
+          },
+        );
+      });
+    });
+    commitForkChild(run, children[winner.index]!, baseline);
+    run.steps += children.reduce((total, child) => total + child.steps, 0);
+    if (run.steps > run.maxSteps) throw stepLimitError(run.maxSteps);
+    return { raw: winner.output, flow: null };
+  }
+  const settled = await Promise.allSettled(runs);
+  const outputs: unknown[] = [];
+  for (let index = 0; index < settled.length; index += 1) {
+    const result = settled[index]!;
+    if (result.status === 'rejected') throw result.reason;
+    commitForkChild(run, children[index]!, baseline);
+    run.steps += children[index]!.steps;
+    outputs.push(result.value.output);
+  }
+  if (run.steps > run.maxSteps) throw stepLimitError(run.maxSteps);
+  return { raw: outputs, flow: null };
+}
+
 async function executeTask(
   task: OwsTask,
   input: unknown,
@@ -2132,6 +2272,12 @@ async function executeTask(
       const detail = task.detail === null ? null : evalValue(task.detail, scope);
       throw new RaisedFault({ type: task.errorType, title: task.title, status: task.status, instance: path, detail });
     }
+    case 'wait': {
+      await run.sleep(task.durationMs);
+      return { raw: input, flow: null };
+    }
+    case 'fork':
+      return runFork(task, input, run, path);
   }
 }
 
@@ -2152,6 +2298,7 @@ async function runScope(
   run: RunInternal,
   base: string,
   container: string,
+  offset = 0,
 ): Promise<ScopeOutcome> {
   let input = startInput;
   let pc = 0;
@@ -2161,7 +2308,7 @@ async function runScope(
       throw stepLimitError(run.maxSteps);
     }
     const task = tasks[pc]!;
-    const taskPath = `${base}/${container}/${pc}/${pointerSegment(task.name)}`;
+    const taskPath = `${base}/${container}/${pc + offset}/${pointerSegment(task.name)}`;
     let skipped = false;
     try {
       skipped = task.when !== null && !truthy(evalExpr(task.when, scopeFor(run, input)));

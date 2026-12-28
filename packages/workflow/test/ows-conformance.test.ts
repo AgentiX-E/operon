@@ -213,28 +213,24 @@ test('official example suite classifies into adapted, unsupported and invalid bu
       (err: unknown) => err instanceof WorkflowError && err.code === validation.issues[0]!.code,
     );
   }
-  assert.equal(adapted.length, 39);
+  assert.equal(adapted.length, 42);
   assert.deepEqual(
     Object.fromEntries(Object.entries(buckets).map(([key, list]) => [key, list.length])),
     {
       extensions: 1,
-      fork: 1,
       invalid: 2,
       listen: 10,
       'listen+timeout': 1,
       run: 15,
       schedule: 4,
-      wait: 2,
     },
   );
   assert.deepEqual(tagHits, {
     extensions: 1,
-    fork: 1,
     listen: 11,
     run: 15,
     schedule: 4,
     timeout: 1,
-    wait: 2,
   });
   assert.deepEqual(buckets.invalid, [
     'invalid__extra-property-in-call.json',
@@ -262,6 +258,9 @@ test('official example suite classifies into adapted, unsupported and invalid bu
     'call-custom-function-inline.json',
     'raise-reusable.json',
     'try-catch-retry-reusable.json',
+    'fork.json',
+    'wait-duration-inline.json',
+    'wait-duration-iso8601.json',
   ]) {
     assert.ok(adapted.includes(name), name);
   }
@@ -434,6 +433,34 @@ test('newly adapted expression, export and control-flow examples execute', async
     assert.equal(whileRun.status, 'completed');
     const whileArgs = whileRun.output as { subscription: { consume: { while: boolean } } };
     assert.equal(whileArgs.subscription.consume.while, true);
+  });
+});
+
+test('newly adapted fork and wait examples execute through injected seams', async () => {
+  await withServer({
+    '/api/v3/alert/nurses': { body: { alerted: 'nurse' } },
+    '/api/v3/alert/doctor': { body: { alerted: 'doctor' } },
+  }, async (captured, tools) => {
+    const alarm = await runFixture('fork', {
+      patient: { fullName: 'Ada' }, room: { number: 7 },
+    }, tools);
+    assert.equal(alarm.status, 'completed');
+    const alarmOutput = alarm.output as Record<string, unknown>;
+    assert.ok(alarmOutput.alerted === 'nurse' || alarmOutput.alerted === 'doctor');
+    assert.ok(captured.length >= 1);
+    assert.deepEqual(
+      (captured[0]!.args.body as Record<string, unknown>),
+      { patientId: 'Ada', room: 7 },
+    );
+    assert.equal(captured[0]!.method, 'PUT');
+
+    const sleeps: number[] = [];
+    const options = { sleep: async (milliseconds: number) => { sleeps.push(milliseconds); } };
+    const inline = await runFixture('wait-duration-inline', {}, tools, options);
+    assert.equal(inline.status, 'completed');
+    const iso = await runFixture('wait-duration-iso8601', {}, tools, options);
+    assert.equal(iso.status, 'completed');
+    assert.deepEqual(sleeps, [30000, 30000]);
   });
 });
 
