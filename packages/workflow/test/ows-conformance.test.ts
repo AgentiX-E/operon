@@ -53,7 +53,8 @@ function httpTool(base: string, captured: CapturedCall[]): GlobalFunction {
   return async (args: Record<string, unknown>, ctx: Record<string, unknown>): Promise<unknown> => {
     const method = String(args.method ?? 'get').toUpperCase();
     const endpoint = isPlain(args.endpoint) ? String(args.endpoint.uri ?? '') : String(args.endpoint ?? '');
-    const input = isPlain(ctx.input) ? ctx.input : {};
+    const context = isPlain(ctx.context) ? ctx.context : {};
+    const input = { ...context, ...(isPlain(ctx.input) ? ctx.input : {}) };
     const substituted = endpoint.replace(/\{([^}]+)\}/g, (match, key: string) =>
       encodeURIComponent(String(input[key] ?? '')) || match);
     const upstream = new URL(substituted);
@@ -207,36 +208,28 @@ test('official example suite classifies into adapted, unsupported and invalid bu
       (err: unknown) => err instanceof WorkflowError && err.code === validation.issues[0]!.code,
     );
   }
-  assert.equal(adapted.length, 23);
+  assert.equal(adapted.length, 32);
   assert.deepEqual(
     Object.fromEntries(Object.entries(buckets).map(([key, list]) => [key, list.length])),
     {
       'catch-retry': 1,
       'catch-retry+use': 1,
-      export: 1,
-      'export+expression': 1,
-      expression: 7,
-      'expression+schedule': 2,
       fork: 1,
       invalid: 2,
       listen: 10,
       'listen+timeout': 1,
       run: 15,
-      schedule: 1,
-      'schedule+set-expression': 1,
+      schedule: 4,
       use: 6,
       wait: 2,
     },
   );
   assert.deepEqual(tagHits, {
     'catch-retry': 2,
-    export: 2,
-    expression: 10,
     fork: 1,
     listen: 11,
     run: 15,
     schedule: 4,
-    'set-expression': 1,
     timeout: 1,
     use: 7,
     wait: 2,
@@ -251,6 +244,15 @@ test('official example suite classifies into adapted, unsupported and invalid bu
     'conditional-task.json',
     'switch-then-string.json',
     'try-catch-then-directive.json',
+    'call-http-endpoint-interpolation.json',
+    'do-multiple.json',
+    'for-inline-array.json',
+    'for-inline-primitive-array.json',
+    'raise-inline.json',
+    'star-wars-homeworld.json',
+    'try-catch-then.json',
+    'call-asyncapi-subscribe-consume-until.json',
+    'call-asyncapi-subscribe-consume-while.json',
   ]) {
     assert.ok(adapted.includes(name), name);
   }
@@ -339,6 +341,76 @@ test('adapted official HTTP examples execute against a real loopback server', as
   });
 });
 
+test('newly adapted expression, export and control-flow examples execute', async () => {
+  await withServer({
+    '/api/people/1': { body: { homeworld: 'https://example.test/planets/1' } },
+    '/planets/1': { body: { name: 'Tatooine' } },
+    '/v2/pet/404': { status: 404, body: { error: 'not found' } },
+  }, async (captured, tools) => {
+    const interpolated = await runFixture('call-http-endpoint-interpolation', { petId: 5 }, tools);
+    assert.equal(interpolated.status, 'completed');
+    assert.equal(captured.at(-1)!.path, '/v2/pet/5');
+
+    const multi = await runFixture('do-multiple', { petId: 3 }, tools);
+    assert.equal(multi.status, 'completed');
+    assert.equal(captured.at(-1)!.path, '/v2/pet/3');
+    assert.equal(captured.at(-1)!.method, 'PUT');
+    assert.equal((captured.at(-1)!.args.body as Record<string, unknown>).status, 'sold');
+
+    const colors = await runFixture('for-inline-array', {}, tools);
+    assert.equal(colors.status, 'completed');
+    assert.equal((colors.output as { processed: unknown[] }).processed.length, 3);
+
+    const numbers = await runFixture('for-inline-primitive-array', {}, tools);
+    assert.equal(numbers.status, 'completed');
+    assert.deepEqual(numbers.output, { sum: 6 });
+
+    const starWars = await runFixture('star-wars-homeworld', { id: 1 }, tools);
+    assert.equal(starWars.status, 'completed');
+    assert.equal(captured.at(-2)!.path, '/api/people/1');
+    assert.equal(captured.at(-1)!.path, '/planets/1');
+    assert.deepEqual(starWars.output, { name: 'Tatooine' });
+    assert.equal(starWars.context.homeworld, 'https://example.test/planets/1');
+
+    const tryCatchThen = await runFixture('try-catch-then', { petId: 404 }, tools);
+    assert.equal(tryCatchThen.status, 'completed');
+    assert.equal(tryCatchThen.events.length, 1);
+    assert.equal(tryCatchThen.events[0]!.type, 'io.swagger.petstore.events.pets.not-found.v1');
+    assert.equal((tryCatchThen.context.error as Record<string, unknown>).type, COMMUNICATION_ERROR);
+    assert.equal(tryCatchThen.trace.some((entry) => entry.task === 'buyPet' && entry.status === 'skipped'), true);
+
+    const raised = await runFixture('raise-inline', {}, tools);
+    assert.equal(raised.status, 'failed');
+    assert.deepEqual(raised.fault, {
+      type: 'https://open-workflow-specification.org/errors/not-implemented',
+      title: 'Not Implemented',
+      status: 500,
+      detail: "The workflow 'raise-not-implemented:0.1.0' is a work in progress and cannot be run yet",
+    });
+
+    const matchInput = {
+      correlationId: 'c1',
+      userId: 'c1',
+      contact: { firstName: 'Ada', lastName: 'Lovelace' },
+      payload: { from: { firstName: 'Ada', lastName: 'Lovelace' } },
+    };
+    const until = await runFixture('call-asyncapi-subscribe-consume-until', matchInput, {
+      asyncapi: (args) => args,
+    });
+    assert.equal(until.status, 'completed');
+    const untilArgs = until.output as { subscription: { filter: boolean; consume: { until: boolean } } };
+    assert.equal(untilArgs.subscription.filter, true);
+    assert.equal(untilArgs.subscription.consume.until, false);
+
+    const whileRun = await runFixture('call-asyncapi-subscribe-consume-while', matchInput, {
+      asyncapi: (args) => args,
+    });
+    assert.equal(whileRun.status, 'completed');
+    const whileArgs = whileRun.output as { subscription: { consume: { while: boolean } } };
+    assert.equal(whileArgs.subscription.consume.while, true);
+  });
+});
+
 test('adapted official function examples execute when hosts inject their tools', async () => {
   const grpc = await runFixture('call-grpc', { user: { preferredDisplayName: 'Ada' } }, {
     grpc: (args, ctx) => ({ args, input: ctx.input }),
@@ -354,6 +426,13 @@ test('adapted official function examples execute when hosts inject their tools',
   const published = (asyncapi.output as Record<string, unknown>).ok as Record<string, unknown>;
   assert.deepEqual(published.message, { payload: { petId: 9 } });
   assert.deepEqual(published.authentication, { bearer: { token: 't' } });
+
+  const catalogUrl = 'https://raw.githubusercontent.com/open-workflow-specification/catalog/main/functions/log/1.0.0/function.yaml';
+  const catalog = await runFixture('call-custom-function-cataloged', {}, {
+    [catalogUrl]: (args) => ({ logged: args }),
+  });
+  assert.equal(catalog.status, 'completed');
+  assert.deepEqual((catalog.output as { logged: Record<string, unknown> }).logged.message, 'Hello, world!');
 
   const missing = await runFixture('call-openapi', {}, {});
   assert.equal(missing.status, 'failed');

@@ -98,15 +98,21 @@ test('task list and task entry structure diagnostics', () => {
     assert.ok(hasIssue(raw, `/do/0/a/${kind}`, WORKFLOW_ERRORS.OWS_UNSUPPORTED, `task kind ${kind} is not supported`));
     assert.deepEqual(validateOpenWorkflowDocument(raw).unsupported, [kind]);
   }
-  assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, input: {} } }]), '/do/0/a/input', WORKFLOW_ERRORS.OWS_UNSUPPORTED, 'task field input'));
-  assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, export: {} } }]), '/do/0/a/export', WORKFLOW_ERRORS.OWS_UNSUPPORTED, 'task field export'));
   assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, metadata: {} } }]), '/do/0/a/metadata', WORKFLOW_ERRORS.OWS_UNSUPPORTED, 'task field metadata'));
   assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, bogus: 1 } }]), '/do/0/a/bogus', WORKFLOW_ERRORS.OWS_INVALID, 'unknown task field bogus'));
+  assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, input: 5 } }]), '/do/0/a/input', WORKFLOW_ERRORS.OWS_INVALID, 'input must be an object'));
+  assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, input: { schema: 5 } } }]), '/do/0/a/input/schema', WORKFLOW_ERRORS.OWS_INVALID, 'input schema must be an object'));
+  assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, input: { bogus: 1 } } }]), '/do/0/a/input/bogus', WORKFLOW_ERRORS.OWS_INVALID, 'unknown input field bogus'));
+  assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, export: 5 } }]), '/do/0/a/export', WORKFLOW_ERRORS.OWS_INVALID, 'export must be an object'));
+  assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, export: { schema: 5 } } }]), '/do/0/a/export/schema', WORKFLOW_ERRORS.OWS_INVALID, 'export schema must be an object'));
+  assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, export: { bogus: 1 } } }]), '/do/0/a/export/bogus', WORKFLOW_ERRORS.OWS_INVALID, 'unknown export field bogus'));
+  assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, export: {} } }]), '/do/0/a/export', WORKFLOW_ERRORS.OWS_INVALID, 'export must declare as'));
+  assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, export: { as: 5 } } }]), '/do/0/a/export/as', WORKFLOW_ERRORS.OWS_INVALID, 'export.as must be a string or object'));
 });
 
 test('set, call and output shapes validate and compile', () => {
-  assert.ok(hasIssue(doc([{ a: { set: '${ .x }' } }]), '/do/0/a/set', WORKFLOW_ERRORS.OWS_UNSUPPORTED, 'direct expression'));
   assert.ok(hasIssue(doc([{ a: { set: 5 } }]), '/do/0/a/set', WORKFLOW_ERRORS.OWS_INVALID, 'object of bindings'));
+  assert.ok(hasIssue(doc([{ a: { set: '${  }' } }]), '/do/0/a/set', WORKFLOW_ERRORS.OWS_EXPRESSION, 'expression is empty'));
   assert.ok(hasIssue(doc([{ a: { set: [1] } }]), '/do/0/a/set', WORKFLOW_ERRORS.OWS_INVALID, 'set must be an object of bindings'));
   assert.ok(hasIssue(doc([{ a: { call: 5 } }]), '/do/0/a/call', WORKFLOW_ERRORS.OWS_INVALID, 'call must name a function'));
   assert.ok(hasIssue(doc([{ a: { call: '' } }]), '/do/0/a/call', WORKFLOW_ERRORS.OWS_INVALID, 'call must name a function'));
@@ -115,6 +121,8 @@ test('set, call and output shapes validate and compile', () => {
   assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, output: 5 } }]), '/do/0/a/output', WORKFLOW_ERRORS.OWS_INVALID, 'output must be an object'));
   assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, output: { as: '.x', extra: 1 } } }]), '/do/0/a/output/extra', WORKFLOW_ERRORS.OWS_INVALID, 'unknown output field'));
   assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, output: {} } }]), '/do/0/a/output', WORKFLOW_ERRORS.OWS_INVALID, 'output must declare as'));
+  assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, output: { as: '.x', schema: 5 } } }]), '/do/0/a/output/schema', WORKFLOW_ERRORS.OWS_INVALID, 'output schema must be an object'));
+  assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, output: { as: 5 } } }]), '/do/0/a/output/as', WORKFLOW_ERRORS.OWS_INVALID, 'as filter must be a string or object'));
   assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, if: 5 } }]), '/do/0/a/if', WORKFLOW_ERRORS.OWS_INVALID, 'expression must be a string'));
 
   const plan = compileOpenWorkflowDocument(doc([
@@ -125,12 +133,12 @@ test('set, call and output shapes validate and compile', () => {
   assert.equal(call.kind, 'call');
   assert.equal(call.target, 'noop');
   assert.equal(call.args.length, 1);
-  assert.deepEqual(call.output, { kind: 'path', base: 'input', segments: ['n'] });
+  assert.deepEqual(call.output, { kind: 'path', base: 'dot', segments: ['n'] });
   const set = plan.tasks[1] as OwsTask & { kind: 'set'; bindings: Array<readonly [string, OwsValue]> };
   const list = set.bindings[0]![1] as OwsValue & { kind: 'array' };
   assert.deepEqual(list.items.map((item) => item.kind), ['literal', 'literal', 'literal', 'literal', 'object']);
   const nested = list.items[4] as OwsValue & { kind: 'object' };
-  assert.deepEqual(nested.entries[0]![1], { kind: 'path', base: 'input', segments: ['k'] });
+  assert.deepEqual(nested.entries[0]![1], { kind: 'path', base: 'dot', segments: ['k'] });
 });
 
 test('value parsing rejects malformed JSON data and interpolation', () => {
@@ -153,11 +161,11 @@ test('value parsing rejects malformed JSON data and interpolation', () => {
 });
 
 test('expression parser accepts the supported jq subset', () => {
-  assert.deepEqual(exprOf('${ .a }'), { kind: 'path', base: 'input', segments: ['a'] });
-  assert.deepEqual(exprOf('${ .a.b[0] }'), { kind: 'path', base: 'input', segments: ['a', 'b', 0] });
-  assert.deepEqual(exprOf('.a'), { kind: 'path', base: 'input', segments: ['a'] });
-  assert.deepEqual(exprOf('${ . }'), { kind: 'path', base: 'input', segments: [] });
-  assert.deepEqual(exprOf('${ .[0] }'), { kind: 'path', base: 'input', segments: [0] });
+  assert.deepEqual(exprOf('${ .a }'), { kind: 'path', base: 'dot', segments: ['a'] });
+  assert.deepEqual(exprOf('${ .a.b[0] }'), { kind: 'path', base: 'dot', segments: ['a', 'b', 0] });
+  assert.deepEqual(exprOf('.a'), { kind: 'path', base: 'dot', segments: ['a'] });
+  assert.deepEqual(exprOf('${ . }'), { kind: 'path', base: 'dot', segments: [] });
+  assert.deepEqual(exprOf('${ .[0] }'), { kind: 'path', base: 'dot', segments: [0] });
   assert.deepEqual(exprOf('${ $input.a }'), { kind: 'path', base: 'input', segments: ['a'] });
   assert.deepEqual(exprOf('${ $context.a }'), { kind: 'path', base: 'context', segments: ['a'] });
   assert.deepEqual(exprOf('${ $error.code }'), { kind: 'path', base: 'context', segments: ['error', 'code'] });
@@ -185,15 +193,12 @@ test('expression parser accepts the supported jq subset', () => {
 test('expression parser reports unsupported syntax with the expression tag', () => {
   const bad: Array<[string, string]> = [
     ['${  }', 'expression is empty'],
-    ['${ .a + 1 }', 'unsupported trailing input + 1'],
     ['${ @ }', 'unsupported token at @'],
     ['${ ( }', 'unexpected end of expression'],
     ['${ ( .a }', 'expected closing parenthesis'],
     ['${ "abc }', 'unterminated string literal'],
     ['${ "abc\\}', 'unterminated escape'],
-    ['${ "a\\( .x )" }', 'string interpolation is not supported'],
     ['${ ..a }', 'descendant paths are not supported'],
-    ['${ .a[] }', 'unsupported bracket selector'],
     ['${ .a[0 }', 'expected closing bracket'],
     ['${ .a. }', 'expected path segment'],
     ['${ $ }', 'expected identifier after $'],
@@ -201,7 +206,7 @@ test('expression parser reports unsupported syntax with the expression tag', () 
     ['${ .a == 1 andy }', 'unsupported trailing input andy'],
     ['${ truex }', 'unsupported token at t'],
   ];
-  for (const name of ['workflow', 'secrets', 'task', 'runtime', 'authorization', 'output']) {
+  for (const name of ['secrets', 'task', 'runtime', 'authorization', 'output']) {
     bad.push([`\${ $${name} }`, `unsupported runtime argument $${name}`]);
   }
   for (const [raw, fragment] of bad) {
@@ -295,7 +300,7 @@ test('try, for, emit, raise and nested do validation', () => {
   const guarded = compileOpenWorkflowDocument(doc([{ f: { for: { each: 'x', in: '.xs', at: 'i', while: '.ok' }, do: [] } }]));
   const guardedTask = guarded.tasks[0] as OwsTask & { kind: 'for'; at: string | null; guard: OwsExpr | null };
   assert.equal(guardedTask.at, 'i');
-  assert.deepEqual(guardedTask.guard, { kind: 'path', base: 'input', segments: ['ok'] });
+  assert.deepEqual(guardedTask.guard, { kind: 'path', base: 'dot', segments: ['ok'] });
 
   assert.ok(hasIssue(doc([{ e: { emit: 5 } }]), '/do/0/e/emit/event', WORKFLOW_ERRORS.OWS_INVALID, 'must declare an event object'));
   assert.ok(hasIssue(doc([{ e: { emit: { event: 5 } } }]), '/do/0/e/emit/event', WORKFLOW_ERRORS.OWS_INVALID, 'must declare an event object'));
@@ -327,7 +332,7 @@ test('try, for, emit, raise and nested do validation', () => {
   const raiseTask = raised.tasks[0] as OwsTask & { kind: 'raise'; status: number; title: string; detail: OwsValue | null };
   assert.equal(raiseTask.status, 500);
   assert.equal(raiseTask.title, 'E');
-  assert.deepEqual(raiseTask.detail, { kind: 'path', base: 'input', segments: ['why'] });
+  assert.deepEqual(raiseTask.detail, { kind: 'path', base: 'dot', segments: ['why'] });
   const titled = compileOpenWorkflowDocument(doc([
     { r: { raise: { error: { type: 'E', status: 418, title: 'Teapot' } } } },
   ]));

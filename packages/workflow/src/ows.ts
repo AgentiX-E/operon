@@ -9,8 +9,11 @@
 //
 //   supported kinds : call, do, emit, for, raise, set, switch, try
 //   flow directives : continue, exit, end, <task name in the same scope>
-//   expressions     : paths, literals, comparisons, `and`/`or`/`not`, parentheses
-//   data flow       : task input chaining, `output.as` transforms, context writes
+//   expressions     : jq stream subset -- paths, `[]` iteration, literals,
+//                     string interpolation, object/array constructors, pipes,
+//                     comma, comparisons, `and`/`or`/`not`, `+`/`-`, length/error
+//   data flow       : input.from filters, output.as transforms, export context
+//                     writes, direct-expression set, task input chaining
 //
 // Expressions evaluate with jq null-on-missing semantics: a missing member or
 // out-of-range index yields JSON null rather than a fault. Every task is
@@ -40,8 +43,10 @@ export interface OwsValidation {
   readonly unsupported: readonly string[];
 }
 
-export type OwsBinaryOp = '==' | '!=' | '<' | '<=' | '>' | '>=' | 'and' | 'or';
-export type OwsPathBase = 'input' | 'context';
+export type OwsBinaryOp = '==' | '!=' | '<' | '<=' | '>' | '>=' | 'and' | 'or' | '+' | '-';
+export type OwsPathBase = 'dot' | 'input' | 'context' | 'workflow';
+// `null` is a wildcard/iteration segment (`[]`); strings and numbers select members.
+export type OwsPathSegment = string | number | null;
 
 export interface OwsLiteralExpr {
   readonly kind: 'literal';
@@ -50,7 +55,27 @@ export interface OwsLiteralExpr {
 export interface OwsPathExpr {
   readonly kind: 'path';
   readonly base: OwsPathBase;
-  readonly segments: readonly (string | number)[];
+  readonly segments: readonly OwsPathSegment[];
+}
+export interface OwsStringExpr {
+  readonly kind: 'string';
+  readonly parts: readonly (string | OwsExpr)[];
+}
+export interface OwsObjectExpr {
+  readonly kind: 'object-expr';
+  readonly entries: readonly (readonly [string, OwsExpr])[];
+}
+export interface OwsArrayExpr {
+  readonly kind: 'array-expr';
+  readonly items: readonly OwsExpr[];
+}
+export interface OwsCallExpr {
+  readonly kind: 'call';
+  readonly name: 'length' | 'error';
+  readonly args: readonly OwsExpr[];
+}
+export interface OwsEmptyExpr {
+  readonly kind: 'empty';
 }
 export interface OwsNotExpr {
   readonly kind: 'not';
@@ -62,7 +87,19 @@ export interface OwsBinaryExpr {
   readonly left: OwsExpr;
   readonly right: OwsExpr;
 }
-export type OwsExpr = OwsLiteralExpr | OwsPathExpr | OwsNotExpr | OwsBinaryExpr;
+export interface OwsPipeExpr {
+  readonly kind: 'pipe';
+  readonly left: OwsExpr;
+  readonly right: OwsExpr;
+}
+export interface OwsCommaExpr {
+  readonly kind: 'comma';
+  readonly left: OwsExpr;
+  readonly right: OwsExpr;
+}
+export type OwsExpr =
+  | OwsLiteralExpr | OwsPathExpr | OwsStringExpr | OwsObjectExpr | OwsArrayExpr
+  | OwsCallExpr | OwsEmptyExpr | OwsNotExpr | OwsBinaryExpr | OwsPipeExpr | OwsCommaExpr;
 
 export interface OwsObjectValue {
   readonly kind: 'object';
@@ -80,16 +117,28 @@ export type OwsFlow =
   | { readonly kind: 'end' }
   | { readonly kind: 'jump'; readonly target: string };
 
+export interface OwsInput {
+  readonly schema: unknown;
+  readonly from: OwsValue | null;
+}
+export interface OwsExport {
+  readonly as: OwsValue;
+  readonly merge: boolean;
+}
+
 export interface OwsTaskBase {
   readonly name: string;
   readonly when: OwsExpr | null;
   readonly then: OwsFlow | null;
   readonly output: OwsValue | null;
+  readonly input: OwsInput | null;
+  readonly export: OwsExport | null;
 }
 
 export interface OwsSetTask extends OwsTaskBase {
   readonly kind: 'set';
   readonly bindings: readonly (readonly [string, OwsValue])[];
+  readonly direct: OwsExpr | null;
 }
 export interface OwsCallTask extends OwsTaskBase {
   readonly kind: 'call';
@@ -239,6 +288,8 @@ function expressionIssue(ctx: ParseContext, path: string, message: string): void
 
 const IDENT_START = /[A-Za-z_]/;
 const IDENT_CHAR = /[A-Za-z0-9_-]/;
+const BUILTIN_NAMES = new Set(['length', 'error']);
+const RESERVED_ARGUMENTS = new Set(['secrets', 'task', 'runtime', 'authorization', 'output']);
 
 class ExprParser {
   private pos = 0;
@@ -249,7 +300,7 @@ class ExprParser {
   }
 
   parse(): OwsExpr {
-    const expr = this.parseOr();
+    const expr = this.parsePipe();
     this.skipSpace();
     if (this.pos !== this.text.length) {
       throw new ExprSyntax(`unsupported trailing input ${this.text.slice(this.pos)}`);
@@ -273,6 +324,38 @@ class ExprParser {
     return true;
   }
 
+  private parsePipe(): OwsExpr {
+    let left = this.parseComma();
+    for (;;) {
+      this.skipSpace();
+      if (this.peek() !== '|') return left;
+      this.pos += 1;
+      left = { kind: 'pipe', left, right: this.parseComma() };
+    }
+  }
+
+  // Pipe-only expression used for object member values, where a comma separates
+  // members instead of producing a stream.
+  private parsePipeOnly(): OwsExpr {
+    let left = this.parseOr();
+    for (;;) {
+      this.skipSpace();
+      if (this.peek() !== '|') return left;
+      this.pos += 1;
+      left = { kind: 'pipe', left, right: this.parseOr() };
+    }
+  }
+
+  private parseComma(): OwsExpr {
+    let left = this.parseOr();
+    for (;;) {
+      this.skipSpace();
+      if (this.peek() !== ',') return left;
+      this.pos += 1;
+      left = { kind: 'comma', left, right: this.parseOr() };
+    }
+  }
+
   private parseOr(): OwsExpr {
     let left = this.parseAnd();
     for (;;) {
@@ -292,15 +375,26 @@ class ExprParser {
   }
 
   private parseCompare(): OwsExpr {
-    const left = this.parseUnary();
+    const left = this.parseAdd();
     this.skipSpace();
     for (const op of ['==', '!=', '<=', '>=', '<', '>'] as const) {
       if (this.text.startsWith(op, this.pos)) {
         this.pos += op.length;
-        return { kind: 'binary', op, left, right: this.parseUnary() };
+        return { kind: 'binary', op, left, right: this.parseAdd() };
       }
     }
     return left;
+  }
+
+  private parseAdd(): OwsExpr {
+    let left = this.parseUnary();
+    for (;;) {
+      this.skipSpace();
+      const ch = this.peek();
+      if (ch !== '+' && ch !== '-') return left;
+      this.pos += 1;
+      left = { kind: 'binary', op: ch, left, right: this.parseUnary() };
+    }
   }
 
   private parseUnary(): OwsExpr {
@@ -318,42 +412,178 @@ class ExprParser {
     if (ch === '') throw new ExprSyntax('unexpected end of expression');
     if (ch === '(') {
       this.pos += 1;
-      const inner = this.parseOr();
+      const inner = this.parsePipe();
       this.skipSpace();
       if (this.peek() !== ')') throw new ExprSyntax('expected closing parenthesis');
       this.pos += 1;
       return inner;
     }
-    if (ch === '"' || ch === "'") return { kind: 'literal', value: this.readString() };
+    if (ch === '{') return this.parseObjectExpr();
+    if (ch === '[') return this.parseArrayExpr();
+    if (ch === '"' || ch === "'") return this.readStringExpr();
     if (ch === '.' || ch === '$') return this.parsePath();
     if (this.keyword('true')) return { kind: 'literal', value: true };
     if (this.keyword('false')) return { kind: 'literal', value: false };
     if (this.keyword('null')) return { kind: 'literal', value: null };
+    if (this.keyword('empty')) return { kind: 'empty' };
     const number = /^-?\d+(?:\.\d+)?/.exec(this.text.slice(this.pos));
     if (number !== null) {
       this.pos += number[0].length;
       return { kind: 'literal', value: Number(number[0]) };
     }
+    if (IDENT_START.test(ch)) return this.parseBuiltinCall();
     throw new ExprSyntax(`unsupported token at ${ch}`);
   }
 
-  private readString(): string {
-    const quote = this.text[this.pos]!;
-    this.pos += 1;
-    let out = '';
-    while (this.pos < this.text.length) {
-      const ch = this.text[this.pos]!;
+  private parseBuiltinCall(): OwsExpr {
+    const ch = this.peek();
+    const name = this.readIdent();
+    if (!BUILTIN_NAMES.has(name)) throw new ExprSyntax(`unsupported token at ${ch}`);
+    this.skipSpace();
+    const args: OwsExpr[] = [];
+    if (this.peek() === '(') {
       this.pos += 1;
-      if (ch === quote) return out;
-      if (ch === '\\') {
-        if (this.pos >= this.text.length) throw new ExprSyntax('unterminated escape');
-        const escaped = this.text[this.pos]!;
-        if (escaped === '(') throw new ExprSyntax('string interpolation is not supported');
-        out += escaped;
+      this.skipSpace();
+      if (this.peek() === ')') {
+        this.pos += 1;
+      } else {
+        for (;;) {
+          args.push(this.parseOr());
+          this.skipSpace();
+          if (this.peek() === ',') {
+            this.pos += 1;
+            continue;
+          }
+          if (this.peek() !== ')') throw new ExprSyntax('expected closing parenthesis');
+          this.pos += 1;
+          break;
+        }
+      }
+    }
+    if (name === 'length' && args.length !== 0) throw new ExprSyntax('length takes no arguments');
+    if (name === 'error' && args.length > 1) throw new ExprSyntax('error takes at most one argument');
+    return { kind: 'call', name: name as 'length' | 'error', args };
+  }
+
+  private parseObjectExpr(): OwsExpr {
+    this.pos += 1;
+    this.skipSpace();
+    if (this.peek() === '}') {
+      this.pos += 1;
+      return { kind: 'object-expr', entries: [] };
+    }
+    const entries: Array<readonly [string, OwsExpr]> = [];
+    for (;;) {
+      this.skipSpace();
+      let key: string;
+      if (this.peek() === '"' || this.peek() === "'") {
+        const keyExpr = this.readStringExpr();
+        if (keyExpr.kind !== 'literal' || typeof keyExpr.value !== 'string') {
+          throw new ExprSyntax('object keys cannot use interpolation');
+        }
+        key = keyExpr.value;
+      } else {
+        key = this.readIdent();
+        if (key === '') throw new ExprSyntax('expected object key');
+      }
+      this.skipSpace();
+      if (this.peek() !== ':') throw new ExprSyntax('expected object key separator');
+      this.pos += 1;
+      entries.push([key, this.parsePipeOnly()]);
+      this.skipSpace();
+      const next = this.peek();
+      if (next === ',') {
         this.pos += 1;
         continue;
       }
-      out += ch;
+      if (next === '}') {
+        this.pos += 1;
+        break;
+      }
+      throw new ExprSyntax('expected closing brace');
+    }
+    return { kind: 'object-expr', entries };
+  }
+
+  private parseArrayExpr(): OwsExpr {
+    this.pos += 1;
+    this.skipSpace();
+    if (this.peek() === ']') {
+      this.pos += 1;
+      return { kind: 'array-expr', items: [] };
+    }
+    const inner = this.parsePipe();
+    this.skipSpace();
+    if (this.peek() !== ']') throw new ExprSyntax('expected closing bracket');
+    this.pos += 1;
+    return { kind: 'array-expr', items: [inner] };
+  }
+
+  private readStringExpr(): OwsExpr {
+    const quote = this.text[this.pos]!;
+    this.pos += 1;
+    const parts: Array<string | OwsExpr> = [];
+    let buffer = '';
+    const flush = (): void => {
+      if (buffer !== '') {
+        parts.push(buffer);
+        buffer = '';
+      }
+    };
+    while (this.pos < this.text.length) {
+      const ch = this.text[this.pos]!;
+      this.pos += 1;
+      if (ch === quote) {
+        flush();
+        if (parts.length === 0) return { kind: 'literal', value: '' };
+        if (parts.length === 1 && typeof parts[0] === 'string') {
+          return { kind: 'literal', value: parts[0] };
+        }
+        return { kind: 'string', parts };
+      }
+      if (ch === '\\') {
+        if (this.pos >= this.text.length) throw new ExprSyntax('unterminated escape');
+        if (this.text[this.pos] === '(') {
+          this.pos += 1;
+          const start = this.pos;
+          let depth = 1;
+          let innerQuote: string | null = null;
+          while (this.pos < this.text.length) {
+            const current = this.text[this.pos]!;
+            if (innerQuote !== null) {
+              if (current === '\\') {
+                this.pos += 2;
+                continue;
+              }
+              if (current === innerQuote) innerQuote = null;
+              this.pos += 1;
+              continue;
+            }
+            if (current === '"' || current === "'") {
+              innerQuote = current;
+              this.pos += 1;
+              continue;
+            }
+            if (current === '(') depth += 1;
+            if (current === ')') {
+              depth -= 1;
+              if (depth === 0) break;
+            }
+            this.pos += 1;
+          }
+          if (depth !== 0) throw new ExprSyntax('unterminated string interpolation');
+          const inner = this.text.slice(start, this.pos);
+          this.pos += 1;
+          if (inner.trim() === '') throw new ExprSyntax('empty string interpolation');
+          flush();
+          parts.push(new ExprParser(inner).parse());
+          continue;
+        }
+        buffer += this.text[this.pos]!;
+        this.pos += 1;
+        continue;
+      }
+      buffer += ch;
     }
     throw new ExprSyntax('unterminated string literal');
   }
@@ -375,25 +605,25 @@ class ExprParser {
       if (this.text.startsWith('.', this.pos)) throw new ExprSyntax('descendant paths are not supported');
       const ch = this.peek();
       if (ch !== '[' && !IDENT_START.test(ch)) {
-        return { kind: 'path', base: 'input', segments: [] };
+        return { kind: 'path', base: 'dot', segments: [] };
       }
-      return { kind: 'path', base: 'input', segments: this.parseSegments(true) };
+      return { kind: 'path', base: 'dot', segments: this.parseSegments(true) };
     }
     this.pos += 1;
     const name = this.readIdent();
     if (name === '') throw new ExprSyntax('expected identifier after $');
-    if (name === 'workflow' || name === 'secrets' || name === 'task' || name === 'runtime'
-      || name === 'authorization' || name === 'output') {
+    if (RESERVED_ARGUMENTS.has(name)) {
       throw new ExprSyntax(`unsupported runtime argument $${name}`);
     }
     const suffix = this.parseSegments(false);
     if (name === 'input') return { kind: 'path', base: 'input', segments: suffix };
     if (name === 'context') return { kind: 'path', base: 'context', segments: suffix };
+    if (name === 'workflow') return { kind: 'path', base: 'workflow', segments: suffix };
     return { kind: 'path', base: 'context', segments: [name, ...suffix] };
   }
 
-  private parseSegments(start: boolean): (string | number)[] {
-    const segments: (string | number)[] = [];
+  private parseSegments(start: boolean): OwsPathSegment[] {
+    const segments: OwsPathSegment[] = [];
     let expectName = start;
     for (;;) {
       const ch = this.peek();
@@ -404,6 +634,12 @@ class ExprParser {
       }
       if (ch === '[') {
         this.pos += 1;
+        if (this.peek() === ']') {
+          this.pos += 1;
+          segments.push(null);
+          expectName = false;
+          continue;
+        }
         const index = /^\d+/.exec(this.text.slice(this.pos));
         if (index === null) throw new ExprSyntax('unsupported bracket selector');
         this.pos += index[0].length;
@@ -516,15 +752,24 @@ interface TaskItem {
   readonly path: string;
 }
 
-const SHARED_FIELDS = new Set<string>(['if', 'then', 'output']);
+const SHARED_FIELDS = new Set<string>(['if', 'then', 'output', 'input', 'export']);
 const UNSUPPORTED_FIELDS: Readonly<Record<string, string>> = {
-  input: 'task-input',
-  export: 'export',
   metadata: 'metadata',
 };
 
+function baseDefaults(): OwsTaskBase {
+  return { name: '', when: null, then: null, output: null, input: null, export: null };
+}
+
 function placeholder(name: string): OwsTask {
-  return { kind: 'do', name, when: null, then: null, output: null, tasks: [] };
+  return { kind: 'do', ...baseDefaults(), name, tasks: [] };
+}
+
+function parseAsFilter(raw: unknown, path: string, ctx: ParseContext): OwsValue | null {
+  if (typeof raw === 'string') return parseOwsExprText(raw, path, ctx);
+  if (isPlain(raw)) return { kind: 'object', entries: parseValueMap(raw, path, ctx) };
+  invalid(ctx, path, 'as filter must be a string or object');
+  return null;
 }
 
 function parseOutput(raw: unknown, path: string, ctx: ParseContext): OwsValue | null {
@@ -533,20 +778,62 @@ function parseOutput(raw: unknown, path: string, ctx: ParseContext): OwsValue | 
     return null;
   }
   for (const key of Object.keys(raw)) {
-    if (key !== 'as') invalid(ctx, `${path}/${key}`, `unknown output field ${key}`);
+    if (key !== 'as' && key !== 'schema') invalid(ctx, `${path}/${key}`, `unknown output field ${key}`);
   }
+  if ('schema' in raw && !isPlain(raw.schema)) invalid(ctx, `${path}/schema`, 'output schema must be an object');
   if (!('as' in raw)) {
     invalid(ctx, path, 'output must declare as');
     return null;
   }
-  return parseValue(raw.as, `${path}/as`, ctx);
+  return parseAsFilter(raw.as, `${path}/as`, ctx);
 }
 
-function parseCommon(item: TaskItem, names: ReadonlySet<string>, ctx: ParseContext): {
-  when: OwsExpr | null;
-  then: OwsFlow | null;
-  output: OwsValue | null;
-} {
+function parseInputField(raw: unknown, path: string, ctx: ParseContext): OwsInput | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'input must be an object');
+    return null;
+  }
+  let schema: unknown = null;
+  for (const key of Object.keys(raw)) {
+    if (key === 'schema') {
+      if (!isPlain(raw.schema)) invalid(ctx, `${path}/schema`, 'input schema must be an object');
+      else schema = raw.schema;
+    } else if (key !== 'from') {
+      invalid(ctx, `${path}/${key}`, `unknown input field ${key}`);
+    }
+  }
+  const from = raw.from === undefined ? null : parseAsFilter(raw.from, `${path}/from`, ctx);
+  return { schema, from };
+}
+
+function parseExportField(raw: unknown, path: string, ctx: ParseContext): OwsExport | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'export must be an object');
+    return null;
+  }
+  for (const key of Object.keys(raw)) {
+    if (key !== 'as' && key !== 'schema') invalid(ctx, `${path}/${key}`, `unknown export field ${key}`);
+  }
+  if ('schema' in raw && !isPlain(raw.schema)) invalid(ctx, `${path}/schema`, 'export schema must be an object');
+  if (!('as' in raw)) {
+    invalid(ctx, path, 'export must declare as');
+    return null;
+  }
+  if (typeof raw.as === 'string') {
+    const as = parseOwsExprText(raw.as, `${path}/as`, ctx);
+    return as === null ? null : { as, merge: false };
+  }
+  if (isPlain(raw.as)) {
+    return {
+      as: { kind: 'object', entries: parseValueMap(raw.as, `${path}/as`, ctx) },
+      merge: true,
+    };
+  }
+  invalid(ctx, `${path}/as`, 'export.as must be a string or object');
+  return null;
+}
+
+function parseCommon(item: TaskItem, names: ReadonlySet<string>, ctx: ParseContext): Omit<OwsTaskBase, 'name'> {
   const { body, path } = item;
   let when: OwsExpr | null = null;
   if (body.if !== undefined) when = parseExpressionField(body.if, `${path}/if`, ctx);
@@ -554,7 +841,11 @@ function parseCommon(item: TaskItem, names: ReadonlySet<string>, ctx: ParseConte
   if (body.then !== undefined) then = parseFlow(body.then, `${path}/then`, names, ctx);
   let output: OwsValue | null = null;
   if (body.output !== undefined) output = parseOutput(body.output, `${path}/output`, ctx);
-  return { when, then, output };
+  let input: OwsInput | null = null;
+  if (body.input !== undefined) input = parseInputField(body.input, `${path}/input`, ctx);
+  let exported: OwsExport | null = null;
+  if (body.export !== undefined) exported = parseExportField(body.export, `${path}/export`, ctx);
+  return { when, then, output, input, export: exported };
 }
 
 function parseSwitch(body: Record<string, unknown>, path: string, names: ReadonlySet<string>, ctx: ParseContext): OwsSwitchTask {
@@ -563,7 +854,7 @@ function parseSwitch(body: Record<string, unknown>, path: string, names: Readonl
   let fallback: OwsFlow | null = null;
   if (!Array.isArray(raw) || raw.length === 0) {
     invalid(ctx, `${path}/switch`, 'switch must be a non-empty array of cases');
-    return { kind: 'switch', name: '', when: null, then: null, output: null, cases, fallback };
+    return { ...baseDefaults(), kind: 'switch', cases, fallback };
   }
   raw.forEach((item, index) => {
     const at = `${path}/switch/${index}`;
@@ -598,7 +889,7 @@ function parseSwitch(body: Record<string, unknown>, path: string, names: Readonl
     }
     if (when !== null) cases.push({ when, then });
   });
-  return { kind: 'switch', name: '', when: null, then: null, output: null, cases, fallback };
+  return { ...baseDefaults(), kind: 'switch', cases, fallback };
 }
 
 function parseCatch(raw: unknown, path: string, names: ReadonlySet<string>, ctx: ParseContext): OwsCatch | null {
@@ -688,14 +979,14 @@ function parseTask(item: TaskItem, names: ReadonlySet<string>, ctx: ParseContext
   switch (supported) {
     case 'set': {
       if (typeof body.set === 'string') {
-        unsupported(ctx, `${path}/set`, 'set-expression', 'set with a direct expression is not supported');
-        return placeholder(name);
+        const direct = parseOwsExprText(body.set, `${path}/set`, ctx);
+        return { kind: 'set', ...base, bindings: [], direct };
       }
       if (!isPlain(body.set)) {
         invalid(ctx, `${path}/set`, 'set must be an object of bindings');
         return placeholder(name);
       }
-      return { kind: 'set', ...base, bindings: parseValueMap(body.set, `${path}/set`, ctx) };
+      return { kind: 'set', ...base, bindings: parseValueMap(body.set, `${path}/set`, ctx), direct: null };
     }
     case 'call': {
       if (typeof body.call !== 'string' || body.call === '') {
@@ -909,11 +1200,32 @@ export function compileOpenWorkflowDocument(raw: unknown): OwsCompiled {
 
 interface EvalScope {
   readonly input: unknown;
+  readonly dot: unknown;
   readonly context: Record<string, unknown>;
+  readonly workflow: Record<string, unknown>;
+}
+
+function exprError(message: string): never {
+  const err = new WorkflowError(WORKFLOW_ERRORS.OWS_EXPRESSION, message);
+  err.status = 400;
+  throw err;
 }
 
 function truthy(value: unknown): boolean {
   return value !== false && value !== null && value !== undefined;
+}
+
+function collapse(values: readonly unknown[]): unknown {
+  if (values.length === 0) return null;
+  if (values.length === 1) return values[0];
+  return [...values];
+}
+
+function jqToString(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value === null || value === undefined) return 'null';
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return JSON.stringify(value);
 }
 
 function rel(left: unknown, right: unknown, op: string): boolean {
@@ -928,36 +1240,128 @@ function rel(left: unknown, right: unknown, op: string): boolean {
   return a >= b;
 }
 
-function evalExpr(expr: OwsExpr, scope: EvalScope): unknown {
+function plus(left: unknown, right: unknown): unknown {
+  if (left === null) return right;
+  if (right === null) return left;
+  if (typeof left === 'number' && typeof right === 'number') return left + right;
+  if (typeof left === 'string' && typeof right === 'string') return left + right;
+  if (Array.isArray(left) && Array.isArray(right)) return [...left, ...right];
+  if (isPlain(left) && isPlain(right)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(left)) setOwn(out, key, value);
+    for (const [key, value] of Object.entries(right)) setOwn(out, key, value);
+    return out;
+  }
+  return exprError('operator + requires matching numbers, strings, arrays, objects or null');
+}
+
+function minus(left: unknown, right: unknown): unknown {
+  if (typeof left === 'number' && typeof right === 'number') return left - right;
+  return exprError('operator - requires numbers');
+}
+
+function pathBase(base: OwsPathBase, scope: EvalScope): unknown {
+  switch (base) {
+    case 'dot': return scope.dot;
+    case 'input': return scope.input;
+    case 'context': return scope.context;
+    case 'workflow': return scope.workflow;
+  }
+}
+
+function evalPathStream(expr: OwsPathExpr, scope: EvalScope): unknown[] {
+  const initial = pathBase(expr.base, scope);
+  let values: unknown[] = [initial === undefined ? null : initial];
+  for (const segment of expr.segments) {
+    const next: unknown[] = [];
+    for (const value of values) {
+      if (segment === null) {
+        if (Array.isArray(value)) next.push(...value);
+        else if (isPlain(value)) next.push(...Object.values(value));
+        else exprError(`cannot iterate over ${value === null ? 'null' : typeof value}`);
+      } else if (typeof segment === 'number') {
+        if (Array.isArray(value) && segment < value.length) next.push(value[segment] ?? null);
+        else next.push(null);
+      } else if (isPlain(value) && Object.hasOwn(value, segment)) {
+        const member = value[segment];
+        next.push(member === undefined ? null : member);
+      } else {
+        next.push(null);
+      }
+    }
+    values = next;
+  }
+  return values;
+}
+
+function evalStream(expr: OwsExpr, scope: EvalScope): unknown[] {
   switch (expr.kind) {
     case 'literal':
-      return expr.value;
-    case 'path': {
-      let current: unknown = expr.base === 'input' ? scope.input : scope.context;
-      for (const segment of expr.segments) {
-        if (typeof segment === 'number') {
-          if (!Array.isArray(current) || segment >= current.length) return null;
-          current = current[segment];
-        } else {
-          if (!isPlain(current) || !Object.hasOwn(current, segment)) return null;
-          current = current[segment];
-        }
-        if (current === undefined) return null;
+      return [expr.value];
+    case 'path':
+      return evalPathStream(expr, scope);
+    case 'empty':
+      return [];
+    case 'string': {
+      let out = '';
+      for (const part of expr.parts) {
+        out += typeof part === 'string' ? part : jqToString(evalExpr(part, scope));
       }
-      return current === undefined ? null : current;
+      return [out];
+    }
+    case 'object-expr': {
+      const out: Record<string, unknown> = {};
+      for (const [key, item] of expr.entries) setOwn(out, key, evalExpr(item, scope));
+      return [out];
+    }
+    case 'array-expr': {
+      const out: unknown[] = [];
+      for (const item of expr.items) out.push(...evalStream(item, scope));
+      return [out];
+    }
+    case 'call': {
+      if (expr.name === 'length') {
+        const input = scope.dot;
+        if (typeof input === 'string') return [input.length];
+        if (Array.isArray(input)) return [input.length];
+        if (isPlain(input)) return [Object.keys(input).length];
+        if (input === null || input === undefined) return [0];
+        return exprError('length requires a string, array, object or null');
+      }
+      if (expr.args.length === 0) return exprError(jqToString(scope.dot));
+      return exprError(jqToString(evalExpr(expr.args[0]!, scope)));
     }
     case 'not':
-      return !truthy(evalExpr(expr.operand, scope));
+      return [!truthy(evalExpr(expr.operand, scope))];
     case 'binary': {
-      if (expr.op === 'and') return truthy(evalExpr(expr.left, scope)) && truthy(evalExpr(expr.right, scope));
-      if (expr.op === 'or') return truthy(evalExpr(expr.left, scope)) || truthy(evalExpr(expr.right, scope));
+      if (expr.op === 'and') {
+        return [truthy(evalExpr(expr.left, scope)) && truthy(evalExpr(expr.right, scope))];
+      }
+      if (expr.op === 'or') {
+        return [truthy(evalExpr(expr.left, scope)) || truthy(evalExpr(expr.right, scope))];
+      }
       const left = evalExpr(expr.left, scope);
       const right = evalExpr(expr.right, scope);
-      if (expr.op === '==') return hash(left) === hash(right);
-      if (expr.op === '!=') return hash(left) !== hash(right);
-      return rel(left, right, expr.op);
+      if (expr.op === '==') return [hash(left) === hash(right)];
+      if (expr.op === '!=') return [hash(left) !== hash(right)];
+      if (expr.op === '+') return [plus(left, right)];
+      if (expr.op === '-') return [minus(left, right)];
+      return [rel(left, right, expr.op)];
     }
+    case 'pipe': {
+      const out: unknown[] = [];
+      for (const value of evalStream(expr.left, scope)) {
+        out.push(...evalStream(expr.right, { ...scope, dot: value }));
+      }
+      return out;
+    }
+    case 'comma':
+      return [...evalStream(expr.left, scope), ...evalStream(expr.right, scope)];
   }
+}
+
+function evalExpr(expr: OwsExpr, scope: EvalScope): unknown {
+  return collapse(evalStream(expr, scope));
 }
 
 function evalValue(value: OwsValue, scope: EvalScope): unknown {
@@ -974,6 +1378,7 @@ function evalValue(value: OwsValue, scope: EvalScope): unknown {
 
 interface RunInternal {
   readonly context: Record<string, unknown>;
+  readonly workflow: Record<string, unknown>;
   readonly events: OwsEvent[];
   readonly trace: OwsTraceEntry[];
   readonly functions: FunctionRegistry;
@@ -984,6 +1389,15 @@ interface RunInternal {
 interface ScopeOutcome {
   readonly output: unknown;
   readonly flow: 'return' | 'end';
+}
+
+function scopeFor(run: RunInternal, input: unknown, ...rest: [] | [unknown]): EvalScope {
+  return {
+    input,
+    dot: rest.length === 0 ? input : rest[0],
+    context: run.context,
+    workflow: run.workflow,
+  };
 }
 
 function handlerFor(functions: FunctionRegistry, name: string): GlobalFunction | null {
@@ -1019,9 +1433,16 @@ async function executeTask(
   run: RunInternal,
   path: string,
 ): Promise<{ readonly raw: unknown; readonly flow: OwsFlow | null }> {
-  const scope: EvalScope = { input, context: run.context };
+  const scope = scopeFor(run, input);
   switch (task.kind) {
     case 'set': {
+      if (task.direct !== null) {
+        const value = evalExpr(task.direct, scope);
+        if (isPlain(value)) {
+          for (const [key, item] of Object.entries(value)) setOwn(run.context, key, item);
+        }
+        return { raw: value, flow: null };
+      }
       const out: Record<string, unknown> = {};
       for (const [key, value] of task.bindings) {
         const resolved = evalValue(value, scope);
@@ -1074,15 +1495,17 @@ async function executeTask(
         throw new WorkflowError(WORKFLOW_ERRORS.OWS_RUNTIME, 'for.in must evaluate to an array', { path });
       }
       let out: unknown = input;
+      const atName = task.at ?? 'index';
       for (let index = 0; index < items.length; index += 1) {
         if (task.guard !== null) {
           const probe: Record<string, unknown> = { ...run.context };
           setOwn(probe, task.each, items[index]);
-          if (task.at !== null) setOwn(probe, task.at, index);
-          if (!truthy(evalExpr(task.guard, { input: out, context: probe }))) break;
+          setOwn(probe, atName, index);
+          const guardScope: EvalScope = { ...scope, input: out, dot: out, context: probe };
+          if (!truthy(evalExpr(task.guard, guardScope))) break;
         }
         setOwn(run.context, task.each, items[index]);
-        if (task.at !== null) setOwn(run.context, task.at, index);
+        setOwn(run.context, atName, index);
         const outcome = await runScope(task.tasks, out, run, `${path}/${task.name}`);
         out = outcome.output;
         if (outcome.flow === 'end') return { raw: out, flow: { kind: 'end' } };
@@ -1106,6 +1529,17 @@ async function executeTask(
   }
 }
 
+function applyExport(exported: OwsExport, value: unknown, taskInput: unknown, run: RunInternal): void {
+  const result = evalValue(exported.as, { input: taskInput, dot: value, context: run.context, workflow: run.workflow });
+  if (!isPlain(result)) {
+    throw new WorkflowError(WORKFLOW_ERRORS.OWS_RUNTIME, 'export.as must evaluate to an object', {});
+  }
+  if (!exported.merge) {
+    for (const key of Object.keys(run.context)) delete run.context[key];
+  }
+  for (const [key, item] of Object.entries(result)) setOwn(run.context, key, item);
+}
+
 async function runScope(
   tasks: readonly OwsTask[],
   startInput: unknown,
@@ -1122,7 +1556,7 @@ async function runScope(
       });
     }
     const task = tasks[pc]!;
-    const skipped = task.when !== null && !truthy(evalExpr(task.when, { input, context: run.context }));
+    const skipped = task.when !== null && !truthy(evalExpr(task.when, scopeFor(run, input)));
     if (skipped) {
       // A skipped task passes its input through and continues; its `then`
       // directive belongs to the executed path only.
@@ -1130,16 +1564,21 @@ async function runScope(
       pc += 1;
       continue;
     }
+    const taskInput = task.input === null || task.input.from === null
+      ? input
+      : evalValue(task.input.from, scopeFor(run, input));
     let result: { readonly raw: unknown; readonly flow: OwsFlow | null };
     try {
-      result = await executeTask(task, input, run, path);
+      result = await executeTask(task, taskInput, run, path);
     } catch (err) {
       run.trace.push({ task: task.name, kind: task.kind, status: 'failed', path });
       throw err;
     }
-    input = task.output === null
+    const transformed = task.output === null
       ? result.raw
-      : evalValue(task.output, { input: result.raw, context: run.context });
+      : evalValue(task.output, scopeFor(run, taskInput, result.raw));
+    if (task.export !== null) applyExport(task.export, transformed, taskInput, run);
+    input = transformed;
     run.trace.push({ task: task.name, kind: task.kind, status: 'completed', path });
     const directive = result.flow ?? task.then;
     if (directive === null || directive.kind === 'continue') {
@@ -1171,8 +1610,13 @@ export async function runOpenWorkflowDocument(
   if (isPlain(input)) {
     for (const [key, value] of Object.entries(input)) setOwn(context, key, value);
   }
+  const workflow: Record<string, unknown> = {
+    definition: { document: compiled.document },
+    input,
+  };
   const run: RunInternal = {
     context,
+    workflow,
     events: [],
     trace: [],
     functions: options.functions ?? {},
