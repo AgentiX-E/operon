@@ -14,6 +14,7 @@ import {
 import type { ResponseLike } from './internal.js';
 import { buildEndpointUrl, normalizeHttpHeaders, positiveIntOption } from './chat.js';
 import { RETRY_DEFAULTS, backoffDelayMs, nonNegativeIntOption, retryAfterMs } from './retry.js';
+import { resolveRateLimiter } from './rate-limit.js';
 import type { EmbeddingClient } from '../types.js';
 
 export const API_SKILL_EMBEDDING_SCHEMA = 'operon.apiskill.embedding/v1';
@@ -49,6 +50,7 @@ interface EmbeddingClientOptions {
   fetchImpl?: unknown;
   sleep?: unknown;
   random?: unknown;
+  rateLimiter?: unknown;
 }
 
 interface HashedEmbeddingOptions {
@@ -150,6 +152,7 @@ export function createEmbeddingClient(options: EmbeddingClientOptions = {}): Emb
   const rawRandom = options.random === undefined ? Math.random : options.random;
   if (!isRandomImpl(rawRandom)) throw inputError('random must be a function');
   const random = rawRandom;
+  const rateLimiter = resolveRateLimiter(options.rateLimiter);
 
   const requestHeaders: Record<string, string> = { ...normalizeHttpHeaders(options.headers), 'content-type': 'application/json' };
   if (apiKey !== undefined) requestHeaders.authorization = `Bearer ${apiKey.trim()}`;
@@ -251,6 +254,7 @@ export function createEmbeddingClient(options: EmbeddingClientOptions = {}): Emb
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       let response: FetchResponse;
+      const release = rateLimiter === null ? null : await rateLimiter.acquire();
       try {
         requests += 1;
         response = await fetchImpl(url, {
@@ -261,6 +265,7 @@ export function createEmbeddingClient(options: EmbeddingClientOptions = {}): Emb
         });
       } catch (error) {
         clearTimeout(timer);
+        if (release !== null) release();
         if (attempt < maxRetries) {
           retries += 1;
           await sleep(delayForRetry(null, attempt));
@@ -272,11 +277,13 @@ export function createEmbeddingClient(options: EmbeddingClientOptions = {}): Emb
           `embedding request ${reason}: ${String(error)}`,
         );
       }
+      if (release !== null) release();
       if (response.status < 200 || response.status >= 300) {
         clearTimeout(timer);
         await cancelResponseBody(response);
         if (response.status === 429) {
           rateLimited += 1;
+          if (rateLimiter !== null) rateLimiter.onRateLimit(retryAfterMs(response, maxDelayMs));
           if (attempt < maxRetries) {
             retries += 1;
             await sleep(delayForRetry(response, attempt));

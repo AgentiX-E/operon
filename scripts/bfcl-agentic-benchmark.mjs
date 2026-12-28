@@ -311,6 +311,12 @@ if (backendName === 'memory_vector') {
         apiKey: embedKey,
       };
       if (rawEmbedMax !== '') embedOptions.maxTotalTokens = positiveInt('embedMaxTotalTokens', rawEmbedMax);
+      // Pace embedding calls below the provider's limit: one outstanding
+      // request and 60 requests per minute, with additive-decrease cooldowns
+      // on any 429 so retries do not amplify the throttle.
+      embedOptions.rateLimiter = pkg.createRequestGovernor({
+        maxRequests: 60, windowMs: 60000, maxConcurrent: 1,
+      });
       embedService = pkg.createEmbeddingClient(embedOptions);
     }
   }

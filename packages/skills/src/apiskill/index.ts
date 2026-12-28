@@ -139,6 +139,12 @@ export {
   createHashedEmbedding, cosineSimilarity,
 } from './embedding.js';
 export {
+  REQUEST_GOVERNOR_SCHEMA, REQUEST_GOVERNOR_DEFAULTS, REQUEST_GOVERNOR_MAX_PENALTY, createRequestGovernor, resolveRateLimiter,
+} from './rate-limit.js';
+export type {
+  RequestGovernorOptions, RequestGovernorStats, RequestLimiterLike, RequestGovernor,
+} from './rate-limit.js';
+export {
   API_SKILL_TOOL_CALL_SCHEMA, TOOL_CALL_DEFAULTS, TOOL_CHOICES, TOOL_CALL_CONTENT_LIMITS, normalizeOpenAITools,
   createToolCallClient, toolCallArgumentText, toolCallContentProblem,
 } from './toolcall.js';

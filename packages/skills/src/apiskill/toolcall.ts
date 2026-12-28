@@ -16,8 +16,9 @@
 import { API_SKILL_ERRORS, PlannerError, inputError, isObject, deepFreeze, readBoundedText, cancelResponseBody } from './internal.js';
 import type { ResponseLike } from './internal.js';
 import { buildEndpointUrl, normalizeHttpHeaders, positiveIntOption } from './chat.js';
-import { RETRY_DEFAULTS, nonNegativeIntOption, retryDelayMs } from './retry.js';
+import { RETRY_DEFAULTS, nonNegativeIntOption, retryAfterMs, retryDelayMs } from './retry.js';
 import type { RetryPolicy } from './retry.js';
+import { resolveRateLimiter } from './rate-limit.js';
 import { toMcpTools } from './export.js';
 import type {
   OpenAIFunctionTool, ParsedToolCall, ToolCallClient, ToolCallResponse, ToolCallStats,
@@ -137,6 +138,7 @@ interface ToolCallClientOptions {
   maxDelayMs?: unknown;
   sleep?: unknown;
   random?: unknown;
+  rateLimiter?: unknown;
 }
 
 type SleepImpl = (ms: number) => unknown;
@@ -416,6 +418,7 @@ export function createToolCallClient(options: ToolCallClientOptions = {}): ToolC
   const rawRandom = options.random === undefined ? Math.random : options.random;
   if (typeof rawRandom !== 'function') throw inputError('random must be a function');
   const random = rawRandom as RandomImpl;
+  const rateLimiter = resolveRateLimiter(options.rateLimiter);
   const policy: RetryPolicy = { maxRetries, baseDelayMs, maxDelayMs };
 
   const requestHeaders: Record<string, string> = { ...normalizeHttpHeaders(options.headers), 'content-type': 'application/json' };
@@ -511,12 +514,17 @@ export function createToolCallClient(options: ToolCallClientOptions = {}): ToolC
       let failure: { code: string; message: string } | null = null;
       try {
         requests += 1;
-        response = await fetchImpl(url, {
-          method: 'POST',
-          headers: requestHeaders,
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        });
+        const release = rateLimiter === null ? null : await rateLimiter.acquire();
+        try {
+          response = await fetchImpl(url, {
+            method: 'POST',
+            headers: requestHeaders,
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+          });
+        } finally {
+          if (release !== null) release();
+        }
         if (response.status >= 200 && response.status < 300) {
           const bounded = await readBoundedText(response, maxResponseBytes);
           if (bounded.exceeded) {
@@ -531,7 +539,10 @@ export function createToolCallClient(options: ToolCallClientOptions = {}): ToolC
         if (status !== 429 && status < 500) {
           throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP, `tool call endpoint returned HTTP ${status}`);
         }
-        if (status === 429) rateLimited += 1;
+        if (status === 429) {
+          rateLimited += 1;
+          if (rateLimiter !== null) rateLimiter.onRateLimit(retryAfterMs(response, maxDelayMs));
+        }
         const suffix = attempt === 0 ? '' : ` after ${attempt + 1} attempts`;
         failure = status === 429
           ? {

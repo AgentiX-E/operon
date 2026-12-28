@@ -46,6 +46,7 @@ export type {
   OperationTokenSource,
   ApiSkillToolInvoker, ApiSkillToolTransport, ApiSkillToolTransportError,
   ApiSkillToolTransportOptions, ApiSkillToolTransportResponse,
+  RequestGovernorOptions, RequestGovernorStats, RequestLimiterLike, RequestGovernor,
 } from './apiskill/index.js';
 export {
   API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError, ProxyError, PlannerError,
@@ -99,6 +100,7 @@ export {
   createChatClient, createChatPlanner, extractJsonObject,
   API_SKILL_EMBEDDING_SCHEMA, EMBEDDING_DEFAULTS, createEmbeddingClient,
   createHashedEmbedding, cosineSimilarity,
+  REQUEST_GOVERNOR_SCHEMA, REQUEST_GOVERNOR_DEFAULTS, REQUEST_GOVERNOR_MAX_PENALTY, createRequestGovernor, resolveRateLimiter,
   CONNECT_TRANSPORT_DEFAULTS, CONNECT_TRANSPORT_METRICS_SCHEMA, createConnectTransport,
   HTTP_TRANSPORT_DEFAULTS, HTTP_TRANSPORT_METRICS_SCHEMA, createHttpTransport,
   API_SKILL_TOOL_CALL_SCHEMA, TOOL_CALL_DEFAULTS, TOOL_CHOICES, TOOL_CALL_CONTENT_LIMITS, normalizeOpenAITools,

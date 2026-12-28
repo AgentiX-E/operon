@@ -10,7 +10,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createChatClient, createEmbeddingClient } from '../../packages/skills/dist/index.js';
+import {
+  createChatClient, createEmbeddingClient, createRequestGovernor,
+} from '../../packages/skills/dist/index.js';
 import {
   MEMORY_QA_JUDGE_AUDIT_PROBES, MEMORY_QA_SOURCES, createMemoryQaEmbeddingCache, parseJsonText,
   parseLocomo, parseLongMemEval, runMemoryQa, verifySourceBytes,
@@ -58,6 +60,11 @@ const maxRequests = intOption('--max-requests', 320, 1, 100000);
 const maxTotalTokens = intOption('--max-total-tokens', 800000, 1, 100000000);
 const outputPath = path.resolve(option('--out', path.join(HERE, 'memory-qa-report.json')));
 
+const chatGovernor = createRequestGovernor({
+  maxRequests: envInt('OPERON_LLM_MAX_RPM', 120, 1),
+  windowMs: 60000,
+  maxConcurrent: envInt('OPERON_LLM_MAX_CONCURRENCY', 2, 1),
+});
 const chat = createChatClient({
   provider: 'deepseek',
   model,
@@ -72,6 +79,7 @@ const chat = createChatClient({
   maxRetries: envInt('OPERON_LLM_MAX_RETRIES', 4, 0),
   baseDelayMs: envInt('OPERON_LLM_BASE_DELAY_MS', 250, 0),
   maxDelayMs: envInt('OPERON_LLM_MAX_DELAY_MS', 8000, 1),
+  rateLimiter: chatGovernor,
 });
 
 function loadPinned(filePath, sourceName) {
@@ -108,6 +116,11 @@ if (retrievalMode === 'hybrid' || retrievalAblation) {
     baseDelayMs: envInt('OPERON_EMBED_BASE_DELAY_MS', 250, 0),
     maxDelayMs: envInt('OPERON_EMBED_MAX_DELAY_MS', 8000, 1),
     timeoutMs: envInt('OPERON_EMBED_TIMEOUT_MS', 30000, 1),
+    rateLimiter: createRequestGovernor({
+      maxRequests: envInt('OPERON_EMBED_MAX_RPM', 60, 1),
+      windowMs: 60000,
+      maxConcurrent: envInt('OPERON_EMBED_MAX_CONCURRENCY', 1, 1),
+    }),
     maxTotalTokens: intOption('--embedding-max-total-tokens', 1000000, 1, 100000000),
     maxResponseBytes: 8388608,
   });

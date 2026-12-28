@@ -26,6 +26,7 @@ export const WEB_SEARCH_ERRORS = Object.freeze({
   RATE_LIMITED: 'E_WEB_SEARCH_RATE_LIMITED',
   TRANSPORT: 'E_WEB_SEARCH_TRANSPORT',
   BACKEND: 'E_WEB_SEARCH_BACKEND',
+  USES_EXHAUSTED: 'E_WEB_SEARCH_USES_EXHAUSTED',
 } as const);
 
 export const WEB_SEARCH_DEFAULT_ENDPOINT = 'https://html.duckduckgo.com/html/';
@@ -35,6 +36,9 @@ export const WEB_SEARCH_RRF_K = 60;
 
 /** Minimum readable text length before the readability extractor prefers a container over the full page. */
 export const WEB_SEARCH_READABILITY_MIN_CHARS = 200;
+
+/** Maximum characters carried by a single citation excerpt. */
+export const WEB_SEARCH_CITATION_EXCERPT_MAX_CHARS = 160;
 
 export const WEB_SEARCH_DEFAULTS = Object.freeze({
   limit: 5,
@@ -187,6 +191,7 @@ export interface WebSearchToolOptions {
   readonly maxTitleChars?: number;
   readonly maxReadTop?: number;
   readonly maxContentChars?: number;
+  readonly maxUses?: number;
   readonly retry?: boolean | WebSearchRetryOptions;
   readonly cache?: boolean | WebSearchCacheOptions;
   readonly headers?: Readonly<Record<string, string>>;
@@ -230,6 +235,7 @@ interface ResolvedConfig {
   readonly maxTitleChars: number;
   readonly maxReadTop: number;
   readonly maxContentChars: number;
+  readonly maxUses: number | null;
   readonly retry: { maxAttempts: number; baseDelayMs: number; maxDelayMs: number; retryStatuses: ReadonlySet<number> } | null;
   readonly cache: { ttlMs: number; maxEntries: number } | null;
   readonly headers: Readonly<Record<string, string>>;
@@ -520,8 +526,8 @@ function normalizeEndpoints(value: unknown): readonly { readonly href: string; r
 function resolveConfig(raw: unknown, services: ToolServices): ResolvedConfig {
   const options = assertOptionsObject(raw, [
     'enabled', 'search', 'endpoint', 'endpoints', 'domains', 'limit', 'maxResults', 'maxQueryChars',
-    'maxSnippetChars', 'maxTitleChars', 'maxReadTop', 'maxContentChars', 'retry', 'cache', 'headers',
-    'userAgent', 'antiBot',
+    'maxSnippetChars', 'maxTitleChars', 'maxReadTop', 'maxContentChars', 'maxUses', 'retry', 'cache',
+    'headers', 'userAgent', 'antiBot',
   ], 'webSearch');
   if (options.enabled !== undefined && typeof options.enabled !== 'boolean') {
     throw toolConfigError('webSearch.enabled must be a boolean');
@@ -561,6 +567,9 @@ function resolveConfig(raw: unknown, services: ToolServices): ResolvedConfig {
   const maxContentChars = options.maxContentChars === undefined
     ? WEB_SEARCH_DEFAULTS.maxContentChars
     : positiveIntegerOption(options.maxContentChars, 'webSearch.maxContentChars', 100, 20000);
+  const maxUses = options.maxUses === undefined
+    ? null
+    : positiveIntegerOption(options.maxUses, 'webSearch.maxUses', 1, 100000);
   const retry = normalizeRetry(options.retry);
   const cache = normalizeCache(options.cache);
   const headers = normalizeHeaderRecord(options.headers, 'webSearch.headers');
@@ -580,7 +589,7 @@ function resolveConfig(raw: unknown, services: ToolServices): ResolvedConfig {
   if (search === null && fetch === null) throw toolConfigError('webSearch requires a fetch implementation');
   return {
     search, endpoint: endpoint.href, endpointBase: endpoint.base, endpoints, domains, limit, maxResults,
-    maxQueryChars, maxSnippetChars, maxTitleChars, maxReadTop, maxContentChars,
+    maxQueryChars, maxSnippetChars, maxTitleChars, maxReadTop, maxContentChars, maxUses,
     retry, cache, headers, userAgent, policy, grey: new Set(policy.grey),
     userAgents, pacing, sessionCookieLimit, fetch,
   };
@@ -847,10 +856,33 @@ function parseQueryInput(raw: unknown, config: ResolvedConfig): QueryInput {
   return Object.freeze({ query, limit, readTop });
 }
 
+function citationExcerpt(snippet: string, query: string): {
+  readonly citedText: string; readonly startChar: number; readonly endChar: number;
+} {
+  if (snippet.length === 0) return Object.freeze({ citedText: '', startChar: 0, endChar: 0 });
+  const lower = snippet.toLowerCase();
+  let start = 0;
+  for (const term of query.toLowerCase().split(' ')) {
+    if (term.length < 3) continue;
+    const at = lower.indexOf(term);
+    if (at !== -1) {
+      start = at;
+      break;
+    }
+  }
+  let end = Math.min(snippet.length, start + WEB_SEARCH_CITATION_EXCERPT_MAX_CHARS);
+  if (end < snippet.length) {
+    const cut = snippet.lastIndexOf(' ', end);
+    if (cut > start) end = cut;
+  }
+  return Object.freeze({ citedText: snippet.slice(start, end), startChar: start, endChar: end });
+}
+
 export function createWebSearchTool(rawOptions: unknown, services: ToolServices): SandboxTool {
   const config = resolveConfig(rawOptions, services);
   const cache = new Map<string, CacheEntry>();
   const cookies = new Map<string, string>();
+  let uses = 0;
 
   const greyEnabled = (id: WebSearchCapabilityId): boolean => config.grey.has(id);
 
@@ -946,12 +978,17 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
     pages: readonly WebSearchPage[] | null,
     engines: readonly WebSearchEngineOutcome[] | null,
     fusion: WebSearchFusion | null,
+    usesRemaining: number | null,
   ): Readonly<Record<string, unknown>> {
-    const citations = Object.freeze(results.map((result, index) => Object.freeze({
-      index: index + 1, title: result.title, url: result.url, snippet: result.snippet,
-    })));
+    const citations = Object.freeze(results.map((result, index) => {
+      const excerpt = citationExcerpt(result.snippet, input.query);
+      return Object.freeze({
+        index: index + 1, title: result.title, url: result.url, snippet: result.snippet,
+        citedText: excerpt.citedText, startChar: excerpt.startChar, endChar: excerpt.endChar,
+      });
+    }));
     const output: Record<string, unknown> = {
-      query: input.query, results, citations, cached, revalidated, attempts,
+      query: input.query, results, citations, cached, revalidated, attempts, usesRemaining,
       capabilities: config.policy, domainPolicy: config.domains, degraded,
     };
     if (engines !== null) output.engines = engines;
@@ -1046,6 +1083,15 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
     inputSchema,
     async execute(rawInput: unknown, context: SandboxToolContext): Promise<Readonly<Record<string, unknown>>> {
       const input = parseQueryInput(rawInput, config);
+      if (config.maxUses !== null && uses >= config.maxUses) {
+        throw new SandboxError(
+          WEB_SEARCH_ERRORS.USES_EXHAUSTED,
+          `web_search call budget of ${config.maxUses} is exhausted`,
+          { maxUses: config.maxUses },
+        );
+      }
+      uses += 1;
+      const usesRemaining = config.maxUses === null ? null : config.maxUses - uses;
       const runId = context.runId ?? 'sandbox-tools';
       const tenant = context.tenant === undefined ? null : context.tenant;
       const engineKey = config.endpoints !== null
@@ -1228,6 +1274,7 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
       const pages = input.readTop > 0 ? await readPages(finalResults, input.readTop, runId, tenant) : null;
       return buildOutput(
         input, finalResults, cached, revalidated, attempts, degraded, pages, enginesOutcome, fusion,
+        usesRemaining,
       );
     },
   });

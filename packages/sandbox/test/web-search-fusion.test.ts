@@ -60,6 +60,7 @@ test('web_search exposes RRF and readability constants with stable default outpu
     assert.equal(citations.length, 2);
     assert.deepEqual({ ...citations[0] }, {
       index: 1, title: 'One', url: 'https://one.example/a', snippet: 'first',
+      citedText: 'first', startChar: 0, endChar: 5,
     });
     assert.equal(citations[1]!.index, 2);
     assert.equal(Object.isFrozen(citations[1]), true);

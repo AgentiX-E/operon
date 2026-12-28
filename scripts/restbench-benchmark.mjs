@@ -446,9 +446,15 @@ async function embedArm(datasets) {
   const maxTotalTokens = rawBudget === undefined || rawBudget === '' ? undefined : Number(rawBudget);
   const timeoutMs = Number(process.env.OPERON_EMBED_TIMEOUT_MS ?? '30000');
   const retry = retryConfig('EMBED');
+  // Pace embedding calls below the provider's limit: one outstanding request
+  // and 60 requests per minute, with additive-decrease cooldowns on any 429.
+  const governor = pkg.createRequestGovernor({
+    maxRequests: 60, windowMs: 60000, maxConcurrent: 1,
+  });
   const client = pkg.createEmbeddingClient({
     baseUrl, model, apiKey, maxBatch: 64, timeoutMs,
     ...retry,
+    rateLimiter: governor,
     ...(maxTotalTokens === undefined ? {} : { maxTotalTokens }),
   });
   // The provider client is called only for texts not yet embedded, so the
@@ -499,6 +505,7 @@ async function embedArm(datasets) {
     status: 'measured',
     model,
     budget: { maxTotalTokens: maxTotalTokens ?? null, timeoutMs, ...retry },
+    governor: governor.stats(),
     stats: client.stats(),
     arms,
   };
