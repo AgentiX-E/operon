@@ -243,3 +243,33 @@ export {
   SANDBOX_HTTP_DEFAULTS, SANDBOX_HTTP_ERRORS,
 } from './server.js';
 export type { SandboxHttpOptions, SandboxHttpServer } from './server.js';
+
+export {
+  SANDBOX_TOOL_NAMES, SANDBOX_TOOL_ERRORS, TOOL_SERVICES_DEFAULTS,
+  toolConfigError, toolInputError, isPlainRecord, assertOptionsObject, assertInputObject,
+  positiveIntegerOption, boundedStringOption, deepFreeze, retryDelayMs,
+} from './tool-types.js';
+export type {
+  SandboxToolName, SandboxToolContext, SandboxTool, SandboxToolDescriptor,
+  SandboxToolResultError, SandboxToolResult, ToolServices,
+} from './tool-types.js';
+export {
+  WEB_SEARCH_TOOL_NAME, WEB_SEARCH_ERRORS, WEB_SEARCH_DEFAULT_ENDPOINT, WEB_SEARCH_DEFAULTS,
+  WEB_SEARCH_CAPABILITIES, resolveWebSearchCapabilities, createWebSearchTool,
+} from './web-search.js';
+export type {
+  WebSearchCapabilityId, WebSearchCapabilityTier, WebSearchCapabilityResolution,
+  WebSearchAntiBotPolicy, WebSearchAntiBotOptions, WebSearchRetryOptions, WebSearchCacheOptions,
+  WebSearchBackendRequest, WebSearchBackend, WebSearchToolOptions, WebSearchResult,
+  WebSearchPage, WebSearchDegraded,
+} from './web-search.js';
+export {
+  API_CLIENT_TOOL_NAME, API_CLIENT_ERRORS, API_CLIENT_METHODS, API_CLIENT_DEFAULTS,
+  API_CALL_FORBIDDEN_REQUEST_HEADERS, createApiClientTool,
+} from './api-client.js';
+export type {
+  ApiCallMethod, ApiCredentialRequest, ApiCredentialResolver, ApiClientRetryOptions,
+  ApiClientToolOptions,
+} from './api-client.js';
+export { SANDBOX_TOOLKIT_DEFAULTS, createSandboxToolkit } from './tools.js';
+export type { SandboxToolkitOptions, SandboxToolkit } from './tools.js';
