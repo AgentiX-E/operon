@@ -14,6 +14,9 @@
 //                     comma, comparisons, `and`/`or`/`not`, `+`/`-`, length/error
 //   data flow       : input.from filters, output.as transforms, export context
 //                     writes, direct-expression set, task input chaining
+//   reusable        : use.retries, use.errors, use.functions, use.authentications
+//                     and use.secrets (secret values resolve into call arguments
+//                     only; use.extensions/catalogs/timeouts stay refused)
 //
 // Expressions evaluate with jq null-on-missing semantics: a missing member or
 // out-of-range index yields JSON null rather than a fault. Every task is
@@ -21,7 +24,7 @@
 
 import { WorkflowError, WORKFLOW_ERRORS } from './errors.js';
 import { hash } from './hash.js';
-import { setOwn } from './own.js';
+import { getOwn, setOwn } from './own.js';
 import type { FunctionRegistry, GlobalFunction } from './types.js';
 
 export const OWS_VERSION = '1.1.0';
@@ -140,10 +143,15 @@ export interface OwsSetTask extends OwsTaskBase {
   readonly bindings: readonly (readonly [string, OwsValue])[];
   readonly direct: OwsExpr | null;
 }
+export interface OwsCatalogCall {
+  readonly name: string;
+  readonly args: readonly (readonly [string, OwsValue])[];
+}
 export interface OwsCallTask extends OwsTaskBase {
   readonly kind: 'call';
   readonly target: string;
   readonly args: readonly (readonly [string, OwsValue])[];
+  readonly catalog: OwsCatalogCall | null;
 }
 export interface OwsDoTask extends OwsTaskBase {
   readonly kind: 'do';
@@ -215,9 +223,42 @@ export interface OwsDocumentInfo {
   readonly version: string;
 }
 
+export interface OwsErrorDef {
+  readonly type: string;
+  readonly status: number;
+  readonly title: string;
+  readonly detail: OwsValue | null;
+}
+export interface OwsFunctionDef {
+  readonly call: string;
+  readonly args: readonly (readonly [string, OwsValue])[];
+  readonly schema: unknown;
+}
+export interface OwsAuthenticationDef {
+  readonly scheme: string;
+  readonly secret: string | null;
+  readonly config: readonly (readonly [string, OwsValue])[];
+}
+export interface OwsUse {
+  readonly retries: Readonly<Record<string, OwsRetryPolicy>>;
+  readonly errors: Readonly<Record<string, OwsErrorDef>>;
+  readonly functions: Readonly<Record<string, OwsFunctionDef>>;
+  readonly authentications: Readonly<Record<string, OwsAuthenticationDef>>;
+  readonly secrets: readonly string[];
+}
+
+const OWS_EMPTY_USE: OwsUse = Object.freeze({
+  retries: Object.freeze({}),
+  errors: Object.freeze({}),
+  functions: Object.freeze({}),
+  authentications: Object.freeze({}),
+  secrets: Object.freeze([]),
+});
+
 export interface OwsCompiled {
   readonly schema: typeof OWS_SCHEMA;
   readonly document: OwsDocumentInfo;
+  readonly use: OwsUse;
   readonly tasks: readonly OwsTask[];
   readonly digest: string;
 }
@@ -231,6 +272,12 @@ export interface OwsRunOptions {
   readonly now?: () => Date;
   /** Random source for retry jitter in `[0, 1)`; defaults to `Math.random`. */
   readonly random?: () => number;
+  /**
+   * Values for secrets declared in `use.secrets`. Secret values are resolved
+   * only into the arguments of the host function that performs the call and
+   * never enter the workflow context, trace, events, output or faults.
+   */
+  readonly secrets?: Readonly<Record<string, unknown>>;
 }
 
 export interface OwsFault {
@@ -270,6 +317,7 @@ export interface OwsRunResult {
 
 interface ParseContext {
   readonly issues: OwsIssue[];
+  use: OwsUse;
 }
 
 class ExprSyntax extends Error {}
@@ -963,10 +1011,16 @@ function checkFields(
 
 function parseRetryPolicy(raw: unknown, path: string, ctx: ParseContext): OwsRetryPolicy | null {
   if (typeof raw === 'string') {
-    // A named policy lives in `use.retries`, which is the reusable-components
-    // feature; the inline policy is the only form the runtime can resolve here.
-    unsupported(ctx, path, 'use', 'named retry policies require use.retries');
-    return null;
+    if (raw === '') {
+      invalid(ctx, path, 'retry policy name must be a non-empty string');
+      return null;
+    }
+    const policy = getOwn(ctx.use.retries, raw) as OwsRetryPolicy | undefined;
+    if (policy === undefined) {
+      invalid(ctx, path, `retry policy ${raw} is not defined in use.retries`);
+      return null;
+    }
+    return policy;
   }
   if (!isPlain(raw)) {
     invalid(ctx, path, 'catch.retry must be a retry policy object');
@@ -1141,7 +1195,14 @@ function parseTask(item: TaskItem, names: ReadonlySet<string>, ctx: ParseContext
         return placeholder(name);
       }
       const args = body.with === undefined ? [] : parseValueMap(body.with, `${path}/with`, ctx);
-      return { kind: 'call', ...base, target: body.call, args };
+      const component = getOwn(ctx.use.functions, body.call) as OwsFunctionDef | undefined;
+      if (component === undefined) return { kind: 'call', ...base, target: body.call, args, catalog: null };
+      return {
+        kind: 'call', ...base,
+        target: component.call,
+        args: component.args,
+        catalog: { name: body.call, args },
+      };
     }
     case 'do':
       return { kind: 'do', ...base, tasks: parseTasks(body.do, `${path}/do`, ctx) };
@@ -1208,32 +1269,258 @@ function parseTask(item: TaskItem, names: ReadonlySet<string>, ctx: ParseContext
     }
     case 'raise': {
       const spec = body.raise;
-      if (!isPlain(spec) || !isPlain(spec.error)) {
+      if (!isPlain(spec)) {
         invalid(ctx, `${path}/raise/error`, 'raise must declare an error object');
         return placeholder(name);
       }
-      const error = spec.error;
-      for (const key of Object.keys(error)) {
-        if (!['type', 'status', 'title', 'detail'].includes(key)) invalid(ctx, `${path}/raise/error/${key}`, `unknown error field ${key}`);
+      for (const key of Object.keys(spec)) {
+        if (key !== 'error') invalid(ctx, `${path}/raise/${key}`, `unknown raise field ${key}`);
       }
-      if (typeof error.type !== 'string' || error.type === '') {
-        invalid(ctx, `${path}/raise/error/type`, 'error type must be a non-empty string');
+      if (typeof spec.error === 'string') {
+        if (spec.error === '') {
+          invalid(ctx, `${path}/raise/error`, 'error reference must be a non-empty string');
+          return placeholder(name);
+        }
+        const def = getOwn(ctx.use.errors, spec.error) as OwsErrorDef | undefined;
+        if (def === undefined) {
+          invalid(ctx, `${path}/raise/error`, `error ${spec.error} is not defined in use.errors`);
+          return placeholder(name);
+        }
+        return { kind: 'raise', ...base, errorType: def.type, status: def.status, title: def.title, detail: def.detail };
+      }
+      if (!isPlain(spec.error)) {
+        invalid(ctx, `${path}/raise/error`, 'raise must declare an error object');
         return placeholder(name);
       }
-      let status = 500;
-      if (error.status !== undefined) {
-        if (typeof error.status !== 'number') invalid(ctx, `${path}/raise/error/status`, 'error status must be a number');
-        else status = error.status;
-      }
-      let title = error.type;
-      if (error.title !== undefined) {
-        if (typeof error.title !== 'string') invalid(ctx, `${path}/raise/error/title`, 'error title must be a string');
-        else title = error.title;
-      }
-      const detail = error.detail !== undefined ? parseValue(error.detail, `${path}/raise/error/detail`, ctx) : null;
-      return { kind: 'raise', ...base, errorType: error.type, status, title, detail };
+      const def = parseErrorDef(spec.error, `${path}/raise/error`, ctx);
+      if (def === null) return placeholder(name);
+      return { kind: 'raise', ...base, errorType: def.type, status: def.status, title: def.title, detail: def.detail };
     }
   }
+}
+
+const AUTH_SCHEMES = ['basic', 'bearer', 'digest', 'oauth2', 'oidc'] as const;
+const AUTH_SCHEME_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  basic: ['use', 'username', 'password'],
+  bearer: ['use', 'token'],
+  digest: ['use', 'username', 'password'],
+  oauth2: [
+    'use', 'authority', 'endpoints', 'grant', 'client', 'request', 'issuers',
+    'scopes', 'audiences', 'username', 'password', 'subject', 'actor',
+  ],
+  oidc: [
+    'use', 'authority', 'endpoints', 'grant', 'client', 'request', 'issuers',
+    'scopes', 'audiences', 'username', 'password', 'subject', 'actor',
+  ],
+};
+
+function parseErrorDef(raw: unknown, path: string, ctx: ParseContext): OwsErrorDef | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'error definition must be an object');
+    return null;
+  }
+  for (const key of Object.keys(raw)) {
+    if (!['type', 'status', 'title', 'detail'].includes(key)) {
+      invalid(ctx, `${path}/${key}`, `unknown error field ${key}`);
+    }
+  }
+  if (typeof raw.type !== 'string' || raw.type === '') {
+    invalid(ctx, `${path}/type`, 'error type must be a non-empty string');
+    return null;
+  }
+  let status = 500;
+  if (raw.status !== undefined) {
+    if (typeof raw.status !== 'number') invalid(ctx, `${path}/status`, 'error status must be a number');
+    else status = raw.status;
+  }
+  let title = raw.type;
+  if (raw.title !== undefined) {
+    if (typeof raw.title !== 'string') invalid(ctx, `${path}/title`, 'error title must be a string');
+    else title = raw.title;
+  }
+  const detail = raw.detail !== undefined ? parseValue(raw.detail, `${path}/detail`, ctx) : null;
+  return { type: raw.type, status, title, detail };
+}
+
+function parseFunctionDef(raw: unknown, path: string, ctx: ParseContext): OwsFunctionDef | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'function definition must be an object');
+    return null;
+  }
+  for (const key of Object.keys(raw)) {
+    if (key !== 'call' && key !== 'with' && key !== 'input') {
+      invalid(ctx, `${path}/${key}`, `unknown function field ${key}`);
+    }
+  }
+  if (typeof raw.call !== 'string' || raw.call === '') {
+    invalid(ctx, `${path}/call`, 'function call must name a function');
+    return null;
+  }
+  let schema: unknown = null;
+  if (raw.input !== undefined) {
+    if (!isPlain(raw.input)) invalid(ctx, `${path}/input`, 'function input must be an object');
+    else {
+      for (const key of Object.keys(raw.input)) {
+        if (key !== 'schema') invalid(ctx, `${path}/input/${key}`, `unknown function input field ${key}`);
+      }
+      if (raw.input.schema !== undefined) {
+        if (!isPlain(raw.input.schema)) invalid(ctx, `${path}/input/schema`, 'function input schema must be an object');
+        else schema = raw.input.schema;
+      }
+    }
+  }
+  const args = raw.with === undefined ? [] : parseValueMap(raw.with, `${path}/with`, ctx);
+  return { call: raw.call, args, schema };
+}
+
+function parseAuthenticationDef(
+  raw: unknown,
+  path: string,
+  secrets: ReadonlySet<string>,
+  ctx: ParseContext,
+): OwsAuthenticationDef | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'authentication definition must be an object');
+    return null;
+  }
+  const schemes: string[] = [];
+  for (const key of Object.keys(raw)) {
+    if (key === 'use') {
+      invalid(ctx, `${path}/use`, 'use is not allowed in top-level authentication definitions');
+    } else if ((AUTH_SCHEMES as readonly string[]).includes(key)) {
+      schemes.push(key);
+    } else {
+      invalid(ctx, `${path}/${key}`, `unknown authentication scheme ${key}`);
+    }
+  }
+  if (schemes.length !== 1) {
+    invalid(ctx, path, 'authentication must declare exactly one scheme');
+    return null;
+  }
+  const scheme = schemes[0]!;
+  const config = raw[scheme];
+  if (!isPlain(config)) {
+    invalid(ctx, `${path}/${scheme}`, 'authentication scheme must be an object');
+    return null;
+  }
+  const allowed = AUTH_SCHEME_FIELDS[scheme]!;
+  for (const key of Object.keys(config)) {
+    if (!allowed.includes(key)) {
+      invalid(ctx, `${path}/${scheme}/${key}`, `unknown ${scheme} authentication field ${key}`);
+    }
+  }
+  let secret: string | null = null;
+  if (config.use !== undefined) {
+    if (typeof config.use !== 'string' || config.use === '') {
+      invalid(ctx, `${path}/${scheme}/use`, 'authentication use must name a secret');
+    } else if (!secrets.has(config.use)) {
+      invalid(ctx, `${path}/${scheme}/use`, `secret ${config.use} is not declared in use.secrets`);
+    } else {
+      secret = config.use;
+    }
+  }
+  if (secret === null) {
+    if (scheme === 'bearer' && config.token === undefined) {
+      invalid(ctx, `${path}/bearer/token`, 'bearer authentication requires token');
+    }
+    if (scheme === 'basic' || scheme === 'digest') {
+      if (config.username === undefined) invalid(ctx, `${path}/${scheme}/username`, `${scheme} authentication requires username`);
+      if (config.password === undefined) invalid(ctx, `${path}/${scheme}/password`, `${scheme} authentication requires password`);
+    }
+    if ((scheme === 'oauth2' || scheme === 'oidc') && config.authority === undefined) {
+      invalid(ctx, `${path}/${scheme}/authority`, `${scheme} authentication requires authority`);
+    }
+  }
+  const entries: Array<readonly [string, OwsValue]> = [];
+  for (const [key, value] of Object.entries(config)) {
+    if (key === 'use') continue;
+    const parsed = parseValue(value, `${path}/${scheme}/${key}`, ctx);
+    if (parsed !== null) entries.push([key, parsed]);
+  }
+  return { scheme, secret, config: entries };
+}
+
+function parseUse(raw: unknown, ctx: ParseContext): OwsUse {
+  if (raw === undefined) return OWS_EMPTY_USE;
+  if (!isPlain(raw)) {
+    invalid(ctx, '/use', 'use must be an object');
+    return OWS_EMPTY_USE;
+  }
+  for (const key of Object.keys(raw)) {
+    if (['retries', 'errors', 'functions', 'authentications', 'secrets'].includes(key)) continue;
+    if (key === 'extensions' || key === 'catalogs' || key === 'timeouts') {
+      unsupported(ctx, `/use/${key}`, key, `use.${key} is not supported`);
+    } else {
+      invalid(ctx, `/use/${key}`, `unknown use field ${key}`);
+    }
+  }
+  const secrets: string[] = [];
+  if (raw.secrets !== undefined) {
+    if (!Array.isArray(raw.secrets)) {
+      invalid(ctx, '/use/secrets', 'use.secrets must be an array of names');
+    } else {
+      const seen = new Set<string>();
+      raw.secrets.forEach((entry, index) => {
+        const at = `/use/secrets/${index}`;
+        if (typeof entry !== 'string' || entry === '') {
+          invalid(ctx, at, 'secret name must be a non-empty string');
+        } else if (seen.has(entry)) {
+          invalid(ctx, at, `duplicate secret ${entry}`);
+        } else {
+          seen.add(entry);
+          secrets.push(entry);
+        }
+      });
+    }
+  }
+  const retries: Record<string, OwsRetryPolicy> = {};
+  if (raw.retries !== undefined) {
+    if (!isPlain(raw.retries)) invalid(ctx, '/use/retries', 'use.retries must be a map of retry policies');
+    else {
+      for (const [name, value] of Object.entries(raw.retries)) {
+        const policy = parseRetryPolicy(value, `/use/retries/${name}`, ctx);
+        if (policy !== null) setOwn(retries, name, policy);
+      }
+    }
+  }
+  const errors: Record<string, OwsErrorDef> = {};
+  if (raw.errors !== undefined) {
+    if (!isPlain(raw.errors)) invalid(ctx, '/use/errors', 'use.errors must be a map of error definitions');
+    else {
+      for (const [name, value] of Object.entries(raw.errors)) {
+        const def = parseErrorDef(value, `/use/errors/${name}`, ctx);
+        if (def !== null) setOwn(errors, name, def);
+      }
+    }
+  }
+  const functions: Record<string, OwsFunctionDef> = {};
+  if (raw.functions !== undefined) {
+    if (!isPlain(raw.functions)) invalid(ctx, '/use/functions', 'use.functions must be a map of function definitions');
+    else {
+      for (const [name, value] of Object.entries(raw.functions)) {
+        const def = parseFunctionDef(value, `/use/functions/${name}`, ctx);
+        if (def !== null) setOwn(functions, name, def);
+      }
+    }
+  }
+  for (const [name, def] of Object.entries(functions)) {
+    if (Object.hasOwn(functions, def.call)) {
+      invalid(ctx, `/use/functions/${name}/call`, `function ${name} cannot reference another reusable function`);
+    }
+  }
+  const authentications: Record<string, OwsAuthenticationDef> = {};
+  if (raw.authentications !== undefined) {
+    if (!isPlain(raw.authentications)) {
+      invalid(ctx, '/use/authentications', 'use.authentications must be a map of authentication definitions');
+    } else {
+      const declared = new Set(secrets);
+      for (const [name, value] of Object.entries(raw.authentications)) {
+        const def = parseAuthenticationDef(value, `/use/authentications/${name}`, declared, ctx);
+        if (def !== null) setOwn(authentications, name, def);
+      }
+    }
+  }
+  return { retries, errors, functions, authentications, secrets };
 }
 
 function parseTasks(raw: unknown, path: string, ctx: ParseContext): OwsTask[] {
@@ -1276,8 +1563,8 @@ function parseDocument(raw: unknown, ctx: ParseContext): OwsCompiled | null {
     return null;
   }
   for (const key of Object.keys(raw)) {
-    if (key === 'document' || key === 'do' || key === 'input') continue;
-    if (key === 'use' || key === 'schedule' || key === 'timeout') {
+    if (key === 'document' || key === 'do' || key === 'input' || key === 'use') continue;
+    if (key === 'schedule' || key === 'timeout') {
       unsupported(ctx, `/${key}`, key, `workflow-level ${key} is not supported`);
     } else {
       invalid(ctx, `/${key}`, `unknown top-level field ${key}`);
@@ -1306,6 +1593,8 @@ function parseDocument(raw: unknown, ctx: ParseContext): OwsCompiled | null {
       version: String(doc.version),
     };
   }
+  const use = parseUse(raw.use, ctx);
+  ctx.use = use;
   if (raw.do === undefined) {
     invalid(ctx, '/do', 'do is required');
   }
@@ -1314,13 +1603,14 @@ function parseDocument(raw: unknown, ctx: ParseContext): OwsCompiled | null {
   return {
     schema: OWS_SCHEMA,
     document,
+    use,
     tasks,
-    digest: hash({ schema: OWS_SCHEMA, document, tasks }),
+    digest: hash({ schema: OWS_SCHEMA, document, use, tasks }),
   };
 }
 
 export function validateOpenWorkflowDocument(raw: unknown): OwsValidation {
-  const ctx: ParseContext = { issues: [] };
+  const ctx: ParseContext = { issues: [], use: OWS_EMPTY_USE };
   parseDocument(raw, ctx);
   const unsupportedTags = new Set<string>();
   for (const entry of ctx.issues) {
@@ -1334,7 +1624,7 @@ export function validateOpenWorkflowDocument(raw: unknown): OwsValidation {
 }
 
 export function compileOpenWorkflowDocument(raw: unknown): OwsCompiled {
-  const ctx: ParseContext = { issues: [] };
+  const ctx: ParseContext = { issues: [], use: OWS_EMPTY_USE };
   const plan = parseDocument(raw, ctx);
   if (plan === null) {
     const first = ctx.issues[0]!;
@@ -1526,6 +1816,8 @@ function evalValue(value: OwsValue, scope: EvalScope): unknown {
 interface RunInternal {
   readonly context: Record<string, unknown>;
   readonly workflow: Record<string, unknown>;
+  readonly use: OwsUse;
+  readonly secrets: Readonly<Record<string, unknown>>;
   readonly events: OwsEvent[];
   readonly trace: OwsTraceEntry[];
   readonly functions: FunctionRegistry;
@@ -1637,6 +1929,70 @@ function catchMatches(catcher: OwsCatch, fault: OwsFault): boolean {
   return true;
 }
 
+function authSchemeFromSecret(
+  scheme: string,
+  secretName: string,
+  run: RunInternal,
+): Record<string, unknown> {
+  const secret = getOwn(run.secrets, secretName);
+  if (secret === undefined) {
+    throw new WorkflowError(WORKFLOW_ERRORS.OWS_RUNTIME, `secret ${secretName} is not available`, { name: secretName });
+  }
+  if (isPlain(secret)) return secret;
+  if (scheme === 'bearer' && typeof secret === 'string') return { token: secret };
+  throw new WorkflowError(
+    WORKFLOW_ERRORS.OWS_RUNTIME,
+    `secret ${secretName} must resolve to an object for ${scheme} authentication`,
+    { name: secretName },
+  );
+}
+
+function resolveAuthentication(raw: unknown, run: RunInternal, scope: EvalScope): unknown {
+  if (!isPlain(raw)) return raw;
+  if (typeof raw.use === 'string') {
+    const name = raw.use;
+    const def = getOwn(run.use.authentications, name) as OwsAuthenticationDef | undefined;
+    if (def === undefined) {
+      throw new WorkflowError(WORKFLOW_ERRORS.OWS_RUNTIME, `unknown authentication ${name}`, { name });
+    }
+    const config: Record<string, unknown> = {};
+    if (def.secret !== null) {
+      for (const [key, value] of Object.entries(authSchemeFromSecret(def.scheme, def.secret, run))) {
+        setOwn(config, key, value);
+      }
+    }
+    for (const [key, value] of def.config) setOwn(config, key, evalValue(value, scope));
+    return { [def.scheme]: config };
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!(AUTH_SCHEMES as readonly string[]).includes(key) || !isPlain(value) || typeof value.use !== 'string') {
+      setOwn(out, key, value);
+      continue;
+    }
+    const config: Record<string, unknown> = {};
+    for (const [field, item] of Object.entries(authSchemeFromSecret(key, value.use, run))) {
+      setOwn(config, field, item);
+    }
+    for (const [field, item] of Object.entries(value)) {
+      if (field !== 'use') setOwn(config, field, item);
+    }
+    setOwn(out, key, config);
+  }
+  return out;
+}
+
+function applyAuthentication(args: Record<string, unknown>, run: RunInternal, scope: EvalScope): void {
+  for (const holder of ['endpoint', 'document']) {
+    const container = getOwn(args, holder);
+    if (!isPlain(container) || container.authentication === undefined) continue;
+    setOwn(args, holder, {
+      ...container,
+      authentication: resolveAuthentication(container.authentication, run, scope),
+    });
+  }
+}
+
 async function executeTask(
   task: OwsTask,
   input: unknown,
@@ -1664,11 +2020,22 @@ async function executeTask(
     case 'call': {
       const handler = handlerFor(run.functions, task.target);
       if (handler === null) {
-        throw new WorkflowError(WORKFLOW_ERRORS.TOOL_UNRESOLVED, `unknown function ${task.target}`, { name: task.target });
+        const requested = task.catalog === null ? task.target : task.catalog.name;
+        throw new WorkflowError(WORKFLOW_ERRORS.TOOL_UNRESOLVED, `unknown function ${requested}`, { name: requested });
       }
       const args: Record<string, unknown> = {};
-      for (const [key, value] of task.args) setOwn(args, key, evalValue(value, scope));
-      const raw: unknown = await handler(args, { input, context: run.context });
+      let callInput = input;
+      if (task.catalog !== null) {
+        const fnInput: Record<string, unknown> = {};
+        for (const [key, value] of task.catalog.args) setOwn(fnInput, key, evalValue(value, scope));
+        const fnScope: EvalScope = { input: fnInput, dot: fnInput, context: run.context, workflow: run.workflow };
+        for (const [key, value] of task.args) setOwn(args, key, evalValue(value, fnScope));
+        callInput = fnInput;
+      } else {
+        for (const [key, value] of task.args) setOwn(args, key, evalValue(value, scope));
+      }
+      applyAuthentication(args, run, scope);
+      const raw: unknown = await handler(args, { input: callInput, context: run.context });
       return { raw, flow: null };
     }
     case 'do': {
@@ -1847,7 +2214,7 @@ export async function runOpenWorkflowDocument(
   input: unknown = null,
   options: OwsRunOptions = {},
 ): Promise<OwsRunResult> {
-  if (!isPlain(compiled) || compiled.schema !== OWS_SCHEMA || !Array.isArray(compiled.tasks)) {
+  if (!isPlain(compiled) || compiled.schema !== OWS_SCHEMA || !Array.isArray(compiled.tasks) || !isPlain(compiled.use)) {
     throw new WorkflowError(
       WORKFLOW_ERRORS.OWS_INVALID,
       `compiled document must carry schema ${OWS_SCHEMA}`,
@@ -1865,6 +2232,8 @@ export async function runOpenWorkflowDocument(
   const run: RunInternal = {
     context,
     workflow,
+    use: compiled.use,
+    secrets: options.secrets ?? {},
     events: [],
     trace: [],
     functions: options.functions ?? {},

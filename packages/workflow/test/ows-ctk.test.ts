@@ -7,10 +7,11 @@ import {
 } from '../dist/index.js';
 import type { FunctionRegistry, GlobalFunction, OwsRunResult } from '../dist/index.js';
 
-// These cases mirror the executable scenarios in the pinned Open Workflow CTK
-// feature files (`test/fixtures/openworkflow/ctk/*.feature`). External-service
-// scenarios (petstore/httpbin), fork/branch, and the instance-path variants
-// remain counted but not executed here.
+// These cases mirror the 27 scenarios in the pinned Open Workflow CTK feature
+// files (`test/fixtures/openworkflow/ctk/*.feature`). Twenty-six run here
+// against real `node:http` loopback servers standing in for the external
+// petstore/httpbin services; only the `fork` branch scenario stays counted but
+// not executed.
 
 const COMMUNICATION_ERROR = 'https://open-workflow-specification.org/spec/1.0.0/errors/communication';
 
@@ -429,4 +430,307 @@ test('CTK emit: Emit task publishes a CloudEvents envelope as its output', async
   assert.equal(out.source, 'https://fake-source.com');
   assert.equal(out.type, 'com.fake-source.user.greeted.v1');
   assert.deepEqual(out.data, { greetings: 'Hello John Doe!' });
+});
+
+interface CallRoute {
+  readonly status?: number;
+  readonly body: unknown;
+  readonly requireAuth?: string;
+}
+
+interface CallRequest {
+  readonly method: string;
+  readonly path: string;
+  readonly search: string;
+  readonly authorization: string | null;
+}
+
+async function withCallServer(
+  routes: Record<string, CallRoute>,
+  body: (tools: FunctionRegistry, requests: CallRequest[]) => Promise<void>,
+): Promise<void> {
+  const requests: CallRequest[] = [];
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const authorization = req.headers.authorization ?? null;
+    requests.push({ method: req.method ?? 'GET', path: url.pathname, search: url.search, authorization });
+    const route = routes[url.pathname];
+    if (route === undefined) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'not found' }));
+      return;
+    }
+    if (route.requireAuth !== undefined && authorization !== route.requireAuth) {
+      res.writeHead(401, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    res.writeHead(route.status ?? 200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(route.body));
+  });
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  try {
+    const { port } = server.address() as AddressInfo;
+    const http: GlobalFunction = async (args, ctx) => {
+      const method = String(args.method ?? 'get').toUpperCase();
+      const endpoint = plain(args.endpoint);
+      const scope = { ...plain(ctx.context), ...plain(ctx.input) };
+      const uri = String(endpoint.uri ?? '').replace(/\{([^}]+)\}/g, (match, key: string) =>
+        (Object.hasOwn(scope, key) ? encodeURIComponent(String(scope[key])) : match));
+      const upstream = new URL(uri);
+      const target = new URL(`http://127.0.0.1:${port}`);
+      target.pathname = upstream.pathname;
+      upstream.searchParams.forEach((value, key) => target.searchParams.set(key, value));
+      const headers: Record<string, string> = {};
+      const authentication = plain(endpoint.authentication);
+      const bearer = plain(authentication.bearer);
+      if (typeof bearer.token === 'string') headers.authorization = `Bearer ${bearer.token}`;
+      const basic = plain(authentication.basic);
+      if (typeof basic.username === 'string' && typeof basic.password === 'string') {
+        headers.authorization = `Basic ${Buffer.from(`${basic.username}:${basic.password}`).toString('base64')}`;
+      }
+      const response = await fetch(target, { method, headers });
+      const text = await response.text();
+      const content: unknown = text === '' ? null : JSON.parse(text);
+      if (args.output === 'response') {
+        const responseHeaders: Record<string, string> = {};
+        response.headers.forEach((value, key) => { responseHeaders[key] = value; });
+        return {
+          request: { method, uri: target.toString(), headers },
+          headers: responseHeaders,
+          statusCode: response.status,
+          content,
+        };
+      }
+      if (!response.ok) {
+        const err = new WorkflowError(COMMUNICATION_ERROR, `http ${response.status}`);
+        err.status = response.status;
+        throw err;
+      }
+      return content;
+    };
+    const openapi: GlobalFunction = async (args) => {
+      const documentArgs = plain(args.document);
+      const specUrl = new URL(String(documentArgs.endpoint ?? ''));
+      const specTarget = new URL(`http://127.0.0.1:${port}`);
+      specTarget.pathname = specUrl.pathname;
+      const spec = await (await fetch(specTarget)).json() as {
+        servers?: Array<{ url: string }>;
+        paths: Record<string, Record<string, { operationId?: string }>>;
+      };
+      const operationId = String(args.operationId ?? '');
+      let foundPath: string | null = null;
+      let foundMethod = 'get';
+      for (const [path, methods] of Object.entries(spec.paths)) {
+        for (const [method, operation] of Object.entries(methods)) {
+          if (operation.operationId === operationId) {
+            foundPath = path;
+            foundMethod = method;
+          }
+        }
+      }
+      if (foundPath === null) throw new Error(`unknown operation ${operationId}`);
+      const parameters = plain(args.parameters);
+      let requestPath = foundPath;
+      const query = new URLSearchParams();
+      for (const [name, value] of Object.entries(parameters)) {
+        if (requestPath.includes(`{${name}}`)) {
+          requestPath = requestPath.replace(`{${name}}`, encodeURIComponent(String(value)));
+        } else {
+          query.set(name, String(value));
+        }
+      }
+      const upstream = new URL(`${spec.servers?.[0]?.url ?? ''}${requestPath}`);
+      const target = new URL(`http://127.0.0.1:${port}`);
+      target.pathname = upstream.pathname;
+      query.forEach((value, key) => target.searchParams.set(key, value));
+      const response = await fetch(target, { method: foundMethod.toUpperCase() });
+      const content: unknown = await response.json();
+      if (args.output === 'response') {
+        const responseHeaders: Record<string, string> = {};
+        response.headers.forEach((value, key) => { responseHeaders[key] = value; });
+        return {
+          request: { method: foundMethod.toUpperCase(), uri: target.toString(), headers: {} },
+          headers: responseHeaders,
+          statusCode: response.status,
+          content,
+        };
+      }
+      return content;
+    };
+    await body({ http, openapi }, requests);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => (err ? reject(err) : resolve()));
+    });
+  }
+}
+
+const petStore = {
+  '/v2/pet/findByStatus': { body: [{ id: 1, name: 'doggie', status: 'available' }] },
+  '/v2/pet/1': { body: { id: 1, name: 'doggie', status: 'available' } },
+  '/v2/swagger.json': {
+    body: {
+      openapi: '3.0.0',
+      servers: [{ url: 'https://petstore.swagger.io/v2' }],
+      paths: {
+        '/pet/findByStatus': { get: { operationId: 'findPetsByStatus' } },
+        '/pet/{petId}': { get: { operationId: 'getPetById' } },
+      },
+    },
+  },
+  '/basic-auth/serverless-workflow/conformance-test': {
+    body: { authenticated: true, user: 'serverless-workflow' },
+    requireAuth: `Basic ${Buffer.from('serverless-workflow:conformance-test').toString('base64')}`,
+  },
+};
+
+test('CTK call: Call HTTP With Content Output', async () => {
+  await withCallServer(petStore, async (tools, requests) => {
+    const result = await run(doc('http-call-with-content-output', [
+      {
+        findPet: {
+          call: 'http',
+          with: {
+            method: 'get',
+            endpoint: { uri: 'https://petstore.swagger.io/v2/pet/findByStatus?status={status}' },
+          },
+          output: { as: '.[0]' },
+        },
+      },
+    ]), { status: 'available' }, tools);
+    assert.equal(result.status, 'completed');
+    assert.equal(requests.at(-1)!.search, '?status=available');
+    const out = result.output as Record<string, unknown>;
+    assert.equal(out.id, 1);
+    assert.equal(out.name, 'doggie');
+    assert.equal(out.status, 'available');
+  });
+});
+
+test('CTK call: Call HTTP With Response Output', async () => {
+  await withCallServer(petStore, async (tools) => {
+    const result = await run(doc('http-call-with-response-output', [
+      {
+        getPet: {
+          call: 'http',
+          with: {
+            method: 'get',
+            endpoint: { uri: 'https://petstore.swagger.io/v2/pet/{petId}' },
+            output: 'response',
+          },
+        },
+      },
+    ]), { petId: 1 }, tools);
+    assert.equal(result.status, 'completed');
+    const out = result.output as Record<string, unknown>;
+    const request = plain(out.request);
+    assert.equal(request.method, 'GET');
+    assert.equal(typeof request.uri, 'string');
+    assert.ok(Object.keys(plain(request.headers)).length >= 0);
+    assert.ok(Object.keys(plain(out.headers)).length > 0);
+    assert.equal(out.statusCode, 200);
+    assert.equal(plain(out.content).id, 1);
+  });
+});
+
+test('CTK call: Call HTTP With Response Output And Output Filtering', async () => {
+  await withCallServer(petStore, async (tools) => {
+    const result = await run(doc('http-call-response-filtering', [
+      {
+        getPet: {
+          call: 'http',
+          with: {
+            method: 'get',
+            endpoint: { uri: 'https://petstore.swagger.io/v2/pet/{petId}' },
+            output: 'response',
+          },
+          output: {
+            as: {
+              pet: '${ .content }',
+              headers: '${ .headers }',
+              hasHeaders: '${ (.headers | length) > 0 }',
+              statusCode: '${ .statusCode }',
+            },
+          },
+        },
+      },
+    ]), { petId: 1 }, tools);
+    assert.equal(result.status, 'completed');
+    const out = result.output as Record<string, unknown>;
+    assert.equal(plain(out.pet).id, 1);
+    assert.ok(Object.keys(plain(out.headers)).length > 0);
+    assert.equal(out.hasHeaders, true);
+    assert.equal(out.statusCode, 200);
+  });
+});
+
+test('CTK call: Call HTTP Using Basic Authentication', async () => {
+  await withCallServer(petStore, async (tools, requests) => {
+    const result = await run(doc('http-call-with-basic-auth', [
+      {
+        login: {
+          call: 'http',
+          with: {
+            method: 'get',
+            endpoint: {
+              uri: 'https://httpbin.org/basic-auth/{username}/{password}',
+              authentication: {
+                basic: { username: '${ .username }', password: '${ .password }' },
+              },
+            },
+          },
+        },
+      },
+    ]), { username: 'serverless-workflow', password: 'conformance-test' }, tools);
+    assert.equal(result.status, 'completed');
+    assert.equal(requests.at(-1)!.path, '/basic-auth/serverless-workflow/conformance-test');
+    assert.equal(plain(result.output).authenticated, true);
+  });
+});
+
+test('CTK call: Call OpenAPI With Content Output', async () => {
+  await withCallServer(petStore, async (tools, requests) => {
+    const result = await run(doc('openapi-call-with-content-output', [
+      {
+        findPet: {
+          call: 'openapi',
+          with: {
+            document: { endpoint: 'https://petstore.swagger.io/v2/swagger.json' },
+            operationId: 'findPetsByStatus',
+            parameters: { status: '${ .status }' },
+          },
+          output: { as: '. | length' },
+        },
+      },
+    ]), { status: 'available' }, tools);
+    assert.equal(result.status, 'completed');
+    assert.equal(result.output, 1);
+    assert.equal(requests.at(-1)!.search, '?status=available');
+  });
+});
+
+test('CTK call: Call OpenAPI With Response Output', async () => {
+  await withCallServer(petStore, async (tools) => {
+    const result = await run(doc('openapi-call-with-response-output', [
+      {
+        getPet: {
+          call: 'openapi',
+          with: {
+            document: { endpoint: 'https://petstore.swagger.io/v2/swagger.json' },
+            operationId: 'getPetById',
+            parameters: { petId: '${ .petId }' },
+            output: 'response',
+          },
+        },
+      },
+    ]), { petId: 1 }, tools);
+    assert.equal(result.status, 'completed');
+    const out = result.output as Record<string, unknown>;
+    assert.ok(Object.keys(plain(out.request)).includes('method'));
+    assert.ok(Object.keys(plain(out.headers)).length > 0);
+    assert.equal(out.statusCode, 200);
+    assert.equal(plain(out.content).id, 1);
+    assert.equal(plain(out.content).status, 'available');
+  });
 });

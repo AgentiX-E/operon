@@ -57,8 +57,8 @@ const recorder = (): { sleeps: number[]; options: Omit<OwsRunOptions, 'functions
 };
 
 test('retry policy validation covers durations, backoff, limits and jitter', () => {
-  assert.equal(hasIssue(tryDoc({ retry: 'named' }), '/do/0/t/catch/retry', 'named retry policies require use.retries'), true);
-  assert.equal(validateOpenWorkflowDocument(tryDoc({ retry: 'named' })).unsupported.includes('use'), true);
+  assert.equal(hasIssue(tryDoc({ retry: 'named' }), '/do/0/t/catch/retry', 'retry policy named is not defined in use.retries'), true);
+  assert.equal(hasIssue(tryDoc({ retry: '' }), '/do/0/t/catch/retry', 'retry policy name must be a non-empty string'), true);
   assert.equal(hasIssue(tryDoc({ retry: 5 }), '/do/0/t/catch/retry', 'retry policy object'), true);
   assert.equal(hasIssue(tryDoc({ retry: { bogus: 1 } }), '/do/0/t/catch/retry/bogus', 'unknown field bogus'), true);
   assert.equal(hasIssue(tryDoc({ retry: { delay: 5 } }), '/do/0/t/catch/retry/delay', 'duration must be an object'), true);

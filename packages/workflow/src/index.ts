@@ -86,10 +86,13 @@ export {
   validateOpenWorkflowDocument, compileOpenWorkflowDocument, runOpenWorkflowDocument,
 } from './ows.js';
 export type {
-  OwsArrayValue, OwsBinaryExpr, OwsBinaryOp, OwsCallTask, OwsCatch, OwsCompiled, OwsDoTask,
-  OwsDocumentInfo, OwsEmitTask, OwsEvent, OwsExpr, OwsFault, OwsFlow, OwsForTask, OwsIssue,
-  OwsLiteralExpr, OwsNotExpr, OwsObjectValue, OwsPathBase, OwsPathExpr, OwsRaiseTask,
-  OwsRunOptions, OwsRunResult, OwsSetTask, OwsSwitchCase, OwsSwitchTask, OwsTask, OwsTaskBase,
-  OwsTraceEntry, OwsTryTask, OwsValidation, OwsValue,
+  OwsArrayExpr, OwsArrayValue, OwsAuthenticationDef, OwsBackoff, OwsBinaryExpr, OwsBinaryOp,
+  OwsCallExpr, OwsCallTask, OwsCatalogCall, OwsCatch, OwsCommaExpr, OwsCompiled, OwsDoTask,
+  OwsDocumentInfo, OwsEmitTask, OwsEmptyExpr, OwsErrorDef, OwsEvent, OwsExport, OwsExpr,
+  OwsFault, OwsFlow, OwsForTask, OwsFunctionDef, OwsInput, OwsIssue, OwsLiteralExpr,
+  OwsNotExpr, OwsObjectExpr, OwsObjectValue, OwsPathBase, OwsPathExpr, OwsPipeExpr,
+  OwsRaiseTask, OwsRetryPolicy, OwsRunOptions, OwsRunResult, OwsSetTask, OwsStringExpr,
+  OwsSwitchCase, OwsSwitchTask, OwsTask, OwsTaskBase, OwsTraceEntry, OwsTryTask, OwsUse,
+  OwsValidation, OwsValue,
 } from './ows.js';
 

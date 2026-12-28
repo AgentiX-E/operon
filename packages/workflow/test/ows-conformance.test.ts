@@ -213,27 +213,27 @@ test('official example suite classifies into adapted, unsupported and invalid bu
       (err: unknown) => err instanceof WorkflowError && err.code === validation.issues[0]!.code,
     );
   }
-  assert.equal(adapted.length, 33);
+  assert.equal(adapted.length, 39);
   assert.deepEqual(
     Object.fromEntries(Object.entries(buckets).map(([key, list]) => [key, list.length])),
     {
+      extensions: 1,
       fork: 1,
       invalid: 2,
       listen: 10,
       'listen+timeout': 1,
       run: 15,
       schedule: 4,
-      use: 7,
       wait: 2,
     },
   );
   assert.deepEqual(tagHits, {
+    extensions: 1,
     fork: 1,
     listen: 11,
     run: 15,
     schedule: 4,
     timeout: 1,
-    use: 7,
     wait: 2,
   });
   assert.deepEqual(buckets.invalid, [
@@ -256,6 +256,12 @@ test('official example suite classifies into adapted, unsupported and invalid bu
     'try-catch-retry-inline.json',
     'call-asyncapi-subscribe-consume-until.json',
     'call-asyncapi-subscribe-consume-while.json',
+    'authentication-oauth2-secret.json',
+    'authentication-oidc-secret.json',
+    'authentication-reusable.json',
+    'call-custom-function-inline.json',
+    'raise-reusable.json',
+    'try-catch-retry-reusable.json',
   ]) {
     assert.ok(adapted.includes(name), name);
   }
@@ -428,6 +434,62 @@ test('newly adapted expression, export and control-flow examples execute', async
     assert.equal(whileRun.status, 'completed');
     const whileArgs = whileRun.output as { subscription: { consume: { while: boolean } } };
     assert.equal(whileArgs.subscription.consume.while, true);
+  });
+});
+
+test('reusable use components resolve retries, errors, functions, secrets and authentications', async () => {
+  await withServer({
+    '/v2/pet/1': { body: { id: 1, name: 'doggie', status: 'available' } },
+    '/v2/pet/69': { body: { id: 69, name: 'rex', status: 'sold' } },
+    '/v2/pet/9': { status: 503, body: { error: 'unavailable' } },
+  }, async (captured, tools) => {
+    const bearer = await runFixture('authentication-reusable', { petId: 1, token: 'tkn-shared' }, tools);
+    assert.equal(bearer.status, 'completed');
+    assert.equal(captured.at(-1)!.headers.authorization, 'Bearer tkn-shared');
+    assert.deepEqual(bearer.output, { id: 1, name: 'doggie', status: 'available' });
+
+    const secret = {
+      authority: 'https://auth.example.test',
+      grant: 'client_credentials',
+      client: { id: 'c', secret: 's' },
+    };
+    const oauth2 = await runFixture('authentication-oauth2-secret', { petId: 1 }, tools, { secrets: { mySecret: secret } });
+    assert.equal(oauth2.status, 'completed');
+    const oauthAuth = (captured.at(-1)!.args.endpoint as { authentication: Record<string, unknown> }).authentication;
+    assert.deepEqual(oauthAuth, { oauth2: secret });
+
+    const oidc = await runFixture('authentication-oidc-secret', { petId: 1 }, tools, { secrets: { mySecret: secret } });
+    assert.equal(oidc.status, 'completed');
+    const oidcAuth = (captured.at(-1)!.args.endpoint as { authentication: Record<string, unknown> }).authentication;
+    assert.deepEqual(oidcAuth, { oidc: secret });
+
+    const custom = await runFixture('call-custom-function-inline', {}, tools);
+    assert.equal(custom.status, 'completed');
+    assert.equal(captured.at(-1)!.path, '/v2/pet/69');
+
+    const raised = await runFixture('raise-reusable', {}, tools);
+    assert.equal(raised.status, 'failed');
+    assert.deepEqual(raised.fault, {
+      type: 'https://open-workflow-specification.org/errors/not-implemented',
+      title: 'Not Implemented',
+      status: 500,
+      instance: '/do/0/notImplemented',
+      detail: "The workflow 'raise-not-implemented:0.1.0' is a work in progress and cannot be run yet",
+    });
+    assert.deepEqual(Object.keys(raised.context), []);
+    assert.equal(JSON.stringify(raised).includes('mySecret'), false);
+
+    const sleeps: number[] = [];
+    let ticks = 0;
+    const retried = await runFixture('try-catch-retry-reusable', { petId: 9 }, tools, {
+      sleep: async (milliseconds) => { sleeps.push(milliseconds); },
+      now: () => new Date(1_700_000_000_000 + (ticks += 1) * 1000),
+    });
+    assert.equal(retried.status, 'completed');
+    assert.deepEqual(retried.output, { petId: 9 });
+    assert.deepEqual(sleeps, [3000, 6000, 12000, 24000]);
+    assert.equal(captured.filter((call) => call.path === '/v2/pet/9').length, 5);
+    assert.equal(JSON.stringify(retried).includes('tkn'), false);
   });
 });
 

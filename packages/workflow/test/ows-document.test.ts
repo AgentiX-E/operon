@@ -47,7 +47,7 @@ test('constants and document header validation cover every envelope defect', () 
   assert.equal(issuesOf(null)[0]!.message, 'document must be an object');
   assert.ok(hasIssue(doc([], { foo: 1 }), '/foo', WORKFLOW_ERRORS.OWS_INVALID, 'unknown top-level field'));
 
-  for (const key of ['use', 'schedule', 'timeout']) {
+  for (const key of ['schedule', 'timeout']) {
     const raw = doc([], { [key]: {} });
     assert.ok(hasIssue(raw, `/${key}`, WORKFLOW_ERRORS.OWS_UNSUPPORTED, `workflow-level ${key} is not supported`));
     assert.deepEqual(validateOpenWorkflowDocument(raw).unsupported, [key]);
@@ -261,7 +261,7 @@ test('try, for, emit, raise and nested do validation', () => {
   assert.equal((noCatch.tasks[0] as OwsTask & { kind: 'try' }).catcher, null);
 
   assert.ok(hasIssue(tryTask(5), '/do/0/t/catch', WORKFLOW_ERRORS.OWS_INVALID, 'try.catch must be an object'));
-  assert.ok(hasIssue(tryTask({ retry: 'named' }), '/do/0/t/catch/retry', WORKFLOW_ERRORS.OWS_UNSUPPORTED, 'named retry policies require use.retries'));
+  assert.ok(hasIssue(tryTask({ retry: 'named' }), '/do/0/t/catch/retry', WORKFLOW_ERRORS.OWS_INVALID, 'retry policy named is not defined in use.retries'));
   const inlineRetry = compileOpenWorkflowDocument(tryTask({
     retry: { delay: { seconds: 3 }, backoff: { exponential: {} }, limit: { attempt: { count: 5 } } },
   }));
