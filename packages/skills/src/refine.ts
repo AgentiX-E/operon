@@ -4,7 +4,10 @@
 // while the skill gets shorter. Rejected directions are suppressed after a run
 // of refusals instead of spending more holdout evaluations on them.
 
-import { SKILL_ERRORS } from '@agentix-e/operon-specs';
+import {
+  SKILL_ERRORS, initialState, screenBeforeScore, selectRound,
+} from '@agentix-e/operon-specs';
+import type { EvolutionEdit, SearchState } from '@agentix-e/operon-specs';
 import { hash } from './hash.js';
 import { isObject } from './apiskill/internal.js';
 import type { Skill, SkillPreferenceRecord, SkillStep } from './types.js';
@@ -16,6 +19,15 @@ export const REFINE_DEFAULTS = Object.freeze({
   maxProposals: 5,
   suppressAfter: 3,
 });
+
+// Scores enter the RRSI selector in hundredths (0..10000), the unit its
+// thresholds are defined in; costs are the step count of the candidate, so a
+// shorter skill is cheaper. `saveFraction` is a positive epsilon because any
+// strictly shorter skill must earn the in-band cost credit while an equal-cost
+// tie must not.
+const SCORE_UNITS = 10000;
+const SAVE_EPSILON = 1e-9;
+const toScore = (value: number): number => Math.round(value * SCORE_UNITS);
 
 export class RefineError extends Error {
   code: string;
@@ -305,6 +317,10 @@ export function refineSkill(skill: Skill, {
   let current = skill;
   let baseline = initial;
   let baselineDetail: ScoreDetail = initialDetail;
+  let search: SearchState = {
+    ...initialState({ S_star: toScore(initial) }),
+    incumbent: { id: 'baseline', score: toScore(initial), cost: skill.steps.length },
+  };
   const accepted: AcceptedEdit[] = [];
   const rejected: RejectedEdit[] = [];
   const suppressed: SuppressedEdit[] = [];
@@ -325,6 +341,24 @@ export function refineSkill(skill: Skill, {
       rejectStreak.set(direction, (rejectStreak.get(direction) ?? 0) + 1);
       continue;
     }
+    // Screen the proposal before buying a held-out evaluation: a candidate
+    // that copies measurement context is refused without being scored.
+    const edit: EvolutionEdit = {
+      id: `proposal-${index}`,
+      component: 'skill',
+      added: edited.skill.steps.length > current.steps.length,
+      text: JSON.stringify({ direction, proposal }),
+    };
+    const screen = screenBeforeScore([edit]);
+    if (!screen.ok) {
+      rejected.push({
+        index, direction, code: SKILL_ERRORS.E_SKILL_NO_LIFT,
+        reason: `leak:${screen.findings[0]!.pattern}`,
+      });
+      rejectedBuffer.push({ index, direction, code: SKILL_ERRORS.E_SKILL_NO_LIFT });
+      rejectStreak.set(direction, (rejectStreak.get(direction) ?? 0) + 1);
+      continue;
+    }
     const candidateDetail = readScore(edited.skill);
     emitPreference(current, edited.skill, baselineDetail, candidateDetail);
     if (candidateDetail.abstain) {
@@ -336,10 +370,22 @@ export function refineSkill(skill: Skill, {
       continue;
     }
     const score = candidateDetail.score;
-    const improves = score > baseline;
-    const shorterAtTie = score === baseline && edited.skill.steps.length < current.steps.length;
-    if (improves || shorterAtTie) {
-      accepted.push({ index, direction, score, reason: improves ? 'heldout-improved' : 'shorter-at-tie' });
+    const verdict = selectRound(
+      search,
+      {
+        id: edit.id,
+        score: toScore(score),
+        cost: edited.skill.steps.length,
+        edits: [edit],
+        screened: true,
+        screen,
+      },
+      { allow: { saveFraction: SAVE_EPSILON } },
+    );
+    search = verdict.state;
+    if (verdict.verdict === 'accept') {
+      const improved = verdict.reason === 'gain';
+      accepted.push({ index, direction, score, reason: improved ? 'heldout-improved' : 'shorter-at-tie' });
       current = edited.skill;
       baseline = score;
       baselineDetail = candidateDetail;

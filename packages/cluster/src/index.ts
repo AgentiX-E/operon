@@ -40,6 +40,10 @@ export type {
   ClusterMemoryPorts, ClusterMemoryPortsOptions, ClusterMemoryQueryResult, ClusterMemoryVisibility,
 } from './memory.js';
 export { CLUSTER_CORTEX_DEFAULTS, createClusterCortexMemoryBackend } from './memory-cortex.js';
+export { CLUSTER_CORTEX_OAK_DEFAULTS, createClusterOakKernelPort } from './oak-cortex.js';
+export type {
+  CortexOntologyCompilerLike, CortexOntologyLike, ClusterCortexOakOptions,
+} from './oak-cortex.js';
 export type {
   ClusterCortexMemoryBackendOptions, ClusterCortexScope, ClusterCortexSessionSource,
 } from './memory-cortex.js';

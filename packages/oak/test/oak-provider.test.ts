@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  OAK_ERRORS, OakError, OAK_PROVIDER_CONTRACT, assertOakProvider, kernelView, createOakProvider,
-  signApproval, composeFunction, verifyBundle, verifyTrail,
+  OAK_ERRORS, OakError, OAK_PROVIDER_CONTRACT, assertOakProvider, kernelView, signApproval, composeFunction, verifyBundle, verifyTrail,
 } from '../dist/index.js';
 import type {
   OakKernelProvider, OakFunctionSpec, OakQuery, OakCompileRequest,
 } from '../dist/index.js';
 import { STAY_SCHEMA, STAY_RECORDS, EVALUATOR, staySnapshot, stayQuery } from './fixtures.ts';
+import { createOakProvider } from './fixtures/provider.ts';
 import { stayKernel } from './fixtures.ts';
 
 const isOakError = (code: string) => (caught: unknown): boolean => caught instanceof OakError && caught.code === code;

@@ -4,11 +4,11 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import {
-  OAK_ERRORS, OakError, OAK_HTTP_DEFAULTS, createOakServer, createOakRouter, createOakProvider,
-} from '../dist/index.js';
-import type { OakHttpServer } from '../dist/index.js';
+import { OAK_ERRORS, OakError, createOakRouter } from '../dist/index.js';
+import { OAK_HTTP_DEFAULTS, createOakServer } from '../dist/http.js';
+import type { OakHttpServer } from '../dist/http.js';
 import { STAY_SCHEMA, STAY_RECORDS } from './fixtures.ts';
+import { createOakProvider } from './fixtures/provider.ts';
 
 const TLS_DIR = fileURLToPath(new URL('./fixtures/tls/', import.meta.url));
 const pem = (name: string): string => readFileSync(`${TLS_DIR}${name}`, 'utf8');

@@ -10,7 +10,8 @@ import type { EffectExecutionOptions } from './execute.js';
 import { createAskEnvelope, validateAskEnvelope, AskSession } from './askuser.js';
 import { toEvents, foldAgUiEvents, applyJsonPatch } from './agui.js';
 import { ReviewStore } from './review.js';
-import type { AgentConfig, BehaviorRecord } from '@agentix-e/operon-specs';
+import { isOakKernelPort, projectOakTools } from './oak.js';
+import type { AgentConfig, BehaviorRecord, OakKernelPort } from '@agentix-e/operon-specs';
 import type {
   AskEnvelope, CompiledProgram, FrozenAgent, LoopState, PreplanGate,
   PreplanPlanInput, PreplanPlanResult,
@@ -66,6 +67,12 @@ export function createAgent(config: unknown): FrozenAgent {
   }
   const access = accessRaw as PreplanGate | null;
 
+  const oakRaw = record.oak ?? null;
+  if (oakRaw !== null && !isOakKernelPort(oakRaw)) {
+    throw new AgentConfigError('oak must be an operon.oak.port/1 kernel port', { port: 'oak' });
+  }
+  const oak = oakRaw as OakKernelPort | null;
+
   const guard = record.guard instanceof DecisionGuard
     ? record.guard
     : new DecisionGuard((record.guard ?? {}) as ConstructorParameters<typeof DecisionGuard>[0]);
@@ -86,6 +93,10 @@ export function createAgent(config: unknown): FrozenAgent {
     history: history as AgentConfig['history'],
     skillIndex: (record.skillIndex ?? null) as AgentConfig['skillIndex'] | null,
     memory: (record.memory ?? null) as AgentConfig['memory'] | null,
+    oak,
+    oakTools(): readonly ReturnType<typeof projectOakTools>[number][] {
+      return oak === null ? Object.freeze([]) : projectOakTools(oak);
+    },
     access,
     limits,
     plan: planToDefinition,
@@ -102,7 +113,11 @@ export function createAgent(config: unknown): FrozenAgent {
     runGates,
     commitBatch,
     executeEffect: (effect: unknown, options?: EffectExecutionOptions) => executeEffect(
-      { sandbox: sandbox as AgentConfig['sandbox'], workflow: workflow as AgentConfig['workflow'] },
+      {
+        sandbox: sandbox as AgentConfig['sandbox'],
+        workflow: workflow as AgentConfig['workflow'],
+        ...(oak === null ? {} : { oak }),
+      },
       effect,
       options ?? {},
     ),

@@ -3,7 +3,7 @@
 
 import type {
   AgentConfig, AccessDecider, AccessDenialRecord, AccessItem, AccessItemKind, AccessMappings,
-  AccessProjection, AccessRequires, AccessSubject, DenialLedger, JsonValue,
+  AccessProjection, AccessRequires, AccessSubject, DenialLedger, JsonValue, OakKernelToolDescriptor,
   ParameterProvenanceEvidence, ParameterProvenanceFailure,
 } from '@agentix-e/operon-specs';
 import type {
@@ -66,6 +66,8 @@ export interface FrozenAgent {
   history: AgentConfig['history'];
   skillIndex: AgentConfig['skillIndex'] | null;
   memory: AgentConfig['memory'] | null;
+  oak: AgentConfig['oak'] | null;
+  oakTools(): readonly OakKernelToolDescriptor[];
   access: PreplanGate | null;
   limits: { maxReplan: number; maxSteps: number; maxToolCalls: number };
   plan: typeof planToDefinition;

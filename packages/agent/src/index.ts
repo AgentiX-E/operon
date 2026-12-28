@@ -23,6 +23,11 @@ export {
 export { interpretStep, runGates, commitBatch, LOOP_ERRORS } from './loop.js';
 export { executeEffect, EFFECT_ERRORS } from './execute.js';
 export type { EffectExecution, EffectExecutionOptions } from './execute.js';
+export { isOakKernelPort, projectOakTools } from './oak.js';
+export {
+  initialHarnessSearch, screenHarnessEdits, acceptHarnessRound, planHarnessRound,
+} from './evolution.js';
+export type { HarnessCandidate } from './evolution.js';
 export { parseVerdict, DecisionGuard, VERDICT_ERRORS } from './verdict.js';
 export {
   createAskEnvelope, validateAskEnvelope, answerAsk, AskSession, AskError,

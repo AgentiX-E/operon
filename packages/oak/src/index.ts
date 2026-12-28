@@ -69,16 +69,13 @@ export type {
   OakSpanEvent, OakSpan, OakMetrics, OakReadModel, OakLineageLike, OakTrailLike,
 } from './observe.js';
 export {
-  OAK_PROVIDER_CONTRACT, assertOakProvider, kernelView, createOakProvider,
+  OAK_PROVIDER_CONTRACT, assertOakProvider, kernelView,
 } from './provider.js';
 export type {
   OakCompileRequest, OakCompiledSummary, OakKernelView, OakLineageView, OakAuditHead,
   OakPatchProposeOptions, OakPatchApproveInput, OakPatchApprovalSummary, OakKernelProvider,
-  OakProviderOptions,
 } from './provider.js';
 export { OAK_ROUTES, createOakRouter } from './router.js';
 export type { OakRequest, OakResponse, OakRouter, OakRouterOptions } from './router.js';
-export { OAK_HTTP_DEFAULTS, createOakServer } from './http.js';
-export type {
-  OakBoundAddress, OakTlsMaterial, OakHttpServerOptions, OakHttpServer,
-} from './http.js';
+export { OAK_PORT_ERRORS, createOakPort } from './port.js';
+export { ONTOLOGY_KERNEL_DEFAULTS, ontologyKernel } from './ontology.js';

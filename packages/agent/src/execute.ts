@@ -7,7 +7,9 @@
 // workflow run, and every other effect is either pure (no port) or refused
 // with a named code so an executor cannot silently skip it.
 
-import type { AgentConfig, SandboxRunRequest, SandboxRunResult } from '@agentix-e/operon-specs';
+import type {
+  AgentConfig, OakKernelToolResult, SandboxRunRequest, SandboxRunResult,
+} from '@agentix-e/operon-specs';
 import { hash } from './hash.js';
 
 export const EFFECT_ERRORS = Object.freeze({
@@ -16,15 +18,17 @@ export const EFFECT_ERRORS = Object.freeze({
   E_EFFECT_RUN_ID_REQUIRED: 'E_EFFECT_RUN_ID_REQUIRED',
   E_SANDBOX_FAILED: 'E_SANDBOX_FAILED',
   E_WORKFLOW_FAILED: 'E_WORKFLOW_FAILED',
+  E_OAK_TOOL_FAILED: 'E_OAK_TOOL_FAILED',
 } as const);
 
 export interface EffectExecution {
   ok: boolean;
-  kind: 'none' | 'sandbox' | 'workflow';
+  kind: 'none' | 'sandbox' | 'workflow' | 'oak';
   code?: string;
   message?: string;
   result?: SandboxRunResult;
   state?: unknown;
+  tool?: OakKernelToolResult;
 }
 
 export interface EffectExecutionOptions {
@@ -54,7 +58,7 @@ function sandboxRequest(effect: Record<string, unknown>, command: string[]): San
 
 /** Execute one effect through the agent's ports. Never throws on port failure. */
 export async function executeEffect(
-  ports: Pick<AgentConfig, 'sandbox' | 'workflow'>,
+  ports: Pick<AgentConfig, 'sandbox' | 'workflow' | 'oak'>,
   effect: unknown,
   options: EffectExecutionOptions = {},
 ): Promise<EffectExecution> {
@@ -101,10 +105,41 @@ export async function executeEffect(
     }
   }
   if (record.type === 'tool') {
-    return {
-      ok: false, kind: 'none', code: EFFECT_ERRORS.E_EFFECT_UNSUPPORTED,
-      message: 'tool effects are executed by the host tool gateway, not the sandbox port',
-    };
+    const oak = ports.oak;
+    if (!oak || typeof oak.execute !== 'function') {
+      return {
+        ok: false, kind: 'none', code: EFFECT_ERRORS.E_EFFECT_UNSUPPORTED,
+        message: 'tool effects need an injected kernel port or the host tool gateway',
+      };
+    }
+    if (typeof record.tool !== 'string' || record.tool.length === 0) {
+      return {
+        ok: false, kind: 'oak', code: EFFECT_ERRORS.E_EFFECT_INVALID,
+        message: 'tool effect requires a non-empty tool name',
+      };
+    }
+    const args = record.args === undefined ? {} : record.args;
+    const slots = isObject(record.slots) ? record.slots : undefined;
+    let result: OakKernelToolResult;
+    try {
+      result = oak.execute(record.tool, args, slots === undefined ? undefined : { slots });
+    } catch (error) {
+      const failure = error as { code?: unknown; message?: unknown } | null | undefined;
+      return {
+        ok: false, kind: 'oak',
+        code: typeof failure?.code === 'string' ? failure.code : EFFECT_ERRORS.E_OAK_TOOL_FAILED,
+        message: typeof failure?.message === 'string' ? failure.message : 'kernel port failed',
+      };
+    }
+    if (!result || result.ok !== true) {
+      return {
+        ok: false, kind: 'oak',
+        code: typeof result?.code === 'string' ? result.code : EFFECT_ERRORS.E_OAK_TOOL_FAILED,
+        message: typeof result?.message === 'string' ? result.message : 'kernel tool failed',
+        ...(result === null || result === undefined ? {} : { tool: result }),
+      };
+    }
+    return { ok: true, kind: 'oak', tool: result };
   }
   return { ok: true, kind: 'none' };
 }

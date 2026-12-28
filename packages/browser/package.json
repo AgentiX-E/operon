@@ -33,6 +33,7 @@
   },
   "dependencies": {
     "@agentix-e/operon-agent": "0.1.0",
+    "@agentix-e/operon-oak": "0.1.0",
     "@agentix-e/operon-specs": "0.1.0"
   },
   "files": [

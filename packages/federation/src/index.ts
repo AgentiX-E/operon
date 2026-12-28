@@ -43,6 +43,10 @@ export type {
 export {
   createFederationCortexMemoryBackend, FEDERATION_CORTEX_DEFAULTS,
 } from './memory-cortex.js';
+export { createFederationOakKernelPort, FEDERATION_CORTEX_OAK_DEFAULTS } from './oak-cortex.js';
+export type {
+  CortexOntologyCompilerLike, CortexOntologyLike, FederationCortexOakOptions,
+} from './oak-cortex.js';
 export type {
   FederationCortexMemoryBackendOptions, FederationCortexSessionSource,
 } from './memory-cortex.js';

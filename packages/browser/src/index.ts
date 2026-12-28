@@ -15,6 +15,10 @@ export { BrowserError, BROWSER_ERRORS } from './errors.js';
 export { createBrowserAgentRuntime } from './agent.js';
 export type { BrowserAgentRuntime, BrowserAgentRuntimeOptions } from './agent.js';
 export { createBrowserMemoryProvider, createWebStorageStore, createHttpMemoryRemote } from './memory.js';
+export { BROWSER_CORTEX_OAK_DEFAULTS, createBrowserOakKernelPort } from './oak-cortex.js';
+export type {
+  CortexOntologyCompilerLike, CortexOntologyLike, BrowserCortexOakOptions,
+} from './oak-cortex.js';
 export type {
   BrowserHttpMemoryRemote, BrowserHttpMemoryRemoteOptions, BrowserMemoryProviderOptions, BrowserMemoryRemote,
   BrowserMemoryStore, WebStorageLike,

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  OAK_ERRORS, OakError, OAK_ROUTES, createOakRouter, createOakProvider, signApproval,
+  OAK_ERRORS, OakError, OAK_ROUTES, createOakRouter, signApproval,
 } from '../dist/index.js';
 import type { OakKernelProvider, OakRequest } from '../dist/index.js';
 import { STAY_SCHEMA, STAY_RECORDS, stayQuery } from './fixtures.ts';
+import { createOakProvider } from './fixtures/provider.ts';
 
 const COMPILE_BODY = { schema: STAY_SCHEMA, records: STAY_RECORDS };
 const json = (value: unknown): unknown => JSON.parse(JSON.stringify(value));

@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import {
   OAK_ERRORS, OakError, verifyTrail, executeFunction, composeFunction, trialFunction, buildGraphSnapshot,
   inspectRecord, gateGraph, compileKernel, verifyKernelDigest, planQuery, effectiveQuery, finalizeResult,
-  naiveSelect, executeKernel, applyPatch, signApproval, createOakRouter, createOakProvider, projectMetrics,
+  naiveSelect, executeKernel, applyPatch, signApproval, createOakRouter, projectMetrics,
   checkDL, isNumericProperty, projectToOws, projectOntologyDocument, repairQuery, operatorContext, runOperator,
 } from '../dist/index.js';
 import type { OakKernel, OakSchema, OakGraphSnapshot } from '../dist/index.js';
 import { STAY_SCHEMA, STAY_RECORDS, EVALUATOR, XSD, staySnapshot, stayQuery, stayKernel } from './fixtures.ts';
+import { createOakProvider } from './fixtures/provider.ts';
 
 const isOakError = (code: string) => (caught: unknown): boolean => caught instanceof OakError && caught.code === code;
 const target = () => ({ sample: { snapshot: staySnapshot(), schema: STAY_SCHEMA }, full: { snapshot: staySnapshot(), schema: STAY_SCHEMA } });

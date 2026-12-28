@@ -52,6 +52,10 @@ export type {
   NodeMemoryProviderFields, NodeMemoryRecallRequest, NodeMemoryTicketReference,
 } from './memory.js';
 export { createCortexMemoryBackend, CORTEX_MEMORY_DEFAULTS } from './memory-cortex.js';
+export { createNodeOakKernelPort, NODE_CORTEX_OAK_DEFAULTS } from './oak-cortex.js';
+export type {
+  CortexOntologyCompilerLike, CortexOntologyLike, NodeCortexOakOptions,
+} from './oak-cortex.js';
 export type {
   CortexMemoryBackendOptions, CortexMemoryHit, CortexMemoryIngestReport, CortexMemorySession,
   CortexMemorySessionLike, CortexMemoryTurn,

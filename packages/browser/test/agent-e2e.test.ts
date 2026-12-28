@@ -26,7 +26,7 @@ const page = `<!doctype html>
   <meta charset="utf-8">
   <title>Operon browser agent</title>
   <script type="importmap">
-    {"imports": {"@agentix-e/operon-agent": "/packages/agent/dist/index.js", "@agentix-e/operon-specs": "/packages/specs/dist/index.js"}}
+    {"imports": {"@agentix-e/operon-agent": "/packages/agent/dist/index.js", "@agentix-e/operon-specs": "/packages/specs/dist/index.js", "@agentix-e/operon-oak": "/packages/oak/dist/index.js"}}
   </script>
 </head>
 <body>

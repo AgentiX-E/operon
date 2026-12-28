@@ -7,8 +7,7 @@
 //    imports no domain package (it is a transport adapter over ports).
 // 2. No package names operon-lab or a domain engine; db-stack packages are
 //    allowed only when they are declared dependencies of the assembly package.
-// 3. The documented export surface exists at runtime, sandbox stays private
-//    and every declared bin is present.
+// 3. The documented export surface exists at runtime and every declared bin is present.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
@@ -17,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
 
-const PACKAGES = ['specs', 'evolve', 'oak', 'agent', 'skills', 'workflow', 'sandbox', 'browser', 'gateway', 'node', 'cluster', 'federation', 'playground'];
+const PACKAGES = ['specs', 'oak', 'agent', 'skills', 'workflow', 'sandbox', 'browser', 'gateway', 'node', 'cluster', 'federation', 'playground'];
 // Packages that are both runtime and host implementation: they own a host-side
 // memory server and may inject a cortex-backed provider through a seam.
 const HOST_PACKAGES = new Set(['browser', 'node', 'cluster', 'federation']);
@@ -74,7 +73,8 @@ for (const pkg of PACKAGES) {
     // provider-contract packages (specs/agent/skills/...) stay cortex-free, and
     // even a host names cortex only in its dedicated memory adapter module and
     // the index that re-exports the adapter.
-    const cortexAdapter = HOST_PACKAGES.has(pkg) && (file === 'memory-cortex.ts' || file === 'index.ts');
+    const cortexAdapter = HOST_PACKAGES.has(pkg)
+      && (file === 'memory-cortex.ts' || file === 'oak-cortex.ts' || file === 'index.ts');
     if (!cortexAdapter && /cortex/i.test(source)) {
       failures.push(`${rel}: must not reference a domain engine outside the host memory adapter`);
     }
@@ -128,6 +128,7 @@ assertBrowserSafe(join(root, 'packages', 'browser', 'src', 'index.ts'), 'browser
 for (const file of readdirSync(join(root, 'packages', 'agent', 'src'), { recursive: true }).filter((f) => f.endsWith('.ts'))) {
   assertBrowserSafe(join(root, 'packages', 'agent', 'src', file), 'agent browser-safe');
 }
+assertBrowserSafe(join(root, 'packages', 'oak', 'src', 'index.ts'), 'oak core browser-safe');
 
 // Benchmark harnesses are allowed to consume the product through its public
 // package entry points only. A benchmark that reaches into `packages/*/src`,
@@ -170,17 +171,16 @@ for (const entry of readdirSync(benchmarkRoot, { withFileTypes: true })) {
 
 const expectedDeps = {
   specs: [],
-  evolve: [],
-  oak: [],
+  oak: ["@agentix-e/operon-specs"],
   workflow: ["@agentix-e/operon-specs", "dockerode"],
   sandbox: ["@agentix-e/operon-specs", "@noble/post-quantum"],
   skills: ["@agentix-e/operon-specs"],
   agent: ["@agentix-e/operon-specs"],
-  browser: ["@agentix-e/operon-agent", "@agentix-e/operon-specs"],
+  browser: ["@agentix-e/operon-agent", "@agentix-e/operon-oak", "@agentix-e/operon-specs"],
   gateway: ["@agentix-e/operon-specs"],
-  node: ["@agentix-e/db-node", "@agentix-e/operon-specs"],
-  cluster: ["@agentix-e/db-cluster", "@agentix-e/operon-specs"],
-  federation: ["@agentix-e/db-federation", "@agentix-e/operon-specs"],
+  node: ["@agentix-e/db-node", "@agentix-e/operon-oak", "@agentix-e/operon-specs"],
+  cluster: ["@agentix-e/db-cluster", "@agentix-e/operon-oak", "@agentix-e/operon-specs"],
+  federation: ["@agentix-e/db-federation", "@agentix-e/operon-oak", "@agentix-e/operon-specs"],
   playground: ["@agentix-e/operon-specs"],
 };
 for (const [pkg, expected] of Object.entries(expectedDeps)) {
@@ -217,11 +217,11 @@ for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'browser
   if (pkg === 'workflow' && manifest.private === true) {
     failures.push('packages/workflow/package.json: must not be private');
   }
-  if (pkg === 'sandbox' && manifest.private !== true) {
-    failures.push('packages/sandbox/package.json: must stay private');
+  if (pkg === 'sandbox' && manifest.private === true) {
+    failures.push('packages/sandbox/package.json: must not be private');
   }
-  if (pkg === 'gateway' && manifest.private !== true) {
-    failures.push('packages/gateway/package.json: must stay private');
+  if (pkg === 'gateway' && manifest.private === true) {
+    failures.push('packages/gateway/package.json: must not be private');
   }
   if (pkg === 'node' && manifest.private === true) {
     failures.push('packages/node/package.json: must not be private');
@@ -247,7 +247,10 @@ for (const pkg of ['workflow', 'sandbox', 'gateway', 'agent', 'skills', 'browser
 }
 
 const required = {
-  specs: ['STORAGE_METHODS', 'ASK_FIELDS', 'ASK_ERRORS', 'ASK_ANSWER_FIELDS', 'ASK_FREE_TEXT',
+  specs: ['COMPONENTS', 'STRUCTURAL', 'RRSI', 'annealBudget', 'normalizeEdit', 'screenBeforeScore',
+    'boundedRepair', 'ledgerYield', 'componentCredit', 'pruneSet', 'noiseFloor', 'allowedCost',
+    'initialState', 'selectRound', 'proposerPlan', 'OAK_KERNEL_PORT',
+    'STORAGE_METHODS', 'ASK_FIELDS', 'ASK_ERRORS', 'ASK_ANSWER_FIELDS', 'ASK_FREE_TEXT',
     'ACCESS_ITEM_KINDS', 'ACCESS_DISCLOSURE_KINDS', 'ACCESS_DENIAL_FIELDS', 'ACCESS_ERRORS',
     'ACCESS_DENIAL_SCHEMA', 'ACCESS_DENIAL_STAGES', 'ACCESS_WORKFLOW_KINDS',
     'AccessError', 'DenialLedger', 'digestOf', 'projectAccess', 'selectItem', 'visiblePrompt',
@@ -273,11 +276,8 @@ const required = {
     'OBSERVABILITY_STREAM_SCHEMA', 'OBSERVABILITY_STREAM_EVENTS', 'OBSERVABILITY_STREAM_RESET_REASONS',
     'OBSERVABILITY_STREAM_RETRY_MS', 'OBSERVABILITY_STREAM_HEARTBEAT_MS',
     'OBSERVABILITY_STREAM_POLL_MS_DEFAULT', 'OBSERVABILITY_STREAM_POLL_MS_MAX'],
-  evolve: ['COMPONENTS', 'STRUCTURAL', 'RRSI', 'annealBudget', 'normalizeEdit', 'screenBeforeScore',
-    'boundedRepair', 'ledgerYield', 'componentCredit', 'pruneSet', 'noiseFloor', 'allowedCost',
-    'initialState', 'selectRound', 'proposerPlan'],
   oak: ['OAK_ERRORS', 'OAK_CONTRACT_VERSION', 'OakError', 'OAK_OPERATORS', 'OAK_TYPES', 'OAK_PROVIDER_CONTRACT',
-    'OAK_ROUTES', 'OAK_HTTP_DEFAULTS', 'AUDIT_DOMAIN', 'GENESIS_DIGEST', 'OAK_OPERATOR_SET',
+    'OAK_ROUTES', 'AUDIT_DOMAIN', 'GENESIS_DIGEST', 'OAK_OPERATOR_SET',
     'canonicalJson', 'digestOf', 'sha256Hex', 'checkDL', 'assertSemantic', 'validateQuery', 'repairQuery',
     'runOperator', 'composeFunction', 'executeFunction', 'trialFunction', 'FunctionCatalog',
     'inspectRecord', 'buildGraphSnapshot', 'graphIndex', 'gateGraph', 'gateRows',
@@ -286,8 +286,10 @@ const required = {
     'applyPatch', 'KernelLineage', 'planQuery', 'effectiveQuery', 'finalizeResult', 'naiveSelect',
     'executeKernel', 'kernelFromCorpus', 'AuditTrail', 'verifyTrail', 'buildBundle', 'verifyBundle',
     'spanForVerdict', 'projectMetrics', 'readModel', 'labelCardinality',
-    'assertOakProvider', 'kernelView', 'createOakProvider', 'createOakRouter', 'createOakServer'],
-  agent: ['createAgent', 'createWorker', 'planToDefinition', 'compileDraft', 'repairDefinition', 'resolveCapabilities',
+    'assertOakProvider', 'kernelView', 'createOakRouter', 'OAK_PORT_ERRORS', 'createOakPort', 'ONTOLOGY_KERNEL_DEFAULTS', 'ontologyKernel'],
+  agent: ['createAgent', 'createWorker', 'isOakKernelPort', 'projectOakTools',
+    'initialHarnessSearch', 'screenHarnessEdits', 'acceptHarnessRound', 'planHarnessRound',
+    'planToDefinition', 'compileDraft', 'repairDefinition', 'resolveCapabilities',
     'interpretStep', 'runGates', 'commitBatch', 'parseVerdict', 'DecisionGuard', 'createAskEnvelope', 'answerAsk',
     'AskSession', 'presentationRows', 'presentationDigest', 'toEvents', 'foldAgUiEvents', 'applyJsonPatch', 'BehaviorLog', 'ReviewStore',
     'annotateAguiEvents', 'validateAguiEvents', 'AGUI_METADATA_LIMITS', 'AGUI_OFFICIAL_EVENT_TYPES',
@@ -296,6 +298,11 @@ const required = {
     'createReferenceMemoryProvider', 'MemoryError'],
   skills: [
     'evaluateGates',
+    'assertSkillOakPort',
+    'oakSkill',
+    'runOakSkillStep',
+    'SKILL_OAK_ERRORS',
+    'SkillOakError',
     'SkillWiki',
     'AliasLedger',
     'buildIndex',
@@ -615,6 +622,14 @@ for (const [pkg, names] of Object.entries(required)) {
   }
 }
 
+const oakHttp = await import(pathToFileURL(join(root, 'packages', 'oak', 'dist', 'http.js')).href);
+for (const name of ['createOakServer', 'OAK_HTTP_DEFAULTS']) {
+  if (!(name in oakHttp)) failures.push(`packages/oak/http: missing export ${name}`);
+}
+const oakRoot = await import(pathToFileURL(join(root, 'packages', 'oak', 'dist', 'index.js')).href);
+for (const name of ['createOakServer', 'OAK_HTTP_DEFAULTS', 'createOakProvider']) {
+  if (name in oakRoot) failures.push(`packages/oak: ${name} must stay off the browser-safe root entry`);
+}
 const pageControl = await import(pathToFileURL(join(root, 'packages', 'browser', 'dist', 'page-control.js')).href);
 for (const name of ['createBrowserRuntime', 'createCdpBrowserProvider', 'createWebDriverBrowserProvider',
   'launchBrowserProcess', 'launchWebDriverProcess']) {

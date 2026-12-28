@@ -6,6 +6,10 @@ export { ingest, candidateFromResource, INGEST_KINDS, IngestError } from './inge
 export { induceSkill, induceVariants } from './induce.js';
 export { applyEdit, refineSkill, REFINE_DEFAULTS, SKILL_PREFERENCE_SCHEMA, RefineError } from './refine.js';
 export {
+  assertSkillOakPort, oakSkill, runOakSkillStep, SKILL_OAK_ERRORS, SkillOakError,
+} from './oak.js';
+export type { OakSkillOptions } from './oak.js';
+export {
   resolveLifecycleConfig, admitTraces, dueDistill, refineSignal, LIFECYCLE_DEFAULTS,
 } from './lifecycle.js';
 export {
