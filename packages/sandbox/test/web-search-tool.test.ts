@@ -326,6 +326,8 @@ test('web_search dedupes wrapped and relative results and honours collection bou
       res.end('<a class="result__a" href="https://duckduckgo.com/l/">DDG no uddg</a>');
     } else if (query === 'relative') {
       res.end('<a class="result__a" href="/relative/path#z">Relative</a>');
+    } else if (query === 'evil') {
+      res.end('<a class="result__a" href="https://evilduckduckgo.com/l/?uddg=https%3A%2F%2Fwrapped.example%2Fx">Evil wrap</a>');
     } else {
       res.end(Array.from({ length: 5 }, (_v, i) => `<a class="result__a" href="https://u${i}.example/">U${i}</a>`).join(''));
     }
@@ -344,6 +346,9 @@ test('web_search dedupes wrapped and relative results and honours collection bou
 
     const relative = await tool.execute({ query: 'relative' }, {});
     assert.equal((relative.results as Array<Record<string, string>>)[0]!.url, `${server.origin}/relative/path`);
+
+    const evil = await tool.execute({ query: 'evil' }, {});
+    assert.equal((evil.results as Array<Record<string, string>>)[0]!.url, 'https://evilduckduckgo.com/l/?uddg=https%3A%2F%2Fwrapped.example%2Fx');
 
     const bounded = await tool.execute({ query: 'many' }, {});
     assert.equal((bounded.results as unknown[]).length, 1);
@@ -428,11 +433,10 @@ test('web_search conditional headers handle etag-only and last-modified-only ent
 
 test('web_search cache false bypasses storage and LRU evicts old entries', async () => {
   let requests = 0;
-  const server = await startServer((req, res) => {
+  const server = await startServer((_req, res) => {
     requests += 1;
-    const query = new URL(req.url ?? '/', 'http://x').searchParams.get('q') ?? '';
     res.writeHead(200, { 'content-type': 'text/html' });
-    res.end(searchHtml([{ url: `https://${query}.example/`, title: query, snippet: 's' }]));
+    res.end(searchHtml([{ url: 'https://a.example/', title: 'a', snippet: 's' }]));
   });
   try {
     const noCache = harness({ endpoint: `${server.origin}/s`, cache: false }, loopbackFetcher());

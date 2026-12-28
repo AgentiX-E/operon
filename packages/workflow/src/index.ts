@@ -46,3 +46,31 @@ export type {
   CompiledDefinition, OutboxRecord, RunState, Interrupt, WaitingState, Fault, Effect,
   StepResult, StepArgs, TraceEntry, RunProgramResult,
 } from './types.js';
+
+export {
+  ARAZZO_VERSION, ARAZZO_SCHEMA, ARAZZO_DEFAULTS, ARAZZO_PARAMETER_LOCATIONS, ARAZZO_ACTION_TYPES,
+  validateArazzo, compileArazzo, initialArazzoState, stepArazzo, runArazzo,
+  evaluateArazzoExpression, evaluateArazzoCriterion,
+} from './arazzo.js';
+export type {
+  ArazzoAction, ArazzoActionType, ArazzoCriterion, ArazzoCriterionType, ArazzoExpressionContext,
+  ArazzoFault, ArazzoGotoTarget, ArazzoInfo, ArazzoIssue, ArazzoParameter, ArazzoParameterLocation,
+  ArazzoRequestBody, ArazzoRunOptions, ArazzoRunResult, ArazzoRunState, ArazzoSourceDescription,
+  ArazzoStep, ArazzoStepOptions, ArazzoStepOutcome, ArazzoStepTarget, ArazzoTransport,
+  ArazzoTransportRequest, ArazzoTransportResponse, ArazzoValidation, ArazzoWorkflow, CompiledArazzo,
+} from './arazzo.js';
+export {
+  AUDIT_SCHEMA, AUDIT_DEFAULTS, AUDIT_REDACTED, AUDIT_SENSITIVE_KEYS, redactAuditValue,
+  createWorkflowAudit, exportWorkflowAudit, importWorkflowAudit,
+} from './audit.js';
+export type {
+  AuditEntry, AuditEvent, AuditSpan, AuditTrace, AuditVerification, WorkflowAudit, WorkflowAuditOptions,
+} from './audit.js';
+export {
+  HOST_STATE_SCHEMA, HOST_STATE_DEFAULTS, createHostStateStore,
+} from './host-state.js';
+export type {
+  HostRunSnapshot, HostSaveOptions, HostSaveReceipt, HostStateOptions, HostStatePort,
+  HostStateStore, StoredHostSnapshot,
+} from './host-state.js';
+

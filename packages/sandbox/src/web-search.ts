@@ -641,7 +641,7 @@ function normalizeResultUrl(raw: string, base: string): string | null {
   } catch {
     return null;
   }
-  if ((parsed.pathname === '/l/' || parsed.pathname === '/l') && parsed.hostname.endsWith('duckduckgo.com')) {
+  if ((parsed.pathname === '/l/' || parsed.pathname === '/l') && domainMatches(parsed.hostname, 'duckduckgo.com')) {
     const target = parsed.searchParams.get('uddg');
     if (target !== null) {
       try {

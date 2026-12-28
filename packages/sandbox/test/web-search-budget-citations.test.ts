@@ -80,7 +80,7 @@ test('web_search citations carry bounded character spans anchored at the query t
 
 test('web_search HTML results expose citations and enforce maxUses over real HTTP', async () => {
   let hits = 0;
-  const server = await startServer((req, res) => {
+  const server = await startServer((_req, res) => {
     hits += 1;
     const body = '<html><body><div class="result"><a class="result__a" href="https://target.example/doc">Doc</a>'
       + '<a class="result__snippet">intro alpha searchterm omega</a></div></body></html>';
