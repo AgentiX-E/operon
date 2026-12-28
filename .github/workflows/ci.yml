@@ -22,6 +22,7 @@ jobs:
       - run: node scripts/check-language.mjs
       - run: node scripts/check-imports.mjs
       - run: node scripts/check-runner-config.mjs
+      - run: node scripts/audit-wiring.mjs
       - run: node scripts/pack-smoke.mjs
       - name: Install Firefox runtime libraries
         run: |

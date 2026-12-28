@@ -9,6 +9,7 @@
   },
   "references": [
     {"path": "../../packages/runtime"},
+    {"path": "../../packages/node"},
     { "path": "../../packages/specs" }
   ],
   "include": ["src/**/*.ts"]

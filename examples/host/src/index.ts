@@ -28,3 +28,12 @@ export type {
 } from './review.js';
 export { createSkillReviewHost } from './skill-review.js';
 export type { SkillReviewHost, SkillReviewHostOptions } from './skill-review.js';
+export { createRuntimeHost } from './runtime-host.js';
+export type {
+  RuntimeHost, RuntimeHostOptions, RuntimeHostSandboxProvider, RuntimeHostSandboxTier,
+  RuntimeHostServerOptions,
+} from './runtime-host.js';
+export { createRuntimeEffectExecutor } from './runtime-effect.js';
+export type {
+  RuntimeEffectExecutorOptions, RuntimeHostTool, RuntimeHostToolContext,
+} from './runtime-effect.js';

@@ -1,5 +1,9 @@
 // Wiring audit: report how the product packages and the runtime engines are
-// actually connected. Read-only report, not a gate.
+// actually connected, and fail when an invariant breaks. The report is meant
+// to be embedded in documentation verbatim; running it with no arguments is
+// both the report and the gate (bin factories must resolve, engines must not
+// cross-import, compose must consume the four engines, hosts must not import
+// each other).
 //
 // Since Round 234 the six engines live inside packages/runtime as modules
 // (src/<engine>/), so a package-level matrix would show every engine as
@@ -141,6 +145,7 @@ for (const pkg of packages) {
 }
 
 // ── Report ───────────────────────────────────────────────────────────────
+const failures = [];
 console.log('# Operon wiring audit (module level)');
 console.log('');
 
@@ -174,6 +179,7 @@ for (const pkg of packages) {
     for (const factory of expected) {
       factoryRows += 1;
       const owners = ownersOf.get(factory) ?? [];
+      if (owners.length === 0) failures.push(`bin ${file.slice(root.length)} expects unresolved factory ${factory}()`);
       console.log(`| ${file.slice(root.length)} | \`${factory}()\` | ${owners.join(', ') || 'NONE'} |`);
     }
   }
@@ -206,7 +212,28 @@ console.log('');
 for (const host of ['browser', 'node', 'cluster', 'federation']) {
   const imports = packageEdges.get(host) ?? [];
   const otherHosts = imports.filter((other) => ['browser', 'node', 'cluster', 'federation'].includes(other) && other !== host);
+  if (otherHosts.length > 0) failures.push(`host ${host} imports another host: ${otherHosts.join(', ')}`);
   console.log(`- ${host}: imports ${imports.join(', ') || '-'}; other hosts: ${otherHosts.join(', ') || 'none'}`);
 }
-console.log(`- runtime compose consumers: ${[...moduleEdges.get('compose')].sort().join(', ') || '-'}`);
-console.log(`- engine cross-imports (must be empty): ${moduleUnits.filter((u) => u !== 'compose').flatMap((u) => [...moduleEdges.get(u)].filter((t) => ENGINES.includes(t) && t !== u).map((t) => `${u}->${t}`)).join(', ') || 'none'}`);
+const composeConsumers = [...moduleEdges.get('compose')].sort();
+const composeExpected = ['agent', 'sandbox', 'skills', 'workflow'];
+for (const engine of composeExpected) {
+  if (!composeConsumers.includes(engine)) failures.push(`compose does not consume the ${engine} engine`);
+}
+for (const consumer of composeConsumers) {
+  if (!composeExpected.includes(consumer)) failures.push(`compose imports an unexpected unit: ${consumer}`);
+}
+const crossEdges = moduleUnits.filter((u) => u !== 'compose').flatMap((u) => [...moduleEdges.get(u)].filter((t) => ENGINES.includes(t) && t !== u).map((t) => `${u}->${t}`));
+if (crossEdges.length > 0) failures.push(`engine cross-imports: ${crossEdges.join(', ')}`);
+console.log(`- runtime compose consumers: ${composeConsumers.join(', ') || '-'}`);
+console.log(`- engine cross-imports (must be empty): ${crossEdges.join(', ') || 'none'}`);
+
+console.log('');
+console.log('## 6. Invariants');
+console.log('');
+if (failures.length === 0) {
+  console.log('- status: OK');
+} else {
+  for (const failure of failures) console.log(`- FAIL: ${failure}`);
+  process.exitCode = 1;
+}
