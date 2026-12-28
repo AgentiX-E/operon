@@ -8,7 +8,7 @@ import {
   compileOpenWorkflowDocument, runOpenWorkflowDocument, validateOpenWorkflowDocument,
   WorkflowError, WORKFLOW_ERRORS, OWS_SCHEMA,
 } from '../dist/index.js';
-import type { FunctionRegistry, GlobalFunction, OwsRunResult } from '../dist/index.js';
+import type { FunctionRegistry, GlobalFunction, OwsRunOptions, OwsRunResult } from '../dist/index.js';
 
 const FIXTURES = new URL('./fixtures/openworkflow/', import.meta.url);
 const EXAMPLES = new URL('./fixtures/openworkflow/examples/', import.meta.url);
@@ -136,8 +136,13 @@ async function withServer(
   }
 }
 
-const runFixture = async (name: string, input: unknown, tools: FunctionRegistry): Promise<OwsRunResult> =>
-  runOpenWorkflowDocument(compileOpenWorkflowDocument(fixture(name)), input, { functions: tools });
+const runFixture = async (
+  name: string,
+  input: unknown,
+  tools: FunctionRegistry,
+  options: Omit<OwsRunOptions, 'functions'> = {},
+): Promise<OwsRunResult> =>
+  runOpenWorkflowDocument(compileOpenWorkflowDocument(fixture(name)), input, { functions: tools, ...options });
 
 test('official Open Workflow fixtures and CTK features match their provenance digests', () => {
   const prov = readJson(new URL('PROVENANCE.json', FIXTURES)) as Provenance;
@@ -208,24 +213,21 @@ test('official example suite classifies into adapted, unsupported and invalid bu
       (err: unknown) => err instanceof WorkflowError && err.code === validation.issues[0]!.code,
     );
   }
-  assert.equal(adapted.length, 32);
+  assert.equal(adapted.length, 33);
   assert.deepEqual(
     Object.fromEntries(Object.entries(buckets).map(([key, list]) => [key, list.length])),
     {
-      'catch-retry': 1,
-      'catch-retry+use': 1,
       fork: 1,
       invalid: 2,
       listen: 10,
       'listen+timeout': 1,
       run: 15,
       schedule: 4,
-      use: 6,
+      use: 7,
       wait: 2,
     },
   );
   assert.deepEqual(tagHits, {
-    'catch-retry': 2,
     fork: 1,
     listen: 11,
     run: 15,
@@ -251,6 +253,7 @@ test('official example suite classifies into adapted, unsupported and invalid bu
     'raise-inline.json',
     'star-wars-homeworld.json',
     'try-catch-then.json',
+    'try-catch-retry-inline.json',
     'call-asyncapi-subscribe-consume-until.json',
     'call-asyncapi-subscribe-consume-while.json',
   ]) {
@@ -303,6 +306,7 @@ test('adapted official HTTP examples execute against a real loopback server', as
       type: 'https://superbet-casinos.com/customer/access-forbidden',
       title: 'Access Forbidden',
       status: 400,
+      instance: '/do/0/raiseErrorIfUnderage',
       detail: null,
     });
     const adult = await runFixture('conditional-task', { customer: { age: 21 }, bet: { amount: 5 } }, tools);
@@ -345,6 +349,7 @@ test('newly adapted expression, export and control-flow examples execute', async
   await withServer({
     '/api/people/1': { body: { homeworld: 'https://example.test/planets/1' } },
     '/planets/1': { body: { name: 'Tatooine' } },
+    '/v2/pet/9': { status: 503, body: { error: 'unavailable' } },
     '/v2/pet/404': { status: 404, body: { error: 'not found' } },
   }, async (captured, tools) => {
     const interpolated = await runFixture('call-http-endpoint-interpolation', { petId: 5 }, tools);
@@ -377,7 +382,21 @@ test('newly adapted expression, export and control-flow examples execute', async
     assert.equal(tryCatchThen.events.length, 1);
     assert.equal(tryCatchThen.events[0]!.type, 'io.swagger.petstore.events.pets.not-found.v1');
     assert.equal((tryCatchThen.context.error as Record<string, unknown>).type, COMMUNICATION_ERROR);
+    assert.equal((tryCatchThen.context.error as Record<string, unknown>).instance, '/do/0/tryGetPet/try/0/getPet');
     assert.equal(tryCatchThen.trace.some((entry) => entry.task === 'buyPet' && entry.status === 'skipped'), true);
+
+    const sleeps: number[] = [];
+    let ticks = 0;
+    const retried = await runFixture('try-catch-retry-inline', { petId: 9 }, tools, {
+      sleep: async (milliseconds) => { sleeps.push(milliseconds); },
+      now: () => new Date(1_700_000_000_000 + (ticks += 1) * 1000),
+    });
+    assert.equal(retried.status, 'completed');
+    assert.deepEqual(retried.output, { petId: 9 });
+    assert.deepEqual(sleeps, [3000, 6000, 12000, 24000]);
+    assert.equal(captured.filter((call) => call.path === '/v2/pet/9').length, 5);
+    assert.equal(retried.trace.filter((entry) => entry.task === 'tryGetPet' && entry.status === 'retried').length, 4);
+    assert.equal(retried.trace.filter((entry) => entry.task === 'getPet' && entry.status === 'failed').length, 5);
 
     const raised = await runFixture('raise-inline', {}, tools);
     assert.equal(raised.status, 'failed');
@@ -385,6 +404,7 @@ test('newly adapted expression, export and control-flow examples execute', async
       type: 'https://open-workflow-specification.org/errors/not-implemented',
       title: 'Not Implemented',
       status: 500,
+      instance: '/do/0/notImplemented',
       detail: "The workflow 'raise-not-implemented:0.1.0' is a work in progress and cannot be run yet",
     });
 

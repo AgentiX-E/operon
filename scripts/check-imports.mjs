@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
 
-const PACKAGES = ['specs', 'agent', 'skills', 'workflow', 'sandbox', 'browser', 'gateway', 'node', 'cluster', 'federation', 'playground'];
+const PACKAGES = ['specs', 'evolve', 'agent', 'skills', 'workflow', 'sandbox', 'browser', 'gateway', 'node', 'cluster', 'federation', 'playground'];
 // Packages that are both runtime and host implementation: they own a host-side
 // memory server and may inject a cortex-backed provider through a seam.
 const HOST_PACKAGES = new Set(['browser', 'node', 'cluster', 'federation']);
@@ -170,6 +170,7 @@ for (const entry of readdirSync(benchmarkRoot, { withFileTypes: true })) {
 
 const expectedDeps = {
   specs: [],
+  evolve: [],
   workflow: ["@agentix-e/operon-specs"],
   sandbox: ["@agentix-e/operon-specs", "@noble/post-quantum"],
   skills: ["@agentix-e/operon-specs"],
@@ -270,6 +271,9 @@ const required = {
     'OBSERVABILITY_STREAM_SCHEMA', 'OBSERVABILITY_STREAM_EVENTS', 'OBSERVABILITY_STREAM_RESET_REASONS',
     'OBSERVABILITY_STREAM_RETRY_MS', 'OBSERVABILITY_STREAM_HEARTBEAT_MS',
     'OBSERVABILITY_STREAM_POLL_MS_DEFAULT', 'OBSERVABILITY_STREAM_POLL_MS_MAX'],
+  evolve: ['COMPONENTS', 'STRUCTURAL', 'RRSI', 'annealBudget', 'normalizeEdit', 'screenBeforeScore',
+    'boundedRepair', 'ledgerYield', 'componentCredit', 'pruneSet', 'noiseFloor', 'allowedCost',
+    'initialState', 'selectRound', 'proposerPlan'],
   agent: ['createAgent', 'createWorker', 'planToDefinition', 'compileDraft', 'repairDefinition', 'resolveCapabilities',
     'interpretStep', 'runGates', 'commitBatch', 'parseVerdict', 'DecisionGuard', 'createAskEnvelope', 'answerAsk',
     'AskSession', 'presentationRows', 'presentationDigest', 'toEvents', 'foldAgUiEvents', 'applyJsonPatch', 'BehaviorLog', 'ReviewStore',

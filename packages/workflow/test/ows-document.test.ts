@@ -6,7 +6,7 @@ import {
   WORKFLOW_ERRORS, WorkflowError,
 } from '../dist/index.js';
 import type {
-  FunctionRegistry, OwsCompiled, OwsExpr, OwsRunResult, OwsTask, OwsValue,
+  FunctionRegistry, OwsCompiled, OwsExpr, OwsRunOptions, OwsRunResult, OwsTask, OwsValue,
 } from '../dist/index.js';
 
 const header = { dsl: '1.1.0', namespace: 'test', name: 'ows', version: '1.0.0' };
@@ -33,7 +33,7 @@ const run = async (
   raw: unknown,
   input: unknown = {},
   functions: FunctionRegistry = {},
-  options: { maxSteps?: number } = {},
+  options: Omit<OwsRunOptions, 'functions'> = {},
 ): Promise<OwsRunResult> => runOpenWorkflowDocument(compileOpenWorkflowDocument(raw), input, { functions, ...options });
 
 test('constants and document header validation cover every envelope defect', () => {
@@ -261,7 +261,15 @@ test('try, for, emit, raise and nested do validation', () => {
   assert.equal((noCatch.tasks[0] as OwsTask & { kind: 'try' }).catcher, null);
 
   assert.ok(hasIssue(tryTask(5), '/do/0/t/catch', WORKFLOW_ERRORS.OWS_INVALID, 'try.catch must be an object'));
-  assert.ok(hasIssue(tryTask({ retry: {} }), '/do/0/t/catch/retry', WORKFLOW_ERRORS.OWS_UNSUPPORTED, 'catch.retry is not supported'));
+  assert.ok(hasIssue(tryTask({ retry: 'named' }), '/do/0/t/catch/retry', WORKFLOW_ERRORS.OWS_UNSUPPORTED, 'named retry policies require use.retries'));
+  const inlineRetry = compileOpenWorkflowDocument(tryTask({
+    retry: { delay: { seconds: 3 }, backoff: { exponential: {} }, limit: { attempt: { count: 5 } } },
+  }));
+  const retryCatch = (inlineRetry.tasks[0] as OwsTask & { kind: 'try' }).catcher!;
+  assert.deepEqual(retryCatch.retry, {
+    delayMs: 3000, backoff: 'exponential', maxAttempts: 5, maxDurationMs: null,
+    jitterMs: null, when: null, exceptWhen: null,
+  });
   assert.ok(hasIssue(tryTask({ when: '.x' }), '/do/0/t/catch/when', WORKFLOW_ERRORS.OWS_UNSUPPORTED, 'catch.when is not supported'));
   assert.ok(hasIssue(tryTask({ exceptWhen: '.x' }), '/do/0/t/catch/exceptWhen', WORKFLOW_ERRORS.OWS_UNSUPPORTED, 'catch.exceptWhen is not supported'));
   assert.ok(hasIssue(tryTask({ bogus: 1 }), '/do/0/t/catch/bogus', WORKFLOW_ERRORS.OWS_INVALID, 'unknown catch field'));
@@ -420,7 +428,8 @@ test('set, call, do and output transforms execute through the registry', async (
   const missing = await run(doc([{ a: { call: 'nope' } }]), {}, functions);
   assert.equal(missing.status, 'failed');
   assert.deepEqual(missing.fault, {
-    type: WORKFLOW_ERRORS.TOOL_UNRESOLVED, title: 'unknown function nope', status: 500, detail: null,
+    type: WORKFLOW_ERRORS.TOOL_UNRESOLVED, title: 'unknown function nope', status: 500,
+    instance: '/do/0/a', detail: null,
   });
   assert.equal(missing.trace[0]!.status, 'failed');
   assert.equal(missing.output, null);
@@ -649,7 +658,9 @@ test('try catches matching faults, exposes the error and honors catch directives
 
   const raised = await run(doc([{ r: { raise: { error: { type: 'E_RAISE', status: 418, title: 'Nope', detail: { why: 'test' } } } } }]));
   assert.equal(raised.status, 'failed');
-  assert.deepEqual(raised.fault, { type: 'E_RAISE', title: 'Nope', status: 418, detail: { why: 'test' } });
+  assert.deepEqual(raised.fault, {
+    type: 'E_RAISE', title: 'Nope', status: 418, instance: '/do/0/r', detail: { why: 'test' },
+  });
 });
 
 test('for loops iterate, bind variables, guard and honor end', async () => {
@@ -702,29 +713,49 @@ test('for loops iterate, bind variables, guard and honor end', async () => {
   assert.equal(notArray.fault!.type, WORKFLOW_ERRORS.OWS_RUNTIME);
 });
 
-test('emit appends events and validates resolved type and source', async () => {
+test('emit appends CloudEvents envelopes and validates resolved type and source', async () => {
+  const at = new Date('2026-01-02T03:04:05.000Z');
   const result = await run(doc([
     { emitIt: { emit: { event: { with: { type: 'order.created', source: 'https://x', data: { id: '${ .id }' } } } } } },
-  ]), { id: 7 });
+  ]), { id: 7 }, {}, { now: () => at });
   assert.equal(result.status, 'completed');
-  assert.deepEqual(result.events, [{ type: 'order.created', source: 'https://x', data: { id: 7 } }]);
-  assert.deepEqual(result.output, { id: 7 });
+  assert.equal(result.events.length, 1);
+  const envelope = result.events[0]!;
+  assert.deepEqual(Object.keys(envelope), ['id', 'specversion', 'time', 'source', 'type', 'data']);
+  assert.equal(envelope.specversion, '1.0');
+  assert.equal(envelope.time, '2026-01-02T03:04:05.000Z');
+  assert.equal(envelope.type, 'order.created');
+  assert.equal(envelope.source, 'https://x');
+  assert.deepEqual(envelope.data, { id: 7 });
+  assert.match(envelope.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.deepEqual(result.output, envelope);
 
   const defaulted = await run(doc([
-    { emitIt: { emit: { event: { type: 'bare', source: '${ .count }' } } } },
-  ]), { count: 3 });
-  assert.deepEqual(defaulted.events, [{ type: 'bare', source: '', data: null }]);
+    { emitIt: { emit: { event: { type: 'bare' } } } },
+  ]), { count: 3 }, {}, { now: () => at });
+  assert.equal(defaulted.events[0]!.source, '/test/ows/1.0.0');
+  assert.equal(defaulted.events[0]!.data, null);
+  assert.notEqual(defaulted.events[0]!.id, envelope.id);
 
-  const noSource = await run(doc([
-    { emitIt: { emit: { event: { type: 'only-type' } } } },
-  ]));
-  assert.deepEqual(noSource.events, [{ type: 'only-type', source: '', data: null }]);
+  const noSource = await run(doc([{ emitIt: { emit: { event: { type: 'only-type' } } } }]), {}, {}, { now: () => at });
+  assert.equal(noSource.status, 'completed');
+  assert.equal(noSource.events[0]!.source, '/test/ows/1.0.0');
+  assert.equal(noSource.events[0]!.data, null);
+  assert.equal(noSource.events[0]!.time, '2026-01-02T03:04:05.000Z');
 
   const badType = await run(doc([
     { emitIt: { emit: { event: { type: '${ .count }' } } } },
   ]), { count: 3 });
   assert.equal(badType.status, 'failed');
   assert.equal(badType.fault!.title, 'emit event type must resolve to a non-empty string');
+  assert.equal(badType.fault!.instance, '/do/0/emitIt');
+
+  const badSource = await run(doc([
+    { emitIt: { emit: { event: { with: { type: 't', source: '${ .count }' } } } } },
+  ]), { count: 3 });
+  assert.equal(badSource.status, 'failed');
+  assert.equal(badSource.fault!.title, 'emit event source must resolve to a non-empty string');
+  assert.equal(badSource.fault!.instance, '/do/0/emitIt');
 });
 
 test('step budget, compiled guard and input handling', async () => {
@@ -755,7 +786,7 @@ test('step budget, compiled guard and input handling', async () => {
   assert.equal(defaultInput.status, 'completed');
   assert.deepEqual(defaultInput.context, { v: null });
   assert.deepEqual(defaultInput.output, { v: null });
-  assert.deepEqual(defaultInput.trace, [{ task: 'a', kind: 'set', status: 'completed', path: '' }]);
+  assert.deepEqual(defaultInput.trace, [{ task: 'a', kind: 'set', status: 'completed', path: '/do/0/a' }]);
   const scalar = await runOpenWorkflowDocument(compiled, 'plain');
   assert.equal(scalar.status, 'completed');
   assert.deepEqual(scalar.output, { v: 'plain' });

@@ -158,10 +158,23 @@ export interface OwsSwitchTask extends OwsTaskBase {
   readonly cases: readonly OwsSwitchCase[];
   readonly fallback: OwsFlow | null;
 }
+export type OwsBackoff = 'constant' | 'exponential' | 'linear';
+
+export interface OwsRetryPolicy {
+  readonly delayMs: number | null;
+  readonly backoff: OwsBackoff | null;
+  readonly maxAttempts: number | null;
+  readonly maxDurationMs: number | null;
+  readonly jitterMs: readonly [number, number] | null;
+  readonly when: OwsExpr | null;
+  readonly exceptWhen: OwsExpr | null;
+}
+
 export interface OwsCatch {
   readonly bind: string;
   readonly filterType: string | null;
   readonly filterStatus: number | null;
+  readonly retry: OwsRetryPolicy | null;
   readonly tasks: readonly OwsTask[];
   readonly then: OwsFlow | null;
 }
@@ -212,25 +225,37 @@ export interface OwsCompiled {
 export interface OwsRunOptions {
   readonly functions?: FunctionRegistry;
   readonly maxSteps?: number;
+  /** Wait seam for retry and backoff delays; defaults to a real timer. */
+  readonly sleep?: (milliseconds: number) => Promise<void>;
+  /** Clock seam for event timestamps and retry durations; defaults to `new Date()`. */
+  readonly now?: () => Date;
+  /** Random source for retry jitter in `[0, 1)`; defaults to `Math.random`. */
+  readonly random?: () => number;
 }
 
 export interface OwsFault {
   readonly type: string;
   readonly title: string;
   readonly status: number;
+  /** RFC 6901 JSON Pointer of the task that raised or escalated the fault. */
+  readonly instance: string;
   readonly detail: unknown;
 }
 
+/** A CloudEvents 1.0 envelope produced by an `emit` task. */
 export interface OwsEvent {
-  readonly type: string;
+  readonly id: string;
+  readonly specversion: '1.0';
+  readonly time: string;
   readonly source: string;
+  readonly type: string;
   readonly data: unknown;
 }
 
 export interface OwsTraceEntry {
   readonly task: string;
   readonly kind: string;
-  readonly status: 'completed' | 'skipped' | 'failed';
+  readonly status: 'completed' | 'skipped' | 'failed' | 'retried';
   readonly path: string;
 }
 
@@ -892,18 +917,139 @@ function parseSwitch(body: Record<string, unknown>, path: string, names: Readonl
   return { ...baseDefaults(), kind: 'switch', cases, fallback };
 }
 
+const DURATION_SCALE: Readonly<Record<string, number>> = Object.freeze({
+  days: 86_400_000,
+  hours: 3_600_000,
+  minutes: 60_000,
+  seconds: 1_000,
+  milliseconds: 1,
+});
+
+/** Resolve a spec `duration` object into milliseconds. */
+function parseDurationField(raw: unknown, path: string, ctx: ParseContext): number | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'duration must be an object of time fields');
+    return null;
+  }
+  let total = 0;
+  let failed = false;
+  for (const [key, value] of Object.entries(raw)) {
+    const scale = DURATION_SCALE[key];
+    if (scale === undefined) {
+      invalid(ctx, `${path}/${key}`, `unknown duration field ${key}`);
+      failed = true;
+      continue;
+    }
+    if (!Number.isInteger(value) || (value as number) < 0) {
+      invalid(ctx, `${path}/${key}`, 'duration field must be a non-negative integer');
+      failed = true;
+      continue;
+    }
+    total += (value as number) * scale;
+  }
+  return failed ? null : total;
+}
+
+function checkFields(
+  raw: Record<string, unknown>,
+  allowed: readonly string[],
+  path: string,
+  ctx: ParseContext,
+): void {
+  for (const key of Object.keys(raw)) {
+    if (!allowed.includes(key)) invalid(ctx, `${path}/${key}`, `unknown field ${key}`);
+  }
+}
+
+function parseRetryPolicy(raw: unknown, path: string, ctx: ParseContext): OwsRetryPolicy | null {
+  if (typeof raw === 'string') {
+    // A named policy lives in `use.retries`, which is the reusable-components
+    // feature; the inline policy is the only form the runtime can resolve here.
+    unsupported(ctx, path, 'use', 'named retry policies require use.retries');
+    return null;
+  }
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'catch.retry must be a retry policy object');
+    return null;
+  }
+  checkFields(raw, ['when', 'exceptWhen', 'delay', 'limit', 'backoff', 'jitter'], path, ctx);
+  const delayMs = raw.delay === undefined ? null : parseDurationField(raw.delay, `${path}/delay`, ctx);
+  let backoff: OwsBackoff | null = null;
+  if (raw.backoff !== undefined) {
+    if (!isPlain(raw.backoff)) invalid(ctx, `${path}/backoff`, 'backoff must be an object');
+    else {
+      const strategies = Object.keys(raw.backoff);
+      for (const key of strategies) {
+        if (!['constant', 'exponential', 'linear'].includes(key)) {
+          invalid(ctx, `${path}/backoff/${key}`, `unknown backoff strategy ${key}`);
+        } else if (!isPlain(raw.backoff[key])) {
+          invalid(ctx, `${path}/backoff/${key}`, 'backoff strategy must be an object');
+        }
+      }
+      const chosen = strategies.filter((key) => ['constant', 'exponential', 'linear'].includes(key));
+      if (chosen.length !== 1) invalid(ctx, `${path}/backoff`, 'backoff must declare exactly one strategy');
+      else backoff = chosen[0] as OwsBackoff;
+    }
+  }
+  let maxAttempts: number | null = null;
+  let maxDurationMs: number | null = null;
+  if (raw.limit !== undefined) {
+    if (!isPlain(raw.limit)) invalid(ctx, `${path}/limit`, 'limit must be an object');
+    else {
+      checkFields(raw.limit, ['attempt', 'duration'], `${path}/limit`, ctx);
+      if (raw.limit.attempt !== undefined) {
+        if (!isPlain(raw.limit.attempt)) invalid(ctx, `${path}/limit/attempt`, 'limit.attempt must be an object');
+        else {
+          checkFields(raw.limit.attempt, ['count', 'duration'], `${path}/limit/attempt`, ctx);
+          if (raw.limit.attempt.count !== undefined) {
+            const count = raw.limit.attempt.count;
+            if (!Number.isInteger(count) || (count as number) < 1) {
+              invalid(ctx, `${path}/limit/attempt/count`, 'attempt.count must be a positive integer');
+            } else maxAttempts = count as number;
+          }
+          if (raw.limit.attempt.duration !== undefined) {
+            const ms = parseDurationField(raw.limit.attempt.duration, `${path}/limit/attempt/duration`, ctx);
+            if (ms !== null) maxDurationMs = ms;
+          }
+        }
+      }
+      if (raw.limit.duration !== undefined) {
+        const ms = parseDurationField(raw.limit.duration, `${path}/limit/duration`, ctx);
+        if (ms !== null && (maxDurationMs === null || ms < maxDurationMs)) maxDurationMs = ms;
+      }
+    }
+  }
+  let jitterMs: readonly [number, number] | null = null;
+  if (raw.jitter !== undefined) {
+    if (!isPlain(raw.jitter)) invalid(ctx, `${path}/jitter`, 'jitter must be an object');
+    else {
+      checkFields(raw.jitter, ['from', 'to'], `${path}/jitter`, ctx);
+      if (raw.jitter.from === undefined) invalid(ctx, `${path}/jitter/from`, 'jitter.from is required');
+      if (raw.jitter.to === undefined) invalid(ctx, `${path}/jitter/to`, 'jitter.to is required');
+      const from = raw.jitter.from === undefined ? null : parseDurationField(raw.jitter.from, `${path}/jitter/from`, ctx);
+      const to = raw.jitter.to === undefined ? null : parseDurationField(raw.jitter.to, `${path}/jitter/to`, ctx);
+      if (from !== null && to !== null) {
+        if (from > to) invalid(ctx, `${path}/jitter`, 'jitter.from must not exceed jitter.to');
+        else jitterMs = [from, to];
+      }
+    }
+  }
+  const when = raw.when === undefined ? null : parseExpressionField(raw.when, `${path}/when`, ctx);
+  const exceptWhen = raw.exceptWhen === undefined ? null : parseExpressionField(raw.exceptWhen, `${path}/exceptWhen`, ctx);
+  return { delayMs, backoff, maxAttempts, maxDurationMs, jitterMs, when, exceptWhen };
+}
+
 function parseCatch(raw: unknown, path: string, names: ReadonlySet<string>, ctx: ParseContext): OwsCatch | null {
   if (!isPlain(raw)) {
     invalid(ctx, path, 'try.catch must be an object');
     return null;
   }
   const UNSUPPORTED_CATCH: Readonly<Record<string, string>> = {
-    retry: 'catch-retry',
     when: 'catch-when',
     exceptWhen: 'catch-exceptWhen',
   };
   for (const key of Object.keys(raw)) {
-    if (['errors', 'as', 'do', 'then'].includes(key)) continue;
+    if (['errors', 'as', 'do', 'then', 'retry'].includes(key)) continue;
     const tag = UNSUPPORTED_CATCH[key];
     if (tag !== undefined) unsupported(ctx, `${path}/${key}`, tag, `catch.${key} is not supported`);
     else invalid(ctx, `${path}/${key}`, `unknown catch field ${key}`);
@@ -938,9 +1084,10 @@ function parseCatch(raw: unknown, path: string, names: ReadonlySet<string>, ctx:
   if (typeof bind !== 'string' || bind === '') {
     invalid(ctx, `${path}/as`, 'catch.as must be a non-empty string');
   }
+  const retry = raw.retry === undefined ? null : parseRetryPolicy(raw.retry, `${path}/retry`, ctx);
   const tasks = raw.do === undefined ? [] : parseTasks(raw.do, `${path}/do`, ctx);
   const then = raw.then === undefined ? null : parseFlow(raw.then, `${path}/then`, names, ctx);
-  return { bind: typeof bind === 'string' ? bind : 'error', filterType, filterStatus, tasks, then };
+  return { bind: typeof bind === 'string' ? bind : 'error', filterType, filterStatus, retry, tasks, then };
 }
 
 function parseTask(item: TaskItem, names: ReadonlySet<string>, ctx: ParseContext): OwsTask {
@@ -1383,6 +1530,11 @@ interface RunInternal {
   readonly trace: OwsTraceEntry[];
   readonly functions: FunctionRegistry;
   readonly maxSteps: number;
+  readonly digest: string;
+  readonly defaultSource: string;
+  readonly sleep: (milliseconds: number) => Promise<void>;
+  readonly now: () => Date;
+  readonly random: () => number;
   steps: number;
 }
 
@@ -1407,18 +1559,76 @@ function handlerFor(functions: FunctionRegistry, name: string): GlobalFunction |
   return null;
 }
 
+// The runtime tags the innermost task path on an error object without
+// copying it, so a rethrow never loses the origin that first saw the fault.
+const ERROR_INSTANCES = new WeakMap<object, string>();
+
+function tagInstance(err: unknown, instance: string): unknown {
+  if (typeof err === 'object' && err !== null && !ERROR_INSTANCES.has(err)) {
+    ERROR_INSTANCES.set(err, instance);
+  }
+  return err;
+}
+
+function instanceOf(err: unknown): string {
+  return typeof err === 'object' && err !== null ? (ERROR_INSTANCES.get(err) ?? '') : '';
+}
+
 function toFault(err: unknown): OwsFault {
   if (err instanceof RaisedFault) return err.fault;
+  const instance = instanceOf(err);
   if (err instanceof WorkflowError) {
     return {
       type: err.code,
       title: err.message,
       status: typeof err.status === 'number' ? err.status : 500,
+      instance,
       detail: null,
     };
   }
   const title = err instanceof Error ? err.message : 'open workflow runtime failure';
-  return { type: WORKFLOW_ERRORS.OWS_RUNTIME, title, status: 500, detail: null };
+  return { type: WORKFLOW_ERRORS.OWS_RUNTIME, title, status: 500, instance, detail: null };
+}
+
+function stepLimitError(maxSteps: number): WorkflowError {
+  return new WorkflowError(WORKFLOW_ERRORS.OWS_RUNTIME, 'open workflow step limit exceeded', { maxSteps });
+}
+
+function pointerSegment(name: string): string {
+  return name.replaceAll('~', '~0').replaceAll('/', '~1');
+}
+
+function eventId(digest: string, index: number, type: string): string {
+  const hex = hash([digest, index, type]).slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+const MAX_TIMER_DELAY = 2_147_483_647;
+
+function retryDelay(policy: OwsRetryPolicy, attempt: number, random: () => number): number {
+  const base = policy.delayMs ?? 0;
+  let delay = base;
+  if (policy.backoff === 'exponential') delay = base * 2 ** (attempt - 1);
+  else if (policy.backoff === 'linear') delay = base * attempt;
+  if (policy.jitterMs !== null) {
+    const [from, to] = policy.jitterMs;
+    delay = from + Math.floor(random() * (to - from + 1));
+  }
+  return Math.min(MAX_TIMER_DELAY, Math.max(0, delay));
+}
+
+function retryAllowed(
+  policy: OwsRetryPolicy,
+  attempts: number,
+  elapsedMs: number,
+  delayMs: number,
+  scope: EvalScope,
+): boolean {
+  if (policy.maxAttempts !== null && attempts >= policy.maxAttempts) return false;
+  if (policy.maxDurationMs !== null && elapsedMs + delayMs > policy.maxDurationMs) return false;
+  if (policy.when !== null && !truthy(evalExpr(policy.when, scope))) return false;
+  if (policy.exceptWhen !== null && truthy(evalExpr(policy.exceptWhen, scope))) return false;
+  return true;
 }
 
 function catchMatches(catcher: OwsCatch, fault: OwsFault): boolean {
@@ -1462,7 +1672,7 @@ async function executeTask(
       return { raw, flow: null };
     }
     case 'do': {
-      const outcome = await runScope(task.tasks, input, run, `${path}/${task.name}`);
+      const outcome = await runScope(task.tasks, input, run, path, 'do');
       return { raw: outcome.output, flow: outcome.flow === 'end' ? { kind: 'end' } : null };
     }
     case 'switch': {
@@ -1472,21 +1682,38 @@ async function executeTask(
       return { raw: input, flow: task.fallback };
     }
     case 'try': {
-      try {
-        const outcome = await runScope(task.tasks, input, run, `${path}/${task.name}/try`);
-        return { raw: outcome.output, flow: outcome.flow === 'end' ? { kind: 'end' } : null };
-      } catch (err) {
-        const fault = toFault(err);
-        const catcher = task.catcher;
-        if (catcher === null || !catchMatches(catcher, fault)) throw err;
-        setOwn(run.context, catcher.bind, {
-          type: fault.type, title: fault.title, status: fault.status, detail: fault.detail,
-        });
-        const outcome = await runScope(catcher.tasks, input, run, `${path}/${task.name}/catch`);
-        return {
-          raw: outcome.output,
-          flow: outcome.flow === 'end' ? { kind: 'end' } : catcher.then,
-        };
+      const catcher = task.catcher;
+      const started = run.now().getTime();
+      let attempts = 0;
+      for (;;) {
+        attempts += 1;
+        try {
+          const outcome = await runScope(task.tasks, input, run, path, 'try');
+          return { raw: outcome.output, flow: outcome.flow === 'end' ? { kind: 'end' } : null };
+        } catch (err) {
+          const fault = toFault(err);
+          if (catcher === null || !catchMatches(catcher, fault)) throw err;
+          setOwn(run.context, catcher.bind, {
+            type: fault.type, title: fault.title, status: fault.status, instance: fault.instance, detail: fault.detail,
+          });
+          if (catcher.retry !== null) {
+            const delayMs = retryDelay(catcher.retry, attempts, run.random);
+            const scope = scopeFor(run, input);
+            if (retryAllowed(catcher.retry, attempts, run.now().getTime() - started, delayMs, scope)) {
+              await run.sleep(delayMs);
+              run.trace.push({ task: task.name, kind: 'try', status: 'retried', path });
+              // A retry consumes a step of its own so an unbounded policy can
+              // never livelock the run past its step budget.
+              if (run.steps >= run.maxSteps) throw stepLimitError(run.maxSteps);
+              continue;
+            }
+          }
+          const outcome = await runScope(catcher.tasks, input, run, path, 'catch/do');
+          return {
+            raw: outcome.output,
+            flow: outcome.flow === 'end' ? { kind: 'end' } : catcher.then,
+          };
+        }
       }
     }
     case 'for': {
@@ -1506,7 +1733,7 @@ async function executeTask(
         }
         setOwn(run.context, task.each, items[index]);
         setOwn(run.context, atName, index);
-        const outcome = await runScope(task.tasks, out, run, `${path}/${task.name}`);
+        const outcome = await runScope(task.tasks, out, run, path, 'do');
         out = outcome.output;
         if (outcome.flow === 'end') return { raw: out, flow: { kind: 'end' } };
       }
@@ -1517,14 +1744,26 @@ async function executeTask(
       if (typeof type !== 'string' || type === '') {
         throw new WorkflowError(WORKFLOW_ERRORS.OWS_RUNTIME, 'emit event type must resolve to a non-empty string', { path });
       }
-      const source = task.eventSource === null ? '' : evalValue(task.eventSource, scope);
+      const declaredSource = task.eventSource === null ? null : evalValue(task.eventSource, scope);
+      if (declaredSource !== null && (typeof declaredSource !== 'string' || declaredSource === '')) {
+        throw new WorkflowError(WORKFLOW_ERRORS.OWS_RUNTIME, 'emit event source must resolve to a non-empty string', { path });
+      }
+      const source = declaredSource ?? run.defaultSource;
       const data = task.eventData === null ? null : evalValue(task.eventData, scope);
-      run.events.push({ type, source: typeof source === 'string' ? source : '', data });
-      return { raw: input, flow: null };
+      const envelope: OwsEvent = {
+        id: eventId(run.digest, run.events.length, type),
+        specversion: '1.0',
+        time: run.now().toISOString(),
+        source,
+        type,
+        data,
+      };
+      run.events.push(envelope);
+      return { raw: envelope, flow: null };
     }
     case 'raise': {
       const detail = task.detail === null ? null : evalValue(task.detail, scope);
-      throw new RaisedFault({ type: task.errorType, title: task.title, status: task.status, detail });
+      throw new RaisedFault({ type: task.errorType, title: task.title, status: task.status, instance: path, detail });
     }
   }
 }
@@ -1544,23 +1783,28 @@ async function runScope(
   tasks: readonly OwsTask[],
   startInput: unknown,
   run: RunInternal,
-  path: string,
+  base: string,
+  container: string,
 ): Promise<ScopeOutcome> {
   let input = startInput;
   let pc = 0;
   while (pc < tasks.length) {
     run.steps += 1;
     if (run.steps > run.maxSteps) {
-      throw new WorkflowError(WORKFLOW_ERRORS.OWS_RUNTIME, 'open workflow step limit exceeded', {
-        maxSteps: run.maxSteps,
-      });
+      throw stepLimitError(run.maxSteps);
     }
     const task = tasks[pc]!;
-    const skipped = task.when !== null && !truthy(evalExpr(task.when, scopeFor(run, input)));
+    const taskPath = `${base}/${container}/${pc}/${pointerSegment(task.name)}`;
+    let skipped = false;
+    try {
+      skipped = task.when !== null && !truthy(evalExpr(task.when, scopeFor(run, input)));
+    } catch (err) {
+      throw tagInstance(err, taskPath);
+    }
     if (skipped) {
       // A skipped task passes its input through and continues; its `then`
       // directive belongs to the executed path only.
-      run.trace.push({ task: task.name, kind: task.kind, status: 'skipped', path });
+      run.trace.push({ task: task.name, kind: task.kind, status: 'skipped', path: taskPath });
       pc += 1;
       continue;
     }
@@ -1569,17 +1813,17 @@ async function runScope(
       : evalValue(task.input.from, scopeFor(run, input));
     let result: { readonly raw: unknown; readonly flow: OwsFlow | null };
     try {
-      result = await executeTask(task, taskInput, run, path);
+      result = await executeTask(task, taskInput, run, taskPath);
     } catch (err) {
-      run.trace.push({ task: task.name, kind: task.kind, status: 'failed', path });
-      throw err;
+      run.trace.push({ task: task.name, kind: task.kind, status: 'failed', path: taskPath });
+      throw tagInstance(err, taskPath);
     }
     const transformed = task.output === null
       ? result.raw
       : evalValue(task.output, scopeFor(run, taskInput, result.raw));
     if (task.export !== null) applyExport(task.export, transformed, taskInput, run);
     input = transformed;
-    run.trace.push({ task: task.name, kind: task.kind, status: 'completed', path });
+    run.trace.push({ task: task.name, kind: task.kind, status: 'completed', path: taskPath });
     const directive = result.flow ?? task.then;
     if (directive === null || directive.kind === 'continue') {
       pc += 1;
@@ -1592,6 +1836,10 @@ async function runScope(
     }
   }
   return { output: input, flow: 'return' };
+}
+
+function timerSleep(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, milliseconds); });
 }
 
 export async function runOpenWorkflowDocument(
@@ -1621,10 +1869,15 @@ export async function runOpenWorkflowDocument(
     trace: [],
     functions: options.functions ?? {},
     maxSteps: options.maxSteps ?? OWS_DEFAULTS.maxSteps,
+    digest: compiled.digest,
+    defaultSource: `/${compiled.document.namespace}/${compiled.document.name}/${compiled.document.version}`,
+    sleep: options.sleep ?? timerSleep,
+    now: options.now ?? (() => new Date()),
+    random: options.random ?? Math.random,
     steps: 0,
   };
   try {
-    const outcome = await runScope(compiled.tasks, input, run, '');
+    const outcome = await runScope(compiled.tasks, input, run, '', 'do');
     return {
       status: 'completed',
       output: outcome.output,
