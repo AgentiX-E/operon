@@ -81,6 +81,7 @@ export interface ApiClientToolOptions {
   readonly allowedMethods?: readonly string[];
   readonly defaultHeaders?: Readonly<Record<string, string>>;
   readonly credentials?: ApiCredentialResolver;
+  readonly allowedCredentialIds?: readonly string[];
   readonly maxResponseChars?: number;
   readonly maxBodyChars?: number;
   readonly maxUrlChars?: number;
@@ -92,6 +93,7 @@ interface ResolvedApiConfig {
   readonly allowedMethods: ReadonlySet<string>;
   readonly defaultHeaders: Readonly<Record<string, string>>;
   readonly credentials: ApiCredentialResolver | null;
+  readonly allowedCredentialIds: ReadonlySet<string> | null;
   readonly maxResponseChars: number;
   readonly maxBodyChars: number;
   readonly maxUrlChars: number;
@@ -208,7 +210,7 @@ function normalizeRetry(value: unknown): ResolvedApiConfig['retry'] {
 
 function resolveConfig(raw: unknown, services: ToolServices): ResolvedApiConfig {
   const options = assertOptionsObject(raw, [
-    'enabled', 'baseUrl', 'allowedMethods', 'defaultHeaders', 'credentials',
+    'enabled', 'baseUrl', 'allowedMethods', 'defaultHeaders', 'credentials', 'allowedCredentialIds',
     'maxResponseChars', 'maxBodyChars', 'maxUrlChars', 'retry',
   ], 'apiClient');
   if (options.enabled !== undefined && typeof options.enabled !== 'boolean') {
@@ -241,6 +243,21 @@ function resolveConfig(raw: unknown, services: ToolServices): ResolvedApiConfig 
     throw toolConfigError('apiClient.credentials must be a function');
   }
   const credentials = (options.credentials as ApiCredentialResolver | undefined) ?? null;
+  let allowedCredentialIds: ReadonlySet<string> | null = null;
+  if (options.allowedCredentialIds !== undefined) {
+    if (!Array.isArray(options.allowedCredentialIds) || options.allowedCredentialIds.length === 0
+      || options.allowedCredentialIds.length > 64) {
+      throw toolConfigError('apiClient.allowedCredentialIds must be a non-empty array of at most 64 ids');
+    }
+    const set = new Set<string>();
+    for (const id of options.allowedCredentialIds) {
+      if (typeof id !== 'string' || !CREDENTIAL_ID.test(id)) {
+        throw toolConfigError('apiClient.allowedCredentialIds entries must be safe credential ids');
+      }
+      set.add(id);
+    }
+    allowedCredentialIds = set;
+  }
   const maxResponseChars = options.maxResponseChars === undefined
     ? API_CLIENT_DEFAULTS.maxResponseChars
     : positiveIntegerOption(options.maxResponseChars, 'apiClient.maxResponseChars', 64, 1048576);
@@ -253,8 +270,8 @@ function resolveConfig(raw: unknown, services: ToolServices): ResolvedApiConfig 
   const retry = normalizeRetry(options.retry);
   if (services.fetch === undefined) throw toolConfigError('api_call requires a fetch implementation');
   return {
-    baseUrl, allowedMethods, defaultHeaders, credentials, maxResponseChars, maxBodyChars, maxUrlChars,
-    retry, fetch: services.fetch,
+    baseUrl, allowedMethods, defaultHeaders, credentials, allowedCredentialIds,
+    maxResponseChars, maxBodyChars, maxUrlChars, retry, fetch: services.fetch,
   };
 }
 
@@ -382,6 +399,9 @@ function parseApiInput(raw: unknown, config: ResolvedApiConfig): ParsedApiInput 
       throw toolInputError('api_call credentialId must be 1..128 safe characters');
     }
     credentialId = input.credentialId;
+    if (config.allowedCredentialIds !== null && !config.allowedCredentialIds.has(credentialId)) {
+      throw new SandboxError(API_CLIENT_ERRORS.CREDENTIAL, `api_call credential ${credentialId} is not allowed`);
+    }
   }
   return {
     method, url: url.href, headers: Object.freeze(headers), body, credentialId,

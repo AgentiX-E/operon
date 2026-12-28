@@ -278,7 +278,9 @@ function sessionWith(handlers: Record<string, ScriptedHandler>, extra: Partial<P
     sessionId: 'SESSION',
     settleMs: 0,
     loadPollMs: 1,
-    loadTimeoutMs: 50,
+    // Scripted transports resolve immediately; a tight wall-clock deadline makes
+    // success-path tests flaky when the test runner is CPU-starved.
+    loadTimeoutMs: 5000,
     ...extra,
   });
   return { session, calls: scripted.calls };
@@ -636,7 +638,7 @@ test('page session opens, switches and closes tabs with isolated references', as
     sessionId: 'SESSION',
     settleMs: 0,
     loadPollMs: 1,
-    loadTimeoutMs: 50,
+    loadTimeoutMs: 5000,
   });
   await session.observe();
   const opened = await session.act({ kind: 'tab', op: 'open', url: 'https://example.test/two' });

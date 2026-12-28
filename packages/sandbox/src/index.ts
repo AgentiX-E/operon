@@ -255,11 +255,13 @@ export type {
 } from './tool-types.js';
 export {
   WEB_SEARCH_TOOL_NAME, WEB_SEARCH_ERRORS, WEB_SEARCH_DEFAULT_ENDPOINT, WEB_SEARCH_DEFAULTS,
+  WEB_SEARCH_RRF_K, WEB_SEARCH_READABILITY_MIN_CHARS,
   WEB_SEARCH_CAPABILITIES, resolveWebSearchCapabilities, createWebSearchTool,
 } from './web-search.js';
 export type {
   WebSearchCapabilityId, WebSearchCapabilityTier, WebSearchCapabilityResolution,
   WebSearchAntiBotPolicy, WebSearchAntiBotOptions, WebSearchRetryOptions, WebSearchCacheOptions,
+  WebSearchDomainPolicy, WebSearchEngineOutcome, WebSearchFusion,
   WebSearchBackendRequest, WebSearchBackend, WebSearchToolOptions, WebSearchResult,
   WebSearchPage, WebSearchDegraded,
 } from './web-search.js';

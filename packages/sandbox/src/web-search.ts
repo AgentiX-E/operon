@@ -30,6 +30,12 @@ export const WEB_SEARCH_ERRORS = Object.freeze({
 
 export const WEB_SEARCH_DEFAULT_ENDPOINT = 'https://html.duckduckgo.com/html/';
 
+/** Reciprocal Rank Fusion constant used when multiple search endpoints are configured. */
+export const WEB_SEARCH_RRF_K = 60;
+
+/** Minimum readable text length before the readability extractor prefers a container over the full page. */
+export const WEB_SEARCH_READABILITY_MIN_CHARS = 200;
+
 export const WEB_SEARCH_DEFAULTS = Object.freeze({
   limit: 5,
   maxResults: 10,
@@ -135,6 +141,29 @@ export interface WebSearchCacheOptions {
   readonly maxEntries?: number;
 }
 
+export interface WebSearchDomainPolicy {
+  readonly allow?: readonly string[];
+  readonly deny?: readonly string[];
+}
+
+export interface WebSearchEngineOutcome {
+  readonly endpoint: string;
+  readonly ok: boolean;
+  readonly results: number;
+  readonly attempts: number;
+  readonly error: {
+    readonly code: string;
+    readonly message: string;
+    readonly status: number | null;
+  } | null;
+}
+
+export interface WebSearchFusion {
+  readonly algorithm: 'rrf';
+  readonly k: number;
+  readonly contributors: number;
+}
+
 export interface WebSearchBackendRequest {
   readonly query: string;
   readonly limit: number;
@@ -149,6 +178,8 @@ export interface WebSearchToolOptions {
   readonly enabled?: boolean;
   readonly search?: WebSearchBackend;
   readonly endpoint?: string;
+  readonly endpoints?: readonly string[];
+  readonly domains?: WebSearchDomainPolicy;
   readonly limit?: number;
   readonly maxResults?: number;
   readonly maxQueryChars?: number;
@@ -190,6 +221,8 @@ interface ResolvedConfig {
   readonly search: WebSearchBackend | null;
   readonly endpoint: string;
   readonly endpointBase: string;
+  readonly endpoints: readonly { readonly href: string; readonly base: string }[] | null;
+  readonly domains: ResolvedDomainPolicy | null;
   readonly limit: number;
   readonly maxResults: number;
   readonly maxQueryChars: number;
@@ -209,11 +242,16 @@ interface ResolvedConfig {
   readonly fetch: EgressFetcher | null;
 }
 
+type ResolvedDomainPolicy =
+  | { readonly allow: readonly string[] }
+  | { readonly deny: readonly string[] };
+
 interface CacheEntry {
   readonly results: readonly WebSearchResult[];
   readonly expiresAt: number;
   readonly etag: string | null;
   readonly lastModified: string | null;
+  readonly engines: readonly WebSearchEngineOutcome[] | null;
 }
 
 interface QueryInput {
@@ -227,6 +265,18 @@ interface RawResponse {
   readonly attempts: number;
   readonly text: string;
   readonly challenge: boolean;
+}
+
+interface EngineAttempt {
+  readonly endpoint: string;
+  readonly ok: boolean;
+  readonly results: readonly WebSearchResult[];
+  readonly attempts: number;
+  readonly error: {
+    readonly code: string;
+    readonly message: string;
+    readonly status: number | null;
+  } | null;
 }
 
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
@@ -418,10 +468,60 @@ function cacheTtlMs(config: ResolvedConfig): number {
   return config.cache === null ? 0 : config.cache.ttlMs;
 }
 
+const DOMAIN_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+
+function normalizeDomainList(value: unknown, label: string): readonly string[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 32) {
+    throw toolConfigError(`${label} must be a non-empty array of at most 32 domains`);
+  }
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string') throw toolConfigError(`${label} entries must be strings`);
+    const domain = entry.toLowerCase();
+    if (domain.length === 0 || domain.length > 253 || !DOMAIN_PATTERN.test(domain)) {
+      throw toolConfigError(`${label} entry ${String(entry)} is not a valid domain`);
+    }
+    if (!out.includes(domain)) out.push(domain);
+  }
+  return Object.freeze(out);
+}
+
+function normalizeDomains(value: unknown): ResolvedDomainPolicy | null {
+  if (value === undefined) return null;
+  const record = assertOptionsObject(value, ['allow', 'deny'], 'webSearch.domains');
+  if (record.allow !== undefined && record.deny !== undefined) {
+    throw toolConfigError('webSearch.domains accepts allow or deny, not both');
+  }
+  if (record.allow === undefined && record.deny === undefined) {
+    throw toolConfigError('webSearch.domains requires allow or deny');
+  }
+  if (record.allow !== undefined) {
+    return Object.freeze({ allow: normalizeDomainList(record.allow, 'webSearch.domains.allow') });
+  }
+  return Object.freeze({ deny: normalizeDomainList(record.deny, 'webSearch.domains.deny') });
+}
+
+function normalizeEndpoints(value: unknown): readonly { readonly href: string; readonly base: string }[] | null {
+  if (value === undefined) return null;
+  if (!Array.isArray(value) || value.length < 2 || value.length > 5) {
+    throw toolConfigError('webSearch.endpoints must be an array of 2 to 5 endpoint URLs');
+  }
+  const out: Array<{ href: string; base: string }> = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    const endpoint = normalizeEndpoint(entry);
+    if (seen.has(endpoint.href)) throw toolConfigError('webSearch.endpoints must not contain duplicates');
+    seen.add(endpoint.href);
+    out.push(endpoint);
+  }
+  return Object.freeze(out.map((entry) => Object.freeze(entry)));
+}
+
 function resolveConfig(raw: unknown, services: ToolServices): ResolvedConfig {
   const options = assertOptionsObject(raw, [
-    'enabled', 'search', 'endpoint', 'limit', 'maxResults', 'maxQueryChars', 'maxSnippetChars',
-    'maxTitleChars', 'maxReadTop', 'maxContentChars', 'retry', 'cache', 'headers', 'userAgent', 'antiBot',
+    'enabled', 'search', 'endpoint', 'endpoints', 'domains', 'limit', 'maxResults', 'maxQueryChars',
+    'maxSnippetChars', 'maxTitleChars', 'maxReadTop', 'maxContentChars', 'retry', 'cache', 'headers',
+    'userAgent', 'antiBot',
   ], 'webSearch');
   if (options.enabled !== undefined && typeof options.enabled !== 'boolean') {
     throw toolConfigError('webSearch.enabled must be a boolean');
@@ -430,7 +530,15 @@ function resolveConfig(raw: unknown, services: ToolServices): ResolvedConfig {
     throw toolConfigError('webSearch.search must be a function');
   }
   const search = (options.search as WebSearchBackend | undefined) ?? null;
-  const endpoint = normalizeEndpoint(options.endpoint);
+  const endpoints = normalizeEndpoints(options.endpoints);
+  if (endpoints !== null && options.endpoint !== undefined) {
+    throw toolConfigError('webSearch accepts endpoint or endpoints, not both');
+  }
+  if (endpoints !== null && search !== null) {
+    throw toolConfigError('webSearch accepts search or endpoints, not both');
+  }
+  const domains = normalizeDomains(options.domains);
+  const endpoint = endpoints === null ? normalizeEndpoint(options.endpoint) : { href: '', base: '' };
   const limit = options.limit === undefined
     ? WEB_SEARCH_DEFAULTS.limit
     : positiveIntegerOption(options.limit, 'webSearch.limit', 1, 20);
@@ -471,7 +579,7 @@ function resolveConfig(raw: unknown, services: ToolServices): ResolvedConfig {
   const fetch = services.fetch ?? null;
   if (search === null && fetch === null) throw toolConfigError('webSearch requires a fetch implementation');
   return {
-    search, endpoint: endpoint.href, endpointBase: endpoint.base, limit, maxResults,
+    search, endpoint: endpoint.href, endpointBase: endpoint.base, endpoints, domains, limit, maxResults,
     maxQueryChars, maxSnippetChars, maxTitleChars, maxReadTop, maxContentChars,
     retry, cache, headers, userAgent, policy, grey: new Set(policy.grey),
     userAgents, pacing, sessionCookieLimit, fetch,
@@ -543,6 +651,18 @@ function normalizeResultUrl(raw: string, base: string): string | null {
   return parsed.href;
 }
 
+function domainMatches(host: string, domain: string): boolean {
+  const lower = host.toLowerCase();
+  return lower === domain || lower.endsWith(`.${domain}`);
+}
+
+function hostAllowed(url: string, domains: ResolvedDomainPolicy | null): boolean {
+  if (domains === null) return true;
+  const host = new URL(url).hostname;
+  if ('allow' in domains) return domains.allow.some((domain) => domainMatches(host, domain));
+  return !domains.deny.some((domain) => domainMatches(host, domain));
+}
+
 function stripNonRenderedBlocks(html: string): string {
   return html
     .replace(/<!--[\s\S]*?-->/g, ' ')
@@ -568,7 +688,8 @@ function parseDefaultResults(html: string, base: string, config: ResolvedConfig,
       }
       const url = normalizeResultUrl(decodeEntities(href), base);
       const title = truncateText(stripMarkup(inner), config.maxTitleChars);
-      if (url === null || title === '' || seen.has(url) || results.length >= maxCollected) {
+      if (url === null || title === '' || !hostAllowed(url, config.domains)
+        || seen.has(url) || results.length >= maxCollected) {
         current = null;
         continue;
       }
@@ -597,7 +718,7 @@ function normalizeBackendResults(raw: unknown, base: string, config: ResolvedCon
       throw new SandboxError(WEB_SEARCH_ERRORS.BACKEND, 'web_search backend result fields must be strings');
     }
     const normalizedUrl = normalizeResultUrl(url, base);
-    if (normalizedUrl === null || seen.has(normalizedUrl)) continue;
+    if (normalizedUrl === null || !hostAllowed(normalizedUrl, config.domains) || seen.has(normalizedUrl)) continue;
     seen.add(normalizedUrl);
     results.push(Object.freeze({
       title: truncateText(stripMarkup(title), config.maxTitleChars),
@@ -609,11 +730,76 @@ function normalizeBackendResults(raw: unknown, base: string, config: ResolvedCon
   return Object.freeze(results);
 }
 
+function readableText(html: string, minChars: number): string {
+  const cleaned = html.replace(
+    /<(nav|aside|footer|form|iframe|canvas)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ',
+  );
+  let best = '';
+  const containerPattern = /<(article|main)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi;
+  for (const match of cleaned.matchAll(containerPattern)) {
+    const text = stripMarkup(match[2] as string);
+    if (text.length > best.length) best = text;
+  }
+  const paragraphs: string[] = [];
+  const paragraphPattern = /<p\b[^>]*>([\s\S]*?)<\/p\s*>/gi;
+  for (const match of cleaned.matchAll(paragraphPattern)) {
+    const text = stripMarkup(match[1] as string);
+    if (text !== '') paragraphs.push(text);
+  }
+  const paragraphText = paragraphs.join(' ');
+  const chosen = paragraphText.length > best.length ? paragraphText : best;
+  if (chosen.length >= minChars) return chosen;
+  return stripMarkup(cleaned);
+}
+
 function extractPage(html: string, maxChars: number): { title: string; content: string; truncated: boolean } {
   const title = truncateText(extractTitle(html), 200);
-  const text = stripMarkup(html);
+  const text = readableText(html, WEB_SEARCH_READABILITY_MIN_CHARS);
   if (text.length <= maxChars) return { title, content: text, truncated: false };
   return { title, content: `${text.slice(0, maxChars - 1)}…`, truncated: true };
+}
+
+function fuseResults(
+  engineRanks: readonly (readonly WebSearchResult[])[],
+  limit: number,
+): readonly WebSearchResult[] {
+  interface FusedEntry { score: number; order: number; title: string; url: string; snippet: string; }
+  const fused = new Map<string, FusedEntry>();
+  let order = 0;
+  for (const results of engineRanks) {
+    results.forEach((result, index) => {
+      const contribution = 1 / (WEB_SEARCH_RRF_K + index + 1);
+      const existing = fused.get(result.url);
+      if (existing === undefined) {
+        fused.set(result.url, {
+          score: contribution, order, title: result.title, url: result.url, snippet: result.snippet,
+        });
+        order += 1;
+        return;
+      }
+      existing.score += contribution;
+      if (existing.snippet === '' && result.snippet !== '') existing.snippet = result.snippet;
+    });
+  }
+  const ranked = [...fused.values()]
+    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .slice(0, limit);
+  return Object.freeze(ranked.map((entry) => Object.freeze({
+    title: entry.title, url: entry.url, snippet: entry.snippet,
+  })));
+}
+
+function primaryEngineError(outcomes: readonly EngineAttempt[]): {
+  readonly code: string; readonly message: string; readonly status: number | null;
+} {
+  const priority = [WEB_SEARCH_ERRORS.BOT_CHALLENGE, WEB_SEARCH_ERRORS.RATE_LIMITED, WEB_SEARCH_ERRORS.HTTP];
+  for (const code of priority) {
+    for (const outcome of outcomes) {
+      if (outcome.error !== null && outcome.error.code === code) return outcome.error;
+    }
+  }
+  const first = outcomes[0] as EngineAttempt;
+  return first.error as { readonly code: string; readonly message: string; readonly status: number | null };
 }
 
 function detectChallenge(status: number, headers: Readonly<Record<string, string>>, text: string): boolean {
@@ -758,16 +944,18 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
     attempts: number,
     degraded: WebSearchDegraded | null,
     pages: readonly WebSearchPage[] | null,
+    engines: readonly WebSearchEngineOutcome[] | null,
+    fusion: WebSearchFusion | null,
   ): Readonly<Record<string, unknown>> {
+    const citations = Object.freeze(results.map((result, index) => Object.freeze({
+      index: index + 1, title: result.title, url: result.url, snippet: result.snippet,
+    })));
     const output: Record<string, unknown> = {
-      query: input.query,
-      results,
-      cached,
-      revalidated,
-      attempts,
-      capabilities: config.policy,
-      degraded,
+      query: input.query, results, citations, cached, revalidated, attempts,
+      capabilities: config.policy, domainPolicy: config.domains, degraded,
     };
+    if (engines !== null) output.engines = engines;
+    if (fusion !== null) output.fusion = fusion;
     if (pages !== null) output.pages = pages;
     return Object.freeze(output);
   }
@@ -860,10 +1048,15 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
       const input = parseQueryInput(rawInput, config);
       const runId = context.runId ?? 'sandbox-tools';
       const tenant = context.tenant === undefined ? null : context.tenant;
-      const key = `${config.search === null ? config.endpoint : 'custom-search'}|${input.query.toLowerCase()}|${input.limit}`;
+      const engineKey = config.endpoints !== null
+        ? `multi:${config.endpoints.map((entry) => entry.href).join(',')}`
+        : config.search === null ? config.endpoint : 'custom-search';
+      const key = `${engineKey}|${input.query.toLowerCase()}|${input.limit}`;
       const cacheable = config.cache !== null;
       let entry = cacheable ? cache.get(key) : undefined;
       let results: readonly WebSearchResult[] | null = null;
+      let enginesOutcome: readonly WebSearchEngineOutcome[] | null = null;
+      let fusion: WebSearchFusion | null = null;
       let cached = false;
       let revalidated = false;
       let attempts = 0;
@@ -871,7 +1064,70 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
 
       if (entry !== undefined && entry.expiresAt > services.now()) {
         results = entry.results;
+        enginesOutcome = entry.engines;
         cached = true;
+      } else if (config.endpoints !== null) {
+        const outcomes: EngineAttempt[] = await Promise.all(config.endpoints.map(async (endpoint) => {
+          try {
+            const searchUrl = new URL(endpoint.href);
+            searchUrl.searchParams.set('q', input.query);
+            const raw = await fetchWithRetry(searchUrl.href, {}, runId, tenant);
+            if (raw.challenge) {
+              return {
+                endpoint: endpoint.href, ok: false, results: [], attempts: raw.attempts,
+                error: {
+                  code: WEB_SEARCH_ERRORS.BOT_CHALLENGE,
+                  message: 'search endpoint returned a bot challenge', status: raw.response.status,
+                },
+              };
+            }
+            if (raw.response.status < 200 || raw.response.status >= 300) {
+              const code = raw.response.status === 429 ? WEB_SEARCH_ERRORS.RATE_LIMITED : WEB_SEARCH_ERRORS.HTTP;
+              return {
+                endpoint: endpoint.href, ok: false, results: [], attempts: raw.attempts,
+                error: { code, message: `search endpoint returned HTTP ${raw.response.status}`, status: raw.response.status },
+              };
+            }
+            return {
+              endpoint: endpoint.href, ok: true, attempts: raw.attempts,
+              results: parseDefaultResults(raw.text, raw.response.url, config, input.limit),
+              error: null,
+            };
+          } catch (error) {
+            const failure = error as SandboxError;
+            return {
+              endpoint: endpoint.href, ok: false, results: [], attempts: 1,
+              error: { code: failure.code, message: failure.message, status: null },
+            };
+          }
+        }));
+        attempts = outcomes.reduce((sum, outcome) => sum + outcome.attempts, 0);
+        enginesOutcome = Object.freeze(outcomes.map((outcome) => Object.freeze({
+          endpoint: outcome.endpoint,
+          ok: outcome.ok,
+          results: outcome.results.length,
+          attempts: outcome.attempts,
+          error: outcome.error === null ? null : Object.freeze({ ...outcome.error }),
+        })));
+        const successful = outcomes.filter((outcome) => outcome.ok);
+        if (successful.length > 0) {
+          results = fuseResults(successful.map((outcome) => outcome.results), input.limit);
+          storeCache(key, {
+            results, expiresAt: services.now() + cacheTtlMs(config),
+            etag: null, lastModified: null, engines: enginesOutcome,
+          });
+        } else {
+          const primary = primaryEngineError(outcomes);
+          if (entry !== undefined) {
+            const fallback = cachedFallback(entry, primary.code, primary.message, primary.status);
+            results = fallback.entry.results;
+            enginesOutcome = fallback.entry.engines;
+            cached = true;
+            degraded = fallback.degraded;
+          } else {
+            throw new SandboxError(primary.code, primary.message, { attempts, engines: enginesOutcome });
+          }
+        }
       } else {
         try {
           if (config.search !== null) {
@@ -887,7 +1143,10 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
               throw new SandboxError(WEB_SEARCH_ERRORS.BACKEND, `web_search backend failed: ${(error as Error).message}`);
             }
             results = normalizeBackendResults(raw, config.endpointBase, config, input.limit);
-            storeCache(key, { results, expiresAt: services.now() + cacheTtlMs(config), etag: null, lastModified: null });
+            storeCache(key, {
+              results, expiresAt: services.now() + cacheTtlMs(config),
+              etag: null, lastModified: null, engines: null,
+            });
           } else {
             const searchUrl = new URL(config.endpoint);
             searchUrl.searchParams.set('q', input.query);
@@ -919,6 +1178,7 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
                 expiresAt: services.now() + cacheTtlMs(config),
                 etag: entry.etag,
                 lastModified: entry.lastModified,
+                engines: null,
               };
               entry = refreshed;
               storeCache(key, refreshed);
@@ -929,6 +1189,7 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
                 expiresAt: services.now() + cacheTtlMs(config),
                 etag: headers.etag ?? null,
                 lastModified: headers['last-modified'] ?? null,
+                engines: null,
               });
             } else {
               const code = raw.response.status === 429 ? WEB_SEARCH_ERRORS.RATE_LIMITED : WEB_SEARCH_ERRORS.HTTP;
@@ -938,8 +1199,6 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
                 results = fallback.entry.results;
                 cached = true;
                 degraded = fallback.degraded;
-              } else if (raw.response.status === 429) {
-                throw new SandboxError(code, message, { status: raw.response.status, attempts });
               } else {
                 throw new SandboxError(code, message, { status: raw.response.status, attempts });
               }
@@ -949,6 +1208,7 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
           if (error instanceof SandboxError && entry !== undefined) {
             const fallback = cachedFallback(entry, error.code, error.message, null);
             results = fallback.entry.results;
+            enginesOutcome = fallback.entry.engines;
             cached = true;
             degraded = fallback.degraded;
           } else {
@@ -957,9 +1217,18 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
         }
       }
 
+      if (config.endpoints !== null && enginesOutcome !== null) {
+        fusion = Object.freeze({
+          algorithm: 'rrf' as const,
+          k: WEB_SEARCH_RRF_K,
+          contributors: enginesOutcome.filter((entry) => entry.ok).length,
+        });
+      }
       const finalResults = results as readonly WebSearchResult[];
       const pages = input.readTop > 0 ? await readPages(finalResults, input.readTop, runId, tenant) : null;
-      return buildOutput(input, finalResults, cached, revalidated, attempts, degraded, pages);
+      return buildOutput(
+        input, finalResults, cached, revalidated, attempts, degraded, pages, enginesOutcome, fusion,
+      );
     },
   });
 }

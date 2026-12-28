@@ -414,6 +414,7 @@ const required = {
     'isPlainRecord', 'assertOptionsObject', 'assertInputObject', 'positiveIntegerOption',
     'boundedStringOption', 'deepFreeze', 'retryDelayMs', 'createSandboxToolkit',
     'WEB_SEARCH_TOOL_NAME', 'WEB_SEARCH_ERRORS', 'WEB_SEARCH_DEFAULT_ENDPOINT', 'WEB_SEARCH_DEFAULTS',
+    'WEB_SEARCH_RRF_K', 'WEB_SEARCH_READABILITY_MIN_CHARS',
     'WEB_SEARCH_CAPABILITIES', 'resolveWebSearchCapabilities', 'createWebSearchTool',
     'API_CLIENT_TOOL_NAME', 'API_CLIENT_ERRORS', 'API_CLIENT_METHODS', 'API_CLIENT_DEFAULTS',
     'API_CALL_FORBIDDEN_REQUEST_HEADERS', 'createApiClientTool',
