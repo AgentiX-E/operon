@@ -142,3 +142,10 @@ export {
   API_SKILL_TOOL_CALL_SCHEMA, TOOL_CALL_DEFAULTS, TOOL_CHOICES, TOOL_CALL_CONTENT_LIMITS, normalizeOpenAITools,
   createToolCallClient, toolCallArgumentText, toolCallContentProblem,
 } from './toolcall.js';
+export {
+  API_SKILL_TOOL_TRANSPORT_DEFAULTS, API_SKILL_TOOL_TRANSPORT_ERRORS, createApiCallTransport,
+} from './tool-transport.js';
+export type {
+  ApiSkillToolInvoker, ApiSkillToolTransport, ApiSkillToolTransportError,
+  ApiSkillToolTransportOptions, ApiSkillToolTransportResponse,
+} from './tool-transport.js';

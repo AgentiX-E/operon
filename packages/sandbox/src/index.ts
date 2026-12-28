@@ -275,3 +275,10 @@ export type {
 } from './api-client.js';
 export { SANDBOX_TOOLKIT_DEFAULTS, createSandboxToolkit } from './tools.js';
 export type { SandboxToolkitOptions, SandboxToolkit } from './tools.js';
+export {
+  TOOL_GATEWAY_DEFAULTS, TOOL_GATEWAY_ERRORS, createToolGateway,
+} from './tool-gateway.js';
+export type {
+  ToolGateway, ToolGatewayCallOptions, ToolGatewayLedgerEntry, ToolGatewayOptions,
+  ToolGatewayPolicy, ToolGatewayPolicyDecision, ToolGatewayPolicyInput, ToolGatewayStats,
+} from './tool-gateway.js';

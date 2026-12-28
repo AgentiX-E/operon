@@ -44,6 +44,8 @@ export type {
   FencedOAuth2TokenSourceOptions, OAuth2FencedRefreshTokenWriteback,
   OAuth2FencedRefreshTokenWriter, OAuth2RefreshRecord, OAuth2RefreshVault,
   OperationTokenSource,
+  ApiSkillToolInvoker, ApiSkillToolTransport, ApiSkillToolTransportError,
+  ApiSkillToolTransportOptions, ApiSkillToolTransportResponse,
 } from './apiskill/index.js';
 export {
   API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError, ProxyError, PlannerError,
@@ -104,6 +106,7 @@ export {
   JUDGE_PORT_DESCRIPTOR_SCHEMA, JUDGE_AUDIT_FAILURES, RELEASE_JUDGE_AUDIT_DEFAULTS,
   wilsonUpperBound, judgeDescriptorDigest, normalizeJudgeEvidence, normalizeIntervalEvidence, auditJudgeEvidence,
   catalogGrantImpact, createApiSkillLifecycle,
+  API_SKILL_TOOL_TRANSPORT_DEFAULTS, API_SKILL_TOOL_TRANSPORT_ERRORS, createApiCallTransport,
 } from './apiskill/index.js';
 
 export type * from './types.js';
