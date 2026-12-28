@@ -1,0 +1,38 @@
+{
+ "source": "https://github.com/OAI/Arazzo-Specification",
+ "commit": "8913ee884fbdd965082f71ead39ffb624c00f4a0",
+ "retrieved": "2026-12-28",
+ "conversion": "YAML parsed with PyYAML 6.0.3 safe_load and serialized as JSON (indentation preserved); no semantic edits",
+ "files": {
+  "login-and-retrieve-pets.arazzo.json": {
+   "sourcePath": "examples/1.0.0/LoginAndRetrievePets.arazzo.yaml",
+   "sourceSha256": "ffacfaeb400763931d384606b9d68fe59c95564ffe90dc9f9a564c26fa93ec68",
+   "fixtureSha256": "309992c79ab5d0c511e7d289724507178e44b112f16a3c9966865564588b813f"
+  },
+  "bnpl.arazzo.json": {
+   "sourcePath": "examples/1.0.0/bnpl-arazzo.yaml",
+   "sourceSha256": "c1c9a3c6eebd8d7aed9ca84955628e192389556f0948b346cf78022a09784eb7",
+   "fixtureSha256": "02796324f5e69ad6fac985aecb8199b857d55505359d2a3377cf09a9c9176eb4"
+  },
+  "oauth.arazzo.json": {
+   "sourcePath": "examples/1.0.0/oauth.arazzo.yaml",
+   "sourceSha256": "7c444a293cce0dae71eb59df3fd68500f9772e1e8ef7b5a984df9ed7aa8b24d9",
+   "fixtureSha256": "367c5db5c35d00d9f1e670f44d51d0df9bbddb0db2a332c5b304089a982f56f9"
+  },
+  "fapi-par.arazzo.json": {
+   "sourcePath": "examples/1.0.0/FAPI-PAR.arazzo.yaml",
+   "sourceSha256": "7fbffa39899c8454e10613be18644f0191325321f11a30e657ea593bf54e9181",
+   "fixtureSha256": "003902b79dc29e816787e3f82cafdb1595bcf2c51c782046e4420aa960fefab2"
+  },
+  "pet-coupons.arazzo.json": {
+   "sourcePath": "examples/1.0.0/pet-coupons.arazzo.yaml",
+   "sourceSha256": "76167a6cd5994a13eadfde5d21ae39085e2f445af08223c3b46a1d2927df7644",
+   "fixtureSha256": "6b2739e9c94b521748149594398ba9204d9b5720cf0c5073e8babf384d523320"
+  },
+  "extended-parameters.arazzo.json": {
+   "sourcePath": "examples/1.0.0/ExtendedParametersExample.arazzo.yaml",
+   "sourceSha256": "6e3506758fea2cc6391f8bc9a0583c0ceca288a92b2df1015769716049908b15",
+   "fixtureSha256": "3b9b77b49cfa6f8488155fbe01c1d0d79b02d5f32567050ba9f58007b347ee23"
+  }
+ }
+}

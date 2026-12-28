@@ -25,10 +25,17 @@ export const ARAZZO_PARAMETER_LOCATIONS = Object.freeze(['path', 'query', 'heade
 export const ARAZZO_ACTION_TYPES = Object.freeze(['end', 'goto', 'retry'] as const);
 
 const CONDITION_OPERATORS = Object.freeze(['==', '!=', '<=', '>=', '<', '>', '&&', '||', '!', 'contains']);
+const ARAZZO_VERSION_PATTERN = /^1\.0\.\d+(-.+)?$/;
+const MAX_WORKFLOW_NESTING = 32;
+const CRITERION_TYPES = Object.freeze(['simple', 'regex', 'jsonpath', 'xpath'] as const);
+const CRITERION_EXPRESSION_VERSIONS = Object.freeze({
+  jsonpath: Object.freeze(['draft-goessner-dispatch-jsonpath-00']),
+  xpath: Object.freeze(['xpath-10', 'xpath-20', 'xpath-30']),
+});
 
 export type ArazzoParameterLocation = (typeof ARAZZO_PARAMETER_LOCATIONS)[number];
 export type ArazzoActionType = (typeof ARAZZO_ACTION_TYPES)[number];
-export type ArazzoCriterionType = 'simple' | 'regex';
+export type ArazzoCriterionType = 'simple' | 'regex' | 'jsonpath' | 'xpath';
 
 export interface ArazzoIssue {
   readonly path: string;
@@ -130,6 +137,7 @@ export interface ArazzoExpressionContext {
   readonly inputs: Readonly<Record<string, unknown>>;
   readonly steps: Readonly<Record<string, { readonly outputs: Readonly<Record<string, unknown>> }>>;
   readonly workflows: Readonly<Record<string, { readonly inputs: Readonly<Record<string, unknown>> }>>;
+  readonly outputs?: unknown;
 }
 
 export interface ArazzoTransportRequest {
@@ -347,7 +355,23 @@ function resolveComponent(
 }
 
 function normalizeParameter(raw: unknown, components: Components, path: string, add: Add): ArazzoParameter {
-  const resolved = resolveComponent(raw, components, 'parameters', path, add);
+  let resolved: unknown;
+  if (isPlain(raw) && Object.hasOwn(raw, 'reference')) {
+    checkKeys(raw, ['reference', 'value'], path, add);
+    const reference = raw.reference;
+    if (!nonEmpty(reference) || !reference.startsWith('$components.')) {
+      add(`${path}/reference`, 'parameter reference must be $components.parameters.<name>');
+      return Object.freeze({ name: '', location: 'query', value: null });
+    }
+    const target = resolveComponent(reference, components, 'parameters', `${path}/reference`, add);
+    if (!isPlain(target)) {
+      add(`${path}/reference`, 'referenced parameter must be an object');
+      return Object.freeze({ name: '', location: 'query', value: null });
+    }
+    resolved = Object.hasOwn(raw, 'value') ? { ...target, value: raw.value } : target;
+  } else {
+    resolved = resolveComponent(raw, components, 'parameters', path, add);
+  }
   if (!isPlain(resolved)) {
     add(path, 'parameter must be an object');
     return Object.freeze({ name: '', location: 'query', value: null });
@@ -390,6 +414,39 @@ function mergeParameters(
   return merged;
 }
 
+interface NormalizedCriterionType {
+  readonly type: ArazzoCriterionType;
+  readonly version: string | null;
+}
+
+function normalizeCriterionType(rawType: unknown, at: string, add: Add): NormalizedCriterionType {
+  if (rawType === undefined) return { type: 'simple', version: null };
+  if (typeof rawType === 'string') {
+    if ((CRITERION_TYPES as readonly string[]).includes(rawType)) {
+      return { type: rawType as ArazzoCriterionType, version: null };
+    }
+    add(`${at}/type`, `criterion type must be one of ${CRITERION_TYPES.join(', ')}`);
+    return { type: 'simple', version: null };
+  }
+  if (!isPlain(rawType)) {
+    add(`${at}/type`, 'criterion type must be a type name or an expression type object');
+    return { type: 'simple', version: null };
+  }
+  checkKeys(rawType, ['type', 'version'], `${at}/type`, add);
+  const expressionType = rawType.type;
+  if (expressionType !== 'jsonpath' && expressionType !== 'xpath') {
+    add(`${at}/type/type`, 'expression type must be jsonpath or xpath');
+    return { type: 'simple', version: null };
+  }
+  const version = rawType.version;
+  const allowed = CRITERION_EXPRESSION_VERSIONS[expressionType];
+  if (typeof version !== 'string' || !(allowed as readonly string[]).includes(version)) {
+    add(`${at}/type/version`, `version must be one of ${allowed.join(', ')}`);
+    return { type: expressionType, version: null };
+  }
+  return { type: expressionType, version };
+}
+
 function normalizeCriteria(raw: unknown, path: string, add: Add): ArazzoCriterion[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
@@ -405,21 +462,22 @@ function normalizeCriteria(raw: unknown, path: string, add: Add): ArazzoCriterio
     }
     checkKeys(item, ['condition', 'type', 'context'], at, add);
     const condition = requireString(item, 'condition', at, add);
-    let type: ArazzoCriterionType = 'simple';
-    const rawType = item.type;
-    if (rawType !== undefined) {
-      if (rawType === 'simple' || rawType === 'regex') type = rawType;
-      else add(`${at}/type`, 'criterion type must be simple or regex');
-    }
+    const { type } = normalizeCriterionType(item.type, at, add);
     const context = optionalString(item, 'context', at, add);
-    if (type === 'regex') {
+    if (type !== 'simple') {
       if (context === null) {
-        add(`${at}/context`, 'regex criterion requires a context expression');
-      } else {
+        add(`${at}/context`, `${type} criterion requires a context expression`);
+      } else if (type === 'regex') {
         try {
           RegExp(condition);
         } catch {
           add(`${at}/condition`, 'regex criterion condition must compile');
+        }
+      } else if (type === 'jsonpath') {
+        try {
+          parseJsonPath(condition);
+        } catch {
+          add(`${at}/condition`, 'jsonpath criterion condition must parse');
         }
       }
     }
@@ -699,7 +757,9 @@ function compileDocument(raw: unknown): { errors: ArazzoIssue[]; compiled: Compi
     return { errors, compiled: null };
   }
   checkKeys(raw, ['arazzo', 'info', 'sourceDescriptions', 'workflows', 'components'], '', add);
-  if (raw.arazzo !== ARAZZO_VERSION) add('/arazzo', `arazzo must be ${ARAZZO_VERSION}`);
+  if (typeof raw.arazzo !== 'string' || !ARAZZO_VERSION_PATTERN.test(raw.arazzo)) {
+    add('/arazzo', 'arazzo must be a 1.0.x version string');
+  }
   const info = normalizeInfo(raw.info, add);
   const sourceDescriptions = normalizeSourceDescriptions(raw.sourceDescriptions, add);
   const components = normalizeComponents(raw.components, add);
@@ -809,41 +869,78 @@ function readRelativePath(root: unknown, path: string, expression: string): unkn
 }
 
 export function evaluateArazzoExpression(expression: string, context: ArazzoExpressionContext): unknown {
-  if (expression === '$statusCode') return context.statusCode;
-  if (expression === '$response.body') return context.response.body;
-  if (expression.startsWith('$response.body#')) {
-    return jsonPointer(context.response.body, expression.slice('$response.body#'.length), expression);
-  }
-  if (expression.startsWith('$response.header.')) {
-    const name = expression.slice('$response.header.'.length);
+  const hash = expression.indexOf('#');
+  const base = hash === -1 ? expression : expression.slice(0, hash);
+  const pointer = hash === -1 ? null : expression.slice(hash + 1);
+  const apply = (value: unknown): unknown =>
+    pointer === null ? value : jsonPointer(value, pointer, expression);
+  if (base === '$statusCode') return apply(context.statusCode);
+  if (base === '$response.body') return apply(context.response.body);
+  if (base.startsWith('$response.header.')) {
+    const name = base.slice('$response.header.'.length);
     if (name === '') throw expressionError('response header expression needs a header name');
     for (const [key, value] of Object.entries(context.response.headers)) {
-      if (key.toLowerCase() === name.toLowerCase()) return value;
+      if (key.toLowerCase() === name.toLowerCase()) return apply(value);
     }
     throw expressionError(`response header ${name} is not present`);
   }
-  if (expression === '$inputs' || expression.startsWith('$inputs.')) {
-    return readRelativePath(context.inputs, expression.slice('$inputs'.length), expression);
+  if (base === '$inputs' || base.startsWith('$inputs.')) {
+    return apply(readRelativePath(context.inputs, base.slice('$inputs'.length), expression));
   }
-  if (expression.startsWith('$steps.')) {
-    const match = /^\$steps\.([A-Za-z_][\w-]*)\.outputs(.*)$/.exec(expression);
+  if (base === '$outputs' || base.startsWith('$outputs.')) {
+    if (context.outputs === undefined) {
+      throw expressionError('$outputs is only available inside a workflow step');
+    }
+    return apply(readRelativePath(context.outputs, base.slice('$outputs'.length), expression));
+  }
+  if (base.startsWith('$steps.')) {
+    const match = /^\$steps\.([A-Za-z_][\w-]*)\.outputs(.*)$/.exec(base);
     if (match === null) throw expressionError(`unsupported step expression ${expression}`);
     const step = getOwn(context.steps, match[1]!) as { outputs: Readonly<Record<string, unknown>> } | undefined;
     if (step === undefined) throw expressionError(`step ${match[1]!} has no recorded outputs`);
-    return readRelativePath(step.outputs, match[2]!, expression);
+    return apply(readRelativePath(step.outputs, match[2]!, expression));
   }
-  if (expression.startsWith('$workflows.')) {
-    const match = /^\$workflows\.([A-Za-z_][\w-]*)\.inputs(.*)$/.exec(expression);
+  if (base.startsWith('$workflows.')) {
+    const match = /^\$workflows\.([A-Za-z_][\w-]*)\.inputs(.*)$/.exec(base);
     if (match === null) throw expressionError(`unsupported workflow expression ${expression}`);
     const workflow = getOwn(context.workflows, match[1]!) as { inputs: Readonly<Record<string, unknown>> } | undefined;
     if (workflow === undefined) throw expressionError(`unknown workflow ${match[1]!}`);
-    return readRelativePath(workflow.inputs, match[2]!, expression);
+    return apply(readRelativePath(workflow.inputs, match[2]!, expression));
   }
   throw expressionError(`unsupported expression ${expression}`);
 }
 
+function templateValue(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (value === null || value === undefined) return '';
+  return JSON.stringify(value);
+}
+
+function resolveTemplateString(input: string, context: ArazzoExpressionContext): string {
+  let out = '';
+  let index = 0;
+  while (index < input.length) {
+    const open = input.indexOf('{$', index);
+    if (open === -1) {
+      out += input.slice(index);
+      break;
+    }
+    const close = input.indexOf('}', open + 2);
+    if (close === -1) throw expressionError(`unterminated embedded expression in ${input}`);
+    out += input.slice(index, open);
+    out += templateValue(evaluateArazzoExpression(input.slice(open + 1, close), context));
+    index = close + 1;
+  }
+  return out;
+}
+
 function resolveRuntimeValue(value: unknown, context: ArazzoExpressionContext): unknown {
-  if (typeof value === 'string' && value.startsWith('$')) return evaluateArazzoExpression(value, context);
+  if (typeof value === 'string') {
+    if (value.startsWith('$')) return evaluateArazzoExpression(value, context);
+    if (value.includes('{$')) return resolveTemplateString(value, context);
+    return value;
+  }
   if (Array.isArray(value)) return value.map((item) => resolveRuntimeValue(item, context));
   if (isPlain(value)) {
     const out: Record<string, unknown> = {};
@@ -853,11 +950,329 @@ function resolveRuntimeValue(value: unknown, context: ArazzoExpressionContext): 
   return value;
 }
 
+// ── JSONPath criteria ─────────────────────────────────────────────────────
+// RFC 9535 subset sufficient for Arazzo `jsonpath` criteria: child name,
+// wildcard, array index, descendant segments and filter expressions with
+// comparisons, logical operators, existence tests and the count/length
+// functions. Missing members compare equal to `null` (JavaScript nullish
+// semantics) so `@.token != null` rejects absent tokens.
+
+interface JpCursor {
+  readonly source: string;
+  index: number;
+}
+
+type JpSegment =
+  | { readonly descendant: boolean; readonly kind: 'name'; readonly name: string }
+  | { readonly descendant: boolean; readonly kind: 'index'; readonly index: number }
+  | { readonly descendant: boolean; readonly kind: 'wildcard' }
+  | { readonly descendant: boolean; readonly kind: 'filter'; readonly expr: JpExpr };
+
+type JpOperand =
+  | { readonly kind: 'literal'; readonly value: unknown }
+  | { readonly kind: 'path'; readonly absolute: boolean; readonly segments: readonly JpSegment[] }
+  | { readonly kind: 'call'; readonly name: 'count' | 'length'; readonly arg: JpOperand };
+
+type JpExpr =
+  | { readonly kind: 'or'; readonly left: JpExpr; readonly right: JpExpr }
+  | { readonly kind: 'and'; readonly left: JpExpr; readonly right: JpExpr }
+  | { readonly kind: 'not'; readonly expr: JpExpr }
+  | { readonly kind: 'compare'; readonly op: string; readonly left: JpOperand; readonly right: JpOperand }
+  | { readonly kind: 'truthy'; readonly operand: JpOperand };
+
+const JP_NAME = /^[A-Za-z_][A-Za-z0-9_-]*/;
+const JP_INTEGER = /^-?\d+/;
+const JP_NUMBER = /^-?\d+(?:\.\d+)?/;
+const JP_OPERATORS = Object.freeze(['==', '!=', '<=', '>=', '<', '>']);
+
+function jpFail(source: string): never {
+  throw criterionError(`invalid JSONPath ${source}`);
+}
+
+function jpSkipSpace(cursor: JpCursor): void {
+  while (cursor.index < cursor.source.length && /\s/.test(cursor.source[cursor.index]!)) cursor.index += 1;
+}
+
+function jpReadQuoted(cursor: JpCursor, quote: string): string {
+  const end = cursor.source.indexOf(quote, cursor.index + 1);
+  if (end === -1) jpFail(cursor.source);
+  const value = cursor.source.slice(cursor.index + 1, end);
+  cursor.index = end + 1;
+  return value;
+}
+
+function jpParseSegments(cursor: JpCursor): JpSegment[] {
+  const segments: JpSegment[] = [];
+  const { source } = cursor;
+  for (;;) {
+    let descendant = false;
+    if (source[cursor.index] === '.') {
+      cursor.index += 1;
+      if (source[cursor.index] === '.') {
+        descendant = true;
+        cursor.index += 1;
+      }
+      if (source[cursor.index] === '*') {
+        cursor.index += 1;
+        segments.push({ descendant, kind: 'wildcard' });
+        continue;
+      }
+      if (source[cursor.index] !== '[') {
+        const match = JP_NAME.exec(source.slice(cursor.index));
+        if (match === null) jpFail(source);
+        cursor.index += match[0].length;
+        segments.push({ descendant, kind: 'name', name: match[0] });
+        continue;
+      }
+    }
+    if (source[cursor.index] !== '[') break;
+    cursor.index += 1;
+    jpSkipSpace(cursor);
+    const current = source[cursor.index];
+    if (current === '*') {
+      cursor.index += 1;
+      segments.push({ descendant, kind: 'wildcard' });
+    } else if (current === '?') {
+      cursor.index += 1;
+      segments.push({ descendant, kind: 'filter', expr: jpParseOr(cursor) });
+    } else if (current === '\'' || current === '"') {
+      segments.push({ descendant, kind: 'name', name: jpReadQuoted(cursor, current) });
+    } else {
+      const match = JP_INTEGER.exec(source.slice(cursor.index));
+      if (match === null) jpFail(source);
+      cursor.index += match[0].length;
+      segments.push({ descendant, kind: 'index', index: Number(match[0]) });
+    }
+    jpSkipSpace(cursor);
+    if (source[cursor.index] !== ']') jpFail(source);
+    cursor.index += 1;
+  }
+  return segments;
+}
+
+function jpParseOperand(cursor: JpCursor): JpOperand {
+  const { source } = cursor;
+  jpSkipSpace(cursor);
+  const ch = source[cursor.index];
+  if (ch === '$' || ch === '@') {
+    cursor.index += 1;
+    return { kind: 'path', absolute: ch === '$', segments: jpParseSegments(cursor) };
+  }
+  if (ch === '\'' || ch === '"') {
+    return { kind: 'literal', value: jpReadQuoted(cursor, ch) };
+  }
+  const name = JP_NAME.exec(source.slice(cursor.index));
+  if (name !== null) {
+    cursor.index += name[0].length;
+    if (name[0] === 'true') return { kind: 'literal', value: true };
+    if (name[0] === 'false') return { kind: 'literal', value: false };
+    if (name[0] === 'null') return { kind: 'literal', value: null };
+    if (name[0] !== 'count' && name[0] !== 'length') jpFail(source);
+    jpSkipSpace(cursor);
+    if (source[cursor.index] !== '(') jpFail(source);
+    cursor.index += 1;
+    const arg = jpParseOperand(cursor);
+    jpSkipSpace(cursor);
+    if (source[cursor.index] !== ')') jpFail(source);
+    cursor.index += 1;
+    return { kind: 'call', name: name[0], arg };
+  }
+  const number = JP_NUMBER.exec(source.slice(cursor.index));
+  if (number === null) jpFail(source);
+  cursor.index += number[0].length;
+  return { kind: 'literal', value: Number(number[0]) };
+}
+
+function jpParsePrimary(cursor: JpCursor): JpExpr {
+  const { source } = cursor;
+  jpSkipSpace(cursor);
+  if (source[cursor.index] === '!') {
+    cursor.index += 1;
+    return { kind: 'not', expr: jpParsePrimary(cursor) };
+  }
+  if (source[cursor.index] === '(') {
+    cursor.index += 1;
+    const inner = jpParseOr(cursor);
+    jpSkipSpace(cursor);
+    if (source[cursor.index] !== ')') jpFail(source);
+    cursor.index += 1;
+    return inner;
+  }
+  const left = jpParseOperand(cursor);
+  jpSkipSpace(cursor);
+  const operator = JP_OPERATORS.find((candidate) => source.startsWith(candidate, cursor.index));
+  if (operator === undefined) return { kind: 'truthy', operand: left };
+  cursor.index += operator.length;
+  return { kind: 'compare', op: operator, left, right: jpParseOperand(cursor) };
+}
+
+function jpParseAnd(cursor: JpCursor): JpExpr {
+  let expr = jpParsePrimary(cursor);
+  for (;;) {
+    jpSkipSpace(cursor);
+    if (!cursor.source.startsWith('&&', cursor.index)) return expr;
+    cursor.index += 2;
+    expr = { kind: 'and', left: expr, right: jpParsePrimary(cursor) };
+  }
+}
+
+function jpParseOr(cursor: JpCursor): JpExpr {
+  let expr = jpParseAnd(cursor);
+  for (;;) {
+    jpSkipSpace(cursor);
+    if (!cursor.source.startsWith('||', cursor.index)) return expr;
+    cursor.index += 2;
+    expr = { kind: 'or', left: expr, right: jpParseAnd(cursor) };
+  }
+}
+
+function parseJsonPath(condition: string): JpSegment[] {
+  if (condition[0] !== '$') jpFail(condition);
+  const cursor: JpCursor = { source: condition, index: 1 };
+  const segments = jpParseSegments(cursor);
+  if (cursor.index !== condition.length) jpFail(condition);
+  return segments;
+}
+
+function jpChildren(node: unknown): unknown[] {
+  if (Array.isArray(node)) return node;
+  if (node !== null && typeof node === 'object') return Object.values(node as Record<string, unknown>);
+  return [];
+}
+
+function jpDescend(node: unknown, out: unknown[]): void {
+  out.push(node);
+  for (const child of jpChildren(node)) jpDescend(child, out);
+}
+
+function jpApply(nodes: unknown[], segments: readonly JpSegment[], root: unknown): unknown[] {
+  let current = nodes;
+  for (const segment of segments) {
+    const collected: unknown[] = [];
+    for (const node of current) {
+      const candidates: unknown[] = [];
+      if (segment.descendant) jpDescend(node, candidates);
+      else candidates.push(node);
+      for (const candidate of candidates) {
+        if (segment.kind === 'name') {
+          if (candidate !== null && typeof candidate === 'object' && !Array.isArray(candidate)
+            && Object.hasOwn(candidate, segment.name)) {
+            collected.push((candidate as Record<string, unknown>)[segment.name]);
+          }
+        } else if (segment.kind === 'index') {
+          if (Array.isArray(candidate)) {
+            const index = segment.index < 0 ? candidate.length + segment.index : segment.index;
+            if (index >= 0 && index < candidate.length) collected.push(candidate[index]);
+          }
+        } else if (segment.kind === 'wildcard') {
+          collected.push(...jpChildren(candidate));
+        } else {
+          // A filter iterates array elements; applied to a plain object it
+          // tests the object itself, which is how the published Arazzo
+          // examples use `$[?@.token != null]` on a response object.
+          const targets = Array.isArray(candidate)
+            ? candidate
+            : (candidate !== null && typeof candidate === 'object' ? [candidate] : []);
+          for (const target of targets) {
+            if (jpTruthy(segment.expr, target, root)) collected.push(target);
+          }
+        }
+      }
+    }
+    current = collected;
+  }
+  return current;
+}
+
+function jpOperandNodes(operand: JpOperand, current: unknown, root: unknown): unknown[] | null {
+  if (operand.kind !== 'path') return null;
+  return jpApply([operand.absolute ? root : current], operand.segments, root);
+}
+
+function jpOperandValue(operand: JpOperand, current: unknown, root: unknown): unknown {
+  if (operand.kind === 'literal') return operand.value;
+  if (operand.kind === 'path') {
+    const nodes = jpApply([operand.absolute ? root : current], operand.segments, root);
+    if (nodes.length === 0) return undefined;
+    return nodes.length === 1 ? nodes[0] : nodes;
+  }
+  if (operand.name === 'count') {
+    const nodes = jpOperandNodes(operand.arg, current, root);
+    if (nodes === null) return undefined;
+    if (nodes.length !== 1) return nodes.length;
+    const value = nodes[0];
+    if (typeof value === 'string' || Array.isArray(value)) return value.length;
+    if (value !== null && typeof value === 'object') return Object.keys(value).length;
+    return 1;
+  }
+  const value = jpOperandValue(operand.arg, current, root);
+  if (typeof value === 'string' || Array.isArray(value)) return value.length;
+  if (value !== null && typeof value === 'object') return Object.keys(value).length;
+  return undefined;
+}
+
+function jpEquals(left: unknown, right: unknown): boolean {
+  if (left === undefined || right === undefined) {
+    return left === right || (left === undefined && right === null) || (left === null && right === undefined);
+  }
+  return hash(left) === hash(right);
+}
+
+function jpCompare(op: string, left: unknown, right: unknown): boolean {
+  if (op === '==') return jpEquals(left, right);
+  if (op === '!=') return !jpEquals(left, right);
+  if (typeof left !== 'number' || typeof right !== 'number') return false;
+  if (op === '<') return left < right;
+  if (op === '<=') return left <= right;
+  if (op === '>') return left > right;
+  return left >= right;
+}
+
+function jpTruthyOperand(operand: JpOperand, current: unknown, root: unknown): boolean {
+  if (operand.kind === 'path') {
+    const nodes = jpOperandNodes(operand, current, root);
+    return nodes !== null && nodes.length > 0;
+  }
+  if (operand.kind === 'call') {
+    const value = jpOperandValue(operand, current, root);
+    return typeof value === 'number' && value > 0;
+  }
+  const value = operand.value;
+  if (value === null || value === undefined || value === false || value === '') return false;
+  if (typeof value === 'number') return value !== 0;
+  return true;
+}
+
+function jpTruthy(expr: JpExpr, current: unknown, root: unknown): boolean {
+  if (expr.kind === 'or') return jpTruthy(expr.left, current, root) || jpTruthy(expr.right, current, root);
+  if (expr.kind === 'and') return jpTruthy(expr.left, current, root) && jpTruthy(expr.right, current, root);
+  if (expr.kind === 'not') return !jpTruthy(expr.expr, current, root);
+  if (expr.kind === 'compare') {
+    return jpCompare(
+      expr.op,
+      jpOperandValue(expr.left, current, root),
+      jpOperandValue(expr.right, current, root),
+    );
+  }
+  return jpTruthyOperand(expr.operand, current, root);
+}
+
+function jsonPathMatches(condition: string, root: unknown): boolean {
+  return jpApply([root], parseJsonPath(condition), root).length > 0;
+}
+
 export function evaluateArazzoCriterion(criterion: ArazzoCriterion, context: ArazzoExpressionContext): boolean {
   if (criterion.type === 'regex') {
     const selected = resolveRuntimeValue(criterion.context as string, context);
     const pattern = new RegExp(criterion.condition);
     return pattern.test(typeof selected === 'string' ? selected : JSON.stringify(selected) as string);
+  }
+  if (criterion.type === 'jsonpath') {
+    const selected = resolveRuntimeValue(criterion.context as string, context);
+    return jsonPathMatches(criterion.condition, selected);
+  }
+  if (criterion.type === 'xpath') {
+    throw criterionError('xpath criteria are not evaluated by this runtime');
   }
   const tokens = tokenizeCondition(criterion.condition);
   const parser = createConditionParser(tokens, context);
@@ -1006,6 +1421,7 @@ function buildContext(
   statusCode: number | null,
   response: { readonly headers: Readonly<Record<string, string>>; readonly body: unknown },
   steps: Readonly<Record<string, ArazzoStepOutcome>>,
+  outputs?: unknown,
 ): ArazzoExpressionContext {
   const workflows: Record<string, { inputs: Readonly<Record<string, unknown>> }> = {};
   for (const workflowId of Object.keys(compiled.workflows)) {
@@ -1023,6 +1439,7 @@ function buildContext(
     inputs: state.inputs,
     steps: stepValues,
     workflows,
+    ...(outputs === undefined ? {} : { outputs }),
   };
 }
 
@@ -1080,10 +1497,59 @@ export function initialArazzoState(compiled: CompiledArazzo, workflowId: string,
   });
 }
 
+async function runNestedArazzo(
+  compiled: CompiledArazzo,
+  workflowId: string,
+  inputs: Readonly<Record<string, unknown>>,
+  options: ArazzoStepOptions,
+  depth: number,
+): Promise<{ readonly status: 'completed' | 'failed'; readonly output: unknown; readonly fault: ArazzoFault | null }> {
+  if (depth >= MAX_WORKFLOW_NESTING) {
+    throw new WorkflowError(
+      WORKFLOW_ERRORS.ARAZZO_LIMIT,
+      `workflow nesting limit ${MAX_WORKFLOW_NESTING} exceeded`,
+    );
+  }
+  let state = initialArazzoState(compiled, workflowId, inputs);
+  const limit = ARAZZO_DEFAULTS.maxSteps;
+  let steps = 0;
+  while (state.status === 'running' && steps < limit) {
+    state = await stepArazzoAt(compiled, state, options, depth + 1);
+    steps += 1;
+  }
+  if (state.status === 'running') {
+    return {
+      status: 'failed',
+      output: null,
+      fault: Object.freeze({
+        code: WORKFLOW_ERRORS.ARAZZO_LIMIT,
+        message: `step limit ${limit} exceeded`,
+        workflowId,
+        stepId: null,
+        statusCode: null,
+      }),
+    };
+  }
+  return {
+    status: state.status === 'completed' ? 'completed' : 'failed',
+    output: state.output,
+    fault: state.fault,
+  };
+}
+
 export async function stepArazzo(
   compiled: CompiledArazzo,
   state: ArazzoRunState,
   options: ArazzoStepOptions,
+): Promise<ArazzoRunState> {
+  return stepArazzoAt(compiled, state, options, 0);
+}
+
+async function stepArazzoAt(
+  compiled: CompiledArazzo,
+  state: ArazzoRunState,
+  options: ArazzoStepOptions,
+  depth: number,
 ): Promise<ArazzoRunState> {
   if (typeof options.transport !== 'function') throw transportError('transport must be a function');
   if (state.status !== 'running') return state;
@@ -1111,11 +1577,28 @@ export async function stepArazzo(
         contentType: step.body.contentType,
         payload: resolveRuntimeValue(step.body.payload, baseContext),
       });
-    const response = normalizeResponse(await options.transport({
-      runId, workflowId: state.workflowId, stepId: step.stepId, target: step.target, parameters, body,
-    }));
+    let response: { readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly body: unknown };
+    let nestedOutputs: unknown;
+    if (step.target.kind === 'workflow') {
+      const nestedInputs: Record<string, unknown> = {};
+      for (const parameter of parameters) setOwn(nestedInputs, parameter.name, parameter.value);
+      const nested = await runNestedArazzo(compiled, step.target.ref, nestedInputs, options, depth);
+      if (nested.status === 'failed' && nested.fault?.code === WORKFLOW_ERRORS.ARAZZO_LIMIT) {
+        throw new WorkflowError(WORKFLOW_ERRORS.ARAZZO_LIMIT, nested.fault.message);
+      }
+      nestedOutputs = nested.output;
+      response = {
+        status: nested.status === 'completed' ? 200 : (nested.fault?.statusCode ?? 500),
+        headers: Object.freeze({}),
+        body: nested.output,
+      };
+    } else {
+      response = normalizeResponse(await options.transport({
+        runId, workflowId: state.workflowId, stepId: step.stepId, target: step.target, parameters, body,
+      }));
+    }
     statusCode = response.status;
-    const context = buildContext(compiled, state, response.status, response, state.steps);
+    const context = buildContext(compiled, state, response.status, response, state.steps, nestedOutputs);
     const success = step.successCriteria.length === 0
       ? response.status >= 200 && response.status < 300
       : step.successCriteria.every((criterion) => evaluateArazzoCriterion(criterion, context));
