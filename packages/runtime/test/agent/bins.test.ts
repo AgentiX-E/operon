@@ -193,7 +193,6 @@ test('skill-worker serves gates, search, induction and ingestion from real input
 
 test('agent-worker executes effects through the composition root loaded from a host module', () => {
   const dir = mkdtempSync(join(tmpdir(), 'operon-ports-'));
-  const runtimeEntry = JSON.stringify(join(root, 'packages', 'runtime', 'dist', 'index.js'));
   const host = (name: string, body: string) => {
     const file = join(dir, name);
     writeFileSync(file, body);

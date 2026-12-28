@@ -9,6 +9,7 @@ import { createProviderRegistry } from '../../dist/sandbox/index.js';
 import { SkillWiki } from '../../dist/skills/index.js';
 import { createJournal } from '../../dist/workflow/index.js';
 import { OAK_KERNEL_PORT } from '@agentix-e/operon-specs';
+import type { JsonValue } from '@agentix-e/operon-specs';
 
 const registryWith = () => {
   const registry = createProviderRegistry();
@@ -21,8 +22,6 @@ const registryWith = () => {
   registry.freeze();
   return registry;
 };
-
-const environment = () => ({ sandbox: { registry: registryWith(), providerId: 'host-tool' } });
 
 test('createOperonRuntime assembles agent, workflow, sandbox and skills from an environment', async () => {
   const registry = registryWith();
@@ -100,9 +99,9 @@ test('createOperonRuntime wires skills, history, memory, oak and limits into the
     steps: [{ op: 'fetch', tool: 'orders.get' }, { op: 'produce', tool: 'refunds.create' }],
   });
   const history = new BehaviorLog();
-  const remembered: Array<Record<string, unknown>> = [];
+  const remembered: Array<Record<string, JsonValue>> = [];
   const memory = {
-    remember: async (entry: Record<string, unknown>) => { remembered.push(entry); },
+    remember: async (entry: Record<string, JsonValue>) => { remembered.push(entry); },
     recall: async (query: string) => remembered.filter((entry) => entry.query === query),
   };
   const oak = {
