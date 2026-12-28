@@ -1,14 +1,13 @@
 // RRSI and Oak suites: competitor-replication registry and result adapters.
 //
 // RRSI (recursive refinement search / self-evolution acceptance) and Oak
-// (ontology-as-kernel) are Operon's own capability suites published in
-// operon-lab. They are the competitor-replication evidence for the two
-// mechanisms the SkillOpt / SkillLens papers rely on (held-out acceptance and
-// a frozen typed kernel). This module keeps only the suite registry and the
-// result adapter: a lab run exports `{ suite, cases: [{ id, passed }] }` and the
-// adapter validates it into the same shape the report shell consumes. When no
-// lab export exists the report marks the suite as unavailable instead of
-// inventing a number.
+// (ontology-as-kernel) are Operon's own capability suites. They are the
+// competitor-replication evidence for the two mechanisms the SkillOpt /
+// SkillLens papers rely on (held-out acceptance and a frozen typed kernel).
+// This module keeps only the suite registry and the result adapter: a suite
+// run exports `{ suite, cases: [{ id, passed }] }` and the adapter validates it
+// into the same shape the report shell consumes. When no export exists the
+// report marks the suite as unavailable instead of inventing a number.
 
 import {
   COMPETITOR_SUITE_ERRORS,
@@ -48,16 +47,16 @@ export const COMPETITOR_SOURCE_REGISTRY = Object.freeze({
     path: 'skills_library',
   }),
   rrsi: Object.freeze({
-    repository: 'operon-lab',
-    license: 'private-lab',
+    repository: 'AgentiX-E/operon',
+    license: 'MIT',
     reference: 'OPERON-TECHNICAL-PLAN §18',
-    path: 'suites',
+    path: 'benchmarks/competitor-suites',
   }),
   oak: Object.freeze({
-    repository: 'operon-lab',
-    license: 'private-lab',
+    repository: 'AgentiX-E/operon',
+    license: 'MIT',
     reference: 'OPERON-TECHNICAL-PLAN §18',
-    path: 'suites',
+    path: 'benchmarks/competitor-suites',
   }),
 });
 
@@ -91,7 +90,7 @@ export function isLabSuiteSource(value: unknown): value is LabSuiteSource {
 }
 
 /**
- * Validate one operon-lab suite export. `source` selects the permitted suite
+ * Validate one competitor-suite export. `source` selects the permitted suite
  * names: the RRSI family accepts `rrsi|sacd|evolve|architecture`, the Oak
  * family accepts `oak`. An empty case list is refused because a suite that
  * ran nothing is not a pass.

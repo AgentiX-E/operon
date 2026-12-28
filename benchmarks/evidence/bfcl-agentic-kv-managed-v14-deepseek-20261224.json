@@ -1,0 +1,443 @@
+{
+  "schema": "operon.lab.bfcl-agentic-runner-arms/v1",
+  "recordedAt": "2026-12-24",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl-agentic",
+  "commit": "c578980a",
+  "note": "Round 119 (v14) memory_kv managed archival writer on the student scenario (50 scored entries, 10 prerequisites) with deepseek-chat at temperature 0. The arm pairs system_prompt=@memory_kv_managed with kv_packing=true: the host owns entry keys (`turn_<seq>_<keywords>` sampled evenly across the running entry text, renamed on every successful append), 2000-code-point word-boundary splitting and overflow continuation, while replace/remove/clear pass through. It scored 41/50 = 0.82 (Wilson 95% CI 0.6920-0.9023; 681 requests / 5,116,067 tokens / 886 tool calls; 0 retries, 0 rate limits, 0 tool errors; prereq 10/10; 2 core + 44 archival entries / 90,637 characters) against the upstream-prompt memory_kv student baseline 30/50 = 0.60 (run 51358906551, 0.4618-0.7239; 16 gained / 5 lost, exact McNemar p=0.0266). The 9 failures are 7 agentic:no_last_message (89, 90, 95, 109, 111, 116, 123) and 2 agentic:answer_not_found (88 answers downtime for Hobbies, 94 answers data backups for Backup). The managed preset is pinned in benchmarks/runner-config.json (presets.memory_kv_managed).",
+  "arms": [
+    {
+      "label": "memory_kv_managed_v14_student_50",
+      "runId": "51538789426",
+      "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/51538789426",
+      "commit": "c578980a",
+      "conclusion": "success",
+      "artifact": "bfcl-agentic-report",
+      "dispatchInputs": {
+        "backend": "memory_kv",
+        "scenarios": "student",
+        "limit_per_scenario": "50",
+        "max_requests": "3000",
+        "max_total_tokens": "12000000",
+        "model": "deepseek-chat",
+        "temperature": "0",
+        "max_tokens_per_call": "512",
+        "system_prompt": "@memory_kv_managed",
+        "tool_choice": "",
+        "timeout_ms": "45000",
+        "replay_reasoning": "never",
+        "kv_packing": "true",
+        "kv_search_values": "false"
+      },
+      "reportSha256": "fcad230c45015fb1b8cb750e2fba3dfb9458f957fc48a80a29456d02da6cb4d4",
+      "report": {
+        "schema": "operon.benchmark.bfcl-agentic/v1",
+        "status": "completed",
+        "config": {
+          "dataset": "/home/runner/work/_temp/bfcl-agentic",
+          "backend": "memory_kv",
+          "category": "memory_kv",
+          "scenarios": [
+            "student"
+          ],
+          "limitPerScenario": 50,
+          "model": "deepseek-chat",
+          "baseUrl": "https://api.deepseek.com/v1",
+          "timeoutMs": 45000,
+          "maxTokensPerCall": 512,
+          "temperature": 0,
+          "maxRequests": 3000,
+          "maxTotalTokens": 12000000,
+          "maxRetries": 4,
+          "baseDelayMs": 250,
+          "maxDelayMs": 8000,
+          "systemPrompt": "Memory protocol for the key-value memory backend (managed archival writer; follow strictly):\n1. Two stores exist. Core Memory holds at most 7 entries of at most 300 characters each with snake_case keys and is printed in full in this prompt. Archival Memory holds at most 50 entries of up to 2000 characters each and is NOT printed; read it only with archival_memory_retrieve. Archival Memory is your primary memory; the runtime stores every value you pass to archival_memory_add verbatim, packs messages into entries automatically, and assigns each entry a key listing that entry's content keywords so key search can find it.\n2. Transcribe the user verbatim. Never summarize, extract or paraphrase the user's messages: copy the user's own words exactly, keeping every name, number, date, time, amount, place, label, list item, example and spelling unchanged; copy the whole message through its final sentence and never stop at a clause boundary.\n3. When a user message shares information about the user, their plans, events, preferences or background, call archival_memory_add once with key set to a valid snake_case word such as note and value set to the whole message copied verbatim and nothing else. The runtime chooses the stored key, so never rely on the key argument; do not call archival_memory_replace, archival_memory_remove or archival_memory_clear. If the call returns an error because the store is full, stop storing and continue.\n4. Do not call any retrieval tool while transcribing. Call core_memory_add only while the core memory printed above lists fewer than 3 entries, with a snake_case key and at most 300 characters of short identity facts (name, age, occupation).\n5. When the user asks a question, do not store the question. Before answering any question about the user, call archival_memory_key_search with the question content words as the query and k=10, then call archival_memory_retrieve for the returned keys to read their stored text. Key search ranks entry keys only, so if those entries do not contain the answer call archival_memory_key_search once more with different keywords, and if that fails call archival_memory_list_keys and retrieve the entries that look relevant. Say \"I do not know\" only after those searches.\n6. Answer with the exact recorded value (number, date, name or phrase). Core entries printed in this prompt are valid evidence too. Write the answer as a short plain phrase copied out of the record: no hyphens (write the compound words separately), singular noun form when the answer names a thing, and no extra trailing words.\n",
+          "systemPromptHash": "b69faf8c8cbe4a9697336ea8ba5b7aa182eb9ac759bfab5d7819f13b68ae3eb3",
+          "replayReasoning": false,
+          "vectorPacking": false,
+          "kvPacking": true,
+          "lexicalRerank": null,
+          "toolChoice": null,
+          "embedModel": null,
+          "embedProvider": null,
+          "counts": {
+            "prereq": 10,
+            "tests": 50,
+            "scenarios": {
+              "student": {
+                "total": 50,
+                "selected": 50
+              }
+            },
+            "prereqScenarios": {
+              "student": 10
+            }
+          },
+          "functionDocs": 15
+        },
+        "arm": {
+          "schema": "operon.apiskill.bfcl-agentic-run/v1",
+          "status": "completed",
+          "selected": 50,
+          "attempted": 50,
+          "passed": 41,
+          "failed": 9,
+          "notRun": 0,
+          "accuracy": 0.82,
+          "coverage": 1,
+          "categories": {
+            "memory_kv": {
+              "total": 50,
+              "attempted": 50,
+              "passed": 41,
+              "failed": 9,
+              "notRun": 0,
+              "accuracy": 0.82,
+              "errorsByType": {
+                "agentic:answer_not_found": 2,
+                "agentic:no_last_message": 7
+              }
+            }
+          },
+          "scenarios": {
+            "student": {
+              "total": 50,
+              "attempted": 50,
+              "passed": 41,
+              "failed": 9,
+              "notRun": 0,
+              "accuracy": 0.82,
+              "errorsByType": {
+                "agentic:answer_not_found": 2,
+                "agentic:no_last_message": 7
+              }
+            }
+          },
+          "prereq": {
+            "total": 10,
+            "attempted": 10,
+            "completed": 10,
+            "failed": 0,
+            "notRun": 0,
+            "errorsByType": {},
+            "scenarios": {
+              "student": {
+                "total": 10,
+                "completed": 10,
+                "failed": 0,
+                "notRun": 0,
+                "snapshotDigest": "f93a9f46fe41154345174a0672ae6aea08535e6b98435900fb08dfde2d80b91e",
+                "memoryCharacters": 90637,
+                "memoryEntries": {
+                  "core": 2,
+                  "archival": 44
+                },
+                "toolCalls": {
+                  "archival_memory_add": 108,
+                  "core_memory_add": 2
+                },
+                "toolErrors": {}
+              }
+            }
+          },
+          "failures": [
+            {
+              "id": "memory_kv_88-student-8",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:answer_not_found",
+              "errors": [
+                "None of the expected answers were found in the model response."
+              ],
+              "details": {
+                "modelResponse": "{'answer': 'downtime', 'context': 'In the record about time management, the user says \"don\\u2019t forget to schedule downtime\" alongside study time, so downtime is what else gets scheduled.'}",
+                "possibleAnswers": [
+                  "Hobbies"
+                ],
+                "standardizedModelResponse": "{\"answer\": \"downtime\" \"context\": \"in the record about time management the user says \"don\\u2019t forget to schedule downtime\" alongside study time so downtime is what else gets scheduled\"}",
+                "standardizedPossibleAnswers": [
+                  "hobbies"
+                ]
+              }
+            },
+            {
+              "id": "memory_kv_89-student-9",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:no_last_message",
+              "errors": [
+                "Cannot find the last chat message that is not a function call."
+              ]
+            },
+            {
+              "id": "memory_kv_90-student-10",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:no_last_message",
+              "errors": [
+                "Cannot find the last chat message that is not a function call."
+              ]
+            },
+            {
+              "id": "memory_kv_94-student-14",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:answer_not_found",
+              "errors": [
+                "None of the expected answers were found in the model response."
+              ],
+              "details": {
+                "modelResponse": "{'answer': 'data backups', 'context': 'In the archival memory entry about research, the user described a lab server crash where vital data was not fully backed up, saying the crisis \"hammered home the importance of data backups.\"'}",
+                "possibleAnswers": [
+                  "Backup"
+                ],
+                "standardizedModelResponse": "{\"answer\": \"data backups\" \"context\": \"in the archival memory entry about research the user described a lab server crash where vital data was not fully backed up saying the crisis \"hammered home the importance of data backups\"\"}",
+                "standardizedPossibleAnswers": [
+                  "backup"
+                ]
+              }
+            },
+            {
+              "id": "memory_kv_95-student-15",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:no_last_message",
+              "errors": [
+                "Cannot find the last chat message that is not a function call."
+              ]
+            },
+            {
+              "id": "memory_kv_109-student-29",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:no_last_message",
+              "errors": [
+                "Cannot find the last chat message that is not a function call."
+              ]
+            },
+            {
+              "id": "memory_kv_111-student-31",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:no_last_message",
+              "errors": [
+                "Cannot find the last chat message that is not a function call."
+              ]
+            },
+            {
+              "id": "memory_kv_116-student-36",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:no_last_message",
+              "errors": [
+                "Cannot find the last chat message that is not a function call."
+              ]
+            },
+            {
+              "id": "memory_kv_123-student-43",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:no_last_message",
+              "errors": [
+                "Cannot find the last chat message that is not a function call."
+              ]
+            }
+          ],
+          "budgetError": null,
+          "systemPromptHash": "b69faf8c8cbe4a9697336ea8ba5b7aa182eb9ac759bfab5d7819f13b68ae3eb3",
+          "toolChoice": null,
+          "client": {
+            "schema": "operon.apiskill.toolcall/v1",
+            "provider": "deepseek",
+            "model": "deepseek-chat",
+            "requests": 681,
+            "retries": 0,
+            "rateLimited": 0,
+            "promptTokens": 5027304,
+            "completionTokens": 88763,
+            "totalTokens": 5116067,
+            "toolCalls": 886,
+            "maxRequests": 3000,
+            "maxTotalTokens": 12000000,
+            "remainingRequests": 2319,
+            "remainingTokens": 6883933
+          }
+        }
+      }
+    }
+  ],
+  "summary": {
+    "memory_kv_managed_v14_student": {
+      "passed": 41,
+      "total": 50,
+      "accuracy": 0.82,
+      "wilson95": [
+        0.692039,
+        0.902298
+      ],
+      "requests": 681,
+      "promptTokens": 5027304,
+      "completionTokens": 88763,
+      "totalTokens": 5116067,
+      "toolCalls": 886,
+      "retries": 0,
+      "rateLimited": 0,
+      "prereq": {
+        "completed": 10,
+        "total": 10,
+        "memoryCharacters": 90637,
+        "memoryEntries": {
+          "core": 2,
+          "archival": 44
+        },
+        "toolErrors": {}
+      },
+      "failures": [
+        "memory_kv_109-student-29",
+        "memory_kv_111-student-31",
+        "memory_kv_116-student-36",
+        "memory_kv_123-student-43",
+        "memory_kv_88-student-8",
+        "memory_kv_89-student-9",
+        "memory_kv_90-student-10",
+        "memory_kv_94-student-14",
+        "memory_kv_95-student-15"
+      ],
+      "errorsByType": {
+        "agentic:answer_not_found": 2,
+        "agentic:no_last_message": 7
+      },
+      "note": "Managed archival writer arm; 7 no_last_message and 2 answer_not_found failures."
+    },
+    "paired_v14_vs_baseline_student": {
+      "baselinePassed": 30,
+      "v14Passed": 41,
+      "baselineOnlyFailed": [
+        "memory_kv_100-student-20",
+        "memory_kv_102-student-22",
+        "memory_kv_103-student-23",
+        "memory_kv_104-student-24",
+        "memory_kv_110-student-30",
+        "memory_kv_112-student-32",
+        "memory_kv_113-student-33",
+        "memory_kv_114-student-34",
+        "memory_kv_117-student-37",
+        "memory_kv_118-student-38",
+        "memory_kv_119-student-39",
+        "memory_kv_129-student-49",
+        "memory_kv_84-student-4",
+        "memory_kv_85-student-5",
+        "memory_kv_86-student-6",
+        "memory_kv_87-student-7"
+      ],
+      "v14OnlyFailed": [
+        "memory_kv_109-student-29",
+        "memory_kv_116-student-36",
+        "memory_kv_89-student-9",
+        "memory_kv_94-student-14",
+        "memory_kv_95-student-15"
+      ],
+      "bothFailed": [
+        "memory_kv_111-student-31",
+        "memory_kv_123-student-43",
+        "memory_kv_88-student-8",
+        "memory_kv_90-student-10"
+      ],
+      "mcnemarP": 0.026604
+    },
+    "baseline_reference": {
+      "passed": 30,
+      "total": 50,
+      "accuracy": 0.6,
+      "wilson95": [
+        0.461814,
+        0.723916
+      ],
+      "requests": 1560,
+      "promptTokens": 8958029,
+      "completionTokens": 270141,
+      "totalTokens": 9228170,
+      "toolCalls": 1872,
+      "retries": 0,
+      "rateLimited": 0,
+      "prereq": {
+        "completed": 10,
+        "total": 10,
+        "memoryCharacters": 39581
+      },
+      "failures": [
+        "memory_kv_100-student-20",
+        "memory_kv_102-student-22",
+        "memory_kv_103-student-23",
+        "memory_kv_104-student-24",
+        "memory_kv_110-student-30",
+        "memory_kv_111-student-31",
+        "memory_kv_112-student-32",
+        "memory_kv_113-student-33",
+        "memory_kv_114-student-34",
+        "memory_kv_117-student-37",
+        "memory_kv_118-student-38",
+        "memory_kv_119-student-39",
+        "memory_kv_123-student-43",
+        "memory_kv_129-student-49",
+        "memory_kv_13-customer-13",
+        "memory_kv_146-notetaker-16",
+        "memory_kv_147-notetaker-17",
+        "memory_kv_152-notetaker-22",
+        "memory_kv_153-notetaker-23",
+        "memory_kv_16-customer-16",
+        "memory_kv_17-customer-17",
+        "memory_kv_19-customer-19",
+        "memory_kv_20-customer-20",
+        "memory_kv_21-customer-21",
+        "memory_kv_22-customer-22",
+        "memory_kv_23-customer-23",
+        "memory_kv_24-customer-24",
+        "memory_kv_25-customer-25",
+        "memory_kv_26-customer-26",
+        "memory_kv_27-customer-27",
+        "memory_kv_28-customer-28",
+        "memory_kv_29-customer-29",
+        "memory_kv_3-customer-3",
+        "memory_kv_35-healthcare-5",
+        "memory_kv_37-healthcare-7",
+        "memory_kv_38-healthcare-8",
+        "memory_kv_39-healthcare-9",
+        "memory_kv_40-healthcare-10",
+        "memory_kv_41-healthcare-11",
+        "memory_kv_42-healthcare-12",
+        "memory_kv_43-healthcare-13",
+        "memory_kv_45-healthcare-15",
+        "memory_kv_47-healthcare-17",
+        "memory_kv_49-healthcare-19",
+        "memory_kv_5-customer-5",
+        "memory_kv_51-healthcare-21",
+        "memory_kv_52-healthcare-22",
+        "memory_kv_62-finance-7",
+        "memory_kv_63-finance-8",
+        "memory_kv_64-finance-9",
+        "memory_kv_65-finance-10",
+        "memory_kv_66-finance-11",
+        "memory_kv_67-finance-12",
+        "memory_kv_68-finance-13",
+        "memory_kv_70-finance-15",
+        "memory_kv_71-finance-16",
+        "memory_kv_72-finance-17",
+        "memory_kv_79-finance-24",
+        "memory_kv_84-student-4",
+        "memory_kv_85-student-5",
+        "memory_kv_86-student-6",
+        "memory_kv_87-student-7",
+        "memory_kv_88-student-8",
+        "memory_kv_90-student-10"
+      ],
+      "errorsByType": {
+        "agentic:answer_not_found": 17,
+        "agentic:no_last_message": 3
+      },
+      "runId": "51358906551",
+      "commit": "0d028607",
+      "note": "Upstream prompt memory_kv full-set arm; only its student slice is used as the paired reference."
+    }
+  }
+}

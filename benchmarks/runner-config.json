@@ -3,43 +3,43 @@
   "presets": {
     "tool_discipline": {
       "promptSha256": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
-      "evidence": "operon-lab/bfcl-runner-full-live-tool-discipline-deepseek-20261223.json"
+      "evidence": "benchmarks/evidence/bfcl-runner-full-live-tool-discipline-deepseek-20261223.json"
     },
     "tool_discipline_strict": {
       "promptSha256": "ba47aae7f8f38c7ad15dcb1906785dcffcaad20dc6b0828861b64dd8fcc1d6cf",
-      "evidence": "operon-lab/competitor-suites-skilllens-bfcl30-strict-deepseek-20261226.json"
+      "evidence": "benchmarks/evidence/competitor-suites-skilllens-bfcl30-strict-deepseek-20261226.json"
     },
     "memory_vector_protocol": {
       "promptSha256": "603f5bf221371b88bcea145586c045c736ca6c742abd1de3c16b858d68152678",
-      "evidence": "operon-lab/bfcl-agentic-vector-verbatim-protocol-v8-deepseek-20261224.json"
+      "evidence": "benchmarks/evidence/bfcl-agentic-vector-verbatim-protocol-v8-deepseek-20261224.json"
     },
     "memory_vector_managed": {
       "promptSha256": "0cff2a01763dc4e51294be4e932775cbefb354663f8c029fdb216813cc2e6712",
-      "evidence": "operon-lab/bfcl-agentic-vector-managed-archival-v10-deepseek-20261224.json"
+      "evidence": "benchmarks/evidence/bfcl-agentic-vector-managed-archival-v10-deepseek-20261224.json"
     },
     "memory_vector_managed_exact": {
       "promptSha256": "156fcf4b97987464f150ac91b616087a246867c336a37b2a483b2f5f5e0d2c96",
-      "evidence": "operon-lab/bfcl-agentic-vector-managed-exact-v11-deepseek-20261224.json"
+      "evidence": "benchmarks/evidence/bfcl-agentic-vector-managed-exact-v11-deepseek-20261224.json"
     },
     "memory_vector_managed_exact_format": {
       "promptSha256": "edf5a3d9c75a01a25af78712776d0cebb2b6a8f4023f313d915bf559a365bafd",
-      "evidence": "operon-lab/bfcl-agentic-vector-managed-exact-format-v12-deepseek-20261224.json"
+      "evidence": "benchmarks/evidence/bfcl-agentic-vector-managed-exact-format-v12-deepseek-20261224.json"
     },
     "memory_vector_managed_scoped_format": {
       "promptSha256": "9ae8b5586d77e0ff8779582a3e9bf090e8a01aee51a76c795a6688b1a9b0b3a3",
-      "evidence": "operon-lab/bfcl-agentic-vector-managed-scoped-format-v13-deepseek-20261224.json"
+      "evidence": "benchmarks/evidence/bfcl-agentic-vector-managed-scoped-format-v13-deepseek-20261224.json"
     },
     "memory_kv_managed": {
       "promptSha256": "b69faf8c8cbe4a9697336ea8ba5b7aa182eb9ac759bfab5d7819f13b68ae3eb3",
-      "evidence": "operon-lab/bfcl-agentic-kv-managed-v14-deepseek-20261224.json"
+      "evidence": "benchmarks/evidence/bfcl-agentic-kv-managed-v14-deepseek-20261224.json"
     },
     "memory_kv_managed_search": {
       "promptSha256": "5d501200635751881ad90d4f62236d8e9fdea181b6eb821a68de9da5871a509a",
-      "evidence": "operon-lab/bfcl-agentic-kv-managed-search-v15-deepseek-20261224.json"
+      "evidence": "benchmarks/evidence/bfcl-agentic-kv-managed-search-v15-deepseek-20261224.json"
     },
     "memory_kv_managed_search_exact": {
       "promptSha256": "20281fbadaf5c75d03f7e2f293ea0ccb16e66a156281123ef860b827411d77d4",
-      "evidence": "operon-lab/bfcl-agentic-kv-search-exact-v17-deepseek-20261224.json"
+      "evidence": "benchmarks/evidence/bfcl-agentic-kv-search-exact-v17-deepseek-20261224.json"
     }
   },
   "description": "Single source of truth for the GitHub Runner benchmark configuration: every workflow_dispatch default, the fixed retry environment each workflow job exports, and the deterministic RESTBench floors. scripts/check-runner-config.mjs fails on any drift, on any retry env that is rewired to a dispatch input, and on more than 25 dispatch inputs in a workflow (GitHub rejects such workflows). The measured tool-discipline prompt preset is pinned by its SHA-256 so the exported product constant and the measured evidence cannot drift apart.",

@@ -14,7 +14,7 @@ const codeOf = (fn: () => unknown) => {
   return null;
 };
 
-// Case ids follow the operon-lab assertion naming convention (`RRSI_...`,
+// Case ids follow the suite assertion naming convention (`RRSI_...`,
 // `OAK_...`); the exports below are the shapes a lab run produces.
 const RRSI_EXPORT = {
   suite: 'rrsi',
@@ -35,8 +35,8 @@ test('the competitor registry pins repositories, licences and references', () =>
   assert.equal(COMPETITOR_SOURCE_REGISTRY.skilllens.license, 'MIT');
   assert.equal(COMPETITOR_SOURCE_REGISTRY.skillopt.license, 'MIT');
   assert.equal(COMPETITOR_SOURCE_REGISTRY.resource2skill.repository, 'microsoft/Resource2Skill');
-  assert.equal(COMPETITOR_SOURCE_REGISTRY.rrsi.repository, 'operon-lab');
-  assert.equal(COMPETITOR_SOURCE_REGISTRY.oak.repository, 'operon-lab');
+  assert.equal(COMPETITOR_SOURCE_REGISTRY.rrsi.repository, 'AgentiX-E/operon');
+  assert.equal(COMPETITOR_SOURCE_REGISTRY.oak.repository, 'AgentiX-E/operon');
   assert.equal(labSuiteNames('rrsi').includes('sacd'), true);
   assert.equal(labSuiteNames('oak').includes('oak'), true);
   assert.equal(isLabSuiteSource('rrsi'), true);
