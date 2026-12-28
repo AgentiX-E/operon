@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
 
-const PACKAGES = ['specs', 'evolve', 'agent', 'skills', 'workflow', 'sandbox', 'browser', 'gateway', 'node', 'cluster', 'federation', 'playground'];
+const PACKAGES = ['specs', 'evolve', 'oak', 'agent', 'skills', 'workflow', 'sandbox', 'browser', 'gateway', 'node', 'cluster', 'federation', 'playground'];
 // Packages that are both runtime and host implementation: they own a host-side
 // memory server and may inject a cortex-backed provider through a seam.
 const HOST_PACKAGES = new Set(['browser', 'node', 'cluster', 'federation']);
@@ -171,6 +171,7 @@ for (const entry of readdirSync(benchmarkRoot, { withFileTypes: true })) {
 const expectedDeps = {
   specs: [],
   evolve: [],
+  oak: [],
   workflow: ["@agentix-e/operon-specs", "dockerode"],
   sandbox: ["@agentix-e/operon-specs", "@noble/post-quantum"],
   skills: ["@agentix-e/operon-specs"],
@@ -275,6 +276,17 @@ const required = {
   evolve: ['COMPONENTS', 'STRUCTURAL', 'RRSI', 'annealBudget', 'normalizeEdit', 'screenBeforeScore',
     'boundedRepair', 'ledgerYield', 'componentCredit', 'pruneSet', 'noiseFloor', 'allowedCost',
     'initialState', 'selectRound', 'proposerPlan'],
+  oak: ['OAK_ERRORS', 'OAK_CONTRACT_VERSION', 'OakError', 'OAK_OPERATORS', 'OAK_TYPES', 'OAK_PROVIDER_CONTRACT',
+    'OAK_ROUTES', 'OAK_HTTP_DEFAULTS', 'AUDIT_DOMAIN', 'GENESIS_DIGEST', 'OAK_OPERATOR_SET',
+    'canonicalJson', 'digestOf', 'sha256Hex', 'checkDL', 'assertSemantic', 'validateQuery', 'repairQuery',
+    'runOperator', 'composeFunction', 'executeFunction', 'trialFunction', 'FunctionCatalog',
+    'inspectRecord', 'buildGraphSnapshot', 'graphIndex', 'gateGraph', 'gateRows',
+    'createEvaluator', 'reconcile', 'assertEvaluatorPinned', 'summarize',
+    'compileKernel', 'verifyKernelDigest', 'mutateKernel', 'parseSigma', 'proposePatch', 'signApproval',
+    'applyPatch', 'KernelLineage', 'planQuery', 'effectiveQuery', 'finalizeResult', 'naiveSelect',
+    'executeKernel', 'kernelFromCorpus', 'AuditTrail', 'verifyTrail', 'buildBundle', 'verifyBundle',
+    'spanForVerdict', 'projectMetrics', 'readModel', 'labelCardinality',
+    'assertOakProvider', 'kernelView', 'createOakProvider', 'createOakRouter', 'createOakServer'],
   agent: ['createAgent', 'createWorker', 'planToDefinition', 'compileDraft', 'repairDefinition', 'resolveCapabilities',
     'interpretStep', 'runGates', 'commitBatch', 'parseVerdict', 'DecisionGuard', 'createAskEnvelope', 'answerAsk',
     'AskSession', 'presentationRows', 'presentationDigest', 'toEvents', 'foldAgUiEvents', 'applyJsonPatch', 'BehaviorLog', 'ReviewStore',
