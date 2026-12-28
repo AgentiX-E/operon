@@ -133,30 +133,34 @@ function traceOf(entries: readonly AuditEntry[], runId: string): AuditTrace {
   const spans: AuditSpan[] = [];
   for (const entry of entries) {
     if (entry.runId !== runId) continue;
+    const domain = entry.type.slice(0, entry.type.indexOf('.'));
+    if (domain !== 'arazzo' && domain !== 'workflow') continue;
+    const kind = entry.type.slice(domain.length + 1);
     const data = entry.data;
-    if (entry.type === 'arazzo.run.started') {
+    if (kind === 'run.started') {
       status = 'running';
       startedSeq = entry.seq;
       continue;
     }
-    if (entry.type === 'arazzo.run.completed') {
+    if (kind === 'run.completed') {
       status = 'completed';
       endedSeq = entry.seq;
       continue;
     }
-    if (entry.type === 'arazzo.run.failed') {
+    if (kind === 'run.failed') {
       status = 'failed';
       endedSeq = entry.seq;
       continue;
     }
-    if (entry.type === 'arazzo.step.started') {
+    if (kind === 'step.started') {
+      const stepId = String(data.stepId ?? data.step);
       spans.push(Object.freeze({
-        stepId: String(data.stepId), startedSeq: entry.seq, endedSeq: null, status: 'open', statusCode: null,
+        stepId, startedSeq: entry.seq, endedSeq: null, status: 'open', statusCode: null,
       }) as AuditSpan);
       continue;
     }
-    if (entry.type === 'arazzo.step.completed' || entry.type === 'arazzo.step.failed') {
-      const stepId = String(data.stepId);
+    if (kind === 'step.completed' || kind === 'step.failed') {
+      const stepId = String(data.stepId ?? data.step);
       let index = -1;
       for (let i = spans.length - 1; i >= 0; i -= 1) {
         const span = spans[i]!;
@@ -170,13 +174,13 @@ function traceOf(entries: readonly AuditEntry[], runId: string): AuditTrace {
         spans[index] = Object.freeze({
           ...span,
           endedSeq: entry.seq,
-          status: entry.type === 'arazzo.step.completed' ? 'completed' : 'failed',
+          status: kind === 'step.completed' ? 'completed' : 'failed',
           statusCode: numberOrNull(data.statusCode),
         });
       }
       continue;
     }
-    if (entry.type === 'arazzo.step.retry') retries += 1;
+    if (kind === 'step.retry') retries += 1;
   }
   return Object.freeze({
     runId, status, startedSeq, endedSeq, spans: Object.freeze(spans), retries,

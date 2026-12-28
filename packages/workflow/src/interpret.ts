@@ -71,6 +71,91 @@ interface ChildResult {
   cached?: boolean;
 }
 
+function catchFault(
+  err: unknown,
+  instruction: CompiledInstruction,
+  program: CompiledProgram,
+  state: RunState,
+  vars: Record<string, unknown>,
+  pc: number,
+): StepResult {
+  const fault = faultOf(err, instruction);
+  if (fault.handler !== undefined) {
+    const nextVars = {
+      ...vars,
+      __fault: { type: fault.type, title: fault.title, status: fault.status, retryable: fault.retryable },
+    };
+    return {
+      pc: program.labels[fault.handler] as number,
+      done: false,
+      state: { ...state, vars: nextVars },
+      effect: { kind: 'catch', at: fault.handler },
+      fault: null,
+    };
+  }
+  return { pc, done: false, state, effect: null, fault };
+}
+
+function completeCall(
+  result: unknown,
+  instruction: CompiledInstruction,
+  state: RunState,
+  vars: Record<string, unknown>,
+  pc: number,
+): StepResult {
+  const name = instruction.name as string;
+  const out = instruction.out ?? null;
+  const next = instruction.out ? { ...vars, [instruction.out]: result } : vars;
+  return {
+    pc: pc + 1,
+    done: false,
+    state: { ...state, vars: next, output: instruction.out ? result : state.output },
+    effect: { kind: 'call', name, out, resultDigest: hash(result) },
+    fault: null,
+  };
+}
+
+function completeChild(
+  result: ChildResult | null | undefined,
+  key: string,
+  instruction: CompiledInstruction,
+  state: RunState,
+  vars: Record<string, unknown>,
+  pc: number,
+): StepResult {
+  if (result && result.status === 'pending') {
+    const childRunId = result.childRunId as string;
+    return {
+      pc,
+      done: false,
+      state,
+      waiting: { key: `child:${childRunId}`, kind: 'child', childRunId, childKey: key },
+      effect: { kind: 'childSpawn', key, childRunId },
+      fault: null,
+    };
+  }
+  if (!result || result.status !== 'completed') {
+    const status = result?.status;
+    const code = status === 'cancelled' ? WORKFLOW_ERRORS.CHILD_CANCELLED
+      : status === 'timedOut' ? WORKFLOW_ERRORS.CHILD_TIMEOUT
+        : WORKFLOW_ERRORS.CHILD_FAILED;
+    const err = new WorkflowError(code, result?.title ?? `child run failed: ${key}`, { childRunId: result?.childRunId ?? null });
+    err.type = code;
+    err.status = code === WORKFLOW_ERRORS.CHILD_CANCELLED ? 499
+      : code === WORKFLOW_ERRORS.CHILD_TIMEOUT ? 504 : 502;
+    err.retryable = code === WORKFLOW_ERRORS.CHILD_FAILED;
+    throw err;
+  }
+  const next = instruction.out ? { ...vars, [instruction.out]: result.output } : vars;
+  return {
+    pc: pc + 1,
+    done: false,
+    state: { ...state, vars: next, output: result.output ?? state.output },
+    effect: { kind: 'childRun', key, childRunId: result.childRunId ?? null, cached: Boolean(result.cached) },
+    fault: null,
+  };
+}
+
 export function stepOnce({ program, pc, state, functions = {}, interrupt = null }: StepArgs): StepResult {
   const instruction = program.code[pc];
   if (instruction === undefined) return { pc, state, done: true, effect: null, fault: null };
@@ -112,15 +197,7 @@ export function stepOnce({ program, pc, state, functions = {}, interrupt = null 
           setOwn(args, key, evaluate(expr, { input: state.input, vars, output: state.output }));
         }
         const result = synchronous(handler(args, { input: state.input, vars, output: state.output }), name);
-        const out = instruction.out ?? null;
-        const next = instruction.out ? { ...vars, [instruction.out]: result } : vars;
-        return {
-          pc: pc + 1,
-          done: false,
-          state: { ...state, vars: next, output: instruction.out ? result : state.output },
-          effect: { kind: 'call', name, out, resultDigest: hash(result) },
-          fault: null,
-        };
+        return completeCall(result, instruction, state, vars, pc);
       }
       case 'jmpIfNot': {
         const ctx = { input: state.input, vars, output: state.output };
@@ -229,37 +306,7 @@ export function stepOnce({ program, pc, state, functions = {}, interrupt = null 
           handler({ ...args, taskPath: instruction.name, timeoutTicks: instruction.timeoutTicks }, ctx),
           key,
         ) as ChildResult | null | undefined;
-        if (result && result.status === 'pending') {
-          const childRunId = result.childRunId as string;
-          return {
-            pc,
-            done: false,
-            state,
-            waiting: { key: `child:${childRunId}`, kind: 'child', childRunId, childKey: key },
-            effect: { kind: 'childSpawn', key, childRunId },
-            fault: null,
-          };
-        }
-        if (!result || result.status !== 'completed') {
-          const status = result?.status;
-          const code = status === 'cancelled' ? WORKFLOW_ERRORS.CHILD_CANCELLED
-            : status === 'timedOut' ? WORKFLOW_ERRORS.CHILD_TIMEOUT
-              : WORKFLOW_ERRORS.CHILD_FAILED;
-          const err = new WorkflowError(code, result?.title ?? `child run failed: ${key}`, { childRunId: result?.childRunId ?? null });
-          err.type = code;
-          err.status = code === WORKFLOW_ERRORS.CHILD_CANCELLED ? 499
-            : code === WORKFLOW_ERRORS.CHILD_TIMEOUT ? 504 : 502;
-          err.retryable = code === WORKFLOW_ERRORS.CHILD_FAILED;
-          throw err;
-        }
-        const next = instruction.out ? { ...vars, [instruction.out]: result.output } : vars;
-        return {
-          pc: pc + 1,
-          done: false,
-          state: { ...state, vars: next, output: result.output ?? state.output },
-          effect: { kind: 'childRun', key, childRunId: result.childRunId ?? null, cached: Boolean(result.cached) },
-          fault: null,
-        };
+        return completeChild(result, key, instruction, state, vars, pc);
       }
       case 'runIsolated':
         throw new WorkflowError(WORKFLOW_ERRORS.SANDBOX_DISABLED, 'sandbox-bound run requires an injected sandbox provider');
@@ -269,23 +316,52 @@ export function stepOnce({ program, pc, state, functions = {}, interrupt = null 
         throw new WorkflowError(WORKFLOW_ERRORS.DEFINITION_INVALID, `unknown instruction op ${String(instruction.op)}`);
     }
   } catch (err) {
-    const fault = faultOf(err, instruction);
-    if (fault.handler !== undefined) {
-      const nextVars = {
-        ...vars,
-        __fault: { type: fault.type, title: fault.title, status: fault.status, retryable: fault.retryable },
-      };
-      return {
-        pc: program.labels[fault.handler] as number,
-        done: false,
-        state: { ...state, vars: nextVars },
-        effect: { kind: 'catch', at: fault.handler },
-        fault: null,
-      };
-    }
-    return { pc, done: false, state, effect: null, fault };
+    return catchFault(err, instruction, program, state, vars, pc);
   }
 }
+
+/** One step that awaits handlers, so a task may call an async child (for example an Arazzo workflow). */
+export async function stepOnceAsync(args: StepArgs): Promise<StepResult> {
+  const { program, pc, state, functions = {} } = args;
+  const instruction = program.code[pc];
+  if (instruction === undefined) return { pc, state, done: true, effect: null, fault: null };
+  if (instruction.op !== 'call' && instruction.op !== 'runChild') return stepOnce(args);
+  const vars = state.vars;
+  try {
+    if (instruction.op === 'call') {
+      const name = instruction.name as string;
+      const handler = resolveHandler(functions, name);
+      if (handler === null) {
+        throw new WorkflowError(WORKFLOW_ERRORS.TOOL_UNRESOLVED, `unknown function ${name}`);
+      }
+      const ctx = { input: state.input, vars, output: state.output };
+      const callArgs: Record<string, unknown> = {};
+      for (const [key, expr] of Object.entries(instruction.with as Record<string, unknown>)) {
+        setOwn(callArgs, key, evaluate(expr, ctx));
+      }
+      const result: unknown = await handler(callArgs, ctx);
+      return completeCall(result, instruction, state, vars, pc);
+    }
+    const child = instruction.child as { namespace: string; name: string; version: string };
+    const key = `run:${child.namespace}/${child.name}@${child.version}`;
+    const handler = resolveHandler(functions, key);
+    if (handler === null) {
+      throw new WorkflowError(WORKFLOW_ERRORS.RUNTIME_UNDECLARED, `undeclared child workflow ${key}`);
+    }
+    const ctx = { input: state.input, vars, output: state.output };
+    const runArgs: Record<string, unknown> = {};
+    for (const [k, expr] of Object.entries(instruction.input as Record<string, unknown>)) {
+      setOwn(runArgs, k, evaluate(expr, ctx));
+    }
+    const result = await handler(
+      { ...runArgs, taskPath: instruction.name, timeoutTicks: instruction.timeoutTicks }, ctx,
+    ) as ChildResult | null | undefined;
+    return completeChild(result, key, instruction, state, vars, pc);
+  } catch (err) {
+    return catchFault(err, instruction, program, state, vars, pc);
+  }
+}
+
 
 /** Drive a compiled program to completion, a wait, or a fault. */
 export function runProgram(
@@ -300,6 +376,39 @@ export function runProgram(
   const trace: TraceEntry[] = [];
   for (let i = 0; i < maxSteps; i += 1) {
     const step = stepOnce({ program, pc, state, functions });
+    const effect: Effect | null = step.effect;
+    const entry: TraceEntry = { pc, ...(effect ?? {}) };
+    if (step.fault) entry.fault = step.fault;
+    trace.push(entry);
+    state = step.state;
+    if (step.done) return { status: 'completed', state, trace, pc, fault: null };
+    if (step.fault) return { status: 'failed', state, trace, pc, fault: step.fault };
+    if (step.waiting) return { status: 'waiting', state, trace, pc, waiting: step.waiting, fault: null };
+    pc = step.pc;
+  }
+  return {
+    status: 'failed',
+    state,
+    trace,
+    pc,
+    waiting: null,
+    fault: { type: WORKFLOW_ERRORS.STEP_LIMIT, title: 'step limit exceeded', status: null, retryable: false },
+  };
+}
+
+/** Drive a compiled program to completion, a wait or a fault, awaiting thenable handlers. */
+export async function runProgramAsync(
+  compiled: CompiledDefinition,
+  input: unknown,
+  functions: FunctionRegistry = {},
+  { maxSteps = 10000 }: { maxSteps?: number } = {},
+): Promise<RunProgramResult> {
+  const program: CompiledProgram = compiled.program;
+  let state = initialState(input);
+  let pc = 0;
+  const trace: TraceEntry[] = [];
+  for (let i = 0; i < maxSteps; i += 1) {
+    const step = await stepOnceAsync({ program, pc, state, functions });
     const effect: Effect | null = step.effect;
     const entry: TraceEntry = { pc, ...(effect ?? {}) };
     if (step.fault) entry.fault = step.fault;

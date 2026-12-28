@@ -20,7 +20,7 @@ export {
 } from './definition.js';
 export type { TaskKind } from './definition.js';
 export { printDefinition } from './print.js';
-export { initialState, stepOnce, runProgram } from './interpret.js';
+export { initialState, stepOnce, stepOnceAsync, runProgram, runProgramAsync } from './interpret.js';
 export { createJournal } from './journal.js';
 export type { Journal, JournalAppend, JournalEntry, JournalVerification } from './journal.js';
 export { createRuntime } from './runtime.js';
@@ -73,4 +73,12 @@ export type {
   HostRunSnapshot, HostSaveOptions, HostSaveReceipt, HostStateOptions, HostStatePort,
   HostStateStore, StoredHostSnapshot,
 } from './host-state.js';
+export {
+  OPENWORKFLOW_VERSION, OPENWORKFLOW_SCHEMA, INTEROP_DEFAULTS,
+  createOpenWorkflowTransport, bindArazzoWorkflow, runOpenWorkflow,
+} from './interop.js';
+export type {
+  ArazzoWorkflowBinding, ArazzoWorkflowBindingOptions, OpenWorkflowRunOptions, OpenWorkflowRunResult,
+  OpenWorkflowTransportOptions,
+} from './interop.js';
 
