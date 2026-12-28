@@ -1,0 +1,3817 @@
+{
+  "schema": "operon.lab.bfcl-runner-reading/v1",
+  "recordedAt": "2026-12-23T07:44:02Z",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl.yml",
+  "runId": 51271201277,
+  "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/51271201277",
+  "commit": "96228a9a9f61e8b1bdbd0dc46d442f120c60b8ba",
+  "conclusion": "success",
+  "artifact": "bfcl-report",
+  "dispatchInputs": {
+    "categories": "live_simple,live_multiple,live_parallel,live_parallel_multiple,live_relevance,live_irrelevance",
+    "limit": "1200",
+    "max_requests": "2500",
+    "max_total_tokens": "3500000",
+    "model": "deepseek-chat",
+    "temperature": "0",
+    "max_tokens_per_call": "512",
+    "timeout_ms": "30000",
+    "system_prompt": "You are a precise function-calling assistant. Call a tool only when the user request requires it and an available tool can fulfil it. If no tool is needed or no available tool can satisfy the request, respond without calling any tool.",
+    "tool_choice": ""
+  },
+  "reportSha256": "10ac9f8f6f70df039183156cfec7aa597431cc14b8bf02f8d26588b8575dd13b",
+  "report": {
+    "schema": "operon.benchmark.bfcl/v1",
+    "status": "completed",
+    "config": {
+      "dataset": "/home/runner/work/_temp/bfcl",
+      "categories": [
+        "live_simple",
+        "live_multiple",
+        "live_parallel",
+        "live_parallel_multiple",
+        "live_relevance",
+        "live_irrelevance"
+      ],
+      "limitPerCategory": 1200,
+      "model": "deepseek-chat",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "timeoutMs": 30000,
+      "maxTokensPerCall": 512,
+      "temperature": 0,
+      "maxRequests": 2500,
+      "maxTotalTokens": 3500000,
+      "maxRetries": 4,
+      "baseDelayMs": 250,
+      "maxDelayMs": 8000,
+      "systemPrompt": "You are a precise function-calling assistant. Call a tool only when the user request requires it and an available tool can fulfil it. If no tool is needed or no available tool can satisfy the request, respond without calling any tool.",
+      "systemPromptHash": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
+      "toolChoice": null,
+      "counts": {
+        "live_simple": 258,
+        "live_multiple": 1053,
+        "live_parallel": 16,
+        "live_parallel_multiple": 24,
+        "live_relevance": 16,
+        "live_irrelevance": 884
+      }
+    },
+    "arm": {
+      "schema": "operon.apiskill.bfcl-run/v1",
+      "status": "completed",
+      "selected": 2251,
+      "attempted": 2251,
+      "passed": 1796,
+      "failed": 455,
+      "notRun": 0,
+      "accuracy": 0.7978676143936029,
+      "coverage": 1,
+      "categories": {
+        "live_simple": {
+          "total": 258,
+          "attempted": 258,
+          "passed": 210,
+          "failed": 48,
+          "notRun": 0,
+          "accuracy": 0.813953488372093,
+          "errorsByType": {
+            "value_error:string": 34,
+            "simple_function_checker:wrong_count": 4,
+            "value_error:dict_value": 2,
+            "type_error:simple": 2,
+            "value_error:list/tuple": 4,
+            "value_error:others": 2
+          }
+        },
+        "live_multiple": {
+          "total": 1053,
+          "attempted": 1053,
+          "passed": 811,
+          "failed": 242,
+          "notRun": 0,
+          "accuracy": 0.7701804368471035,
+          "errorsByType": {
+            "value_error:string": 91,
+            "multiple_function_checker:wrong_count": 65,
+            "value_error:others": 28,
+            "simple_function_checker:wrong_func_name": 28,
+            "simple_function_checker:missing_optional": 27,
+            "simple_function_checker:unexpected_param": 2,
+            "value_error:list/tuple": 1
+          }
+        },
+        "live_parallel": {
+          "total": 16,
+          "attempted": 16,
+          "passed": 14,
+          "failed": 2,
+          "notRun": 0,
+          "accuracy": 0.875,
+          "errorsByType": {
+            "parallel_function_checker_no_order:cannot_find_match": 2
+          }
+        },
+        "live_parallel_multiple": {
+          "total": 24,
+          "attempted": 24,
+          "passed": 20,
+          "failed": 4,
+          "notRun": 0,
+          "accuracy": 0.8333333333333334,
+          "errorsByType": {
+            "parallel_function_checker_no_order:wrong_count": 2,
+            "parallel_function_checker_no_order:cannot_find_match": 2
+          }
+        },
+        "live_relevance": {
+          "total": 16,
+          "attempted": 16,
+          "passed": 12,
+          "failed": 4,
+          "notRun": 0,
+          "accuracy": 0.75,
+          "errorsByType": {
+            "relevance_error:decoder_failed": 4
+          }
+        },
+        "live_irrelevance": {
+          "total": 884,
+          "attempted": 884,
+          "passed": 729,
+          "failed": 155,
+          "notRun": 0,
+          "accuracy": 0.8246606334841629,
+          "errorsByType": {
+            "irrelevance_error:decoder_success": 155
+          }
+        }
+      },
+      "failures": [
+        {
+          "id": "live_simple_26-6-0",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'loc'."
+          ]
+        },
+        {
+          "id": "live_simple_29-7-2",
+          "category": "live_simple",
+          "errorType": "simple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_simple_35-12-0",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'answer'."
+          ]
+        },
+        {
+          "id": "live_simple_37-14-0",
+          "category": "live_simple",
+          "errorType": "simple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_simple_42-17-2",
+          "category": "live_simple",
+          "errorType": "value_error:dict_value",
+          "errors": [
+            "Invalid value for parameter 'airConJobMode'."
+          ]
+        },
+        {
+          "id": "live_simple_45-18-1",
+          "category": "live_simple",
+          "errorType": "value_error:dict_value",
+          "errors": [
+            "Invalid value for parameter 'targetTemperature'."
+          ]
+        },
+        {
+          "id": "live_simple_78-39-0",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'body'."
+          ]
+        },
+        {
+          "id": "live_simple_80-41-0",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'Content'."
+          ]
+        },
+        {
+          "id": "live_simple_88-49-0",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'food_name'."
+          ]
+        },
+        {
+          "id": "live_simple_106-63-0",
+          "category": "live_simple",
+          "errorType": "type_error:simple",
+          "errors": [
+            "Nested type checking failed for parameter 'auto_loan_payment_start'.",
+            "Incorrect type for parameter 'auto_loan_payment_start'. Expected array."
+          ]
+        },
+        {
+          "id": "live_simple_107-64-0",
+          "category": "live_simple",
+          "errorType": "value_error:list/tuple",
+          "errors": [
+            "Invalid value for parameter 'faq_describe_accounts_start'."
+          ]
+        },
+        {
+          "id": "live_simple_108-65-0",
+          "category": "live_simple",
+          "errorType": "value_error:list/tuple",
+          "errors": [
+            "Invalid value for parameter 'money_movement_start'."
+          ]
+        },
+        {
+          "id": "live_simple_112-68-0",
+          "category": "live_simple",
+          "errorType": "type_error:simple",
+          "errors": [
+            "Nested type checking failed for parameter 'acc_routing_start'.",
+            "Incorrect type for parameter 'acc_routing_start'. Expected array."
+          ]
+        },
+        {
+          "id": "live_simple_141-94-0",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'unit'."
+          ]
+        },
+        {
+          "id": "live_simple_142-94-1",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'unit'."
+          ]
+        },
+        {
+          "id": "live_simple_143-95-0",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'unit'."
+          ]
+        },
+        {
+          "id": "live_simple_144-95-1",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'unit'."
+          ]
+        },
+        {
+          "id": "live_simple_145-95-2",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'unit'."
+          ]
+        },
+        {
+          "id": "live_simple_146-95-3",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'unit'."
+          ]
+        },
+        {
+          "id": "live_simple_147-95-4",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'command'."
+          ]
+        },
+        {
+          "id": "live_simple_148-95-5",
+          "category": "live_simple",
+          "errorType": "simple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_simple_150-95-7",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'unit'."
+          ]
+        },
+        {
+          "id": "live_simple_151-95-8",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'unit'."
+          ]
+        },
+        {
+          "id": "live_simple_152-95-9",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'command'."
+          ]
+        },
+        {
+          "id": "live_simple_153-95-10",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'unit'."
+          ]
+        },
+        {
+          "id": "live_simple_154-95-11",
+          "category": "live_simple",
+          "errorType": "simple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_simple_155-95-12",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'command'."
+          ]
+        },
+        {
+          "id": "live_simple_156-95-13",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'unit'."
+          ]
+        },
+        {
+          "id": "live_simple_157-95-14",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'unit'."
+          ]
+        },
+        {
+          "id": "live_simple_158-95-15",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'unit'."
+          ]
+        },
+        {
+          "id": "live_simple_159-95-16",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'command'."
+          ]
+        },
+        {
+          "id": "live_simple_160-95-17",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'unit'."
+          ]
+        },
+        {
+          "id": "live_simple_161-96-0",
+          "category": "live_simple",
+          "errorType": "value_error:list/tuple",
+          "errors": [
+            "Invalid value for parameter 'items'."
+          ]
+        },
+        {
+          "id": "live_simple_164-97-0",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'copyright_content'."
+          ]
+        },
+        {
+          "id": "live_simple_168-99-2",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'command'."
+          ]
+        },
+        {
+          "id": "live_simple_175-101-0",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'unit'."
+          ]
+        },
+        {
+          "id": "live_simple_199-116-7",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_simple_203-116-11",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_simple_204-116-12",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_simple_206-116-14",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_simple_226-118-0",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'text'."
+          ]
+        },
+        {
+          "id": "live_simple_231-122-0",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'new_datetime'."
+          ]
+        },
+        {
+          "id": "live_simple_239-125-2",
+          "category": "live_simple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'play'."
+          ]
+        },
+        {
+          "id": "live_simple_240-125-3",
+          "category": "live_simple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'play'."
+          ]
+        },
+        {
+          "id": "live_simple_249-131-0",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'user_message'."
+          ]
+        },
+        {
+          "id": "live_simple_252-134-0",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'person_name'."
+          ]
+        },
+        {
+          "id": "live_simple_253-135-0",
+          "category": "live_simple",
+          "errorType": "value_error:list/tuple",
+          "errors": [
+            "Invalid value for parameter 'items'."
+          ]
+        },
+        {
+          "id": "live_simple_256-137-0",
+          "category": "live_simple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'statement'."
+          ]
+        },
+        {
+          "id": "live_multiple_4-2-1",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'loc'."
+          ]
+        },
+        {
+          "id": "live_multiple_9-4-1",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_12-4-4",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_13-4-5",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'location'."
+          ]
+        },
+        {
+          "id": "live_multiple_16-4-8",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'category'."
+          ]
+        },
+        {
+          "id": "live_multiple_17-4-9",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_18-4-10",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'category'."
+          ]
+        },
+        {
+          "id": "live_multiple_21-4-13",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_24-5-1",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'color'."
+          ]
+        },
+        {
+          "id": "live_multiple_25-6-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_26-6-1",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_27-7-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_29-9-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_32-10-2",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_38-14-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_45-18-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'size'."
+          ]
+        },
+        {
+          "id": "live_multiple_48-18-3",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_49-19-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_50-20-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_54-22-1",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'color'."
+          ]
+        },
+        {
+          "id": "live_multiple_57-22-4",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'size'."
+          ]
+        },
+        {
+          "id": "live_multiple_59-22-6",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'inventory_management' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_87-38-4",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'type'."
+          ]
+        },
+        {
+          "id": "live_multiple_124-47-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'query'."
+          ]
+        },
+        {
+          "id": "live_multiple_127-49-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'prompt'."
+          ]
+        },
+        {
+          "id": "live_multiple_128-50-0",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'generate_human_image' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_129-50-1",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'prompt'."
+          ]
+        },
+        {
+          "id": "live_multiple_130-50-2",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'max_tokens'."
+          ]
+        },
+        {
+          "id": "live_multiple_131-50-3",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'max_length'."
+          ]
+        },
+        {
+          "id": "live_multiple_132-50-4",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'prompt'."
+          ]
+        },
+        {
+          "id": "live_multiple_133-50-5",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'q'."
+          ]
+        },
+        {
+          "id": "live_multiple_147-58-1",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'perPage' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_153-58-7",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'perPage'."
+          ]
+        },
+        {
+          "id": "live_multiple_156-59-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_173-71-2",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_176-73-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_181-76-1",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_186-81-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'location'."
+          ]
+        },
+        {
+          "id": "live_multiple_187-82-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'company_name'."
+          ]
+        },
+        {
+          "id": "live_multiple_190-84-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_192-86-0",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'analyze_image_with_question_pipeline' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_195-87-2",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'include_date' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_209-91-3",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'include_status'."
+          ]
+        },
+        {
+          "id": "live_multiple_218-94-0",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'interval'."
+          ]
+        },
+        {
+          "id": "live_multiple_230-103-1",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_239-107-0",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'num_results'."
+          ]
+        },
+        {
+          "id": "live_multiple_240-107-1",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_241-107-2",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_242-107-3",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_243-107-4",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'query'."
+          ]
+        },
+        {
+          "id": "live_multiple_247-111-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_264-126-1",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'include_recurring' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_269-127-4",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_270-127-5",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_271-127-6",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_275-127-10",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date'."
+          ]
+        },
+        {
+          "id": "live_multiple_276-127-11",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_301-131-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_303-131-2",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'location'."
+          ]
+        },
+        {
+          "id": "live_multiple_305-131-4",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_309-131-8",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Hotels_4_ReserveHotel' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_320-132-10",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_333-132-23",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_342-133-6",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'genre' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_343-133-7",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'artist' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_358-134-3",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_363-134-8",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_394-138-2",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_403-139-7",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date'."
+          ]
+        },
+        {
+          "id": "live_multiple_405-140-1",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'destination'."
+          ]
+        },
+        {
+          "id": "live_multiple_412-141-1",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Movies_1_BuyMovieTickets' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_415-141-4",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Movies_1_BuyMovieTickets' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_420-141-9",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Movies_1_BuyMovieTickets' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_421-141-10",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_423-141-12",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Movies_1_BuyMovieTickets' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_425-141-14",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Movies_1_BuyMovieTickets' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_439-143-0",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:unexpected_param",
+          "errors": [
+            "Unexpected parameter: '_class'."
+          ]
+        },
+        {
+          "id": "live_multiple_440-144-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_443-144-3",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_451-145-2",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'origin_airport'."
+          ]
+        },
+        {
+          "id": "live_multiple_454-145-5",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'location'."
+          ]
+        },
+        {
+          "id": "live_multiple_461-145-12",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'free_entry' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_463-145-14",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'category'."
+          ]
+        },
+        {
+          "id": "live_multiple_465-145-16",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'departure_date'."
+          ]
+        },
+        {
+          "id": "live_multiple_483-146-8",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_484-146-9",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_487-147-2",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date_of_journey'."
+          ]
+        },
+        {
+          "id": "live_multiple_488-147-3",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date_of_journey'."
+          ]
+        },
+        {
+          "id": "live_multiple_502-148-12",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date'."
+          ]
+        },
+        {
+          "id": "live_multiple_504-149-1",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'number_of_tickets' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_505-149-2",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'number_of_tickets' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_506-149-3",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'number_of_tickets' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_507-149-4",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'origin_airport'."
+          ]
+        },
+        {
+          "id": "live_multiple_508-149-5",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'number_of_tickets' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_509-149-6",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'number_of_tickets' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_510-149-7",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'number_of_tickets' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_520-150-8",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'theater_name'."
+          ]
+        },
+        {
+          "id": "live_multiple_528-151-4",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date'."
+          ]
+        },
+        {
+          "id": "live_multiple_537-151-13",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_552-153-1",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_553-153-2",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'is_unisex'."
+          ]
+        },
+        {
+          "id": "live_multiple_554-154-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_558-154-4",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'start_date'."
+          ]
+        },
+        {
+          "id": "live_multiple_566-155-6",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_567-155-7",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_569-155-9",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_584-157-5",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_595-158-1",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'location'."
+          ]
+        },
+        {
+          "id": "live_multiple_596-158-2",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'number_of_rooms'."
+          ]
+        },
+        {
+          "id": "live_multiple_597-158-3",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'number_of_rooms'."
+          ]
+        },
+        {
+          "id": "live_multiple_601-158-7",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'location'."
+          ]
+        },
+        {
+          "id": "live_multiple_602-158-8",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'location'."
+          ]
+        },
+        {
+          "id": "live_multiple_606-158-12",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'location'."
+          ]
+        },
+        {
+          "id": "live_multiple_607-159-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date'."
+          ]
+        },
+        {
+          "id": "live_multiple_610-159-3",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date'."
+          ]
+        },
+        {
+          "id": "live_multiple_613-159-6",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date'."
+          ]
+        },
+        {
+          "id": "live_multiple_616-159-9",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date'."
+          ]
+        },
+        {
+          "id": "live_multiple_617-159-10",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date'."
+          ]
+        },
+        {
+          "id": "live_multiple_620-160-0",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'amount'."
+          ]
+        },
+        {
+          "id": "live_multiple_621-160-1",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'receiver'."
+          ]
+        },
+        {
+          "id": "live_multiple_623-160-3",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'amount'."
+          ]
+        },
+        {
+          "id": "live_multiple_624-160-4",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'amount'."
+          ]
+        },
+        {
+          "id": "live_multiple_626-160-6",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'amount'."
+          ]
+        },
+        {
+          "id": "live_multiple_628-160-8",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'amount'."
+          ]
+        },
+        {
+          "id": "live_multiple_637-161-5",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Music_3_PlayMedia' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_639-161-7",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_651-161-19",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Music_3_PlayMedia' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_652-161-20",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Music_3_PlayMedia' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_656-161-24",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_658-162-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date'."
+          ]
+        },
+        {
+          "id": "live_multiple_660-162-2",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_665-162-7",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date'."
+          ]
+        },
+        {
+          "id": "live_multiple_666-162-8",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_674-162-16",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_675-163-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_678-163-3",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date'."
+          ]
+        },
+        {
+          "id": "live_multiple_679-163-4",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_681-163-6",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_710-164-26",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_713-165-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'where_to'."
+          ]
+        },
+        {
+          "id": "live_multiple_717-165-4",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'where_to'."
+          ]
+        },
+        {
+          "id": "live_multiple_718-165-5",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Hotels_2_BookHouse' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_719-165-6",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_723-165-10",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'where_to'."
+          ]
+        },
+        {
+          "id": "live_multiple_727-166-2",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'appointment_date'."
+          ]
+        },
+        {
+          "id": "live_multiple_728-166-3",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_731-167-2",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'in_unit_laundry'."
+          ]
+        },
+        {
+          "id": "live_multiple_733-167-4",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'in_unit_laundry'."
+          ]
+        },
+        {
+          "id": "live_multiple_735-167-6",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'in_unit_laundry'."
+          ]
+        },
+        {
+          "id": "live_multiple_750-169-5",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'genre'."
+          ]
+        },
+        {
+          "id": "live_multiple_766-170-4",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'departure_date'."
+          ]
+        },
+        {
+          "id": "live_multiple_776-172-1",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_782-173-4",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_785-173-7",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_788-174-2",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_793-174-7",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'visit_date'."
+          ]
+        },
+        {
+          "id": "live_multiple_801-175-7",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_806-175-12",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_823-177-6",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Events_3_BuyEventTickets' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_824-177-7",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Events_3_BuyEventTickets' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_833-178-8",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Music_3_PlayMedia' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_834-178-9",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Music_3_PlayMedia' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_835-178-10",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'genre' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_837-178-12",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'track'."
+          ]
+        },
+        {
+          "id": "live_multiple_838-178-13",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Music_3_PlayMedia' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_840-178-15",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'genre' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_842-178-17",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_847-179-1",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date'."
+          ]
+        },
+        {
+          "id": "live_multiple_853-180-1",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Buses_3_BuyBusTicket' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_854-180-2",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'departure_date'."
+          ]
+        },
+        {
+          "id": "live_multiple_858-180-6",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Buses_3_BuyBusTicket' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_859-181-0",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Trains_1_GetTrainTickets' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_861-181-2",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date_of_journey'."
+          ]
+        },
+        {
+          "id": "live_multiple_862-181-3",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date_of_journey'."
+          ]
+        },
+        {
+          "id": "live_multiple_866-182-3",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Movies_1_FindMovies' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_870-182-7",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_871-182-8",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'genre'."
+          ]
+        },
+        {
+          "id": "live_multiple_884-184-1",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_886-184-3",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_902-185-12",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'private_visibility' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_904-186-1",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'date_of_journey'."
+          ]
+        },
+        {
+          "id": "live_multiple_905-186-2",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Trains_1_GetTrainTickets' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_906-186-3",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter '_class' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_907-186-4",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_913-191-1",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'service_id'."
+          ]
+        },
+        {
+          "id": "live_multiple_916-191-4",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'service_id'."
+          ]
+        },
+        {
+          "id": "live_multiple_918-191-6",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'province_id' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_920-191-8",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'avg_rating' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_927-191-15",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'avg_rating' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_935-192-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'purpose'."
+          ]
+        },
+        {
+          "id": "live_multiple_936-192-1",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'purpose'."
+          ]
+        },
+        {
+          "id": "live_multiple_939-194-1",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'alarm_time'."
+          ]
+        },
+        {
+          "id": "live_multiple_940-194-2",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'query'."
+          ]
+        },
+        {
+          "id": "live_multiple_945-196-3",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'volume' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_946-196-4",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'query'."
+          ]
+        },
+        {
+          "id": "live_multiple_947-197-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'duration'."
+          ]
+        },
+        {
+          "id": "live_multiple_948-198-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'alarm_time'."
+          ]
+        },
+        {
+          "id": "live_multiple_950-199-1",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'alarm_time'."
+          ]
+        },
+        {
+          "id": "live_multiple_959-204-1",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_962-205-2",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'query'."
+          ]
+        },
+        {
+          "id": "live_multiple_963-206-0",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'GET_PARCEL_STATE' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_964-207-0",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:unexpected_param",
+          "errors": [
+            "Unexpected parameter: 'statement'."
+          ]
+        },
+        {
+          "id": "live_multiple_965-207-1",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'statement'."
+          ]
+        },
+        {
+          "id": "live_multiple_967-209-0",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'handover_to_human_agent' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_969-210-1",
+          "category": "live_multiple",
+          "errorType": "value_error:list/tuple",
+          "errors": [
+            "Invalid value for parameter 'items'."
+          ]
+        },
+        {
+          "id": "live_multiple_971-212-0",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'avg_rating'."
+          ]
+        },
+        {
+          "id": "live_multiple_974-214-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_975-214-1",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_976-215-0",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'province_id'."
+          ]
+        },
+        {
+          "id": "live_multiple_977-215-1",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'district_name'."
+          ]
+        },
+        {
+          "id": "live_multiple_978-215-2",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'service_id'."
+          ]
+        },
+        {
+          "id": "live_multiple_980-215-4",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'service_id' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_981-215-5",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'end_available_date'."
+          ]
+        },
+        {
+          "id": "live_multiple_984-215-8",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'get_service_providers' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_992-223-0",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'delete_apdex_configuration' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_995-226-0",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter '_from'."
+          ]
+        },
+        {
+          "id": "live_multiple_1001-232-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_1002-232-1",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_1003-232-2",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'include_expired'."
+          ]
+        },
+        {
+          "id": "live_multiple_1004-233-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_1010-239-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'query'."
+          ]
+        },
+        {
+          "id": "live_multiple_1012-241-0",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'filter' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_1013-242-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'filter'."
+          ]
+        },
+        {
+          "id": "live_multiple_1018-247-0",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'include_details'."
+          ]
+        },
+        {
+          "id": "live_multiple_1024-253-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_1027-255-1",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_1030-258-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_multiple_1033-261-0",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'filter' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_1036-263-1",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'include_expired'."
+          ]
+        },
+        {
+          "id": "live_multiple_1037-264-0",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'rrule' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_1038-265-0",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'start_date' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_1039-266-0",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'experience_or_education_name' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_1040-267-0",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:missing_optional",
+          "errors": [
+            "Optional parameter 'experience_or_education_name' not provided and not marked as optional."
+          ]
+        },
+        {
+          "id": "live_multiple_1041-268-0",
+          "category": "live_multiple",
+          "errorType": "value_error:others",
+          "errors": [
+            "Invalid value for parameter 'interval'."
+          ]
+        },
+        {
+          "id": "live_multiple_1042-269-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_1044-271-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_1045-272-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_1047-274-0",
+          "category": "live_multiple",
+          "errorType": "simple_function_checker:wrong_func_name",
+          "errors": [
+            "Function name 'Hotels_2_BookHouse' not found in model output."
+          ]
+        },
+        {
+          "id": "live_multiple_1048-275-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'where_to'."
+          ]
+        },
+        {
+          "id": "live_multiple_1050-277-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'city'."
+          ]
+        },
+        {
+          "id": "live_multiple_1051-278-0",
+          "category": "live_multiple",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'purpose'."
+          ]
+        },
+        {
+          "id": "live_multiple_1052-279-0",
+          "category": "live_multiple",
+          "errorType": "multiple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_parallel_11-7-0",
+          "category": "live_parallel",
+          "errorType": "parallel_function_checker_no_order:cannot_find_match",
+          "errors": [
+            "Invalid value for parameter 'meal_type'.",
+            "Invalid value for parameter 'food_name'."
+          ]
+        },
+        {
+          "id": "live_parallel_15-11-0",
+          "category": "live_parallel",
+          "errorType": "parallel_function_checker_no_order:cannot_find_match",
+          "errors": [
+            "Unexpected parameter: 'unit'.",
+            "Invalid value for parameter 'command'."
+          ]
+        },
+        {
+          "id": "live_parallel_multiple_8-7-0",
+          "category": "live_parallel_multiple",
+          "errorType": "parallel_function_checker_no_order:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_parallel_multiple_9-8-0",
+          "category": "live_parallel_multiple",
+          "errorType": "parallel_function_checker_no_order:cannot_find_match",
+          "errors": [
+            "Invalid value for parameter 'image_quality'."
+          ]
+        },
+        {
+          "id": "live_parallel_multiple_10-9-0",
+          "category": "live_parallel_multiple",
+          "errorType": "parallel_function_checker_no_order:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "live_parallel_multiple_13-11-0",
+          "category": "live_parallel_multiple",
+          "errorType": "parallel_function_checker_no_order:cannot_find_match",
+          "errors": [
+            "Invalid value for parameter 'function'."
+          ]
+        },
+        {
+          "id": "live_relevance_4-4-0",
+          "category": "live_relevance",
+          "errorType": "relevance_error:decoder_failed",
+          "errors": [
+            "No function call was produced."
+          ]
+        },
+        {
+          "id": "live_relevance_6-6-0",
+          "category": "live_relevance",
+          "errorType": "relevance_error:decoder_failed",
+          "errors": [
+            "No function call was produced."
+          ]
+        },
+        {
+          "id": "live_relevance_10-10-0",
+          "category": "live_relevance",
+          "errorType": "relevance_error:decoder_failed",
+          "errors": [
+            "No function call was produced."
+          ]
+        },
+        {
+          "id": "live_relevance_12-12-0",
+          "category": "live_relevance",
+          "errorType": "relevance_error:decoder_failed",
+          "errors": [
+            "No function call was produced."
+          ]
+        },
+        {
+          "id": "live_irrelevance_4-0-4",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_41-2-29",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_91-2-79",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_115-7-5",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_124-10-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_127-11-2",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_132-11-7",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_137-13-3",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_142-13-8",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_147-15-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_150-15-3",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_151-16-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_155-17-2",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_167-22-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_171-25-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_180-30-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_212-34-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_214-34-3",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_216-34-5",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_218-34-7",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_223-34-12",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_245-48-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_247-48-2",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_248-49-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_250-51-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_251-52-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_252-53-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_256-55-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_257-56-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_259-56-2",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_275-60-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_277-60-2",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_282-64-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_303-76-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_304-76-2",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_310-76-8",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_311-76-9",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_313-76-11",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_317-76-15",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_318-76-16",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_326-76-24",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_328-76-26",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_329-76-27",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_333-78-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_334-78-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_337-80-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_343-81-4",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_347-81-8",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_348-81-9",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_350-81-11",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_351-81-12",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_366-81-27",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_383-81-44",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_384-81-45",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_385-81-46",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_387-81-48",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_388-81-49",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_389-81-50",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_392-81-53",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_404-86-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_405-87-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_406-88-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_411-92-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_413-93-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_414-93-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_416-95-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_422-100-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_426-102-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_428-103-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_429-104-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_430-105-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_431-106-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_435-108-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_438-110-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_439-110-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_454-121-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_457-124-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_458-124-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_459-125-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_462-127-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_466-129-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_467-129-2",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_470-131-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_471-131-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_477-134-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_478-135-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_488-141-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_499-145-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_503-148-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_504-148-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_505-148-2",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_506-148-3",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_509-150-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_511-151-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_512-151-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_514-153-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_515-154-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_516-154-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_518-156-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_519-157-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_520-157-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_527-162-2",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_537-168-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_539-168-2",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_541-168-4",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_544-168-7",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_546-168-9",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_548-169-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_558-171-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_559-172-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_560-172-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_561-172-2",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_562-172-3",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_564-172-5",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_565-173-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_567-175-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_568-176-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_573-179-2",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_574-179-3",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_576-179-5",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_580-182-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_581-182-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_582-182-2",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_583-182-3",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_584-182-4",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_585-182-5",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_589-184-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_597-192-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_635-201-3",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_638-202-2",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_647-205-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_652-206-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_659-210-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_684-222-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_692-225-2",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_694-225-4",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_698-227-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_708-232-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_712-236-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_717-237-4",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_726-242-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_735-249-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_739-253-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_740-254-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_745-256-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_750-261-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_753-264-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_761-272-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_765-274-1",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_782-291-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_812-310-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_814-312-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_827-320-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_866-352-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        },
+        {
+          "id": "live_irrelevance_868-354-0",
+          "category": "live_irrelevance",
+          "errorType": "irrelevance_error:decoder_success",
+          "errors": [
+            "Irrelevance item produced a tool call."
+          ]
+        }
+      ],
+      "budgetError": null,
+      "systemPromptHash": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
+      "toolChoice": null,
+      "client": {
+        "schema": "operon.apiskill.toolcall/v1",
+        "provider": "deepseek",
+        "model": "deepseek-chat",
+        "requests": 2251,
+        "retries": 0,
+        "rateLimited": 0,
+        "promptTokens": 2196254,
+        "completionTokens": 213579,
+        "totalTokens": 2409833,
+        "toolCalls": 1569,
+        "maxRequests": 2500,
+        "maxTotalTokens": 3500000,
+        "remainingRequests": 249,
+        "remainingTokens": 1090167
+      }
+    }
+  }
+}

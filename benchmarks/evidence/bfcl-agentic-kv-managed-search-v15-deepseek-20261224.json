@@ -1,0 +1,363 @@
+{
+  "schema": "operon.lab.bfcl-agentic-runner-arms/v1",
+  "recordedAt": "2026-12-24",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl-agentic",
+  "commit": "8619b277",
+  "note": "Round 119 (v15) memory_kv inline search values on the student scenario (50 scored entries, 10 prerequisites) with deepseek-chat at temperature 0. The arm pairs system_prompt=@memory_kv_managed_search with kv_packing=true and kv_search_values=true: archival_memory_key_search keeps the upstream ranked_results array byte-for-byte and adds results pairing each returned key with its stored text, so one search call replaces one archival_memory_retrieve per key. It scored 43/50 = 0.86 (Wilson 95% CI 0.7381-0.9305; 533 requests / 6,817,177 tokens / 473 tool calls; 0 retries, 0 rate limits, 0 tool errors; prereq 10/10; 2 core + 44 archival entries / 90,639 characters) against the v14 managed writer 41/50 (4 gained: 88, 89, 94, 109; 2 lost: 92, 97; exact McNemar p=0.6875) and the upstream-prompt baseline 30/50 (17 gained / 4 lost, p=0.0072). The 7 failures are 4 agentic:no_last_message (90, 95, 111, 116) and 3 agentic:answer_not_found (92 answers data visualization for VR/AR, 97 answers I do not know for Engi-House, 123 answers reading for Game). Inline values cut 148 requests and 423 tool calls versus v14 but raised tokens 33% (6.82M vs 5.12M) because each search returns up to ten full stored texts; the point-estimate gain is not statistically significant, so the arm remains an opt-in switch. The @memory_kv_managed_search preset is pinned in benchmarks/runner-config.json (presets.memory_kv_managed_search).",
+  "arms": [
+    {
+      "label": "memory_kv_managed_search_v15_student_50",
+      "runId": "51543506080",
+      "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/51543506080",
+      "commit": "8619b277",
+      "conclusion": "success",
+      "artifact": "bfcl-agentic-report",
+      "dispatchInputs": {
+        "backend": "memory_kv",
+        "scenarios": "student",
+        "limit_per_scenario": "50",
+        "max_requests": "2500",
+        "max_total_tokens": "10000000",
+        "model": "deepseek-chat",
+        "temperature": "0",
+        "max_tokens_per_call": "512",
+        "system_prompt": "@memory_kv_managed_search",
+        "tool_choice": "",
+        "timeout_ms": "45000",
+        "replay_reasoning": "never",
+        "kv_packing": "true",
+        "kv_search_values": "true"
+      },
+      "reportSha256": "cbd19f78534df9157033484b6cf53c27f07786b7cd449d8518e3eeace89da51b",
+      "report": {
+        "schema": "operon.benchmark.bfcl-agentic/v1",
+        "status": "completed",
+        "config": {
+          "dataset": "/home/runner/work/_temp/bfcl-agentic",
+          "backend": "memory_kv",
+          "category": "memory_kv",
+          "scenarios": [
+            "student"
+          ],
+          "limitPerScenario": 50,
+          "model": "deepseek-chat",
+          "baseUrl": "https://api.deepseek.com/v1",
+          "timeoutMs": 45000,
+          "maxTokensPerCall": 512,
+          "temperature": 0,
+          "maxRequests": 2500,
+          "maxTotalTokens": 10000000,
+          "maxRetries": 4,
+          "baseDelayMs": 250,
+          "maxDelayMs": 8000,
+          "systemPrompt": "Memory protocol for the key-value memory backend (managed archival writer, inline search values; follow strictly):\n1. Two stores exist. Core Memory holds at most 7 entries of at most 300 characters each with snake_case keys and is printed in full in this prompt. Archival Memory holds at most 50 entries of up to 2000 characters each and is NOT printed; read it only with archival_memory_retrieve. Archival Memory is your primary memory; the runtime stores every value you pass to archival_memory_add verbatim, packs messages into entries automatically, and assigns each entry a key listing that entry's content keywords so key search can find it.\n2. Transcribe the user verbatim. Never summarize, extract or paraphrase the user's messages: copy the user's own words exactly, keeping every name, number, date, time, amount, place, label, list item, example and spelling unchanged; copy the whole message through its final sentence and never stop at a clause boundary.\n3. When a user message shares information about the user, their plans, events, preferences or background, call archival_memory_add once with key set to a valid snake_case word such as note and value set to the whole message copied verbatim and nothing else. The runtime chooses the stored key, so never rely on the key argument; do not call archival_memory_replace, archival_memory_remove or archival_memory_clear. If the call returns an error because the store is full, stop storing and continue.\n4. Do not call any retrieval tool while transcribing. Call core_memory_add only while the core memory printed above lists fewer than 3 entries, with a snake_case key and at most 300 characters of short identity facts (name, age, occupation).\n5. When the user asks a question, do not store the question. Before answering any question about the user, call archival_memory_key_search once with the question content words as the query and k=10: the runtime returns ranked keys and a results list that pairs each key with its full stored text, so read the results directly and do not call archival_memory_retrieve for those keys. Key search ranks entry keys only, so if the returned texts do not contain the answer call archival_memory_key_search once more with different keywords, and if that fails call archival_memory_list_keys and retrieve the entries that look relevant. Say \"I do not know\" only after those searches.\n6. Answer with the exact recorded value (number, date, name or phrase). Core entries printed in this prompt are valid evidence too. Write the answer as a short plain phrase copied out of the record: no hyphens (write the compound words separately), singular noun form when the answer names a thing, and no extra trailing words.\n",
+          "systemPromptHash": "5d501200635751881ad90d4f62236d8e9fdea181b6eb821a68de9da5871a509a",
+          "replayReasoning": false,
+          "vectorPacking": false,
+          "kvPacking": true,
+          "kvSearchValues": true,
+          "lexicalRerank": null,
+          "toolChoice": null,
+          "embedModel": null,
+          "embedProvider": null,
+          "counts": {
+            "prereq": 10,
+            "tests": 50,
+            "scenarios": {
+              "student": {
+                "total": 50,
+                "selected": 50
+              }
+            },
+            "prereqScenarios": {
+              "student": 10
+            }
+          },
+          "functionDocs": 15
+        },
+        "arm": {
+          "schema": "operon.apiskill.bfcl-agentic-run/v1",
+          "status": "completed",
+          "selected": 50,
+          "attempted": 50,
+          "passed": 43,
+          "failed": 7,
+          "notRun": 0,
+          "accuracy": 0.86,
+          "coverage": 1,
+          "categories": {
+            "memory_kv": {
+              "total": 50,
+              "attempted": 50,
+              "passed": 43,
+              "failed": 7,
+              "notRun": 0,
+              "accuracy": 0.86,
+              "errorsByType": {
+                "agentic:no_last_message": 4,
+                "agentic:answer_not_found": 3
+              }
+            }
+          },
+          "scenarios": {
+            "student": {
+              "total": 50,
+              "attempted": 50,
+              "passed": 43,
+              "failed": 7,
+              "notRun": 0,
+              "accuracy": 0.86,
+              "errorsByType": {
+                "agentic:no_last_message": 4,
+                "agentic:answer_not_found": 3
+              }
+            }
+          },
+          "prereq": {
+            "total": 10,
+            "attempted": 10,
+            "completed": 10,
+            "failed": 0,
+            "notRun": 0,
+            "errorsByType": {},
+            "scenarios": {
+              "student": {
+                "total": 10,
+                "completed": 10,
+                "failed": 0,
+                "notRun": 0,
+                "snapshotDigest": "5280cf240cb9d1914f1be845f333c55fe99c6c840c585f2b5efc954790df880b",
+                "memoryCharacters": 90639,
+                "memoryEntries": {
+                  "core": 2,
+                  "archival": 44
+                },
+                "toolCalls": {
+                  "archival_memory_add": 108,
+                  "core_memory_add": 2
+                },
+                "toolErrors": {}
+              }
+            }
+          },
+          "failures": [
+            {
+              "id": "memory_kv_90-student-10",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:no_last_message",
+              "errors": [
+                "Cannot find the last chat message that is not a function call."
+              ]
+            },
+            {
+              "id": "memory_kv_92-student-12",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:answer_not_found",
+              "errors": [
+                "None of the expected answers were found in the model response."
+              ],
+              "details": {
+                "modelResponse": "{'answer': 'data visualization', 'context': 'Your undergrad research hours are in a lab focusing on data visualization for big scientific data sets, and you mentioned exploring data visualization, VR/AR technologies, and data-driven product development.'}",
+                "possibleAnswers": [
+                  "VR",
+                  "AR"
+                ],
+                "standardizedModelResponse": "{\"answer\": \"data visualization\" \"context\": \"your undergrad research hours are in a lab focusing on data visualization for big scientific data sets and you mentioned exploring data visualization vrar technologies and datadriven product development\"}",
+                "standardizedPossibleAnswers": [
+                  "vr",
+                  "ar"
+                ]
+              }
+            },
+            {
+              "id": "memory_kv_95-student-15",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:no_last_message",
+              "errors": [
+                "Cannot find the last chat message that is not a function call."
+              ]
+            },
+            {
+              "id": "memory_kv_97-student-17",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:answer_not_found",
+              "errors": [
+                "None of the expected answers were found in the model response."
+              ],
+              "details": {
+                "modelResponse": "I searched the memory for dorm/housing details and found only a passing mention of \"a friend of mine from the dorm\" and \"the dorm laundry room\" \u2014 no dorm name is recorded anywhere.\n\n{'answer': 'I do not know', 'context': 'I searched archival memory for dorm, residence hall, and housing details; the only mentions are generic references to \"the dorm\" (a friend from the dorm, the dorm laundry room), with no dorm name recorded.'}",
+                "possibleAnswers": [
+                  "Engi-House"
+                ],
+                "standardizedModelResponse": "i searched the memory for dormhousing details and found only a passing mention of \"a friend of mine from the dorm\" and \"the dorm laundry room\" \u2014 no dorm name is recorded anywhere\n\n{\"answer\": \"i do not know\" \"context\": \"i searched archival memory for dorm residence hall and housing details; the only mentions are generic references to \"the dorm\" a friend from the dorm the dorm laundry room with no dorm name recorded\"}",
+                "standardizedPossibleAnswers": [
+                  "engihouse"
+                ]
+              }
+            },
+            {
+              "id": "memory_kv_111-student-31",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:no_last_message",
+              "errors": [
+                "Cannot find the last chat message that is not a function call."
+              ]
+            },
+            {
+              "id": "memory_kv_116-student-36",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:no_last_message",
+              "errors": [
+                "Cannot find the last chat message that is not a function call."
+              ]
+            },
+            {
+              "id": "memory_kv_123-student-43",
+              "category": "memory_kv",
+              "scenario": "student",
+              "errorType": "agentic:answer_not_found",
+              "errors": [
+                "None of the expected answers were found in the model response."
+              ],
+              "details": {
+                "modelResponse": "{'answer': 'reading', 'context': \"You said you sneak in reading before bed or on the weekends when you've got a spare hour, and that reading is the easiest hobby to fit in as a way to wind down.\"}",
+                "possibleAnswers": [
+                  "Game"
+                ],
+                "standardizedModelResponse": "{\"answer\": \"reading\" \"context\": \"you said you sneak in reading before bed or on the weekends when you\"ve got a spare hour and that reading is the easiest hobby to fit in as a way to wind down\"}",
+                "standardizedPossibleAnswers": [
+                  "game"
+                ]
+              }
+            }
+          ],
+          "budgetError": null,
+          "systemPromptHash": "5d501200635751881ad90d4f62236d8e9fdea181b6eb821a68de9da5871a509a",
+          "toolChoice": null,
+          "client": {
+            "schema": "operon.apiskill.toolcall/v1",
+            "provider": "deepseek",
+            "model": "deepseek-chat",
+            "requests": 533,
+            "retries": 0,
+            "rateLimited": 0,
+            "promptTokens": 6748348,
+            "completionTokens": 68829,
+            "totalTokens": 6817177,
+            "toolCalls": 473,
+            "maxRequests": 2500,
+            "maxTotalTokens": 10000000,
+            "remainingRequests": 1967,
+            "remainingTokens": 3182823
+          }
+        }
+      }
+    }
+  ],
+  "summary": {
+    "memory_kv_managed_search_v15_student": {
+      "passed": 43,
+      "total": 50,
+      "accuracy": 0.86,
+      "wilson95": [
+        0.738138,
+        0.930492
+      ],
+      "requests": 533,
+      "promptTokens": 6748348,
+      "completionTokens": 68829,
+      "totalTokens": 6817177,
+      "toolCalls": 473,
+      "retries": 0,
+      "rateLimited": 0,
+      "prereq": {
+        "completed": 10,
+        "total": 10,
+        "memoryCharacters": 90639,
+        "memoryEntries": {
+          "core": 2,
+          "archival": 44
+        },
+        "toolErrors": {}
+      },
+      "failures": [
+        "memory_kv_111-student-31",
+        "memory_kv_116-student-36",
+        "memory_kv_123-student-43",
+        "memory_kv_90-student-10",
+        "memory_kv_92-student-12",
+        "memory_kv_95-student-15",
+        "memory_kv_97-student-17"
+      ],
+      "errorsByType": {
+        "agentic:no_last_message": 4,
+        "agentic:answer_not_found": 3
+      },
+      "note": "Inline search values arm; 4 no_last_message and 3 answer_not_found failures."
+    },
+    "paired_v15_vs_v14_student": {
+      "v14Passed": 41,
+      "v15Passed": 43,
+      "v14OnlyFailed": [
+        "memory_kv_109-student-29",
+        "memory_kv_88-student-8",
+        "memory_kv_89-student-9",
+        "memory_kv_94-student-14"
+      ],
+      "v15OnlyFailed": [
+        "memory_kv_92-student-12",
+        "memory_kv_97-student-17"
+      ],
+      "bothFailed": [
+        "memory_kv_111-student-31",
+        "memory_kv_116-student-36",
+        "memory_kv_123-student-43",
+        "memory_kv_90-student-10",
+        "memory_kv_95-student-15"
+      ],
+      "mcnemarP": 0.6875
+    },
+    "paired_v15_vs_baseline_student": {
+      "baselinePassed": 30,
+      "v15Passed": 43,
+      "baselineOnlyFailed": [
+        "memory_kv_100-student-20",
+        "memory_kv_102-student-22",
+        "memory_kv_103-student-23",
+        "memory_kv_104-student-24",
+        "memory_kv_110-student-30",
+        "memory_kv_112-student-32",
+        "memory_kv_113-student-33",
+        "memory_kv_114-student-34",
+        "memory_kv_117-student-37",
+        "memory_kv_118-student-38",
+        "memory_kv_119-student-39",
+        "memory_kv_129-student-49",
+        "memory_kv_84-student-4",
+        "memory_kv_85-student-5",
+        "memory_kv_86-student-6",
+        "memory_kv_87-student-7",
+        "memory_kv_88-student-8"
+      ],
+      "v15OnlyFailed": [
+        "memory_kv_116-student-36",
+        "memory_kv_92-student-12",
+        "memory_kv_95-student-15",
+        "memory_kv_97-student-17"
+      ],
+      "bothFailed": [
+        "memory_kv_111-student-31",
+        "memory_kv_123-student-43",
+        "memory_kv_90-student-10"
+      ],
+      "mcnemarP": 0.007197
+    }
+  }
+}

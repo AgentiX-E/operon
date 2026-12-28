@@ -1,0 +1,91 @@
+# Cross-feature contracts and composition
+
+This document states how the features of Operon connect: the closed contracts each engine exposes, which layer owns each connection, and how the agent and the workflow engine agree at runtime. Package and directory inventory is in [`architecture.md`](architecture.md); user-level behavior is in [`user-guide.md`](user-guide.md); reproduction commands are in [`verification.md`](verification.md).
+
+## 1. Layers and ownership
+
+| Layer | Location | May import | Owns |
+|---|---|---|---|
+| Contracts | `packages/specs` | nothing | closed vocabularies, port interfaces, pure helpers, error-code constants |
+| Engines | `packages/runtime/src/{oak,agent,skills,workflow,sandbox,gateway}` | `specs`, their own directory | one capability each; engines never import each other |
+| Composition | `packages/runtime/src/compose` | the six engines, `specs` | the only module allowed to cross engine boundaries: `createOperonRuntime`, plan projections, port adapters |
+| Hosts | `packages/{browser,node,cluster,federation}` and application hosts such as `examples/host` | `runtime`, `specs`, their own declared host dependencies | durable storage, HTTP/TLS listeners, host-side memory and OAK adapters, delegation endpoints |
+| Benchmarks | `benchmarks/*` | product packages and their own harness | measurement only; never imported by `packages/*` |
+
+Two invariants keep this honest and are enforced by `scripts/check-imports.mjs` and `scripts/audit-wiring.mjs`: an engine directory has no import edge to another engine directory, and `compose` is the only runtime module with edges to the engines (it consumes exactly `agent`, `skills`, `sandbox` and `workflow`). A host is not a composition root: hosts never construct the engines themselves — they pass an environment to `createOperonRuntime`.
+
+## 2. Closed port contracts
+
+Every cross-feature call goes through one of these interfaces. Rich engine surfaces stay inside their engine; the composition layer adapts them to the narrow port the consumer was written against.
+
+| Port | Defined in | Shape | Produced by | Consumed by |
+|---|---|---|---|---|
+| `IWorkflowClient` | `specs` | `start(def, input, opts)`, `signal(runId, event)`, `inspect(runId)` — all async | `compose` via `toAsyncWorkflowClient(createWorkflowClient(...))` | `agent` (`createAgent({ workflow })`) |
+| `SandboxProvider` | `specs` | `run(request)` over the closed eleven-field `SandboxRunRequest` returning the byte-shaped `SandboxRunResult` | `compose` via `createSandboxPort` over the `sandbox` gateway | `agent`, host tool execution |
+| `SkillIndex` | `specs` | `retrieve(query, opts?)` returning `SkillEntry[]` (`id`, `path`, `steps`) | `compose` via `createSkillIndexPort` over the `skills` `SkillWiki` | `agent` |
+| `BehaviorLog` | `specs` | append-only history: `append`, `read`, `head`, `verify` | `agent` package | `agent` (replanning reads it) |
+| `MemoryPort` | `specs` | `remember(entry)`, `recall(query)` | host implementation injected into the environment | `agent` through `createAgent` |
+| `OakKernelPort` | `specs` (`operon.oak.port/1`) | `contract`, `list()`, `execute(name, input, options?)` | host adapter (for example a host's cortex adapter) injected into the environment | `agent` and `skills` |
+| `StoragePort` | `specs` | nine methods: `append`, `read`, `position`, `fold`, `checkpoint`, `fence`, `mirror`, `view`, `promote` | `node` (`createNodeStorage`), `cluster`, `federation`, or a `db-stack` backed host store | host lifecycle, delegation authority, workflow host state |
+| `AgentDelegate` | host packages | one `delegate(request, sessionId)` per node / cluster / federation host | host package | gateway, browser runtime, other hosts |
+
+Port shapes are closed: unknown fields are refused at the boundary with a named code instead of being ignored. The composition adapter returns the engine result unchanged when the port shape and the engine shape are the same bytes (`SandboxProvider` over the sandbox gateway), and narrows deliberately where they differ (`SkillIndex` expands a wiki hit to the full entry the agent executes).
+
+## 3. Agent ↔ workflow contract
+
+The planner runs inside the `agent` engine and proposes a draft. The workflow engine is the only executor of effects. The contract between them has four parts.
+
+**1. Plan projection.** `planToWorkflowDefinition(draft, overrides?)` first normalizes the draft through the agent's own `planToDefinition`, then projects every step to a named workflow step:
+
+| Agent step kind | Definition step | Open Workflow surface |
+|---|---|---|
+| `set` | `{ set: bindings }` (`name: value` for scalars) | `{ set: bindings }` |
+| `call` (`tool` → `call`, `args` → `with`) | `{ call: { tool, with } }` | `{ call: { ... } }` |
+| `run` | `{ run: { shell: { command } } }` | refused (`E_COMPOSE_PLAN_UNSUPPORTED`, `surface: 'ows'`) |
+| `wait` | `{ wait: { for: event } }` | refused |
+| `emit` | `{ emit: { event: { type } } }` | `{ emit: { ... } }` |
+| `listen` | `{ listen: { on: { type } } }` | refused |
+
+`planToOpenWorkflowDocument` emits a closed OWS document (`{ document, do: [{ <name>: body }] }`) only when every step is representable on that surface; any other kind or an unlisted field is refused with `ComposeError` code `E_COMPOSE_PLAN_UNSUPPORTED` carrying `step`, `kind` and `field`. Projection is explicit and partial on purpose: a step is never silently dropped or downgraded.
+
+**2. Execution port.** The workflow engine offers a synchronous local client (`WorkflowClient` with `start`, `signal`, `inspect`, `drive`). `toAsyncWorkflowClient(local)` adapts it to the async `specs.IWorkflowClient`: `start`, `signal` and `inspect` resolve immediately with the same results, and both views share one idempotency table, so a key spent through either view conflicts with `E_WORKFLOW_IDEMPOTENT_CONFLICT` on the other. The agent receives only the async port; `drive` stays with the host and the composition root.
+
+**3. Assembly.** `createOperonRuntime(environment)` constructs, in order:
+
+1. the durable runtime — `createRuntime({ journal, epoch })` (in-memory journal by default, or an injected durable `Journal`);
+2. the worker — `createWorker({ runtime, functions?, workerId?, leaseTicks?, epoch? })`;
+3. the local workflow client and its async adapter shared with the agent;
+4. the sandbox port and the optional skill index port;
+5. the agent — `createAgent({ workflow: asyncClient, sandbox, history, skillIndex?, memory?, oak?, limits? })`.
+
+The returned runtime is `{ agent, workflow, sandbox, skills, submitPlan }`. `workflow` exposes `runtime`, `worker`, `client` (the async port), `local` and `drive`. `submitPlan(draft, input?, { start?, drive? })` is the one-step path from a plan to a driven run: project to a definition, `client.start(definition, input, startOptions)`, `workflow.drive(runId, driveOptions)`, and return `{ definition, runId, position, digest, run }`.
+
+**4. Authority and replay.** Every accepted effect is a journaled workflow decision with an `(opId, idempotency key)` pair; replay of the same decision folds instead of re-executing, and the workflow's position and digest are the authority the host delegate records. The agent's history is append-only and separate from the workflow journal: the journal answers "what ran", the behavior log answers "what was tried and how it turned out". Neither is rewritten by the other.
+
+## 4. Composition environment
+
+`OperonEnvironment` is the entire input a host supplies:
+
+| Field | Required | Default | Notes |
+|---|---|---|---|
+| `sandbox` | yes | — | `{ registry, providerId, declaredTier?, available?, profile? }`; `registry` must expose `get()`; missing or malformed input raises `E_COMPOSE_ENVIRONMENT_INVALID` |
+| `journal`, `epoch` | no | in-memory journal, journal epoch | durability and fencing for the workflow runtime |
+| `functions`, `workerId`, `leaseTicks`, `nowTick` | no | engine defaults | host function registry and worker knobs |
+| `history` | no | fresh `BehaviorLog` | inject a durable log to carry generations across restarts |
+| `skills` | no | no skill index | a `SkillWiki` is adapted to `SkillIndex` |
+| `memory`, `oak`, `limits` | no | none / engine defaults | host adapters and agent limits passed through |
+
+Composition refuses an invalid environment at construction, before any engine is built; it never falls back to a different provider or tier.
+
+## 5. Hosts, bin contracts and the gateway edge
+
+- **Hosts.** `browser`, `node`, `cluster` and `federation` each own their transport and durability: the `browser` package runs the agent kernel in a tab or worker and optionally drives a CDP page; `node` owns the digest-chained single-node `StoragePort` and HTTP surface; `cluster` adds the replicated control plane and consistency fence; `federation` adds home/mirror sites, references and epoch-fenced promotion. A host also implements the runtime and host side of memory and OAK through its own cortex adapter module; `runtime` never names cortex.
+- **Application host.** `examples/host` shows the application side of the boundary: `createRuntimeHost(options)` registers and freezes the sandbox provider registry, maps `sandboxTier` (default `S2`) to both the runtime sandbox environment and the node assembly's admission check, constructs `createOperonRuntime`, and mounts the node server with an agent delegate whose executor (`createRuntimeEffectExecutor`) sends `run` effects to the runtime sandbox port and `tool` effects to a host tool table.
+- **Bins.** `agent-worker` accepts `execute: { runtimeModule, environment?, runId? }`, imports a module exporting `createOperonRuntime`, calls it with `environment`, and routes `run` effects to `runtime.sandbox` and `wait`/`listen` inspection to `runtime.workflow.client`. `agent-dispatcher` calls the default-exported `deliver(entry)` of its configured module. `sandbox-gateway` loads a default-exported sandbox provider. `scripts/audit-wiring.mjs` resolves every bin factory back to a product export and fails when one has no owner.
+- **Gateway edge.** `gateway` is a projection and transport layer, not an engine participant: it is not imported by `compose`. A host constructs it with injected `views`, `bus`, policy ports and an `agentDelegate` (for example `createRemoteAgentDelegate` over mutual TLS to a node, cluster or federation delegate endpoint) and mounts `createGatewayServer`. This keeps the rule that the gateway never executes agents and never decides policy itself.
+
+## 6. Change rules and verification
+
+- Adding a field to a closed request or a new task kind is a contract change: it needs a named error code for refusals, tests on both the accepting and refusing path, and a matching update to `docs/architecture.md` or this document.
+- Dependency direction changes are verified by `node scripts/check-imports.mjs` (boundaries, export surface, browser safety) and `node scripts/audit-wiring.mjs` (package matrix, engine isolation, bin owners, composition consumers, host isolation).
+- Behavior contracts are verified by the named cases in `packages/runtime/test/compose/plan.test.ts` and `runtime.test.ts` (all kinds, overrides, OWS refusals, environment validation, `submitPlan`), `packages/runtime/test/workflow/async-client.test.ts` (shared idempotency across views), `packages/runtime/test/agent/*` (kernel, delegation, forks, review), host end-to-end suites in `packages/{node,cluster,federation}/test/*-e2e.test.ts`, and `examples/host/test/runtime-host.test.ts` (real HTTP, real storage files, idempotent replay).

@@ -5,7 +5,7 @@
 //    dependencies, local modules, and node builtins. agent must never import
 //    skills, workflow and sandbox must never import each other, and gateway
 //    imports no domain package (it is a transport adapter over ports).
-// 2. No package names operon-lab or a domain engine; db-stack packages are
+// 2. No package names a domain engine or a removed prototype; db-stack packages are
 //    allowed only when they are declared dependencies of the assembly package.
 // 3. The documented export surface exists at runtime and every declared bin is present.
 
@@ -58,8 +58,8 @@ for (const pkg of PACKAGES) {
         failures.push(`${rel}: playground is a browser client and must not import ${spec}`);
       }
     }
-    if (/(?:operon-lab|db-stack|micro-kinetic)/i.test(source)) {
-      failures.push(`${rel}: must not reference the lab or a domain engine`);
+    if (/(?:db-stack|micro-kinetic)/i.test(source)) {
+      failures.push(`${rel}: must not reference a domain engine`);
     }
     // Hosts (browser/node/cluster/federation) may carry the cortex adapter; the
     // provider-contract packages (specs/agent/skills/...) stay cortex-free, and

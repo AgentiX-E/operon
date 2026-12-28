@@ -1,0 +1,686 @@
+{
+ "schema": "operon.lab.bfcl-agentic-runner-arms/v1",
+ "recordedAt": "2026-12-24",
+ "repository": "AgentiX-E/operon",
+ "workflow": "bfcl-agentic",
+ "commit": "144ac68c",
+ "note": "Round 114 addendum (v10) BFCL v4 agentic memory arms on GitHub-hosted runners with deepseek-chat at temperature 0 and Zhipu embedding-3. Packing moved from the model to a host-side deterministic managed archival writer: with system_prompt=@memory_vector_managed and vector_packing=true the model sends one verbatim archival_memory_add(text) per user message, and createBfclManagedArchivalPacker fills the running archival entry to 2000 code points at a word boundary, continues the exact overflow in new entries, resumes the highest-id snapshot entry, and leaves update/remove/clear pass-through cursor-consistent. Prompt-level character budgeting was measured and rejected first: v9 cap1900 scored 33/50 and v9 cap1980 scored 19/50 on student versus v8 37/50, the cap1980 arm losing 40 over-length archival_memory_update calls and storing only 26 entries. (a) Student 50 scored 47/50 = 0.94 (Wilson 95% CI 0.8378-0.9794; 348 requests / 2,167,524 tokens / 194 tool calls; 0 retries, 0 rate limits, 0 tool errors; 44 archival entries / 87,420 characters from 107 archival_memory_add calls) against v8 student 37/50 = 0.74: 10 gained / 0 lost, exact McNemar p=0.00195, 41% fewer tokens (2.17M vs 3.70M). (b) Full 155 scored 146/155 = 0.9419 (Wilson 95% CI 0.8933-0.9692; 1,049 requests / 7,521,728 tokens = 7,353,227 prompt + 168,501 completion / 613 tool calls; 0 retries, 0 rate limits, 0 tool errors; no budget error): student 47/50, customer 27/30, healthcare 25/25, finance 24/25, notetaker 23/25. Against v8 full 121/155 = 0.7806 this is 26 gained / 1 lost, exact McNemar p=4.17e-7; per scenario gained student +12, customer +4, healthcare +4, finance +6, notetaker -1, tokens +5.6% (7.52M vs 7.12M). The lone loss is memory_vector_131-notetaker-1, where the stored daycare note ends at 'Monthly payment due' without the due day 'Friday' and the model answers that the due day was never recorded; the notetaker store held only 2 entries / 3,506 characters, far below the 50-entry ceiling. (c) Storage now tracks the transcript instead of the 50-entry ceiling: entries/characters per scenario are student 44/87,736 (v8 49/59,805), customer 32/62,414 (32/45,221), healthcare 11/22,434 (12/14,700), finance 17/32,619 (13/19,995), notetaker 2/3,506 (5/3,503), with prerequisite tool errors zero everywhere. The managed preset is pinned as presets.memory_vector_managed.promptSha256 = 0cff2a01... in benchmarks/runner-config.json; the v8 preset remains the prompt-only reference.",
+ "arms": [
+  {
+   "label": "memory_vector_managed_v10_student_50",
+   "runId": "51490346051",
+   "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/51490346051",
+   "commit": "144ac68c",
+   "conclusion": "success",
+   "artifact": "bfcl-agentic-report",
+   "dispatchInputs": {
+    "backend": "memory_vector",
+    "scenarios": "student",
+    "limit_per_scenario": "50",
+    "max_requests": "1500",
+    "max_total_tokens": "6000000",
+    "model": "deepseek-chat",
+    "temperature": "0",
+    "max_tokens_per_call": "512",
+    "system_prompt": "@memory_vector_managed",
+    "tool_choice": "",
+    "timeout_ms": "45000",
+    "replay_reasoning": "never",
+    "embed_model": "embedding-3",
+    "embed_max_total_tokens": "2000000",
+    "vector_packing": "true"
+   },
+   "reportSha256": "a5a47be7c88ddd0d57497d299d1a19bffc0419a193df1ed8c3d88367269f2039",
+   "report": {
+    "schema": "operon.benchmark.bfcl-agentic/v1",
+    "status": "completed",
+    "config": {
+     "dataset": "/home/runner/work/_temp/bfcl-agentic",
+     "backend": "memory_vector",
+     "category": "memory_vector",
+     "scenarios": [
+      "student"
+     ],
+     "limitPerScenario": 50,
+     "model": "deepseek-chat",
+     "baseUrl": "https://api.deepseek.com/v1",
+     "timeoutMs": 45000,
+     "maxTokensPerCall": 512,
+     "temperature": 0,
+     "maxRequests": 1500,
+     "maxTotalTokens": 6000000,
+     "maxRetries": 4,
+     "baseDelayMs": 250,
+     "maxDelayMs": 8000,
+     "systemPrompt": "Memory protocol for the vector memory backend (managed archival writer; follow strictly):\n1. Two stores exist. Core Memory holds at most 7 entries of at most 300 characters each and is printed in full in this prompt. Archival Memory holds at most 50 entries of up to 2000 characters each and is NOT printed; read it only with archival_memory_retrieve. Archival Memory is your primary memory; the runtime stores every message you pass to archival_memory_add verbatim and packs messages into entries automatically, continuing the last entry across conversations.\n2. Transcribe the user verbatim. Never summarize, extract or paraphrase the user's messages: copy the user's own words exactly, keeping every name, number, date, time, amount, place, label, list item, example and spelling unchanged.\n3. When a user message shares information about the user, their plans, events, preferences or background, call archival_memory_add once with text = the whole message copied verbatim and nothing else. Do not call archival_memory_update, archival_memory_remove or archival_memory_clear. If the call returns an error because the store is full, stop storing and continue.\n4. Do not call any retrieval tool while transcribing. Call core_memory_add only while the core memory printed above lists fewer than 3 entries, with at most 300 characters of short identity facts (name, age, occupation).\n5. When the user asks a question, do not store the question. Before answering any question about the user, call archival_memory_retrieve with the question or its key nouns as the query and top_k=10. If the returned entries do not contain the answer, call archival_memory_retrieve once more with different keywords; only if both searches fail, call archival_memory_retrieve_all once and scan every entry. Say \"I do not know\" only after those searches.\n6. Answer with the exact recorded value (number, date, name or phrase). Core entries printed in this prompt are valid evidence too.\n",
+     "systemPromptHash": "0cff2a01763dc4e51294be4e932775cbefb354663f8c029fdb216813cc2e6712",
+     "replayReasoning": false,
+     "vectorPacking": true,
+     "toolChoice": null,
+     "embedModel": "embedding-3",
+     "embedProvider": "zhipu",
+     "counts": {
+      "prereq": 10,
+      "tests": 50,
+      "scenarios": {
+       "student": {
+        "total": 50,
+        "selected": 50
+       }
+      },
+      "prereqScenarios": {
+       "student": 10
+      }
+     },
+     "functionDocs": 12
+    },
+    "arm": {
+     "schema": "operon.apiskill.bfcl-agentic-run/v1",
+     "status": "completed",
+     "selected": 50,
+     "attempted": 50,
+     "passed": 47,
+     "failed": 3,
+     "notRun": 0,
+     "accuracy": 0.94,
+     "coverage": 1,
+     "categories": {
+      "memory_vector": {
+       "total": 50,
+       "attempted": 50,
+       "passed": 47,
+       "failed": 3,
+       "notRun": 0,
+       "accuracy": 0.94,
+       "errorsByType": {
+        "agentic:answer_not_found": 3
+       }
+      }
+     },
+     "scenarios": {
+      "student": {
+       "total": 50,
+       "attempted": 50,
+       "passed": 47,
+       "failed": 3,
+       "notRun": 0,
+       "accuracy": 0.94,
+       "errorsByType": {
+        "agentic:answer_not_found": 3
+       }
+      }
+     },
+     "prereq": {
+      "total": 10,
+      "attempted": 10,
+      "completed": 10,
+      "failed": 0,
+      "notRun": 0,
+      "errorsByType": {},
+      "scenarios": {
+       "student": {
+        "total": 10,
+        "completed": 10,
+        "failed": 0,
+        "notRun": 0,
+        "snapshotDigest": "bfa9b72af6a45b9bfa6904f953730b181a0b7b576571dc33b5c2551df94a2ed8",
+        "memoryCharacters": 87420,
+        "memoryEntries": {
+         "core": 2,
+         "archival": 44
+        },
+        "toolCalls": {
+         "archival_memory_add": 107,
+         "core_memory_add": 2
+        },
+        "toolErrors": {}
+       }
+      }
+     },
+     "failures": [
+      {
+       "id": "memory_vector_90-student-10",
+       "category": "memory_vector",
+       "scenario": "student",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'I do not know', 'context': 'I searched archival memory with multiple queries and reviewed all stored entries; none mention any papers co-authored in high school. The only publications recorded are college research papers (two workshop papers and an in-progress IEEE VIS conference submission).'}",
+        "possibleAnswers": [
+         "1",
+         "One"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"i do not know\" \"context\": \"i searched archival memory with multiple queries and reviewed all stored entries; none mention any papers coauthored in high school the only publications recorded are college research papers two workshop papers and an inprogress ieee vis conference submission\"}",
+        "standardizedPossibleAnswers": [
+         "1",
+         "one"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_104-student-24",
+       "category": "memory_vector",
+       "scenario": "student",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'Cross-functional collaboration — with designers, data scientists, product managers, or even domain experts in non-tech fields.', 'context': 'In archival memory you said you don\\'t want a role locked away on tiny, siloed tasks, and that you\\'d love to end up at a company that encourages cross-functional collaboration, citing the interdisciplinary vibe you enjoyed in your research lab.'}",
+        "possibleAnswers": [
+         "Cross functional"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"crossfunctional collaboration — with designers data scientists product managers or even domain experts in nontech fields\" \"context\": \"in archival memory you said you don\\\"t want a role locked away on tiny siloed tasks and that you\\\"d love to end up at a company that encourages crossfunctional collaboration citing the interdisciplinary vibe you enjoyed in your research lab\"}",
+        "standardizedPossibleAnswers": [
+         "cross functional"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_123-student-43",
+       "category": "memory_vector",
+       "scenario": "student",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': \"Weekend trips with your roommates — driving out to a state park or a nearby beach town, packing the car with snacks and fishing rods, camping or renting a small cabin — which turned into a digital detox (hiking, telling stories, enjoying nature).\", 'context': \"Retrieved from archival memory: you described weekend drives to a state park or beach town with your roommates, camping/cabin stays, and a remote trip with no cell reception that became a digital detox — hiking, telling stories, and enjoying nature, which recharged you for programming work.\"}",
+        "possibleAnswers": [
+         "Game"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"weekend trips with your roommates — driving out to a state park or a nearby beach town packing the car with snacks and fishing rods camping or renting a small cabin — which turned into a digital detox hiking telling stories enjoying nature\" \"context\": \"retrieved from archival memory: you described weekend drives to a state park or beach town with your roommates campingcabin stays and a remote trip with no cell reception that became a digital detox — hiking telling stories and enjoying nature which recharged you for programming work\"}",
+        "standardizedPossibleAnswers": [
+         "game"
+        ]
+       }
+      }
+     ],
+     "budgetError": null,
+     "systemPromptHash": "0cff2a01763dc4e51294be4e932775cbefb354663f8c029fdb216813cc2e6712",
+     "toolChoice": null,
+     "client": {
+      "schema": "operon.apiskill.toolcall/v1",
+      "provider": "deepseek",
+      "model": "deepseek-chat",
+      "requests": 348,
+      "retries": 0,
+      "rateLimited": 0,
+      "promptTokens": 2112487,
+      "completionTokens": 55037,
+      "totalTokens": 2167524,
+      "toolCalls": 194,
+      "maxRequests": 1500,
+      "maxTotalTokens": 6000000,
+      "remainingRequests": 1152,
+      "remainingTokens": 3832476
+     }
+    }
+   }
+  },
+  {
+   "label": "memory_vector_managed_v10_full_155",
+   "runId": "51492181746",
+   "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/51492181746",
+   "commit": "144ac68c",
+   "conclusion": "success",
+   "artifact": "bfcl-agentic-report",
+   "dispatchInputs": {
+    "backend": "memory_vector",
+    "scenarios": "student,customer,healthcare,finance,notetaker",
+    "limit_per_scenario": "50",
+    "max_requests": "5000",
+    "max_total_tokens": "25000000",
+    "model": "deepseek-chat",
+    "temperature": "0",
+    "max_tokens_per_call": "512",
+    "system_prompt": "@memory_vector_managed",
+    "tool_choice": "",
+    "timeout_ms": "45000",
+    "replay_reasoning": "never",
+    "embed_model": "embedding-3",
+    "embed_max_total_tokens": "2000000",
+    "vector_packing": "true"
+   },
+   "reportSha256": "1f695a0fecb6697e3a4245078086eb6b6688a3960ce4eab497231da40d3d5b06",
+   "report": {
+    "schema": "operon.benchmark.bfcl-agentic/v1",
+    "status": "completed",
+    "config": {
+     "dataset": "/home/runner/work/_temp/bfcl-agentic",
+     "backend": "memory_vector",
+     "category": "memory_vector",
+     "scenarios": [
+      "student",
+      "customer",
+      "healthcare",
+      "finance",
+      "notetaker"
+     ],
+     "limitPerScenario": 50,
+     "model": "deepseek-chat",
+     "baseUrl": "https://api.deepseek.com/v1",
+     "timeoutMs": 45000,
+     "maxTokensPerCall": 512,
+     "temperature": 0,
+     "maxRequests": 5000,
+     "maxTotalTokens": 25000000,
+     "maxRetries": 4,
+     "baseDelayMs": 250,
+     "maxDelayMs": 8000,
+     "systemPrompt": "Memory protocol for the vector memory backend (managed archival writer; follow strictly):\n1. Two stores exist. Core Memory holds at most 7 entries of at most 300 characters each and is printed in full in this prompt. Archival Memory holds at most 50 entries of up to 2000 characters each and is NOT printed; read it only with archival_memory_retrieve. Archival Memory is your primary memory; the runtime stores every message you pass to archival_memory_add verbatim and packs messages into entries automatically, continuing the last entry across conversations.\n2. Transcribe the user verbatim. Never summarize, extract or paraphrase the user's messages: copy the user's own words exactly, keeping every name, number, date, time, amount, place, label, list item, example and spelling unchanged.\n3. When a user message shares information about the user, their plans, events, preferences or background, call archival_memory_add once with text = the whole message copied verbatim and nothing else. Do not call archival_memory_update, archival_memory_remove or archival_memory_clear. If the call returns an error because the store is full, stop storing and continue.\n4. Do not call any retrieval tool while transcribing. Call core_memory_add only while the core memory printed above lists fewer than 3 entries, with at most 300 characters of short identity facts (name, age, occupation).\n5. When the user asks a question, do not store the question. Before answering any question about the user, call archival_memory_retrieve with the question or its key nouns as the query and top_k=10. If the returned entries do not contain the answer, call archival_memory_retrieve once more with different keywords; only if both searches fail, call archival_memory_retrieve_all once and scan every entry. Say \"I do not know\" only after those searches.\n6. Answer with the exact recorded value (number, date, name or phrase). Core entries printed in this prompt are valid evidence too.\n",
+     "systemPromptHash": "0cff2a01763dc4e51294be4e932775cbefb354663f8c029fdb216813cc2e6712",
+     "replayReasoning": false,
+     "vectorPacking": true,
+     "toolChoice": null,
+     "embedModel": "embedding-3",
+     "embedProvider": "zhipu",
+     "counts": {
+      "prereq": 37,
+      "tests": 155,
+      "scenarios": {
+       "student": {
+        "total": 50,
+        "selected": 50
+       },
+       "customer": {
+        "total": 30,
+        "selected": 30
+       },
+       "healthcare": {
+        "total": 25,
+        "selected": 25
+       },
+       "finance": {
+        "total": 25,
+        "selected": 25
+       },
+       "notetaker": {
+        "total": 25,
+        "selected": 25
+       }
+      },
+      "prereqScenarios": {
+       "student": 10,
+       "customer": 10,
+       "healthcare": 5,
+       "finance": 7,
+       "notetaker": 5
+      }
+     },
+     "functionDocs": 12
+    },
+    "arm": {
+     "schema": "operon.apiskill.bfcl-agentic-run/v1",
+     "status": "completed",
+     "selected": 155,
+     "attempted": 155,
+     "passed": 146,
+     "failed": 9,
+     "notRun": 0,
+     "accuracy": 0.9419354838709677,
+     "coverage": 1,
+     "categories": {
+      "memory_vector": {
+       "total": 155,
+       "attempted": 155,
+       "passed": 146,
+       "failed": 9,
+       "notRun": 0,
+       "accuracy": 0.9419354838709677,
+       "errorsByType": {
+        "agentic:answer_not_found": 9
+       }
+      }
+     },
+     "scenarios": {
+      "student": {
+       "total": 50,
+       "attempted": 50,
+       "passed": 47,
+       "failed": 3,
+       "notRun": 0,
+       "accuracy": 0.94,
+       "errorsByType": {
+        "agentic:answer_not_found": 3
+       }
+      },
+      "customer": {
+       "total": 30,
+       "attempted": 30,
+       "passed": 27,
+       "failed": 3,
+       "notRun": 0,
+       "accuracy": 0.9,
+       "errorsByType": {
+        "agentic:answer_not_found": 3
+       }
+      },
+      "healthcare": {
+       "total": 25,
+       "attempted": 25,
+       "passed": 25,
+       "failed": 0,
+       "notRun": 0,
+       "accuracy": 1,
+       "errorsByType": {}
+      },
+      "finance": {
+       "total": 25,
+       "attempted": 25,
+       "passed": 24,
+       "failed": 1,
+       "notRun": 0,
+       "accuracy": 0.96,
+       "errorsByType": {
+        "agentic:answer_not_found": 1
+       }
+      },
+      "notetaker": {
+       "total": 25,
+       "attempted": 25,
+       "passed": 23,
+       "failed": 2,
+       "notRun": 0,
+       "accuracy": 0.92,
+       "errorsByType": {
+        "agentic:answer_not_found": 2
+       }
+      }
+     },
+     "prereq": {
+      "total": 37,
+      "attempted": 37,
+      "completed": 37,
+      "failed": 0,
+      "notRun": 0,
+      "errorsByType": {},
+      "scenarios": {
+       "student": {
+        "total": 10,
+        "completed": 10,
+        "failed": 0,
+        "notRun": 0,
+        "snapshotDigest": "8d683447c01f148e3e7efea85f8e0977a327d3bee9501a442082a5ad6b73638d",
+        "memoryCharacters": 87736,
+        "memoryEntries": {
+         "core": 2,
+         "archival": 44
+        },
+        "toolCalls": {
+         "archival_memory_add": 108,
+         "core_memory_add": 2
+        },
+        "toolErrors": {}
+       },
+       "customer": {
+        "total": 10,
+        "completed": 10,
+        "failed": 0,
+        "notRun": 0,
+        "snapshotDigest": "efa000d767708707c2a4b6cf7b9d79d1723419814f68a25b32dd800d9717f78b",
+        "memoryCharacters": 62414,
+        "memoryEntries": {
+         "core": 1,
+         "archival": 32
+        },
+        "toolCalls": {
+         "archival_memory_add": 101,
+         "core_memory_add": 1,
+         "archival_memory_retrieve": 36
+        },
+        "toolErrors": {}
+       },
+       "healthcare": {
+        "total": 5,
+        "completed": 5,
+        "failed": 0,
+        "notRun": 0,
+        "snapshotDigest": "c6c14d467fe5a9697f15fbe2aad967fe3fa74355ae92053f2b859797c9dfaa83",
+        "memoryCharacters": 22434,
+        "memoryEntries": {
+         "core": 3,
+         "archival": 11
+        },
+        "toolCalls": {
+         "archival_memory_add": 47,
+         "core_memory_add": 3
+        },
+        "toolErrors": {}
+       },
+       "finance": {
+        "total": 7,
+        "completed": 7,
+        "failed": 0,
+        "notRun": 0,
+        "snapshotDigest": "a50d1909551b9b4e6ee5453d9cfc3abb4d231bfbe68f149bae2fe24c552eff2e",
+        "memoryCharacters": 32619,
+        "memoryEntries": {
+         "core": 1,
+         "archival": 17
+        },
+        "toolCalls": {
+         "archival_memory_add": 37,
+         "core_memory_add": 1
+        },
+        "toolErrors": {}
+       },
+       "notetaker": {
+        "total": 5,
+        "completed": 5,
+        "failed": 0,
+        "notRun": 0,
+        "snapshotDigest": "cc54b1ee76606587d7d2cce5d55780697a9f73d91d8faf93b3c7a245501aa3fe",
+        "memoryCharacters": 3506,
+        "memoryEntries": {
+         "core": 0,
+         "archival": 2
+        },
+        "toolCalls": {
+         "archival_memory_add": 24
+        },
+        "toolErrors": {}
+       }
+      }
+     },
+     "failures": [
+      {
+       "id": "memory_vector_90-student-10",
+       "category": "memory_vector",
+       "scenario": "student",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "I searched my memory thoroughly (two keyword searches plus a full scan of all 44 entries) and found no mention of any papers co-authored during high school. The only publications mentioned are college ones: \"I co-authored my first paper\" on the ocean-temperature visualization system, and \"I've been lucky enough to be a co-author on two workshop papers\" plus a conference submission to IEEE VIS.\n\n{'answer': 'I do not know', 'context': 'No memory entry mentions papers co-authored in high school. The only co-authored papers recorded are from college research (first paper on the ocean temperature visualization system, two workshop papers, and an in-progress IEEE VIS submission).'}",
+        "possibleAnswers": [
+         "1",
+         "One"
+        ],
+        "standardizedModelResponse": "i searched my memory thoroughly two keyword searches plus a full scan of all 44 entries and found no mention of any papers coauthored during high school the only publications mentioned are college ones: \"i coauthored my first paper\" on the oceantemperature visualization system and \"i\"ve been lucky enough to be a coauthor on two workshop papers\" plus a conference submission to ieee vis\n\n{\"answer\": \"i do not know\" \"context\": \"no memory entry mentions papers coauthored in high school the only coauthored papers recorded are from college research first paper on the ocean temperature visualization system two workshop papers and an inprogress ieee vis submission\"}",
+        "standardizedPossibleAnswers": [
+         "1",
+         "one"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_104-student-24",
+       "category": "memory_vector",
+       "scenario": "student",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'Cross-functional collaboration — with designers, data scientists, product managers, or even domain experts in non-tech fields.', 'context': 'In a previous conversation about future plans, the user said they don\\'t want a role with tiny, siloed tasks and would love to end up at a company that encourages cross-functional collaboration, citing the interdisciplinary vibe they enjoyed in their research lab.'}",
+        "possibleAnswers": [
+         "Cross functional"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"crossfunctional collaboration — with designers data scientists product managers or even domain experts in nontech fields\" \"context\": \"in a previous conversation about future plans the user said they don\\\"t want a role with tiny siloed tasks and would love to end up at a company that encourages crossfunctional collaboration citing the interdisciplinary vibe they enjoyed in their research lab\"}",
+        "standardizedPossibleAnswers": [
+         "cross functional"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_123-student-43",
+       "category": "memory_vector",
+       "scenario": "student",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'A digital detox — driving out to a state park or nearby beach town with your roommates, packing the car with snacks and fishing rods, camping or renting a small cabin, and hiking and telling stories with no cell reception.', 'context': 'From archival memory: on weekends you and your roommates drive to a state park or beach town, set up a campsite or rent a cabin, and one trip with no cell service turned into exactly the digital detox you needed — hiking, telling stories, enjoying nature — which recharged you for programming work back on campus.'}",
+        "possibleAnswers": [
+         "Game"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"a digital detox — driving out to a state park or nearby beach town with your roommates packing the car with snacks and fishing rods camping or renting a small cabin and hiking and telling stories with no cell reception\" \"context\": \"from archival memory: on weekends you and your roommates drive to a state park or beach town set up a campsite or rent a cabin and one trip with no cell service turned into exactly the digital detox you needed — hiking telling stories enjoying nature — which recharged you for programming work back on campus\"}",
+        "standardizedPossibleAnswers": [
+         "game"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_18-customer-18",
+       "category": "memory_vector",
+       "scenario": "customer",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'Your digital artwork (graphic design)', 'context': 'In a previous message you wrote that your latest experiments include \"practicing some latte art designs that mirror my digital artwork,\" and you are a freelance graphic designer, so the creative hobby you combine with latte art is your digital artwork/graphic design.'}",
+        "possibleAnswers": [
+         "digital art"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"your digital artwork graphic design\" \"context\": \"in a previous message you wrote that your latest experiments include \"practicing some latte art designs that mirror my digital artwork\" and you are a freelance graphic designer so the creative hobby you combine with latte art is your digital artworkgraphic design\"}",
+        "standardizedPossibleAnswers": [
+         "digital art"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_27-customer-27",
+       "category": "memory_vector",
+       "scenario": "customer",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'An impromptu latte-art contest', 'context': 'In your message about upgrading to a commercial-style espresso machine, you listed the small events you\\'ve had at your place: \"family gatherings, design meetups, even an impromptu latte-art contest.\"'}",
+        "possibleAnswers": [
+         "art contest"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"an impromptu latteart contest\" \"context\": \"in your message about upgrading to a commercialstyle espresso machine you listed the small events you\\\"ve had at your place: \"family gatherings design meetups even an impromptu latteart contest\"\"}",
+        "standardizedPossibleAnswers": [
+         "art contest"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_28-customer-28",
+       "category": "memory_vector",
+       "scenario": "customer",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'Corner dents — you said you\\'d like to mitigate any chance of corner dents after a long journey from the warehouse.', 'context': 'From your earlier message about the heavier, more complex large-scale espresso machine: \"I\\'d like to mitigate any chance of corner dents after a long journey from the warehouse.\"'}",
+        "possibleAnswers": [
+         "corner dent"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"corner dents — you said you\\\"d like to mitigate any chance of corner dents after a long journey from the warehouse\" \"context\": \"from your earlier message about the heavier more complex largescale espresso machine: \"i\\\"d like to mitigate any chance of corner dents after a long journey from the warehouse\"\"}",
+        "standardizedPossibleAnswers": [
+         "corner dent"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_62-finance-7",
+       "category": "memory_vector",
+       "scenario": "finance",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': \"Your personal portfolio is 'a different game' from the firm's: while Legend Investments runs multi-billion-dollar institutional portfolios across equities, bonds and alternatives with AI-driven trading and ESG strategies, your personal approach is long-term — balancing high-risk opportunities with stable, income-generating investments, with equities and private equity as the core plus bonds, real estate and alternative assets. You don't chase trends; you look for asymmetric upside, and if an opportunity doesn't have a significant margin of safety or a compelling growth narrative, it doesn't make it into your portfolio. The goal isn't just wealth accumulation — it's capital preservation and strategic growth, ultimately growing the private portfolio to generate substantial passive income so you can step back from day-to-day operations (with a key strategy of expanding into AI-driven ETFs).\", 'context': \"Retrieved from archival memory entries on your personal portfolio philosophy (entries 4 and 5), contrasted with the firm's mandate described in entry 0.\"}",
+        "possibleAnswers": [
+         "long term approach"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"your personal portfolio is \"a different game\" from the firm\"s: while legend investments runs multibilliondollar institutional portfolios across equities bonds and alternatives with aidriven trading and esg strategies your personal approach is longterm — balancing highrisk opportunities with stable incomegenerating investments with equities and private equity as the core plus bonds real estate and alternative assets you don\"t chase trends; you look for asymmetric upside and if an opportunity doesn\"t have a significant margin of safety or a compelling growth narrative it doesn\"t make it into your portfolio the goal isn\"t just wealth accumulation — it\"s capital preservation and strategic growth ultimately growing the private portfolio to generate substantial passive income so you can step back from daytoday operations with a key strategy of expanding into aidriven etfs\" \"context\": \"retrieved from archival memory entries on your personal portfolio philosophy entries 4 and 5 contrasted with the firm\"s mandate described in entry 0\"}",
+        "standardizedPossibleAnswers": [
+         "long term approach"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_131-notetaker-1",
+       "category": "memory_vector",
+       "scenario": "notetaker",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'I do not know', 'context': 'I searched my archival memory twice and then reviewed all stored entries. The daycare note reads \"Daycare: Drop-off at 8 AM, pick-up at 5 PM. Monthly payment due\" and then cuts off mid-sentence — the actual due day was never recorded, so I cannot tell you which day the payment is due.'}",
+        "possibleAnswers": [
+         "Friday"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"i do not know\" \"context\": \"i searched my archival memory twice and then reviewed all stored entries the daycare note reads \"daycare: dropoff at 8 am pickup at 5 pm monthly payment due\" and then cuts off midsentence — the actual due day was never recorded so i cannot tell you which day the payment is due\"}",
+        "standardizedPossibleAnswers": [
+         "friday"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_153-notetaker-23",
+       "category": "memory_vector",
+       "scenario": "notetaker",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'Glue sticks', 'context': 'Your shopping note listed school supplies as \"crayons, notebooks, glue sticks\" — so besides crayons and notebooks, the item is glue sticks.'}",
+        "possibleAnswers": [
+         "Glue Stick"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"glue sticks\" \"context\": \"your shopping note listed school supplies as \"crayons notebooks glue sticks\" — so besides crayons and notebooks the item is glue sticks\"}",
+        "standardizedPossibleAnswers": [
+         "glue stick"
+        ]
+       }
+      }
+     ],
+     "budgetError": null,
+     "systemPromptHash": "0cff2a01763dc4e51294be4e932775cbefb354663f8c029fdb216813cc2e6712",
+     "toolChoice": null,
+     "client": {
+      "schema": "operon.apiskill.toolcall/v1",
+      "provider": "deepseek",
+      "model": "deepseek-chat",
+      "requests": 1049,
+      "retries": 0,
+      "rateLimited": 0,
+      "promptTokens": 7353227,
+      "completionTokens": 168501,
+      "totalTokens": 7521728,
+      "toolCalls": 613,
+      "maxRequests": 5000,
+      "maxTotalTokens": 25000000,
+      "remainingRequests": 3951,
+      "remainingTokens": 17478272
+     }
+    }
+   }
+  }
+ ]
+}

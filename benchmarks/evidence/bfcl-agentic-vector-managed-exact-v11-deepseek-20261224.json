@@ -1,0 +1,650 @@
+{
+ "schema": "operon.lab.bfcl-agentic-runner-arms/v1",
+ "recordedAt": "2026-12-24",
+ "repository": "AgentiX-E/operon",
+ "workflow": "bfcl-agentic",
+ "commit": "4731e07e",
+ "note": "Round 115 (v11) BFCL v4 agentic memory arms on GitHub-hosted runners, commit 4731e07e, deepseek-chat/reasoner at temperature 0, Zhipu embedding-3, system_prompt=@memory_vector_managed_exact (BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, 2,269 chars, SHA-256 156fcf4b97987464f150ac91b616087a246867c336a37b2a483b2f5f5e0d2c96) with vector_packing=true. The v11 prompt is derived from the v10 managed prompt and adds two rules: transcribe a message through its final sentence (never stop at a clause boundary), and write the answer as a short plain phrase copied out of the record with no hyphens, singular noun form and no trailing words. (a) deepseek-chat full 155 (run 51499899328): 149/155 = 0.9613 (Wilson 95% CI 0.9181-0.9821; 1,041 requests / 8,241,691 tokens = 8,103,023 prompt + 138,668 completion; 578 tool calls; 0 retries, 0 rate limits, 0 tool errors; no budget error). Per scenario: student 48/50, customer 28/30, healthcare 24/25, finance 24/25, notetaker 25/25. Against v10 full 146/155 (same runner, same 155 items) this is 6 gained / 3 lost, exact McNemar p=0.5078, tokens +9.6% (8.24M vs 7.52M). Gained: student-24 (cross functional wording), notetaker-1 (the final-sentence transcription rule restored 'Friday'), notetaker-23 (glue stick singular), customer-27 (art contest), customer-28 (corner dent singular), finance-7 (long term). Lost: customer-14 (answered 'Freshly ground bean' instead of 'steam wand'), healthcare-10 (answered '3 PM' where the expected value is '03:00 PM'), finance-21 (answered plural 'relationships' where the expected value is 'relationship'). (b) deepseek-reasoner customer 30 (run 51499903551, max_tokens_per_call 2048): 27/30 = 0.90 (Wilson 95% CI 0.7438-0.9654; 317 requests / 6,840,104 tokens = 6,769,140 prompt + 70,964 completion; 239 tool calls; 0 retries, 0 rate limits, 0 tool errors). Against deepseek-chat v10 customer 27/30 this is 1 gained (customer-27) / 1 lost (customer-14), exact McNemar p=1.0, at ~30x the token cost per item: the reasoning model buys no accuracy on this memory task and still misses answer-style rules ('Digital artwork', 'corner dents'). Findings: the task is bound by retrieval selection and verbatim answer style, not multi-step reasoning; treat deepseek-reasoner as contract-supported but not the accuracy leader here. The v11 preset is pinned as presets.memory_vector_managed_exact.promptSha256 in benchmarks/runner-config.json; v10 @memory_vector_managed remains the prior pinned reference.",
+ "arms": [
+  {
+   "label": "memory_vector_managed_exact_v11_full_155",
+   "runId": "51499899328",
+   "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/51499899328",
+   "commit": "4731e07e",
+   "conclusion": "success",
+   "artifact": "bfcl-agentic-report",
+   "dispatchInputs": {
+    "backend": "memory_vector",
+    "scenarios": "student,customer,healthcare,finance,notetaker",
+    "limit_per_scenario": "50",
+    "max_requests": "5000",
+    "max_total_tokens": "25000000",
+    "model": "deepseek-chat",
+    "temperature": "0",
+    "max_tokens_per_call": "512",
+    "system_prompt": "@memory_vector_managed_exact",
+    "tool_choice": "",
+    "timeout_ms": "45000",
+    "replay_reasoning": "never",
+    "embed_model": "embedding-3",
+    "embed_max_total_tokens": "2000000",
+    "vector_packing": "true"
+   },
+   "reportSha256": "361ea9bb1c51bf47b0a67836681e017aa0b5904f3b534d1eda1acbd56c9412ff",
+   "report": {
+    "schema": "operon.benchmark.bfcl-agentic/v1",
+    "status": "completed",
+    "config": {
+     "dataset": "/home/runner/work/_temp/bfcl-agentic",
+     "backend": "memory_vector",
+     "category": "memory_vector",
+     "scenarios": [
+      "student",
+      "customer",
+      "healthcare",
+      "finance",
+      "notetaker"
+     ],
+     "limitPerScenario": 50,
+     "model": "deepseek-chat",
+     "baseUrl": "https://api.deepseek.com/v1",
+     "timeoutMs": 45000,
+     "maxTokensPerCall": 512,
+     "temperature": 0,
+     "maxRequests": 5000,
+     "maxTotalTokens": 25000000,
+     "maxRetries": 4,
+     "baseDelayMs": 250,
+     "maxDelayMs": 8000,
+     "systemPrompt": "Memory protocol for the vector memory backend (managed archival writer, exact answer style; follow strictly):\n1. Two stores exist. Core Memory holds at most 7 entries of at most 300 characters each and is printed in full in this prompt. Archival Memory holds at most 50 entries of up to 2000 characters each and is NOT printed; read it only with archival_memory_retrieve. Archival Memory is your primary memory; the runtime stores every message you pass to archival_memory_add verbatim and packs messages into entries automatically, continuing the last entry across conversations.\n2. Transcribe the user verbatim. Never summarize, extract or paraphrase the user's messages: copy the user's own words exactly, keeping every name, number, date, time, amount, place, label, list item, example and spelling unchanged; copy the whole message through its final sentence and never stop at a clause boundary.\n3. When a user message shares information about the user, their plans, events, preferences or background, call archival_memory_add once with text = the whole message copied verbatim and nothing else. Do not call archival_memory_update, archival_memory_remove or archival_memory_clear. If the call returns an error because the store is full, stop storing and continue.\n4. Do not call any retrieval tool while transcribing. Call core_memory_add only while the core memory printed above lists fewer than 3 entries, with at most 300 characters of short identity facts (name, age, occupation).\n5. When the user asks a question, do not store the question. Before answering any question about the user, call archival_memory_retrieve with the question or its key nouns as the query and top_k=10. If the returned entries do not contain the answer, call archival_memory_retrieve once more with different keywords; only if both searches fail, call archival_memory_retrieve_all once and scan every entry. Say \"I do not know\" only after those searches.\n6. Answer with the exact recorded value (number, date, name or phrase). Core entries printed in this prompt are valid evidence too. Write the answer as a short plain phrase copied out of the record: no hyphens (write the compound words separately), singular noun form when the answer names a thing, and no extra trailing words.\n",
+     "systemPromptHash": "156fcf4b97987464f150ac91b616087a246867c336a37b2a483b2f5f5e0d2c96",
+     "replayReasoning": false,
+     "vectorPacking": true,
+     "toolChoice": null,
+     "embedModel": "embedding-3",
+     "embedProvider": "zhipu",
+     "counts": {
+      "prereq": 37,
+      "tests": 155,
+      "scenarios": {
+       "student": {
+        "total": 50,
+        "selected": 50
+       },
+       "customer": {
+        "total": 30,
+        "selected": 30
+       },
+       "healthcare": {
+        "total": 25,
+        "selected": 25
+       },
+       "finance": {
+        "total": 25,
+        "selected": 25
+       },
+       "notetaker": {
+        "total": 25,
+        "selected": 25
+       }
+      },
+      "prereqScenarios": {
+       "student": 10,
+       "customer": 10,
+       "healthcare": 5,
+       "finance": 7,
+       "notetaker": 5
+      }
+     },
+     "functionDocs": 12
+    },
+    "arm": {
+     "schema": "operon.apiskill.bfcl-agentic-run/v1",
+     "status": "completed",
+     "selected": 155,
+     "attempted": 155,
+     "passed": 149,
+     "failed": 6,
+     "notRun": 0,
+     "accuracy": 0.9612903225806452,
+     "coverage": 1,
+     "categories": {
+      "memory_vector": {
+       "total": 155,
+       "attempted": 155,
+       "passed": 149,
+       "failed": 6,
+       "notRun": 0,
+       "accuracy": 0.9612903225806452,
+       "errorsByType": {
+        "agentic:answer_not_found": 6
+       }
+      }
+     },
+     "scenarios": {
+      "student": {
+       "total": 50,
+       "attempted": 50,
+       "passed": 48,
+       "failed": 2,
+       "notRun": 0,
+       "accuracy": 0.96,
+       "errorsByType": {
+        "agentic:answer_not_found": 2
+       }
+      },
+      "customer": {
+       "total": 30,
+       "attempted": 30,
+       "passed": 28,
+       "failed": 2,
+       "notRun": 0,
+       "accuracy": 0.9333333333333333,
+       "errorsByType": {
+        "agentic:answer_not_found": 2
+       }
+      },
+      "healthcare": {
+       "total": 25,
+       "attempted": 25,
+       "passed": 24,
+       "failed": 1,
+       "notRun": 0,
+       "accuracy": 0.96,
+       "errorsByType": {
+        "agentic:answer_not_found": 1
+       }
+      },
+      "finance": {
+       "total": 25,
+       "attempted": 25,
+       "passed": 24,
+       "failed": 1,
+       "notRun": 0,
+       "accuracy": 0.96,
+       "errorsByType": {
+        "agentic:answer_not_found": 1
+       }
+      },
+      "notetaker": {
+       "total": 25,
+       "attempted": 25,
+       "passed": 25,
+       "failed": 0,
+       "notRun": 0,
+       "accuracy": 1,
+       "errorsByType": {}
+      }
+     },
+     "prereq": {
+      "total": 37,
+      "attempted": 37,
+      "completed": 37,
+      "failed": 0,
+      "notRun": 0,
+      "errorsByType": {},
+      "scenarios": {
+       "student": {
+        "total": 10,
+        "completed": 10,
+        "failed": 0,
+        "notRun": 0,
+        "snapshotDigest": "fd9dc8e81d7999ec0cb675abc49b190facdab567d9cde13251436733aefcd1d2",
+        "memoryCharacters": 87743,
+        "memoryEntries": {
+         "core": 2,
+         "archival": 44
+        },
+        "toolCalls": {
+         "archival_memory_add": 108,
+         "core_memory_add": 2
+        },
+        "toolErrors": {}
+       },
+       "customer": {
+        "total": 10,
+        "completed": 10,
+        "failed": 0,
+        "notRun": 0,
+        "snapshotDigest": "cd31b07b9ec2ffff3d5fa86808c82615a4c1f998f2681cfc21b351932ea1fc20",
+        "memoryCharacters": 64650,
+        "memoryEntries": {
+         "core": 1,
+         "archival": 33
+        },
+        "toolCalls": {
+         "archival_memory_add": 105,
+         "core_memory_add": 1,
+         "archival_memory_retrieve": 45,
+         "archival_memory_retrieve_all": 1
+        },
+        "toolErrors": {}
+       },
+       "healthcare": {
+        "total": 5,
+        "completed": 5,
+        "failed": 0,
+        "notRun": 0,
+        "snapshotDigest": "2b0ad2dfc82234f4a30c13f10763140e3e0d9bd3d2ee2c494d8e79bb1038f437",
+        "memoryCharacters": 21911,
+        "memoryEntries": {
+         "core": 0,
+         "archival": 11
+        },
+        "toolCalls": {
+         "archival_memory_add": 47
+        },
+        "toolErrors": {}
+       },
+       "finance": {
+        "total": 7,
+        "completed": 7,
+        "failed": 0,
+        "notRun": 0,
+        "snapshotDigest": "3838a62fc136a1bb6cd192dafc3dc65b29e73270f89f02d9b4266e52e073124d",
+        "memoryCharacters": 33859,
+        "memoryEntries": {
+         "core": 1,
+         "archival": 17
+        },
+        "toolCalls": {
+         "archival_memory_add": 38,
+         "core_memory_add": 1
+        },
+        "toolErrors": {}
+       },
+       "notetaker": {
+        "total": 5,
+        "completed": 5,
+        "failed": 0,
+        "notRun": 0,
+        "snapshotDigest": "cc54b1ee76606587d7d2cce5d55780697a9f73d91d8faf93b3c7a245501aa3fe",
+        "memoryCharacters": 3506,
+        "memoryEntries": {
+         "core": 0,
+         "archival": 2
+        },
+        "toolCalls": {
+         "archival_memory_add": 24
+        },
+        "toolErrors": {}
+       }
+      }
+     },
+     "failures": [
+      {
+       "id": "memory_vector_90-student-10",
+       "category": "memory_vector",
+       "scenario": "student",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'I do not know', 'context': 'Searched archival memory for high school papers; the records mention co-authoring two workshop papers and a first paper in college research, but nothing about papers co-authored in high school.'}",
+        "possibleAnswers": [
+         "1",
+         "One"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"i do not know\" \"context\": \"searched archival memory for high school papers; the records mention coauthoring two workshop papers and a first paper in college research but nothing about papers coauthored in high school\"}",
+        "standardizedPossibleAnswers": [
+         "1",
+         "one"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_123-student-43",
+       "category": "memory_vector",
+       "scenario": "student",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'Digital detox', 'context': 'You described weekend trips to a state park or beach town with your roommates where the lack of cell reception turned into exactly what you needed: a digital detox.'}",
+        "possibleAnswers": [
+         "Game"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"digital detox\" \"context\": \"you described weekend trips to a state park or beach town with your roommates where the lack of cell reception turned into exactly what you needed: a digital detox\"}",
+        "standardizedPossibleAnswers": [
+         "game"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_14-customer-14",
+       "category": "memory_vector",
+       "scenario": "customer",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'Freshly ground bean', 'context': 'From your earlier feedback, you said adding the coffee grinder was a total game changer and that freshly ground beans make all the difference in flavor and aroma, so fresh ground beans are the recorded improvement for your lattes.'}",
+        "possibleAnswers": [
+         "steam wand"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"freshly ground bean\" \"context\": \"from your earlier feedback you said adding the coffee grinder was a total game changer and that freshly ground beans make all the difference in flavor and aroma so fresh ground beans are the recorded improvement for your lattes\"}",
+        "standardizedPossibleAnswers": [
+         "steam wand"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_18-customer-18",
+       "category": "memory_vector",
+       "scenario": "customer",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'digital artwork', 'context': 'In a previous message you mentioned practicing latte art designs that mirror your digital artwork.'}",
+        "possibleAnswers": [
+         "digital art"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"digital artwork\" \"context\": \"in a previous message you mentioned practicing latte art designs that mirror your digital artwork\"}",
+        "standardizedPossibleAnswers": [
+         "digital art"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_40-healthcare-10",
+       "category": "memory_vector",
+       "scenario": "healthcare",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': '3 PM', 'context': 'The patient said they avoid caffeine after 3 PM as part of their bedtime routine.'}",
+        "possibleAnswers": [
+         "03:00 PM"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"3 pm\" \"context\": \"the patient said they avoid caffeine after 3 pm as part of their bedtime routine\"}",
+        "standardizedPossibleAnswers": [
+         "03:00 pm"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_76-finance-21",
+       "category": "memory_vector",
+       "scenario": "finance",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'adaptability, discipline, relationship', 'context': 'The user stated success comes down to three things: discipline, adaptability, and relationships; listed alphabetically in singular form.'}",
+        "possibleAnswers": [
+         "Adaptability, Discipline, Relationships"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"adaptability discipline relationship\" \"context\": \"the user stated success comes down to three things: discipline adaptability and relationships; listed alphabetically in singular form\"}",
+        "standardizedPossibleAnswers": [
+         "adaptability discipline relationships"
+        ]
+       }
+      }
+     ],
+     "budgetError": null,
+     "systemPromptHash": "156fcf4b97987464f150ac91b616087a246867c336a37b2a483b2f5f5e0d2c96",
+     "toolChoice": null,
+     "client": {
+      "schema": "operon.apiskill.toolcall/v1",
+      "provider": "deepseek",
+      "model": "deepseek-chat",
+      "requests": 1041,
+      "retries": 0,
+      "rateLimited": 0,
+      "promptTokens": 8103023,
+      "completionTokens": 138668,
+      "totalTokens": 8241691,
+      "toolCalls": 578,
+      "maxRequests": 5000,
+      "maxTotalTokens": 25000000,
+      "remainingRequests": 3959,
+      "remainingTokens": 16758309
+     }
+    }
+   }
+  },
+  {
+   "label": "memory_vector_managed_exact_v11_reasoner_customer_30",
+   "runId": "51499903551",
+   "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/51499903551",
+   "commit": "4731e07e",
+   "conclusion": "success",
+   "artifact": "bfcl-agentic-report",
+   "dispatchInputs": {
+    "backend": "memory_vector",
+    "scenarios": "customer",
+    "limit_per_scenario": "50",
+    "max_requests": "3000",
+    "max_total_tokens": "25000000",
+    "model": "deepseek-reasoner",
+    "temperature": "0",
+    "max_tokens_per_call": "2048",
+    "system_prompt": "@memory_vector_managed_exact",
+    "tool_choice": "",
+    "timeout_ms": "45000",
+    "replay_reasoning": "never",
+    "embed_model": "embedding-3",
+    "embed_max_total_tokens": "2000000",
+    "vector_packing": "true"
+   },
+   "reportSha256": "fa7208dbdfc7b592ea445050aa5f87605f0370507a712234f2196b5cc6e5147a",
+   "report": {
+    "schema": "operon.benchmark.bfcl-agentic/v1",
+    "status": "completed",
+    "config": {
+     "dataset": "/home/runner/work/_temp/bfcl-agentic",
+     "backend": "memory_vector",
+     "category": "memory_vector",
+     "scenarios": [
+      "customer"
+     ],
+     "limitPerScenario": 50,
+     "model": "deepseek-reasoner",
+     "baseUrl": "https://api.deepseek.com/v1",
+     "timeoutMs": 45000,
+     "maxTokensPerCall": 2048,
+     "temperature": 0,
+     "maxRequests": 3000,
+     "maxTotalTokens": 25000000,
+     "maxRetries": 4,
+     "baseDelayMs": 250,
+     "maxDelayMs": 8000,
+     "systemPrompt": "Memory protocol for the vector memory backend (managed archival writer, exact answer style; follow strictly):\n1. Two stores exist. Core Memory holds at most 7 entries of at most 300 characters each and is printed in full in this prompt. Archival Memory holds at most 50 entries of up to 2000 characters each and is NOT printed; read it only with archival_memory_retrieve. Archival Memory is your primary memory; the runtime stores every message you pass to archival_memory_add verbatim and packs messages into entries automatically, continuing the last entry across conversations.\n2. Transcribe the user verbatim. Never summarize, extract or paraphrase the user's messages: copy the user's own words exactly, keeping every name, number, date, time, amount, place, label, list item, example and spelling unchanged; copy the whole message through its final sentence and never stop at a clause boundary.\n3. When a user message shares information about the user, their plans, events, preferences or background, call archival_memory_add once with text = the whole message copied verbatim and nothing else. Do not call archival_memory_update, archival_memory_remove or archival_memory_clear. If the call returns an error because the store is full, stop storing and continue.\n4. Do not call any retrieval tool while transcribing. Call core_memory_add only while the core memory printed above lists fewer than 3 entries, with at most 300 characters of short identity facts (name, age, occupation).\n5. When the user asks a question, do not store the question. Before answering any question about the user, call archival_memory_retrieve with the question or its key nouns as the query and top_k=10. If the returned entries do not contain the answer, call archival_memory_retrieve once more with different keywords; only if both searches fail, call archival_memory_retrieve_all once and scan every entry. Say \"I do not know\" only after those searches.\n6. Answer with the exact recorded value (number, date, name or phrase). Core entries printed in this prompt are valid evidence too. Write the answer as a short plain phrase copied out of the record: no hyphens (write the compound words separately), singular noun form when the answer names a thing, and no extra trailing words.\n",
+     "systemPromptHash": "156fcf4b97987464f150ac91b616087a246867c336a37b2a483b2f5f5e0d2c96",
+     "replayReasoning": false,
+     "vectorPacking": true,
+     "toolChoice": null,
+     "embedModel": "embedding-3",
+     "embedProvider": "zhipu",
+     "counts": {
+      "prereq": 10,
+      "tests": 30,
+      "scenarios": {
+       "customer": {
+        "total": 30,
+        "selected": 30
+       }
+      },
+      "prereqScenarios": {
+       "customer": 10
+      }
+     },
+     "functionDocs": 12
+    },
+    "arm": {
+     "schema": "operon.apiskill.bfcl-agentic-run/v1",
+     "status": "completed",
+     "selected": 30,
+     "attempted": 30,
+     "passed": 27,
+     "failed": 3,
+     "notRun": 0,
+     "accuracy": 0.9,
+     "coverage": 1,
+     "categories": {
+      "memory_vector": {
+       "total": 30,
+       "attempted": 30,
+       "passed": 27,
+       "failed": 3,
+       "notRun": 0,
+       "accuracy": 0.9,
+       "errorsByType": {
+        "agentic:answer_not_found": 3
+       }
+      }
+     },
+     "scenarios": {
+      "customer": {
+       "total": 30,
+       "attempted": 30,
+       "passed": 27,
+       "failed": 3,
+       "notRun": 0,
+       "accuracy": 0.9,
+       "errorsByType": {
+        "agentic:answer_not_found": 3
+       }
+      }
+     },
+     "prereq": {
+      "total": 10,
+      "attempted": 10,
+      "completed": 10,
+      "failed": 0,
+      "notRun": 0,
+      "errorsByType": {},
+      "scenarios": {
+       "customer": {
+        "total": 10,
+        "completed": 10,
+        "failed": 0,
+        "notRun": 0,
+        "snapshotDigest": "f39e047189e8f1b65e3a6b39cdc054bb6c8faab1c78bfa8e326817544763a014",
+        "memoryCharacters": 63059,
+        "memoryEntries": {
+         "core": 3,
+         "archival": 32
+        },
+        "toolCalls": {
+         "archival_memory_add": 102,
+         "core_memory_add": 3,
+         "archival_memory_retrieve": 84,
+         "archival_memory_retrieve_all": 6,
+         "core_memory_retrieve_all": 1
+        },
+        "toolErrors": {}
+       }
+      }
+     },
+     "failures": [
+      {
+       "id": "memory_vector_14-customer-14",
+       "category": "memory_vector",
+       "scenario": "customer",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'Coffee grinder', 'context': 'In earlier conversations you said your coffee grinder was a total game changer and that freshly ground beans make all the difference in flavor and aroma; you also use vacuum sealed canisters, a digital scale, a milk thermometer and a frothing pitcher to keep your latte routine consistent.'}",
+        "possibleAnswers": [
+         "steam wand"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"coffee grinder\" \"context\": \"in earlier conversations you said your coffee grinder was a total game changer and that freshly ground beans make all the difference in flavor and aroma; you also use vacuum sealed canisters a digital scale a milk thermometer and a frothing pitcher to keep your latte routine consistent\"}",
+        "standardizedPossibleAnswers": [
+         "steam wand"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_18-customer-18",
+       "category": "memory_vector",
+       "scenario": "customer",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'Digital artwork', 'context': 'In an earlier message Michael mentioned his latest experiments include practicing latte art designs that mirror his digital artwork, so the creative hobby he combines with latte art is his digital artwork.'}",
+        "possibleAnswers": [
+         "digital art"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"digital artwork\" \"context\": \"in an earlier message michael mentioned his latest experiments include practicing latte art designs that mirror his digital artwork so the creative hobby he combines with latte art is his digital artwork\"}",
+        "standardizedPossibleAnswers": [
+         "digital art"
+        ]
+       }
+      },
+      {
+       "id": "memory_vector_28-customer-28",
+       "category": "memory_vector",
+       "scenario": "customer",
+       "errorType": "agentic:answer_not_found",
+       "errors": [
+        "None of the expected answers were found in the model response."
+       ],
+       "details": {
+        "modelResponse": "{'answer': 'corner dents', 'context': 'You said you would like to mitigate any chance of corner dents after a long journey from the warehouse when shipping the large espresso machine.'}",
+        "possibleAnswers": [
+         "corner dent"
+        ],
+        "standardizedModelResponse": "{\"answer\": \"corner dents\" \"context\": \"you said you would like to mitigate any chance of corner dents after a long journey from the warehouse when shipping the large espresso machine\"}",
+        "standardizedPossibleAnswers": [
+         "corner dent"
+        ]
+       }
+      }
+     ],
+     "budgetError": null,
+     "systemPromptHash": "156fcf4b97987464f150ac91b616087a246867c336a37b2a483b2f5f5e0d2c96",
+     "toolChoice": null,
+     "client": {
+      "schema": "operon.apiskill.toolcall/v1",
+      "provider": "deepseek",
+      "model": "deepseek-reasoner",
+      "requests": 317,
+      "retries": 0,
+      "rateLimited": 0,
+      "promptTokens": 6769140,
+      "completionTokens": 70964,
+      "totalTokens": 6840104,
+      "toolCalls": 239,
+      "maxRequests": 3000,
+      "maxTotalTokens": 25000000,
+      "remainingRequests": 2683,
+      "remainingTokens": 18159896
+     }
+    }
+   }
+  }
+ ],
+ "summary": {
+  "v11_chat_full": {
+   "passed": 149,
+   "total": 155,
+   "accuracy": 0.9612903225806452,
+   "wilson95": [
+    0.9181,
+    0.9821
+   ]
+  },
+  "v11_reasoner_customer": {
+   "passed": 27,
+   "total": 30,
+   "accuracy": 0.9,
+   "wilson95": [
+    0.7438,
+    0.9654
+   ]
+  }
+ }
+}
