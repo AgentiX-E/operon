@@ -146,9 +146,17 @@ function runIdOf(value: unknown, fallback: string): string {
   return runId;
 }
 
+function trimHyphens(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === '-') start += 1;
+  while (end > start && value[end - 1] === '-') end -= 1;
+  return value.slice(start, end);
+}
+
 function slug(value: unknown, fallback: string): string {
   const text = typeof value === 'string'
-    ? value.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
+    ? trimHyphens(value.toLowerCase().replace(/[^a-z0-9._-]+/g, '-'))
     : '';
   const picked = text.length === 0 ? fallback : text;
   return picked.length > 64 ? picked.slice(0, 64) : picked;

@@ -506,6 +506,11 @@ test('interop options, inputs and call budgets are validated with named errors',
     info: { title: 7, version: 'v1' },
   } as never, { transport: transportFn });
   assert.equal(weirdInfo.key, 'run:arazzo/arazzo@v1');
+  const trimmedInfo = bindArazzoWorkflow({
+    ...single,
+    info: { ...single.info, title: '--Hello--World--' },
+  } as never, { transport: transportFn });
+  assert.equal(trimmedInfo.key, 'run:arazzo/hello--world@1.0.0');
   const budgetBinding = bindArazzoWorkflow(single, { transport: transportFn, maxCalls: 1 });
   await budgetBinding.handler({}, {});
   await assert.rejects(
