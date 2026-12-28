@@ -1,11 +1,15 @@
-// Wiring audit: report how the product packages are actually connected.
+// Wiring audit: report how the product packages and the runtime engines are
+// actually connected. Read-only report, not a gate.
 //
-// This is a read-only report, not a gate. It answers three questions that
-// per-package coverage cannot answer:
-//   1. which packages import which other packages from product source (src/, bin/)
-//   2. which packages have no product-side consumer at all
-//   3. which binary contracts (bin/*) expect an external module factory that
-//      no package in this repository exports
+// Since Round 234 the six engines live inside packages/runtime as modules
+// (src/<engine>/), so a package-level matrix would show every engine as
+// "consumed by runtime" and hide whether anything inside runtime actually
+// wires them. This script therefore reports two matrices:
+//   1. package edges between the seven public packages
+//   2. module edges between the six engines, the composition layer and the
+//      two runtime entries
+// plus the binary contracts (which product exports satisfy a factory a bin
+// loads), specs port references and host composition facts.
 //
 // Run: node scripts/audit-wiring.mjs
 
@@ -15,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const packagesDir = join(root, 'packages');
+const runtimeSrc = join(packagesDir, 'runtime', 'src');
 
 const read = (file) => readFileSync(file, 'utf8');
 const isDir = (file) => existsSync(file) && statSync(file).isDirectory();
@@ -37,38 +42,79 @@ function walk(dir, out = []) {
   return out;
 }
 
-const importRe = /from\s+['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)|require\(\s*['"]([^'"]+)['"]\s*\)/g;
+const importRe = /(?:from\s+|import\s*\()\s*['"]([^'"]+)['"]/g;
 
+// ── 1. Package-level edges ───────────────────────────────────────────────
 function productFiles(pkg) {
   return [...walk(join(packagesDir, pkg, 'src')), ...walk(join(packagesDir, pkg, 'bin'))];
 }
 
-const edges = new Map();
+const packageEdges = new Map();
 for (const pkg of packages) {
   const targets = new Set();
   for (const file of productFiles(pkg)) {
-    const text = read(file);
-    for (const match of text.matchAll(importRe)) {
-      const spec = match[1] ?? match[2] ?? match[3] ?? '';
+    for (const match of read(file).matchAll(importRe)) {
+      const spec = match[1] ?? '';
       const owner = spec.startsWith('@agentix-e/operon-') ? spec.split('/').slice(0, 2).join('/') : null;
-      if (owner !== null && packageName.has(owner) && packageName.get(owner) !== pkg) targets.add(packageName.get(owner));
+      if (owner !== null && packageName.has(owner) && packageName.get(owner) !== pkg) {
+        targets.add(packageName.get(owner));
+      }
     }
   }
-  edges.set(pkg, [...targets].sort());
+  packageEdges.set(pkg, [...targets].sort());
+}
+const packageInbound = new Map(packages.map((pkg) => [pkg, []]));
+for (const [from, targets] of packageEdges) for (const to of targets) packageInbound.get(to).push(from);
+
+// ── 2. Runtime module-level edges ────────────────────────────────────────
+const ENGINES = ['oak', 'agent', 'skills', 'workflow', 'sandbox', 'gateway'];
+const moduleUnits = [...ENGINES, 'compose'];
+
+function runtimeUnitOf(file) {
+  const rel = file.slice(runtimeSrc.length + 1);
+  const top = rel.split('/')[0];
+  if (moduleUnits.includes(top)) return top;
+  return rel; // index.ts, browser.ts, oak/server.ts? (oak/... is engine)
 }
 
-const inbound = new Map(packages.map((pkg) => [pkg, []]));
-for (const [from, targets] of edges) for (const to of targets) inbound.get(to).push(from);
-
-const exportsOf = new Map();
-for (const pkg of packages) {
-  const index = join(packagesDir, pkg, 'src', 'index.ts');
-  if (!isFile(index)) {
-    exportsOf.set(pkg, new Set());
-    continue;
+const moduleEdges = new Map(moduleUnits.map((unit) => [unit, new Set()]));
+const moduleInbound = new Map(moduleUnits.map((unit) => [unit, new Set()]));
+for (const unit of moduleUnits) {
+  const dir = join(runtimeSrc, unit);
+  if (!isDir(dir)) continue;
+  for (const file of walk(dir).filter((f) => f.endsWith('.ts'))) {
+    for (const match of read(file).matchAll(importRe)) {
+      const spec = match[1] ?? '';
+      if (!spec.startsWith('.')) continue;
+      const base = join(file, '..', spec.replace(/\.js$/, '.ts'));
+      if (!base.startsWith(runtimeSrc)) continue;
+      const target = runtimeUnitOf(base);
+      if (target !== unit && moduleUnits.includes(target)) {
+        moduleEdges.get(unit).add(target);
+        moduleInbound.get(target).add(unit);
+      }
+    }
   }
-  const text = read(index);
+}
+
+// External consumers of each engine: hosts that import the runtime namespace.
+const hostNamespaceUse = new Map(moduleUnits.map((unit) => [unit, new Set()]));
+for (const pkg of packages) {
+  if (pkg === 'runtime' || pkg === 'specs') continue;
+  for (const file of walk(join(packagesDir, pkg, 'src')).filter((f) => f.endsWith('.ts'))) {
+    const text = read(file);
+    for (const unit of ENGINES) {
+      const imported = new RegExp(`import\\s*\\{[^}]*\\b${unit}\\b[^}]*\\}\\s*from\\s*['"]@agentix-e\\/operon-runtime[^'"]*['"]`);
+      if (imported.test(text)) hostNamespaceUse.get(unit).add(pkg);
+    }
+  }
+}
+
+// ── 3. Binary contracts ──────────────────────────────────────────────────
+function parseExports(file) {
   const names = new Set();
+  if (!isFile(file)) return names;
+  const text = read(file);
   for (const match of text.matchAll(/export\s+(?:async\s+)?(?:function|const|class|let|var)\s+([A-Za-z_$][\w$]*)/g)) names.add(match[1]);
   for (const block of text.matchAll(/export\s+(?:type\s+)?\{([^}]*)\}/g)) {
     for (const part of block[1].split(',')) {
@@ -76,40 +122,66 @@ for (const pkg of packages) {
       if (name) names.add(name);
     }
   }
-  exportsOf.set(pkg, names);
+  for (const match of text.matchAll(/export\s+\*\s+as\s+([A-Za-z_$][\w$]*)/g)) names.add(match[1]);
+  return names;
 }
 
-console.log('# Operon wiring audit');
+const ownersOf = new Map();
+const registerExports = (label, names) => {
+  for (const name of names) {
+    if (!ownersOf.has(name)) ownersOf.set(name, []);
+    ownersOf.get(name).push(label);
+  }
+};
+registerExports('runtime (root)', parseExports(join(runtimeSrc, 'index.ts')));
+for (const unit of moduleUnits) registerExports(`runtime:${unit}`, parseExports(join(runtimeSrc, unit, 'index.ts')));
+for (const pkg of packages) {
+  if (pkg === 'runtime') continue;
+  registerExports(pkg, parseExports(join(packagesDir, pkg, 'src', 'index.ts')));
+}
+
+// ── Report ───────────────────────────────────────────────────────────────
+console.log('# Operon wiring audit (module level)');
 console.log('');
-console.log('## Package import edges (product source: src/ and bin/)');
+
+console.log('## 1. Package import matrix (product source: src/ and bin/)');
 console.log('');
 console.log('| package | imports | inbound consumers |');
 console.log('|---|---|---|');
 for (const pkg of packages) {
-  const consumers = inbound.get(pkg).sort();
-  console.log(`| ${pkg} | ${edges.get(pkg).join(', ') || '-'} | ${consumers.join(', ') || 'NONE'} |`);
+  console.log(`| ${pkg} | ${packageEdges.get(pkg).join(', ') || '-'} | ${[...packageInbound.get(pkg)].sort().join(', ') || 'NONE'} |`);
 }
 
 console.log('');
-console.log('## Binary contracts (factory names a bin loads from an external module)');
+console.log('## 2. Runtime module matrix (packages/runtime/src/<unit>)');
 console.log('');
-console.log('| bin | expected factory | exported by any package |');
+console.log('| unit | imports (runtime units) | runtime consumers | host namespace use |');
+console.log('|---|---|---|---|');
+for (const unit of moduleUnits) {
+  console.log(`| ${unit} | ${[...moduleEdges.get(unit)].sort().join(', ') || '-'} | ${[...moduleInbound.get(unit)].sort().join(', ') || '-'} | ${[...hostNamespaceUse.get(unit)].sort().join(', ') || '-'} |`);
+}
+
+console.log('');
+console.log('## 3. Binary contracts (factory names a bin expects from a loaded module)');
+console.log('');
+console.log('| bin | expected factory | exported by |');
 console.log('|---|---|---|');
 const factoryRe = /must export\s+`?([A-Za-z_$][\w$]*)\s*\(/g;
+let factoryRows = 0;
 for (const pkg of packages) {
   for (const file of walk(join(packagesDir, pkg, 'bin'))) {
-    const text = read(file);
-    const expected = [...new Set([...text.matchAll(factoryRe)].map((match) => match[1]))];
+    const expected = [...new Set([...read(file).matchAll(factoryRe)].map((match) => match[1]))];
     for (const factory of expected) {
-      const owners = packages.filter((owner) => exportsOf.get(owner).has(factory));
-      const label = relativeLabel(file);
-      console.log(`| ${label} | \`${factory}()\` | ${owners.join(', ') || 'NONE'} |`);
+      factoryRows += 1;
+      const owners = ownersOf.get(factory) ?? [];
+      console.log(`| ${file.slice(root.length)} | \`${factory}()\` | ${owners.join(', ') || 'NONE'} |`);
     }
   }
 }
+if (factoryRows === 0) console.log('| (none) | - | - |');
 
 console.log('');
-console.log('## specs port-like interfaces and their product references');
+console.log('## 4. specs port references (product source)');
 console.log('');
 const specsText = read(join(packagesDir, 'specs', 'src', 'index.ts'));
 const ports = [...specsText.matchAll(/export interface (\w+(?:Port|Provider|Client|Transport|Log|Index|Store|Decider|Sink|Source))\b/g)]
@@ -123,19 +195,18 @@ for (const port of ports) {
     if (pkg === 'specs') continue;
     let count = 0;
     for (const file of productFiles(pkg)) count += (read(file).match(re) ?? []).length;
-    if (count > 0) hits.push(`${pkg}:${count}`);
+    if (count > 0) hits.push(pkg === 'runtime' ? `runtime:${count}` : `${pkg}:${count}`);
   }
   console.log(`- ${port}: ${hits.join(', ') || 'NO product reference'}`);
 }
 
 console.log('');
-console.log('## Host composition check');
+console.log('## 5. Host composition check');
 console.log('');
-for (const host of ['node', 'cluster', 'federation']) {
-  const composes = ['workflow', 'agent', 'skills', 'sandbox', 'gateway'].filter((domain) => edges.get(host).includes(domain));
-  console.log(`- ${host}: imports ${composes.join(', ') || 'none of workflow/agent/skills/sandbox/gateway'}`);
+for (const host of ['browser', 'node', 'cluster', 'federation']) {
+  const imports = packageEdges.get(host) ?? [];
+  const otherHosts = imports.filter((other) => ['browser', 'node', 'cluster', 'federation'].includes(other) && other !== host);
+  console.log(`- ${host}: imports ${imports.join(', ') || '-'}; other hosts: ${otherHosts.join(', ') || 'none'}`);
 }
-
-function relativeLabel(file) {
-  return `packages/${file.split('/packages/')[1]}`;
-}
+console.log(`- runtime compose consumers: ${[...moduleEdges.get('compose')].sort().join(', ') || '-'}`);
+console.log(`- engine cross-imports (must be empty): ${moduleUnits.filter((u) => u !== 'compose').flatMap((u) => [...moduleEdges.get(u)].filter((t) => ENGINES.includes(t) && t !== u).map((t) => `${u}->${t}`)).join(', ') || 'none'}`);

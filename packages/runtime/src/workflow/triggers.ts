@@ -5,7 +5,7 @@
 // the run and the others fold onto its handle.
 
 import { WorkflowError, WORKFLOW_ERRORS } from './errors.js';
-import type { ClientHandle, IWorkflowClient, StartOptions } from './client.js';
+import type { ClientHandle, WorkflowClient, StartOptions } from './client.js';
 
 export const TRIGGER_KINDS = Object.freeze(['api', 'cron', 'programmatic'] as const);
 
@@ -23,7 +23,7 @@ export interface TriggerSurface {
   programmatic(definition: unknown, input: unknown, opts?: TriggerOptions): ClientHandle;
 }
 
-export function createTriggers(client: IWorkflowClient): TriggerSurface {
+export function createTriggers(client: WorkflowClient): TriggerSurface {
   const fire = (kind: string, definition: unknown, input: unknown, opts: TriggerOptions = {}): ClientHandle => {
     if (!TRIGGER_KINDS.includes(kind as TriggerKind)) {
       throw new WorkflowError(WORKFLOW_ERRORS.TRIGGER_INVALID, `unknown trigger kind ${String(kind)}`);

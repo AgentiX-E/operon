@@ -134,8 +134,8 @@ assertBrowserSafe(join(root, 'packages', 'runtime', 'src', 'browser.ts'), 'runti
 for (const file of moduleGraph(join(root, 'packages', 'runtime', 'src', 'browser.ts'))) {
   const rel = file.slice(join(root, 'packages', 'runtime', 'src').length + 1);
   const top = rel.split('/')[0];
-  if (['skills', 'workflow', 'sandbox', 'gateway'].includes(top)) {
-    failures.push(`runtime browser entry reaches server engine module ${rel}`);
+  if (['skills', 'workflow', 'sandbox', 'gateway', 'compose'].includes(top)) {
+    failures.push(`runtime browser entry reaches server-side module ${rel}`);
   }
   if (rel === 'oak/http.ts' || rel.startsWith('oak/http')) {
     failures.push(`runtime browser entry reaches the oak HTTP adapter ${rel}`);
@@ -160,6 +160,29 @@ for (const engine of ENGINES) {
       if (['compose', 'index.ts', 'browser.ts'].includes(targetTop)) {
         failures.push(`packages/runtime/src/${engine}/${file}: engine must not import the composition layer (${spec})`);
       }
+    }
+  }
+}
+// The composition layer is the only module allowed to cross engine boundaries,
+// and it must actually consume the four engines the assembly wires together:
+// a runtime that merely re-exports engines is not a composition root.
+const composeDir = join(runtimeSrc, 'compose');
+if (!existsSync(composeDir)) {
+  failures.push('packages/runtime/src/compose: the composition root is missing');
+} else {
+  const composeImports = new Set();
+  for (const file of readdirSync(composeDir, { recursive: true }).filter((f) => f.endsWith('.ts'))) {
+    const source = readFileSync(join(composeDir, file), 'utf8');
+    for (const match of source.matchAll(importClauseRe)) {
+      const spec = match[1];
+      if (!spec.startsWith('../')) continue;
+      const targetTop = spec.slice(3).split('/')[0];
+      if (targetTop.length > 0) composeImports.add(targetTop);
+    }
+  }
+  for (const engine of ['agent', 'skills', 'workflow', 'sandbox']) {
+    if (!composeImports.has(engine)) {
+      failures.push(`packages/runtime/src/compose: composition root does not consume the ${engine} engine`);
     }
   }
 }
@@ -658,7 +681,13 @@ for (const [pkg, names] of Object.entries(required)) {
     if (!(name in mod)) failures.push(`packages/runtime.${pkg}: missing export ${name}`);
   }
 }
+for (const name of ['createOperonRuntime', 'planToWorkflowDefinition', 'planToOpenWorkflowDocument']) {
+  if (!(name in runtimeEntry)) failures.push(`packages/runtime: missing composition export ${name}`);
+}
 const runtimeEntryBrowser = await import(pathToFileURL(join(root, 'packages', 'runtime', 'dist', 'browser.js')).href);
+for (const name of ['createOperonRuntime', 'planToWorkflowDefinition', 'planToOpenWorkflowDocument']) {
+  if (name in runtimeEntryBrowser) failures.push(`packages/runtime/browser: composition entry must stay off the browser entry (${name})`);
+}
 for (const engine of ['oak', 'agent']) {
   if (!(engine in runtimeEntryBrowser) || typeof runtimeEntryBrowser[engine] !== 'object') {
     failures.push(`packages/runtime/browser: missing engine namespace ${engine}`);

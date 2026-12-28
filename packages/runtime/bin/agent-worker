@@ -6,16 +6,18 @@
 //     "mode": "compile" | "run", "input": ..., "values": ...,
 //     "registry": { "tools": [...], "skills": [...] }, "limits": { ... },
 //     "maxRounds": 3, "maxEdits": 10,
-//     "execute": { "sandboxModule", "workflowModule"?, "runId"? } }
+//     "execute": { "runtimeModule", "environment"?, "runId"? } }
 // One JSON result on stdout. Exit 0 on success, 1 on a named stage refusal,
 // 2 on a malformed job. No step is interpreted before validation, repair,
 // capability resolution and compilation have all succeeded.
 //
-// `execute` opts into crossing the port boundary: every `run` effect is sent
-// to the sandbox port loaded from `sandboxModule` (an ESM file exporting
-// `createSandbox()`), and `wait`/`listen` inspect the workflow port from
-// `workflowModule` (`createWorkflow()`). Without `execute` the loop stays
-// pure and reports effects without performing them.
+// `execute` opts into crossing the port boundary through the host-neutral
+// composition root: `runtimeModule` is an ESM file exporting the product's
+// `createOperonRuntime(environment)` (the runtime package exports it; a host
+// module usually re-exports it after pinning its sandbox registry). The bin
+// calls it with `environment`, sends every `run` effect to `runtime.sandbox`
+// and every `wait`/`listen` inspect to `runtime.workflow.client`. Without
+// `execute` the loop stays pure and reports effects without performing them.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -61,36 +63,28 @@ async function loadPorts(execute) {
     invalid('execute must be an object');
     return null;
   }
-  const sandboxModule = await loadModule(execute.sandboxModule, 'sandbox');
-  if (sandboxModule === null) return null;
-  if (typeof sandboxModule.createSandbox !== 'function') {
-    output({ ok: false, code: 'E_AGENT_PORT_INVALID', message: 'sandbox module must export createSandbox()' }, 2);
+  const runtimeModule = await loadModule(execute.runtimeModule, 'runtime');
+  if (runtimeModule === null) return null;
+  if (typeof runtimeModule.createOperonRuntime !== 'function') {
+    output({ ok: false, code: 'E_AGENT_PORT_INVALID', message: 'runtime module must export createOperonRuntime(environment)' }, 2);
     return null;
   }
-  const sandbox = await sandboxModule.createSandbox();
+  let runtime;
+  try {
+    runtime = runtimeModule.createOperonRuntime(execute.environment ?? {});
+  } catch (err) {
+    output({ ok: false, code: err?.code ?? 'E_AGENT_PORT_INVALID', message: err?.message ?? 'createOperonRuntime failed' }, 2);
+    return null;
+  }
+  const sandbox = runtime?.sandbox;
   if (sandbox === null || typeof sandbox !== 'object' || typeof sandbox.run !== 'function') {
-    output({ ok: false, code: 'E_AGENT_PORT_INVALID', message: 'createSandbox() must return a port with run(request)' }, 2);
+    output({ ok: false, code: 'E_AGENT_PORT_INVALID', message: 'createOperonRuntime(environment) must return a runtime with sandbox.run(request)' }, 2);
     return null;
   }
-  let workflow;
-  if (execute.workflowModule === undefined) {
-    workflow = {
-      inspect: async () => {
-        throw { code: 'E_WORKFLOW_PORT_MISSING', message: 'wait and listen effects need a workflowModule' };
-      },
-    };
-  } else {
-    const workflowModule = await loadModule(execute.workflowModule, 'workflow');
-    if (workflowModule === null) return null;
-    if (typeof workflowModule.createWorkflow !== 'function') {
-      output({ ok: false, code: 'E_AGENT_PORT_INVALID', message: 'workflow module must export createWorkflow()' }, 2);
-      return null;
-    }
-    workflow = await workflowModule.createWorkflow();
-    if (workflow === null || typeof workflow !== 'object' || typeof workflow.inspect !== 'function') {
-      output({ ok: false, code: 'E_AGENT_PORT_INVALID', message: 'createWorkflow() must return a port with inspect(runId)' }, 2);
-      return null;
-    }
+  const workflow = runtime?.workflow?.client;
+  if (workflow === null || typeof workflow !== 'object' || typeof workflow.inspect !== 'function') {
+    output({ ok: false, code: 'E_AGENT_PORT_INVALID', message: 'createOperonRuntime(environment) must return a runtime with workflow.client.inspect(runId)' }, 2);
+    return null;
   }
   return {
     sandbox,

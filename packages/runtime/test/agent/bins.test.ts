@@ -104,9 +104,9 @@ test('agent-dispatcher loads the injected sink module and dispatches real outbox
   const dir = mkdtempSync(join(tmpdir(), 'operon-dispatch-'));
   const seen = join(dir, 'seen.txt');
   const okModule = join(dir, 'ok.mjs');
-  writeFileSync(okModule, `import { appendFileSync } from 'node:fs';\nexport function deliver(entry) { appendFileSync(${JSON.stringify(seen)}, entry.idempotencyKey + '\\n'); }\n`);
+  writeFileSync(okModule, `import { appendFileSync } from 'node:fs';\nexport default function deliver(entry) { appendFileSync(${JSON.stringify(seen)}, entry.idempotencyKey + '\\n'); }\n`);
   const failModule = join(dir, 'fail.mjs');
-  writeFileSync(failModule, `export function deliver() { const e = new Error('down'); e.code = 'E_TEST_DOWN'; throw e; }\n`);
+  writeFileSync(failModule, `export default function deliver() { const e = new Error('down'); e.code = 'E_TEST_DOWN'; throw e; }\n`);
   try {
     const missing = runBin<CodeOutput>('runtime/bin/agent-dispatcher', { entries: [] });
     assert.equal(missing.status, 2);
@@ -191,81 +191,80 @@ test('skill-worker serves gates, search, induction and ingestion from real input
   assert.equal(bad.json.code, 'E_SKILL_JOB_INVALID');
 });
 
-test('agent-worker executes run effects through the injected sandbox port', () => {
+test('agent-worker executes effects through the composition root loaded from a host module', () => {
   const dir = mkdtempSync(join(tmpdir(), 'operon-ports-'));
-  const okModule = join(dir, 'sandbox-ok.mjs');
-  writeFileSync(okModule, 'export function createSandbox() {\n  const enc = new TextEncoder();\n  return { run: async (req) => ({ exitCode: 0, stdoutBytes: enc.encode(`ran ${req.command.join(" ")}`), stderrBytes: new Uint8Array(), providerId: "test", checks: { effectiveTier: "J+D", degraded: false, providerId: "test" } }) };\n}\n');
-  const downModule = join(dir, 'sandbox-down.mjs');
-  writeFileSync(downModule, 'export function createSandbox() {\n  return { run: async () => { throw { code: "E_TEST_DOWN", message: "provider down" }; } };\n}\n');
-  const noFactory = join(dir, 'no-factory.mjs');
-  writeFileSync(noFactory, 'export const other = 1;\n');
-  const badPort = join(dir, 'bad-port.mjs');
-  writeFileSync(badPort, 'export function createSandbox() { return {}; }\n');
-  const workflowModule = join(dir, 'workflow.mjs');
-  writeFileSync(workflowModule, 'export function createWorkflow() {\n  return { inspect: async (runId) => ({ runId, state: "running" }) };\n}\n');
-  const noWorkflowFactory = join(dir, 'no-workflow.mjs');
-  writeFileSync(noWorkflowFactory, 'export const other = 1;\n');
-  const badWorkflow = join(dir, 'bad-workflow.mjs');
-  writeFileSync(badWorkflow, 'export function createWorkflow() { return {}; }\n');
+  const runtimeEntry = JSON.stringify(join(root, 'packages', 'runtime', 'dist', 'index.js'));
+  const host = (name: string, body: string) => {
+    const file = join(dir, name);
+    writeFileSync(file, body);
+    return file;
+  };
+  const okModule = host('host-ok.mjs', `import { createOperonRuntime as compose, sandbox } from ${JSON.stringify(`file://${join(root, 'packages', 'runtime', 'dist', 'index.js')}`)};\nexport function createOperonRuntime(environment) {\n  const registry = sandbox.createProviderRegistry();\n  registry.register('test', { run: async (req) => { const enc = new TextEncoder(); return { exitCode: 0, stdout: enc.encode('ran ' + req.command.join(' ')), artifacts: [] }; } });\n  registry.freeze();\n  return compose({ sandbox: { registry, providerId: 'test' }, ...environment });\n}\n`);
+  const downModule = host('host-down.mjs', `import { createOperonRuntime as compose, sandbox } from ${JSON.stringify(`file://${join(root, 'packages', 'runtime', 'dist', 'index.js')}`)};\nexport function createOperonRuntime() {\n  const registry = sandbox.createProviderRegistry();\n  registry.register('test', { run: async () => { throw new Error('provider down'); } });\n  registry.freeze();\n  return compose({ sandbox: { registry, providerId: 'test' } });\n}\n`);
+  const noFactory = host('no-factory.mjs', 'export const other = 1;\n');
+  const badPort = host('bad-port.mjs', 'export function createOperonRuntime() { return {}; }\n');
+  const noWorkflow = host('no-workflow.mjs', 'export function createOperonRuntime() { return { sandbox: { run: async () => ({}) } }; }\n');
+  const throws = host('throws.mjs', "export function createOperonRuntime() { const e = new Error('boom'); e.code = 'E_HOST_BOOT'; throw e; }\n");
+  const configError = host('config-error.mjs', 'export function createOperonRuntime() { throw new TypeError("no message code"); }\n');
   try {
     const runDefinition = {
       document: definition.document,
       do: [{ id: 'ru', kind: 'run', ref: 'child', command: ['echo', 'hi'], opId: 'op-1' }],
     };
     const executed = runBin<ExecutedOutput>('runtime/bin/agent-worker', {
-      definition: runDefinition, mode: 'run', execute: { sandboxModule: okModule },
+      definition: runDefinition, mode: 'run', execute: { runtimeModule: okModule },
     });
     assert.equal(executed.status, 0);
     assert.equal(executed.json.ok, true);
     assert.deepEqual(executed.json.executions, [{
       kind: 'sandbox',
       sandbox: {
-        exitCode: 0, stdout: 'ran echo hi', stderr: '', providerId: 'test',
+        exitCode: 0, stdout: 'ran echo hi', stderr: '', artifacts: [], providerId: 'test',
         checks: { effectiveTier: 'J+D', degraded: false, providerId: 'test' },
       },
     }]);
 
     const down = runBin<ExecuteFailureOutput>('runtime/bin/agent-worker', {
-      definition: runDefinition, mode: 'run', execute: { sandboxModule: downModule },
+      definition: runDefinition, mode: 'run', execute: { runtimeModule: downModule },
     });
     assert.equal(down.status, 1);
     assert.equal(down.json.stage, 'execute');
-    assert.equal(down.json.code, 'E_TEST_DOWN');
-    assert.equal(down.json.message, 'provider down');
+    assert.equal(down.json.code, 'E_SANDBOX_CRASH');
+    assert.equal(down.json.message, 'sandbox provider failed: provider down');
 
     const noCommand = runBin<ExecuteFailureOutput>('runtime/bin/agent-worker', {
       definition: { document: definition.document, do: [{ id: 'ru', kind: 'run' }] },
       mode: 'run',
-      execute: { sandboxModule: okModule },
+      execute: { runtimeModule: okModule },
     });
     assert.equal(noCommand.status, 1);
     assert.equal(noCommand.json.stage, 'execute');
     assert.equal(noCommand.json.code, 'E_EFFECT_INVALID');
 
     const waitDefinition = { document: definition.document, do: [{ id: 'w', kind: 'wait' }] };
-    const waited = runBin<ExecutedOutput>('runtime/bin/agent-worker', {
+    const inspected = runBin<ExecuteFailureOutput>('runtime/bin/agent-worker', {
       definition: waitDefinition, mode: 'run',
-      execute: { sandboxModule: okModule, workflowModule, runId: 'run-1' },
+      execute: { runtimeModule: okModule, environment: { nowTick: 0 }, runId: 'run-1' },
     });
-    assert.equal(waited.status, 0);
-    assert.deepEqual(waited.json.executions[0], {
-      kind: 'workflow', workflow: { runId: 'run-1', state: 'running' },
-    });
+    assert.equal(inspected.status, 1);
+    assert.equal(inspected.json.stage, 'execute');
+    assert.equal(inspected.json.code, 'E_WORKFLOW_NOT_FOUND');
 
-    const unwired = runBin<ExecuteFailureOutput>('runtime/bin/agent-worker', {
-      definition: waitDefinition, mode: 'run', execute: { sandboxModule: okModule, runId: 'run-1' },
+    const noRunId = runBin<ExecuteFailureOutput>('runtime/bin/agent-worker', {
+      definition: waitDefinition, mode: 'run', execute: { runtimeModule: okModule },
     });
-    assert.equal(unwired.status, 1);
-    assert.equal(unwired.json.code, 'E_WORKFLOW_PORT_MISSING');
+    assert.equal(noRunId.status, 1);
+    assert.equal(noRunId.json.code, 'E_EFFECT_RUN_ID_REQUIRED');
 
     const portRefusals: Array<[unknown, number, string]> = [
       [true, 2, 'E_AGENT_JOB_INVALID'],
       [{}, 2, 'E_AGENT_PORT_INVALID'],
-      [{ sandboxModule: join(dir, 'missing.mjs') }, 2, 'E_AGENT_PORT_INVALID'],
-      [{ sandboxModule: noFactory }, 2, 'E_AGENT_PORT_INVALID'],
-      [{ sandboxModule: badPort }, 2, 'E_AGENT_PORT_INVALID'],
-      [{ sandboxModule: okModule, workflowModule: noWorkflowFactory }, 2, 'E_AGENT_PORT_INVALID'],
-      [{ sandboxModule: okModule, workflowModule: badWorkflow }, 2, 'E_AGENT_PORT_INVALID'],
+      [{ runtimeModule: join(dir, 'missing.mjs') }, 2, 'E_AGENT_PORT_INVALID'],
+      [{ runtimeModule: noFactory }, 2, 'E_AGENT_PORT_INVALID'],
+      [{ runtimeModule: badPort }, 2, 'E_AGENT_PORT_INVALID'],
+      [{ runtimeModule: noWorkflow }, 2, 'E_AGENT_PORT_INVALID'],
+      [{ runtimeModule: throws }, 2, 'E_HOST_BOOT'],
+      [{ runtimeModule: configError }, 2, 'E_AGENT_PORT_INVALID'],
     ];
     for (const [execute, status, code] of portRefusals) {
       const refused = runBin<PortInvalidOutput>('runtime/bin/agent-worker', {

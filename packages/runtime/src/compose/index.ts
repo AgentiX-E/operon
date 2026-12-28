@@ -1,0 +1,9 @@
+// The host-neutral composition layer: one entry to assemble the six engines.
+export { createOperonRuntime } from './runtime.js';
+export type {
+  OperonEnvironment, OperonRuntime, PlanSubmission, SubmitPlanOptions, WorkflowFacade,
+} from './runtime.js';
+export { planToWorkflowDefinition, planToOpenWorkflowDocument } from './plan.js';
+export { createSandboxPort, createSkillIndexPort } from './ports.js';
+export type { SandboxEnvironment } from './ports.js';
+export { COMPOSE_ERRORS, ComposeError } from './errors.js';

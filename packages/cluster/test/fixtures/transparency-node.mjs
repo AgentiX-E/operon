@@ -58,8 +58,13 @@ const adapter = new RaftAdapter({
   environment: 'development',
 });
 const decisionLog = createClusterDecisionLog({
-  port: raftAdapterPort(adapter),
-  timeoutMs: 15000,
+  port: raftAdapterPort(adapter, { appliedTimeoutMs: 60000 }),
+  // A whole-cluster commit waits on the Raft round trip; under coverage
+  // instrumentation the Node--test worker pool runs dozens of files in
+  // parallel, so a 15 s commit ceiling is reached while the tick loop is
+  // merely starved. 60 s keeps the failure mode a real lost quorum, not a
+  // scheduler stall.
+  timeoutMs: 60000,
 });
 adapter.setApplicationSnapshotHandlers({
   takeSnapshot: () => Buffer.from(decisionLog.register.encode(), 'utf8'),

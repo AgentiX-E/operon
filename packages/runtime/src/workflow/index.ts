@@ -31,10 +31,10 @@ export { createWorker, createLeaseRegistry } from './worker.js';
 export type {
   LeaseHandle, LeaseRegistry, Worker, WorkerOptions, WorkerRun, WorkerSnapshot,
 } from './worker.js';
-export { createWorkflowClient } from './client.js';
+export { createWorkflowClient, createAsyncWorkflowClient, toAsyncWorkflowClient } from './client.js';
 export type {
   StartOptions, ClientHandle, SignalOptions, DriveOptions, InspectReport, SignalReceipt,
-  IWorkflowClient, WorkflowClientOptions,
+  WorkflowClient, WorkflowClientOptions,
 } from './client.js';
 export { createTriggers, TRIGGER_KINDS } from './triggers.js';
 export type { TriggerKind, TriggerOptions, TriggerSurface } from './triggers.js';

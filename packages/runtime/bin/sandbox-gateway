@@ -9,7 +9,7 @@
 //   sandbox-gateway --serve --provider-module ./my-provider.mjs \
 //     --provider-id local-jd --tier J+D --port 7800
 //
-// The module must export `createProvider()` returning `{ run(request) }`.
+// The module's default export must be a provider object `{ run(request) }`.
 // Exactly one JSON line is written to stdout once the listener is bound.
 
 import { pathToFileURL } from 'node:url';
@@ -40,11 +40,12 @@ if (!args.includes('--serve')) {
   } else {
     try {
       const loaded = await import(pathToFileURL(modulePath).href);
-      if (typeof loaded.createProvider !== 'function') {
-        throw new TypeError('provider module must export createProvider()');
+      const provider = loaded.default;
+      if (provider === null || typeof provider !== 'object' || typeof provider.run !== 'function') {
+        throw new TypeError('provider module default export must be a provider object with run(request)');
       }
       const registry = createProviderRegistry();
-      registry.register(providerId, loaded.createProvider());
+      registry.register(providerId, provider);
       registry.freeze();
       const gateway = createSandboxGateway({
         registry, providerId, declaredTier, available: [declaredTier],
