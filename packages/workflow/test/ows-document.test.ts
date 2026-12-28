@@ -40,18 +40,15 @@ test('constants and document header validation cover every envelope defect', () 
   assert.equal(OWS_VERSION, '1.1.0');
   assert.equal(OWS_SCHEMA, 'operon.workflow.ows-document/v1');
   assert.equal(OWS_DEFAULTS.maxSteps, 10000);
-  assert.deepEqual([...OWS_SUPPORTED_KINDS], ['call', 'do', 'emit', 'for', 'fork', 'raise', 'run', 'set', 'switch', 'try', 'wait']);
-  assert.deepEqual([...OWS_UNSUPPORTED_KINDS], ['listen']);
+  assert.deepEqual(
+    [...OWS_SUPPORTED_KINDS],
+    ['call', 'do', 'emit', 'for', 'fork', 'listen', 'raise', 'run', 'set', 'switch', 'try', 'wait'],
+  );
+  assert.deepEqual([...OWS_UNSUPPORTED_KINDS], []);
 
   assert.equal(issuesOf(null)[0]!.path, '/');
   assert.equal(issuesOf(null)[0]!.message, 'document must be an object');
   assert.ok(hasIssue(doc([], { foo: 1 }), '/foo', WORKFLOW_ERRORS.OWS_INVALID, 'unknown top-level field'));
-
-  for (const key of ['schedule', 'timeout']) {
-    const raw = doc([], { [key]: {} });
-    assert.ok(hasIssue(raw, `/${key}`, WORKFLOW_ERRORS.OWS_UNSUPPORTED, `workflow-level ${key} is not supported`));
-    assert.deepEqual(validateOpenWorkflowDocument(raw).unsupported, [key]);
-  }
 
   const badDocs: Array<[unknown, string, string]> = [
     [{ do: [] }, '/document', 'document header must be an object'],
@@ -93,11 +90,6 @@ test('task list and task entry structure diagnostics', () => {
   ));
   assert.ok(hasIssue(doc([{ a: {} }]), '/do/0/a', WORKFLOW_ERRORS.OWS_INVALID, 'no recognised kind'));
   assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, call: 'x' } }]), '/do/0/a', WORKFLOW_ERRORS.OWS_INVALID, 'multiple kinds'));
-  for (const kind of OWS_UNSUPPORTED_KINDS) {
-    const raw = doc([{ a: { [kind]: {} } }]);
-    assert.ok(hasIssue(raw, `/do/0/a/${kind}`, WORKFLOW_ERRORS.OWS_UNSUPPORTED, `task kind ${kind} is not supported`));
-    assert.deepEqual(validateOpenWorkflowDocument(raw).unsupported, [kind]);
-  }
   assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, metadata: {} } }]), '/do/0/a/metadata', WORKFLOW_ERRORS.OWS_UNSUPPORTED, 'task field metadata'));
   assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, bogus: 1 } }]), '/do/0/a/bogus', WORKFLOW_ERRORS.OWS_INVALID, 'unknown task field bogus'));
   assert.ok(hasIssue(doc([{ a: { set: { v: 1 }, input: 5 } }]), '/do/0/a/input', WORKFLOW_ERRORS.OWS_INVALID, 'input must be an object'));
@@ -206,7 +198,7 @@ test('expression parser reports unsupported syntax with the expression tag', () 
     ['${ .a == 1 andy }', 'unsupported trailing input andy'],
     ['${ truex }', 'unsupported token at t'],
   ];
-  for (const name of ['secrets', 'task', 'runtime', 'authorization', 'output']) {
+  for (const name of ['secrets', 'runtime', 'authorization', 'output']) {
     bad.push([`\${ $${name} }`, `unsupported runtime argument $${name}`]);
   }
   for (const [raw, fragment] of bad) {

@@ -7,16 +7,20 @@
 // the supported subset are reported with `E_WORKFLOW_OWS_UNSUPPORTED` and a
 // stable feature tag, so conformance coverage is counted rather than guessed:
 //
-//   supported kinds : call, do, emit, for, fork, raise, run, set, switch, try, wait
+//   supported kinds : call, do, emit, for, fork, listen, raise, run, set, switch, try, wait
 //   flow directives : continue, exit, end, <task name in the same scope>
 //   expressions     : jq stream subset -- paths, `[]` iteration, literals,
 //                     string interpolation, object/array constructors, pipes,
-//                     comma, comparisons, `and`/`or`/`not`, `+`/`-`, length/error
+//                     comma, comparisons, `and`/`or`/`not`, `+`/`-`,
+//                     length/error/startswith/endswith/contains
 //   data flow       : input.from filters, output.as transforms, export context
 //                     writes, direct-expression set, task input chaining
-//   reusable        : use.retries, use.errors, use.functions, use.authentications
-//                     and use.secrets (secret values resolve into call arguments
-//                     only; use.extensions/catalogs/timeouts stay refused)
+//   triggers        : workflow-level schedule (every/cron/after/on) and timeout,
+//                     listen tasks with all/any/one strategies, until clauses and
+//                     foreach iteration over an injected event bus
+//   reusable        : use.retries, use.errors, use.functions, use.authentications,
+//                     use.extensions and use.secrets (secret values resolve into
+//                     call arguments only; use.catalogs/timeouts stay refused)
 //
 // Expressions evaluate with jq null-on-missing semantics: a missing member or
 // out-of-range index yields JSON null rather than a fault. Every task is
@@ -29,6 +33,9 @@ import type {
   OwsScriptLanguage,
 } from './ows-process.js';
 import { isScriptArgumentName } from './ows-process.js';
+import { createEventBus, readEventValue } from './ows-events.js';
+import type { OwsEvent, OwsEventBus, OwsEventRead, OwsEventSubscription } from './ows-events.js';
+import { isValidCronExpression } from './ows-schedule.js';
 import { WorkflowError, WORKFLOW_ERRORS } from './errors.js';
 import { canonical, hash } from './hash.js';
 import { getOwn, setOwn } from './own.js';
@@ -37,8 +44,9 @@ import type { FunctionRegistry, GlobalFunction } from './types.js';
 export const OWS_VERSION = '1.1.0';
 export const OWS_SCHEMA = 'operon.workflow.ows-document/v1';
 export const OWS_DEFAULTS = Object.freeze({ maxSteps: 10000 });
-export const OWS_SUPPORTED_KINDS = Object.freeze(['call', 'do', 'emit', 'for', 'fork', 'raise', 'run', 'set', 'switch', 'try', 'wait'] as const);
-export const OWS_UNSUPPORTED_KINDS = Object.freeze(['listen'] as const);
+export const OWS_SUPPORTED_KINDS = Object.freeze(['call', 'do', 'emit', 'for', 'fork', 'listen', 'raise', 'run', 'set', 'switch', 'try', 'wait'] as const);
+/** Task kinds outside the supported subset; empty now that listener tasks are supported. */
+export const OWS_UNSUPPORTED_KINDS = Object.freeze([] as string[]);
 
 export interface OwsIssue {
   readonly path: string;
@@ -54,7 +62,7 @@ export interface OwsValidation {
 }
 
 export type OwsBinaryOp = '==' | '!=' | '<' | '<=' | '>' | '>=' | 'and' | 'or' | '+' | '-';
-export type OwsPathBase = 'dot' | 'input' | 'context' | 'workflow';
+export type OwsPathBase = 'dot' | 'input' | 'context' | 'workflow' | 'task';
 // `null` is a wildcard/iteration segment (`[]`); strings and numbers select members.
 export type OwsPathSegment = string | number | null;
 
@@ -81,7 +89,7 @@ export interface OwsArrayExpr {
 }
 export interface OwsCallExpr {
   readonly kind: 'call';
-  readonly name: 'length' | 'error';
+  readonly name: 'length' | 'error' | 'startswith' | 'endswith' | 'contains';
   readonly args: readonly OwsExpr[];
 }
 export interface OwsEmptyExpr {
@@ -272,10 +280,54 @@ export interface OwsRunTask extends OwsTaskBase {
   readonly awaitCompletion: boolean;
   readonly returnMode: OwsRunReturn;
 }
+export interface OwsCorrelation {
+  /** Runtime expression extracting the correlation value from the event data. */
+  readonly from: OwsExpr;
+  /** Constant or runtime expression the extracted value must equal. */
+  readonly expect: OwsValue | null;
+}
+export interface OwsEventFilter {
+  readonly with: readonly (readonly [string, OwsValue])[];
+  readonly correlate: readonly (readonly [string, OwsCorrelation])[];
+}
+export interface OwsEventConsumptionStrategy {
+  readonly mode: 'all' | 'any' | 'one';
+  readonly filters: readonly OwsEventFilter[];
+  readonly untilExpression: OwsExpr | null;
+  readonly untilStrategy: OwsEventConsumptionStrategy | null;
+}
+export interface OwsSubscriptionIterator {
+  readonly item: string;
+  readonly at: string;
+  readonly tasks: readonly OwsTask[];
+  readonly output: OwsValue | null;
+  readonly export: OwsExport | null;
+}
+export interface OwsListenTask extends OwsTaskBase {
+  readonly kind: 'listen';
+  readonly strategy: OwsEventConsumptionStrategy;
+  readonly read: OwsEventRead;
+  readonly foreach: OwsSubscriptionIterator | null;
+}
+export type OwsSchedule =
+  | { readonly kind: 'every'; readonly durationMs: number }
+  | { readonly kind: 'after'; readonly durationMs: number }
+  | { readonly kind: 'on'; readonly strategy: OwsEventConsumptionStrategy; readonly read: OwsEventRead }
+  | { readonly kind: 'cron'; readonly expression: string };
+export type OwsExtendTarget =
+  | 'call' | 'composite' | 'emit' | 'for' | 'listen' | 'raise' | 'run'
+  | 'set' | 'switch' | 'try' | 'wait' | 'all';
+export interface OwsExtensionDef {
+  readonly name: string;
+  readonly extend: OwsExtendTarget;
+  readonly when: OwsExpr | null;
+  readonly before: readonly OwsTask[];
+  readonly after: readonly OwsTask[];
+}
 export type OwsTask =
   | OwsSetTask | OwsCallTask | OwsDoTask | OwsSwitchTask
   | OwsTryTask | OwsForTask | OwsEmitTask | OwsRaiseTask
-  | OwsWaitTask | OwsForkTask | OwsRunTask;
+  | OwsWaitTask | OwsForkTask | OwsRunTask | OwsListenTask;
 
 export interface OwsDocumentInfo {
   readonly dsl: string;
@@ -305,6 +357,7 @@ export interface OwsUse {
   readonly errors: Readonly<Record<string, OwsErrorDef>>;
   readonly functions: Readonly<Record<string, OwsFunctionDef>>;
   readonly authentications: Readonly<Record<string, OwsAuthenticationDef>>;
+  readonly extensions: readonly OwsExtensionDef[];
   readonly secrets: readonly string[];
 }
 
@@ -313,6 +366,7 @@ const OWS_EMPTY_USE: OwsUse = Object.freeze({
   errors: Object.freeze({}),
   functions: Object.freeze({}),
   authentications: Object.freeze({}),
+  extensions: Object.freeze([]),
   secrets: Object.freeze([]),
 });
 
@@ -320,6 +374,8 @@ export interface OwsCompiled {
   readonly schema: typeof OWS_SCHEMA;
   readonly document: OwsDocumentInfo;
   readonly use: OwsUse;
+  readonly schedule: OwsSchedule | null;
+  readonly timeoutMs: number | null;
   readonly tasks: readonly OwsTask[];
   readonly digest: string;
 }
@@ -343,6 +399,12 @@ export interface OwsRunOptions {
   readonly processes?: OwsProcessOverrides;
   /** Resolver for `run.workflow` child documents; absent means child workflows are unresolved. */
   readonly resolveWorkflow?: (reference: OwsWorkflowReference) => OwsCompiled | unknown;
+  /**
+   * Event bus supplying events to `listen` tasks. Defaults to a private
+   * in-process bus that receives no external events, so a listener waits
+   * until its timeout or abort signal unless the host injects a bus.
+   */
+  readonly eventBus?: OwsEventBus;
 }
 
 export interface OwsWorkflowReference {
@@ -360,15 +422,7 @@ export interface OwsFault {
   readonly detail: unknown;
 }
 
-/** A CloudEvents 1.0 envelope produced by an `emit` task. */
-export interface OwsEvent {
-  readonly id: string;
-  readonly specversion: '1.0';
-  readonly time: string;
-  readonly source: string;
-  readonly type: string;
-  readonly data: unknown;
-}
+export type { OwsEvent, OwsEventBus, OwsEventRead, OwsEventSubscription } from './ows-events.js';
 
 export interface OwsTraceEntry {
   readonly task: string;
@@ -432,8 +486,8 @@ function expressionIssue(ctx: ParseContext, path: string, message: string): void
 
 const IDENT_START = /[A-Za-z_]/;
 const IDENT_CHAR = /[A-Za-z0-9_-]/;
-const BUILTIN_NAMES = new Set(['length', 'error']);
-const RESERVED_ARGUMENTS = new Set(['secrets', 'task', 'runtime', 'authorization', 'output']);
+const BUILTIN_NAMES = new Set(['length', 'error', 'startswith', 'endswith', 'contains']);
+const RESERVED_ARGUMENTS = new Set(['secrets', 'runtime', 'authorization', 'output']);
 
 class ExprParser {
   private pos = 0;
@@ -606,7 +660,8 @@ class ExprParser {
     }
     if (name === 'length' && args.length !== 0) throw new ExprSyntax('length takes no arguments');
     if (name === 'error' && args.length > 1) throw new ExprSyntax('error takes at most one argument');
-    return { kind: 'call', name: name as 'length' | 'error', args };
+    if (name !== 'length' && name !== 'error' && args.length !== 1) throw new ExprSyntax(`${name} takes exactly one argument`);
+    return { kind: 'call', name: name as 'length' | 'error' | 'startswith' | 'endswith' | 'contains', args };
   }
 
   private parseObjectExpr(): OwsExpr {
@@ -763,6 +818,7 @@ class ExprParser {
     if (name === 'input') return { kind: 'path', base: 'input', segments: suffix };
     if (name === 'context') return { kind: 'path', base: 'context', segments: suffix };
     if (name === 'workflow') return { kind: 'path', base: 'workflow', segments: suffix };
+    if (name === 'task') return { kind: 'path', base: 'task', segments: suffix };
     return { kind: 'path', base: 'context', segments: [name, ...suffix] };
   }
 
@@ -1457,9 +1513,316 @@ function parseRunTask(
   return { kind: 'run', ...base, name, form, container: null, script: null, shell: null, workflow, awaitCompletion, returnMode };
 }
 
+const EVENT_READS: readonly OwsEventRead[] = ['data', 'envelope', 'raw'];
+const EXTEND_TARGETS: readonly OwsExtendTarget[] = [
+  'call', 'composite', 'emit', 'for', 'listen', 'raise', 'run', 'set', 'switch', 'try', 'wait', 'all',
+];
+const EMPTY_STRATEGY: OwsEventConsumptionStrategy = Object.freeze({
+  mode: 'any', filters: Object.freeze([]), untilExpression: null, untilStrategy: null,
+});
+
+function regexLiteralParts(text: string): { readonly source: string; readonly flags: string } | null {
+  if (text.length < 2 || !text.startsWith('/')) return null;
+  const last = text.lastIndexOf('/');
+  if (last <= 0) return null;
+  const flags = text.slice(last + 1);
+  if (!/^[a-z]*$/.test(flags)) return null;
+  return { source: text.slice(1, last), flags };
+}
+
+function parseEventFilter(raw: unknown, path: string, ctx: ParseContext): OwsEventFilter | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'event filter must be an object');
+    return null;
+  }
+  for (const key of Object.keys(raw)) {
+    if (key !== 'with' && key !== 'correlate') invalid(ctx, `${path}/${key}`, `unknown event filter field ${key}`);
+  }
+  if (!isPlain(raw.with) || Object.keys(raw.with).length === 0) {
+    invalid(ctx, `${path}/with`, 'event filter must declare at least one with property');
+    return null;
+  }
+  const entries = parseValueMap(raw.with, `${path}/with`, ctx);
+  for (const [key, value] of entries) {
+    if (value.kind !== 'literal' || typeof value.value !== 'string') continue;
+    const parts = regexLiteralParts(value.value);
+    if (parts === null) continue;
+    try {
+      new RegExp(parts.source, parts.flags);
+    } catch {
+      invalid(ctx, `${path}/with/${key}`, 'invalid regular expression');
+    }
+  }
+  const correlate: Array<readonly [string, OwsCorrelation]> = [];
+  if (raw.correlate !== undefined) {
+    if (!isPlain(raw.correlate)) {
+      invalid(ctx, `${path}/correlate`, 'correlate must be an object');
+    } else {
+      for (const [name, entry] of Object.entries(raw.correlate)) {
+        const at = `${path}/correlate/${name}`;
+        if (!isPlain(entry)) {
+          invalid(ctx, at, 'correlation must be an object');
+          continue;
+        }
+        for (const key of Object.keys(entry)) {
+          if (key !== 'from' && key !== 'expect') invalid(ctx, `${at}/${key}`, `unknown correlation field ${key}`);
+        }
+        if (typeof entry.from !== 'string' || entry.from === '') {
+          invalid(ctx, `${at}/from`, 'correlation.from must be a non-empty expression');
+          continue;
+        }
+        const from = parseOwsExprText(entry.from, `${at}/from`, ctx);
+        if (from === null) continue;
+        const expect = entry.expect === undefined ? null : parseValue(entry.expect, `${at}/expect`, ctx);
+        correlate.push([name, { from, expect }]);
+      }
+    }
+  }
+  return { with: entries, correlate };
+}
+
+function parseEventConsumptionStrategy(
+  raw: unknown,
+  path: string,
+  ctx: ParseContext,
+  nested: boolean,
+): OwsEventConsumptionStrategy | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'event consumption strategy must be an object');
+    return null;
+  }
+  for (const key of Object.keys(raw)) {
+    if (!['all', 'any', 'one', 'until'].includes(key)) {
+      invalid(ctx, `${path}/${key}`, `unknown event consumption field ${key}`);
+    }
+  }
+  const modes = (['all', 'any', 'one'] as const).filter((mode) => raw[mode] !== undefined);
+  if (modes.length !== 1) {
+    invalid(ctx, path, 'event consumption strategy must declare exactly one of all, any or one');
+    return null;
+  }
+  const mode = modes[0]!;
+  const filters: OwsEventFilter[] = [];
+  if (mode === 'one') {
+    const filter = parseEventFilter(raw.one, `${path}/one`, ctx);
+    if (filter !== null) filters.push(filter);
+  } else {
+    const list = raw[mode];
+    if (!Array.isArray(list)) {
+      invalid(ctx, `${path}/${mode}`, `event consumption ${mode} must be an array`);
+    } else {
+      if (mode === 'all' && list.length === 0) invalid(ctx, `${path}/all`, 'event consumption all must not be empty');
+      list.forEach((entry, index) => {
+        const filter = parseEventFilter(entry, `${path}/${mode}/${index}`, ctx);
+        if (filter !== null) filters.push(filter);
+      });
+    }
+  }
+  let untilExpression: OwsExpr | null = null;
+  let untilStrategy: OwsEventConsumptionStrategy | null = null;
+  if (mode === 'any' && raw.until !== undefined) {
+    if (nested) {
+      invalid(ctx, `${path}/until`, 'nested until strategy is not allowed');
+    } else if (typeof raw.until === 'string') {
+      untilExpression = parseOwsExprText(raw.until, `${path}/until`, ctx);
+    } else if (isPlain(raw.until)) {
+      untilStrategy = parseEventConsumptionStrategy(raw.until, `${path}/until`, ctx, true);
+    } else {
+      invalid(ctx, `${path}/until`, 'until must be an expression string or an event consumption strategy');
+    }
+  }
+  return { mode, filters, untilExpression, untilStrategy };
+}
+
+function parseSubscriptionIterator(
+  raw: unknown,
+  path: string,
+  ctx: ParseContext,
+): OwsSubscriptionIterator | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'listen.foreach must be an object');
+    return null;
+  }
+  for (const key of Object.keys(raw)) {
+    if (!['item', 'at', 'do', 'output', 'export'].includes(key)) {
+      invalid(ctx, `${path}/${key}`, `unknown foreach field ${key}`);
+    }
+  }
+  let item = 'item';
+  if (raw.item !== undefined) {
+    if (typeof raw.item !== 'string' || raw.item === '') invalid(ctx, `${path}/item`, 'foreach.item must be a non-empty string');
+    else item = raw.item;
+  }
+  let at = 'index';
+  if (raw.at !== undefined) {
+    if (typeof raw.at !== 'string' || raw.at === '') invalid(ctx, `${path}/at`, 'foreach.at must be a non-empty string');
+    else at = raw.at;
+  }
+  const tasks = raw.do === undefined ? [] : parseTasks(raw.do, `${path}/do`, ctx);
+  const output = raw.output === undefined ? null : parseOutput(raw.output, `${path}/output`, ctx);
+  const exported = raw.export === undefined ? null : parseExportField(raw.export, `${path}/export`, ctx);
+  return { item, at, tasks, output, export: exported };
+}
+
+function parseListenTask(
+  body: Record<string, unknown>,
+  path: string,
+  base: OwsTaskBase,
+  ctx: ParseContext,
+): OwsListenTask {
+  const raw = body.listen;
+  const fallback: OwsListenTask = { kind: 'listen', ...base, strategy: EMPTY_STRATEGY, read: 'data', foreach: null };
+  if (!isPlain(raw)) {
+    invalid(ctx, `${path}/listen`, 'listen must be an object');
+    return fallback;
+  }
+  for (const key of Object.keys(raw)) {
+    if (!['to', 'read', 'foreach'].includes(key)) invalid(ctx, `${path}/listen/${key}`, `unknown listen field ${key}`);
+  }
+  let strategy: OwsEventConsumptionStrategy | null = null;
+  if (raw.to === undefined) {
+    invalid(ctx, `${path}/listen/to`, 'listen.to is required');
+  } else {
+    strategy = parseEventConsumptionStrategy(raw.to, `${path}/listen/to`, ctx, false);
+  }
+  let read: OwsEventRead = 'data';
+  if (raw.read !== undefined) {
+    if (typeof raw.read !== 'string' || !EVENT_READS.includes(raw.read as OwsEventRead)) {
+      invalid(ctx, `${path}/listen/read`, 'listen.read must be data, envelope or raw');
+    } else {
+      read = raw.read as OwsEventRead;
+    }
+  }
+  let foreach: OwsSubscriptionIterator | null = null;
+  if (raw.foreach !== undefined && body.foreach !== undefined) {
+    invalid(ctx, `${path}/foreach`, 'listen foreach must be declared once');
+  } else if (body.foreach !== undefined) {
+    foreach = parseSubscriptionIterator(body.foreach, `${path}/foreach`, ctx);
+  } else if (raw.foreach !== undefined) {
+    foreach = parseSubscriptionIterator(raw.foreach, `${path}/foreach`, ctx);
+  }
+  return { kind: 'listen', ...base, strategy: strategy ?? EMPTY_STRATEGY, read, foreach };
+}
+
+function parseSchedule(raw: unknown, path: string, ctx: ParseContext): OwsSchedule | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'schedule must be an object');
+    return null;
+  }
+  for (const key of Object.keys(raw)) {
+    if (!['every', 'cron', 'after', 'on', 'read'].includes(key)) {
+      invalid(ctx, `${path}/${key}`, `unknown schedule field ${key}`);
+    }
+  }
+  const triggers = (['every', 'cron', 'after', 'on'] as const).filter((key) => raw[key] !== undefined);
+  if (triggers.length !== 1) {
+    invalid(ctx, path, 'schedule must declare exactly one of every, cron, after or on');
+    return null;
+  }
+  const trigger = triggers[0]!;
+  let read: OwsEventRead = 'data';
+  if (raw.read !== undefined) {
+    if (trigger !== 'on') {
+      invalid(ctx, `${path}/read`, 'schedule.read is only allowed with schedule.on');
+    } else if (typeof raw.read !== 'string' || !EVENT_READS.includes(raw.read as OwsEventRead)) {
+      invalid(ctx, `${path}/read`, 'schedule.read must be data, envelope or raw');
+    } else {
+      read = raw.read as OwsEventRead;
+    }
+  }
+  if (trigger === 'cron') {
+    if (typeof raw.cron !== 'string' || !isValidCronExpression(raw.cron)) {
+      invalid(ctx, `${path}/cron`, 'schedule.cron must be a five-field cron expression');
+      return null;
+    }
+    return { kind: 'cron', expression: raw.cron };
+  }
+  if (trigger === 'on') {
+    const strategy = parseEventConsumptionStrategy(raw.on, `${path}/on`, ctx, false);
+    return strategy === null ? null : { kind: 'on', strategy, read };
+  }
+  const durationMs = parseWaitDuration(raw[trigger], `${path}/${trigger}`, ctx);
+  if (durationMs === null) return null;
+  return trigger === 'every' ? { kind: 'every', durationMs } : { kind: 'after', durationMs };
+}
+
+function parseWorkflowTimeout(raw: unknown, path: string, ctx: ParseContext): number | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'timeout must be an object');
+    return null;
+  }
+  for (const key of Object.keys(raw)) {
+    if (key !== 'after') invalid(ctx, `${path}/${key}`, `unknown timeout field ${key}`);
+  }
+  if (raw.after === undefined) {
+    invalid(ctx, `${path}/after`, 'timeout.after is required');
+    return null;
+  }
+  return parseWaitDuration(raw.after, `${path}/after`, ctx);
+}
+
+function parseExtendTarget(raw: unknown, path: string, ctx: ParseContext): OwsExtendTarget {
+  if (typeof raw !== 'string' || !EXTEND_TARGETS.includes(raw as OwsExtendTarget)) {
+    invalid(ctx, path, 'extend must name a supported task type or all');
+    return 'all';
+  }
+  return raw as OwsExtendTarget;
+}
+
+function parseExtensionDef(raw: unknown, path: string, ctx: ParseContext): OwsExtensionDef | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'extension must be an object');
+    return null;
+  }
+  const keys = Object.keys(raw);
+  if (keys.length !== 1) {
+    invalid(ctx, path, 'extension entry must map exactly one extension name');
+    return null;
+  }
+  const name = keys[0]!;
+  const spec = raw[name];
+  if (!isPlain(spec)) {
+    invalid(ctx, `${path}/${name}`, 'extension body must be an object');
+    return null;
+  }
+  const at = `${path}/${name}`;
+  for (const key of Object.keys(spec)) {
+    if (!['extend', 'when', 'before', 'after'].includes(key)) invalid(ctx, `${at}/${key}`, `unknown extension field ${key}`);
+  }
+  if (spec.extend === undefined) {
+    invalid(ctx, `${at}/extend`, 'extension.extend is required');
+    return null;
+  }
+  const extend = parseExtendTarget(spec.extend, `${at}/extend`, ctx);
+  const when = spec.when === undefined ? null : parseExpressionField(spec.when, `${at}/when`, ctx);
+  const before = spec.before === undefined ? [] : parseTasks(spec.before, `${at}/before`, ctx);
+  const after = spec.after === undefined ? [] : parseTasks(spec.after, `${at}/after`, ctx);
+  return { name, extend, when, before, after };
+}
+
+function parseExtensions(raw: unknown, path: string, ctx: ParseContext): OwsExtensionDef[] {
+  if (!Array.isArray(raw)) {
+    invalid(ctx, path, 'use.extensions must be an array');
+    return [];
+  }
+  const names = new Set<string>();
+  const out: OwsExtensionDef[] = [];
+  raw.forEach((entry, index) => {
+    const def = parseExtensionDef(entry, `${path}/${index}`, ctx);
+    if (def === null) return;
+    if (names.has(def.name)) {
+      invalid(ctx, `${path}/${index}`, `duplicate extension ${def.name}`);
+      return;
+    }
+    names.add(def.name);
+    out.push(def);
+  });
+  return out;
+}
+
 function parseTask(item: TaskItem, names: ReadonlySet<string>, ctx: ParseContext): OwsTask {
   const { name, body, path } = item;
-  const detected = [...OWS_SUPPORTED_KINDS, ...OWS_UNSUPPORTED_KINDS].filter((kind) => kind in body);
+  const detected = OWS_SUPPORTED_KINDS.filter((kind) => kind in body);
   // A `for` task carries its loop body in a sibling `do` field, so `do` is not
   // a competing task kind there.
   const kinds = detected.length > 1 && detected.includes('for')
@@ -1473,18 +1836,14 @@ function parseTask(item: TaskItem, names: ReadonlySet<string>, ctx: ParseContext
     invalid(ctx, path, `task declares multiple kinds: ${kinds.join(', ')}`);
     return placeholder(name);
   }
-  const kind = kinds[0] as (typeof OWS_SUPPORTED_KINDS)[number] | (typeof OWS_UNSUPPORTED_KINDS)[number];
-  if ((OWS_UNSUPPORTED_KINDS as readonly string[]).includes(kind)) {
-    unsupported(ctx, `${path}/${kind}`, kind, `task kind ${kind} is not supported`);
-    return placeholder(name);
-  }
-  const supported = kind as (typeof OWS_SUPPORTED_KINDS)[number];
+  const supported = kinds[0]!;
   const common = parseCommon(item, names, ctx);
   for (const key of Object.keys(body)) {
-    if (key === kind || SHARED_FIELDS.has(key)) continue;
+    if (key === supported || SHARED_FIELDS.has(key)) continue;
     if (supported === 'call' && key === 'with') continue;
     if (supported === 'for' && (key === 'while' || key === 'do')) continue;
     if (supported === 'try' && key === 'catch') continue;
+    if (supported === 'listen' && key === 'foreach') continue;
     const tag = UNSUPPORTED_FIELDS[key];
     if (tag !== undefined) unsupported(ctx, `${path}/${key}`, tag, `task field ${key} is not supported`);
     else invalid(ctx, `${path}/${key}`, `unknown task field ${key}`);
@@ -1614,6 +1973,8 @@ function parseTask(item: TaskItem, names: ReadonlySet<string>, ctx: ParseContext
       if (durationMs === null) return placeholder(name);
       return { kind: 'wait', ...base, durationMs };
     }
+    case 'listen':
+      return parseListenTask(body, path, base, ctx);
     case 'run':
       return parseRunTask(body, path, base, name, ctx);
     case 'fork': {
@@ -1793,8 +2154,8 @@ function parseUse(raw: unknown, ctx: ParseContext): OwsUse {
     return OWS_EMPTY_USE;
   }
   for (const key of Object.keys(raw)) {
-    if (['retries', 'errors', 'functions', 'authentications', 'secrets'].includes(key)) continue;
-    if (key === 'extensions' || key === 'catalogs' || key === 'timeouts') {
+    if (['retries', 'errors', 'functions', 'authentications', 'secrets', 'extensions'].includes(key)) continue;
+    if (key === 'catalogs' || key === 'timeouts') {
       unsupported(ctx, `/use/${key}`, key, `use.${key} is not supported`);
     } else {
       invalid(ctx, `/use/${key}`, `unknown use field ${key}`);
@@ -1866,7 +2227,7 @@ function parseUse(raw: unknown, ctx: ParseContext): OwsUse {
       }
     }
   }
-  return { retries, errors, functions, authentications, secrets };
+  return { retries, errors, functions, authentications, extensions: [], secrets };
 }
 
 function parseTasks(raw: unknown, path: string, ctx: ParseContext): OwsTask[] {
@@ -1909,12 +2270,8 @@ function parseDocument(raw: unknown, ctx: ParseContext): OwsCompiled | null {
     return null;
   }
   for (const key of Object.keys(raw)) {
-    if (key === 'document' || key === 'do' || key === 'input' || key === 'use') continue;
-    if (key === 'schedule' || key === 'timeout') {
-      unsupported(ctx, `/${key}`, key, `workflow-level ${key} is not supported`);
-    } else {
-      invalid(ctx, `/${key}`, `unknown top-level field ${key}`);
-    }
+    if (['document', 'do', 'input', 'use', 'schedule', 'timeout'].includes(key)) continue;
+    invalid(ctx, `/${key}`, `unknown top-level field ${key}`);
   }
   let document: OwsDocumentInfo | null = null;
   const doc = raw.document;
@@ -1939,8 +2296,15 @@ function parseDocument(raw: unknown, ctx: ParseContext): OwsCompiled | null {
       version: String(doc.version),
     };
   }
-  const use = parseUse(raw.use, ctx);
+  const baseUse = parseUse(raw.use, ctx);
+  ctx.use = baseUse;
+  const extensions = isPlain(raw.use) && raw.use.extensions !== undefined
+    ? parseExtensions(raw.use.extensions, '/use/extensions', ctx)
+    : [];
+  const use: OwsUse = { ...baseUse, extensions };
   ctx.use = use;
+  const schedule = raw.schedule === undefined ? null : parseSchedule(raw.schedule, '/schedule', ctx);
+  const timeoutMs = raw.timeout === undefined ? null : parseWorkflowTimeout(raw.timeout, '/timeout', ctx);
   if (raw.do === undefined) {
     invalid(ctx, '/do', 'do is required');
   }
@@ -1950,8 +2314,10 @@ function parseDocument(raw: unknown, ctx: ParseContext): OwsCompiled | null {
     schema: OWS_SCHEMA,
     document,
     use,
+    schedule,
+    timeoutMs,
     tasks,
-    digest: hash({ schema: OWS_SCHEMA, document, use, tasks }),
+    digest: hash({ schema: OWS_SCHEMA, document, use, schedule, timeoutMs, tasks }),
   };
 }
 
@@ -1986,6 +2352,8 @@ interface EvalScope {
   readonly dot: unknown;
   readonly context: Record<string, unknown>;
   readonly workflow: Record<string, unknown>;
+  /** Descriptor of the task being extended, present only in extension guards. */
+  readonly task?: unknown;
 }
 
 function exprError(message: string): never {
@@ -2049,6 +2417,7 @@ function pathBase(base: OwsPathBase, scope: EvalScope): unknown {
     case 'input': return scope.input;
     case 'context': return scope.context;
     case 'workflow': return scope.workflow;
+    case 'task': return scope.task ?? null;
   }
 }
 
@@ -2111,8 +2480,16 @@ function evalStream(expr: OwsExpr, scope: EvalScope): unknown[] {
         if (input === null || input === undefined) return [0];
         return exprError('length requires a string, array, object or null');
       }
-      if (expr.args.length === 0) return exprError(jqToString(scope.dot));
-      return exprError(jqToString(evalExpr(expr.args[0]!, scope)));
+      if (expr.name === 'error') {
+        if (expr.args.length === 0) return exprError(jqToString(scope.dot));
+        return exprError(jqToString(evalExpr(expr.args[0]!, scope)));
+      }
+      const subject = scope.dot;
+      const needle = evalExpr(expr.args[0]!, scope);
+      if (typeof subject !== 'string' || typeof needle !== 'string') return [false];
+      if (expr.name === 'startswith') return [subject.startsWith(needle)];
+      if (expr.name === 'endswith') return [subject.endsWith(needle)];
+      return [subject.includes(needle)];
     }
     case 'not':
       return [!truthy(evalExpr(expr.operand, scope))];
@@ -2175,13 +2552,16 @@ interface RunInternal {
   readonly random: () => number;
   readonly processes: OwsProcessRuntime;
   readonly resolveWorkflow: ((reference: OwsWorkflowReference) => OwsCompiled | unknown) | null;
+  readonly bus: OwsEventBus;
+  readonly signal: AbortSignal | null;
   depth: number;
   steps: number;
+  taskContext: unknown;
 }
 
 interface ScopeOutcome {
   readonly output: unknown;
-  readonly flow: 'return' | 'end';
+  readonly flow: 'return' | 'exit' | 'end';
 }
 
 function scopeFor(run: RunInternal, input: unknown, ...rest: [] | [unknown]): EvalScope {
@@ -2190,6 +2570,7 @@ function scopeFor(run: RunInternal, input: unknown, ...rest: [] | [unknown]): Ev
     dot: rest.length === 0 ? input : rest[0],
     context: run.context,
     workflow: run.workflow,
+    task: run.taskContext,
   };
 }
 
@@ -2366,12 +2747,13 @@ async function runFork(
   input: unknown,
   run: RunInternal,
   path: string,
+  applyExtensions: boolean,
 ): Promise<{ readonly raw: unknown; readonly flow: null }> {
   const baseline: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(run.context)) setOwn(baseline, key, value);
   const children = task.branches.map(() => forkChild(run));
   const runs = task.branches.map((branch, index) =>
-    runScope([branch], input, children[index]!, `${path}/fork`, 'branches', index));
+    runScope([branch], input, children[index]!, `${path}/fork`, 'branches', index, applyExtensions));
   if (task.compete) {
     const winner = await new Promise<{ readonly index: number; readonly output: unknown }>((resolve, reject) => {
       const errors: Array<{ readonly index: number; readonly error: unknown }> = [];
@@ -2484,8 +2866,11 @@ function childRun(compiled: OwsCompiled, input: unknown, parent: RunInternal): R
     random: parent.random,
     processes: parent.processes,
     resolveWorkflow: parent.resolveWorkflow,
+    bus: parent.bus,
+    signal: parent.signal,
     depth: parent.depth + 1,
     steps: 0,
+    taskContext: null,
   };
 }
 
@@ -2511,7 +2896,7 @@ async function runChildWorkflow(
   const compiled = isCompiledDocument(resolved) ? resolved : compileOpenWorkflowDocument(resolved);
   const childInput = spec.input === null ? null : evalValue(spec.input, scopeFor(run, input));
   const child = childRun(compiled, childInput, run);
-  const outcome = await runScope(compiled.tasks, childInput, child, `${path}/run`, 'workflow');
+  const outcome = await runScope(compiled.tasks, childInput, child, `${path}/run`, 'workflow', 0, true);
   for (const event of child.events) run.events.push(event);
   for (const entry of child.trace) run.trace.push(entry);
   run.steps += child.steps;
@@ -2586,11 +2971,271 @@ async function executeRunProcess(
   return launch();
 }
 
+
+interface ListenStep {
+  readonly matched: boolean;
+  readonly done: boolean;
+}
+
+interface ListenProgress {
+  readonly consumed: OwsEvent[];
+  readonly done: boolean;
+  take(event: OwsEvent): ListenStep;
+}
+
+function eventScope(run: RunInternal, event: OwsEvent): EvalScope {
+  return { input: event.data, dot: event.data, context: run.context, workflow: run.workflow };
+}
+
+function literalEventMatch(actual: unknown, expected: unknown): boolean {
+  if (typeof expected === 'string') {
+    const parts = regexLiteralParts(expected);
+    if (parts !== null) {
+      return typeof actual === 'string' && new RegExp(parts.source, parts.flags).test(actual);
+    }
+  }
+  if (actual === undefined) return false;
+  return canonical(actual) === canonical(expected);
+}
+
+function valueMatchesEvent(actual: unknown, expected: OwsValue, run: RunInternal, event: OwsEvent): boolean {
+  if (expected.kind === 'literal') return literalEventMatch(actual, expected.value);
+  const evaluated = evalValue(expected, eventScope(run, event));
+  if (typeof evaluated === 'boolean') return truthy(evaluated);
+  return canonical(actual) === canonical(evaluated);
+}
+
+function filterMatch(
+  filter: OwsEventFilter,
+  event: OwsEvent,
+  run: RunInternal,
+  expectations: ReadonlyMap<string, unknown>,
+): Map<string, unknown> | null {
+  const payload = event as unknown as Record<string, unknown>;
+  for (const [key, expected] of filter.with) {
+    const actual = key === 'data' ? event.data : getOwn(payload, key);
+    if (!valueMatchesEvent(actual, expected, run, event)) return null;
+  }
+  const next = new Map(expectations);
+  for (const [name, correlation] of filter.correlate) {
+    const value = evalExpr(correlation.from, eventScope(run, event));
+    if (next.has(name) && canonical(next.get(name)) !== canonical(value)) return null;
+    if (correlation.expect !== null) {
+      const expected = evalValue(correlation.expect, eventScope(run, event));
+      if (canonical(expected) !== canonical(value)) return null;
+      next.set(name, expected);
+    } else if (!next.has(name)) {
+      next.set(name, value);
+    }
+  }
+  return next;
+}
+
+function createListenProgress(strategy: OwsEventConsumptionStrategy, run: RunInternal): ListenProgress {
+  const consumed: OwsEvent[] = [];
+  if (strategy.mode === 'one') {
+    let done = false;
+    return {
+      consumed,
+      get done() { return done; },
+      take(event) {
+        if (filterMatch(strategy.filters[0]!, event, run, new Map()) === null) return { matched: false, done };
+        consumed.push(event);
+        done = true;
+        return { matched: true, done };
+      },
+    };
+  }
+  if (strategy.mode === 'all') {
+    const matched = strategy.filters.map(() => false);
+    let expectations = new Map<string, unknown>();
+    let done = false;
+    return {
+      consumed,
+      get done() { return done; },
+      take(event) {
+        for (let index = 0; index < strategy.filters.length; index += 1) {
+          if (matched[index]) continue;
+          const result = filterMatch(strategy.filters[index]!, event, run, expectations);
+          if (result === null) continue;
+          matched[index] = true;
+          expectations = result;
+          consumed.push(event);
+          if (matched.every(Boolean)) done = true;
+          return { matched: true, done };
+        }
+        return { matched: false, done };
+      },
+    };
+  }
+  const untilProgress = strategy.untilStrategy === null ? null : createListenProgress(strategy.untilStrategy, run);
+  let done = false;
+  return {
+    consumed,
+    get done() { return done; },
+    take(event) {
+      if (untilProgress !== null) {
+        const until = untilProgress.take(event);
+        if (until.matched) {
+          done = until.done;
+          return { matched: true, done };
+        }
+      }
+      let matches = strategy.filters.length === 0;
+      for (const filter of strategy.filters) {
+        if (filterMatch(filter, event, run, new Map()) !== null) {
+          matches = true;
+          break;
+        }
+      }
+      if (!matches) return { matched: false, done };
+      consumed.push(event);
+      if (strategy.untilExpression !== null) {
+        const scope: EvalScope = { input: consumed, dot: consumed, context: run.context, workflow: run.workflow };
+        if (truthy(evalExpr(strategy.untilExpression, scope))) done = true;
+      } else if (untilProgress === null) {
+        done = true;
+      }
+      return { matched: true, done };
+    },
+  };
+}
+
+function isOpenEndedListen(strategy: OwsEventConsumptionStrategy): boolean {
+  return strategy.mode === 'any' && (strategy.untilExpression !== null || strategy.untilStrategy !== null);
+}
+
+async function runListenTask(
+  task: OwsListenTask,
+  run: RunInternal,
+  path: string,
+  applyExtensions: boolean,
+): Promise<{ readonly raw: unknown; readonly flow: OwsFlow | null }> {
+  const subscription: OwsEventSubscription = run.bus.subscribe();
+  const iterator = task.foreach;
+  const progress = createListenProgress(task.strategy, run);
+  const items: unknown[] = [];
+  let flow: OwsFlow | null = null;
+  try {
+    while (!progress.done) {
+      const event = await subscription.next(run.signal ?? undefined);
+      if (event === null) {
+        if (!progress.done && !isOpenEndedListen(task.strategy)) {
+          throw new WorkflowError(WORKFLOW_ERRORS.OWS_RUNTIME, 'event subscription closed before the listen condition was met', {});
+        }
+        break;
+      }
+      const before = progress.consumed.length;
+      progress.take(event);
+      if (iterator === null || progress.consumed.length === before) continue;
+      const index = items.length;
+      const itemValue = readEventValue(event, task.read);
+      setOwn(run.context, iterator.item, itemValue);
+      setOwn(run.context, iterator.at, index);
+      const outcome = await runScope(iterator.tasks, itemValue, run, `${path}/foreach`, 'do', 0, applyExtensions);
+      let itemOutput = outcome.output;
+      if (iterator.output !== null) {
+        itemOutput = evalValue(iterator.output, scopeFor(run, itemValue, itemOutput));
+      }
+      if (iterator.export !== null) applyExport(iterator.export, itemOutput, itemValue, run);
+      items.push(itemOutput);
+      if (outcome.flow === 'end' || outcome.flow === 'exit') {
+        flow = outcome.flow === 'end' ? { kind: 'end' } : { kind: 'exit' };
+        break;
+      }
+    }
+  } finally {
+    subscription.close();
+  }
+  if (iterator !== null) return { raw: items, flow };
+  return { raw: progress.consumed.map((event) => readEventValue(event, task.read)), flow: null };
+}
+
+function extensionApplies(extension: OwsExtensionDef, kind: string): boolean {
+  if (extension.extend === 'all') return true;
+  if (extension.extend === 'composite') return kind === 'do';
+  return extension.extend === kind;
+}
+
+function taskDescriptor(
+  task: OwsTask,
+  input: unknown,
+  run: RunInternal,
+  path: string,
+): Record<string, unknown> {
+  const descriptor: Record<string, unknown> = { reference: task.name, kind: task.kind, path };
+  if (task.kind === 'call') {
+    descriptor.call = task.target;
+    descriptor.with = evaluateCallArgs(task, scopeFor(run, input), run).args;
+  }
+  return descriptor;
+}
+
+async function executeTaskWithExtensions(
+  task: OwsTask,
+  input: unknown,
+  run: RunInternal,
+  path: string,
+): Promise<{ readonly raw: unknown; readonly flow: OwsFlow | null }> {
+  if (run.use.extensions.length === 0) return executeTask(task, input, run, path, true);
+  const descriptor = taskDescriptor(task, input, run, path);
+  const extensions = run.use.extensions.filter((extension) =>
+    extensionApplies(extension, task.kind)
+    && (extension.when === null
+      || truthy(evalExpr(extension.when, { ...scopeFor(run, input), task: descriptor }))));
+  const previous = run.taskContext;
+  run.taskContext = descriptor;
+  try {
+    let overridden = false;
+    let overrideOutput: unknown = null;
+    for (const extension of extensions) {
+      if (extension.before.length === 0) continue;
+      const prefix = `extensions/${pointerSegment(extension.name)}/before`;
+      const outcome = await runScope(extension.before, input, run, path, prefix, 0, false);
+      if (outcome.flow === 'exit') {
+        overridden = true;
+        overrideOutput = outcome.output;
+        break;
+      }
+    }
+    if (overridden) return { raw: overrideOutput, flow: null };
+    const result = await executeTask(task, input, run, path, true);
+    for (const extension of extensions) {
+      if (extension.after.length === 0) continue;
+      const prefix = `extensions/${pointerSegment(extension.name)}/after`;
+      await runScope(extension.after, result.raw, run, path, prefix, 0, false);
+    }
+    return result;
+  } finally {
+    run.taskContext = previous;
+  }
+}
+
+function evaluateCallArgs(
+  task: OwsCallTask,
+  scope: EvalScope,
+  run: RunInternal,
+): { readonly args: Record<string, unknown>; readonly callInput: unknown } {
+  const args: Record<string, unknown> = {};
+  let callInput: unknown = scope.input;
+  if (task.catalog !== null) {
+    const fnInput: Record<string, unknown> = {};
+    for (const [key, value] of task.catalog.args) setOwn(fnInput, key, evalValue(value, scope));
+    const fnScope: EvalScope = { input: fnInput, dot: fnInput, context: run.context, workflow: run.workflow };
+    for (const [key, value] of task.args) setOwn(args, key, evalValue(value, fnScope));
+    callInput = fnInput;
+  } else {
+    for (const [key, value] of task.args) setOwn(args, key, evalValue(value, scope));
+  }
+  return { args, callInput };
+}
+
 async function executeTask(
   task: OwsTask,
   input: unknown,
   run: RunInternal,
   path: string,
+  applyExtensions: boolean,
 ): Promise<{ readonly raw: unknown; readonly flow: OwsFlow | null }> {
   const scope = scopeFor(run, input);
   switch (task.kind) {
@@ -2616,23 +3261,13 @@ async function executeTask(
         const requested = task.catalog === null ? task.target : task.catalog.name;
         throw new WorkflowError(WORKFLOW_ERRORS.TOOL_UNRESOLVED, `unknown function ${requested}`, { name: requested });
       }
-      const args: Record<string, unknown> = {};
-      let callInput = input;
-      if (task.catalog !== null) {
-        const fnInput: Record<string, unknown> = {};
-        for (const [key, value] of task.catalog.args) setOwn(fnInput, key, evalValue(value, scope));
-        const fnScope: EvalScope = { input: fnInput, dot: fnInput, context: run.context, workflow: run.workflow };
-        for (const [key, value] of task.args) setOwn(args, key, evalValue(value, fnScope));
-        callInput = fnInput;
-      } else {
-        for (const [key, value] of task.args) setOwn(args, key, evalValue(value, scope));
-      }
+      const { args, callInput } = evaluateCallArgs(task, scope, run);
       applyAuthentication(args, run, scope);
       const raw: unknown = await handler(args, { input: callInput, context: run.context });
       return { raw, flow: null };
     }
     case 'do': {
-      const outcome = await runScope(task.tasks, input, run, path, 'do');
+      const outcome = await runScope(task.tasks, input, run, path, 'do', 0, applyExtensions);
       return { raw: outcome.output, flow: outcome.flow === 'end' ? { kind: 'end' } : null };
     }
     case 'switch': {
@@ -2648,7 +3283,7 @@ async function executeTask(
       for (;;) {
         attempts += 1;
         try {
-          const outcome = await runScope(task.tasks, input, run, path, 'try');
+          const outcome = await runScope(task.tasks, input, run, path, 'try', 0, applyExtensions);
           return { raw: outcome.output, flow: outcome.flow === 'end' ? { kind: 'end' } : null };
         } catch (err) {
           const fault = toFault(err);
@@ -2668,7 +3303,7 @@ async function executeTask(
               continue;
             }
           }
-          const outcome = await runScope(catcher.tasks, input, run, path, 'catch/do');
+          const outcome = await runScope(catcher.tasks, input, run, path, 'catch/do', 0, applyExtensions);
           return {
             raw: outcome.output,
             flow: outcome.flow === 'end' ? { kind: 'end' } : catcher.then,
@@ -2693,7 +3328,7 @@ async function executeTask(
         }
         setOwn(run.context, task.each, items[index]);
         setOwn(run.context, atName, index);
-        const outcome = await runScope(task.tasks, out, run, path, 'do');
+        const outcome = await runScope(task.tasks, out, run, path, 'do', 0, applyExtensions);
         out = outcome.output;
         if (outcome.flow === 'end') return { raw: out, flow: { kind: 'end' } };
       }
@@ -2719,6 +3354,7 @@ async function executeTask(
         data,
       };
       run.events.push(envelope);
+      run.bus.publish?.(envelope);
       return { raw: envelope, flow: null };
     }
     case 'raise': {
@@ -2732,7 +3368,9 @@ async function executeTask(
     case 'run':
       return { raw: await executeRunProcess(task, input, run, path), flow: null };
     case 'fork':
-      return runFork(task, input, run, path);
+      return runFork(task, input, run, path, applyExtensions);
+    case 'listen':
+      return runListenTask(task, run, path, applyExtensions);
   }
 }
 
@@ -2753,7 +3391,8 @@ async function runScope(
   run: RunInternal,
   base: string,
   container: string,
-  offset = 0,
+  offset: number,
+  applyExtensions: boolean,
 ): Promise<ScopeOutcome> {
   let input = startInput;
   let pc = 0;
@@ -2782,7 +3421,9 @@ async function runScope(
       : evalValue(task.input.from, scopeFor(run, input));
     let result: { readonly raw: unknown; readonly flow: OwsFlow | null };
     try {
-      result = await executeTask(task, taskInput, run, taskPath);
+      result = applyExtensions
+        ? await executeTaskWithExtensions(task, taskInput, run, taskPath)
+        : await executeTask(task, taskInput, run, taskPath, false);
     } catch (err) {
       run.trace.push({ task: task.name, kind: task.kind, status: 'failed', path: taskPath });
       throw tagInstance(err, taskPath);
@@ -2797,7 +3438,7 @@ async function runScope(
     if (directive === null || directive.kind === 'continue') {
       pc += 1;
     } else if (directive.kind === 'exit') {
-      return { output: input, flow: 'return' };
+      return { output: input, flow: 'exit' };
     } else if (directive.kind === 'end') {
       return { output: input, flow: 'end' };
     } else {
@@ -2835,6 +3476,8 @@ export async function runOpenWorkflowDocument(
     input,
     startedAt: startedAt.toISOString(),
   };
+  const timeoutMs = typeof compiled.timeoutMs === 'number' ? compiled.timeoutMs : null;
+  const controller = new AbortController();
   const run: RunInternal = {
     context,
     workflow,
@@ -2851,12 +3494,25 @@ export async function runOpenWorkflowDocument(
     random: options.random ?? Math.random,
     processes: { ...createProcessRuntime(), ...(options.processes ?? {}) },
     resolveWorkflow: options.resolveWorkflow ?? null,
+    bus: options.eventBus ?? createEventBus(),
+    signal: timeoutMs === null ? null : controller.signal,
     depth: 0,
     steps: 0,
+    taskContext: null,
   };
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const work = runScope(compiled.tasks, input, run, '', 'do', 0, true);
+  const guarded = timeoutMs === null ? work : new Promise<ScopeOutcome>((resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new WorkflowError(WORKFLOW_ERRORS.OWS_TIMEOUT, `open workflow timed out after ${timeoutMs} ms`, { timeoutMs }));
+    }, timeoutMs);
+    work.then(resolve, reject);
+  });
+  let result: OwsRunResult;
   try {
-    const outcome = await runScope(compiled.tasks, input, run, '', 'do');
-    return {
+    const outcome = await guarded;
+    result = {
       status: 'completed',
       output: outcome.output,
       context,
@@ -2865,7 +3521,7 @@ export async function runOpenWorkflowDocument(
       fault: null,
     };
   } catch (err) {
-    return {
+    result = {
       status: 'failed',
       output: null,
       context,
@@ -2873,5 +3529,8 @@ export async function runOpenWorkflowDocument(
       trace: run.trace,
       fault: toFault(err),
     };
+  } finally {
+    if (timer !== null) clearTimeout(timer);
   }
+  return result;
 }

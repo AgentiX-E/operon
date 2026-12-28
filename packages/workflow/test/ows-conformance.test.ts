@@ -213,28 +213,19 @@ test('official example suite classifies into adapted, unsupported and invalid bu
       (err: unknown) => err instanceof WorkflowError && err.code === validation.issues[0]!.code,
     );
   }
-  assert.equal(adapted.length, 57);
+  assert.equal(adapted.length, 72);
   assert.deepEqual(
     Object.fromEntries(Object.entries(buckets).map(([key, list]) => [key, list.length])),
     {
-      extensions: 1,
-      invalid: 2,
-      listen: 10,
-      'listen+timeout': 1,
-      schedule: 4,
+      invalid: 3,
     },
   );
-  assert.deepEqual(tagHits, {
-    extensions: 1,
-    listen: 11,
-    schedule: 4,
-    timeout: 1,
-  });
+  assert.deepEqual(tagHits, {});
   assert.deepEqual(buckets.invalid, [
     'invalid__extra-property-in-call.json',
+    'invalid__listen-any-until-any-until.json',
     'invalid__two-tasks-in-one-item.json',
   ]);
-  assert.deepEqual(buckets.listen?.includes('invalid__listen-any-until-any-until.json'), true);
   for (const name of [
     'call-http-query-parameters.json',
     'conditional-task.json',
@@ -274,6 +265,21 @@ test('official example suite classifies into adapted, unsupported and invalid bu
     'run-shell-external-script.json',
     'run-shell-stdin-and-arguments.json',
     'run-subflow.json',
+    'accumulate-room-readings.json',
+    'for.json',
+    'listen-to-all.json',
+    'listen-to-all_read-envelope.json',
+    'listen-to-any-filter.json',
+    'listen-to-any-forever-foreach.json',
+    'listen-to-any-until-condition.json',
+    'listen-to-any-until-consumed.json',
+    'listen-to-any.json',
+    'listen-to-one.json',
+    'mock-service-extension.json',
+    'schedule-cron.json',
+    'schedule-event-driven.json',
+    'set.json',
+    'set-expression.json',
   ]) {
     assert.ok(adapted.includes(name), name);
   }

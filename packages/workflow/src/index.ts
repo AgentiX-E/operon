@@ -87,15 +87,21 @@ export {
 } from './ows.js';
 export type {
   OwsArrayExpr, OwsArrayValue, OwsAuthenticationDef, OwsBackoff, OwsBinaryExpr, OwsBinaryOp,
-  OwsCallExpr, OwsCallTask, OwsCatalogCall, OwsCatch, OwsCommaExpr, OwsCompiled, OwsDoTask,
-  OwsDocumentInfo, OwsEmitTask, OwsEmptyExpr, OwsErrorDef, OwsEvent, OwsExport, OwsExpr,
-  OwsFault, OwsFlow, OwsForTask, OwsForkTask, OwsFunctionDef, OwsInput, OwsIssue, OwsLiteralExpr,
+  OwsCallExpr, OwsCallTask, OwsCatalogCall, OwsCatch, OwsCommaExpr, OwsCompiled, OwsCorrelation, OwsDoTask,
+  OwsDocumentInfo, OwsEmitTask, OwsEmptyExpr, OwsErrorDef, OwsEvent, OwsEventBus,
+  OwsEventConsumptionStrategy, OwsEventFilter, OwsEventRead, OwsEventSubscription, OwsExport, OwsExpr,
+  OwsExtendTarget, OwsExtensionDef, OwsFault, OwsFlow, OwsForTask, OwsForkTask, OwsFunctionDef, OwsInput,
+  OwsIssue, OwsListenTask, OwsLiteralExpr,
   OwsNotExpr, OwsObjectExpr, OwsObjectValue, OwsPathBase, OwsPathExpr, OwsPipeExpr,
   OwsRaiseTask, OwsRetryPolicy, OwsRunContainerSpec, OwsRunOptions, OwsRunResult, OwsRunReturn,
-  OwsRunScriptSpec, OwsRunShellSpec, OwsRunTask, OwsRunWorkflowSpec, OwsSetTask, OwsStringExpr,
-  OwsSwitchCase, OwsSwitchTask, OwsTask, OwsTaskBase, OwsTraceEntry, OwsTryTask, OwsUse,
-  OwsValidation, OwsValue, OwsWaitTask, OwsWorkflowReference,
+  OwsRunScriptSpec, OwsRunShellSpec, OwsRunTask, OwsRunWorkflowSpec, OwsSchedule, OwsSetTask, OwsStringExpr,
+  OwsSubscriptionIterator, OwsSwitchCase, OwsSwitchTask, OwsTask, OwsTaskBase, OwsTraceEntry, OwsTryTask,
+  OwsUse, OwsValidation, OwsValue, OwsWaitTask, OwsWorkflowReference,
 } from './ows.js';
+export { createEventBus, readEventValue } from './ows-events.js';
+export type { OwsMemoryEventBus } from './ows-events.js';
+export { isValidCronExpression, nextCronTime, nextScheduledRunAt, scheduledWorkflowInput } from './ows-schedule.js';
+export type { OwsScheduleCursor } from './ows-schedule.js';
 export { createProcessRuntime, isScriptArgumentName } from './ows-process.js';
 export type {
   OwsContainerCleanup, OwsContainerInvocation, OwsProcessOverrides, OwsProcessResult,

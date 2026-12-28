@@ -378,17 +378,17 @@
    "sourceSha256": "92d5a5ecbfcbd006f27adfa44af629fce47f0e77ae089cd8628908bf3a40b2bd"
   },
   "examples/schedule-event-driven.json": {
-   "fixtureSha256": "4cd4635088818c660193d2dcfacb3c13ccd1b6139d48b164c4f03a072bd04958",
+   "fixtureSha256": "b61d9490eaeca8bf588804215c5587a0809f9b1b1f446227c5a13f1b743284ea",
    "sourcePath": "examples/schedule-event-driven.yaml",
    "sourceSha256": "a88be79e5d630112efde2755085171d4f7e3d9bd7cf337b807017aef38c23b79"
   },
   "examples/set-expression.json": {
-   "fixtureSha256": "632b488f7fe088d24f4aa34bcaf534a8dbc2f6e7332e4455409c368741191b43",
+   "fixtureSha256": "e3c15bab767a1e0586051342f92c92d5b7eae23303b0bdedd85488c3cf61ee11",
    "sourcePath": "examples/set-expression.yaml",
    "sourceSha256": "69bc3d9fa11e9e6c37af52eac27565251ad2c6a3d1a5c231a21f475be651494b"
   },
   "examples/set.json": {
-   "fixtureSha256": "e11dbaed10eb6902ed1007f57d11156d86b27c44a5ccbf23c1fbd008341cea10",
+   "fixtureSha256": "532b87d39e7d226a1faadfc631572a25d02a9250279a8b82e84582b1ba8339c9",
    "sourcePath": "examples/set.yaml",
    "sourceSha256": "48e2622208492488f58665e6470ab39ab6e8bbfac21c0af193f3d56ce2eab431"
   },

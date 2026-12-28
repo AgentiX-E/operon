@@ -34,7 +34,7 @@ const hasIssue = (raw: unknown, path: string, fragment: string): boolean =>
 test('use section validates reusable retries, errors, functions, authentications and secrets', () => {
   assert.equal(hasIssue(doc([], { use: 5 }), '/use', 'use must be an object'), true);
   assert.equal(hasIssue(useDoc({ bogus: 1 }), '/use/bogus', 'unknown use field bogus'), true);
-  for (const key of ['extensions', 'catalogs', 'timeouts']) {
+  for (const key of ['catalogs', 'timeouts']) {
     const raw = useDoc({ [key]: [] });
     assert.equal(hasIssue(raw, `/use/${key}`, `use.${key} is not supported`), true);
     assert.deepEqual(validateOpenWorkflowDocument(raw).unsupported, [key]);
