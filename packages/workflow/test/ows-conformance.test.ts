@@ -1,0 +1,361 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import {
+  compileOpenWorkflowDocument, runOpenWorkflowDocument, validateOpenWorkflowDocument,
+  WorkflowError, WORKFLOW_ERRORS, OWS_SCHEMA,
+} from '../dist/index.js';
+import type { FunctionRegistry, GlobalFunction, OwsRunResult } from '../dist/index.js';
+
+const FIXTURES = new URL('./fixtures/openworkflow/', import.meta.url);
+const EXAMPLES = new URL('./fixtures/openworkflow/examples/', import.meta.url);
+const CTK = new URL('./fixtures/openworkflow/ctk/', import.meta.url);
+
+interface ProvenanceFile {
+  readonly sourcePath: string;
+  readonly sourceSha256: string;
+  readonly fixtureSha256: string;
+}
+interface Provenance {
+  readonly source: string;
+  readonly commit: string;
+  readonly files: Record<string, ProvenanceFile>;
+}
+
+const readText = (url: URL): string => readFileSync(url, 'utf8');
+const readJson = (url: URL): unknown => JSON.parse(readText(url)) as unknown;
+const sha256 = (url: URL): string => createHash('sha256').update(readFileSync(url)).digest('hex');
+const exampleNames = (): string[] => readdirSync(EXAMPLES).filter((name) => name.endsWith('.json')).sort();
+const fixture = (name: string): unknown => readJson(new URL(`${name}.json`, EXAMPLES));
+
+function isPlain(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+interface CapturedCall {
+  readonly method: string;
+  readonly path: string;
+  readonly query: Record<string, string>;
+  readonly headers: Record<string, string>;
+  readonly args: Record<string, unknown>;
+}
+interface Route {
+  readonly status?: number;
+  readonly body?: unknown;
+}
+
+const COMMUNICATION_ERROR = 'https://open-workflow-specification.org/spec/1.0.0/errors/communication';
+
+function httpTool(base: string, captured: CapturedCall[]): GlobalFunction {
+  return async (args: Record<string, unknown>, ctx: Record<string, unknown>): Promise<unknown> => {
+    const method = String(args.method ?? 'get').toUpperCase();
+    const endpoint = isPlain(args.endpoint) ? String(args.endpoint.uri ?? '') : String(args.endpoint ?? '');
+    const input = isPlain(ctx.input) ? ctx.input : {};
+    const substituted = endpoint.replace(/\{([^}]+)\}/g, (match, key: string) =>
+      encodeURIComponent(String(input[key] ?? '')) || match);
+    const upstream = new URL(substituted);
+    const target = new URL(base);
+    target.pathname = upstream.pathname;
+    upstream.searchParams.forEach((value, key) => target.searchParams.set(key, value));
+    const query: Record<string, string> = {};
+    if (isPlain(args.query)) {
+      for (const [key, value] of Object.entries(args.query)) {
+        target.searchParams.set(key, String(value));
+        query[key] = String(value);
+      }
+    }
+    const headers: Record<string, string> = {};
+    if (isPlain(args.headers)) {
+      for (const [key, value] of Object.entries(args.headers)) headers[key] = String(value);
+    }
+    if (isPlain(args.endpoint) && isPlain(args.endpoint.authentication) && isPlain(args.endpoint.authentication.bearer)) {
+      const token = args.endpoint.authentication.bearer.token;
+      if (typeof token === 'string') headers.authorization = `Bearer ${token}`;
+    }
+    let payload: string | undefined;
+    if (args.body !== undefined) {
+      payload = JSON.stringify(args.body);
+      headers['content-type'] = 'application/json';
+    }
+    captured.push({ method, path: target.pathname, query, headers, args });
+    const response = await fetch(target, {
+      method,
+      headers,
+      ...(payload === undefined ? {} : { body: payload }),
+    });
+    const text = await response.text();
+    const content: unknown = text === '' ? null : JSON.parse(text);
+    if (args.output === 'response') {
+      const responseHeaders: Record<string, string> = {};
+      response.headers.forEach((value, key) => { responseHeaders[key] = value; });
+      return { statusCode: response.status, headers: responseHeaders, content };
+    }
+    if (!response.ok) {
+      const err = new WorkflowError(COMMUNICATION_ERROR, `http ${response.status}`);
+      err.status = response.status;
+      throw err;
+    }
+    return content;
+  };
+}
+
+async function withServer(
+  routes: Record<string, Route>,
+  body: (captured: CapturedCall[], tools: FunctionRegistry) => Promise<void>,
+): Promise<void> {
+  const captured: CapturedCall[] = [];
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const route = routes[url.pathname] ?? {};
+      const echo = {
+        method: req.method,
+        path: url.pathname,
+        query: Object.fromEntries(url.searchParams.entries()),
+        authorization: req.headers.authorization ?? null,
+        body: chunks.length === 0 ? null : JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown,
+      };
+      res.writeHead(route.status ?? 200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(route.body ?? echo));
+    });
+  });
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  try {
+    const { port } = server.address() as AddressInfo;
+    await body(captured, { http: httpTool(`http://127.0.0.1:${port}`, captured) });
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => { if (err) reject(err); else resolve(); });
+    });
+  }
+}
+
+const runFixture = async (name: string, input: unknown, tools: FunctionRegistry): Promise<OwsRunResult> =>
+  runOpenWorkflowDocument(compileOpenWorkflowDocument(fixture(name)), input, { functions: tools });
+
+test('official Open Workflow fixtures and CTK features match their provenance digests', () => {
+  const prov = readJson(new URL('PROVENANCE.json', FIXTURES)) as Provenance;
+  assert.equal(prov.source, 'https://github.com/open-workflow-specification/specification');
+  assert.equal(prov.commit, '65df6bbc0ce656ab843fa7146f9705ac81f28016');
+  const entries = Object.entries(prov.files);
+  assert.equal(entries.length, 87);
+  const names = exampleNames();
+  assert.equal(names.length, 75);
+  const features = readdirSync(CTK).filter((name) => name.endsWith('.feature')).sort();
+  assert.equal(features.length, 12);
+  for (const [relative, meta] of entries) {
+    assert.match(meta.sourceSha256, /^[0-9a-f]{64}$/);
+    assert.equal(sha256(new URL(relative, FIXTURES)), meta.fixtureSha256, relative);
+  }
+  for (const name of names) assert.ok(`examples/${name}` in prov.files, name);
+  for (const name of features) assert.ok(`ctk/${name}` in prov.files, name);
+});
+
+test('CTK inventory is pinned with exact scenario counts per feature', () => {
+  const counts: Record<string, number> = {};
+  const titles: string[] = [];
+  for (const name of readdirSync(CTK).filter((entry) => entry.endsWith('.feature')).sort()) {
+    const text = readText(new URL(name, CTK));
+    const scenarios = [...text.matchAll(/^\s*Scenario:\s*(.+)$/gm)].map((match) => match[1]!.trim());
+    counts[name] = scenarios.length;
+    titles.push(...scenarios);
+  }
+  assert.deepEqual(counts, {
+    'branch.feature': 1,
+    'call.feature': 6,
+    'data-flow.feature': 3,
+    'do.feature': 1,
+    'emit.feature': 1,
+    'expression.feature': 5,
+    'flow.feature': 2,
+    'for.feature': 1,
+    'raise.feature': 1,
+    'set.feature': 1,
+    'switch.feature': 3,
+    'try.feature': 2,
+  });
+  assert.equal(titles.length, 27);
+  assert.ok(titles.includes('Input Filtering'));
+  assert.ok(titles.includes('Expression emitting a single value is returned as-is'));
+});
+
+test('official example suite classifies into adapted, unsupported and invalid buckets', () => {
+  const adapted: string[] = [];
+  const buckets: Record<string, string[]> = {};
+  const tagHits: Record<string, number> = {};
+  for (const name of exampleNames()) {
+    const raw = fixture(name.slice(0, -5));
+    const validation = validateOpenWorkflowDocument(raw);
+    if (validation.ok) {
+      adapted.push(name);
+      const plan = compileOpenWorkflowDocument(raw);
+      assert.equal(plan.schema, OWS_SCHEMA);
+      assert.equal(plan.digest, compileOpenWorkflowDocument(raw).digest);
+      assert.deepEqual(validation.unsupported, []);
+      continue;
+    }
+    const bucket = validation.unsupported.length === 0 ? 'invalid' : validation.unsupported.join('+');
+    (buckets[bucket] ??= []).push(name);
+    for (const tag of validation.unsupported) tagHits[tag] = (tagHits[tag] ?? 0) + 1;
+    assert.throws(
+      () => compileOpenWorkflowDocument(raw),
+      (err: unknown) => err instanceof WorkflowError && err.code === validation.issues[0]!.code,
+    );
+  }
+  assert.equal(adapted.length, 23);
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(buckets).map(([key, list]) => [key, list.length])),
+    {
+      'catch-retry': 1,
+      'catch-retry+use': 1,
+      export: 1,
+      'export+expression': 1,
+      expression: 7,
+      'expression+schedule': 2,
+      fork: 1,
+      invalid: 2,
+      listen: 10,
+      'listen+timeout': 1,
+      run: 15,
+      schedule: 1,
+      'schedule+set-expression': 1,
+      use: 6,
+      wait: 2,
+    },
+  );
+  assert.deepEqual(tagHits, {
+    'catch-retry': 2,
+    export: 2,
+    expression: 10,
+    fork: 1,
+    listen: 11,
+    run: 15,
+    schedule: 4,
+    'set-expression': 1,
+    timeout: 1,
+    use: 7,
+    wait: 2,
+  });
+  assert.deepEqual(buckets.invalid, [
+    'invalid__extra-property-in-call.json',
+    'invalid__two-tasks-in-one-item.json',
+  ]);
+  assert.deepEqual(buckets.listen?.includes('invalid__listen-any-until-any-until.json'), true);
+  for (const name of [
+    'call-http-query-parameters.json',
+    'conditional-task.json',
+    'switch-then-string.json',
+    'try-catch-then-directive.json',
+  ]) {
+    assert.ok(adapted.includes(name), name);
+  }
+});
+
+test('adapted official HTTP examples execute against a real loopback server', async () => {
+  await withServer({
+    '/v2/pet/404': { status: 404, body: { error: 'not found' } },
+    '/api': { status: 503, body: { error: 'unavailable' } },
+  }, async (captured, tools) => {
+    const query = await runFixture('call-http-query-parameters', { searchQuery: 'Luke' }, tools);
+    assert.equal(query.status, 'completed');
+    assert.deepEqual((query.output as Record<string, unknown>).query, { search: 'Luke' });
+    assert.equal(captured.at(-1)!.path, '/api/people/');
+    assert.equal(captured.at(-1)!.method, 'GET');
+
+    const headers = await runFixture('call-http-query-headers-expressions', { searchQuery: 'Leia' }, tools);
+    assert.equal(headers.status, 'completed');
+    assert.deepEqual((headers.output as Record<string, unknown>).query, { search: 'Leia' });
+    assert.deepEqual(
+      Object.entries(captured.at(-1)!.headers).filter(([key]) => key.toLowerCase() === 'accept'),
+      [['Accept', 'application/json']],
+    );
+
+    const outputHeaders = await runFixture('call-http-output-headers', { petId: 1 }, tools);
+    assert.equal(outputHeaders.status, 'completed');
+    const filtered = outputHeaders.output as Record<string, unknown>;
+    assert.equal(filtered.statusCode, 200);
+    assert.deepEqual((filtered.pet as Record<string, unknown>).path, '/v2/pet/1');
+    assert.ok(isPlain(filtered.headers));
+
+    const bearer = await runFixture('authentication-bearer-uri-format', { token: 'tkn-1' }, tools);
+    assert.equal(bearer.status, 'completed');
+    assert.equal((bearer.output as Record<string, unknown>).authorization, 'Bearer tkn-1');
+
+    const redirect = await runFixture('call-http-redirect', { searchQuery: 'R2' }, tools);
+    assert.equal(redirect.status, 'completed');
+    assert.equal(captured.at(-1)!.args.redirect, true);
+    assert.deepEqual((redirect.output as Record<string, unknown>).query, { search: 'R2' });
+
+    const single = await runFixture('do-single', { petId: 7 }, tools);
+    assert.equal(single.status, 'completed');
+    assert.equal((single.output as Record<string, unknown>).path, '/v2/pet/7');
+
+    const underage = await runFixture('conditional-task', { customer: { age: 17 }, bet: { amount: 5 } }, tools);
+    assert.equal(underage.status, 'failed');
+    assert.deepEqual(underage.fault, {
+      type: 'https://superbet-casinos.com/customer/access-forbidden',
+      title: 'Access Forbidden',
+      status: 400,
+      detail: null,
+    });
+    const adult = await runFixture('conditional-task', { customer: { age: 21 }, bet: { amount: 5 } }, tools);
+    assert.equal(adult.status, 'completed');
+    assert.deepEqual((adult.output as Record<string, unknown>).body, {
+      customer: { age: 21 },
+      bet: { amount: 5 },
+    });
+    assert.equal(adult.trace.some((entry) => entry.task === 'raiseErrorIfUnderage' && entry.status === 'skipped'), true);
+
+    const electronic = await runFixture('switch-then-string', { orderType: 'electronic' }, tools);
+    assert.equal(electronic.status, 'completed');
+    assert.deepEqual(electronic.output, { validate: true, status: 'fulfilled' });
+    const unknownOrder = await runFixture('switch-then-string', { orderType: 'other' }, tools);
+    assert.deepEqual(unknownOrder.output, { log: 'warn', message: "something's wrong" });
+
+    const emitted = await runFixture('emit', {}, tools);
+    assert.equal(emitted.status, 'completed');
+    assert.equal(emitted.events.length, 1);
+    assert.equal(emitted.events[0]!.type, 'com.petstore.order.placed.v1');
+    assert.equal(emitted.events[0]!.source, 'https://petstore.com');
+    assert.equal((emitted.events[0]!.data as Record<string, unknown>).items !== undefined, true);
+
+    const caught = await runFixture('try-catch', { petId: 404 }, tools);
+    assert.equal(caught.status, 'completed');
+    assert.deepEqual(caught.output, { petId: 404 });
+    const error = caught.context.error as Record<string, unknown>;
+    assert.equal(error.type, COMMUNICATION_ERROR);
+    assert.equal(error.status, 404);
+
+    const directive = await runFixture('try-catch-then-directive', {}, tools);
+    assert.equal(directive.status, 'completed');
+    assert.deepEqual(directive.output, { status: 'failed' });
+    assert.equal(directive.trace.some((entry) => entry.task === 'continueProcessing'), false);
+    assert.equal(directive.trace.some((entry) => entry.task === 'recordFailure' && entry.status === 'completed'), true);
+  });
+});
+
+test('adapted official function examples execute when hosts inject their tools', async () => {
+  const grpc = await runFixture('call-grpc', { user: { preferredDisplayName: 'Ada' } }, {
+    grpc: (args, ctx) => ({ args, input: ctx.input }),
+  });
+  assert.equal(grpc.status, 'completed');
+  const grpcArgs = (grpc.output as Record<string, unknown>).args as Record<string, unknown>;
+  assert.deepEqual(grpcArgs.arguments, { name: 'Ada' });
+
+  const asyncapi = await runFixture('call-asyncapi-publish', { pet: { id: 9 }, token: 't' }, {
+    asyncapi: (args) => ({ ok: args }),
+  });
+  assert.equal(asyncapi.status, 'completed');
+  const published = (asyncapi.output as Record<string, unknown>).ok as Record<string, unknown>;
+  assert.deepEqual(published.message, { payload: { petId: 9 } });
+  assert.deepEqual(published.authentication, { bearer: { token: 't' } });
+
+  const missing = await runFixture('call-openapi', {}, {});
+  assert.equal(missing.status, 'failed');
+  assert.equal(missing.fault!.type, WORKFLOW_ERRORS.TOOL_UNRESOLVED);
+});

@@ -1,0 +1,1 @@
+{"document": {"dsl": "1.1.0", "namespace": "test", "name": "set", "version": "0.1.0"}, "schedule": {"true": {"one": {"with": {"type": "org.open-workflow-specification.samples.events.trigger.v1"}}}}, "do": [{"initialize": {"set": {"startEvent": "${ $workflow.input[0] }"}}}]}

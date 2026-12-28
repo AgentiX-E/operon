@@ -1,0 +1,443 @@
+{
+ "commit": "65df6bbc0ce656ab843fa7146f9705ac81f28016",
+ "conversion": "Examples: YAML parsed with PyYAML 6.0.3 safe_load and serialized as JSON with no semantic edits; the three invalid fixtures come from .ci/validation/test/fixtures/invalid and are renamed with the invalid__ prefix. CTK feature files: byte-identical copies of ctk/features sources.",
+ "files": {
+  "ctk/branch.feature": {
+   "fixtureSha256": "94b872b0bb3b55c8d3f5cba5611d97f1dfdde7d71dcd8c8676a24f91e72c639c",
+   "sourcePath": "ctk/features/branch.feature",
+   "sourceSha256": "94b872b0bb3b55c8d3f5cba5611d97f1dfdde7d71dcd8c8676a24f91e72c639c"
+  },
+  "ctk/call.feature": {
+   "fixtureSha256": "a460c4e4231c3a33c0a8e2636072505b6c3aa3be0a61288bacbe4705d0ea7dee",
+   "sourcePath": "ctk/features/call.feature",
+   "sourceSha256": "a460c4e4231c3a33c0a8e2636072505b6c3aa3be0a61288bacbe4705d0ea7dee"
+  },
+  "ctk/data-flow.feature": {
+   "fixtureSha256": "6898e8681dd93d4e33c4c4fe5ecd33eba4c1d6a3620eec92ed4f6a4121562dff",
+   "sourcePath": "ctk/features/data-flow.feature",
+   "sourceSha256": "6898e8681dd93d4e33c4c4fe5ecd33eba4c1d6a3620eec92ed4f6a4121562dff"
+  },
+  "ctk/do.feature": {
+   "fixtureSha256": "18fb97235a176d5597628a229c20fcb55cf0b4da30ca640651eb4163dc85f128",
+   "sourcePath": "ctk/features/do.feature",
+   "sourceSha256": "18fb97235a176d5597628a229c20fcb55cf0b4da30ca640651eb4163dc85f128"
+  },
+  "ctk/emit.feature": {
+   "fixtureSha256": "5117b28765f6303499e1a2e945228df975b9a3055c8073fd664571e2db6ff087",
+   "sourcePath": "ctk/features/emit.feature",
+   "sourceSha256": "5117b28765f6303499e1a2e945228df975b9a3055c8073fd664571e2db6ff087"
+  },
+  "ctk/expression.feature": {
+   "fixtureSha256": "7f6b06555c929c3d3a61421fe3a99183541a09cffdf4c183bfc0cd40c7558f4e",
+   "sourcePath": "ctk/features/expression.feature",
+   "sourceSha256": "7f6b06555c929c3d3a61421fe3a99183541a09cffdf4c183bfc0cd40c7558f4e"
+  },
+  "ctk/flow.feature": {
+   "fixtureSha256": "8cabdb908c995a31e6e2365ab4a99265853a971ae6eeb3ef3ff5fbc9e6c8d718",
+   "sourcePath": "ctk/features/flow.feature",
+   "sourceSha256": "8cabdb908c995a31e6e2365ab4a99265853a971ae6eeb3ef3ff5fbc9e6c8d718"
+  },
+  "ctk/for.feature": {
+   "fixtureSha256": "586489aaa25f91256f0c7b90a66b25ab7215c596e22ec76f0b6155ae7fff8e4e",
+   "sourcePath": "ctk/features/for.feature",
+   "sourceSha256": "586489aaa25f91256f0c7b90a66b25ab7215c596e22ec76f0b6155ae7fff8e4e"
+  },
+  "ctk/raise.feature": {
+   "fixtureSha256": "44e2f0924cefa986f2d69d97e7cfa8479e85ed0f7fce2bb6fb2242c36eff417b",
+   "sourcePath": "ctk/features/raise.feature",
+   "sourceSha256": "44e2f0924cefa986f2d69d97e7cfa8479e85ed0f7fce2bb6fb2242c36eff417b"
+  },
+  "ctk/set.feature": {
+   "fixtureSha256": "55c57cead8f9ca0c75b737d7f7a11abe09e7ca0b87261a41f84184494ec0d944",
+   "sourcePath": "ctk/features/set.feature",
+   "sourceSha256": "55c57cead8f9ca0c75b737d7f7a11abe09e7ca0b87261a41f84184494ec0d944"
+  },
+  "ctk/switch.feature": {
+   "fixtureSha256": "de9994736b1c5931acb0e26b4ab10f759621fef620d9e83e07e8aa1755bf09d5",
+   "sourcePath": "ctk/features/switch.feature",
+   "sourceSha256": "de9994736b1c5931acb0e26b4ab10f759621fef620d9e83e07e8aa1755bf09d5"
+  },
+  "ctk/try.feature": {
+   "fixtureSha256": "bd0e3a05d84b50af4d8991bbd7fb1c27459ee1aced11dbe810b5ce8dba8e555c",
+   "sourcePath": "ctk/features/try.feature",
+   "sourceSha256": "bd0e3a05d84b50af4d8991bbd7fb1c27459ee1aced11dbe810b5ce8dba8e555c"
+  },
+  "examples/accumulate-room-readings.json": {
+   "fixtureSha256": "37550a843795fbe09ef0e122d25f5d71789f37e91909ea396d142337efb65d32",
+   "sourcePath": "examples/accumulate-room-readings.yaml",
+   "sourceSha256": "18363e6e31b3e0a2059ebfe0171a3dfa2415d9a19654acf0f908ea17e9696323"
+  },
+  "examples/authentication-bearer-uri-format.json": {
+   "fixtureSha256": "712e87d0668e1405b2f1eadc6bb5eaf7db30aa67c63cc639a523154a6c88c37a",
+   "sourcePath": "examples/authentication-bearer-uri-format.yaml",
+   "sourceSha256": "2bdd31a273ad6a0cbf324360d679fdf2ae666ce1cfb9a97a2db27573fa1063cc"
+  },
+  "examples/authentication-bearer.json": {
+   "fixtureSha256": "4f7665fbefadbfcd478e10c11bc23b8be7e6a3ae19ff40f3926b1ac5f631f851",
+   "sourcePath": "examples/authentication-bearer.yaml",
+   "sourceSha256": "51f3099a5b1066e359d976688780521d3d72cf9c0ed88463d2977e41649d1e7f"
+  },
+  "examples/authentication-oauth2-secret.json": {
+   "fixtureSha256": "d0fbe61eeebf40c3361cfc6be8df85709031a06ef1d798e78503b64476936264",
+   "sourcePath": "examples/authentication-oauth2-secret.yaml",
+   "sourceSha256": "b437cb6f8eb94a1fd6282f10e995f4f452cdf7f6c25c2e9ad624dffca79e8fc7"
+  },
+  "examples/authentication-oauth2.json": {
+   "fixtureSha256": "29467f83d7ea8a130a456d321a091a93feb639f921cebfd2945f5552c78e06d1",
+   "sourcePath": "examples/authentication-oauth2.yaml",
+   "sourceSha256": "d78d9a3f2da435cf7b0422e43dff98b5403a423337477abb7f229e1b3dd60203"
+  },
+  "examples/authentication-oidc-secret.json": {
+   "fixtureSha256": "880414e9c4140e4b267964237e0fd54a395a599c23c9c84ab2b18ba99ef4d0ac",
+   "sourcePath": "examples/authentication-oidc-secret.yaml",
+   "sourceSha256": "5e402880b37c76c1d0885d221c4260efcd15161645c5211f5338c796c295ac1b"
+  },
+  "examples/authentication-oidc.json": {
+   "fixtureSha256": "52fbb597da9bb231a36caeaa8864969786ed1b393d8d819b5b2153c05b1e06c4",
+   "sourcePath": "examples/authentication-oidc.yaml",
+   "sourceSha256": "144c3f09ff9a439cfe9bbb43458608472b5d733e25c7d9f3d9ce3bcffdba5534"
+  },
+  "examples/authentication-reusable.json": {
+   "fixtureSha256": "1c4cdf8536f173e487460e41289ee1ecb2b66aeef91c75647a682db967ad8397",
+   "sourcePath": "examples/authentication-reusable.yaml",
+   "sourceSha256": "b563105408dbcda0ffc61648ab0f5073144ba3bbf8908537311ee4d0e6e15f11"
+  },
+  "examples/call-asyncapi-publish.json": {
+   "fixtureSha256": "2e14b2cf1edbb262b9c0b00771c57f3e3f10bde34528d10802bdf15266dafe75",
+   "sourcePath": "examples/call-asyncapi-publish.yaml",
+   "sourceSha256": "280de1326b159f755b572e68dff9e6fda5054db0d37a0e60b501980b118ca7bd"
+  },
+  "examples/call-asyncapi-subscribe-consume-amount.json": {
+   "fixtureSha256": "57bfab2623109a0c122a9db64dfb579f0b388419c90a57e62e882e323fc89cde",
+   "sourcePath": "examples/call-asyncapi-subscribe-consume-amount.yaml",
+   "sourceSha256": "ce5d825167420a10e4c2bb050cbeff730952018901283896c50055675277318f"
+  },
+  "examples/call-asyncapi-subscribe-consume-forever-foreach.json": {
+   "fixtureSha256": "7ac2c8627179a70f910bd16673b226fb26f09d92b44abf478252b939a4d15fae",
+   "sourcePath": "examples/call-asyncapi-subscribe-consume-forever-foreach.yaml",
+   "sourceSha256": "a0f6d02be2706d97dfcf0cb609ab88e53b337e1d85a9fc00782afd56239a33df"
+  },
+  "examples/call-asyncapi-subscribe-consume-until.json": {
+   "fixtureSha256": "5b3eb5b42213c0158f652befa455b59fe0ca71f96f944a5e0d5358a756d098be",
+   "sourcePath": "examples/call-asyncapi-subscribe-consume-until.yaml",
+   "sourceSha256": "380de8e71a930d6522e75c8ddfaee7fb9a22c623d34e390967f3416b0967cfac"
+  },
+  "examples/call-asyncapi-subscribe-consume-while.json": {
+   "fixtureSha256": "aa34def953ba81d4ab51b8dda12ebe738671cc7fd8b0308eb3c1dac8de408a53",
+   "sourcePath": "examples/call-asyncapi-subscribe-consume-while.yaml",
+   "sourceSha256": "dfaa3d29af5312e2d8001caea46e544c4b78f6791d4a664eebe37439f78f8b12"
+  },
+  "examples/call-custom-function-cataloged.json": {
+   "fixtureSha256": "af23feb3932dc669c993fc1369e5d665f6f7187edc247ce3c7d4f9fa6acfc465",
+   "sourcePath": "examples/call-custom-function-cataloged.yaml",
+   "sourceSha256": "fb987e58d5fe7550e74e1ed604cd51f45db0c9da00b32477155a513749b1ab12"
+  },
+  "examples/call-custom-function-inline.json": {
+   "fixtureSha256": "e614aa287923e79323b24e32349833a58a96a10c4bae23e479cc5fc28a796db8",
+   "sourcePath": "examples/call-custom-function-inline.yaml",
+   "sourceSha256": "54f573eeea7ba756cd3cfa45a05860e031a756ba30a533f28c7766c7c65a3a91"
+  },
+  "examples/call-grpc.json": {
+   "fixtureSha256": "294e16a7ed2b526c356dacea1ebe91ec6a3b981a94f2bde70d76defebf985b62",
+   "sourcePath": "examples/call-grpc.yaml",
+   "sourceSha256": "c01e344e8d72f1aa4256d3d710dfff9b7d9c55a9e9e41d31798b43680632fd74"
+  },
+  "examples/call-http-endpoint-interpolation-shorthand.json": {
+   "fixtureSha256": "24ef16362d6d9f1dd9d1951114305330f4742e27bdf0340e907383affa2f7603",
+   "sourcePath": "examples/call-http-endpoint-interpolation-shorthand.yaml",
+   "sourceSha256": "41c32a9f6048e2cf347082fae5629de3d5c9b18a0d30782d7316daed7a2523d9"
+  },
+  "examples/call-http-endpoint-interpolation.json": {
+   "fixtureSha256": "9d96c286d8f516916216914c34a62ff815b1af9fa4a6c7e9b45d7307cb8469d3",
+   "sourcePath": "examples/call-http-endpoint-interpolation.yaml",
+   "sourceSha256": "2f56da7d54c4612af886f4ecf97698e33d7c243c296634157dc32986312a6c8a"
+  },
+  "examples/call-http-output-headers.json": {
+   "fixtureSha256": "50b3aea1cea3d92a13f482d2e0d1c72d7535f1374979a90992cab443c1c82e12",
+   "sourcePath": "examples/call-http-output-headers.yaml",
+   "sourceSha256": "1d10b3733715415072f8806aa4b04c39d815a8bb1d2aec69f0cc1ce0b81d7193"
+  },
+  "examples/call-http-query-headers-expressions.json": {
+   "fixtureSha256": "eb4ddf11eab417856409d3b0b463760346d51b6c6169e19f02a13aef9d4cd8c8",
+   "sourcePath": "examples/call-http-query-headers-expressions.yaml",
+   "sourceSha256": "c21338b53f11da43721d53ee7fcc2af11c1dda3ed77422f35e1fe3a581ee2f0c"
+  },
+  "examples/call-http-query-parameters.json": {
+   "fixtureSha256": "dffb0c0c483d0840454c15dae3d19372d5f4354d9770d03c07864cdaa0fc9511",
+   "sourcePath": "examples/call-http-query-parameters.yaml",
+   "sourceSha256": "048e15b8c049d02ac7bd28e6611c0249accd3ab61e9a862d46da7fdf132d8931"
+  },
+  "examples/call-http-redirect.json": {
+   "fixtureSha256": "b496905fb692b1ceecd86a68773782b9781cf704e28cb281b70662978b365b2b",
+   "sourcePath": "examples/call-http-redirect.yaml",
+   "sourceSha256": "be0c4b380ca895b19250e798bb6f3a8776379f0f9739571f154f57234ffa1f9f"
+  },
+  "examples/call-mcp.json": {
+   "fixtureSha256": "a14f12e78e5e4cf5752c68002b90af111fd904ec281992f7065c91d624a05dd7",
+   "sourcePath": "examples/call-mcp.yaml",
+   "sourceSha256": "98c9713e2333c49070e640052189675cc118dc0ad24042c778b60b83daf72e59"
+  },
+  "examples/call-openapi-redirect.json": {
+   "fixtureSha256": "fe6313e7f3c51c0a3986a660dfa17353836e8bce8e9b8431184993ce6399a4ca",
+   "sourcePath": "examples/call-openapi-redirect.yaml",
+   "sourceSha256": "33f05ba1d1ebf3b0d36f847d3b6161e1430b9053071397259864cd509149157a"
+  },
+  "examples/call-openapi.json": {
+   "fixtureSha256": "bbb8f5e8217067cf1a3f677ff8171867d24f9c4d2c6aeb8ca6388f4fa67123d1",
+   "sourcePath": "examples/call-openapi.yaml",
+   "sourceSha256": "7c4bf5966d73f8acddc45916a8b0bb0c533eca2e06f2face45a2f76a33c27597"
+  },
+  "examples/conditional-task.json": {
+   "fixtureSha256": "bca2bcebfea3c6cefaefda6559e755e19378653e9ab905175763a2299e09ceb6",
+   "sourcePath": "examples/conditional-task.yaml",
+   "sourceSha256": "5d2e1b9534cfa034a97a3b29829cc042658bb4fea0c9094aea183cd94c093856"
+  },
+  "examples/do-multiple.json": {
+   "fixtureSha256": "4cdf8b0c63fbcb42eac7fa5b44d246187e597e93d72b2bebe70047c825bb6479",
+   "sourcePath": "examples/do-multiple.yaml",
+   "sourceSha256": "fc4414b6917a212f4c1aa4a24998fca0d85c544210e2db58ed77f1a8807ef5cd"
+  },
+  "examples/do-single.json": {
+   "fixtureSha256": "24ef16362d6d9f1dd9d1951114305330f4742e27bdf0340e907383affa2f7603",
+   "sourcePath": "examples/do-single.yaml",
+   "sourceSha256": "41c32a9f6048e2cf347082fae5629de3d5c9b18a0d30782d7316daed7a2523d9"
+  },
+  "examples/emit.json": {
+   "fixtureSha256": "f59b91b42d1d25d25a0d0afd7a3ee5a6381768430c816239706e3c2fff75dddf",
+   "sourcePath": "examples/emit.yaml",
+   "sourceSha256": "226d0be1189419eefccd9443db87abba3a34ed82cf673a5b4fdf596969cdee22"
+  },
+  "examples/for-inline-array.json": {
+   "fixtureSha256": "f7d3b53ae6f3b6673fe5c2a74a52c3b1c5ee4200504600dc06c6d44662cbd9e1",
+   "sourcePath": "examples/for-inline-array.yaml",
+   "sourceSha256": "d616bda064d4929130e27d94a7f76af8250891ce030bd1ea1fe0a679c1890f3f"
+  },
+  "examples/for-inline-primitive-array.json": {
+   "fixtureSha256": "d1aa5594eb676f715fb66ad67fbf223158908d42bd192cf4d1c701420004fba6",
+   "sourcePath": "examples/for-inline-primitive-array.yaml",
+   "sourceSha256": "2f5da80dc1d1e6d1ace2975e851be5a1ea7efba9b91d7f4f0f9904e60ee5664d"
+  },
+  "examples/for.json": {
+   "fixtureSha256": "91a4bdfee4c9a43e4a7c619404ae91d5674dcb7a31620aec733f37588faa7570",
+   "sourcePath": "examples/for.yaml",
+   "sourceSha256": "a9b639fe1250013889ccd8047f457c4d47378afc3b00f585d915eaaee3e5a83b"
+  },
+  "examples/fork.json": {
+   "fixtureSha256": "051dfea154bdfba33884e2dd4b4bb07cbcae1444654ca156313fab8d16d381c5",
+   "sourcePath": "examples/fork.yaml",
+   "sourceSha256": "ff8538d89f5bd0b75167453531a0a0497294c31915afc49eddcdcd49b725a279"
+  },
+  "examples/invalid__extra-property-in-call.json": {
+   "fixtureSha256": "a7a7596b61a3aa00a00feead4d73a1e12e7ccc7499287dd19a78d63e66a908c9",
+   "sourcePath": ".ci/validation/test/fixtures/invalid/extra-property-in-call.yaml",
+   "sourceSha256": "53895afa8db0ef74e13aafd096ff00b649b66262696032d127b3b08b9e09aa1c"
+  },
+  "examples/invalid__listen-any-until-any-until.json": {
+   "fixtureSha256": "d89fb40b546d72eacbc559be4910d000cae22c944d42cf7ab9fb909a4dde5d1a",
+   "sourcePath": ".ci/validation/test/fixtures/invalid/listen-any-until-any-until.yaml",
+   "sourceSha256": "088de787a2bfcd70ad29f8d4f285f5157bc53fef893cb8c049c86970661a26b3"
+  },
+  "examples/invalid__two-tasks-in-one-item.json": {
+   "fixtureSha256": "06d6a48270b6af077db60a21b62a8004725dda2eb1dd325117ed9bc6e0e31dfe",
+   "sourcePath": ".ci/validation/test/fixtures/invalid/two-tasks-in-one-item.yaml",
+   "sourceSha256": "54f87847a0d399d4c8d8599c480e5fb5cc7569f33e7e41eee7c806553635877f"
+  },
+  "examples/listen-to-all.json": {
+   "fixtureSha256": "d13c16c592cfa888553b268a99211c80a014426f9d7c6167496dedc1dcc858ae",
+   "sourcePath": "examples/listen-to-all.yaml",
+   "sourceSha256": "311276e2ad24d5f6e2a1adbd83e8ec12e90ae047ec0d89edffbdadd5f8736677"
+  },
+  "examples/listen-to-all_read-envelope.json": {
+   "fixtureSha256": "2493ffc46691af1e7c6d670d53a9f8ffee9e103cfe8d321dabbd5141a18b1da7",
+   "sourcePath": "examples/listen-to-all read-envelope.yaml",
+   "sourceSha256": "937640e46e76ccb0bb447a37aa731402f7c453d150af201c03b636fc42f160d4"
+  },
+  "examples/listen-to-any-filter.json": {
+   "fixtureSha256": "e72085a8cb1ddb3be9759f1ced8ac107a32bf36f6163c525c153374d9ad6effc",
+   "sourcePath": "examples/listen-to-any-filter.yaml",
+   "sourceSha256": "ace29418548375718fa61fc66d767fd7bc7835a57765c9679e41e60c3724e663"
+  },
+  "examples/listen-to-any-forever-foreach.json": {
+   "fixtureSha256": "5cf587da3aab3a30f2b7caf7ad5f1253c1c42067e58868220a0d302c62ecd384",
+   "sourcePath": "examples/listen-to-any-forever-foreach.yaml",
+   "sourceSha256": "0d294d73bcad2808123538a7f5a9a623bb70189baf751a06e5ef039cb51c3a6a"
+  },
+  "examples/listen-to-any-until-condition.json": {
+   "fixtureSha256": "9d031c87dd8003be21cdebc09ac44402b7d2644a5a59223bd3f489569b700bd1",
+   "sourcePath": "examples/listen-to-any-until-condition.yaml",
+   "sourceSha256": "4d7642cc80c59481bd0414b2c3d76201da4a37a7c4f5d060d6b942363a7e7cc7"
+  },
+  "examples/listen-to-any-until-consumed.json": {
+   "fixtureSha256": "e3cf9841278c653573137f201214ab4db4819ca31a006c1e9b7a24d6fc3cd9f2",
+   "sourcePath": "examples/listen-to-any-until-consumed.yaml",
+   "sourceSha256": "3fa0b4a22003dafdae1d2a12d0dd5423ce0c528bea34b658e12d01abe1565d4d"
+  },
+  "examples/listen-to-any.json": {
+   "fixtureSha256": "cca2cc777fe26d512e0876752b06f627f97f39725402e80b1ffb31cdfd1cf3e5",
+   "sourcePath": "examples/listen-to-any.yaml",
+   "sourceSha256": "dd4bb903024b7bb1e677dba3de262a7fbe705531c17f8ab168b479c09f6b322f"
+  },
+  "examples/listen-to-one.json": {
+   "fixtureSha256": "fb2ea4c34ad5c6de305cadb96d9ddc886d35da125d772d76a22252cf9c12c112",
+   "sourcePath": "examples/listen-to-one.yaml",
+   "sourceSha256": "25f2aaea6d3a352766be884d2f20d38a481f3b25e95328798a8980a31e42d99f"
+  },
+  "examples/mock-service-extension.json": {
+   "fixtureSha256": "31bc24a8f151e9e070739f0911d22a4afd00430e33a19f7ec6c22e5398506061",
+   "sourcePath": "examples/mock-service-extension.yaml",
+   "sourceSha256": "9f8f31690a344856ecba50a532df680820561960f03466822131ad6d44a90470"
+  },
+  "examples/raise-inline.json": {
+   "fixtureSha256": "d75077eba1038cbdf685a752bd551ed4f5bdfbcd2bd0ce32f9649b4a3e27260d",
+   "sourcePath": "examples/raise-inline.yaml",
+   "sourceSha256": "a219dad2b5a495748c8ca9a034e0327805920dd6943cc4ef5f61952b88575c8e"
+  },
+  "examples/raise-reusable.json": {
+   "fixtureSha256": "83f2d2c852c1d060d597dd90e3f6ddd940a88d6714ac3bfad5221f548ee0ef57",
+   "sourcePath": "examples/raise-reusable.yaml",
+   "sourceSha256": "67ec53d3d75efca14de7b449e292ae60349171df3340e4d134e7f7ca6fdc6ac9"
+  },
+  "examples/run-container-cleanup-always.json": {
+   "fixtureSha256": "fd097308ae759a3fdd2ec0f96e886058e68965bc5ddc29341e253462c26ed254",
+   "sourcePath": "examples/run-container-cleanup-always.yaml",
+   "sourceSha256": "283845a85d2d20e695e1a2d7d03ff7a448b4db243db842ee51dbe64f3d19ec8c"
+  },
+  "examples/run-container-cleanup-eventually.json": {
+   "fixtureSha256": "e445c4d9fe674624b8d189f259230f684a1efa59e2b2598a5f0c2ce63a91da95",
+   "sourcePath": "examples/run-container-cleanup-eventually.yaml",
+   "sourceSha256": "50ec96075e7ac36ebff42f21478ebe22f07c60b0d4b04b7e38020fc380e48a6f"
+  },
+  "examples/run-container-stdin-and-arguments.json": {
+   "fixtureSha256": "27d28300e6ba670cb64b15085b066536bdad0d2d29bccecc8be6e0a4d254e44a",
+   "sourcePath": "examples/run-container-stdin-and-arguments.yaml",
+   "sourceSha256": "cdabbd14bafcafd07651c28e6a602225cd0eee8893611c22e60771d6f92f5977"
+  },
+  "examples/run-container-with-name.json": {
+   "fixtureSha256": "36d7f506ef3700f6b425248f5ecb15578739d67595fcea37f8474b343a05101f",
+   "sourcePath": "examples/run-container-with-name.yaml",
+   "sourceSha256": "16797d8cc39d7ceb6423ecb814f16fec6ad8d78a5ec1e68c2faa91afd947777e"
+  },
+  "examples/run-container-with-pull-policy.json": {
+   "fixtureSha256": "88ac164d97189731762bc3cc775dcf930531d1a150878e01cf3c4bf34c031a4a",
+   "sourcePath": "examples/run-container-with-pull-policy.yaml",
+   "sourceSha256": "a3ce61e7dc8736a1ac7cc52a61abadf6c6b9306aa9a28cfd7c1e08082a564e43"
+  },
+  "examples/run-container.json": {
+   "fixtureSha256": "3124d5333b096c28240f56e6e9f188df09ade12a14ef52e1ed37d2f4d0254a0d",
+   "sourcePath": "examples/run-container.yaml",
+   "sourceSha256": "a59e8f88431dcc8dcfc323f39113dbbf88e156468572261e05e8e48bcbffb47e"
+  },
+  "examples/run-return-all.json": {
+   "fixtureSha256": "9f867d5d1cac622c5ebf0a68f45cda6d6093ec29c2750a9afe6803d0ccba2ce8",
+   "sourcePath": "examples/run-return-all.yaml",
+   "sourceSha256": "21bdc5e5fc49970ac4ed94b3d7f5414e4e5e171d3abca43cb016660720bf3e3c"
+  },
+  "examples/run-return-code.json": {
+   "fixtureSha256": "0e4825a1f5025a7b470ce8c694c4f68fd94bc66c0874c6d43b3c13a7ecc1acb9",
+   "sourcePath": "examples/run-return-code.yaml",
+   "sourceSha256": "b6c575741d2ca387dae17b00403550728b0650e43e93ed90d96ee6aa87d776aa"
+  },
+  "examples/run-return-none.json": {
+   "fixtureSha256": "4dcffa3568cadec170cf3b01d48a73bed54ec3ccf09ece5e07906b4d7898be92",
+   "sourcePath": "examples/run-return-none.yaml",
+   "sourceSha256": "4ae723cdab56a1d5b4e14630db0dba9abdc7c21aace9ae20c7358a7537223fc7"
+  },
+  "examples/run-return-stderr.json": {
+   "fixtureSha256": "d2c51cdb6d02285fa8e578d81f542e80eceda2dd79948b07fdfef3d7f793b017",
+   "sourcePath": "examples/run-return-stderr.yaml",
+   "sourceSha256": "dfe5a32403754d029f3d82d4ea6448324104002da126127f5fee734ee47ed7c0"
+  },
+  "examples/run-script-with-arguments.json": {
+   "fixtureSha256": "5f52817f20225da96f6874dcc0d09945136a8e88773b76f8c2970f4a25924beb",
+   "sourcePath": "examples/run-script-with-arguments.yaml",
+   "sourceSha256": "03d72d0c2b4b18afeef723d35d12606b1bcc38142fe1549767a1b2ae3bfc2cb7"
+  },
+  "examples/run-script-with-stdin-and-arguments.json": {
+   "fixtureSha256": "3c6721d913c7e937f527270229f2a7dbf663d396156f32489e38d226077e01d5",
+   "sourcePath": "examples/run-script-with-stdin-and-arguments.yaml",
+   "sourceSha256": "e1b3931a67b29d14d12584ec7ce33d09d2e995c7c331c07cbc0207050108306a"
+  },
+  "examples/run-shell-external-script.json": {
+   "fixtureSha256": "0527a7af57c9ad9a5bee6e4842d1c6a7582cf8c83560415fa19810264f2aff92",
+   "sourcePath": "examples/run-shell-external-script.yaml",
+   "sourceSha256": "a2391c105089ec198580f8258f4f21538fcb3c0991972f8e8530df7c6486b033"
+  },
+  "examples/run-shell-stdin-and-arguments.json": {
+   "fixtureSha256": "ec95ca52d8846372ea3cd842e1ece924f498c7e27c8d398f45032c87856616a1",
+   "sourcePath": "examples/run-shell-stdin-and-arguments.yaml",
+   "sourceSha256": "7d59eda747ac550d2a89d7b0701043dbb693ce465a6599f0021ceb6fd276926a"
+  },
+  "examples/run-subflow.json": {
+   "fixtureSha256": "ae9256e593819f2f460fa3ed3d57b67ea4e292db0c81a4047ace84c4ce876674",
+   "sourcePath": "examples/run-subflow.yaml",
+   "sourceSha256": "4c3963d8d4c0df3019631eb2f425e587dc8ec010cb3c85d08a47e70a8a293d11"
+  },
+  "examples/schedule-cron.json": {
+   "fixtureSha256": "d773ec13bfd4393429ab79350d325e084055b0aa0e251e042a19d5dd1ce17762",
+   "sourcePath": "examples/schedule-cron.yaml",
+   "sourceSha256": "92d5a5ecbfcbd006f27adfa44af629fce47f0e77ae089cd8628908bf3a40b2bd"
+  },
+  "examples/schedule-event-driven.json": {
+   "fixtureSha256": "4cd4635088818c660193d2dcfacb3c13ccd1b6139d48b164c4f03a072bd04958",
+   "sourcePath": "examples/schedule-event-driven.yaml",
+   "sourceSha256": "a88be79e5d630112efde2755085171d4f7e3d9bd7cf337b807017aef38c23b79"
+  },
+  "examples/set-expression.json": {
+   "fixtureSha256": "632b488f7fe088d24f4aa34bcaf534a8dbc2f6e7332e4455409c368741191b43",
+   "sourcePath": "examples/set-expression.yaml",
+   "sourceSha256": "69bc3d9fa11e9e6c37af52eac27565251ad2c6a3d1a5c231a21f475be651494b"
+  },
+  "examples/set.json": {
+   "fixtureSha256": "e11dbaed10eb6902ed1007f57d11156d86b27c44a5ccbf23c1fbd008341cea10",
+   "sourcePath": "examples/set.yaml",
+   "sourceSha256": "48e2622208492488f58665e6470ab39ab6e8bbfac21c0af193f3d56ce2eab431"
+  },
+  "examples/star-wars-homeworld.json": {
+   "fixtureSha256": "7200b6c4449a8f1d00835d8953310b6e05831ed2ec2e67feb2b09b96bba55a83",
+   "sourcePath": "examples/star-wars-homeworld.yaml",
+   "sourceSha256": "66ea5b3445afb2c2deef4e6d12b87f16129877ace770a0de6edf8810e1a515ff"
+  },
+  "examples/switch-then-string.json": {
+   "fixtureSha256": "000a8a59e8ae3eb23ce82e1afd6b11f51481150f58769e5f359c7b63318c62c0",
+   "sourcePath": "examples/switch-then-string.yaml",
+   "sourceSha256": "6f24cb389767af8db819b65815ae155e401f411aa5e3dc3d57822b1b36c2292d"
+  },
+  "examples/try-catch-retry-inline.json": {
+   "fixtureSha256": "d4ca3cc52db9d294922d45b83c6e4578047033f88b8e93400b470c0b91828f72",
+   "sourcePath": "examples/try-catch-retry-inline.yaml",
+   "sourceSha256": "b2c81e5f7e27ac2a258c432c27ea5cd9688c297188e5183292838dd9d60aab22"
+  },
+  "examples/try-catch-retry-reusable.json": {
+   "fixtureSha256": "909f76fc0f312dc3b1988e34a9a3686e7412ad42d27b2ee72c3db0bfdc9e7411",
+   "sourcePath": "examples/try-catch-retry-reusable.yaml",
+   "sourceSha256": "0f55ae015a556e3ca4f56524282c22b0238efb1fe4ac62f5ce3fb5a5a80cb271"
+  },
+  "examples/try-catch-then-directive.json": {
+   "fixtureSha256": "888a2be6d45a560f197f31cd834a94b9535c3e1dab84966cb1ce6756a33fe711",
+   "sourcePath": "examples/try-catch-then-directive.yaml",
+   "sourceSha256": "c455a2d01dbd870f0ad422a90e118565919b915701ba5d1fc577634fa74c2a7e"
+  },
+  "examples/try-catch-then.json": {
+   "fixtureSha256": "e3e40eeb4101a1edf1d553cb7c4e3126b0a9835e7f80ada084f60829ac1701b3",
+   "sourcePath": "examples/try-catch-then.yaml",
+   "sourceSha256": "73c9760d2d56220a9468056130e2c0af5a8aa6fd3f535564e9349c1d65918629"
+  },
+  "examples/try-catch.json": {
+   "fixtureSha256": "21a8dd3aeab8eacf6d030ffbf6c7cbe5b2ee916282f22e1652770eae91f4be75",
+   "sourcePath": "examples/try-catch.yaml",
+   "sourceSha256": "8583374603cc45b74aaaa44cc6be6336e667837c26ab47ae80f6dfbd657a4df5"
+  },
+  "examples/wait-duration-inline.json": {
+   "fixtureSha256": "ba57d9cb91036980a68382634c1bc8ad93b41a36a0f139cdedc2cbaadb8d96b7",
+   "sourcePath": "examples/wait-duration-inline.yaml",
+   "sourceSha256": "34c74949974c143117b0684d79e8faa35e7f9d4a2380d6dc107a00b0886a8052"
+  },
+  "examples/wait-duration-iso8601.json": {
+   "fixtureSha256": "99f06bced25f7387b496db7444c13d6137e007c522e5eaf65586bc82a2aa5cfb",
+   "sourcePath": "examples/wait-duration-iso8601.yaml",
+   "sourceSha256": "04750c33bdee6316a82cb3dd423d51744e3c716127ee2af7398c81b584f64981"
+  }
+ },
+ "retrieved": "2026-12-28",
+ "source": "https://github.com/open-workflow-specification/specification"
+}

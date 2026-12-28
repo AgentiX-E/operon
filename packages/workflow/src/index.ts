@@ -81,4 +81,15 @@ export type {
   ArazzoWorkflowBinding, ArazzoWorkflowBindingOptions, OpenWorkflowRunOptions, OpenWorkflowRunResult,
   OpenWorkflowTransportOptions,
 } from './interop.js';
+export {
+  OWS_VERSION, OWS_SCHEMA, OWS_DEFAULTS, OWS_SUPPORTED_KINDS, OWS_UNSUPPORTED_KINDS,
+  validateOpenWorkflowDocument, compileOpenWorkflowDocument, runOpenWorkflowDocument,
+} from './ows.js';
+export type {
+  OwsArrayValue, OwsBinaryExpr, OwsBinaryOp, OwsCallTask, OwsCatch, OwsCompiled, OwsDoTask,
+  OwsDocumentInfo, OwsEmitTask, OwsEvent, OwsExpr, OwsFault, OwsFlow, OwsForTask, OwsIssue,
+  OwsLiteralExpr, OwsNotExpr, OwsObjectValue, OwsPathBase, OwsPathExpr, OwsRaiseTask,
+  OwsRunOptions, OwsRunResult, OwsSetTask, OwsSwitchCase, OwsSwitchTask, OwsTask, OwsTaskBase,
+  OwsTraceEntry, OwsTryTask, OwsValidation, OwsValue,
+} from './ows.js';
 
