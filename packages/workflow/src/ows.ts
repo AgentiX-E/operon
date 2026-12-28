@@ -7,7 +7,7 @@
 // the supported subset are reported with `E_WORKFLOW_OWS_UNSUPPORTED` and a
 // stable feature tag, so conformance coverage is counted rather than guessed:
 //
-//   supported kinds : call, do, emit, for, fork, raise, set, switch, try, wait
+//   supported kinds : call, do, emit, for, fork, raise, run, set, switch, try, wait
 //   flow directives : continue, exit, end, <task name in the same scope>
 //   expressions     : jq stream subset -- paths, `[]` iteration, literals,
 //                     string interpolation, object/array constructors, pipes,
@@ -22,6 +22,13 @@
 // out-of-range index yields JSON null rather than a fault. Every task is
 // counted against a step budget so a jump cycle fails with a named error.
 
+import { randomUUID } from 'node:crypto';
+import { createProcessRuntime } from './ows-process.js';
+import type {
+  OwsContainerCleanup, OwsProcessOverrides, OwsProcessResult, OwsProcessRuntime, OwsPullPolicy,
+  OwsScriptLanguage,
+} from './ows-process.js';
+import { isScriptArgumentName } from './ows-process.js';
 import { WorkflowError, WORKFLOW_ERRORS } from './errors.js';
 import { canonical, hash } from './hash.js';
 import { getOwn, setOwn } from './own.js';
@@ -30,8 +37,8 @@ import type { FunctionRegistry, GlobalFunction } from './types.js';
 export const OWS_VERSION = '1.1.0';
 export const OWS_SCHEMA = 'operon.workflow.ows-document/v1';
 export const OWS_DEFAULTS = Object.freeze({ maxSteps: 10000 });
-export const OWS_SUPPORTED_KINDS = Object.freeze(['call', 'do', 'emit', 'for', 'fork', 'raise', 'set', 'switch', 'try', 'wait'] as const);
-export const OWS_UNSUPPORTED_KINDS = Object.freeze(['listen', 'run'] as const);
+export const OWS_SUPPORTED_KINDS = Object.freeze(['call', 'do', 'emit', 'for', 'fork', 'raise', 'run', 'set', 'switch', 'try', 'wait'] as const);
+export const OWS_UNSUPPORTED_KINDS = Object.freeze(['listen'] as const);
 
 export interface OwsIssue {
   readonly path: string;
@@ -221,10 +228,54 @@ export interface OwsForkTask extends OwsTaskBase {
   readonly compete: boolean;
   readonly branches: readonly OwsTask[];
 }
+export interface OwsRunContainerSpec {
+  readonly image: string;
+  readonly name: OwsValue | null;
+  readonly command: string | null;
+  readonly arguments: readonly string[];
+  readonly stdin: OwsValue | null;
+  readonly environment: readonly (readonly [string, OwsValue])[];
+  readonly ports: readonly (readonly [string, string])[];
+  readonly volumes: readonly (readonly [string, string])[];
+  readonly pullPolicy: OwsPullPolicy;
+  readonly cleanup: OwsContainerCleanup;
+  readonly cleanupAfterMs: number;
+}
+export interface OwsRunScriptSpec {
+  readonly language: OwsScriptLanguage;
+  readonly code: string;
+  readonly stdin: OwsValue | null;
+  readonly arguments: readonly (readonly [string, OwsValue])[];
+  readonly environment: readonly (readonly [string, OwsValue])[];
+}
+export interface OwsRunShellSpec {
+  readonly command: string;
+  readonly stdin: OwsValue | null;
+  readonly arguments: readonly string[];
+  readonly directory: string | null;
+  readonly environment: readonly (readonly [string, OwsValue])[];
+}
+export interface OwsRunWorkflowSpec {
+  readonly namespace: string;
+  readonly name: string;
+  readonly version: string;
+  readonly input: OwsValue | null;
+}
+export type OwsRunReturn = 'stdout' | 'stderr' | 'code' | 'all' | 'none';
+export interface OwsRunTask extends OwsTaskBase {
+  readonly kind: 'run';
+  readonly form: 'container' | 'script' | 'shell' | 'workflow';
+  readonly container: OwsRunContainerSpec | null;
+  readonly script: OwsRunScriptSpec | null;
+  readonly shell: OwsRunShellSpec | null;
+  readonly workflow: OwsRunWorkflowSpec | null;
+  readonly awaitCompletion: boolean;
+  readonly returnMode: OwsRunReturn;
+}
 export type OwsTask =
   | OwsSetTask | OwsCallTask | OwsDoTask | OwsSwitchTask
   | OwsTryTask | OwsForTask | OwsEmitTask | OwsRaiseTask
-  | OwsWaitTask | OwsForkTask;
+  | OwsWaitTask | OwsForkTask | OwsRunTask;
 
 export interface OwsDocumentInfo {
   readonly dsl: string;
@@ -288,6 +339,16 @@ export interface OwsRunOptions {
    * never enter the workflow context, trace, events, output or faults.
    */
   readonly secrets?: Readonly<Record<string, unknown>>;
+  /** Process runtime overrides for `run` tasks; defaults to host shell/scripts and Docker. */
+  readonly processes?: OwsProcessOverrides;
+  /** Resolver for `run.workflow` child documents; absent means child workflows are unresolved. */
+  readonly resolveWorkflow?: (reference: OwsWorkflowReference) => OwsCompiled | unknown;
+}
+
+export interface OwsWorkflowReference {
+  readonly namespace: string;
+  readonly name: string;
+  readonly version: string;
 }
 
 export interface OwsFault {
@@ -1183,6 +1244,219 @@ function parseWaitDuration(raw: unknown, path: string, ctx: ParseContext): numbe
   return parseDurationField(raw, path, ctx);
 }
 
+const RUN_FORMS = ['container', 'script', 'shell', 'workflow'] as const;
+const RUN_RETURNS: readonly string[] = ['stdout', 'stderr', 'code', 'all', 'none'];
+
+function stringList(raw: unknown, path: string, ctx: ParseContext): string[] {
+  if (!Array.isArray(raw) || raw.some((item) => typeof item !== 'string')) {
+    invalid(ctx, path, 'expected an array of strings');
+    return [];
+  }
+  return raw as string[];
+}
+
+function stringMap(raw: unknown, path: string, ctx: ParseContext): Array<readonly [string, string]> {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'expected an object of strings');
+    return [];
+  }
+  const entries: Array<readonly [string, string]> = [];
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== 'string') invalid(ctx, `${path}/${key}`, 'expected a string value');
+    else entries.push([key, value]);
+  }
+  return entries;
+}
+
+function parseRunContainer(raw: unknown, path: string, ctx: ParseContext): OwsRunContainerSpec | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'run.container must be an object');
+    return null;
+  }
+  checkFields(raw, [
+    'image', 'name', 'command', 'ports', 'volumes', 'environment', 'stdin', 'arguments', 'lifetime', 'pullPolicy',
+  ], path, ctx);
+  if (typeof raw.image !== 'string' || raw.image === '') {
+    invalid(ctx, `${path}/image`, 'run.container.image must be a non-empty string');
+    return null;
+  }
+  const name = raw.name === undefined ? null : parseValue(raw.name, `${path}/name`, ctx);
+  let command: string | null = null;
+  if (raw.command !== undefined) {
+    if (typeof raw.command !== 'string') invalid(ctx, `${path}/command`, 'run.container.command must be a string');
+    else command = raw.command;
+  }
+  const stdin = raw.stdin === undefined ? null : parseValue(raw.stdin, `${path}/stdin`, ctx);
+  const args = raw.arguments === undefined ? [] : stringList(raw.arguments, `${path}/arguments`, ctx);
+  const environment = raw.environment === undefined ? [] : parseValueMap(raw.environment, `${path}/environment`, ctx);
+  const ports = raw.ports === undefined ? [] : stringMap(raw.ports, `${path}/ports`, ctx);
+  const volumes = raw.volumes === undefined ? [] : stringMap(raw.volumes, `${path}/volumes`, ctx);
+  let cleanup: OwsContainerCleanup = 'never';
+  let cleanupAfterMs = 0;
+  if (raw.lifetime !== undefined) {
+    if (!isPlain(raw.lifetime)) {
+      invalid(ctx, `${path}/lifetime`, 'run.container.lifetime must be an object');
+    } else {
+      const lifetime = raw.lifetime;
+      checkFields(lifetime, ['cleanup', 'after'], `${path}/lifetime`, ctx);
+      if (lifetime.cleanup !== undefined) {
+        if (lifetime.cleanup === 'always' || lifetime.cleanup === 'never' || lifetime.cleanup === 'eventually') {
+          cleanup = lifetime.cleanup;
+        } else {
+          invalid(ctx, `${path}/lifetime/cleanup`, 'run.container.lifetime.cleanup must be one of always, never, eventually');
+        }
+      }
+      if (lifetime.after !== undefined) {
+        const after = parseDurationField(lifetime.after, `${path}/lifetime/after`, ctx);
+        if (after !== null) cleanupAfterMs = after;
+      }
+      if (cleanup === 'eventually' && lifetime.after === undefined) {
+        invalid(ctx, `${path}/lifetime/after`, 'run.container.lifetime.after is required when cleanup is eventually');
+      }
+    }
+  }
+  let pullPolicy: OwsPullPolicy = 'ifNotPresent';
+  if (raw.pullPolicy !== undefined) {
+    if (raw.pullPolicy === 'ifNotPresent' || raw.pullPolicy === 'always' || raw.pullPolicy === 'never') {
+      pullPolicy = raw.pullPolicy;
+    } else {
+      invalid(ctx, `${path}/pullPolicy`, 'run.container.pullPolicy must be one of ifNotPresent, always, never');
+    }
+  }
+  return {
+    image: raw.image, name, command, arguments: args, stdin, environment, ports, volumes,
+    pullPolicy, cleanup, cleanupAfterMs,
+  };
+}
+
+function parseRunScript(raw: unknown, path: string, ctx: ParseContext): OwsRunScriptSpec | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'run.script must be an object');
+    return null;
+  }
+  checkFields(raw, ['language', 'code', 'source', 'stdin', 'arguments', 'environment'], path, ctx);
+  if (raw.source !== undefined) {
+    unsupported(ctx, `${path}/source`, 'script-source', 'run.script.source is not supported');
+    return null;
+  }
+  if (raw.language !== 'js' && raw.language !== 'python') {
+    invalid(ctx, `${path}/language`, 'run.script.language must be js or python');
+    return null;
+  }
+  if (typeof raw.code !== 'string' || raw.code === '') {
+    invalid(ctx, `${path}/code`, 'run.script.code must be a non-empty string');
+    return null;
+  }
+  const stdin = raw.stdin === undefined ? null : parseValue(raw.stdin, `${path}/stdin`, ctx);
+  const args = raw.arguments === undefined ? [] : parseValueMap(raw.arguments, `${path}/arguments`, ctx);
+  for (const [key] of args) {
+    if (!isScriptArgumentName(key)) invalid(ctx, `${path}/arguments/${key}`, 'script argument must be a portable variable name');
+  }
+  const environment = raw.environment === undefined ? [] : parseValueMap(raw.environment, `${path}/environment`, ctx);
+  return { language: raw.language, code: raw.code, stdin, arguments: args, environment };
+}
+
+function parseRunShell(raw: unknown, path: string, ctx: ParseContext): OwsRunShellSpec | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'run.shell must be an object');
+    return null;
+  }
+  checkFields(raw, ['command', 'stdin', 'arguments', 'directory', 'environment'], path, ctx);
+  if (typeof raw.command !== 'string' || raw.command === '') {
+    invalid(ctx, `${path}/command`, 'run.shell.command must be a non-empty string');
+    return null;
+  }
+  const stdin = raw.stdin === undefined ? null : parseValue(raw.stdin, `${path}/stdin`, ctx);
+  const args = raw.arguments === undefined ? [] : stringList(raw.arguments, `${path}/arguments`, ctx);
+  let directory: string | null = null;
+  if (raw.directory !== undefined) {
+    if (typeof raw.directory !== 'string' || raw.directory === '') {
+      invalid(ctx, `${path}/directory`, 'run.shell.directory must be a non-empty string');
+    } else {
+      directory = raw.directory;
+    }
+  }
+  const environment = raw.environment === undefined ? [] : parseValueMap(raw.environment, `${path}/environment`, ctx);
+  return { command: raw.command, stdin, arguments: args, directory, environment };
+}
+
+function parseRunWorkflow(raw: unknown, path: string, ctx: ParseContext): OwsRunWorkflowSpec | null {
+  if (!isPlain(raw)) {
+    invalid(ctx, path, 'run.workflow must be an object');
+    return null;
+  }
+  checkFields(raw, ['namespace', 'name', 'version', 'input'], path, ctx);
+  for (const key of ['namespace', 'name'] as const) {
+    if (typeof raw[key] !== 'string' || raw[key] === '') {
+      invalid(ctx, `${path}/${key}`, `run.workflow.${key} must be a non-empty string`);
+      return null;
+    }
+  }
+  let version = 'latest';
+  if (raw.version !== undefined) {
+    if (typeof raw.version !== 'string' || raw.version === '') {
+      invalid(ctx, `${path}/version`, 'run.workflow.version must be a non-empty string');
+    } else {
+      version = raw.version;
+    }
+  }
+  const input = raw.input === undefined ? null : parseValue(raw.input, `${path}/input`, ctx);
+  return {
+    namespace: raw.namespace as string,
+    name: raw.name as string,
+    version,
+    input,
+  };
+}
+
+function parseRunTask(
+  body: Record<string, unknown>,
+  path: string,
+  base: Omit<OwsTaskBase, 'name'>,
+  name: string,
+  ctx: ParseContext,
+): OwsRunTask {
+  const run = body.run;
+  if (!isPlain(run)) {
+    invalid(ctx, `${path}/run`, 'run must be an object');
+    return { kind: 'run', ...base, name, form: 'shell', container: null, script: null, shell: null, workflow: null, awaitCompletion: true, returnMode: 'stdout' };
+  }
+  checkFields(run, ['container', 'script', 'shell', 'workflow', 'await', 'return'], `${path}/run`, ctx);
+  const forms = RUN_FORMS.filter((form) => run[form] !== undefined);
+  if (forms.length !== 1) {
+    invalid(ctx, `${path}/run`, 'run must declare exactly one of container, script, shell or workflow');
+    return { kind: 'run', ...base, name, form: 'shell', container: null, script: null, shell: null, workflow: null, awaitCompletion: true, returnMode: 'stdout' };
+  }
+  let awaitCompletion = true;
+  if (run.await !== undefined) {
+    if (typeof run.await !== 'boolean') invalid(ctx, `${path}/run/await`, 'run.await must be a boolean');
+    else awaitCompletion = run.await;
+  }
+  let returnMode: OwsRunReturn = 'stdout';
+  if (run.return !== undefined) {
+    if (typeof run.return !== 'string' || !RUN_RETURNS.includes(run.return)) {
+      invalid(ctx, `${path}/run/return`, 'run.return must be one of stdout, stderr, code, all, none');
+    } else {
+      returnMode = run.return as OwsRunReturn;
+    }
+  }
+  const form = forms[0]!;
+  if (form === 'container') {
+    const container = parseRunContainer(run.container, `${path}/run/container`, ctx);
+    return { kind: 'run', ...base, name, form, container, script: null, shell: null, workflow: null, awaitCompletion, returnMode };
+  }
+  if (form === 'script') {
+    const script = parseRunScript(run.script, `${path}/run/script`, ctx);
+    return { kind: 'run', ...base, name, form, container: null, script, shell: null, workflow: null, awaitCompletion, returnMode };
+  }
+  if (form === 'shell') {
+    const shell = parseRunShell(run.shell, `${path}/run/shell`, ctx);
+    return { kind: 'run', ...base, name, form, container: null, script: null, shell, workflow: null, awaitCompletion, returnMode };
+  }
+  const workflow = parseRunWorkflow(run.workflow, `${path}/run/workflow`, ctx);
+  return { kind: 'run', ...base, name, form, container: null, script: null, shell: null, workflow, awaitCompletion, returnMode };
+}
+
 function parseTask(item: TaskItem, names: ReadonlySet<string>, ctx: ParseContext): OwsTask {
   const { name, body, path } = item;
   const detected = [...OWS_SUPPORTED_KINDS, ...OWS_UNSUPPORTED_KINDS].filter((kind) => kind in body);
@@ -1340,6 +1614,8 @@ function parseTask(item: TaskItem, names: ReadonlySet<string>, ctx: ParseContext
       if (durationMs === null) return placeholder(name);
       return { kind: 'wait', ...base, durationMs };
     }
+    case 'run':
+      return parseRunTask(body, path, base, name, ctx);
     case 'fork': {
       const spec = body.fork;
       if (!isPlain(spec)) {
@@ -1897,6 +2173,9 @@ interface RunInternal {
   readonly sleep: (milliseconds: number) => Promise<void>;
   readonly now: () => Date;
   readonly random: () => number;
+  readonly processes: OwsProcessRuntime;
+  readonly resolveWorkflow: ((reference: OwsWorkflowReference) => OwsCompiled | unknown) | null;
+  depth: number;
   steps: number;
 }
 
@@ -2133,6 +2412,180 @@ async function runFork(
   return { raw: outputs, flow: null };
 }
 
+const OWS_MAX_NESTING = 32;
+
+function stdinText(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  return typeof value === 'string' ? value : JSON.stringify(value);
+}
+
+function resolveEnvironment(
+  entries: readonly (readonly [string, OwsValue])[],
+  scope: EvalScope,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of entries) {
+    const resolved = evalValue(value, scope);
+    if (typeof resolved !== 'string') {
+      throw new WorkflowError(WORKFLOW_ERRORS.OWS_RUNTIME, `environment ${key} must resolve to a string`, { key });
+    }
+    setOwn(out, key, resolved);
+  }
+  return out;
+}
+
+function finishProcess(mode: OwsRunReturn, result: OwsProcessResult): unknown {
+  if (result.code !== 0 && mode !== 'code' && mode !== 'all') {
+    throw new WorkflowError(WORKFLOW_ERRORS.OWS_RUNTIME, `run process exited with code ${result.code}`, {
+      code: result.code, stdout: result.stdout, stderr: result.stderr,
+    });
+  }
+  switch (mode) {
+    case 'stdout': return result.stdout;
+    case 'stderr': return result.stderr;
+    case 'code': return result.code;
+    case 'all': return { code: result.code, stdout: result.stdout, stderr: result.stderr };
+    case 'none': return null;
+  }
+}
+
+function isCompiledDocument(value: unknown): value is OwsCompiled {
+  return isPlain(value) && value.schema === OWS_SCHEMA && Array.isArray(value.tasks) && isPlain(value.use);
+}
+
+function workflowDescriptor(compiled: OwsCompiled, input: unknown, startedAt: Date): Record<string, unknown> {
+  return {
+    id: randomUUID(),
+    definition: { document: compiled.document },
+    document: compiled.document,
+    input,
+    startedAt: startedAt.toISOString(),
+  };
+}
+
+function childRun(compiled: OwsCompiled, input: unknown, parent: RunInternal): RunInternal {
+  const context: Record<string, unknown> = {};
+  if (isPlain(input)) {
+    for (const [key, value] of Object.entries(input)) setOwn(context, key, value);
+  }
+  return {
+    context,
+    workflow: workflowDescriptor(compiled, input, parent.now()),
+    use: compiled.use,
+    secrets: parent.secrets,
+    events: [],
+    trace: [],
+    functions: parent.functions,
+    maxSteps: parent.maxSteps,
+    digest: compiled.digest,
+    defaultSource: `/${compiled.document.namespace}/${compiled.document.name}/${compiled.document.version}`,
+    sleep: parent.sleep,
+    now: parent.now,
+    random: parent.random,
+    processes: parent.processes,
+    resolveWorkflow: parent.resolveWorkflow,
+    depth: parent.depth + 1,
+    steps: 0,
+  };
+}
+
+async function runChildWorkflow(
+  task: OwsRunTask,
+  input: unknown,
+  run: RunInternal,
+  path: string,
+): Promise<unknown> {
+  if (run.depth >= OWS_MAX_NESTING) {
+    throw new WorkflowError(WORKFLOW_ERRORS.OWS_RUNTIME, 'run.workflow nesting limit exceeded', { limit: OWS_MAX_NESTING });
+  }
+  const spec = task.workflow!;
+  const reference: OwsWorkflowReference = { namespace: spec.namespace, name: spec.name, version: spec.version };
+  const resolved = run.resolveWorkflow === null ? null : run.resolveWorkflow(reference);
+  if (resolved == null) {
+    throw new WorkflowError(
+      WORKFLOW_ERRORS.TOOL_UNRESOLVED,
+      `unknown workflow ${spec.namespace}/${spec.name}@${spec.version}`,
+      { workflow: reference },
+    );
+  }
+  const compiled = isCompiledDocument(resolved) ? resolved : compileOpenWorkflowDocument(resolved);
+  const childInput = spec.input === null ? null : evalValue(spec.input, scopeFor(run, input));
+  const child = childRun(compiled, childInput, run);
+  const outcome = await runScope(compiled.tasks, childInput, child, `${path}/run`, 'workflow');
+  for (const event of child.events) run.events.push(event);
+  for (const entry of child.trace) run.trace.push(entry);
+  run.steps += child.steps;
+  if (run.steps > run.maxSteps) throw stepLimitError(run.maxSteps);
+  return outcome.output;
+}
+
+async function executeRunProcess(
+  task: OwsRunTask,
+  input: unknown,
+  run: RunInternal,
+  path: string,
+): Promise<unknown> {
+  const scope = scopeFor(run, input);
+  const launch = async (): Promise<unknown> => {
+    if (task.form === 'workflow') return runChildWorkflow(task, input, run, path);
+    if (task.form === 'container') {
+      const spec = task.container!;
+      let name: string | null = null;
+      if (spec.name !== null) {
+        const resolvedName = evalValue(spec.name, scope);
+        if (typeof resolvedName !== 'string' || resolvedName === '') {
+          throw new WorkflowError(WORKFLOW_ERRORS.OWS_RUNTIME, 'container name must resolve to a non-empty string', {});
+        }
+        name = resolvedName;
+      } else {
+        const document = getOwn(run.workflow, 'document') as OwsDocumentInfo;
+        name = `${document.name}-${randomUUID()}.${document.namespace}-${task.name}`;
+      }
+      const result = await run.processes.container({
+        image: spec.image,
+        name,
+        command: spec.command,
+        arguments: spec.arguments,
+        stdin: stdinText(spec.stdin === null ? null : evalValue(spec.stdin, scope)),
+        environment: resolveEnvironment(spec.environment, scope),
+        ports: Object.fromEntries(spec.ports),
+        volumes: Object.fromEntries(spec.volumes),
+        pullPolicy: spec.pullPolicy,
+        cleanup: spec.cleanup,
+        cleanupAfterMs: spec.cleanupAfterMs,
+      });
+      return finishProcess(task.returnMode, result);
+    }
+    if (task.form === 'script') {
+      const spec = task.script!;
+      const args: Record<string, unknown> = {};
+      for (const [key, value] of spec.arguments) setOwn(args, key, evalValue(value, scope));
+      const result = await run.processes.script({
+        language: spec.language,
+        code: spec.code,
+        stdin: stdinText(spec.stdin === null ? null : evalValue(spec.stdin, scope)),
+        arguments: args,
+        environment: resolveEnvironment(spec.environment, scope),
+      });
+      return finishProcess(task.returnMode, result);
+    }
+    const spec = task.shell!;
+    const result = await run.processes.shell({
+      command: spec.command,
+      arguments: spec.arguments,
+      stdin: stdinText(spec.stdin === null ? null : evalValue(spec.stdin, scope)),
+      directory: spec.directory,
+      environment: resolveEnvironment(spec.environment, scope),
+    });
+    return finishProcess(task.returnMode, result);
+  };
+  if (!task.awaitCompletion) {
+    void launch().catch(() => undefined);
+    return input;
+  }
+  return launch();
+}
+
 async function executeTask(
   task: OwsTask,
   input: unknown,
@@ -2276,6 +2729,8 @@ async function executeTask(
       await run.sleep(task.durationMs);
       return { raw: input, flow: null };
     }
+    case 'run':
+      return { raw: await executeRunProcess(task, input, run, path), flow: null };
     case 'fork':
       return runFork(task, input, run, path);
   }
@@ -2372,9 +2827,13 @@ export async function runOpenWorkflowDocument(
   if (isPlain(input)) {
     for (const [key, value] of Object.entries(input)) setOwn(context, key, value);
   }
+  const startedAt = (options.now ?? (() => new Date()))();
   const workflow: Record<string, unknown> = {
+    id: randomUUID(),
     definition: { document: compiled.document },
+    document: compiled.document,
     input,
+    startedAt: startedAt.toISOString(),
   };
   const run: RunInternal = {
     context,
@@ -2390,6 +2849,9 @@ export async function runOpenWorkflowDocument(
     sleep: options.sleep ?? timerSleep,
     now: options.now ?? (() => new Date()),
     random: options.random ?? Math.random,
+    processes: { ...createProcessRuntime(), ...(options.processes ?? {}) },
+    resolveWorkflow: options.resolveWorkflow ?? null,
+    depth: 0,
     steps: 0,
   };
   try {

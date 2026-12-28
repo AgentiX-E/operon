@@ -213,7 +213,7 @@ test('official example suite classifies into adapted, unsupported and invalid bu
       (err: unknown) => err instanceof WorkflowError && err.code === validation.issues[0]!.code,
     );
   }
-  assert.equal(adapted.length, 42);
+  assert.equal(adapted.length, 57);
   assert.deepEqual(
     Object.fromEntries(Object.entries(buckets).map(([key, list]) => [key, list.length])),
     {
@@ -221,14 +221,12 @@ test('official example suite classifies into adapted, unsupported and invalid bu
       invalid: 2,
       listen: 10,
       'listen+timeout': 1,
-      run: 15,
       schedule: 4,
     },
   );
   assert.deepEqual(tagHits, {
     extensions: 1,
     listen: 11,
-    run: 15,
     schedule: 4,
     timeout: 1,
   });
@@ -261,6 +259,21 @@ test('official example suite classifies into adapted, unsupported and invalid bu
     'fork.json',
     'wait-duration-inline.json',
     'wait-duration-iso8601.json',
+    'run-container-cleanup-always.json',
+    'run-container-cleanup-eventually.json',
+    'run-container-stdin-and-arguments.json',
+    'run-container-with-name.json',
+    'run-container-with-pull-policy.json',
+    'run-container.json',
+    'run-return-all.json',
+    'run-return-code.json',
+    'run-return-none.json',
+    'run-return-stderr.json',
+    'run-script-with-arguments.json',
+    'run-script-with-stdin-and-arguments.json',
+    'run-shell-external-script.json',
+    'run-shell-stdin-and-arguments.json',
+    'run-subflow.json',
   ]) {
     assert.ok(adapted.includes(name), name);
   }

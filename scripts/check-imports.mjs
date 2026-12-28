@@ -171,7 +171,7 @@ for (const entry of readdirSync(benchmarkRoot, { withFileTypes: true })) {
 const expectedDeps = {
   specs: [],
   evolve: [],
-  workflow: ["@agentix-e/operon-specs"],
+  workflow: ["@agentix-e/operon-specs", "dockerode"],
   sandbox: ["@agentix-e/operon-specs", "@noble/post-quantum"],
   skills: ["@agentix-e/operon-specs"],
   agent: ["@agentix-e/operon-specs"],
@@ -192,7 +192,8 @@ for (const [pkg, expected] of Object.entries(expectedDeps)) {
   }
   for (const dependency of expected) {
     const version = dependency === '@noble/post-quantum' ? '0.8.1'
-      : dependency.startsWith('@agentix-e/db-') ? '3.3.0' : '0.1.0';
+      : dependency === 'dockerode' ? '5.0.1'
+        : dependency.startsWith('@agentix-e/db-') ? '3.3.0' : '0.1.0';
     if (dependencies[dependency] !== version) {
       failures.push(`packages/${pkg}/package.json: ${dependency} must be pinned to ${version}`);
     }

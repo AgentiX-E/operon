@@ -91,8 +91,14 @@ export type {
   OwsDocumentInfo, OwsEmitTask, OwsEmptyExpr, OwsErrorDef, OwsEvent, OwsExport, OwsExpr,
   OwsFault, OwsFlow, OwsForTask, OwsForkTask, OwsFunctionDef, OwsInput, OwsIssue, OwsLiteralExpr,
   OwsNotExpr, OwsObjectExpr, OwsObjectValue, OwsPathBase, OwsPathExpr, OwsPipeExpr,
-  OwsRaiseTask, OwsRetryPolicy, OwsRunOptions, OwsRunResult, OwsSetTask, OwsStringExpr,
+  OwsRaiseTask, OwsRetryPolicy, OwsRunContainerSpec, OwsRunOptions, OwsRunResult, OwsRunReturn,
+  OwsRunScriptSpec, OwsRunShellSpec, OwsRunTask, OwsRunWorkflowSpec, OwsSetTask, OwsStringExpr,
   OwsSwitchCase, OwsSwitchTask, OwsTask, OwsTaskBase, OwsTraceEntry, OwsTryTask, OwsUse,
-  OwsValidation, OwsValue, OwsWaitTask,
+  OwsValidation, OwsValue, OwsWaitTask, OwsWorkflowReference,
 } from './ows.js';
+export { createProcessRuntime, isScriptArgumentName } from './ows-process.js';
+export type {
+  OwsContainerCleanup, OwsContainerInvocation, OwsProcessOverrides, OwsProcessResult,
+  OwsProcessOptions, OwsProcessRuntime, OwsPullPolicy, OwsScriptInvocation, OwsScriptLanguage, OwsShellInvocation,
+} from './ows-process.js';
 
