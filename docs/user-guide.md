@@ -431,3 +431,25 @@ const proposal = await evolution.propose({
 ```
 
 Each accepted or rejected edit emits one frozen, digest-only `operon.skill-preference/1` record (`schema`, `pairId`, `taskDigest`, `aDigest`, `bDigest`, `outcome`, optional `criterion`). The record never contains skill steps, scores or task text — only identifiers you can resolve on your side — and the sink is never persisted. A malformed sink or detail callback is refused with `E_NODE_SKILL_EVOLUTION_INPUT` before any refinement runs.
+
+## 17. Tool-turn guard: why identical repeats are refused
+
+When a host drives a model through a tool loop, the most common wasted step is a verbatim repeat: the same tool with the same arguments called again after it already succeeded (a duplicated side effect or a request spent re-reading a result that is still in the conversation) or retried unchanged after it failed (which cannot succeed where the first attempt did not). `createToolTurnGuard` from the runtime agent surface keeps a small in-memory ledger of `(tool, canonical arguments)` outcomes so the host can answer a repeat with a correction instead of executing it:
+
+```js
+const guard = createToolTurnGuard({ repeatableTools: ['get_time'] });
+const verdict = guard.inspect({ tool, args });
+if (!verdict.allow) {
+  // answer the model with `Error during execution: ${verdict.message}` — no tool call
+} else {
+  const result = await runTool(tool, args);
+  guard.record({ tool, args }, { ok: !result.startsWith('Error') });
+}
+```
+
+Why it is safe and cheap:
+
+- **Pure and deterministic.** `inspect` and `record` do no I/O, read no clock and call no model, so replaying a call log yields the same verdicts. Argument identity uses sorted-key canonical JSON, so key order and `undefined` versus `null` cannot smuggle a duplicate past it.
+- **Opt-in per tool.** Read-only tools that may legitimately repeat (a clock, a quota probe) are listed in `repeatableTools` and are never blocked.
+- **The model is told why.** The denial message is fed back as the tool result, and `AGENT_TOOL_TURN_GUIDANCE` states the same rules up front if a host wants the model to avoid them without a refusal: call only when needed, ask instead of guessing a missing required parameter, finish in dependency order, reuse tool values verbatim, do not repeat a success, change arguments after a failure.
+- **No hidden state.** `stats()` exposes `{inspected, recorded, blocked, failures}` for your own accounting, and `reset()` starts a fresh turn or task.
