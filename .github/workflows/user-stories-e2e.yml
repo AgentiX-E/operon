@@ -2,7 +2,7 @@ name: user-stories-e2e
 
 # User-story end-to-end verification on a GitHub-hosted runner.
 #
-# Runs the example-host user-story suites (2045 cases across thirteen files).
+# Runs the example-host user-story suites (2053 cases across fourteen files).
 # The core suite covers: session and cron tasks, dual-end memory, skill
 # extraction and approval, self-improvement, OpenAPI ingest, web_search
 # authorization and content-risk review, workflow audit, scheduling, OWS and
@@ -27,8 +27,10 @@ name: user-stories-e2e
 # dual-end memory and page control, long multi-journey workflows, API-description
 # import, uploaded-skill review with host package-manager installs into
 # SkillWiki, OaK ontology and memory, and credential isolation with a planted
-# canary across proxy, evaluation, import, memory and security-scan artifacts.
-# The cross-process
+# canary across proxy, evaluation, import, memory and security-scan artifacts,
+# and the skill-evolution suite exercises propose, review, approve, apply and
+# rollback over the real SkillWiki, review store and memory runtime. The
+# cross-process
 # delegate, skill and memory suites cover real separate processes.
 
 on:
@@ -70,6 +72,7 @@ jobs:
           examples/host/test/user-stories-api-import-e2e.test.ts
           examples/host/test/user-stories-external-skill-e2e.test.ts
           examples/host/test/user-stories-credential-isolation-e2e.test.ts
+          examples/host/test/user-stories-skill-evolution-e2e.test.ts
       - name: Cross-process delegate, skill and memory end-to-end suites
         run: >-
           node --test

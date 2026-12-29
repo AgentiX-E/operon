@@ -131,4 +131,17 @@ export type {
   ExternalSkillStepLike,
 } from './assembly/external-skill-import.js';
 
+export {
+  SKILL_EVOLUTION_SCHEMA, SKILL_EVOLUTION_STAGES, SKILL_EVOLUTION_DEFAULTS, createSkillEvolution,
+} from './assembly/skill-evolution.js';
+export type {
+  SkillEvolution, SkillEvolutionStage, SkillEvolutionVersionState,
+  SkillEvolutionOptions, SkillEvolutionWiki, SkillEvolutionMemoryPort,
+  SkillEvolutionMemory, SkillEvolutionProposalInput, SkillEvolutionProposalResult,
+  SkillEvolutionDecisionInput, SkillEvolutionDecisionResult,
+  SkillEvolutionApplyInput, SkillEvolutionApplyResult,
+  SkillEvolutionRollbackInput, SkillEvolutionRollbackResult,
+  SkillEvolutionStageRecord, SkillEvolutionVersion, SkillEvolutionHistory,
+} from './assembly/skill-evolution.js';
+
 export type * from './types.js';

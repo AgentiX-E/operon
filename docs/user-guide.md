@@ -370,3 +370,29 @@ Why this is safe by construction rather than by good behaviour:
 - **Capture-time history redaction.** When a host records argument material in behavior history, it can replace named fields with a one-way digest immediately and verify that no raw value remains.
 
 For the host integrator this means: keep credentials in the host, pass only references into Operon, inject the secret map or credential registry at evaluation/execution time, and use `createStaffProxy` (or its RPC server) as the only outbound path. The executable contract, closed field sets and the canary-based verification suite are in `docs/contracts.md §17` and `docs/architecture.md §10`.
+
+## 16. Self-improvement closed loop: from proposal to rollback
+
+Operon can refine a skill from proposals, but refinement is never self-executing. The host supplies the held-out evaluator and the proposals, a reviewer other than the author approves or rejects the change, and only then does the skill become a new version. A later rollback returns to any earlier version without losing the record of what happened.
+
+Why this shape:
+
+- **The product adds no evaluation logic.** The host decides what "better" means; Operon applies the bounded edit rules, screens edits for leaked measurement context before paying for a score, and accepts only a held-out gain or a shorter tie. The evaluator, candidate step text and scores never leave the loop as artifacts.
+- **A human gate is a state machine, not a prompt.** `propose` opens a digest-bound review and writes nothing to the SkillWiki. `approve` / `reject` need an actor other than the author and a non-blank note. `apply` is the only call that writes the approved candidate; a stale baseline (the skill moved after the proposal) is refused instead of overwriting newer work.
+- **History is append-only and reversible.** Each accepted change is a numbered version with `fromDigest`, `actor` and `note`. `rollback` appends a new version that restores the target digest and records `rollbackOf`; rollback is always available, even at the version cap, and every earlier version stays addressable.
+- **Memory records the loop, not the content.** With a memory port configured, apply and rollback propose one deterministic note naming the skill, version, digest prefix and reviewer. A memory refusal leaves the proposal or lineage untouched so the operation can be retried. Notes never contain step text or evaluator scores.
+
+How to integrate:
+
+```js
+const evolution = createSkillEvolution({ wiki, memory });
+const proposal = await evolution.propose({ skill, proposals, evaluate });
+if (proposal.proposalId !== null) {
+  await evolution.approve({ proposalId: proposal.proposalId, actor: 'reviewer', note: 'held-out lift' });
+  const applied = await evolution.apply({ proposalId: proposal.proposalId });
+  // ...later, if production regresses:
+  await evolution.rollback({ proposalId: proposal.proposalId, actor: 'ops', reason: 'regression' });
+}
+```
+
+See `docs/contracts.md §18` for the invariants and `docs/architecture.md §11` for the module flow.
