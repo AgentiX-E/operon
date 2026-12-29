@@ -95,4 +95,19 @@ export type {
   WebhookSecretResolver, NodeConvergence, CallbackBusOptions, NodeCallbackResult, CallbackBus,
 } from './assembly/callback-bus.js';
 
+export {
+  SKILL_IMPORT_STAGES, createSkillImport, listSkillFiles,
+} from './assembly/skill-import.js';
+export type {
+  SkillImportStage, SkillImportInput, SkillImportOptions, SkillImportResult, SkillImportStageRecord,
+  SkillImportLift, SkillImporter,
+} from './assembly/skill-import.js';
+export {
+  SKILL_WORKFLOW_PROFILES, SKILL_WORKFLOW_PROFILE_SPECS, LFS_ARTIFACT_BYTES, createSkillWorkflow,
+} from './assembly/skill-workflow.js';
+export type {
+  SkillWorkflowProfile, SkillWorkflowProfileSpec, SkillWorkflowOptions, ProposeInput, SkillPrProposal,
+  SkillWorkflowStep, PrSubmitResult, ConvergenceResult, SkillWorkflow,
+} from './assembly/skill-workflow.js';
+
 export type * from './types.js';

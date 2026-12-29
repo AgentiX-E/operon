@@ -1,0 +1,156 @@
+{
+  "schema": "operon.skill-pipeline.acceptance/1",
+  "generatedAt": "2026-12-29T11:55:54.821Z",
+  "corpus": "deterministic-generated",
+  "corpusSize": 5000,
+  "imported": 4650,
+  "importMs": 1202,
+  "stageCounts": {
+    "ingest:ok": 5000,
+    "declare:ok": 5000,
+    "manifest:ok": 5000,
+    "normalize:refused": 100,
+    "normalize:ok": 4900,
+    "gates:refused": 250,
+    "gates:ok": 4650,
+    "review:ok": 4650,
+    "project:ok": 4650,
+    "index:refused": 4650,
+    "evidence:ok": 4650
+  },
+  "codeCounts": {
+    "E_SKILL_NO_STEPS": 100,
+    "E_SKILL_INCOMPLETE": 250,
+    "ok": 4650
+  },
+  "uniqueDigests": 4650,
+  "probes": [
+    {
+      "name": "positive",
+      "ok": true,
+      "code": null,
+      "gate": null,
+      "orderOk": true
+    },
+    {
+      "name": "safety-first",
+      "ok": true,
+      "code": "E_SKILL_UNSAFE",
+      "gate": "safety",
+      "orderOk": true
+    },
+    {
+      "name": "unregistered-op",
+      "ok": true,
+      "code": "E_SKILL_UNEXECUTABLE",
+      "gate": "executability",
+      "orderOk": true
+    },
+    {
+      "name": "too-few-steps",
+      "ok": true,
+      "code": "E_SKILL_INCOMPLETE",
+      "gate": "completeness",
+      "orderOk": true
+    },
+    {
+      "name": "first-not-fetch",
+      "ok": true,
+      "code": "E_SKILL_INCOMPLETE",
+      "gate": "completeness",
+      "orderOk": true
+    },
+    {
+      "name": "last-not-produce",
+      "ok": true,
+      "code": "E_SKILL_INCOMPLETE",
+      "gate": "completeness",
+      "orderOk": true
+    },
+    {
+      "name": "lift-below",
+      "ok": true,
+      "code": "E_SKILL_NO_LIFT",
+      "gate": "lift",
+      "orderOk": true
+    },
+    {
+      "name": "lift-unquantified",
+      "ok": true,
+      "code": "E_SKILL_NO_LIFT",
+      "gate": "lift",
+      "orderOk": true
+    },
+    {
+      "name": "positive-lift-equal",
+      "ok": true,
+      "code": null,
+      "gate": null,
+      "orderOk": true
+    }
+  ],
+  "evidenceAudit": {
+    "readEvidenceOrigins": 4150,
+    "flaggedRecorded": 200,
+    "frontmatterCompliant": 4350
+  },
+  "retrieval": {
+    "queries": 500,
+    "flat": {
+      "recall1": 1,
+      "recall1CI": [
+        0.9924,
+        1
+      ],
+      "recall3": 1,
+      "recall5": 1,
+      "recall50": 1,
+      "mrr": 1
+    },
+    "rerank": {
+      "recall1": 1,
+      "recall1CI": [
+        0.9924,
+        1
+      ],
+      "recall3": 1,
+      "recall5": 1,
+      "mrr": 1
+    },
+    "sign": {
+      "positive": 0,
+      "negative": 0,
+      "p": 1
+    }
+  },
+  "saturation": [
+    {
+      "size": 500,
+      "queries": 200,
+      "flatRecall3": 0.05,
+      "flatMrr": 0.033,
+      "rerankMrr": 0.0336
+    },
+    {
+      "size": 1000,
+      "queries": 200,
+      "flatRecall3": 0.025,
+      "flatMrr": 0.0155,
+      "rerankMrr": 0.0145
+    },
+    {
+      "size": 2500,
+      "queries": 200,
+      "flatRecall3": 0,
+      "flatMrr": 0.0033,
+      "rerankMrr": 0.0037
+    }
+  ],
+  "gates": {
+    "refusalsAttributed": true,
+    "gateProbes": true,
+    "retrieval": true,
+    "uniqueness": true
+  },
+  "allPass": true
+}

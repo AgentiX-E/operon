@@ -41,6 +41,8 @@ jobs:
       - run: node scripts/coverage.mjs
       - run: node scripts/resilience-benchmark.mjs > /dev/null
       - run: node scripts/worker-pool-baseline.mjs > /dev/null
+      - run: node scripts/skill-pipeline-acceptance.mjs --skills 1000 --queries 200 > /dev/null
+      - run: node scripts/git-workflow-acceptance.mjs > /dev/null
       - name: Check type declarations parse
         run: |
           node -e "const fs=require('fs'); for (const p of ['packages/specs/dist/index.d.ts','packages/runtime/dist/index.d.ts','packages/runtime/dist/browser.d.ts','packages/browser/dist/index.d.ts','packages/node/dist/index.d.ts','packages/cluster/dist/index.d.ts','packages/federation/dist/index.d.ts','packages/playground/dist/index.d.ts']) { const t=fs.readFileSync(p,'utf8'); if (!t.includes('export')) { console.error('empty declarations', p); process.exit(1); } }"

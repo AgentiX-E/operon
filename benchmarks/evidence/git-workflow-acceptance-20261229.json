@@ -1,0 +1,90 @@
+{
+  "schema": "operon.git-workflow.acceptance/1",
+  "generatedAt": "2026-12-29T11:55:55.968Z",
+  "offline": true,
+  "profiles": {
+    "resource2skill": {
+      "ok": true,
+      "lfsRequired": true,
+      "branch": "skill/r2s-demo"
+    },
+    "skill2skills": {
+      "ok": true,
+      "target": "skills/github/docs/s2s-demo",
+      "branch": "skill/s2s-demo"
+    },
+    "skillopt": {
+      "ok": true,
+      "auditInGit": true,
+      "branch": "skill/opt-demo"
+    },
+    "skilllens": {
+      "readOnlyRefused": true
+    }
+  },
+  "prRequests": {
+    "count": 3,
+    "contractOk": true
+  },
+  "merges": [
+    {
+      "profile": "resource2skill",
+      "branch": "skill/r2s-demo"
+    },
+    {
+      "profile": "skill2skills",
+      "branch": "skill/s2s-demo"
+    },
+    {
+      "profile": "skillopt",
+      "branch": "skill/opt-demo"
+    }
+  ],
+  "webhooks": {
+    "published": 3,
+    "duplicate": true,
+    "conflict": true,
+    "badSignature": true,
+    "notMergedIgnored": true
+  },
+  "convergence": {
+    "events": 3,
+    "nodes": [
+      "node-a",
+      "node-b",
+      "node-c"
+    ],
+    "distinctHeads": 1,
+    "head": "9bbd9627cbb579f0cb616ba09807bd9bcf20cfdd",
+    "matchesLastMerge": true
+  },
+  "sse": {
+    "frames": 3,
+    "resumed": 2,
+    "ok": true
+  },
+  "forbidden": {
+    "total": 8,
+    "denied": 8
+  },
+  "credentials": {
+    "ok": true,
+    "tokenLeaks": 0
+  },
+  "gates": {
+    "writeProfilesOpened": true,
+    "merges": true,
+    "webhooksPublished": true,
+    "duplicateAck": true,
+    "conflictRefused": true,
+    "badSignatureRefused": true,
+    "notMergedIgnored": true,
+    "sseResume": true,
+    "convergence": true,
+    "forbiddenDenied": true,
+    "credentials": true,
+    "profiles": true,
+    "prContract": true
+  },
+  "allPass": true
+}
