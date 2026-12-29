@@ -120,4 +120,15 @@ export type {
   ApiSkillImporter,
 } from './assembly/api-skill-import.js';
 
+export {
+  EXTERNAL_SKILL_IMPORT_STAGES, createExternalSkillImport, deriveExternalSkillOntology,
+  externalSkillMemoryNote,
+} from './assembly/external-skill-import.js';
+export type {
+  ExternalSkillImportStage, ExternalSkillImportOptions, ExternalSkillImportResult,
+  ExternalSkillImportStageRecord, ExternalSkillImportPackages, ExternalSkillImportOntology,
+  ExternalSkillImportMemory, ExternalSkillImportMemoryPort, ExternalSkillImporter,
+  ExternalSkillStepLike,
+} from './assembly/external-skill-import.js';
+
 export type * from './types.js';
