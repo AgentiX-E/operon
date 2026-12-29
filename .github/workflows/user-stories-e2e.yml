@@ -2,7 +2,7 @@ name: user-stories-e2e
 
 # User-story end-to-end verification on a GitHub-hosted runner.
 #
-# Runs the example-host user-story suites (2005 cases across ten files).
+# Runs the example-host user-story suites (2017 cases across eleven files).
 # The core suite covers: session and cron tasks, dual-end memory, skill
 # extraction and approval, self-improvement, OpenAPI ingest, web_search
 # authorization and content-risk review, workflow audit, scheduling, OWS and
@@ -22,9 +22,10 @@ name: user-stories-e2e
 # The contracts, scenarios, runtime-flows and playground-flows suites pin the
 # public contract surface, multi-step cross-feature scenarios, runtime flow
 # lifecycle and playground interaction paths. The gateway-http, host-servers,
-# browser-host and journeys suites exercise real HTTP listeners, node/cluster/
-# federation servers, browser host runtimes with dual-end memory and page
-# control, and long multi-journey workflows end to end. The cross-process
+# browser-host, journeys and api-import suites exercise real HTTP listeners,
+# node/cluster/federation servers, browser host runtimes with dual-end memory
+# and page control, long multi-journey workflows, and API-description import
+# into SkillWiki, OaK ontology and memory end to end. The cross-process
 # delegate, skill and memory suites cover real separate processes.
 
 on:
@@ -63,6 +64,7 @@ jobs:
           examples/host/test/user-stories-host-servers-e2e.test.ts
           examples/host/test/user-stories-browser-host-e2e.test.ts
           examples/host/test/user-stories-journeys-e2e.test.ts
+          examples/host/test/user-stories-api-import-e2e.test.ts
       - name: Cross-process delegate, skill and memory end-to-end suites
         run: >-
           node --test

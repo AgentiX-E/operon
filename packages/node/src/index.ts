@@ -111,4 +111,13 @@ export type {
   SkillWorkflowStep, PrSubmitResult, ConvergenceResult, SkillWorkflow,
 } from './assembly/skill-workflow.js';
 
+export {
+  API_SKILL_IMPORT_STAGES, createApiSkillImport, deriveApiSkillOntology, apiSkillMemoryNote,
+} from './assembly/api-skill-import.js';
+export type {
+  ApiSkillImportStage, ApiSkillImportInput, ApiSkillImportOptions, ApiSkillImportResult,
+  ApiSkillImportStageRecord, ApiSkillImportOntology, ApiSkillImportMemory, ApiSkillImportMemoryPort,
+  ApiSkillImporter,
+} from './assembly/api-skill-import.js';
+
 export type * from './types.js';
