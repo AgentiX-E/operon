@@ -348,6 +348,7 @@ test('monty provider maps pool failures and injected sessions to named outcomes'
       assert.equal(typeof options?.limits, 'object');
       return {
         feedRun: async (code: string, feed?: Record<string, unknown>) => {
+          assert.equal(typeof code, 'string');
           const print = feed?.printCallback as (stream: 'stdout' | 'stderr', text: string) => void;
           print('stdout', 'out:');
           print('stderr', 'err:');
