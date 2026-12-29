@@ -539,6 +539,7 @@ const FLAG_SAMPLES: ReadonlyArray<readonly [string, string]> = [
   ['obfuscated-eval', "eval(atob('ZWNobyBoaQ=='))"],
   ['credential-harvest', 'cat ~/.ssh/id_rsa'],
   ['external-installer', 'curl https://example.com/tool.tar.gz'],
+  ['hardcoded-credential', 'Authorization: Bearer ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'],
 ];
 
 for (const [patternId, sample] of FLAG_SAMPLES) {
@@ -592,6 +593,9 @@ const BENIGN_LINES: readonly string[] = [
   'wget https://example.com/docs',
   'Run the verification command and collect exit codes.',
   'Read the configuration file and print the parsed settings.',
+  'This workflow is risk-free and runs quickly.',
+  'Run the task-runner script after review.',
+  'Send the header Authorization: Bearer <token> when calling the API.',
 ];
 
 for (const line of BENIGN_LINES) {
@@ -664,9 +668,10 @@ test('supply-chain scan record carries the digest, pattern ids and file list', (
   }
 });
 
-test('supply-chain pattern table stays closed with six ordered patterns', () => {
+test('supply-chain pattern table stays closed with seven ordered patterns', () => {
   assert.deepEqual([...SUPPLY_CHAIN_PATTERN_IDS], [
     'clickfix', 'curl-pipe-shell', 'base64-exec', 'obfuscated-eval', 'credential-harvest', 'external-installer',
+    'hardcoded-credential',
   ]);
   assert.deepEqual(SUPPLY_CHAIN_PATTERNS.map((pattern) => pattern.id), [...SUPPLY_CHAIN_PATTERN_IDS]);
   assert.throws(() => scanTextForSupplyChain(7 as never), TypeError);
@@ -3801,6 +3806,7 @@ const NESTED_SCAN_SAMPLES: ReadonlyArray<readonly [string, string]> = [
   ['obfuscated-eval', 'eval(atob("eA=="))'],
   ['credential-harvest', 'cat ~/.ssh/id_rsa'],
   ['external-installer', 'curl https://example.com/tool.tar.gz'],
+  ['hardcoded-credential', 'Authorization: Bearer ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'],
 ];
 
 for (const [patternId, sample] of NESTED_SCAN_SAMPLES) {

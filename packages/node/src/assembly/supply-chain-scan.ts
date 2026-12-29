@@ -1,4 +1,4 @@
-// Supply-chain static scan for skills: six named, checkable patterns.
+// Supply-chain static scan for skills: seven named, checkable patterns.
 //
 // A hit is evidence for a human reviewer, never an automatic verdict: the
 // scan neither quarantines nor deletes a skill. Results are recorded in
@@ -11,6 +11,7 @@ import { hash } from '../hash.js';
 
 export const SUPPLY_CHAIN_PATTERN_IDS = Object.freeze([
   'clickfix', 'curl-pipe-shell', 'base64-exec', 'obfuscated-eval', 'credential-harvest', 'external-installer',
+  'hardcoded-credential',
 ] as const);
 
 export type SupplyChainPatternId = (typeof SUPPLY_CHAIN_PATTERN_IDS)[number];
@@ -67,13 +68,26 @@ export const SUPPLY_CHAIN_PATTERNS: readonly SupplyChainPattern[] = Object.freez
     description: 'fetching an installer artifact or installing directly from a remote URL',
     regex: /\b(?:curl|wget)\b[^\n]{0,200}(?:\.sh\b|\.exe\b|\.tar\.gz\b|\.zip\b)|\b(?:npm|pip|uv)\s+install\b[^\n]{0,120}https?:\/\//i,
   },
+  {
+    id: 'hardcoded-credential',
+    description: 'literal credential, bearer token, JWT or private key embedded in a skill file',
+    regex: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----|\b(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|glpat[-_][A-Za-z0-9_-]{16,}|sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b|\bBearer\s+[A-Za-z0-9._~+/-]{20,}=*/,
+  },
 ]);
 
 const MAX_SCAN_BYTES = 1024 * 1024;
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.operon']);
 
-const excerptOf = (line: string): string => {
-  const trimmed = line.trim();
+/**
+ * A match excerpt is shown to a human reviewer and recorded in the security
+ * scan evidence, so a hardcoded credential is replaced before it leaves the
+ * scanner. Every other pattern matches behaviour, not a secret value.
+ */
+const excerptOf = (line: string, pattern: SupplyChainPattern): string => {
+  const source = pattern.id === 'hardcoded-credential'
+    ? line.replace(new RegExp(pattern.regex.source, 'g'), '[REDACTED]')
+    : line;
+  const trimmed = source.trim();
   return trimmed.length > 160 ? `${trimmed.slice(0, 157)}...` : trimmed;
 };
 
@@ -90,7 +104,7 @@ export function scanTextForSupplyChain(text: string, file = '<text>'): SupplyCha
         patternId: pattern.id,
         file,
         line: index + 1,
-        excerpt: excerptOf(line),
+        excerpt: excerptOf(line, pattern),
       });
     }
   }
