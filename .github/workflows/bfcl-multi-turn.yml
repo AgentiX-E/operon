@@ -59,6 +59,11 @@ on:
         required: false
         default: ''
         type: string
+      completion_guard:
+        description: 'Empty-response guard: off (default) or nudge (one corrective nudge when a turn returns no call)'
+        required: false
+        default: 'off'
+        type: string
       timeout_ms:
         description: 'Per-request timeout in milliseconds'
         required: false
@@ -136,6 +141,7 @@ jobs:
           OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
           OPERON_BFCL_SYSTEM_PROMPT: ${{ inputs.system_prompt }}
           OPERON_BFCL_TOOL_CHOICE: ${{ inputs.tool_choice }}
+          OPERON_BFCL_COMPLETION_GUARD: ${{ inputs.completion_guard }}
         run: node scripts/bfcl-multi-turn-benchmark.mjs --out bfcl-multi-turn-report.json
 
       - name: Publish benchmark summary
