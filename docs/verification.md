@@ -186,3 +186,15 @@ Round 237 removes the prototype experiment suite from `AgentiX-E/operon-docs` an
 ## 5. User-story E2E on the hosted runner
 
 `.github/workflows/user-stories-e2e.yml` runs `examples/host/test/user-stories-e2e.test.ts` plus the cross-process delegate E2E suites (`packages/{node,cluster,federation}/test/delegate-e2e.test.ts`) and the browser fork E2E suite (`packages/browser/test/fork-e2e.test.ts`) on every push that touches `examples/host/**` or `packages/**`. The example-host suite covers fifty product user stories end to end (6 core stories plus 44 failure-path and boundary scenarios spanning triggers, waiting signals, journal tampering, restart replay and idempotent folding, epoch fences, plan projection, sandbox effects, memory merging/degradation/truncation, serial/parallel/replayed/refused/stale/over-budget forks, trace admission, distillation windows, skill induction and variants, refinement screening, denial signals and vetoes, review approval gates, wiki and alias ledgers, manifests, ingestion, OpenAPI composition, ontology kernels and every egress verdict), all driven through the public composition root, node host, real files and real loopback HTTP: (1) a session plan and cron/api-triggered tasks share one durable journal, fold on one idempotency key, verify their digest chain, reopen and replay without re-executing the provider; (2) dual-end near/far memory merges both scopes, issues single-use tickets, and survives a host restart; (3) trace admission, distillation, induced skill extraction and review approval gate wiki registration; (4) RRSI refinement with preference records and SkillOpt denial signals behind the same approval gate; (5) an OpenAPI description becomes a component skill, a memory note and ontology kernel rules; (6) `web_search` requests egress authorization over the real policy ask channel and `reviewWebSearchRisk` stops or continues on explicit user confirmation for hostile page content. `packages/runtime/test/sandbox/content-risk.test.ts` (8 cases) covers the risk module at 100%; `packages/node/test/delegate.test.ts` covers durable restart replay and the journal index.
+
+### BFCL v4 multi-turn (full 800 items, four categories)
+
+| Category | Passed | Accuracy | Run | Tokens |
+|---|---|---|---|---|
+| `multi_turn_base` | 127/200 | 63.50% | 52428591473 | 12,000,518 |
+| `multi_turn_long_context` | 107/200 | 53.50% | 52434523367 | 18,699,550 |
+| `multi_turn_miss_func` | 102/200 | 51.00% | 52434526699 | 11,275,259 |
+| `multi_turn_miss_param` | 95/200 | 47.50% | 52434529757 | 10,675,576 |
+| Combined | 431/800 | 53.88% | — | 52,650,903 |
+
+All four dispatches used `deepseek-chat`, `@tool_discipline`, temperature 0, 0 retries and 0 rate-limited requests. The first dispatch exhausted its 12M-token budget on `multi_turn_base` (complete) plus 61 `multi_turn_long_context` items; the three remaining categories were completed in dedicated dispatches. Covered BFCL v4 weights contribute 33.24 of 50 available points (multi-turn 30% + live 10% + non-live 10%); agentic (40%) and hallucination (10%) are the next required runs.
