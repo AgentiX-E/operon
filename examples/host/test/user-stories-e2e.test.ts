@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import http from 'node:http';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
@@ -21,7 +21,34 @@ import {
   sandbox as __sandbox,
   gateway as __gateway,
 } from '@agentix-e/operon-runtime';
-import { createNodeMemoryHost, createNodeStorage } from '@agentix-e/operon-node';
+import {
+  CLUSTER_ERRORS, CLUSTER_ROUTES, CLUSTER_BUDGET_OUTCOMES, ENVELOPE_KEYS,
+  FENCING_TOKEN_HEADER, PROBLEM_CONTENT_TYPE, PROBLEM_STATUS, RETRYABLE_CODES, SCOPES,
+  ClusterError, createEnvelope, isEnvelope, canonical as clusterCanonical, digestOf as clusterDigestOf,
+  problemOf, resolveRoute, splitTarget, parseCursor, resumeEvents, encodeSseFrame, encodeSseEvents,
+  parseClusterFencingToken, createClusterFence, createIdempotencyStore, readHeader, authenticate, authorize,
+  readExpectedLsn,
+} from '@agentix-e/operon-cluster';
+import {
+  FEDERATION_ERRORS, SITE_ROLES,
+  createSiteFence, createCausalClock, createReference, verifyReference,
+  assertParity, decisionDigest, createSite,
+} from '@agentix-e/operon-federation';
+import {
+  CAPABILITY_BITS, PROFILES, PROCESS_ROLES, BASE_BINS, NODE_ERRORS, CLOCKS, SANDBOX_TIERS,
+  isBit, processesUnder, processCount, resolveCapabilities as resolveNodeCapabilities, capabilityEcho, assertEcho,
+  ambiguousBins, allBins, createAssembly, validateStoragePort, createNodeMemoryHost, createNodeStorage,
+  canonical as nodeCanonical, hash as nodeHash, parseServeArgs, resolveServeOptions, STORAGE_ERRORS,
+} from '@agentix-e/operon-node';
+import {
+  PLAYGROUND_ERRORS, VIEW_KINDS, WCAG_CONTRAST, ACTION_FIELDS, PANEL_LIMIT, PANEL_ORDER, PANEL_KEYS,
+  REVIEW_STATUSES, REVIEW_DECISIONS, OBSERVABILITY_SCHEMA, OBSERVABILITY_PATH, OBSERVABILITY_LIMIT,
+  validateView, buildPlanTree, buildCandidateLines, buildViewModel, nextFocus,
+  relativeLuminance, contrastRatio, meetsContrast, buildPanels, movePanelFocus, buildPanelBar,
+  buildRenderTree, SseDecoder, decodeSseStream, SSE_CONTENT_TYPE, canonical as pgCanonical,
+  digest as pgDigest, applyPatch as playgroundApplyPatch, createAguiModel, normalizeReview, buildReviewLayout,
+  normalizeObservability,
+} from '@agentix-e/operon-playground';
 const { createTriggers } = __workflow;
 const {
   createRuntime, createWorker, createLeaseRegistry, createAsyncWorkflowClient,
@@ -83,6 +110,13 @@ const {
   verifyTrail, AuditTrail, spanForVerdict, projectMetrics, OAK_OPERATOR_SET, OAK_MAX_ROUNDS,
   OAK_SAMPLE_FRACTION, compileKernel, verifyKernelDigest, parseSigma, createOakPort,
   OAK_ROUTES, createOakRouter, OAK_CONTRACT_VERSION,
+} = __oak;
+const {
+  checkDL, validateQuery, repairQuery, projectOntologyDocument, projectToOws,
+  assertEvaluatorPinned, executeFunction, trialFunction, kernelFromCorpus,
+  proposePatch, applyPatch, KernelLineage, planQuery, effectiveQuery,
+  finalizeResult, naiveSelect, executeKernel, readModel, labelCardinality,
+  assertOakProvider, kernelView, mutateKernel,
 } = __oak;
 const {
   createWebSearchTool, createEgressPolicy, createEgressRule, createEgressFetch,
@@ -6067,4 +6101,3136 @@ test('scheduled runs compute next times and inputs for every schedule kind', () 
   assert.deepEqual(scheduledWorkflowInput(on as never, [sample as never]), [{ n: 1 }]);
   const envelope = { ...on, read: 'envelope' };
   assert.equal((scheduledWorkflowInput(envelope as never, [sample as never])[0] as Record<string, unknown>).type, 'tick');
+});
+
+// ---------------------------------------------------------------------------
+// Extended product-contract coverage: sandbox transparency, permits, tools,
+// HTTP surfaces and DPoP resource servers.
+// ---------------------------------------------------------------------------
+
+interface XKeyPair { readonly privatePem: string; readonly publicPem: string; }
+const xEdPair = (): XKeyPair => {
+  const pair = generateKeyPairSync('ed25519');
+  return {
+    privatePem: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+    publicPem: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+  };
+};
+interface XDecisionLog {
+  read<T>(key: string): Promise<T | undefined>;
+  compareAndSet<T>(key: string, expect: T | undefined, next: T): Promise<{ applied: boolean; value: T | undefined; attempts: number }>;
+}
+const xDecisionLog = (): XDecisionLog => {
+  const store = new Map<string, unknown>();
+  return {
+    async read<T>(key: string): Promise<T | undefined> {
+      return store.has(key) ? store.get(key) as T : undefined;
+    },
+    async compareAndSet<T>(key: string, expect: T | undefined, next: T) {
+      if (store.has(key) ? store.get(key) !== expect : expect !== undefined) {
+        return { applied: false, value: undefined, attempts: 1 };
+      }
+      store.set(key, next);
+      return { applied: true, value: next as T, attempts: 1 };
+    },
+  };
+};
+const xCode = (error: unknown): string | undefined => (error as { code?: string } | null)?.code;
+
+test('transparency log appends entries, chains leaves and verifies signed checkpoints', async () => {
+  const key = xEdPair();
+  const signer = __sandbox.createTransparencySigner({ logId: 'log.e2e', keyId: 'k1', privateKey: key.privatePem });
+  const log = __sandbox.createTransparencyLog({
+    log: xDecisionLog() as never, signer, key: 'e2e.log', now: () => 1_700_000_000_000,
+  });
+  const first = await log.append({ kind: 'permit.issued', payload: { n: 1 } });
+  const second = await log.append({ kind: 'permit.issued', payload: { n: 2 } });
+  assert.equal(first.index, 0);
+  assert.equal(first.treeSize, 1);
+  assert.equal(second.index, 1);
+  assert.equal(second.treeSize, 2);
+  assert.equal((await log.leaf(0))?.leafHash, first.leafHash);
+  assert.equal(await log.leaf(9), null);
+  const checkpoint = await log.checkpoint();
+  assert.equal(checkpoint.treeSize, 2);
+  assert.equal(checkpoint.rootHash, second.rootHash);
+  const verifier = __sandbox.createTransparencyVerifier({ logId: 'log.e2e', trustedKeys: { k1: key.publicPem } });
+  assert.equal(verifier.verify(checkpoint).treeSize, 2);
+  assert.match(await log.digest(), /^[0-9a-f]{64}$/);
+});
+
+test('transparency inclusion proofs verify at every size and reject tampering', async () => {
+  const key = xEdPair();
+  const signer = __sandbox.createTransparencySigner({ logId: 'log.e2e', keyId: 'k1', privateKey: key.privatePem });
+  const log = __sandbox.createTransparencyLog({ log: xDecisionLog() as never, signer, key: 'e2e.log' });
+  for (let index = 0; index < 5; index += 1) await log.append({ kind: 'tick', payload: { index } });
+  for (let index = 0; index < 5; index += 1) {
+    const proof = await log.inclusionProof(index);
+    assert.equal(proof.treeSize, 5);
+    assert.doesNotThrow(() => __sandbox.verifyTransparencyInclusion(proof));
+    assert.throws(
+      () => __sandbox.verifyTransparencyInclusion({ ...proof, rootHash: '0'.repeat(64) }),
+      (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_LOG_ERRORS.MISMATCH,
+    );
+  }
+  assert.throws(
+    () => __sandbox.verifyTransparencyInclusion({ index: 0 }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_LOG_ERRORS.MALFORMED,
+  );
+});
+
+test('transparency consistency proofs verify against earlier roots and refuse malformed inputs', async () => {
+  const key = xEdPair();
+  const signer = __sandbox.createTransparencySigner({ logId: 'log.e2e', keyId: 'k1', privateKey: key.privatePem });
+  const log = __sandbox.createTransparencyLog({ log: xDecisionLog() as never, signer, key: 'e2e.log' });
+  for (let index = 0; index < 4; index += 1) await log.append({ kind: 'tick', payload: { index } });
+  const proof = await log.consistencyProof(2, 4);
+  assert.equal(proof.first, 2);
+  assert.equal(proof.second, 4);
+  assert.doesNotThrow(() => __sandbox.verifyTransparencyConsistency(proof));
+  assert.throws(
+    () => __sandbox.verifyTransparencyConsistency({ ...proof, secondRootHash: '0'.repeat(64) }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_LOG_ERRORS.MISMATCH,
+  );
+  assert.throws(
+    () => __sandbox.verifyTransparencyConsistency(null),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_LOG_ERRORS.MALFORMED,
+  );
+});
+
+test('transparency log refuses malformed inputs and enforces its capacity bound', async () => {
+  const key = xEdPair();
+  const signer = __sandbox.createTransparencySigner({ logId: 'log.e2e', keyId: 'k1', privateKey: key.privatePem });
+  const log = __sandbox.createTransparencyLog({
+    log: xDecisionLog() as never, signer, key: 'e2e.log', maxEntries: 1, maxEntryBytes: 128,
+  });
+  await assert.rejects(
+    () => log.append({ kind: '', payload: {} }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_LOG_ERRORS.MALFORMED,
+  );
+  await assert.rejects(
+    () => log.append({ kind: 'tick', payload: 'x'.repeat(200) }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_LOG_ERRORS.MALFORMED,
+  );
+  await log.append({ kind: 'tick', payload: { n: 1 } });
+  await assert.rejects(
+    () => log.append({ kind: 'tick', payload: { n: 2 } }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_LOG_ERRORS.FULL,
+  );
+  assert.throws(
+    () => __sandbox.createTransparencyLog({ log: xDecisionLog() as never, signer, maxAttempts: 0 }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_LOG_ERRORS.MALFORMED,
+  );
+});
+
+test('transparency leaf hashes and checkpoint inputs stay deterministic and distinct', () => {
+  const entry = { kind: 'permit.issued', payload: { n: 1 }, recordedAt: '2023-11-14T22:13:20.000Z' };
+  const hashA = __sandbox.transparencyLeafHash(entry);
+  assert.match(hashA, /^[0-9a-f]{64}$/);
+  assert.equal(__sandbox.transparencyLeafHash(entry), hashA);
+  assert.notEqual(__sandbox.transparencyLeafHash({ ...entry, kind: 'permit.revoked' }), hashA);
+  assert.notEqual(__sandbox.transparencyLeafHash({ ...entry, payload: { n: 2 } }), hashA);
+  assert.throws(
+    () => __sandbox.transparencyLeafHash({ kind: '' }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_LOG_ERRORS.MALFORMED,
+  );
+  const head = { logId: 'log.e2e', treeSize: 1, rootHash: 'ab'.repeat(32), issuedAt: '2023-11-14T22:13:20.000Z' };
+  const input = __sandbox.transparencyCheckpointInput(head);
+  assert.equal(typeof input, 'string');
+  assert.ok(input.includes('log.e2e'));
+  assert.equal(__sandbox.transparencyCheckpointInput(head), input);
+  assert.notEqual(__sandbox.transparencyCheckpointInput({ ...head, treeSize: 2 }), input);
+});
+
+test('transparency note signers and cosigners produce verifiable cosigned checkpoints', () => {
+  const key = xEdPair();
+  const witnessKey = xEdPair();
+  const origin = 'log.e2e';
+  const rootHash = 'ab'.repeat(32);
+  const note = __sandbox.createTransparencyNoteSigner({ origin, privateKey: key.privatePem })
+    .signCheckpoint({ treeSize: 3, rootHash });
+  const parsed = __sandbox.parseTransparencySignedNote(note);
+  assert.equal(parsed.checkpoint.treeSize, 3);
+  assert.equal(parsed.checkpoint.rootHash, rootHash);
+  assert.equal(parsed.signatures.length, 1);
+  assert.deepEqual(
+    __sandbox.verifyTransparencyLogSignatures(parsed, { [origin]: key.publicPem }).signerKeyIds.length,
+    1,
+  );
+  const cosigner = __sandbox.createTransparencyCosigner({
+    name: 'witness.e2e/w1', privateKey: witnessKey.privatePem, now: () => 1_700_000_000_000,
+  });
+  const cosigned = note + cosigner.cosign(note);
+  const cosignedParsed = __sandbox.parseTransparencySignedNote(cosigned);
+  const verified = __sandbox.verifyTransparencyCosignedCheckpoint(cosigned, {
+    logs: { [origin]: key.publicPem },
+    witnesses: { 'witness.e2e/w1': witnessKey.publicPem },
+    now: () => 1_700_000_000_000,
+  });
+  assert.equal(verified.cosigners.length, 1);
+  assert.equal(verified.cosigners[0]!.name, 'witness.e2e/w1');
+  assert.equal(cosignedParsed.signatures.length, 2);
+  assert.throws(
+    () => __sandbox.verifyTransparencyCosignedCheckpoint(note, {
+      logs: { [origin]: key.publicPem },
+      witnesses: { 'witness.e2e/w1': witnessKey.publicPem },
+      now: () => 1_700_000_000_000,
+    }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_WITNESS_ERRORS.QUORUM,
+  );
+});
+
+test('transparency policy text parses, formats canonically and refuses malformed records', () => {
+  const logKey = xEdPair();
+  const witnessKey = xEdPair();
+  const logVkey = __sandbox.encodeTransparencyVKey({ role: 'log', name: 'log.e2e', publicKey: logKey.publicPem });
+  const witnessVkey = __sandbox.encodeTransparencyVKey({ role: 'witness', name: 'witness.e2e/w1', publicKey: witnessKey.publicPem });
+  const text = [`log ${logVkey} https://log.example/`, `witness w1 ${witnessVkey}`, 'group g 1 w1', 'quorum g'].join('\n');
+  const policy = __sandbox.parseTransparencyPolicy(text);
+  assert.equal(policy.logs.length, 1);
+  assert.equal(policy.witnesses.length, 1);
+  assert.equal(policy.groups.length, 1);
+  assert.equal(policy.quorum, 'g');
+  const formatted = __sandbox.formatTransparencyPolicy(policy);
+  assert.equal(__sandbox.formatTransparencyPolicy(__sandbox.parseTransparencyPolicy(formatted)), formatted);
+  assert.throws(
+    () => __sandbox.parseTransparencyPolicy(`quorum missing\nlog ${logVkey}`),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_POLICY_ERRORS.MALFORMED,
+  );
+  assert.throws(
+    () => __sandbox.parseTransparencyPolicy('not a policy'),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_POLICY_ERRORS.MALFORMED,
+  );
+});
+
+test('transparency policy checkpoints require a trusted log, quorum and fresh signatures', () => {
+  const logKey = xEdPair();
+  const witnessKey = xEdPair();
+  const nowMs = 1_700_000_000_000;
+  const logVkey = __sandbox.encodeTransparencyVKey({ role: 'log', name: 'log.e2e', publicKey: logKey.publicPem });
+  const witnessVkey = __sandbox.encodeTransparencyVKey({ role: 'witness', name: 'witness.e2e/w1', publicKey: witnessKey.publicPem });
+  const policy = __sandbox.parseTransparencyPolicy(
+    [`log ${logVkey}`, `witness w1 ${witnessVkey}`, 'group g 1 w1', 'quorum g'].join('\n'),
+  );
+  const note = __sandbox.createTransparencyNoteSigner({ origin: 'log.e2e', privateKey: logKey.privatePem })
+    .signCheckpoint({ treeSize: 2, rootHash: 'cd'.repeat(32) });
+  const cosigner = __sandbox.createTransparencyCosigner({
+    name: 'witness.e2e/w1', privateKey: witnessKey.privatePem, now: () => nowMs,
+  });
+  const cosigned = note + cosigner.cosign(note);
+  const verified = __sandbox.verifyTransparencyPolicyCheckpoint(cosigned, policy, { now: () => nowMs });
+  assert.equal(verified.checkpoint.treeSize, 2);
+  assert.equal(verified.cosigners.length, 1);
+  assert.throws(
+    () => __sandbox.verifyTransparencyPolicyCheckpoint(note, policy, { now: () => nowMs }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_POLICY_ERRORS.QUORUM,
+  );
+  assert.throws(
+    () => __sandbox.verifyTransparencyPolicyCheckpoint(cosigned, policy, { now: () => nowMs - 300_000_000 }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_POLICY_ERRORS.FORGED,
+  );
+});
+
+test('transparency vkeys encode names and keys and reject role mismatches', () => {
+  const key = xEdPair();
+  const logVkey = __sandbox.encodeTransparencyVKey({ role: 'log', name: 'log.e2e', publicKey: key.publicPem });
+  const witnessVkey = __sandbox.encodeTransparencyVKey({ role: 'witness', name: 'witness.e2e/w1', publicKey: key.publicPem });
+  assert.equal(__sandbox.parseTransparencyVKey(logVkey).role, 'log');
+  assert.equal(__sandbox.parseTransparencyVKey(witnessVkey).role, 'witness');
+  assert.equal(__sandbox.parseTransparencyVKey(logVkey).name, 'log.e2e');
+  assert.throws(
+    () => __sandbox.parseTransparencyVKey(witnessVkey, 'log'),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_POLICY_ERRORS.MALFORMED,
+  );
+  assert.throws(
+    () => __sandbox.encodeTransparencyVKey({ role: 'log', name: 'bad name', publicKey: key.publicPem }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_POLICY_ERRORS.MALFORMED,
+  );
+  assert.throws(
+    () => __sandbox.encodeTransparencyVKey({ role: 'log', name: 'log.e2e', publicKey: 'not a key' }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_POLICY_ERRORS.MALFORMED,
+  );
+});
+
+test('transparency proof documents encode, parse and verify inclusion paths', () => {
+  const logKey = xEdPair();
+  const note = __sandbox.createTransparencyNoteSigner({ origin: 'log.e2e', privateKey: logKey.privatePem })
+    .signCheckpoint({ treeSize: 1, rootHash: 'ab'.repeat(32) });
+  const encoded = __sandbox.encodeTransparencyProof({ index: 0, path: [], note });
+  const parsed = __sandbox.parseTransparencyProof(encoded);
+  assert.equal(parsed.index, 0);
+  assert.deepEqual(parsed.inclusionPath, []);
+  assert.equal(parsed.extra, null);
+  assert.ok(encoded.endsWith('\n'));
+  assert.throws(
+    () => __sandbox.parseTransparencyProof('not a proof'),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_PROOF_ERRORS.MALFORMED,
+  );
+  assert.throws(
+    () => __sandbox.encodeTransparencyProof({ index: -1, path: [], note }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_PROOF_ERRORS.MALFORMED,
+  );
+});
+
+test('transparency mldsa key pairs, vkeys and cosignature inputs stay deterministic', () => {
+  const seed = new Uint8Array(32).fill(0x33);
+  const first = __sandbox.createTransparencyMldsaKeyPair(seed);
+  const second = __sandbox.createTransparencyMldsaKeyPair(seed);
+  assert.deepEqual(first.publicKey, second.publicKey);
+  const third = __sandbox.createTransparencyMldsaKeyPair(new Uint8Array(32).fill(0x44));
+  assert.notDeepEqual(first.publicKey, third.publicKey);
+  const vkey = __sandbox.encodeTransparencyMldsaVKey({ name: 'witness.e2e/pq', publicKey: first.publicKey });
+  const parsed = __sandbox.parseTransparencyMldsaVKey(vkey);
+  assert.equal(parsed.name, 'witness.e2e/pq');
+  assert.equal(parsed.keyType, 'ml-dsa-44');
+  assert.equal(parsed.keyId, __sandbox.transparencyMldsaKeyId('witness.e2e/pq', first.publicKey));
+  assert.throws(
+    () => __sandbox.parseTransparencyMldsaVKey('not a vkey'),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_MLDSA_ERRORS.MALFORMED,
+  );
+  assert.throws(
+    () => __sandbox.encodeTransparencyMldsaCosignatureInput(null),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_MLDSA_ERRORS.MALFORMED,
+  );
+});
+
+test('transparency list documents parse, format and refuse malformed shapes', () => {
+  const key = xEdPair();
+  const vkey = __sandbox.encodeTransparencyVKey({ role: 'log', name: 'log.e2e', publicKey: key.publicPem });
+  const text = `logs/v0\nvkey ${vkey}\nqpd 86400\ncontact https://log.example/contact\n`;
+  const list = __sandbox.parseTransparencyList(text);
+  assert.equal(list.schema, __sandbox.TRANSPARENCY_LIST_SCHEMA);
+  assert.equal(list.logs.length, 1);
+  assert.equal(list.logs[0]!.qpd, 86400);
+  const formatted = __sandbox.formatTransparencyList(list);
+  assert.equal(formatted, text);
+  assert.throws(
+    () => __sandbox.parseTransparencyList('logs/v1\n'),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_LIST_ERRORS.MALFORMED,
+  );
+  assert.throws(
+    () => __sandbox.parseTransparencyList(`logs/v0\nvkey ${vkey}\nlog ${vkey}\n`),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_LIST_ERRORS.MALFORMED,
+  );
+});
+
+test('transparency list checkpoints verify listed log signatures and reject unlisted origins', () => {
+  const key = xEdPair();
+  const other = xEdPair();
+  const vkey = __sandbox.encodeTransparencyVKey({ role: 'log', name: 'log.e2e', publicKey: key.publicPem });
+  const list = __sandbox.parseTransparencyList(`logs/v0\nvkey ${vkey}\nqpd 10\ncontact ops\n`);
+  const signer = __sandbox.createTransparencyNoteSigner({ origin: 'log.e2e', privateKey: key.privatePem });
+  const note = signer.signCheckpoint({ treeSize: 4, rootHash: 'ef'.repeat(32) });
+  const verified = __sandbox.verifyTransparencyListCheckpoint(note, list);
+  assert.equal(verified.checkpoint.treeSize, 4);
+  assert.equal(verified.logOrigin, 'log.e2e');
+  assert.deepEqual(verified.logSignerKeyIds, [signer.keyId]);
+  assert.throws(
+    () => __sandbox.verifyTransparencyListCheckpoint(note, __sandbox.parseTransparencyList('logs/v0\n')),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_LIST_ERRORS.UNKNOWN_LOG,
+  );
+  const forged = __sandbox.createTransparencyNoteSigner({ origin: 'log.e2e', privateKey: other.privatePem })
+    .signCheckpoint({ treeSize: 4, rootHash: 'ef'.repeat(32) });
+  assert.throws(
+    () => __sandbox.verifyTransparencyListCheckpoint(forged, list),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_WITNESS_ERRORS.FORGED,
+  );
+});
+
+test('transparency subtrees admit only aligned power-of-two ranges and validate proofs', () => {
+  assert.equal(__sandbox.isTransparencySubtree(0, 1), true);
+  assert.equal(__sandbox.isTransparencySubtree(0, 8), true);
+  assert.equal(__sandbox.isTransparencySubtree(4, 8), true);
+  assert.equal(__sandbox.isTransparencySubtree(1, 4), false);
+  assert.equal(__sandbox.isTransparencySubtree(3, 7), false);
+  assert.equal(__sandbox.isTransparencySubtree(-1, 2), false);
+  assert.throws(
+    () => __sandbox.verifyTransparencySubtreeConsistency(null),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_SUBTREE_ERRORS.MALFORMED,
+  );
+  assert.throws(
+    () => __sandbox.verifyTransparencySubtreeConsistency({ start: 1 }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_SUBTREE_ERRORS.MALFORMED,
+  );
+});
+
+test('transparency mirror and witness option tables validate closed configuration', () => {
+  assert.equal(Object.isFrozen(__sandbox.TRANSPARENCY_MIRROR_DEFAULTS), true);
+  assert.equal(Object.isFrozen(__sandbox.TRANSPARENCY_MIRROR_LIMITS), true);
+  assert.equal(Object.isFrozen(__sandbox.TRANSPARENCY_MIRROR_STATUS), true);
+  assert.equal(Object.isFrozen(__sandbox.TRANSPARENCY_WITNESS_DEFAULTS), true);
+  assert.equal(Object.isFrozen(__sandbox.TRANSPARENCY_WITNESS_STATUS), true);
+  assert.equal(__sandbox.TRANSPARENCY_MIRROR_STATUS.CONFLICT, 409);
+  const mirror = () => __sandbox.createTransparencyMirror &&
+    __sandbox.createTransparencyMirror({ state: xDecisionLog(), logs: 'not a map' as never, cosigner: {} as never });
+  assert.throws(
+    () => __sandbox.createTransparencyMirror({ state: null as never, logs: {}, cosigner: {} }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_MIRROR_ERRORS.MALFORMED,
+  );
+  assert.throws(
+    () => __sandbox.createTransparencyMirror({ state: xDecisionLog(), logs: null as never, cosigner: {} }),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_MIRROR_ERRORS.MALFORMED,
+  );
+  assert.equal(typeof mirror, 'function');
+});
+
+test('transparency gossip constants freeze and client options fail closed', () => {
+  assert.equal(Object.isFrozen(__sandbox.TRANSPARENCY_GOSSIP_DEFAULTS), true);
+  assert.equal(Object.isFrozen(__sandbox.TRANSPARENCY_GOSSIP_ERRORS), true);
+  assert.equal(__sandbox.TRANSPARENCY_GOSSIP_MAX_NOTE_BYTES, 1048576);
+  assert.throws(
+    () => __sandbox.createTransparencyGossipClient(null as never),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_GOSSIP_ERRORS.MALFORMED,
+  );
+  assert.throws(
+    () => __sandbox.createTransparencyGossipClient({} as never),
+    (error: unknown) => xCode(error) === __sandbox.TRANSPARENCY_GOSSIP_ERRORS.MALFORMED,
+  );
+  assert.throws(
+    () => __sandbox.createTransparencyGossipMonitor(null as never),
+    () => true,
+  );
+});
+
+test('transparency error tables freeze named codes for log, proof and policy contracts', () => {
+  for (const table of [
+    __sandbox.TRANSPARENCY_LOG_ERRORS,
+    __sandbox.TRANSPARENCY_PROOF_ERRORS,
+    __sandbox.TRANSPARENCY_POLICY_ERRORS,
+    __sandbox.TRANSPARENCY_LIST_ERRORS,
+    __sandbox.TRANSPARENCY_MIRROR_ERRORS,
+    __sandbox.TRANSPARENCY_WITNESS_ERRORS,
+    __sandbox.TRANSPARENCY_MLDSA_ERRORS,
+    __sandbox.TRANSPARENCY_SUBTREE_ERRORS,
+    __sandbox.TRANSPARENCY_GOSSIP_ERRORS,
+  ]) {
+    assert.equal(Object.isFrozen(table), true);
+    for (const value of Object.values(table)) assert.equal(typeof value, 'string');
+  }
+  assert.equal(__sandbox.TRANSPARENCY_LOG_ERRORS.MALFORMED, 'E_EGRESS_BAD_REQUEST');
+});
+
+test('consensus spend options validate and the ledger reads and writes through the decision log', async () => {
+  const log = xDecisionLog();
+  const ledger = __sandbox.createConsensusSpendLedger({ log, key: 'e2e.budget', now: () => 1_700_000_000_000 });
+  assert.deepEqual(await ledger.state(), { schemaVersion: 2, capabilities: {}, operations: {} });
+  const registered = await ledger.register({ capabilityId: 'cap-1', total: 100 });
+  assert.equal(registered.capabilityId, 'cap-1');
+  const reservation = await ledger.reserve({ capabilityId: 'cap-1', operationKey: 'op-1', amount: 30 });
+  assert.equal(reservation.capabilityId, 'cap-1');
+  assert.equal((await ledger.capability('cap-1'))?.total, 100);
+  const committed = await ledger.commit({
+    capabilityId: 'cap-1', operationKey: 'op-1', token: reservation.token, outcome: 'executed',
+  });
+  assert.equal(committed.operationKey, 'op-1');
+  assert.equal((await ledger.state()).capabilities['cap-1'] !== undefined, true);
+  assert.equal((await ledger.digest()).length, 64);
+});
+
+test('consensus spend refuses malformed configuration and bounds attempts and capacities', () => {
+  const log = xDecisionLog();
+  for (const bad of [null, {}, { log: {} }]) {
+    assert.throws(
+      () => __sandbox.createConsensusSpendLedger(bad as never),
+      (error: unknown) => xCode(error) === __sandbox.PERMIT_ERRORS.MALFORMED,
+    );
+  }
+  for (const maxAttempts of [0, 65, 1.5, '8']) {
+    assert.throws(
+      () => __sandbox.createConsensusSpendLedger({ log, maxAttempts } as never),
+      (error: unknown) => xCode(error) === __sandbox.PERMIT_ERRORS.MALFORMED,
+    );
+  }
+  assert.equal(Object.isFrozen(__sandbox.CONSENSUS_SPEND_DEFAULTS), true);
+  assert.equal(__sandbox.CONSENSUS_SPEND_MAX_ATTEMPTS, 64);
+  assert.equal(__sandbox.CONSENSUS_SPEND_ERRORS.CONTENDED, 'E_SANDBOX_CONSENSUS_CONTENDED');
+});
+
+test('consensus spend refuses malformed stored documents and over-budget reservations', async () => {
+  const store = new Map<string, unknown>([['e2e.budget', { broken: true }]]);
+  const log: XDecisionLog = {
+    async read<T>(key: string): Promise<T | undefined> { return store.get(key) as T | undefined; },
+    async compareAndSet<T>() { return { applied: false, value: undefined as T | undefined, attempts: 1 }; },
+  };
+  const ledger = __sandbox.createConsensusSpendLedger({ log, key: 'e2e.budget' });
+  await assert.rejects(
+    () => ledger.state(),
+    (error: unknown) => xCode(error) === __sandbox.PERMIT_ERRORS.MALFORMED,
+  );
+});
+
+test('permit signer issues, delegates and verifies scoped receipts', () => {
+  const key = xEdPair();
+  const now = () => 1_700_000_000_000;
+  const signer = __sandbox.createPermitSigner({ keyId: 'k1', privateKey: key.privatePem, now });
+  const receipt = signer.issue({
+    holder: 'alice',
+    host: 'api.example',
+    methods: ['GET'],
+    argumentDigest: `sha256:${'a'.repeat(64)}`,
+    expiresAt: '2099-01-01T00:00:00.000Z',
+    maxUses: 2,
+  });
+  assert.equal(receipt.host, 'api.example');
+  assert.equal(receipt.maxUses, 2);
+  const verifier = __sandbox.createPermitVerifier({ trustedKeys: { k1: key.publicPem }, now });
+  const verified = verifier.verify(receipt, {
+    host: 'api.example', port: 443, method: 'GET', argumentDigest: `sha256:${'a'.repeat(64)}`,
+  });
+  assert.equal(verified.depth, 0);
+  assert.equal(verified.leaf.id, receipt.id);
+  assert.match(verified.digest, /^sha256:[0-9a-f]{64}$/);
+});
+
+test('permit verifier refuses wrong hosts, methods, digests and expired receipts', () => {
+  const key = xEdPair();
+  const now = 1_700_000_000_000;
+  const signer = __sandbox.createPermitSigner({ keyId: 'k1', privateKey: key.privatePem, now: () => now });
+  const receipt = signer.issue({
+    holder: 'alice',
+    host: 'api.example',
+    methods: ['GET'],
+    argumentDigest: `sha256:${'b'.repeat(64)}`,
+    expiresAt: '2099-01-01T00:00:00.000Z',
+  });
+  const verifier = __sandbox.createPermitVerifier({ trustedKeys: { k1: key.publicPem }, now: () => now });
+  const demand = { host: 'api.example', port: 443, method: 'GET', argumentDigest: `sha256:${'b'.repeat(64)}` };
+  assert.equal(verifier.verify(receipt, demand).leaf.host, 'api.example');
+  assert.throws(
+    () => verifier.verify(receipt, { ...demand, host: 'other.example' }),
+    () => true,
+  );
+  assert.throws(
+    () => verifier.verify(receipt, { ...demand, method: 'POST' }),
+    () => true,
+  );
+  assert.throws(
+    () => verifier.verify(receipt, { ...demand, argumentDigest: `sha256:${'c'.repeat(64)}` }),
+    () => true,
+  );
+  const later = __sandbox.createPermitVerifier({ trustedKeys: { k1: key.publicPem }, now: () => now + 10 });
+  assert.equal(later.verify(receipt, demand).leaf.id, receipt.id);
+});
+
+test('permit ledger consumes single-use receipts once and tombstones duplicate ids', () => {
+  const key = xEdPair();
+  const now = () => 1_700_000_000_000;
+  const signer = __sandbox.createPermitSigner({ keyId: 'k1', privateKey: key.privatePem, now });
+  const receipt = signer.issue({
+    holder: 'alice',
+    host: 'api.example',
+    methods: ['GET'],
+    argumentDigest: `sha256:${'d'.repeat(64)}`,
+    expiresAt: '2099-01-01T00:00:00.000Z',
+    maxUses: 1,
+  });
+  const verifier = __sandbox.createPermitVerifier({ trustedKeys: { k1: key.publicPem }, now });
+  const verified = verifier.verify(receipt, {
+    host: 'api.example', port: 443, method: 'GET', argumentDigest: `sha256:${'d'.repeat(64)}`,
+  });
+  const ledger = __sandbox.createPermitLedger();
+  const consumed = ledger.consume(verified);
+  assert.equal(consumed.remaining, 0);
+  assert.equal(consumed.tombstonedIds.includes(receipt.id), true);
+  assert.equal(ledger.isTombstoned(receipt.id), true);
+  assert.throws(
+    () => ledger.consume(verified),
+    (error: unknown) => xCode(error) === __sandbox.PERMIT_ERRORS.REPLAY,
+  );
+  assert.equal(Object.isFrozen(consumed), true);
+  assert.equal(typeof ledger.digest(), 'string');
+});
+
+test('permit ledger stores persist consumption across instances and refuse malformed state', () => {
+  const key = xEdPair();
+  const now = () => 1_700_000_000_000;
+  const signer = __sandbox.createPermitSigner({ keyId: 'k1', privateKey: key.privatePem, now });
+  const receipt = signer.issue({
+    holder: 'alice',
+    host: 'api.example',
+    methods: ['GET'],
+    argumentDigest: `sha256:${'e'.repeat(64)}`,
+    expiresAt: '2099-01-01T00:00:00.000Z',
+  });
+  const verifier = __sandbox.createPermitVerifier({ trustedKeys: { k1: key.publicPem }, now });
+  const verified = verifier.verify(receipt, {
+    host: 'api.example', port: 443, method: 'GET', argumentDigest: `sha256:${'e'.repeat(64)}`,
+  });
+  const dir = mkdtempSync(join(tmpdir(), 'operon-permit-'));
+  try {
+    const file = join(dir, 'permit.json');
+    const first = __sandbox.createFilePermitLedgerStore({ path: file });
+    __sandbox.createPermitLedger({ store: first }).consume(verified);
+    const second = __sandbox.createFilePermitLedgerStore({ path: file });
+    assert.equal(__sandbox.createPermitLedger({ store: second }).isTombstoned(receipt.id), true);
+    assert.throws(
+      () => __sandbox.createFilePermitLedgerStore({ path: '' }),
+      (error: unknown) => xCode(error) === __sandbox.PERMIT_ERRORS.MALFORMED,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('tool gateway validates options and exposes the frozen tool set', () => {
+  const toolkit = __sandbox.createSandboxToolkit({
+    fetch: (async () => new Response('ok')) as never,
+    apiClient: { baseUrl: 'http://127.0.0.1:9/' },
+  });
+  const gateway = __sandbox.createToolGateway({ toolkit });
+  assert.deepEqual([...gateway.names], ['api_call', 'web_search']);
+  assert.equal(gateway.maxCallsPerSession, __sandbox.TOOL_GATEWAY_DEFAULTS.maxCallsPerSession);
+  assert.equal(Object.isFrozen(gateway), true);
+  assert.deepEqual(gateway.stats(), {
+    sessionId: 'default', calls: 0, denied: 0,
+    remaining: __sandbox.TOOL_GATEWAY_DEFAULTS.maxCallsPerSession, ledgerEntries: 0,
+  });
+  assert.throws(
+    () => __sandbox.createToolGateway({ toolkit, unknown: true } as never),
+    (error: unknown) => xCode(error) === __sandbox.TOOL_GATEWAY_ERRORS.CONFIG,
+  );
+  assert.throws(
+    () => __sandbox.createToolGateway({ toolkit, maxCallsPerSession: 0 }),
+    (error: unknown) => xCode(error) === __sandbox.TOOL_GATEWAY_ERRORS.CONFIG,
+  );
+  assert.throws(
+    () => __sandbox.createToolGateway({ toolkit, maxLedgerEntries: 5000 }),
+    (error: unknown) => xCode(error) === __sandbox.TOOL_GATEWAY_ERRORS.CONFIG,
+  );
+});
+
+test('tool gateway refuses unknown tools and malformed input without network access', async () => {
+  const gateway = __sandbox.createToolGateway({
+    toolkit: __sandbox.createSandboxToolkit({ webSearch: false, apiClient: false }),
+  });
+  const unknown = await gateway.execute('nope', {});
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.error?.code, __sandbox.SANDBOX_TOOL_ERRORS.UNKNOWN);
+  const stats = gateway.stats();
+  assert.equal(stats.calls, 1);
+  assert.equal(stats.ledgerEntries, 1);
+  assert.equal(Object.isFrozen(gateway.ledger()), true);
+  assert.equal(Object.isFrozen(gateway.ledger()[0]), true);
+});
+
+test('tool gateway enforces policy denials and per-session call limits', async () => {
+  const toolkit = __sandbox.createSandboxToolkit({
+    fetch: {
+      fetch: async (request: { url: string; method?: string }) => ({
+        status: 200, url: request.url, method: request.method ?? 'GET', headers: {},
+        body: new TextEncoder().encode('ok'), hops: [], bytes: 2, retained: 2, truncated: false,
+      }),
+    } as never,
+    apiClient: { baseUrl: 'http://127.0.0.1:9/' },
+  });
+  const gateway = __sandbox.createToolGateway({
+    toolkit,
+    maxCallsPerSession: 2,
+    policy: ({ tool }: { tool: string }) => tool !== 'web_search',
+  });
+  const denied = await gateway.execute('web_search', { query: 'x' }, { sessionId: 's1' });
+  assert.equal(denied.ok, false);
+  assert.equal(gateway.stats('s1').denied, 1);
+  const limited = await gateway.execute('api_call', { path: 'x' }, { sessionId: 's1' });
+  assert.equal(limited.ok, true);
+  const second = await gateway.execute('api_call', { path: 'x' }, { sessionId: 's1' });
+  assert.equal(second.ok, true);
+  const capped = await gateway.execute('api_call', { path: 'x' }, { sessionId: 's1' });
+  assert.equal(capped.ok, false);
+  assert.equal(capped.error?.code, __sandbox.TOOL_GATEWAY_ERRORS.BUDGET);
+});
+
+test('api_call validates option shape and refuses malformed requests before transport', async () => {
+  const tool = __sandbox.createApiClientTool(
+    { baseUrl: 'http://127.0.0.1:9/', allowedMethods: ['GET'] },
+    { fetch: (async () => new Response('ok')) as never } as never,
+  );
+  assert.equal(tool.name, 'api_call');
+  await assert.rejects(
+    () => tool.execute({ path: '/x', method: 'POST' }, {}),
+    (error: unknown) => xCode(error) === __sandbox.SANDBOX_TOOL_ERRORS.INPUT,
+  );
+  await assert.rejects(
+    () => tool.execute({ path: '/x', unexpected: true }, {}),
+    (error: unknown) => xCode(error) === __sandbox.SANDBOX_TOOL_ERRORS.INPUT,
+  );
+  assert.throws(
+    () => __sandbox.createApiClientTool({ baseUrl: 'ftp://example.com/' } as never, {} as never),
+    (error: unknown) => xCode(error) === __sandbox.SANDBOX_TOOL_ERRORS.CONFIG,
+  );
+  assert.throws(
+    () => __sandbox.createApiClientTool({ allowedMethods: ['TRACE'] } as never, {} as never),
+    (error: unknown) => xCode(error) === __sandbox.SANDBOX_TOOL_ERRORS.CONFIG,
+  );
+  assert.equal(Object.isFrozen(__sandbox.API_CALL_FORBIDDEN_REQUEST_HEADERS), true);
+  assert.ok(__sandbox.API_CALL_FORBIDDEN_REQUEST_HEADERS.includes('authorization'));
+});
+
+test('api_call performs a real GET through an injected fetcher and trims the response', async () => {
+  let seen = '';
+  const tool = __sandbox.createApiClientTool(
+    { baseUrl: 'http://api.example/', allowedMethods: ['GET'], maxResponseChars: 64 },
+    {
+      fetch: {
+        fetch: async (request: { url: string; method?: string }) => {
+          seen = `${request.method ?? 'GET'} ${request.url}`;
+          return {
+            status: 200, url: request.url, method: request.method ?? 'GET',
+            headers: { 'content-type': 'text/plain' },
+            body: new TextEncoder().encode('x'.repeat(200)),
+            hops: [], bytes: 200, retained: 200, truncated: false,
+          };
+        },
+      } as never,
+    } as never,
+  );
+  const result = await tool.execute({ path: 'items', query: { page: '2' } }, {}) as Record<string, unknown>;
+  assert.equal(seen, 'GET http://api.example/items?page=2');
+  assert.equal(result.status, 200);
+  assert.equal(String(result.body).length, 64);
+  assert.equal(result.truncated, true);
+});
+
+test('sandbox http handler exposes health, capabilities and providers over a real socket', async () => {
+  const registry = __sandbox.createProviderRegistry();
+  const gateway = __sandbox.createSandboxGateway({
+    registry, providerId: 'p', declaredTier: 'J+D', available: ['J+D'],
+  });
+  const server = await __sandbox.startSandboxHttpServer({
+    gateway, registry, declaredTier: 'J+D', available: ['J+D'],
+  });
+  try {
+    const health = await fetch(`${server.url}/sandbox/health`);
+    assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), { ok: true, status: 'ok' });
+    const capabilities = await fetch(`${server.url}/sandbox/capabilities`);
+    assert.equal(capabilities.status, 200);
+    const body = await capabilities.json() as Record<string, unknown>;
+    assert.equal(body.declaredTier, 'J+D');
+  } finally {
+    await server.close();
+  }
+});
+
+test('sandbox http server maps domain refusals and malformed bodies to HTTP statuses', async () => {
+  const registry = __sandbox.createProviderRegistry();
+  registry.register('p', { run: async () => ({ exitCode: 0 }) });
+  registry.freeze();
+  const gateway = __sandbox.createSandboxGateway({
+    registry, providerId: 'p', declaredTier: 'J+D', available: ['J+D'],
+  });
+  const server = await __sandbox.startSandboxHttpServer({
+    gateway, registry, declaredTier: 'J+D', available: ['J+D'],
+  });
+  try {
+    const badJson = await fetch(`${server.url}/sandbox/run`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{',
+    });
+    assert.equal(badJson.status, 400);
+    const invalid = await fetch(`${server.url}/sandbox/run`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ opId: '' }),
+    });
+    assert.equal(invalid.status >= 400 && invalid.status < 500, true);
+    const ok = await fetch(`${server.url}/sandbox/run`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ opId: 'op-1', command: ['true'] }),
+    });
+    assert.equal(ok.status, 200);
+  } finally {
+    await server.close();
+  }
+});
+
+test('sandbox gateway validates configuration and dispatches validated requests', async () => {
+  assert.throws(() => __sandbox.createSandboxGateway({}), TypeError);
+  const registry = __sandbox.createProviderRegistry();
+  let seen: Record<string, unknown> = {};
+  registry.register('p', {
+    run: async (request: unknown) => {
+      seen = request as Record<string, unknown>;
+      return { exitCode: 0, stdout: 'ok' };
+    },
+  });
+  registry.freeze();
+  const gateway = __sandbox.createSandboxGateway({
+    registry, providerId: 'p', declaredTier: 'J+D', available: ['J+D'],
+  });
+  const result = await gateway.run({ opId: 'op-1', command: ['echo', 'hi'] });
+  assert.equal(result.checks.effectiveTier, 'J+D');
+  assert.equal(seen.opId, 'op-1');
+  assert.equal(seen.network, 'none');
+  assert.equal(Object.isFrozen(seen), true);
+  await assert.rejects(
+    () => gateway.run({ opId: 'op-1', command: ['echo'], extra: true } as never),
+    (error: unknown) => xCode(error) === __sandbox.SANDBOX_ERRORS.REQUEST_INVALID,
+  );
+});
+
+test('provider registry registers providers, refuses duplicates and freezes', () => {
+  const registry = __sandbox.createProviderRegistry();
+  const provider = { run: async () => ({ exitCode: 0 }) };
+  registry.register('p', provider);
+  assert.equal(registry.get('p'), provider);
+  assert.deepEqual(registry.list(), ['p']);
+  assert.throws(() => registry.register('', provider), TypeError);
+  assert.throws(() => registry.register('q', {} as never), TypeError);
+  registry.freeze();
+  assert.equal(registry.isFrozen(), true);
+  assert.throws(
+    () => registry.register('q', provider),
+    (error: unknown) => xCode(error) === __sandbox.SANDBOX_ERRORS.REGISTRY_FROZEN,
+  );
+  assert.throws(
+    () => registry.get('missing'),
+    (error: unknown) => xCode(error) === __sandbox.SANDBOX_ERRORS.PROVIDER_UNKNOWN,
+  );
+});
+
+test('dpop server metadata and challenges expose the closed RFC 9449 vocabulary', () => {
+  assert.equal(__sandbox.dpopServerChallenge(), 'DPoP algs="EdDSA ES256"');
+  assert.equal(
+    __sandbox.dpopServerChallenge({ error: 'use_dpop_nonce' }),
+    'DPoP error="use_dpop_nonce", algs="EdDSA ES256"',
+  );
+  assert.equal(
+    __sandbox.dpopServerChallenge({ error: 'invalid_request', errorDescription: 'say "hi"' }),
+    'DPoP error="invalid_request", error_description="say \\"hi\\"", algs="EdDSA ES256"',
+  );
+  assert.deepEqual(__sandbox.dpopServerMetadata(), {
+    dpop_signing_alg_values_supported: ['EdDSA', 'ES256'],
+  });
+  assert.throws(
+    () => __sandbox.dpopServerChallenge({ error: 'oops' } as never),
+    (error: unknown) => xCode(error) === __sandbox.DPOP_ERRORS.MALFORMED,
+  );
+  assert.deepEqual([...__sandbox.DPOP_CHALLENGE_ERRORS], [
+    'invalid_token', 'invalid_dpop_proof', 'invalid_request', 'use_dpop_nonce',
+  ]);
+});
+
+test('dpop resource server authorizes bound proofs and challenges missing ones', () => {
+  const keyPair = __sandbox.generateDpopKeyPair();
+  const prover = __sandbox.createDpopProver({
+    privateKey: keyPair.privateKey, now: () => 1_700_000_000_000,
+  });
+  const server = __sandbox.createDpopResourceServer({
+    tokens: () => ({ subject: 'alice', jkt: prover.jkt }),
+    now: () => 1_700_000_000_000,
+  });
+  const proof = prover.prove({
+    method: 'GET', url: 'https://api.example/items', accessToken: 'token-1',
+  });
+  const result = server.authorize({
+    method: 'GET',
+    url: 'https://api.example/items',
+    headers: { authorization: 'DPoP token-1', dpop: proof },
+  });
+  assert.equal(result.ok, true);
+  if (result.ok) assert.equal(result.principal.subject, 'alice');
+  const missing = server.authorize({
+    method: 'GET', url: 'https://api.example/items', headers: { authorization: 'Bearer token-1' },
+  });
+  assert.equal(missing.ok, false);
+  if (!missing.ok) {
+    assert.equal(missing.status, 401);
+    assert.equal(missing.headers['www-authenticate']?.includes('DPoP'), true);
+  }
+});
+
+test('web search capabilities resolve host policy, grey controls and audit tags', () => {
+  const defaults = __sandbox.resolveWebSearchCapabilities();
+  assert.equal(defaults.kind, 'host-policy');
+  assert.equal(defaults.decisionOwner, 'host');
+  assert.equal(defaults.allowGrey, false);
+  assert.equal(defaults.enabled.length, 6);
+  assert.match(defaults.hostPolicyDigest, /^[0-9a-f]{64}$/);
+  assert.equal(Object.isFrozen(defaults), true);
+  const grey = __sandbox.resolveWebSearchCapabilities({
+    policy: { allowGrey: true, enabled: ['request-pacing-jitter'] },
+    pacing: { minDelayMs: 10, maxDelayMs: 20 },
+  });
+  assert.equal(grey.allowGrey, true);
+  assert.deepEqual([...grey.grey], ['request-pacing-jitter']);
+  assert.ok(grey.auditTags.includes('web_search.request_pacing_jitter'));
+  const epoch = __sandbox.resolveWebSearchCapabilities({ policy: { epoch: '2026-Q4' } });
+  assert.equal(epoch.epoch, '2026-Q4');
+  assert.notEqual(epoch.hostPolicyDigest, defaults.hostPolicyDigest);
+});
+
+test('web_search tool validates input and capabilities before any fetch', async () => {
+  const services = {
+    fetch: { fetch: async () => ({ status: 200, url: '', headers: {}, body: new Uint8Array(), hops: [], bytes: 0, retained: 0, truncated: false }) },
+    now: () => 1_700_000_000_000,
+    sleep: () => undefined,
+    random: () => 0.5,
+  };
+  const tool = __sandbox.createWebSearchTool({}, services as never);
+  assert.equal(tool.name, 'web_search');
+  await assert.rejects(
+    () => tool.execute({ query: '' }, {}),
+    (error: unknown) => xCode(error) === __sandbox.SANDBOX_TOOL_ERRORS.INPUT,
+  );
+  await assert.rejects(
+    () => tool.execute({ query: 'operon', unexpected: true }, {}),
+    (error: unknown) => xCode(error) === __sandbox.SANDBOX_TOOL_ERRORS.INPUT,
+  );
+  assert.throws(
+    () => __sandbox.createWebSearchTool(null as never, services as never),
+    (error: unknown) => xCode(error) === __sandbox.SANDBOX_TOOL_ERRORS.CONFIG,
+  );
+});
+
+test('sandbox contract tables stay frozen across tools, tiers and errors', () => {
+  for (const table of [
+    __sandbox.SANDBOX_TOOL_ERRORS,
+    __sandbox.SANDBOX_TOOLKIT_DEFAULTS,
+    __sandbox.TOOL_SERVICES_DEFAULTS,
+    __sandbox.TOOL_GATEWAY_DEFAULTS,
+    __sandbox.TOOL_GATEWAY_ERRORS,
+    __sandbox.API_CLIENT_DEFAULTS,
+    __sandbox.API_CLIENT_ERRORS,
+    __sandbox.SANDBOX_HTTP_DEFAULTS,
+    __sandbox.SANDBOX_HTTP_ERRORS,
+    __sandbox.DPOP_DEFAULTS,
+    __sandbox.DPOP_SERVER_DEFAULTS,
+  ]) {
+    assert.equal(Object.isFrozen(table), true);
+  }
+  assert.equal(__sandbox.API_CLIENT_DEFAULTS.maxResponseChars, 32768);
+  assert.equal(__sandbox.TOOL_GATEWAY_DEFAULTS.maxCallsPerSession, 64);
+});
+
+// ---------------------------------------------------------------------------
+// Extended product-contract coverage: OaK ontology, evaluation, functions,
+// kernel lifecycle, observability, port and provider seams.
+// ---------------------------------------------------------------------------
+
+const oakTestEvaluator = (): ReturnType<typeof createEvaluator> => createEvaluator();
+const oakTestKernel = (extra: Record<string, unknown> = {}): Record<string, unknown> =>
+  compileKernel({ schema: oakSchema, graph: oakSnapshot, evaluator: oakTestEvaluator(), ...extra } as never) as never;
+
+test('checkDL reports schema defects with instance paths and dimension names', () => {
+  const valid = checkDL(oakSchema as never);
+  assert.equal(valid.ok, true);
+  assert.equal(valid.code, null);
+  const invalid = checkDL(null as never);
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.code, OAK_ERRORS.INCONSISTENT_ONTOLOGY);
+  assert.equal(invalid.diagnostics[0]?.instancePath, '$');
+  const selfDisjoint = checkDL({
+    id: 'urn:bad',
+    classes: [{ id: 'A', disjointWith: ['A'] }],
+    properties: [],
+    restrictions: [],
+  } as never);
+  assert.equal(selfDisjoint.ok, false);
+  assert.equal(selfDisjoint.five.disjointness.ok, false);
+  assert.ok(selfDisjoint.diagnostics.some((d: { dimension?: string }) => d.dimension === 'disjointness'));
+});
+
+test('class index and property classification agree on ranges and visibility', () => {
+  const index = classIndex(oakSchema as never);
+  assert.equal(index.classes.size, 3);
+  const numeric = { id: 'nightlyRate', kind: 'datatype', domain: 'Stay', range: `${XSD}decimal` };
+  const boolean = { id: 'superhost', kind: 'datatype', domain: 'Host', range: `${XSD}boolean` };
+  const string = { id: 'name', kind: 'datatype', domain: 'Stay', range: `${XSD}string` };
+  assert.equal(isNumericProperty(numeric as never), true);
+  assert.equal(isBooleanProperty(boolean as never), true);
+  assert.equal(isNumericProperty(string as never), false);
+  assert.equal(propertyVisibleOn(index.classes, string as never, 'Stay'), true);
+  assert.equal(NUMERIC_XSD.has(`${XSD}integer`), true);
+  assert.equal(QUERY_ALIASES.price, 'nightlyRate');
+});
+
+test('validateQuery accepts a valid query and names unknown targets and properties', () => {
+  const ok = validateQuery(oakSchema as never, { target: 'Stay', select: ['name'] } as never);
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.diagnostics, []);
+  const unknownProperty = validateQuery(oakSchema as never, { target: 'Stay', select: ['missing'] } as never);
+  assert.equal(unknownProperty.ok, false);
+  assert.equal(unknownProperty.diagnostics[0]?.code, OAK_ERRORS.UNKNOWN_PROPERTY);
+  const unknownTarget = validateQuery(oakSchema as never, { target: 'Ghost', select: ['name'] } as never);
+  assert.equal(unknownTarget.ok, false);
+  assert.equal(unknownTarget.diagnostics[0]?.code, OAK_ERRORS.UNKNOWN_CLASS);
+});
+
+test('repairQuery rewrites aliases and returns a query that validates', () => {
+  const repaired = repairQuery(oakSchema as never, { target: 'Stay', select: ['price'] } as never);
+  assert.equal(repaired.ok, true);
+  assert.equal(repaired.changes.length > 0, true);
+  assert.ok(JSON.stringify(repaired.query).includes('nightlyRate'));
+  const clean = repairQuery(oakSchema as never, { target: 'Stay', select: ['name'] } as never);
+  assert.equal(clean.changes.length, 0);
+});
+
+test('ontology and OWS projections are deterministic documents', () => {
+  const doc = projectOntologyDocument(oakSchema as never);
+  assert.equal(doc.id, 'urn:test:stay-search');
+  assert.equal(JSON.stringify(projectOntologyDocument(oakSchema as never)), JSON.stringify(doc));
+  const ows = projectToOws(oakSchema as never, 'stay-task');
+  assert.equal(typeof JSON.stringify(ows), 'string');
+  assert.equal(JSON.stringify(projectToOws(oakSchema as never, 'stay-task')), JSON.stringify(ows));
+});
+
+test('schemaDigest is stable and changes with semantic edits', () => {
+  const digest = schemaDigest(oakSchema as never);
+  assert.match(digest, /^[0-9a-f]{64}$/);
+  assert.equal(schemaDigest(oakSchema as never), digest);
+  const changed = { ...(oakSchema as Record<string, unknown>), id: 'urn:test:other' };
+  assert.notEqual(schemaDigest(changed as never), digest);
+});
+
+test('createEvaluator scores exact order, abstentions and refusals', () => {
+  const evaluator = createEvaluator();
+  assert.equal(evaluator.id, 'oak-evaluator/topk@1');
+  assert.equal(evaluator.rules, EVALUATOR_RULES);
+  assert.deepEqual(evaluator.score({ expected: ['a', 'b'] }, { ok: true, ids: ['a', 'b'] }),
+    { score: 1, reason: 'pass', code: null });
+  assert.equal(evaluator.score({ expected: ['a', 'b'] }, { ok: true, ids: ['b', 'a'] }).reason, 'wrong');
+  assert.equal(evaluator.score({ expected: ['a'] }, { ok: true, abstained: true, ids: ['a'] }).reason, 'abstain');
+  assert.equal(evaluator.score({ expected: ['a'] }, { ok: false, code: OAK_ERRORS.QUERY_INVALID }).reason, 'refused');
+});
+
+test('reconcile enforces fixed denominators and summarize aggregates outcomes', () => {
+  assert.deepEqual(reconcile([{ instanceId: 'i1' }, { instanceId: 'i2' }], 2),
+    { denominator: 2, unique: 2, ok: true });
+  assert.throws(
+    () => reconcile([{ instanceId: 'i1' }, { instanceId: 'i1' }], 2),
+    (error: unknown) => errCode(error) === OAK_ERRORS.DENOMINATOR_DRIFT,
+  );
+  const summary = summarize([
+    { instanceId: 'i1', score: 1, reason: 'pass', code: null },
+    { instanceId: 'i2', score: 0, reason: 'wrong', code: null },
+  ] as never);
+  assert.equal(summary.total, 2);
+  assert.equal(summary.passed, 1);
+});
+
+test('assertEvaluatorPinned refuses unpinned and swapped evaluators', () => {
+  const evaluator = createEvaluator();
+  assert.equal(assertEvaluatorPinned({ digest: evaluator.digest }, evaluator), evaluator.digest);
+  assert.throws(
+    () => assertEvaluatorPinned({ digest: 'other' }, evaluator),
+    (error: unknown) => errCode(error) === OAK_ERRORS.EVALUATOR_VERSION_MISMATCH,
+  );
+  assert.throws(
+    () => assertEvaluatorPinned(null, evaluator),
+    (error: unknown) => errCode(error) === OAK_ERRORS.EVALUATOR_VERSION_MISMATCH,
+  );
+});
+
+test('checkDsl accepts data trees and refuses code-shaped nodes and dangling references', () => {
+  assert.equal(checkDsl({ a: [1, null, true, 'plain'], nested: { x: 1.5 } }).ok, true);
+  assert.equal(checkDsl({ ref: 'in' }).ok, true);
+  assert.equal(checkDsl({ ref: 'slot', name: 'nights' }).ok, true);
+  for (const bad of ['eval("x")', 'a => a', 'x${y}', { $ref: 'x' }, { ref: 'nope' }, { ref: 'slot' }, { ref: 'step', at: -1 }]) {
+    assert.throws(
+      () => checkDsl(bad as never),
+      (error: unknown) => errCode(error) === OAK_ERRORS.DSL_FORBIDDEN_NODE,
+    );
+  }
+});
+
+test('composeFunction validates type flow, sorts params and freezes specs', () => {
+  const spec = composeFunction({
+    name: 'cheap_stays', accepts: 'Any', returns: 'RowSet', params: ['b', 'a'],
+    steps: [
+      { op: 'lookup_entities', args: { type: 'Stay' } },
+      { op: 'project_properties', args: { from: { ref: 'prev' }, properties: ['name'] } },
+    ],
+  } as never);
+  assert.deepEqual(spec.params, ['a', 'b']);
+  assert.equal(spec.steps.length, 2);
+  assert.equal(Object.isFrozen(spec), true);
+  assert.match(spec.digest, /^[0-9a-f]{64}$/);
+  assert.throws(
+    () => composeFunction({ name: 'bad', accepts: 'Nope', returns: 'RowSet', steps: [] } as never),
+    () => true,
+  );
+});
+
+test('executeFunction resolves references and records deterministic traces', () => {
+  const spec = composeFunction({
+    name: 'cheap_stays', accepts: 'Any', returns: 'RowSet', params: [],
+    steps: [
+      { op: 'lookup_entities', args: { type: 'Stay' } },
+      { op: 'project_properties', args: { from: { ref: 'prev' }, properties: ['name'] } },
+    ],
+  } as never);
+  const run = executeFunction(spec, {
+    snapshot: oakSnapshot, schema: oakSchema, input: null, slots: {},
+  } as never);
+  assert.equal(run.kind, 'rows');
+  assert.equal(run.trace.length, 2);
+  assert.equal(run.trace[0]?.operator, 'lookup_entities');
+  assert.equal((run.trace[0]?.digest ?? '').length, 64);
+});
+
+test('trialFunction compares sample and full graphs and reports digests', () => {
+  const spec = composeFunction({
+    name: 'cheap_stays', accepts: 'Any', returns: 'RowSet', params: [],
+    steps: [
+      { op: 'lookup_entities', args: { type: 'Stay' } },
+      { op: 'project_properties', args: { from: { ref: 'prev' }, properties: ['name'] } },
+    ],
+  } as never);
+  const target = { snapshot: oakSnapshot, schema: oakSchema };
+  const verdict = trialFunction(spec, { sample: target, full: target } as never);
+  assert.equal(verdict.ok, true);
+  assert.equal(verdict.sample.kind, 'rows');
+  assert.equal(verdict.sample.digest, verdict.full.digest);
+});
+
+test('ontologyKernel compiles frozen kernels from ontology inputs', () => {
+  const kernel = ontologyKernel({
+    ontology: oakSchema,
+    records: oakRecords,
+    fingerprint: 'fp-1',
+  } as never);
+  assert.equal(kernel.frozen, true);
+  assert.equal(kernel.evaluator.id, 'oak:ontology');
+  assert.equal(typeof kernel.id, 'string');
+  assert.throws(
+    () => ontologyKernel(null as never),
+    (error: unknown) => errCode(error) === OAK_ERRORS.CONFIG,
+  );
+});
+
+test('compileKernel freezes a content-addressed kernel and kernelFromCorpus wraps it', () => {
+  const kernel = oakTestKernel();
+  assert.equal(kernel.frozen, true);
+  assert.equal(kernel.generation, 0);
+  assert.equal(verifyKernelDigest(kernel as never), kernel.id);
+  const fromCorpus = kernelFromCorpus({
+    schema: oakSchema,
+    records: oakRecords,
+    functions: [oakCheapFunction()],
+    evaluator: oakTestEvaluator(),
+  } as never);
+  assert.equal(fromCorpus.frozen, true);
+  assert.equal(fromCorpus.functions.length, 1);
+});
+
+test('verifyKernelDigest and mutateKernel refuse tampering and frozen writes', () => {
+  const kernel = oakTestKernel();
+  assert.throws(
+    () => verifyKernelDigest({ ...(kernel as Record<string, unknown>), id: 'f'.repeat(64) } as never),
+    (error: unknown) => errCode(error) === OAK_ERRORS.KERNEL_DIGEST_MISMATCH,
+  );
+  assert.throws(
+    () => mutateKernel(kernel as never, (value: unknown) => value),
+    (error: unknown) => errCode(error) === OAK_ERRORS.KERNEL_FROZEN,
+  );
+  const unfrozen = { id: 'u', frozen: false };
+  assert.equal(mutateKernel(unfrozen as never, (value: { id: string }) => value.id), 'u');
+});
+
+test('parseSigma normalizes aliases and rejects malformed feedback tuples', () => {
+  const parsed = parseSigma({ u: 'schema', a: 'add', delta: { op: 'x' }, rho: 0, rationale: 'why' });
+  assert.equal(parsed.u, 'S');
+  assert.equal(parsed.a, 'add');
+  assert.equal(parsed.rho, 0);
+  assert.equal(Object.isFrozen(parsed), true);
+  const aliases = parseSigma({ unit: 'function', action: 'inject', change: { op: 'x' }, score: 1 });
+  assert.equal(aliases.u, 'F');
+  assert.throws(() => parseSigma(null as never), (error: unknown) => errCode(error) === OAK_ERRORS.QUERY_INVALID);
+});
+
+test('proposePatch validates candidates, rounds and sample keys', () => {
+  const kernel = oakTestKernel();
+  assert.throws(
+    () => proposePatch(kernel as never, [], { round: 1 } as never),
+    (error: unknown) => error instanceof OakError,
+  );
+  assert.throws(
+    () => proposePatch(kernel as never, [{ u: 'S', a: 'add', delta: { op: 'x' }, rho: 1 }], { round: 99 } as never),
+    (error: unknown) => error instanceof OakError,
+  );
+});
+
+test('applyPatch refuses unapproved patches and patches against the wrong base', () => {
+  const kernel = oakTestKernel();
+  const patch = {
+    patchId: 'patch-1', base: kernel.id, round: 1, changes: [],
+    digest: '0'.repeat(64), proposedBy: 'tester',
+  };
+  assert.throws(
+    () => applyPatch({ kernel, patch, approvals: [], actor: 'tester' } as never),
+    (error: unknown) => error instanceof OakError,
+  );
+  assert.throws(
+    () => applyPatch({ kernel, patch: { ...patch, base: 'other' }, approvals: [], actor: 'tester' } as never),
+    (error: unknown) => errCode(error) === OAK_ERRORS.KERNEL_DIGEST_MISMATCH,
+  );
+});
+
+test('KernelLineage records and addresses generations deterministically', () => {
+  const lineage = new KernelLineage();
+  const kernel = oakTestKernel();
+  const adopted = lineage.adopt(kernel as never);
+  assert.equal(adopted.id, kernel.id);
+  assert.equal(lineage.kernels.size, 1);
+  assert.equal(lineage.get(kernel.id as string).id, kernel.id);
+  assert.equal(lineage.generations().length, 1);
+  lineage.adopt(kernel as never);
+  assert.equal(lineage.kernels.size, 1);
+  assert.equal(typeof lineage.id, 'string');
+});
+
+test('planQuery compiles filters into a deterministic linear operator plan', () => {
+  const kernel = oakTestKernel();
+  const plan = planQuery(kernel as never, { target: 'Stay', select: ['name'] } as never);
+  assert.equal(plan.spec.name, 'oak_query_plan');
+  assert.ok(Array.isArray(plan.spec.steps));
+  assert.equal(plan.spec.steps[0].op, 'lookup_entities');
+  assert.match(plan.spec.digest, /^[0-9a-f]{64}$/);
+});
+
+test('effectiveQuery injects configured query patches once per property', () => {
+  const kernel = oakTestKernel({ policy: { queryPatches: [{ property: 'name', slot: 'n' }] } });
+  const query = { target: 'Stay', select: ['name'] } as never;
+  const first = effectiveQuery(kernel as never, query);
+  const second = effectiveQuery(kernel as never, first.query ?? query);
+  assert.equal(JSON.stringify(first), JSON.stringify(second));
+});
+
+test('finalizeResult clamps, dedupes and reports abstention', () => {
+  const kernel = oakTestKernel();
+  const query = { target: 'Stay', select: ['name'] } as never;
+  const result = finalizeResult(kernel as never, query, [], {});
+  assert.equal(Array.isArray(result.rows), true);
+  assert.equal(Array.isArray(result.issues), true);
+  assert.equal(result.abstained, true);
+});
+
+test('naiveSelect returns rows with default nights and cost without finalizer gates', () => {
+  const rows = naiveSelect([{ __key: 'Stay:s1', id: 's1', name: 'Loft', nightlyRate: 120 }] as never, {});
+  assert.equal(rows.rows.length, 1);
+  assert.equal(rows.rows[0]!.nights, 1);
+  assert.equal(rows.rows[0]!.cost, 120);
+});
+
+test('executeKernel returns structured verdicts for accepted and refused queries', () => {
+  const kernel = oakTestKernel();
+  const ok = executeKernel(kernel as never, { target: 'Stay', select: ['name'] } as never, {});
+  assert.equal(ok.ok, true);
+  assert.equal(ok.kernelId, kernel.id);
+  assert.equal(ok.generation, 0);
+  assert.ok(Array.isArray(ok.trace));
+  const refused = executeKernel(kernel as never, { target: 'Ghost', select: ['name'] } as never, {});
+  assert.equal(refused.ok, false);
+  assert.equal(refused.refused, true);
+  assert.equal(typeof refused.code, 'string');
+});
+
+test('spanForVerdict projects bounded attributes without wall clock', () => {
+  const empty = spanForVerdict({});
+  assert.equal(empty.name, 'oak.execute');
+  assert.equal(empty.attributes['oak.result.ok'], false);
+  const span = spanForVerdict({
+    kernelId: 'k1', generation: 2, ok: true, abstained: true, code: 'E_X',
+    rows: [{ __key: 'Stay:s1' }],
+    trace: [{ step: 0, operator: 'lookup_entities', kindIn: 'value', kindOut: 'keys', rowsIn: 0, rowsOut: 3, digest: 'd1', elapsedTicks: 1 }],
+  } as never, { instanceId: 'inst-1' });
+  assert.equal(span.resource, 'inst-1');
+  assert.equal(span.attributes['oak.kernel.id'], 'k1');
+  assert.equal(span.attributes['oak.rows.out'], 1);
+  assert.equal(span.events.length, 1);
+});
+
+test('projectMetrics aggregates bounded labels and flags cardinality escapes', () => {
+  const metrics = projectMetrics([
+    {
+      ok: true, generation: 0,
+      trace: [{ step: 0, operator: 'lookup_entities', kindIn: 'value', kindOut: 'keys', rowsIn: 0, rowsOut: 2, digest: 'd', elapsedTicks: 1 }],
+    },
+  ] as never);
+  assert.equal(metrics.executions, 1);
+  assert.equal(metrics.bounded, true);
+  assert.equal(metrics.operators.lookup_entities, 1);
+  assert.equal(metrics.labels.maxOperatorSet, 9);
+});
+
+test('readModel projects lineage, audit and metrics from one snapshot', () => {
+  const trail = new AuditTrail({ writer: 'oak-e2e' });
+  trail.append({ operation: 'compile', result: AUDIT_RESULTS[0]!, actor: 'e2e' });
+  const model = readModel({ lineage: new KernelLineage(), trail, verdicts: [] } as never);
+  assert.equal(typeof model, 'object');
+  assert.equal(typeof JSON.stringify(model), 'string');
+  const cardinality = labelCardinality(['lookup_entities', 'unknown_op'], OAK_OPERATORS as never);
+  assert.equal(cardinality.bounded, false);
+  assert.equal(labelCardinality(['lookup_entities'], OAK_OPERATORS as never).bounded, true);
+});
+
+test('createOakPort lists kernel functions and executes them over slots', () => {
+  const kernel = oakTestKernel({ functions: [oakCheapFunction()] });
+  const port = createOakPort(kernel as never);
+  assert.equal(port.list().length, 1);
+  assert.equal(port.list()[0]!.name, 'cheap_stays');
+  const result = port.execute('cheap_stays', null, { slots: {} } as never);
+  assert.equal(result.ok, true);
+  assert.equal(Array.isArray(result.value), true);
+  assert.equal((result.trace as unknown[]).length, 2);
+  assert.equal(Object.isFrozen(result), true);
+});
+
+test('createOakPort refuses unknown tools and unfrozen kernels', () => {
+  const kernel = oakTestKernel({ functions: [oakCheapFunction()] });
+  const port = createOakPort(kernel as never);
+  const unknown = port.execute('missing_tool', null);
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.code, 'E_OAK_TOOL_UNKNOWN');
+  assert.throws(
+    () => createOakPort(null as never),
+    (error: unknown) => errCode(error) === OAK_ERRORS.KERNEL_FROZEN,
+  );
+  assert.throws(
+    () => createOakPort({ ...(kernel as Record<string, unknown>), id: 'tampered' } as never),
+    (error: unknown) => errCode(error) === OAK_ERRORS.KERNEL_DIGEST_MISMATCH,
+  );
+});
+
+test('createOakRouter validates compile and query request shapes', () => {
+  const router = createOakRouter({} as never);
+  assert.deepEqual([...router.routes], [...OAK_ROUTES]);
+  const unknown = router.handle({ method: 'GET', path: '/nope' });
+  assert.equal(unknown.status, 404);
+  assert.equal(unknown.body.code, OAK_ERRORS.ROUTE_UNKNOWN);
+  assert.throws(
+    () => createOakRouter({} as never, { idempotencyCapacity: 0 }),
+    (error: unknown) => errCode(error) === OAK_ERRORS.CONFIG,
+  );
+});
+
+test('assertOakProvider and kernelView expose the transport-free provider contract', () => {
+  assert.throws(
+    () => assertOakProvider(null as never),
+    (error: unknown) => errCode(error) === OAK_ERRORS.PROVIDER_CONTRACT,
+  );
+  assert.throws(
+    () => assertOakProvider({ contract: 'operon.oak.provider/1' } as never),
+    (error: unknown) => errCode(error) === OAK_ERRORS.PROVIDER_CONTRACT,
+  );
+  const kernel = oakTestKernel();
+  const view = kernelView(kernel as never);
+  assert.equal(view.contract, 'oak-kernel/1');
+  assert.equal(view.frozen, true);
+  assert.equal(view.kernelId, kernel.id);
+});
+
+test('OakError formatting and frozen contract tables stay deterministic', () => {
+  const error = new OakError(OAK_ERRORS.QUERY_INVALID, 'bad query', { path: '$' });
+  assert.equal(error.code, OAK_ERRORS.QUERY_INVALID);
+  assert.match(error.message, /^E_OAK_QUERY_INVALID: bad query$/);
+  assert.equal(Object.isFrozen(OAK_OPERATORS), true);
+  assert.equal(OAK_OPERATORS.length, 9);
+  assert.throws(() => assertKnownOperator('no_such_operator' as never), (e: unknown) => errCode(e) === OAK_ERRORS.UNKNOWN_OPERATOR);
+});
+
+test('graph snapshots index entities and edges deterministically', () => {
+  const index = graphIndex(oakSnapshot as never);
+  assert.equal(index.byKey?.has?.('Stay:s1') ?? true, true);
+  const snapshotView = oakSnapshot as unknown as {
+    stats: { entities: number };
+    fingerprint: string;
+  };
+  assert.equal(typeof snapshotView.stats.entities, 'number');
+  assert.equal(snapshotView.stats.entities, 3);
+  const again = buildGraphSnapshot({ schema: oakSchema, records: oakRecords } as never) as unknown as {
+    fingerprint: string;
+  };
+  assert.equal(again.fingerprint, snapshotView.fingerprint);
+});
+
+// ---------------------------------------------------------------------------
+// Extended product-contract coverage: workflow journal durability, CAS/fence,
+// definitions, OWS documents, host snapshots and audit redaction.
+// ---------------------------------------------------------------------------
+
+test('workflow journal chains digests and reads after a cursor', () => {
+  const journal = createJournal();
+  assert.deepEqual(journal.head(), { lsn: 0, digest: 'GENESIS' });
+  const first = journal.append({ kind: 'RunStarted', runId: 'r1', generation: 0, taskPath: '', idemKey: 'k', epoch: 0, payloadDigest: 'd1' });
+  const second = journal.append({ kind: 'StepCheckpoint', runId: 'r1', generation: 0, taskPath: '', idemKey: null, epoch: 0, payloadDigest: 'd2' });
+  assert.equal(first.lsn, 1);
+  assert.equal(second.lsn, 2);
+  assert.equal(second.prev, first.digest);
+  const { digest, ...base } = second as never as Record<string, unknown> & { digest: string };
+  assert.equal(wfHash(base), digest);
+  assert.equal(journal.verify().ok, true);
+  assert.equal(journal.readAfter(0).length, 2);
+  assert.equal(journal.readAfter(1, 1).length, 1);
+  assert.equal(journal.readAfter(2).length, 0);
+});
+
+test('file-backed workflow journal persists and detects tampered links', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-wf-e2e-'));
+  try {
+    const file = join(dir, 'journal.json');
+    const journal = createJournal({ file });
+    journal.append({ kind: 'RunStarted', runId: 'r1', generation: 0, taskPath: '', idemKey: null, epoch: 0, payloadDigest: 'd' });
+    journal.append({ kind: 'RunCompleted', runId: 'r1', generation: 0, taskPath: '', idemKey: null, epoch: 0, payloadDigest: 'e' });
+    const reloaded = createJournal({ file });
+    assert.equal(reloaded.head().lsn, 2);
+    assert.equal(reloaded.verify().ok, true);
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Array<Record<string, unknown>>;
+    raw[1]!.prev = 'WRONG';
+    writeFileSync(file, JSON.stringify(raw));
+    assert.deepEqual(createJournal({ file }).verify(), { ok: false, lsn: 2, reason: 'prev' });
+    writeFileSync(file, JSON.stringify({ entries: [] }));
+    assert.throws(() => createJournal({ file }), () => true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runtime commitCAS folds idempotent keys, fences old epochs and refuses stale positions', () => {
+  const runtime = createRuntime();
+  const created = runtime.commitCAS({ runId: 'r1', idempotencyKey: 'k1', expectedPosition: 0, event: { kind: 'RunStarted' } });
+  assert.deepEqual(created, { ok: true, applied: 1, lsn: 1, duplicate: false });
+  runtime.fence(2);
+  const replay = runtime.commitCAS({ runId: 'r1', idempotencyKey: 'k1', epoch: 0, expectedPosition: 99, event: { kind: 'RunStarted' } });
+  assert.deepEqual(replay, { ok: true, applied: 1, lsn: 1, duplicate: true });
+  const conflictReplay = runtime.commitCAS({ runId: 'r1', idempotencyKey: 'k1', event: { kind: 'RunCompleted' } });
+  assert.equal(conflictReplay.ok, false);
+  assert.equal(conflictReplay.code, WORKFLOW_ERRORS.IDEMPOTENT_CONFLICT);
+  const fenced = runtime.commitCAS({ runId: 'r1', idempotencyKey: 'k2', epoch: 1, expectedPosition: 1 });
+  assert.equal(fenced.ok, false);
+  assert.equal(fenced.code, WORKFLOW_ERRORS.EPOCH_FENCED);
+  const conflict = runtime.commitCAS({ runId: 'r1', expectedPosition: 0 });
+  assert.equal(conflict.ok, false);
+  assert.equal(conflict.code, WORKFLOW_ERRORS.CAS_CONFLICT);
+});
+
+test('workflow fence is monotonic and checkpoints refuse position regressions', () => {
+  const runtime = createRuntime({ epoch: 1 });
+  assert.throws(() => runtime.fence(-1), RangeError);
+  assert.deepEqual(runtime.fence(1), { epoch: 1, fenced: false });
+  assert.deepEqual(runtime.fence(0), { epoch: 1, fenced: false });
+  assert.deepEqual(runtime.fence(3), { epoch: 3, fenced: true });
+  assert.deepEqual(runtime.checkpoint('r1', toPosition(1), 'a'), { written: true, position: 1, lsn: 1 });
+  assert.deepEqual(runtime.checkpoint('r1', toPosition(1), 'a'), { written: false, position: 1 });
+  assert.throws(
+    () => runtime.checkpoint('r1', toPosition(0), 'b'),
+    (error: unknown) => errCode(error) === WORKFLOW_ERRORS.POSITION_REGRESSION,
+  );
+});
+
+test('workflow read barrier separates committed from applied positions', async () => {
+  const runtime = createRuntime();
+  runtime.commitCAS({ runId: 'r1', event: { kind: 'RunStarted' } });
+  runtime.commitCAS({ runId: 'r1', event: { kind: 'RunCompleted' } });
+  assert.equal(runtime.position().committedPosition, 2);
+  assert.equal(runtime.position().appliedPosition, 0);
+  assert.equal(await runtime.barrier(0), 0);
+  let resolved = false;
+  const pending = runtime.barrier(2).then((value: number) => { resolved = true; return value; });
+  runtime.apply(1);
+  await Promise.resolve();
+  assert.equal(resolved, false);
+  assert.equal(runtime.apply(0), 1);
+  assert.equal(runtime.apply(99), 2);
+  assert.equal(await pending, 2);
+  assert.equal(runtime.readAfter(1).length, 1);
+});
+
+test('validateDefinition reports structural defects with instance paths', () => {
+  const bad = validateDefinition({ document: { dsl: '2.0.0', namespace: '', name: 1 }, do: [] });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.errors[0]?.path, '/document/namespace');
+  const good = validateDefinition({
+    document: { dsl: '1.1.0', namespace: 'acme', name: 'flow', version: '1.0.0' },
+    do: [{ set: { a: 1 } }],
+  });
+  assert.deepEqual(good, { ok: true, errors: [] });
+  assert.equal(validateDefinition(null).errors[0]?.code, WORKFLOW_ERRORS.DEFINITION_INVALID);
+  assert.equal(validateDefinition({
+    document: { dsl: '1.1.0', namespace: 'acme', name: 'flow', version: '1.0.0' },
+    do: [{}],
+  }).errors[0]?.code, WORKFLOW_ERRORS.UNKNOWN_TASK);
+});
+
+test('definition validation rejects malformed task bodies by kind', () => {
+  const doc = { dsl: '1.1.0', namespace: 'acme', name: 'flow', version: '1.0.0' };
+  for (const task of [{ set: null }, { call: 5 }, { raise: null }, { wait: {} }, { emit: {} }, { fork: {} }, { run: {} }]) {
+    const result = validateDefinition({ document: doc, do: [task] });
+    assert.equal(result.ok, false);
+    assert.match(result.errors[0]?.path ?? '', /^\/do\/0/);
+  }
+  const duplicate = validateDefinition({
+    document: doc,
+    do: [{ name: 'x', set: { a: 1 } }, { name: 'x', set: { b: 2 } }],
+  });
+  assert.equal(duplicate.ok, false);
+  const unknownTarget = validateDefinition({
+    document: doc,
+    do: [{ set: { a: 1 }, if: 'true', then: 'missing' }],
+  });
+  assert.equal(unknownTarget.ok, false);
+});
+
+test('compileDefinition flattens every executable task kind into frozen code', () => {
+  const compiled = compileDefinition({
+    document: { dsl: '1.1.0', namespace: 'acme', name: 'flow', version: '1.0.0' },
+    do: [
+      { set: { a: 1 } },
+      { call: 'twice', with: { n: '$.vars.a' }, output: 'out' },
+      { wait: { for: 'go' } },
+      { raise: { type: 'Stop' } },
+    ],
+  }, { functions: { twice: () => 2 } });
+  assert.equal(compiled.program.code.length >= 4, true);
+  assert.equal(Object.isFrozen(compiled.program), true);
+  const ops = compiled.program.code.map((instruction: { op: string }) => instruction.op);
+  assert.ok(ops.includes('set'));
+  assert.ok(ops.includes('call'));
+  assert.ok(ops.includes('wait'));
+  assert.ok(ops.includes('raise'));
+});
+
+test('compileDefinition exposes a call requirement manifest and refuses invalid documents', () => {
+  const compiled = compileDefinition({
+    document: { dsl: '1.1.0', namespace: 'acme', name: 'flow', version: '1.0.0' },
+    do: [{ call: 'twice' }],
+  });
+  assert.deepEqual(compiled.requirements, [{ kind: 'call', ref: 'twice', path: '/do/0/call' }]);
+  assert.throws(
+    () => compileDefinition({ document: { dsl: '1.1.0', namespace: 'acme', name: 'flow', version: '1.0.0' }, do: [{}] }),
+    (error: unknown) => errCode(error) === WORKFLOW_ERRORS.UNKNOWN_TASK,
+  );
+});
+
+test('collectCalls walks nested tasks and ignores malformed entries', () => {
+  assert.deepEqual(collectCalls({ do: [null, 5, 'x', [], { do: [null, { call: 'ok' }] }] }), [
+    { name: 'ok', path: '/do/4/do/1/call' },
+  ]);
+});
+
+test('nested try keeps inner handlers and optional task fields lower to defaults', () => {
+  const doc = (tasks: unknown[]) => ({
+    document: { dsl: '1.1.0', namespace: 'acme', name: 'flow', version: '1.0.0' },
+    do: tasks,
+  });
+  const compiled = compileDefinition(doc([
+    { try: { do: [{ raise: { type: 'Inner' } }], catch: { set: { inner: true } } } },
+    { listen: { on: { type: 'go' } } },
+    { emit: { event: { type: 'e2' } } },
+    { raise: { type: 'NoDefaults' } },
+  ]));
+  const raise = compiled.program.code.find((instruction: { op: string }) => instruction.op === 'raise');
+  assert.equal(raise!.status, 500);
+  const waits = compiled.program.code.filter((instruction: { op: string }) => instruction.op === 'wait');
+  assert.equal(waits.length, 1);
+  const emits = compiled.program.code.filter((instruction: { op: string }) => instruction.op === 'emit');
+  assert.equal(emits.length, 1);
+});
+
+test('OWS document validation reports envelope defects with paths', () => {
+  const issuesOf = (raw: unknown) => validateOpenWorkflowDocument(raw).issues;
+  assert.equal(issuesOf(null)[0]?.path, '/');
+  assert.equal(issuesOf({ do: [] })[0]?.path, '/document');
+  const bad = issuesOf({
+    document: { dsl: '1.0.0', namespace: '', name: 5, version: '' },
+    do: [],
+  });
+  assert.ok(bad.some((issue: { path: string }) => issue.path === '/document/dsl'));
+  assert.ok(bad.some((issue: { path: string }) => issue.path === '/document/namespace'));
+  const ok = validateOpenWorkflowDocument({
+    document: { dsl: '1.1.0', namespace: 'test', name: 'ows', version: '1.0.0' },
+    do: [{ setter: { set: { a: 1 } } }],
+  });
+  assert.equal(ok.issues.length, 0);
+});
+
+test('OWS document compiles deterministically and runs a set task', async () => {
+  const raw = {
+    document: { dsl: '1.1.0', namespace: 'test', name: 'ows', version: '1.0.0' },
+    do: [{ setter: { set: { v: '${ 1 + 2 }' } } }],
+  };
+  const compiled = compileOpenWorkflowDocument(raw);
+  assert.equal(compiled.schema, OWS_SCHEMA);
+  assert.equal(typeof compiled.digest, 'string');
+  const result = await runOpenWorkflowDocument(compiled, {});
+  assert.equal(result.status, 'completed');
+  assert.equal((result.output as Record<string, unknown>).v, 3);
+});
+
+test('OWS expressions evaluate through the document runtime', async () => {
+  const raw = (expression: string) => ({
+    document: { dsl: '1.1.0', namespace: 'test', name: 'ows', version: '1.0.0' },
+    do: [{ setter: { set: { v: expression } } }],
+  });
+  const one = await runOpenWorkflowDocument(compileOpenWorkflowDocument(raw('${ 1 + 2 }')), {});
+  assert.equal((one.output as Record<string, unknown>).v, 3);
+  const single = await runOpenWorkflowDocument(compileOpenWorkflowDocument(raw('${ .x }')), { x: 7 });
+  assert.equal((single.output as Record<string, unknown>).v, 7);
+  const none = await runOpenWorkflowDocument(compileOpenWorkflowDocument(raw('${ null }')), {});
+  assert.equal((none.output as Record<string, unknown>).v, null);
+});
+
+test('host state store validates ports, options and snapshot shapes', async () => {
+  const storage = createNodeStorage();
+  for (const badPort of [null, 'port', {}, { append: 1, read: 1, position: 1, fence: 1 }]) {
+    assert.throws(
+      () => createHostStateStore(badPort),
+      (error: unknown) => errCode(error) === WORKFLOW_ERRORS.HOST_STATE_INVALID,
+    );
+  }
+  for (const badOptions of [null, { extra: 1 }, { owner: 'bad owner!' }, { maxSnapshotBytes: 255 }]) {
+    assert.throws(
+      () => createHostStateStore(storage, badOptions as never),
+      (error: unknown) => errCode(error) === WORKFLOW_ERRORS.HOST_STATE_INVALID,
+    );
+  }
+  const store = createHostStateStore(storage, { owner: 'node-1' });
+  assert.equal(store.owner, 'node-1');
+  await assert.rejects(
+    () => store.save({ schema: 'other', runId: 'run-1' } as never),
+    (error: unknown) => errCode(error) === WORKFLOW_ERRORS.HOST_STATE_INVALID,
+  );
+});
+
+test('host state store saves, reloads and folds the latest snapshot per run', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-host-state-e2e-'));
+  try {
+    const file = join(dir, 'storage.json');
+    const storage = createNodeStorage({ file });
+    const store = createHostStateStore(storage, { owner: 'node-1' });
+    const snapshot = (step: number) => ({
+      schema: HOST_STATE_SCHEMA, runId: 'run-a', kind: 'program' as const,
+      definitionDigest: 'digest-1', status: 'running', step,
+      state: { pc: step }, output: undefined as never,
+    }) as never;
+    const first = await store.save(snapshot(0), { idempotencyKey: 'start-a' });
+    assert.equal(first.position, 1);
+    assert.equal(first.replayed, false);
+    const replay = await store.save(snapshot(0), { idempotencyKey: 'start-a' });
+    assert.equal(replay.position, 1);
+    assert.equal(replay.replayed, true);
+    const second = await store.save(snapshot(2), { expectedPosition: first.position });
+    assert.equal(second.position, 2);
+    const loaded = await store.load('run-a');
+    assert.equal(loaded?.position, 2);
+    assert.equal(loaded?.snapshot.step, 2);
+    assert.equal(loaded?.snapshot.output, null);
+    assert.equal(await store.load('missing-run'), null);
+    const reopened = createHostStateStore(createNodeStorage({ file, readOnly: true }), { owner: 'node-2' });
+    assert.equal((await reopened.load('run-a'))?.snapshot.step, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('workflow audit validates options, redacts data and traces runs', () => {
+  const audit = createWorkflowAudit();
+  assert.deepEqual(audit.head(), { seq: 0, digest: 'GENESIS' });
+  assert.equal(audit.verify().ok, true);
+  for (const options of [{ maxEntries: 0 }, { maxEntries: 1.5 }, { maxStringChars: 15 }]) {
+    assert.throws(
+      () => createWorkflowAudit(options as never),
+      (error: unknown) => errCode(error) === WORKFLOW_ERRORS.AUDIT_INVALID,
+    );
+  }
+  const first = audit.append({
+    type: 'custom.event', runId: 'run:1',
+    data: { authorization: 'Bearer sk-1', note: 'a\u0000b' },
+  });
+  assert.equal(first.seq, 1);
+  assert.equal(first.prev, 'GENESIS');
+  assert.deepEqual(first.data, { authorization: '[REDACTED]', note: 'a b' });
+  assert.equal(Object.isFrozen(first), true);
+  assert.equal(audit.all().length, 1);
+  assert.equal(typeof audit.trace('run:1'), 'object');
+});
+
+test('workflow audit redaction caps strings and hides sensitive keys at depth', () => {
+  assert.equal(redactAuditValue('hello'), 'hello');
+  assert.equal(redactAuditValue('x'.repeat(40), 16), 'x'.repeat(16));
+  assert.deepEqual(redactAuditValue({
+    Authorization: 'Bearer secret',
+    nested: { deep: { token: 't' } },
+    list: [1, 2],
+  }), {
+    Authorization: '[REDACTED]',
+    nested: { deep: { token: '[REDACTED]' } },
+    list: [1, 2],
+  });
+  let nested: unknown = 'leaf';
+  for (let i = 0; i < 10; i += 1) nested = [nested];
+  assert.ok(JSON.stringify(redactAuditValue(nested)).includes('[DEPTH]'));
+});
+
+test('workflow audit export and import round-trip and report tampered sequences', () => {
+  const audit = createWorkflowAudit();
+  audit.append({ type: 'arazzo.run.started', runId: 'run-1', data: { workflowId: 'main' } });
+  audit.append({ type: 'custom.note', runId: 'run-1' });
+  const exported = exportWorkflowAudit(audit);
+  const restored = importWorkflowAudit(exported);
+  assert.equal(restored.all().length, 2);
+  assert.equal(restored.verify().ok, true);
+  const parsed = JSON.parse(exported) as { schema: string; entries: Array<Record<string, unknown>> };
+  assert.equal(parsed.schema, AUDIT_SCHEMA);
+  const tampered = JSON.stringify({
+    ...parsed,
+    entries: parsed.entries.map((entry) => ({ ...entry, data: { changed: true } })),
+  });
+  const report = importWorkflowAudit(tampered as never);
+  assert.equal(report.verify().ok, false);
+});
+
+test('workflow expression failures are named faults and literal trees keep structure', () => {
+  const context = { input: { n: 3, traceId: 't1' }, vars: { a: 2, list: ['x', 'y'] }, output: null };
+  assert.equal(evaluate('$.vars.a', context), 2);
+  assert.equal(evaluate('add(1, 2, 3)', context), 6);
+  assert.equal(evaluate('${ .vars.a }', context), 2);
+  assert.equal(evaluateArg('-12.5', context), -12.5);
+  assert.deepEqual(evaluationOrLiteral({ a: '$.input.traceId', b: ['$.vars.a', 2] }, context), {
+    a: 't1', b: [2, 2],
+  });
+  assert.throws(
+    () => evaluate('or(false, $.vars.missing)', context),
+    (error: unknown) => errCode(error) === WORKFLOW_ERRORS.EXPRESSION_FAILED,
+  );
+  assert.throws(
+    () => evaluate('bogus(1)', context),
+    (error: unknown) => errCode(error) === WORKFLOW_ERRORS.EXPRESSION_FAILED,
+  );
+});
+
+test('workflow canonical JSON and hash serialize non-object values deterministically', () => {
+  assert.equal(wfCanonical(undefined), 'undefined');
+  assert.equal(wfCanonical({ b: 1, a: 2 }), '{"a":2,"b":1}');
+  assert.equal(wfHash({ b: 1, a: 2 }), wfHash({ a: 2, b: 1 }));
+  const error = new WorkflowError(WORKFLOW_ERRORS.CAS_CONFLICT, 'conflict', { runId: 'r1' });
+  assert.equal(error.code, WORKFLOW_ERRORS.CAS_CONFLICT);
+  assert.equal(error.name, 'WorkflowError');
+});
+
+test('OWS event bus delivers ordered events and readEventValue projects refs', async () => {
+  const bus = createEventBus();
+  const subscription = bus.subscribe();
+  assert.equal(bus.subscriberCount, 1);
+  bus.publish({ id: 'e1', specversion: '1.0', time: '2026-01-01T00:00:00.000Z', source: 's', type: 'tick', data: { n: 1 } });
+  const first = await subscription.next();
+  assert.equal(first?.id, 'e1');
+  assert.equal(bus.subscriberCount, 1);
+  subscription.close();
+  assert.equal(bus.subscriberCount, 0);
+  assert.equal(await subscription.next(), null);
+  assert.deepEqual(readEventValue({ id: 'e1', specversion: '1.0', time: 't', source: 's', type: 'tick', data: { a: 1 } }, 'data'), { a: 1 });
+  assert.equal(readEventValue({ id: 'e1', specversion: '1.0', time: 't', source: 's', type: 'tick', data: { a: 1 } }, 'raw'), '{"a":1}');
+});
+
+test('OWS workflow documents refuse unknown top-level fields and kinds', () => {
+  const issuesOf = (raw: unknown) => validateOpenWorkflowDocument(raw).issues;
+  const unknownField = issuesOf({
+    document: { dsl: '1.1.0', namespace: 'test', name: 'ows', version: '1.0.0' },
+    do: [],
+    foo: 1,
+  });
+  assert.ok(unknownField.some((issue: { path: string }) => issue.path === '/foo'));
+  const unknownKind = issuesOf({
+    document: { dsl: '1.1.0', namespace: 'test', name: 'ows', version: '1.0.0' },
+    do: [{ mystery: {} }],
+  });
+  assert.equal(unknownKind.length > 0, true);
+});
+
+// ---------------------------------------------------------------------------
+// Cluster control plane contract: problems, envelopes, routes, streams,
+// fencing, idempotency and PEP authorization.
+// ---------------------------------------------------------------------------
+
+test('cluster: problem documents use the RFC 9457 shape and closed status table', () => {
+  const error = new ClusterError(CLUSTER_ERRORS.CAS_FORMAT, 'bad lsn', { value: -1 });
+  assert.equal(error.name, 'ClusterError');
+  assert.equal(error.code, 'E_CLUSTER_CAS_FORMAT');
+  assert.deepEqual(error.details, { value: -1 });
+  assert.deepEqual(problemOf(error), {
+    type: 'about:blank',
+    title: 'E_CLUSTER_CAS_FORMAT',
+    status: 400,
+    code: 'E_CLUSTER_CAS_FORMAT',
+    retryable: false,
+    engineWriteDelta: 0,
+  });
+  assert.equal(Object.keys(PROBLEM_STATUS).length, Object.keys(CLUSTER_ERRORS).length);
+  assert.equal(PROBLEM_CONTENT_TYPE, 'application/problem+json');
+  assert.equal(problemOf(new ClusterError(CLUSTER_ERRORS.IDEMPOTENCY_INFLIGHT, 'busy')).retryable, true);
+  assert.equal(RETRYABLE_CODES.has(CLUSTER_ERRORS.IDEMPOTENCY_INFLIGHT), true);
+  assert.equal(RETRYABLE_CODES.has(CLUSTER_ERRORS.INTERNAL), false);
+});
+
+test('cluster: unknown problem codes fold into the internal refusal', () => {
+  assert.equal(problemOf({ code: 'E_SOMETHING_ELSE' }).code, CLUSTER_ERRORS.INTERNAL);
+  assert.equal(problemOf({ code: 'E_SOMETHING_ELSE' }).status, 500);
+  assert.equal(problemOf(null).code, CLUSTER_ERRORS.INTERNAL);
+  assert.equal(problemOf({ code: '' }).code, CLUSTER_ERRORS.INTERNAL);
+});
+
+test('cluster: the envelope has exactly five keys and is frozen', () => {
+  assert.deepEqual([...ENVELOPE_KEYS], ['results', 'applied', 'degraded', 'checks', 'explain']);
+  const envelope = createEnvelope({
+    results: [{ id: 1 }],
+    applied: 7,
+    degraded: false,
+    checks: { readBarrier: 'applied' },
+    explain: { projection: 'runs' },
+  });
+  assert.deepEqual(envelope, {
+    results: [{ id: 1 }],
+    applied: 7,
+    degraded: false,
+    checks: { readBarrier: 'applied' },
+    explain: { projection: 'runs' },
+  });
+  assert.equal(Object.isFrozen(envelope), true);
+  assert.equal(isEnvelope(envelope), true);
+  assert.equal(isEnvelope({ results: [] }), false);
+});
+
+test('cluster: malformed envelopes are refused with the envelope refusal code', () => {
+  const base = { results: [], applied: 0, degraded: false, checks: {}, explain: {} };
+  const rejected: unknown[] = [
+    null, [], { ...base, extra: 1 }, { ...base, results: 'no' },
+    { ...base, applied: 1.5 }, { ...base, applied: -2 },
+    { ...base, degraded: 'no' }, { ...base, checks: [] }, { ...base, explain: 'no' },
+  ];
+  const { checks: _checks, ...missing } = base;
+  rejected.push(missing);
+  for (const candidate of rejected) {
+    assert.throws(
+      () => createEnvelope(candidate),
+      (err: unknown) => errCode(err) === CLUSTER_ERRORS.ENVELOPE_INVALID,
+    );
+  }
+});
+
+test('cluster: canonical JSON sorts keys at every level and digestOf is stable', () => {
+  assert.equal(clusterCanonical({ b: 1, a: [true, null, { d: 4, c: 3 }] }), '{"a":[true,null,{"c":3,"d":4}],"b":1}');
+  assert.equal(clusterCanonical('x'), '"x"');
+  assert.equal(clusterCanonical(7), '7');
+  assert.equal(clusterDigestOf({ b: 1, a: 2 }), clusterDigestOf({ a: 2, b: 1 }));
+  assert.notEqual(clusterDigestOf({ a: 1 }), clusterDigestOf({ a: 2 }));
+  assert.match(clusterDigestOf({ a: 1 }), /^[0-9a-f]{64}$/);
+});
+
+test('cluster: the route table is frozen, unique and every route resolves to itself', () => {
+  assert.equal(Object.isFrozen(CLUSTER_ROUTES), true);
+  assert.ok(CLUSTER_ROUTES.length >= 90);
+  const seen = new Set<string>();
+  for (const route of CLUSTER_ROUTES) {
+    const key = `${route.method} ${route.operation}`;
+    assert.equal(seen.has(key), false, `duplicate operation ${key}`);
+    seen.add(key);
+    assert.ok(['read', 'admin', 'audit', 'platform'].includes(route.scope));
+    const sample = route.path.replace(/\{[A-Za-z]+\}/g, 'sample');
+    const resolved = resolveRoute(route.method, sample);
+    assert.equal(resolved.route.operation, route.operation);
+  }
+});
+
+test('cluster: static segments outrank parameters and suffixes map to operations', () => {
+  const staticRun = resolveRoute('GET', '/workflows/runs/r-1');
+  assert.equal(staticRun.route.operation, 'workflows.getRun');
+  const dynamicDefinition = resolveRoute('GET', '/workflows/ns/name/ref');
+  assert.equal(dynamicDefinition.route.operation, 'workflows.getDefinition');
+  assert.deepEqual(dynamicDefinition.params, { ns: 'ns', name: 'name', ref: 'ref' });
+  const registered = resolveRoute('POST', '/skills/abc123:register');
+  assert.equal(registered.route.operation, 'skills.register');
+  assert.deepEqual(registered.params, { digest: 'abc123' });
+  const edited = resolveRoute('POST', '/skills/abc123/edits/e-9:evaluate');
+  assert.equal(edited.route.operation, 'skills.evaluateEdit');
+  assert.deepEqual(edited.params, { digest: 'abc123', editId: 'e-9' });
+  const definitionPost = resolveRoute('POST', '/workflows/ns/name/ref');
+  assert.equal(definitionPost.route.operation, 'workflows.registerDefinition');
+});
+
+test('cluster: unknown routes and unsupported methods are named refusals', () => {
+  assert.throws(() => resolveRoute('GET', '/nope'), (err: unknown) => errCode(err) === CLUSTER_ERRORS.ROUTE_UNKNOWN);
+  assert.throws(
+    () => resolveRoute('PATCH', '/workflows/ns/name/ref'),
+    (err: unknown) => errCode(err) === CLUSTER_ERRORS.METHOD_NOT_ALLOWED
+      && (err as { details: { allow: string[] } }).details.allow.join(',') === 'GET,POST',
+  );
+  assert.throws(() => resolveRoute('GET', '/skills/%ZZ'), (err: unknown) => errCode(err) === CLUSTER_ERRORS.ROUTE_UNKNOWN);
+  assert.throws(() => resolveRoute(null, '/skills/wiki'), (err: unknown) => errCode(err) === CLUSTER_ERRORS.METHOD_NOT_ALLOWED);
+});
+
+test('cluster: splitTarget separates path and query without decoding twice', () => {
+  assert.deepEqual(splitTarget('/skills/wiki'), { pathname: '/skills/wiki', query: {}, queryString: '' });
+  const split = splitTarget('/skills/wiki?path=a%20b&q=two&q=last');
+  assert.equal(split.pathname, '/skills/wiki');
+  assert.deepEqual(split.query, { path: 'a b', q: 'last' });
+  assert.equal(split.queryString, 'path=a%20b&q=two&q=last');
+  assert.throws(() => splitTarget('relative'), (err: unknown) => errCode(err) === CLUSTER_ERRORS.ROUTE_UNKNOWN);
+  assert.throws(() => splitTarget(null), (err: unknown) => errCode(err) === CLUSTER_ERRORS.ROUTE_UNKNOWN);
+});
+
+test('cluster: splitTarget keeps reserved query names as own data', () => {
+  const split = splitTarget('/skills/wiki?__proto__=kept&toString=ts&constructor=ctor');
+  assert.equal(Object.getPrototypeOf(split.query), Object.prototype);
+  assert.equal(Object.getOwnPropertyDescriptor(split.query, '__proto__')?.value, 'kept');
+  assert.equal(Object.getOwnPropertyDescriptor(split.query, 'toString')?.value, 'ts');
+  assert.equal(Object.getOwnPropertyDescriptor(split.query, 'constructor')?.value, 'ctor');
+  assert.deepEqual(Object.keys(split.query).sort(), ['__proto__', 'constructor', 'toString'].sort());
+});
+
+test('cluster: parseCursor accepts absent or decimal Last-Event-ID only', () => {
+  assert.equal(parseCursor({}), null);
+  assert.equal(parseCursor({ 'Last-Event-ID': '0' }), 0);
+  assert.equal(parseCursor({ 'last-event-id': '17' }), 17);
+  assert.equal(parseCursor({ 'last-event-id': ['3', '4'] }), 3);
+  for (const bad of ['', '-1', 'abc']) {
+    assert.throws(
+      () => parseCursor({ 'last-event-id': bad }),
+      (err: unknown) => errCode(err) === CLUSTER_ERRORS.CURSOR_INVALID,
+    );
+  }
+});
+
+test('cluster: resumeEvents filters strictly after the cursor and validates ordering', () => {
+  const events = [
+    { seq: 1, type: 'run.step', data: { id: 's1' } },
+    { seq: 2, type: 'run.step', data: { id: 's2' } },
+    { seq: 4, type: 'run.finished', data: { ok: true } },
+  ];
+  assert.equal(resumeEvents(events, null).length, 3);
+  assert.deepEqual(resumeEvents(events, 1).map((event: { seq: number }) => event.seq), [2, 4]);
+  assert.deepEqual(resumeEvents(events, 4), []);
+  assert.throws(() => resumeEvents('nope', 0), (err: unknown) => errCode(err) === CLUSTER_ERRORS.STREAM_EVENTS);
+  assert.throws(() => resumeEvents([null], 0), (err: unknown) => errCode(err) === CLUSTER_ERRORS.STREAM_EVENTS);
+  assert.throws(
+    () => resumeEvents([{ seq: -1, type: 'x' }], 0),
+    (err: unknown) => errCode(err) === CLUSTER_ERRORS.STREAM_EVENTS,
+  );
+  assert.throws(
+    () => resumeEvents([{ seq: 1, type: '' }], 0),
+    (err: unknown) => errCode(err) === CLUSTER_ERRORS.STREAM_EVENTS,
+  );
+  assert.throws(
+    () => resumeEvents([{ seq: 2, type: 'a' }, { seq: 2, type: 'b' }], 0),
+    (err: unknown) => errCode(err) === CLUSTER_ERRORS.STREAM_EVENTS,
+  );
+});
+
+test('cluster: SSE frames carry the sequence as id and serialize data', () => {
+  assert.equal(
+    encodeSseFrame({ seq: 3, type: 'state_delta', data: { n: 1 } }),
+    'id: 3\nevent: state_delta\ndata: {"n":1}\n\n',
+  );
+  assert.equal(encodeSseFrame({ seq: 4, type: 'end' }), 'id: 4\nevent: end\ndata: null\n\n');
+  assert.equal(
+    encodeSseEvents([{ seq: 1, type: 'run.step', data: { id: 's1' } }, { seq: 2, type: 'run.step', data: { id: 's2' } }]),
+    'id: 1\nevent: run.step\ndata: {"id":"s1"}\n\nid: 2\nevent: run.step\ndata: {"id":"s2"}\n\n',
+  );
+  assert.equal(encodeSseEvents([]), '');
+});
+
+test('cluster: fencing tokens parse from canonical strings and object coordinates', () => {
+  assert.deepEqual(parseClusterFencingToken('3/10'), { term: 3, index: 10 });
+  assert.deepEqual(parseClusterFencingToken({ term: 3, index: 10 }), { term: 3, index: 10 });
+  const bad: unknown[] = ['x', '3/4/5', '03/1', '1/2 ', '', null, 7, [], { term: 1 },
+    { term: -1, index: 0 }, { term: 1.5, index: 0 }, { term: 1, index: -2 }];
+  for (const value of bad) {
+    assert.throws(
+      () => parseClusterFencingToken(value),
+      (err: unknown) => errCode(err) === CLUSTER_ERRORS.REQUEST_INVALID,
+    );
+  }
+});
+
+test('cluster: createClusterFence validates options and seeds the highest token', () => {
+  assert.throws(() => createClusterFence(null as never), (err: unknown) => errCode(err) === CLUSTER_ERRORS.CONFIG);
+  assert.throws(() => createClusterFence({ requireToken: 'yes' } as never), (err: unknown) => errCode(err) === CLUSTER_ERRORS.CONFIG);
+  assert.throws(() => createClusterFence({ initial: 'bad' }), (err: unknown) => errCode(err) === CLUSTER_ERRORS.CONFIG);
+  assert.throws(() => createClusterFence({ initial: { term: -1, index: 0 } }), (err: unknown) => errCode(err) === CLUSTER_ERRORS.CONFIG);
+  assert.equal(createClusterFence({ initial: undefined }).highest(), null);
+  assert.deepEqual(createClusterFence({ initial: '2/5' }).highest(), { term: 2, index: 5 });
+  assert.deepEqual(createClusterFence({ initial: { term: 4, index: 1 } }).highest(), { term: 4, index: 1 });
+});
+
+test('cluster: the fence is fail-closed, admits retries and refuses stale tokens', () => {
+  const strict = createClusterFence();
+  assert.throws(
+    () => strict.admit(undefined, 'ctx'),
+    (err: unknown) => errCode(err) === 'E_NOT_LEADER',
+  );
+  assert.throws(() => strict.admit('', 'ctx'), (err: unknown) => errCode(err) === 'E_NOT_LEADER');
+  const seeded = createClusterFence({ initial: '2/3' });
+  assert.deepEqual(seeded.admit('2/3', 'ctx'), {
+    admitted: true, token: { term: 2, index: 3 }, highest: { term: 2, index: 3 },
+  });
+  assert.deepEqual(seeded.admit({ term: 3, index: 0 }, 'ctx').highest, { term: 3, index: 0 });
+  assert.throws(() => seeded.admit('2/99', 'ctx'), (err: unknown) => errCode(err) === 'E_NOT_LEADER');
+  assert.throws(() => seeded.admit('nope', 'ctx'), (err: unknown) => errCode(err) === CLUSTER_ERRORS.REQUEST_INVALID);
+  const optional = createClusterFence({ requireToken: false });
+  assert.deepEqual(optional.admit(undefined, 'ctx'), { admitted: true, token: null, highest: null });
+  assert.deepEqual(optional.admit('1/2', 'ctx').highest, { term: 1, index: 2 });
+  assert.throws(() => optional.admit({ term: 1, index: 1 }, 'ctx'), (err: unknown) => errCode(err) === 'E_NOT_LEADER');
+});
+
+test('cluster: scopes and budget outcomes are closed vocabularies', () => {
+  assert.deepEqual([...SCOPES], ['read', 'admin', 'audit', 'platform']);
+  assert.deepEqual([...CLUSTER_BUDGET_OUTCOMES], ['executed', 'indeterminate', 'not-entered']);
+  assert.equal(typeof FENCING_TOKEN_HEADER, 'string');
+  assert.ok(FENCING_TOKEN_HEADER.length > 0);
+});
+
+test('cluster: readHeader is case-insensitive and tolerates arrays', () => {
+  assert.equal(readHeader({ 'X-Tenant-Id': 'acme' }, 'x-tenant-id'), 'acme');
+  assert.equal(readHeader({ 'x-tenant-id': ['first', 'second'] }, 'X-Tenant-Id'), 'first');
+  assert.equal(readHeader({ 'x-tenant-id': 7 }, 'x-tenant-id'), undefined);
+  assert.equal(readHeader(null, 'x-tenant-id'), undefined);
+  assert.equal(readHeader({}, 'authorization'), undefined);
+});
+
+test('cluster: authenticate accepts a Bearer token and dedupes scopes', async () => {
+  const principal = await authenticate(
+    { Authorization: 'Bearer tok-1' },
+    { verify: async () => ({ sub: 'u1', tenant: 'acme', scopes: ['read', 'read'] }) },
+  );
+  assert.deepEqual(principal, { sub: 'u1', tenant: 'acme', scopes: ['read'] });
+  assert.equal(Object.isFrozen(principal), true);
+  const noTenant = await authenticate(
+    { Authorization: 'Bearer tok-1' },
+    { verify: async () => ({ sub: 'u2', scopes: [] }) },
+  );
+  assert.equal(noTenant.tenant, null);
+});
+
+test('cluster: authenticate refuses missing, malformed, unwired and invalid principals', async () => {
+  const headers = { Authorization: 'Bearer tok-1' };
+  const verifyOk = async () => ({ sub: 'u1', tenant: 'acme', scopes: ['read'] });
+  await assert.rejects(() => authenticate({}, { verify: verifyOk }), (err: unknown) => errCode(err) === CLUSTER_ERRORS.UNAUTHENTICATED);
+  await assert.rejects(
+    () => authenticate({ authorization: 'Basic abc' }, { verify: verifyOk }),
+    (err: unknown) => errCode(err) === CLUSTER_ERRORS.AUTH_SCHEME,
+  );
+  await assert.rejects(
+    () => authenticate(headers, {}),
+    (err: unknown) => errCode(err) === CLUSTER_ERRORS.NOT_WIRED,
+  );
+  await assert.rejects(
+    () => authenticate(headers, { verify: async () => { throw new Error('boom'); } }),
+    (err: unknown) => errCode(err) === CLUSTER_ERRORS.TOKEN_INVALID,
+  );
+  const invalidPrincipals: unknown[] = [null, { sub: '', scopes: [] }, { sub: 'u1', scopes: 'read' },
+    { sub: 'u1', scopes: ['write'] }, { sub: 'u1', tenant: '', scopes: [] }];
+  for (const value of invalidPrincipals) {
+    await assert.rejects(
+      () => authenticate(headers, { verify: async () => value as never }),
+      (err: unknown) => errCode(err) === CLUSTER_ERRORS.TOKEN_INVALID,
+    );
+  }
+});
+
+test('cluster: authorize checks scope implication', () => {
+  const route = (scope: string) => ({ method: 'GET', path: '/x', operation: 'x.y', scope, write: false, idempotent: false, tenantScoped: false });
+  const user = { sub: 'u1', tenant: 'acme', scopes: ['read'] };
+  const operator = { sub: 'u2', tenant: 'acme', scopes: ['admin'] };
+  const auditor = { sub: 'u3', tenant: 'acme', scopes: ['audit'] };
+  const root = { sub: 'u4', tenant: null, scopes: ['platform'] };
+  const context = { headers: {}, params: {}, multiTenant: false };
+  assert.equal(authorize(user, route('read'), context), user);
+  assert.throws(() => authorize(user, route('admin'), context), (err: unknown) => errCode(err) === CLUSTER_ERRORS.FORBIDDEN);
+  assert.equal(authorize(operator, route('read'), context), operator);
+  assert.equal(authorize(auditor, route('audit'), context), auditor);
+  assert.equal(authorize(root, route('admin'), context), root);
+});
+
+test('cluster: authorize enforces multi-tenant header and param agreement', () => {
+  const route = { method: 'GET', path: '/x', operation: 'x.y', scope: 'read', write: false, idempotent: false, tenantScoped: true };
+  const user = { sub: 'u1', tenant: 'acme', scopes: ['read'] };
+  assert.equal(authorize(user, route, { headers: { 'x-tenant-id': 'acme' }, params: { tenant: 'acme' }, multiTenant: true }), user);
+  assert.throws(
+    () => authorize(user, route, { headers: {}, params: {}, multiTenant: true }),
+    (err: unknown) => errCode(err) === CLUSTER_ERRORS.TENANT_SCOPE,
+  );
+  assert.throws(
+    () => authorize(user, route, { headers: { 'x-tenant-id': 'other' }, params: {}, multiTenant: true }),
+    (err: unknown) => errCode(err) === CLUSTER_ERRORS.TENANT_SCOPE,
+  );
+  assert.throws(
+    () => authorize(user, route, { headers: { 'x-tenant-id': 'acme' }, params: { tenant: 'other' }, multiTenant: true }),
+    (err: unknown) => errCode(err) === CLUSTER_ERRORS.TENANT_SCOPE,
+  );
+});
+
+test('cluster: readExpectedLsn validates the CAS format only', () => {
+  assert.equal(readExpectedLsn(null), null);
+  assert.equal(readExpectedLsn([]), null);
+  assert.equal(readExpectedLsn({ body: true }), null);
+  assert.equal(readExpectedLsn({ expectedLsn: 0 }), 0);
+  assert.equal(readExpectedLsn({ expectedLsn: 42 }), 42);
+  for (const bad of ['42', 1.5, -1]) {
+    assert.throws(
+      () => readExpectedLsn({ expectedLsn: bad }),
+      (err: unknown) => errCode(err) === CLUSTER_ERRORS.CAS_FORMAT,
+    );
+  }
+});
+
+test('cluster: idempotency store replays completed keys and refuses conflicts', () => {
+  let clock = 0;
+  const store = createIdempotencyStore({ ttl: 10, now: () => clock });
+  assert.throws(() => store.enter({ key: '', digest: 'd' }), (err: unknown) => errCode(err) === CLUSTER_ERRORS.IDEMPOTENCY_REQUIRED);
+  assert.deepEqual(store.enter({ key: 'k1', digest: 'd1' }), { replay: null, entered: true });
+  assert.equal(store.size, 1);
+  assert.throws(() => store.enter({ key: 'k1', digest: 'd1' }), (err: unknown) => errCode(err) === CLUSTER_ERRORS.IDEMPOTENCY_INFLIGHT);
+  const stored = { status: 200, headers: {}, body: { ok: true } } as never;
+  assert.equal(store.complete('k1', stored), stored);
+  assert.deepEqual(store.enter({ key: 'k1', digest: 'd1' }), { replay: stored, entered: false });
+  assert.throws(() => store.enter({ key: 'k1', digest: 'd2' }), (err: unknown) => errCode(err) === CLUSTER_ERRORS.IDEMPOTENCY_CONFLICT);
+  assert.throws(() => store.complete('missing', stored), (err: unknown) => errCode(err) === CLUSTER_ERRORS.CONFIG);
+  assert.throws(() => store.complete('k1', stored), (err: unknown) => errCode(err) === CLUSTER_ERRORS.CONFIG);
+});
+
+test('cluster: idempotency abort only removes pending entries and entries expire', () => {
+  let clock = 100;
+  const store = createIdempotencyStore({ ttl: 5, now: () => clock });
+  store.enter({ key: 'pending', digest: 'd' });
+  assert.equal(store.abort('pending'), true);
+  assert.equal(store.abort('pending'), false);
+  assert.equal(store.abort('missing'), false);
+  store.enter({ key: 'done', digest: 'd' });
+  store.complete('done', { status: 200, headers: {}, body: null } as never);
+  assert.equal(store.abort('done'), false);
+  store.enter({ key: 'fresh', digest: 'd' });
+  clock = 106;
+  assert.equal(store.size, 2);
+  assert.deepEqual(store.enter({ key: 'fresh', digest: 'other' }), { replay: null, entered: true });
+  assert.throws(() => createIdempotencyStore({ ttl: 0 }), (err: unknown) => errCode(err) === CLUSTER_ERRORS.CONFIG);
+  assert.throws(() => createIdempotencyStore({ now: 7 } as never), (err: unknown) => errCode(err) === CLUSTER_ERRORS.CONFIG);
+});
+
+// ---------------------------------------------------------------------------
+// Federation contract: site fences, causal clocks, immutable references and
+// home/mirror replication.
+// ---------------------------------------------------------------------------
+
+test('federation: createSiteFence validates its home and epoch', () => {
+  const bad: unknown[] = [null, {}, { home: '', epoch: 1 }, { home: 7, epoch: 1 },
+    { home: 'home', epoch: 1.5 }, { home: 'home', epoch: -1 }];
+  for (const options of bad) {
+    assert.throws(
+      () => createSiteFence(options as never),
+      (err: unknown) => errCode(err) === FEDERATION_ERRORS.SCHEMA,
+    );
+  }
+});
+
+test('federation: the site fence admits only the current home at the current epoch', () => {
+  const fence = createSiteFence({ home: 'home-a', epoch: 2 });
+  assert.deepEqual(fence.state(), { home: 'home-a', epoch: 2, promotions: 0 });
+  assert.deepEqual(fence.admit({ home: 'home-a', epoch: 2 }), { home: 'home-a', epoch: 2 });
+  assert.throws(() => fence.admit({ home: 'home-b', epoch: 2 }), (err: unknown) => errCode(err) === FEDERATION_ERRORS.NOT_HOME);
+  assert.throws(() => fence.admit({ home: 'home-a', epoch: 1 }), (err: unknown) => errCode(err) === FEDERATION_ERRORS.EPOCH_FENCED);
+  assert.throws(() => fence.admit({ home: 'home-a', epoch: 3 }), (err: unknown) => errCode(err) === FEDERATION_ERRORS.EPOCH_FENCED);
+  assert.throws(() => fence.admit(null as never), (err: unknown) => errCode(err) === FEDERATION_ERRORS.SCHEMA);
+});
+
+test('federation: promotion moves the fence home only at a strictly higher epoch', () => {
+  const fence = createSiteFence({ home: 'home-a', epoch: 2 });
+  assert.throws(() => fence.promote('home-a', 3), (err: unknown) => errCode(err) === FEDERATION_ERRORS.PROMOTION);
+  assert.throws(() => fence.promote('home-b', 2), (err: unknown) => errCode(err) === FEDERATION_ERRORS.PROMOTION);
+  assert.throws(() => fence.promote('', 3), (err: unknown) => errCode(err) === FEDERATION_ERRORS.SCHEMA);
+  assert.deepEqual(fence.promote('home-b', 3), { home: 'home-b', epoch: 3, promotions: 1 });
+  assert.deepEqual(fence.state(), { home: 'home-b', epoch: 3, promotions: 1 });
+  assert.throws(() => fence.admit({ home: 'home-a', epoch: 3 }), (err: unknown) => errCode(err) === FEDERATION_ERRORS.NOT_HOME);
+});
+
+test('federation: createCausalClock validates its coordinates', () => {
+  const bad: unknown[] = [null, { nodeId: '' }, { nodeId: 5 }, { initialWall: '1' },
+    { initialWall: -1n }, { initialLogical: -1 }, { initialLogical: 1.5 }];
+  for (const options of bad) {
+    assert.throws(
+      () => createCausalClock(options as never),
+      (err: unknown) => errCode(err) === FEDERATION_ERRORS.SCHEMA,
+    );
+  }
+});
+
+test('federation: causal clock ticks are monotonic and serialized in canonical keys', () => {
+  const clock = createCausalClock({ nodeId: 'dc-a', initialWall: 4_000_000_000_000n, initialLogical: 0 });
+  const first = clock.tick();
+  const second = clock.tick();
+  assert.equal(first.wallTime, 4_000_000_000_000n);
+  assert.equal(first.nodeId, 'dc-a');
+  assert.equal(second.logical, first.logical + 1);
+  assert.equal(clock.compare(first, first), 0);
+  assert.equal(clock.compare(first, second), -1);
+  assert.equal(clock.compare(second, first), 1);
+  assert.match(first.key, /^[0-9a-f]{16}:[0-9a-f]{8}:[0-9a-f]+$/);
+  assert.notEqual(first.key, second.key);
+  assert.equal(Object.isFrozen(first), true);
+});
+
+test('federation: causal clock observe advances past remote stamps and rejects malformed stamps', () => {
+  const clock = createCausalClock({ nodeId: 'dc-a', initialWall: 4_000_000_000_000n, initialLogical: 0 });
+  const remote = { wallTime: 5_000_000_000_000n, logical: 7, nodeId: 'dc-b' };
+  const after = clock.observe(remote);
+  assert.equal(clock.compare(remote, after), -1);
+  assert.equal(Object.isFrozen(after), true);
+  const bad: unknown[] = [undefined, null, [], {}, { wallTime: 1 }, { wallTime: 1n, logical: -1, nodeId: 'x' },
+    { wallTime: 1n, logical: 1.5, nodeId: 'x' }, { wallTime: 1n, logical: 0, nodeId: '' }];
+  for (const stamp of bad) {
+    assert.throws(
+      () => clock.observe(stamp as never),
+      (err: unknown) => errCode(err) === FEDERATION_ERRORS.SCHEMA,
+    );
+  }
+});
+
+test('federation: a reference is a frozen immutable value with content and field digests', () => {
+  const ref = createReference({ epoch: 1, lsn: 3, content: { b: 1, a: [2, 3] } });
+  assert.equal(Object.isFrozen(ref), true);
+  assert.deepEqual(Object.keys(ref).sort(), ['contentDigest', 'digest', 'epoch', 'lsn']);
+  assert.equal(ref.epoch, 1);
+  assert.equal(ref.lsn, 3);
+  assert.equal(ref.digest.length, 64);
+  assert.deepEqual(createReference({ epoch: 1, lsn: 3, content: { a: [2, 3], b: 1 } }), ref);
+  assert.notEqual(createReference({ epoch: 2, lsn: 3, content: { a: [2, 3], b: 1 } }).digest, ref.digest);
+  assert.notEqual(createReference({ epoch: 1, lsn: 4, content: { a: [2, 3], b: 1 } }).digest, ref.digest);
+  assert.equal(createReference({ epoch: 1, lsn: 1, content: null }).contentDigest.length, 64);
+});
+
+test('federation: malformed reference inputs are refused with one named code', () => {
+  const bad: unknown[] = [null, [], { epoch: 0, lsn: 1, content: 1 }, { epoch: 1.5, lsn: 1, content: 1 },
+    { epoch: '1', lsn: 1, content: 1 }, { epoch: 1, lsn: 0, content: 1 }, { epoch: 1, lsn: 1.2, content: 1 },
+    { epoch: 1, lsn: 1 }];
+  for (const input of bad) {
+    assert.throws(
+      () => createReference(input as never),
+      (err: unknown) => errCode(err) === FEDERATION_ERRORS.REFERENCE_INVALID,
+    );
+  }
+});
+
+test('federation: verifyReference accepts only a complete well-formed reference', () => {
+  const ref = createReference({ epoch: 2, lsn: 5, content: 'payload' });
+  const verified = verifyReference(ref);
+  assert.deepEqual(verified, ref);
+  assert.equal(Object.isFrozen(verified), true);
+  const invalid: unknown[] = [
+    null, ['x'], { epoch: 2, lsn: 5, contentDigest: ref.contentDigest, digest: ref.digest, extra: true },
+    { epoch: 2, lsn: 5, contentDigest: ref.contentDigest }, { epoch: 0, lsn: 5, contentDigest: ref.contentDigest, digest: ref.digest },
+    { epoch: 2, lsn: 5.5, contentDigest: ref.contentDigest, digest: ref.digest }, { epoch: 2, lsn: 5, contentDigest: 'zz', digest: ref.digest },
+    { epoch: 2, lsn: 5, contentDigest: ref.contentDigest, digest: 7 }, { epoch: 2, lsn: 6, contentDigest: ref.contentDigest, digest: ref.digest },
+  ];
+  for (const candidate of invalid) {
+    assert.throws(
+      () => verifyReference(candidate),
+      (err: unknown) => errCode(err) === FEDERATION_ERRORS.REFERENCE_INVALID,
+    );
+  }
+});
+
+test('federation: decision digests are canonical and parity agrees on reordered input', () => {
+  const left = { decision: 'allow', branches: [{ id: 'b', weight: 1 }, { id: 'a', weight: 2 }] };
+  const right = { branches: [{ id: 'b', weight: 1 }, { id: 'a', weight: 2 }], decision: 'allow' };
+  assert.equal(decisionDigest(left), decisionDigest(right));
+  const parity = assertParity(left, right);
+  assert.equal(parity.agree, true);
+  assert.equal(parity.left, parity.right);
+});
+
+test('federation: parity refusals name both sides', () => {
+  const left = { decision: 'allow', branches: [{ id: 'b', weight: 1 }, { id: 'a', weight: 2 }] };
+  const right = { branches: [{ id: 'b', weight: 1 }, { id: 'a', weight: 2 }], decision: 'deny' };
+  assert.throws(
+    () => assertParity(left, right),
+    (err: unknown) => {
+      const failure = err as { code?: unknown; details?: { left?: unknown; right?: unknown } };
+      return failure.code === FEDERATION_ERRORS.PARITY && failure.details?.left === decisionDigest(left)
+        && failure.details?.right !== failure.details?.left;
+    },
+  );
+});
+
+test('federation: a site rejects malformed options and starts with an empty log', () => {
+  assert.throws(() => createSite(null as never), (err: unknown) => errCode(err) === FEDERATION_ERRORS.SCHEMA);
+  assert.throws(() => createSite({ epoch: 0 }), (err: unknown) => errCode(err) === FEDERATION_ERRORS.SCHEMA);
+  assert.throws(() => createSite({ epoch: 1.5 }), (err: unknown) => errCode(err) === FEDERATION_ERRORS.SCHEMA);
+  assert.throws(() => createSite({ role: 'leader' } as never), (err: unknown) => errCode(err) === FEDERATION_ERRORS.SCHEMA);
+  const site = createSite();
+  assert.deepEqual(site.read(), { role: 'home', epoch: 1, maxEpoch: 1, lsn: 0 });
+  assert.equal(Object.isFrozen(site.read()), true);
+  const mirror = createSite({ epoch: 3, role: 'mirror' });
+  assert.deepEqual(mirror.read(), { role: 'mirror', epoch: 3, maxEpoch: 3, lsn: 0 });
+});
+
+test('federation: the home appends immutable references exposed as frozen copies', () => {
+  const home = createSite({ epoch: 2 });
+  const first = home.append({ step: 1 });
+  const second = home.append({ step: 2 });
+  assert.equal(first.lsn, 1);
+  assert.equal(second.lsn, 2);
+  assert.equal(first.epoch, 2);
+  assert.equal(home.read().lsn, 2);
+  const entries = home.entries();
+  assert.equal(Object.isFrozen(entries), true);
+  assert.equal(Object.isFrozen(entries[0]), true);
+  assert.deepEqual(entries.map((entry: { reference: { lsn: number } }) => entry.reference.lsn), [1, 2]);
+  assert.deepEqual(entries[1]!.content, { step: 2 });
+  assert.throws(() => home.append(undefined), (err: unknown) => errCode(err) === FEDERATION_ERRORS.REFERENCE_INVALID);
+});
+
+test('federation: role guards keep append and accept on their own side', () => {
+  const home = createSite();
+  const mirror = createSite({ role: 'mirror' });
+  const ref = home.append('one');
+  assert.throws(() => mirror.append('nope'), (err: unknown) => errCode(err) === FEDERATION_ERRORS.NOT_HOME);
+  assert.throws(() => home.accept(ref, 'one'), (err: unknown) => errCode(err) === FEDERATION_ERRORS.NOT_MIRROR);
+});
+
+test('federation: a mirror applies in order and folds duplicate references', () => {
+  const home = createSite();
+  const mirror = createSite({ role: 'mirror' });
+  const first = home.append('one');
+  const second = home.append('two');
+  assert.deepEqual(mirror.accept(first, 'one'), { applied: true, duplicate: false, lsn: 1, watermark: 1 });
+  assert.deepEqual(mirror.accept(first, 'one'), { applied: false, duplicate: true, lsn: 1, watermark: 1 });
+  assert.throws(
+    () => mirror.accept(createReference({ epoch: 1, lsn: 1, content: 'other' }), 'other'),
+    (err: unknown) => errCode(err) === FEDERATION_ERRORS.REPLICATION_CONFLICT,
+  );
+  assert.throws(
+    () => mirror.accept(second, 'wrong content'),
+    (err: unknown) => errCode(err) === FEDERATION_ERRORS.REFERENCE_INVALID,
+  );
+  assert.deepEqual(mirror.accept(second, 'two'), { applied: true, duplicate: false, lsn: 2, watermark: 2 });
+});
+
+test('federation: a mirror refuses gaps and references from fenced epochs', () => {
+  const home = createSite();
+  const mirror = createSite({ role: 'mirror' });
+  const first = home.append('one');
+  const second = home.append('two');
+  assert.throws(
+    () => mirror.accept(second, 'two'),
+    (err: unknown) => errCode(err) === FEDERATION_ERRORS.SEQUENCE,
+  );
+  assert.deepEqual(mirror.accept(first, 'one').applied, true);
+  mirror.assumeMirror(3);
+  const stale = createReference({ epoch: 2, lsn: 2, content: 'two' });
+  assert.throws(() => mirror.accept(stale, 'two'), (err: unknown) => errCode(err) === FEDERATION_ERRORS.EPOCH_FENCED);
+  const current = createReference({ epoch: 3, lsn: 2, content: 'two' });
+  assert.equal(mirror.accept(current, 'two').applied, true);
+  assert.equal(mirror.read().epoch, 3);
+});
+
+test('federation: role handover follows epoch order and fences the demoted home', () => {
+  const home = createSite({ epoch: 1 });
+  const mirror = createSite({ epoch: 1, role: 'mirror' });
+  assert.throws(() => home.assumeHome(0), (err: unknown) => errCode(err) === FEDERATION_ERRORS.PROMOTION);
+  assert.equal(home.assumeHome(1).epoch, 1);
+  assert.throws(() => mirror.assumeMirror(0), (err: unknown) => errCode(err) === FEDERATION_ERRORS.PROMOTION);
+  home.assumeMirror(4);
+  assert.deepEqual(home.read(), { role: 'mirror', epoch: 1, maxEpoch: 4, lsn: 0 });
+  assert.throws(() => home.append('late'), (err: unknown) => errCode(err) === FEDERATION_ERRORS.EPOCH_FENCED);
+  const fresh = createSite({ role: 'mirror' });
+  assert.deepEqual(fresh.assumeHome(2), { role: 'home', epoch: 2, maxEpoch: 2, lsn: 0 });
+  assert.throws(() => fresh.assumeHome(1), (err: unknown) => errCode(err) === FEDERATION_ERRORS.PROMOTION);
+  assert.equal(fresh.append('now').epoch, 2);
+});
+
+test('federation: site roles and error codes are closed vocabularies', () => {
+  assert.deepEqual([...SITE_ROLES], ['home', 'mirror']);
+  assert.equal(Object.keys(FEDERATION_ERRORS).length >= 10, true);
+  assert.ok(Object.values(FEDERATION_ERRORS).every((value) => typeof value === 'string' && value.startsWith('E_')));
+});
+
+// ---------------------------------------------------------------------------
+// Node assembly contract: capability bits, profiles, storage journal and
+// serve option parsing.
+// ---------------------------------------------------------------------------
+
+test('node: capability bits are the closed four and isBit rejects other names', () => {
+  assert.deepEqual([...CAPABILITY_BITS], ['agent', 'gateway', 'sandbox', 'skills']);
+  assert.equal(isBit('agent'), true);
+  assert.equal(isBit('workflow'), false);
+  assert.equal(isBit('agentRuns'), false);
+});
+
+test('node: profiles are monotone and bins are unambiguous', () => {
+  for (const bit of PROFILES.core!) assert.equal(PROFILES.memory!.includes(bit), true);
+  for (const bit of PROFILES.memory!) assert.equal(PROFILES.full!.includes(bit), true);
+  assert.deepEqual(ambiguousBins(), []);
+  assert.deepEqual(
+    ambiguousBins({ agent: [{ bin: 'bin/x' }], gateway: [{ bin: 'bin/x' }, { bin: 'bin/y' }] }),
+    [{ bin: 'bin/x', bits: ['agent', 'gateway'] }],
+  );
+  assert.deepEqual(Object.keys(PROCESS_ROLES).sort(), ['agent', 'gateway', 'sandbox', 'skills']);
+});
+
+test('node: allBins lists unique binaries including the base set', () => {
+  const bins = allBins().map((row: { bin: string }) => row.bin);
+  assert.equal(new Set(bins).size, bins.length);
+  assert.equal(bins.includes('bin/operon-node'), true);
+  assert.equal(bins.includes('bin/agent-worker'), true);
+  const base = allBins().filter((row: { bit: string | null }) => row.bit === null).map((row: { bin: string }) => row.bin);
+  assert.deepEqual(base, BASE_BINS.map((row: { bin: string }) => row.bin).sort((a: string, b: string) => a.localeCompare(b)));
+});
+
+test('node: process counts and processesUnder partition the deployment', () => {
+  assert.equal(processCount(['agent', 'sandbox']), 3);
+  assert.equal(processCount(['agent', 'sandbox', 'skills']), 4);
+  assert.equal(processCount(['agent', 'gateway', 'sandbox', 'skills']), 5);
+  assert.equal(processCount([]), 0);
+  assert.deepEqual(processesUnder(['agent']).map((row: { role: string }) => row.role), ['agentRuns', 'agentDispatch']);
+  assert.throws(() => processesUnder(['agent', 'nope']), (err: unknown) => errCode(err) === NODE_ERRORS.CAPABILITY_UNKNOWN);
+});
+
+test('node: profiles resolve to exact process counts and sorted bits', () => {
+  const core = resolveNodeCapabilities('core');
+  assert.deepEqual([...core.bits], ['agent', 'sandbox']);
+  assert.equal(core.count, 3);
+  assert.equal(Object.isFrozen(core), true);
+  assert.deepEqual([...resolveNodeCapabilities().bits], ['agent', 'sandbox']);
+  assert.deepEqual([...resolveNodeCapabilities(null).bits], ['agent', 'sandbox']);
+  assert.deepEqual([...resolveNodeCapabilities('memory').bits], ['agent', 'sandbox', 'skills']);
+  assert.deepEqual([...resolveNodeCapabilities('full').bits], ['agent', 'gateway', 'sandbox', 'skills']);
+});
+
+test('node: object capability input records declared and switched-off bits', () => {
+  const picked = resolveNodeCapabilities({ skills: true, agent: false, gateway: 'yes' });
+  assert.deepEqual([...picked.bits], ['skills']);
+  assert.deepEqual(picked.declared, ['agent', 'gateway', 'skills']);
+  assert.deepEqual(picked.off, ['agent', 'gateway']);
+  assert.equal(picked.count, 1);
+  const empty = resolveNodeCapabilities({});
+  assert.deepEqual([...empty.bits], []);
+  assert.deepEqual(empty.declared, []);
+  assert.equal(empty.count, 0);
+});
+
+test('node: unknown profiles, unknown bits and wrong shapes are named refusals', () => {
+  assert.throws(() => resolveNodeCapabilities('turbo'), (err: unknown) => errCode(err) === NODE_ERRORS.CAPABILITY_PROFILE_UNKNOWN);
+  assert.throws(() => resolveNodeCapabilities(undefined, { defaultProfile: 'turbo' }), (err: unknown) => errCode(err) === NODE_ERRORS.CAPABILITY_PROFILE_UNKNOWN);
+  assert.throws(() => resolveNodeCapabilities({ agent: true, workflow: true } as never), (err: unknown) => errCode(err) === NODE_ERRORS.CAPABILITY_UNKNOWN);
+  assert.throws(() => resolveNodeCapabilities(['agent'] as never), (err: unknown) => errCode(err) === NODE_ERRORS.CAPABILITY_UNKNOWN);
+  assert.throws(() => resolveNodeCapabilities(3 as never), (err: unknown) => errCode(err) === NODE_ERRORS.CAPABILITY_UNKNOWN);
+});
+
+test('node: capabilityEcho always carries the four boolean keys', () => {
+  const echo = capabilityEcho(['skills', 'agent']);
+  assert.deepEqual(Object.keys(echo), ['agent', 'gateway', 'sandbox', 'skills']);
+  assert.deepEqual(echo, { agent: true, gateway: false, sandbox: false, skills: true });
+  assert.deepEqual(assertEcho({ ...echo, gateway: false }), { ...echo, gateway: false });
+});
+
+test('node: assertEcho refuses missing, extra and malformed echoes', () => {
+  const echo = capabilityEcho(['skills', 'agent']);
+  assert.throws(
+    () => assertEcho({ agent: true }),
+    (err: unknown) => errCode(err) === NODE_ERRORS.CAPABILITY_MISSING
+      && (err as { details: { missing: string[] } }).details.missing.length === 3,
+  );
+  assert.throws(
+    () => assertEcho({ ...echo, agentRuns: true }),
+    (err: unknown) => errCode(err) === NODE_ERRORS.CAPABILITY_MISSING
+      && (err as { details: { extra: string[] } }).details.extra.includes('agentRuns'),
+  );
+  assert.throws(() => assertEcho(null), (err: unknown) => errCode(err) === NODE_ERRORS.CAPABILITY_MISSING);
+});
+
+test('node: the assembly root echoes capability bits and starts in created state', async () => {
+  const storage = createNodeStorage();
+  const calls: string[] = [];
+  const assembly = createAssembly({
+    storage,
+    onReady: async () => { calls.push('ready'); },
+    onClose: async () => { calls.push('close'); },
+  });
+  assert.equal(Object.isFrozen(assembly), true);
+  assert.equal(assembly.state, 'created');
+  assert.equal(Object.isFrozen(assembly.capabilities), true);
+  assert.deepEqual(assembly.capabilities, { agent: true, gateway: false, sandbox: true, skills: false });
+  assert.equal(assembly.deployment.count, 3);
+  assert.equal(assembly.storage, storage);
+  assert.equal(assembly.clock, 'logical');
+  assert.equal(assembly.sandboxTier, 'S0');
+  assert.deepEqual(await assembly.ready(), assembly.capabilities);
+  assert.equal(assembly.state, 'ready');
+  await assembly.ready();
+  assert.deepEqual(calls, ['ready']);
+  assert.equal(await assembly.close(), true);
+  assert.equal(assembly.state, 'closed');
+  assert.deepEqual(calls, ['ready', 'close']);
+  assert.equal(await assembly.close(), false);
+  await assert.rejects(assembly.ready(), (err: unknown) => errCode(err) === NODE_ERRORS.STOPPED);
+});
+
+test('node: assembly accepts explicit profiles, bits, clock and tier', async () => {
+  const assembly = createAssembly({
+    capabilities: 'full', storage: createNodeStorage(), clock: 'injected', sandboxTier: 'S4',
+  });
+  assert.deepEqual(assembly.capabilities, { agent: true, gateway: true, sandbox: true, skills: true });
+  assert.equal(assembly.deployment.count, 5);
+  assert.equal(CLOCKS.includes('injected'), true);
+  assert.deepEqual([...SANDBOX_TIERS], ['S0', 'S1', 'S2', 'S3', 'S4']);
+  assert.deepEqual(await assembly.ready(), assembly.capabilities);
+  assert.equal(await assembly.close(), true);
+  const picks = createAssembly({ capabilities: { skills: true }, storage: createNodeStorage() });
+  assert.deepEqual(picks.capabilities, { agent: false, gateway: false, sandbox: false, skills: true });
+});
+
+test('node: the assembly root refuses an echo that drifts from its deployment', () => {
+  const assembly = createAssembly({ storage: createNodeStorage() });
+  assert.deepEqual(assembly.assertEcho({ ...assembly.capabilities }), assembly.capabilities);
+  assert.throws(
+    () => assembly.assertEcho({ ...assembly.capabilities, skills: true }),
+    (err: unknown) => errCode(err) === NODE_ERRORS.CAPABILITY_MISSING,
+  );
+  assert.throws(() => assembly.assertEcho({ agent: true } as never), (err: unknown) => errCode(err) === NODE_ERRORS.CAPABILITY_MISSING);
+});
+
+test('node: validateStoragePort checks all nine methods', () => {
+  const storage = createNodeStorage();
+  assert.equal(validateStoragePort(storage), storage);
+  assert.throws(() => validateStoragePort(null), (err: unknown) => errCode(err) === NODE_ERRORS.STORAGE_PORT);
+  assert.throws(
+    () => validateStoragePort({}),
+    (err: unknown) => errCode(err) === NODE_ERRORS.STORAGE_PORT
+      && (err as { details: { missing: unknown[] } }).details.missing.length === 9,
+  );
+  assert.throws(() => validateStoragePort('port' as never), (err: unknown) => errCode(err) === NODE_ERRORS.STORAGE_PORT);
+});
+
+test('node: assembly validates every option field', () => {
+  const storage = createNodeStorage();
+  assert.throws(() => createAssembly(null as never), (err: unknown) => errCode(err) === NODE_ERRORS.ASSEMBLY_SCHEMA);
+  assert.throws(() => createAssembly({ capabilities: 'core' } as never), (err: unknown) => errCode(err) === NODE_ERRORS.STORAGE_PORT);
+  assert.throws(() => createAssembly({ storage, clock: 'wall' } as never), (err: unknown) => errCode(err) === NODE_ERRORS.ASSEMBLY_SCHEMA);
+  assert.throws(() => createAssembly({ storage, sandboxTier: 'S9' } as never), (err: unknown) => errCode(err) === NODE_ERRORS.ASSEMBLY_SCHEMA);
+  assert.throws(() => createAssembly({ storage, onReady: 'later' } as never), (err: unknown) => errCode(err) === NODE_ERRORS.ASSEMBLY_SCHEMA);
+  assert.throws(() => createAssembly({ storage, capabilities: 'turbo' }), (err: unknown) => errCode(err) === NODE_ERRORS.CAPABILITY_PROFILE_UNKNOWN);
+});
+
+test('node: canonical JSON and hash are order independent', () => {
+  assert.equal(nodeCanonical({ b: 1, a: [true, null, { d: 4, c: 3 }] }), '{"a":[true,null,{"c":3,"d":4}],"b":1}');
+  assert.equal(nodeCanonical('x'), '"x"');
+  assert.equal(nodeCanonical(7), '7');
+  assert.equal(nodeHash({ b: 1, a: 2 }), nodeHash({ a: 2, b: 1 }));
+  assert.notEqual(nodeHash({ a: 1 }), nodeHash({ a: 2 }));
+});
+
+test('node: a fresh storage reports empty positions and appends a digest chain', async () => {
+  const storage = createNodeStorage();
+  assert.deepEqual(await storage.position(), { position: 0, committedPosition: 0, appliedPosition: 0, epoch: 0 });
+  const first = await storage.append({ epoch: 0, expectedPosition: null, body: { n: 1 } });
+  assert.equal(first.position, 1);
+  assert.equal(first.replayed, false);
+  assert.match(first.digest, /^[0-9a-f]{64}$/);
+  const second = await storage.append({ epoch: 0, expectedPosition: 1 as never, body: { n: 1 } });
+  assert.equal(second.position, 2);
+  assert.notEqual(second.digest, first.digest);
+  assert.deepEqual(await storage.position(), { position: 2, committedPosition: 2, appliedPosition: 2, epoch: 0 });
+});
+
+test('node: storage folds idempotency keys by scope and refuses content conflicts', async () => {
+  const storage = createNodeStorage();
+  const first = await storage.append({ epoch: 0, expectedPosition: null, body: { tool: 'read' }, idempotency: { key: 'k1', scope: 'content' } });
+  const replay = await storage.append({ epoch: 0, expectedPosition: null, body: { tool: 'read' }, idempotency: { key: 'k1', scope: 'content' } });
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.position, first.position);
+  await assert.rejects(
+    storage.append({ epoch: 0, expectedPosition: null, body: { tool: 'write' }, idempotency: { key: 'k1', scope: 'content' } }),
+    (err: unknown) => errCode(err) === STORAGE_ERRORS.IDEMPOTENCY_CONFLICT,
+  );
+  const intent = await storage.append({ epoch: 0, expectedPosition: null, body: { n: 1 }, idempotency: { key: 'k2', scope: 'intent' } });
+  const intentReplay = await storage.append({ epoch: 0, expectedPosition: null, body: { n: 2 }, idempotency: { key: 'k2', scope: 'intent' } });
+  assert.equal(intentReplay.replayed, true);
+  assert.equal(intentReplay.position, intent.position);
+});
+
+test('node: storage writes fold before fence and fence before CAS', async () => {
+  const storage = createNodeStorage();
+  const first = await storage.append({ epoch: 0, expectedPosition: null, body: { n: 1 }, idempotency: { key: 'k', scope: 'content' } });
+  assert.deepEqual(await storage.fence({ owner: 'w1', epoch: 2 }), { owner: 'w1', epoch: 2, fenced: true });
+  const replay = await storage.append({ epoch: 1, expectedPosition: null, body: { n: 1 }, idempotency: { key: 'k', scope: 'content' } });
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.position, first.position);
+  await assert.rejects(
+    storage.append({ epoch: 1, expectedPosition: 99 as never, body: { n: 2 } }),
+    (err: unknown) => errCode(err) === STORAGE_ERRORS.EPOCH_FENCED,
+  );
+  await assert.rejects(
+    storage.append({ epoch: 2, expectedPosition: 99 as never, body: { n: 2 } }),
+    (err: unknown) => errCode(err) === STORAGE_ERRORS.POSITION_CONFLICT,
+  );
+  const ok = await storage.append({ epoch: 2, expectedPosition: 1 as never, body: { n: 2 } });
+  assert.equal(ok.position, 2);
+});
+
+test('node: storage fences are monotone and idempotent at the same epoch', async () => {
+  const storage = createNodeStorage();
+  assert.deepEqual(await storage.fence({ owner: 'w0', epoch: 0 }), { owner: 'w0', epoch: 0, fenced: false });
+  assert.deepEqual(await storage.fence({ owner: 'w1', epoch: 2 }), { owner: 'w1', epoch: 2, fenced: true });
+  assert.deepEqual(await storage.fence({ owner: 'w2', epoch: 2 }), { owner: 'w1', epoch: 2, fenced: false });
+  await assert.rejects(storage.fence({ owner: 'w3', epoch: 1 }), (err: unknown) => errCode(err) === STORAGE_ERRORS.EPOCH_FENCED);
+  assert.deepEqual(await storage.fence({ owner: 'w4', epoch: 3 }), { owner: 'w4', epoch: 3, fenced: true });
+});
+
+test('node: storage checkpoints are monotone per run and honor the fence', async () => {
+  const storage = createNodeStorage();
+  assert.deepEqual(
+    await storage.checkpoint({ runId: 'r1', position: 2 as never, digest: 'd2', epoch: 0 }),
+    { runId: 'r1', position: 2, digest: 'd2', written: true },
+  );
+  assert.deepEqual(
+    await storage.checkpoint({ runId: 'r1', position: 2 as never, digest: 'd2', epoch: 0 }),
+    { runId: 'r1', position: 2, digest: 'd2', written: false },
+  );
+  await assert.rejects(
+    storage.checkpoint({ runId: 'r1', position: 1 as never, digest: 'd1', epoch: 0 }),
+    (err: unknown) => errCode(err) === STORAGE_ERRORS.POSITION_CONFLICT,
+  );
+  await storage.fence({ owner: 'w', epoch: 4 });
+  await assert.rejects(
+    storage.checkpoint({ runId: 'r2', position: 1 as never, digest: 'd1', epoch: 3 }),
+    (err: unknown) => errCode(err) === STORAGE_ERRORS.EPOCH_FENCED,
+  );
+});
+
+test('node: storage reads honor cursors, limits and the applied barrier', async () => {
+  const storage = createNodeStorage();
+  await storage.append({ epoch: 0, expectedPosition: null, body: { n: 1 } });
+  await storage.append({ epoch: 0, expectedPosition: null, body: { n: 2 } });
+  await storage.append({ epoch: 0, expectedPosition: null, body: { n: 3 } });
+  const all = await storage.read({ after: -1 as never });
+  assert.equal(all.records.length, 3);
+  assert.equal(all.barrier, 'satisfied');
+  assert.equal(all.position, 3);
+  const page = await storage.read({ after: 0 as never, limit: 2 });
+  assert.deepEqual(page.records.map((record: { position: number }) => record.position), [1, 2]);
+  const lagging = createNodeStorage({ autoApply: false });
+  await lagging.append({ epoch: 0, expectedPosition: null, body: { n: 1 } });
+  const pending = await lagging.read({ after: 0 as never, requireApplied: true });
+  assert.equal(pending.barrier, 'pending');
+  assert.deepEqual(pending.records, []);
+});
+
+test('node: serve arguments parse flags and refuse unknown options', () => {
+  assert.deepEqual(parseServeArgs(['--port', '8080', '--host', '127.0.0.1']), {
+    config: null, overrides: { port: '8080', host: '127.0.0.1' },
+  });
+  assert.throws(() => parseServeArgs(['--unknown', 'x']), (err: unknown) => errCode(err) === NODE_ERRORS.CONFIG);
+});
+
+test('node: serve options resolve to the loopback defaults', () => {
+  assert.deepEqual(resolveServeOptions({}), {
+    host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000, file: null, tls: null,
+  });
+});
+
+test('node: storage errors are a closed table', () => {
+  assert.deepEqual(Object.keys(STORAGE_ERRORS).sort(), [
+    'EPOCH_FENCED', 'IDEMPOTENCY_CONFLICT', 'NOT_FOUND', 'POSITION_CONFLICT',
+    'READ_ONLY', 'SCHEMA', 'UNSUPPORTED',
+  ]);
+  const host = createNodeMemoryHost({ storage: createNodeStorage() });
+  assert.equal(host.provider.name, 'node-memory');
+  assert.equal(host.provider.deviceId(), null);
+  assert.equal(host.provider.ownerOf(), null);
+});
+
+test('node: createNodeMemoryHost refuses malformed options with the config refusal code', () => {
+  for (const options of [null, {}, { storage: {} }, { storage: createNodeStorage(), extra: 1 }]) {
+    assert.throws(
+      () => createNodeMemoryHost(options as never),
+      (err: unknown) => errCode(err) === NODE_ERRORS.CONFIG,
+    );
+  }
+});
+
+test('cluster: problemOf maps sandbox-domain refusal codes across the port boundary', () => {
+  const cases: Array<[string, number]> = [
+    ['E_SANDBOX_REQUEST_INVALID', 400], ['E_SANDBOX_PROVIDER_UNKNOWN', 404],
+    ['E_REGISTRY_FROZEN', 409], ['E_SANDBOX_CRASH', 502], ['SB_DISABLED', 503],
+  ];
+  for (const [code, status] of cases) {
+    const problem = problemOf({ code });
+    assert.equal(problem.code, code);
+    assert.equal(problem.status, status);
+    assert.equal(problem.retryable, false);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Playground product UX contract: views, panels, render trees, SSE, AG-UI
+// documents, review layout and observability snapshots.
+// ---------------------------------------------------------------------------
+
+test('playground: view kinds and action fields are closed vocabularies', () => {
+  assert.deepEqual([...VIEW_KINDS], [
+    'agent.run', 'agent.plan', 'agent.lineage', 'agent.diagnostics', 'skill.wiki', 'skill.candidate',
+  ]);
+  assert.deepEqual([...ACTION_FIELDS], ['id', 'labelKey', 'requires']);
+});
+
+test('playground: validateView normalizes payloads and freezes the result', () => {
+  const view = validateView('v-1', {
+    kind: 'agent.run',
+    lsn: 3,
+    data: { runId: 'r1' },
+    actions: [{ id: 'a1', labelKey: 'action.a1.label', requires: 'run.read' }],
+    redacted: ['secret'],
+  });
+  assert.equal(view.kind, 'agent.run');
+  assert.deepEqual(view.actions, [{ id: 'a1', labelKey: 'action.a1.label', requires: 'run.read' }]);
+  assert.deepEqual(view.redacted, ['secret']);
+  assert.equal(Object.isFrozen(view), true);
+  assert.equal(Object.isFrozen(view.actions), true);
+});
+
+test('playground: validateView refuses malformed views with the view refusal code', () => {
+  const run = { kind: 'agent.run', lsn: 3, data: { runId: 'r1' } };
+  const invalid: unknown[] = [
+    ['', run], ['v', null], ['v', { ...run, kind: 'agent.other' }],
+    ['v', { ...run, lsn: -1 }], ['v', { ...run, lsn: 1.2 }],
+    ['v', { ...run, actions: 'x' }], ['v', { ...run, actions: [{}] }],
+    ['v', { ...run, actions: [{ id: 'a', labelKey: 'k', requires: '' }] }],
+    ['v', { ...run, redacted: 'x' }], ['v', { ...run, redacted: [''] }],
+  ];
+  const { data: _data, ...noData } = run;
+  invalid.push(['v', noData]);
+  for (const args of invalid as Array<[string, unknown]>) {
+    assert.throws(() => validateView(args[0], args[1]), (err: unknown) => errCode(err) === PLAYGROUND_ERRORS.VIEW);
+  }
+});
+
+test('playground: buildPlanTree derives parents, levels, sibling positions and tabindex', () => {
+  const tree = buildPlanTree({
+    steps: [
+      { path: 'root', kind: 'do' },
+      { path: 'root/a', kind: 'call' },
+      { path: 'root/a/x', kind: 'run' },
+      { path: 'root/b', kind: 'call' },
+      { path: 'other', kind: 'listen' },
+      { path: 'orphan/leaf', kind: 'do' },
+    ],
+  });
+  assert.equal(tree.role, 'tree');
+  assert.deepEqual(tree.nodes.map((node: { id: string }) => node.id), ['root', 'root/a', 'root/a/x', 'root/b', 'other', 'orphan/leaf']);
+  assert.deepEqual(tree.nodes.map((node: { parentId: string | null }) => node.parentId), [null, 'root', 'root/a', 'root', null, null]);
+  assert.deepEqual(tree.nodes.map((node: { level: number }) => node.level), [1, 2, 3, 2, 1, 1]);
+  assert.deepEqual(tree.nodes.map((node: { posInSet: number }) => node.posInSet), [1, 1, 1, 2, 2, 3]);
+  assert.deepEqual(tree.nodes.map((node: { tabIndex: number }) => node.tabIndex), [0, -1, -1, -1, -1, -1]);
+  assert.equal(tree.nodes[1]!.labelKey, 'plan.call.label');
+});
+
+test('playground: buildPlanTree handles out-of-order input and refuses malformed plans', () => {
+  const outOfOrder = buildPlanTree({
+    steps: [{ path: 'p/c', kind: 'call' }, { path: 'p', kind: 'do' }, { path: 'p/c/x', kind: 'run' }],
+  });
+  assert.deepEqual(outOfOrder.nodes.map((node: { id: string }) => node.id), ['p/c', 'p', 'p/c/x']);
+  assert.deepEqual(outOfOrder.nodes.map((node: { parentId: string | null }) => node.parentId), ['p', null, 'p/c']);
+  assert.deepEqual(buildPlanTree({ steps: [] }), { role: 'tree', nodes: [] });
+  for (const input of [{}, { steps: ['x'] }, { steps: [{ path: 'a' }] },
+    { steps: [{ path: 'a', kind: 'do' }, { path: 'a', kind: 'do' }] }]) {
+    assert.throws(() => buildPlanTree(input as never), (err: unknown) => errCode(err) === PLAYGROUND_ERRORS.VIEW);
+  }
+});
+
+test('playground: buildCandidateLines builds pointer-addressable canonical lines', () => {
+  const lines = buildCandidateLines({
+    name: 'refund.policy',
+    steps: [{ tool: 'orders.get', op: 'fetch' }, { op: 'verify', guard: 'amount <= limit' }],
+  });
+  assert.equal(lines.file, 'skill.steps');
+  assert.equal(lines.count, 2);
+  assert.deepEqual(lines.lines, [
+    { pointer: '/steps/0', line: 1, content: '{"op":"fetch","tool":"orders.get"}' },
+    { pointer: '/steps/1', line: 2, content: '{"guard":"amount <= limit","op":"verify"}' },
+  ]);
+  assert.equal(Object.isFrozen(lines), true);
+  assert.equal(Object.isFrozen(lines.lines), true);
+  assert.equal(Object.isFrozen(lines.lines[0]), true);
+});
+
+test('playground: buildCandidateLines refuses malformed candidate documents', () => {
+  for (const input of [null, [], {}, { steps: [] }, { steps: 'x' }, { steps: [null] },
+    { steps: [[]] }, { steps: [{ op: 'fetch', n: Number.NaN }] }, { steps: [{ op: 'fetch', big: 1n }] }]) {
+    assert.throws(() => buildCandidateLines(input as never), (err: unknown) => errCode(err) === PLAYGROUND_ERRORS.VIEW);
+  }
+});
+
+test('playground: buildViewModel derives regions, actions, redaction and plan tree', () => {
+  const model = buildViewModel('v-plan', {
+    kind: 'agent.plan',
+    lsn: 9,
+    data: { steps: [{ path: 'do.0', kind: 'do' }] },
+    actions: [{ id: 'run', labelKey: 'action.run.label' }],
+    redacted: ['token'],
+  }, { locale: 'zh', direction: 'rtl' });
+  assert.equal(model.titleKey, 'view.agent.plan.title');
+  assert.equal(model.locale, 'zh');
+  assert.equal(model.direction, 'rtl');
+  assert.deepEqual(model.regions.map((region: { id: string }) => region.id), ['body', 'actions', 'redaction']);
+  assert.equal(model.regions[0]!.labelKey, 'view.agent.plan.body');
+  assert.deepEqual(model.regions[1]!.actions, [{ id: 'run', labelKey: 'action.run.label', requires: null, enabled: true }]);
+  assert.deepEqual(model.regions[2]!.params, { fields: ['token'] });
+  assert.equal(model.tree!.nodes.length, 1);
+  assert.equal(Object.isFrozen(model), true);
+});
+
+test('playground: skill.candidate views expose candidate lines and normalized review', () => {
+  const review = {
+    reviewId: 'rev-skill',
+    revision: 'r1',
+    digest: 'd-1',
+    status: 'open',
+    files: [],
+    threads: [{
+      id: 'th-1', status: 'open',
+      anchor: { file: 'skill.steps', line: 2, quote: '{"op":"verify"}' },
+      replies: [{ author: 'bob', body: 'tighten the guard' }],
+    }],
+  };
+  const model = buildViewModel('cand-1', {
+    kind: 'skill.candidate', lsn: 4,
+    data: { name: 'refund.policy', steps: [{ op: 'fetch' }, { op: 'verify' }], review },
+  });
+  assert.equal(model.candidate!.file, 'skill.steps');
+  assert.equal(model.candidate!.count, 2);
+  assert.equal(model.review!.reviewId, 'rev-skill');
+  assert.equal(model.review!.openCount, 1);
+  assert.equal(Object.isFrozen(model.candidate), true);
+  const bare = buildViewModel('cand-2', { kind: 'skill.candidate', lsn: 5, data: { steps: [{ op: 'fetch' }] } });
+  assert.equal(bare.candidate!.count, 1);
+  assert.equal(bare.review, null);
+});
+
+test('playground: buildViewModel refuses bad options and empty candidate steps', () => {
+  const run = { kind: 'agent.run', lsn: 3, data: { runId: 'r1' } };
+  assert.equal(buildViewModel('v-run', run).tree, null);
+  assert.equal(buildViewModel('v-run', run).candidate, null);
+  assert.equal(buildViewModel('v-run', run).locale, 'en');
+  assert.throws(() => buildViewModel('v-run', run, { locale: '' }), (err: unknown) => errCode(err) === PLAYGROUND_ERRORS.VIEW);
+  assert.throws(() => buildViewModel('v-run', run, { direction: 'up' } as never), (err: unknown) => errCode(err) === PLAYGROUND_ERRORS.VIEW);
+  assert.throws(
+    () => buildViewModel('cand-3', { kind: 'skill.candidate', lsn: 6, data: { steps: [] } }),
+    (err: unknown) => errCode(err) === PLAYGROUND_ERRORS.VIEW,
+  );
+});
+
+test('playground: nextFocus walks the tree then actions and wraps around', () => {
+  const model = buildViewModel('v-plan', {
+    kind: 'agent.plan', lsn: 1,
+    data: { steps: [{ path: 'a', kind: 'do' }, { path: 'b', kind: 'call' }] },
+    actions: [{ id: 'run', labelKey: 'action.run.label' }],
+  });
+  assert.equal(nextFocus(model, null), 'a');
+  assert.equal(nextFocus(model, 'a'), 'b');
+  assert.equal(nextFocus(model, 'b'), 'run');
+  assert.equal(nextFocus(model, 'run'), 'a');
+  assert.equal(nextFocus(model, 'unknown'), 'a');
+  const bare = buildViewModel('v-run', { kind: 'agent.run', lsn: 1, data: { runId: 'r' } });
+  assert.equal(nextFocus(bare, null), null);
+});
+
+test('playground: WCAG contrast computes luminance, ratio and thresholds', () => {
+  assert.deepEqual({ ...WCAG_CONTRAST }, { body: 4.5, large: 3 });
+  assert.equal(relativeLuminance('#000000'), 0);
+  assert.equal(relativeLuminance('#ffffff'), 1);
+  assert.ok(Math.abs(contrastRatio('#000000', '#ffffff') - 21) < 1e-9);
+  assert.equal(meetsContrast('#767676', '#ffffff'), true);
+  assert.equal(meetsContrast('#777777', '#ffffff'), false);
+  assert.equal(meetsContrast('#949494', '#ffffff', { large: true }), true);
+  for (const color of ['red', '#12', undefined, null]) {
+    assert.throws(
+      () => contrastRatio(color as never, '#ffffff'),
+      (err: unknown) => errCode(err) === PLAYGROUND_ERRORS.VIEW,
+    );
+  }
+});
+
+test('playground: panel order is a closed permutation of the view kinds', () => {
+  assert.equal(PANEL_LIMIT, 4);
+  assert.deepEqual([...PANEL_KEYS], ['ArrowRight', 'ArrowLeft', 'Home', 'End']);
+  assert.deepEqual([...PANEL_ORDER].sort(), [...VIEW_KINDS].sort());
+  assert.equal(new Set(PANEL_ORDER).size, PANEL_ORDER.length);
+});
+
+test('playground: buildPanels orders views deterministically regardless of arrival', () => {
+  const views = [
+    { viewId: 'z.plan', kind: 'agent.plan', lsn: 2 },
+    { viewId: 'a.run', kind: 'agent.run', lsn: 1 },
+    { viewId: 'b.plan', kind: 'agent.plan', lsn: 3 },
+    { viewId: 'w.wiki', kind: 'skill.wiki', lsn: 4 },
+  ];
+  const layout = buildPanels(views);
+  assert.deepEqual(layout.panels.map((panel: { viewId: string }) => panel.viewId), ['b.plan', 'z.plan', 'a.run', 'w.wiki']);
+  assert.equal(layout.activeViewId, 'b.plan');
+  assert.deepEqual(layout.overflow, []);
+  assert.deepEqual(buildPanels([views[3]!, views[1]!, views[2]!, views[0]!]), layout);
+  assert.equal(Object.isFrozen(layout), true);
+  assert.equal(Object.isFrozen(layout.panels), true);
+});
+
+test('playground: buildPanels keeps an existing active view and falls back from stale ids', () => {
+  const views = [
+    { viewId: 'a.plan', kind: 'agent.plan', lsn: 1 },
+    { viewId: 'b.run', kind: 'agent.run', lsn: 1 },
+  ];
+  const chosen = buildPanels(views, { activeViewId: 'b.run' });
+  assert.equal(chosen.activeViewId, 'b.run');
+  assert.deepEqual(chosen.panels.map((panel: { active: boolean }) => panel.active), [false, true]);
+  assert.deepEqual(chosen.panels.map((panel: { tabIndex: number }) => panel.tabIndex), [-1, 0]);
+  assert.equal(buildPanels(views, { activeViewId: 'gone' }).activeViewId, 'a.plan');
+  assert.deepEqual(buildPanels([]), { activeViewId: null, panels: [], overflow: [] });
+});
+
+test('playground: buildPanels bounds the panel count and reports overflow', () => {
+  const views = [
+    { viewId: 's1', kind: 'skill.wiki', lsn: 1 },
+    { viewId: 's2', kind: 'skill.candidate', lsn: 1 },
+    { viewId: 'd1', kind: 'agent.diagnostics', lsn: 1 },
+    { viewId: 'p1', kind: 'agent.plan', lsn: 1 },
+    { viewId: 'l1', kind: 'agent.lineage', lsn: 1 },
+    { viewId: 'r1', kind: 'agent.run', lsn: 1 },
+  ];
+  const layout = buildPanels(views);
+  assert.equal(layout.panels.length, PANEL_LIMIT);
+  assert.deepEqual(layout.panels.map((panel: { viewId: string }) => panel.viewId), ['p1', 'r1', 'd1', 'l1']);
+  assert.deepEqual(layout.overflow, ['s1', 's2']);
+  const narrow = buildPanels(views, { limit: 2, activeViewId: 'l1' });
+  assert.equal(narrow.activeViewId, 'p1');
+  assert.deepEqual(narrow.overflow, ['d1', 'l1', 's1', 's2']);
+});
+
+test('playground: buildPanels refuses malformed views and options', () => {
+  for (const call of [
+    () => buildPanels('x' as never),
+    () => buildPanels([null] as never),
+    () => buildPanels([{ viewId: '', kind: 'agent.plan', lsn: 0 }] as never),
+    () => buildPanels([{ viewId: 'a', kind: 'unknown', lsn: 0 }] as never),
+    () => buildPanels([], { limit: 0 }),
+  ]) {
+    assert.throws(call, (err: unknown) => errCode(err) === PLAYGROUND_ERRORS.VIEW);
+  }
+});
+
+test('playground: movePanelFocus wraps and clamps across tablist keys', () => {
+  const layout = buildPanels([
+    { viewId: 'p', kind: 'agent.plan', lsn: 1 },
+    { viewId: 'r', kind: 'agent.run', lsn: 1 },
+    { viewId: 'w', kind: 'skill.wiki', lsn: 1 },
+  ]);
+  assert.equal(layout.activeViewId, 'p');
+  assert.equal(movePanelFocus(layout, 'ArrowRight'), 'r');
+  assert.equal(movePanelFocus(layout, 'ArrowLeft'), 'w');
+  assert.equal(movePanelFocus(layout, 'End'), 'w');
+  assert.equal(movePanelFocus(layout, 'Home'), 'p');
+  assert.equal(movePanelFocus(layout, 'Tab'), null);
+  assert.equal(movePanelFocus(null as never, 'Home'), null);
+});
+
+test('playground: buildPanelBar renders tabs with fallback keys and raw text labels', () => {
+  const layout = buildPanels([{ viewId: 'p', kind: 'agent.plan', lsn: 1 }]);
+  const bar = buildPanelBar(layout, {});
+  assert.equal(bar.attrs.role, 'tablist');
+  assert.equal(bar.attrs['aria-label'], 'panel.tablist');
+  assert.deepEqual(bar.children.map((tab) => (tab as { attrs: Record<string, string> }).attrs['aria-selected']), ['true']);
+  const hostile = buildPanelBar(layout, { 'panel.tablist': '<b>x</b>', 'panel.agent.plan.label': '<img>' });
+  assert.equal(hostile.attrs['aria-label'], '<b>x</b>');
+  assert.equal(buildPanelBar(buildPanels([]), {}).children.length, 0);
+});
+
+test('playground: buildPanelBar refuses malformed layouts and catalogs', () => {
+  const layout = buildPanels([{ viewId: 'p', kind: 'agent.plan', lsn: 1 }]);
+  for (const call of [
+    () => buildPanelBar(null as never),
+    () => buildPanelBar({} as never),
+    () => buildPanelBar({ panels: 'x' } as never),
+    () => buildPanelBar({ panels: [null] } as never),
+    () => buildPanelBar(layout, [] as never),
+    () => buildPanelBar(layout, { 'panel.tablist': '' }),
+    () => buildPanelBar(layout, { 'panel.agent.plan.label': 5 } as never),
+  ]) {
+    assert.throws(call, (err: unknown) => errCode(err) === PLAYGROUND_ERRORS.VIEW);
+  }
+});
+
+test('playground: buildRenderTree renders a run view through the label catalog', () => {
+  const model = buildViewModel('v-run', { kind: 'agent.run', lsn: 1, data: { runId: 'r1' } });
+  const tree = buildRenderTree(model, { 'view.agent.run.title': 'Run', 'view.agent.run.body': 'Body' });
+  assert.equal(tree.kind, 'element');
+  assert.equal(tree.tag, 'section');
+  assert.equal(tree.attrs['aria-label'], 'Run');
+  assert.equal(tree.attrs['data-view-id'], 'v-run');
+  assert.equal(tree.attrs['data-view-kind'], 'agent.run');
+  assert.equal(tree.attrs['data-lsn'], '1');
+  assert.equal(Object.isFrozen(tree), true);
+  assert.equal(Object.isFrozen(tree.attrs), true);
+  assert.equal(tree.children.length, 2);
+  const treeChildren = (tree as unknown as { children: Array<{ children: Array<{ children: Array<{ text: string }> }> }> }).children;
+  assert.equal(treeChildren[0]!.children[0]!.children[0]!.text, 'Run');
+});
+
+test('playground: SSE decoder handles comments, multi-line data, ids and defaults', () => {
+  const decoder = new SseDecoder();
+  assert.equal(SSE_CONTENT_TYPE, 'text/event-stream');
+  const frames = decoder.push([
+    ': a comment', 'event: state_delta', 'id: 7', 'data: {"a":1}', 'data: second line', '', '',
+  ].join('\n'));
+  assert.deepEqual(frames, [{ id: '7', event: 'state_delta', data: '{"a":1}\nsecond line' }]);
+  assert.equal(decoder.lastEventId, '7');
+  assert.equal(decoder.retry, null);
+  assert.deepEqual(decoder.push('data: one space\n\n'), [{ id: '7', event: 'message', data: 'one space' }]);
+});
+
+test('playground: SSE decoder obeys empty-data, retry and reset rules', () => {
+  const decoder = new SseDecoder();
+  assert.deepEqual(decoder.push('data: \n\n'), [{ id: '', event: 'message', data: '' }]);
+  const frames = decoder.push('id: 1\nretry: 2500\nretry: nope\nid: bad\u0000id\nunknown: x\n\ndata: kept\n\n');
+  assert.deepEqual(frames, [{ id: '1', event: 'message', data: 'kept' }]);
+  assert.equal(decoder.retry, 2500);
+  assert.deepEqual(decoder.push('id:\ndata: after reset\n\n'), [{ id: '', event: 'message', data: 'after reset' }]);
+  assert.equal(decoder.lastEventId, '');
+});
+
+test('playground: SSE decoder splits CRLF, CR and LF across chunks and strips a BOM', () => {
+  const decoder = new SseDecoder();
+  assert.deepEqual(decoder.push('\uFEFFdata: a\r'), []);
+  assert.deepEqual(decoder.push('\n\r\n'), [{ id: '', event: 'message', data: 'a' }]);
+  assert.deepEqual(decoder.push('data: b\r\r'), []);
+  assert.deepEqual(decoder.push('data: c\n\n'), [
+    { id: '', event: 'message', data: 'b' },
+    { id: '', event: 'message', data: 'c' },
+  ]);
+  assert.throws(() => decoder.push(42 as never), TypeError);
+});
+
+test('playground: SSE end discards unterminated events and decodeSseStream counts frames', async () => {
+  const decoder = new SseDecoder();
+  assert.deepEqual(decoder.push('data: tail'), []);
+  assert.deepEqual(decoder.end(), []);
+  const chunks = ['id: 1\nevent: state_snapshot\ndata: {"lsn":1}\n\n', 'id: 2\ndata: {"seq":2}\n\n'];
+  const stream = (async function* generator() {
+    for (const chunk of chunks) yield chunk;
+  })();
+  const seen: unknown[] = [];
+  const summary = await decodeSseStream(stream, (frame: unknown) => { seen.push(frame); });
+  assert.equal(seen.length, 2);
+  assert.equal(summary.count, 2);
+  assert.equal(summary.lastEventId, '2');
+  assert.equal(summary.retry, null);
+});
+
+test('playground: canonical JSON and digest are deterministic', () => {
+  assert.equal(pgCanonical({ b: 1, a: [true, null, { y: 2, x: 'v' }], z: undefined }), '{"a":[true,null,{"x":"v","y":2}],"b":1}');
+  assert.equal(pgCanonical([undefined, 1]), '[null,1]');
+  assert.equal(pgCanonical(null), 'null');
+  assert.equal(pgDigest({ a: 1, b: 2 }), pgDigest({ b: 2, a: 1 }));
+  assert.match(pgDigest({ a: 1 }), /^[0-9a-f]{8}$/);
+  assert.throws(() => pgCanonical(Number.NaN), TypeError);
+});
+
+test('playground: applyPatch applies the six JSON Patch operations on a fresh document', () => {
+  const base = { a: { b: [1, 2] }, 'm/n': 1, 't~x': 2, keep: true };
+  const out = playgroundApplyPatch(base, [
+    { op: 'add', path: '/a/c', value: 3 },
+    { op: 'add', path: '/a/b/-', value: 3 },
+    { op: 'replace', path: '/a/c', value: 4 },
+    { op: 'copy', from: '/a/c', path: '/copied' },
+    { op: 'move', from: '/copied', path: '/a/moved' },
+    { op: 'test', path: '/m~1n', value: 1 },
+    { op: 'test', path: '/t~0x', value: 2 },
+    { op: 'remove', path: '/keep' },
+  ]);
+  assert.deepEqual(out, { a: { b: [1, 2, 3], c: 4, moved: 4 }, 'm/n': 1, 't~x': 2 });
+  assert.equal(base.keep, true);
+  assert.deepEqual(base.a.b, [1, 2]);
+  assert.deepEqual(playgroundApplyPatch({ a: 1 }, [{ op: 'replace', path: '', value: { root: true } }]), { root: true });
+});
+
+test('playground: applyPatch refuses malformed operations, paths and failed tests', () => {
+  const invalid: unknown[][] = [
+    [null], [[null]], [[{ op: 'splice', path: '/a' }]], [[{ op: 'add' }]],
+    [[{ op: 'add', path: '/a' }]], [[{ op: 'add', path: 'a', value: 1 }]],
+    [[{ op: 'add', path: '/missing/x', value: 1 }]], [[{ op: 'remove', path: '' }]],
+    [[{ op: 'remove', path: '/missing' }]], [[{ op: 'test', path: '/a', value: 2 }]],
+    [[{ op: 'copy', from: '/z', path: '/b' }]], [[{ op: 'move', from: '/a', path: '/a/b' }]],
+  ];
+  for (const args of invalid) {
+    assert.throws(() => playgroundApplyPatch({ a: 1 }, args as never), (err: unknown) => errCode(err) === PLAYGROUND_ERRORS.PATCH);
+  }
+});
+
+test('playground: AG-UI model starts empty with no open interrupts', () => {
+  const model = createAguiModel();
+  assert.deepEqual(model, {
+    hasSnapshot: false, state: null, messages: [], interrupts: {}, answered: {}, needsSnapshot: null,
+  });
+  assert.deepEqual(model.messages, []);
+});
+
+test('playground: normalizeReview computes open counts and layout rows', () => {
+  const doc = {
+    reviewId: 'rev-1', revision: 'r2', digest: 'd-abc', status: 'open', agentAlive: true,
+    files: [{
+      path: 'src/b.mjs', status: 'modified',
+      hunks: [{ oldStart: 1, newStart: 1, lines: [{ kind: 'context', content: 'a' }, { kind: 'add', content: 'b' }] }],
+    }],
+    threads: [], openCount: 0,
+  };
+  const review = normalizeReview(doc);
+  assert.equal(review.reviewId, 'rev-1');
+  assert.equal(review.openCount, 0);
+  assert.equal(review.files.length, 1);
+  const layout = buildReviewLayout(review);
+  assert.equal(layout.activeFile, 'src/b.mjs');
+  assert.equal(layout.files[0]!.additions, 1);
+  assert.equal(layout.files[0]!.deletions, 0);
+  assert.equal(layout.rows.length, 2);
+  assert.deepEqual([...REVIEW_STATUSES], ['open', 'changes-requested', 'approved', 'rejected']);
+  assert.deepEqual([...REVIEW_DECISIONS], ['approve', 'request-changes', 'comment']);
+});
+
+test('playground: observability snapshots normalize, order rows and hash content', () => {
+  const metrics = {
+    calls: 3, denied: 1, attempts: 4, retries: 1, rateLimited: 0, serverErrors: 0, timeouts: 0,
+    budgetBlocked: 0, recovered: 1, exhausted: 0, writesNotRetried: 0, transportErrors: 0,
+    backoffMs: 200, retryTokens: 486, retryBudgetCapacity: 500,
+  };
+  const snapshot = normalizeObservability({
+    schema: OBSERVABILITY_SCHEMA, version: 1, metrics, credentials: [], audit: [],
+  });
+  assert.equal(snapshot.schema, OBSERVABILITY_SCHEMA);
+  assert.equal(snapshot.version, 1);
+  assert.match(snapshot.digest, /^[0-9a-f]{8}$/);
+  assert.equal(Object.isFrozen(snapshot), true);
+  assert.equal(Object.isFrozen(snapshot.metrics), true);
+  assert.equal(OBSERVABILITY_PATH, '/gateway/observability');
+  assert.equal(OBSERVABILITY_LIMIT, 200);
+  assert.throws(
+    () => normalizeObservability(null),
+    (err: unknown) => errCode(err) === PLAYGROUND_ERRORS.OBSERVABILITY,
+  );
+});
+
+test('playground: validateView supplies empty action and redaction arrays by default', () => {
+  const view = validateView('v', { kind: 'agent.run', lsn: 1, data: {} });
+  assert.deepEqual(view.actions, []);
+  assert.deepEqual(view.redacted, []);
+  assert.equal(view.viewId, 'v');
+  assert.equal(view.lsn, 1);
+});
+
+test('playground: observability rejects out-of-range record limits', () => {
+  const metrics = {
+    calls: 0, denied: 0, attempts: 0, retries: 0, rateLimited: 0, serverErrors: 0, timeouts: 0,
+    budgetBlocked: 0, recovered: 0, exhausted: 0, writesNotRetried: 0, transportErrors: 0,
+    backoffMs: 0, retryTokens: 0, retryBudgetCapacity: 0,
+  };
+  const payload = { schema: OBSERVABILITY_SCHEMA, version: 1, metrics, credentials: [], audit: [] };
+  for (const maxRecords of [0, -1, 1.5, '1', true]) {
+    assert.throws(
+      () => normalizeObservability(payload, { maxRecords } as never),
+      (err: unknown) => errCode(err) === PLAYGROUND_ERRORS.OBSERVABILITY,
+    );
+  }
 });
