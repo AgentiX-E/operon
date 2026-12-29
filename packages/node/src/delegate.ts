@@ -5,9 +5,11 @@
 // the outcome in the node journal under an intent-scoped idempotency key, and
 // reports the journal position and digest as the authority receipt. A replay
 // of the same operation key returns the originally committed value and receipt
-// instead of executing again; concurrent calls for one key share one in-flight
-// execution. A refusal from the executor is never journaled, so a retry after
-// a policy refusal stays a refusal rather than replaying a stale success.
+// instead of executing again -- including after a restart, when the delegate
+// indexes the durable journal before its first execution -- and concurrent
+// calls for one key share one in-flight execution. A refusal from the executor
+// is never journaled, so a retry after a policy refusal stays a refusal rather
+// than replaying a stale success.
 
 import type { JsonValue, Position, StoragePort } from '@agentix-e/operon-specs';
 import { NodeError, NODE_ERRORS } from './errors.js';
@@ -135,6 +137,30 @@ export function createNodeAgentDelegate(options: NodeAgentDelegateOptions): Node
   const journal = storage as Pick<StoragePort, 'append' | 'read'>;
   const inFlight = new Map<string, Promise<NodeAgentDelegateResult>>();
   const resolved = new Map<string, NodeAgentDelegateResult>();
+  const durable = new Map<string, NodeAgentDelegateResult>();
+  let indexed = false;
+
+  /**
+   * Recover every committed effect receipt from the journal once, so a replay
+   * after a restart answers from durable state without touching the executor.
+   * A read failure leaves the index unloaded and is reported by the caller.
+   */
+  async function indexJournal(): Promise<void> {
+    if (indexed) return;
+    const all = await journal.read({ after: -1 as Position });
+    for (const record of all.records) {
+      const body = record.body;
+      if (!isPlainObject(body) || body.kind !== NODE_DELEGATE_KIND) continue;
+      if (typeof body.opId !== 'string' || !('value' in body)) continue;
+      if (durable.has(body.opId)) continue;
+      durable.set(body.opId, {
+        ok: true,
+        value: body.value as JsonValue,
+        authority: { position: record.position, digest: record.digest },
+      });
+    }
+    indexed = true;
+  }
 
   /**
    * Recover the committed value of an intent-scoped replay from the journal.
@@ -216,7 +242,18 @@ export function createNodeAgentDelegate(options: NodeAgentDelegateOptions): Node
       if (cached !== undefined) return cached;
       const pending = inFlight.get(request.opId);
       if (pending !== undefined) return pending;
-      const task = run(request, sessionId);
+      const task = (async (): Promise<NodeAgentDelegateResult> => {
+        try {
+          await indexJournal();
+        } catch {
+          return { ok: false, code: NODE_ERRORS.DELEGATE_STORAGE };
+        }
+        const known = durable.get(request.opId);
+        if (known !== undefined) return known;
+        const result = await run(request, sessionId);
+        if (result.ok) durable.set(request.opId, result);
+        return result;
+      })();
       inFlight.set(request.opId, task);
       try {
         const result = await task;

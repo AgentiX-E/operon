@@ -1,0 +1,41 @@
+name: user-stories-e2e
+
+# User-story end-to-end verification on a GitHub-hosted runner.
+#
+# Runs the example-host user-story suite (session and cron tasks, dual-end
+# memory, skill extraction and approval, self-improvement, OpenAPI ingest,
+# web_search authorization and content-risk review) plus the cross-process
+# delegate and browser fork end-to-end suites.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'examples/host/**'
+      - 'packages/**'
+      - '.github/workflows/user-stories-e2e.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  user-stories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: User-story end-to-end suite
+        run: node --test examples/host/test/user-stories-e2e.test.ts
+      - name: Cross-process delegate and browser fork end-to-end suites
+        run: >-
+          node --test
+          packages/node/test/delegate-e2e.test.ts
+          packages/cluster/test/delegate-e2e.test.ts
+          packages/federation/test/delegate-e2e.test.ts
+          packages/browser/test/fork-e2e.test.ts

@@ -178,9 +178,51 @@ test('a replay after a restart recovers the committed value from the journal', a
     execute: () => { calls += 1; return { ok: true, value: { score: 99 } }; },
   });
   const replay = await second.delegate(request(), 's');
-  assert.equal(calls, 2, 'a restarted process executes once before the commit replay is detected');
-  assert.deepEqual(replay, original, 'the committed value wins over the new execution');
+  assert.equal(calls, 1, 'a restarted process replays the committed receipt without re-executing');
+  assert.deepEqual(replay, original, 'the committed value and authority are returned');
   assert.equal((await secondStore.position()).position, 1);
+});
+
+test('the durable index skips foreign, malformed and duplicate journal records', async () => {
+  const storage = createNodeStorage({ file: tmpJournal() });
+  const seed = async (body: unknown): Promise<void> => {
+    await storage.append({ epoch: 0, expectedPosition: null, body: body as never });
+  };
+  await seed('not-an-object');
+  await seed({ kind: 'something.else', opId: OP, value: 1 });
+  await seed({ kind: NODE_DELEGATE_KIND, value: 2 });
+  await seed({ kind: NODE_DELEGATE_KIND, opId: OP });
+  await seed({ kind: NODE_DELEGATE_KIND, opId: OP, value: { first: true } });
+  await seed({ kind: NODE_DELEGATE_KIND, opId: OP, value: { second: true } });
+  let calls = 0;
+  const delegate = createNodeAgentDelegate({
+    storage,
+    execute: () => { calls += 1; return { ok: true, value: { executed: true } }; },
+  });
+  const replay = await delegate.delegate(request(), 's');
+  assert.equal(calls, 0, 'the earliest valid committed record answers the replay');
+  assert.equal(replay.ok, true);
+  if (replay.ok) {
+    assert.deepEqual(replay.value, { first: true });
+    assert.equal(replay.authority.position, 5);
+  }
+  assert.equal((await storage.position()).position, 6);
+});
+
+test('a journal read failure while indexing refuses the delegate without executing', async () => {
+  let calls = 0;
+  const failing = {
+    append: async () => { throw new Error('unused'); },
+    read: async () => { throw new Error('disk unavailable'); },
+  };
+  const delegate = createNodeAgentDelegate({
+    storage: failing as never,
+    execute: () => { calls += 1; return { ok: true, value: 1 }; },
+  });
+  assert.deepEqual(await delegate.delegate(request(), 's'), {
+    ok: false, code: NODE_ERRORS.DELEGATE_STORAGE,
+  });
+  assert.equal(calls, 0);
 });
 
 test('a success receipt carries no journaled value when the executor returns a non-JSON value', async () => {
@@ -278,9 +320,10 @@ test('the resolved receipt cache is bounded and can be disabled', async () => {
   const second = await bounded.delegate(request({ opId: 'b'.repeat(64) }), 's');
   assert.equal(first.ok && first.value, 1);
   assert.equal(second.ok && second.value, 2);
-  // The oldest receipt was evicted, so the replay falls through to the journal.
+  // The oldest in-memory receipt was evicted, so the replay falls back to the
+  // durable journal index without re-executing.
   const replay = await bounded.delegate(request({ opId: 'a'.repeat(64) }), 's');
-  assert.equal(calls, 3);
+  assert.equal(calls, 2);
   assert.equal(replay.ok && replay.value, 1);
   assert.equal((await storage.position()).position, 2);
 
@@ -292,6 +335,6 @@ test('the resolved receipt cache is bounded and can be disabled', async () => {
   });
   const a = await uncached.delegate(request({ opId: 'c'.repeat(64) }), 's');
   const b = await uncached.delegate(request({ opId: 'c'.repeat(64) }), 's');
-  assert.equal(uncachedCalls, 2);
+  assert.equal(uncachedCalls, 1);
   assert.deepEqual(a, b);
 });

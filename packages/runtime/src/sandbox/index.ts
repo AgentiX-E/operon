@@ -266,6 +266,14 @@ export type {
   WebSearchPage, WebSearchDegraded,
 } from './web-search.js';
 export {
+  WEB_CONTENT_RISK_SCHEMA, WEB_CONTENT_RISK_SIGNALS,
+  assessWebContentRisk, reviewWebSearchRisk,
+} from './content-risk.js';
+export type {
+  WebContentRiskLevel, WebContentRiskAnswer, WebContentRiskSignal,
+  WebContentRiskReport, WebContentRiskReviewOptions, WebContentRiskReview,
+} from './content-risk.js';
+export {
   API_CLIENT_TOOL_NAME, API_CLIENT_ERRORS, API_CLIENT_METHODS, API_CLIENT_DEFAULTS,
   API_CALL_FORBIDDEN_REQUEST_HEADERS, createApiClientTool,
 } from './api-client.js';
