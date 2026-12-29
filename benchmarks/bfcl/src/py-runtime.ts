@@ -529,7 +529,7 @@ export function pyRound(value: unknown, decimals: unknown = 0): number | PyFloat
   return Number(numeric < 0n ? -rounded : rounded);
 }
 
-/** Deep copy of the Python value domain (\`PyFloat\`/\`PyRaw\`/Map/Set/Array/object). */
+/** Deep copy of the Python value domain (`PyFloat`/`PyRaw`/Map/Set/Array/object). */
 export function copyPyValue(value: unknown): unknown {
   if (value instanceof PyFloat) return pyFloat(value.value);
   if (value instanceof PyRaw) return new PyRaw(value.text);
@@ -545,5 +545,24 @@ export function copyPyValue(value: unknown): unknown {
     for (const [key, item] of Object.entries(value)) out[key] = copyPyValue(item);
     return out;
   }
+  return value;
+}
+
+/**
+ * JSON replacer for benchmark reports. Plain `JSON.stringify` would turn a
+ * `Map` into `{}` (losing the contents of state views such as tweets or card
+ * lists) and a `PyFloat` into `{"value": 30}`; this replacer keeps report
+ * diagnostics readable: `PyFloat` becomes its number, `PyRaw` its text, a
+ * `Map` a plain object keyed by `pyRepr(key)` and a `Set` an array.
+ */
+export function bfclReportReplacer(_key: string, value: unknown): unknown {
+  if (value instanceof PyFloat) return value.value;
+  if (value instanceof PyRaw) return value.text;
+  if (value instanceof Map) {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of value) out[typeof key === 'string' ? key : pyRepr(key)] = item;
+    return out;
+  }
+  if (value instanceof Set) return [...value];
   return value;
 }

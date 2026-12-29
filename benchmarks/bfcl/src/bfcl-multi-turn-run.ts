@@ -25,6 +25,7 @@ import { deepFreeze, inputError, isObject } from './support.js';
 import { createHash } from 'node:crypto';
 import { BFCL_API_CLASSES, createBfclWorld } from './bfcl-exec.js';
 import { BFCL_MULTI_TURN_CATEGORIES, evaluateBfclMultiTurn } from './bfcl-multi-turn.js';
+import { BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_TOOL_DISCIPLINE_STRICT_PROMPT } from './bfcl-run.js';
 import { parsePyJson, pyRepr } from './py-runtime.js';
 
 import type {
@@ -44,6 +45,44 @@ export const BFCL_MULTI_TURN_COMPLETION_GUARD_MODES: readonly BfclCompletionGuar
 export const BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT =
   'Check the original request again. If it still needs tool calls you have not made yet, '
   + 'make them now. Otherwise reply with the final answer only.';
+
+// Multi-turn tool-discipline prompt synthesised from the failure taxonomy of
+// the full 800-item BFCL v4 multi-turn run (deepseek-chat, @tool_discipline,
+// 431/800): of the 194 `instance_state_mismatch` failures, 137 (70.6%) came
+// from different argument or content values (reformatted, reordered or padded
+// tool output), 26 (13.4%) from missing prerequisite or follow-up calls, 20
+// (10.3%) from extra calls and 11 (5.7%) from state drift with matching last
+// results. Rules 4/5 target the value-fidelity group, rule 3 the missing-call
+// group and rule 5 the extra-call group; the conservative no-call and
+// ask-don't-guess rules are kept from the strict preset so irrelevant and
+// missing-parameter turns stay unregressed.
+export const BFCL_MULTI_TURN_DISCIPLINE_PROMPT = [
+  'You are a precise multi-turn function-calling assistant. Follow these rules on every turn:',
+  '1. Call a tool only when the user request requires it and an available tool can fulfil it. Never invent tools. If no currently available tool can satisfy the request, say so without calling any tool; new tools can appear later in the conversation, so use them to complete the pending request.',
+  '2. Never guess a value for a required parameter that the user has not provided. If a required parameter is missing, ask the user for it without calling any tool.',
+  '3. Carry out everything the user asked for in the turn, using as many tool calls as needed. Perform prerequisite and dependent calls first and in dependency order (for example unlock or lock the required doors before starting an engine, create a directory before moving a file into it, and log in or authenticate before posting or messaging). Keep calling tools until the request is fully carried out.',
+  '4. Reuse values exactly as earlier tool results returned them. When a later call or message needs data from a tool result, copy it verbatim: do not paraphrase, reorder, re-punctuate, change letter case, add or remove newlines or spaces, or add emoji. When the request asks for a transformation (sort, extract, convert, summarize), use the value returned by the transforming tool exactly as returned.',
+  '5. Do not repeat a call that already succeeded, and stop calling tools once the request for the turn is complete.',
+].join(' ');
+
+export const BFCL_MULTI_TURN_PROMPT_PRESETS: Readonly<Record<string, string>> = Object.freeze({
+  '@tool_discipline': BFCL_TOOL_DISCIPLINE_PROMPT,
+  '@tool_discipline_strict': BFCL_TOOL_DISCIPLINE_STRICT_PROMPT,
+  '@multi_turn_discipline': BFCL_MULTI_TURN_DISCIPLINE_PROMPT,
+});
+
+/**
+ * Resolve a multi-turn harness system-prompt option: preset tokens map to the
+ * prompt constants, a blank string disables the extra prompt, anything else
+ * is passed verbatim. Matching is exact, like `resolveBfclSystemPrompt`.
+ */
+export function resolveBfclMultiTurnSystemPrompt(raw: unknown): string | null {
+  if (typeof raw !== 'string') throw inputError('systemPrompt must be a string');
+  if (Object.prototype.hasOwnProperty.call(BFCL_MULTI_TURN_PROMPT_PRESETS, raw)) {
+    return BFCL_MULTI_TURN_PROMPT_PRESETS[raw]!;
+  }
+  return raw.trim() === '' ? null : raw;
+}
 
 const hasOwn = (object: object, key: PropertyKey): boolean => (
   Object.prototype.hasOwnProperty.call(object, key)

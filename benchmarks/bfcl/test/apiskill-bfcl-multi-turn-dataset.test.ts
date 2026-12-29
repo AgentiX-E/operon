@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   BFCL_MULTI_TURN_CATEGORIES, BFCL_MULTI_TURN_DATASET_FILES, BFCL_MULTI_TURN_FUNCTION_DOCS,
-  loadBfclMultiTurnDataset,
+  PyFloat, PyRaw, bfclReportReplacer, createBfclWorld, loadBfclMultiTurnDataset, pyJsonDumps,
 } from '../dist/index.js';
 
 type Category = (typeof BFCL_MULTI_TURN_CATEGORIES)[number];
@@ -79,6 +79,40 @@ function rewriteRows(file: string, indices: readonly number[], transform: (row: 
   for (const index of indices) rows[index] = transform(rows[index]!) as Record<string, unknown>;
   writeJsonLines(file, rows);
 }
+
+test('loadBfclMultiTurnDataset preserves Python float typing in initialConfig', () => {
+  withDataset((root) => {
+    const file = categoryFile(root, 'multi_turn_base');
+    const lines = fs.readFileSync(file, 'utf8').split('\n').filter((line) => line !== '');
+    const row = JSON.parse(lines[0]!) as Record<string, unknown>;
+    row.involved_classes = ['VehicleControlAPI'];
+    row.initial_config = { VehicleControlAPI: { fuelLevel: 30 } };
+    lines[0] = JSON.stringify(row).replace('"fuelLevel":30', '"fuelLevel":30.0');
+    fs.writeFileSync(file, `${lines.join('\n')}\n`);
+  }, (root) => {
+    const item = loadBfclMultiTurnDataset(root).items[0]!;
+    const config = item.initialConfig as { VehicleControlAPI: { fuelLevel: unknown } };
+    assert.equal(config.VehicleControlAPI.fuelLevel instanceof PyFloat, true);
+    assert.equal(pyJsonDumps(config.VehicleControlAPI.fuelLevel), '30.0');
+    const world = createBfclWorld({
+      involvedClasses: item.involvedClasses,
+      initialConfig: item.initialConfig,
+      longContext: false,
+    });
+    assert.deepEqual(world.execute(["displayCarStatus(option='fuel')"]), ['{"fuelLevel": 30.0}']);
+  });
+});
+
+test('bfclReportReplacer keeps Python-domain diagnostics readable in JSON', () => {
+  const text = JSON.stringify({
+    fuel: new PyFloat(30),
+    raw: new PyRaw('plain'),
+    map: new Map<unknown, unknown>([['a', new PyFloat(1.5)], [2, 'two']]),
+    set: new Set([1, 2]),
+    plain: 7,
+  }, bfclReportReplacer);
+  assert.equal(text, '{"fuel":30,"raw":"plain","map":{"2":"two","a":1.5},"set":[1,2],"plain":7}');
+});
 
 test('loadBfclMultiTurnDataset resolves the pinned layout with held-out tools and answers', () => {
   withDataset(() => {}, (root) => {

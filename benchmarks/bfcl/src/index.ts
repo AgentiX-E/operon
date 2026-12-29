@@ -17,7 +17,8 @@ export {
 export {
   BFCL_MULTI_TURN_RUN_SCHEMA, BFCL_MULTI_TURN_MAX_STEPS, BFCL_MULTI_TURN_MISSED_PROMPT,
   BFCL_MULTI_TURN_HOLDOUT_PROMPT_MODES, BFCL_MULTI_TURN_COMPLETION_GUARD_MODES,
-  BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT, decodeBfclModelStep, runBfclMultiTurnArm,
+  BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT, BFCL_MULTI_TURN_DISCIPLINE_PROMPT,
+  BFCL_MULTI_TURN_PROMPT_PRESETS, resolveBfclMultiTurnSystemPrompt, decodeBfclModelStep, runBfclMultiTurnArm,
 } from './bfcl-multi-turn-run.js';
 export {
   BFCL_MULTI_TURN_DATASET_FILES, BFCL_MULTI_TURN_FUNCTION_DOCS, loadBfclMultiTurnDataset,
@@ -67,6 +68,7 @@ export { BFCL_LONG_CONTEXT, BFCL_BASE_COSTS } from './bfcl-long-context.js';
 export {
   PyFloat, PyRaw, pyFloat, num, pyFloatRepr, pyStringRepr, pyRepr, pyStr, pyJsonDumps, resultString,
   parsePyJson, parsePyJsonLines, PyRandom, pyAdd, pySub, pyMul, pyDiv, pyRound, copyPyValue,
+  bfclReportReplacer,
 } from './py-runtime.js';
 
 export type * from './types.js';

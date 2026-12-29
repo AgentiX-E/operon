@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BFCL_MULTI_TURN_CATEGORIES } from './bfcl-multi-turn.js';
+import { parsePyJsonLines } from './py-runtime.js';
 import type { BfclMultiTurnCategory, BfclMultiTurnRunItem } from './types.js';
 
 export const BFCL_MULTI_TURN_DATASET_FILES: Readonly<Record<BfclMultiTurnCategory, { file: string; count: number }>> =
@@ -40,10 +41,14 @@ export interface BfclMultiTurnDataset {
   readonly functionDocs: Readonly<Record<string, number>>;
 }
 
+// The pinned JSONL files are parsed with Python JSON typing (`parsePyJsonLines`)
+// so a float literal such as `30.0` stays a `PyFloat` instead of collapsing to
+// the JS number `30`. Upstream `json.loads` keeps that distinction, and the
+// API executors print scenario floats back with a `.0` suffix
+// (`{"fuelLevel": 30.0}`), which the model sees as tool output and which the
+// response checker compares as exact strings.
 function readJsonLines(file: string): unknown[] {
-  return fs.readFileSync(file, 'utf8').split('\n')
-    .filter((line) => line.trim() !== '')
-    .map((line) => JSON.parse(line) as unknown);
+  return parsePyJsonLines(fs.readFileSync(file, 'utf8'));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

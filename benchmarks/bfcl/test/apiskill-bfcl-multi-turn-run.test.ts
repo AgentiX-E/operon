@@ -8,8 +8,10 @@ import {
   API_SKILL_ERRORS, BFCL_MULTI_TURN_RUN_SCHEMA, BFCL_MULTI_TURN_MAX_STEPS,
   BFCL_MULTI_TURN_MISSED_PROMPT, BFCL_MULTI_TURN_COMPLETION_GUARD_MODES,
   BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT, PyFloat,
+  BFCL_MULTI_TURN_DISCIPLINE_PROMPT, BFCL_MULTI_TURN_PROMPT_PRESETS,
+  BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_TOOL_DISCIPLINE_STRICT_PROMPT,
   createBfclWorld, decodeBfclModelStep, pyRepr,
-  runBfclMultiTurnArm,
+  resolveBfclMultiTurnSystemPrompt, runBfclMultiTurnArm,
 } from '../dist/index.js';
 import { skills as __skills } from '@agentix-e/operon-runtime';
 const { createToolCallClient, toolCallArgumentText } = __skills;
@@ -849,4 +851,19 @@ test('runBfclMultiTurnArm records per-item outcomes, token deltas and tolerant s
       { id: 't1', category: 'multi_turn_base', status, tokens: 0 },
     ]);
   }
+});
+
+test('resolveBfclMultiTurnSystemPrompt maps preset tokens and passes text verbatim', () => {
+  assert.equal(resolveBfclMultiTurnSystemPrompt(''), null);
+  assert.equal(resolveBfclMultiTurnSystemPrompt('   '), null);
+  assert.equal(resolveBfclMultiTurnSystemPrompt('@tool_discipline'), BFCL_TOOL_DISCIPLINE_PROMPT);
+  assert.equal(resolveBfclMultiTurnSystemPrompt('@tool_discipline_strict'), BFCL_TOOL_DISCIPLINE_STRICT_PROMPT);
+  assert.equal(resolveBfclMultiTurnSystemPrompt('@multi_turn_discipline'), BFCL_MULTI_TURN_DISCIPLINE_PROMPT);
+  assert.equal(Object.isFrozen(BFCL_MULTI_TURN_PROMPT_PRESETS), true);
+  assert.deepEqual(Object.keys(BFCL_MULTI_TURN_PROMPT_PRESETS).sort(), [
+    '@multi_turn_discipline', '@tool_discipline', '@tool_discipline_strict',
+  ]);
+  assert.equal(resolveBfclMultiTurnSystemPrompt(' @tool_discipline'), ' @tool_discipline');
+  assert.equal(resolveBfclMultiTurnSystemPrompt('be precise'), 'be precise');
+  assert.throws(() => resolveBfclMultiTurnSystemPrompt(5), isInput);
 });

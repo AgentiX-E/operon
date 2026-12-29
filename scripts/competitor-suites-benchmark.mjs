@@ -273,7 +273,7 @@ if (apiKey.trim() === '') {
   report = { schema: 'operon.benchmark.competitor-suites/v1', status: 'completed', config, result };
 }
 
-const serialized = `${JSON.stringify(report, null, 2)}\n`;
+const serialized = `${JSON.stringify(report, bfcl.bfclReportReplacer, 2)}\n`;
 if (apiKey.trim() !== '' && serialized.includes(apiKey.trim())) {
   throw new Error('refusing to write report: API key appeared in serialized output');
 }
