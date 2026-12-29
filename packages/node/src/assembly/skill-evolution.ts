@@ -79,6 +79,10 @@ export interface SkillEvolutionProposalInput {
   readonly skill: unknown;
   readonly proposals?: unknown;
   readonly evaluate: (skill: unknown) => unknown;
+  /** Optional structured evaluator detail (`{ score, criterion }`) forwarded to `refineSkill`. */
+  readonly evaluateDetail?: (skill: unknown) => unknown;
+  /** Optional opaque preference sink; receives digest-only records produced by `refineSkill`. */
+  readonly preferenceSink?: (record: unknown) => void;
   readonly taskDigest?: string;
   readonly maxDelta?: number;
   readonly maxProposals?: number;
@@ -672,6 +676,12 @@ export function createSkillEvolution(options: SkillEvolutionOptions): SkillEvolu
     if (typeof input.evaluate !== 'function') {
       return refusal('baseline', NODE_ERRORS.SKILL_EVOLUTION_INPUT, 'evaluate must be a function');
     }
+    if (input.evaluateDetail !== undefined && typeof input.evaluateDetail !== 'function') {
+      return refusal('baseline', NODE_ERRORS.SKILL_EVOLUTION_INPUT, 'evaluateDetail must be a function');
+    }
+    if (input.preferenceSink !== undefined && typeof input.preferenceSink !== 'function') {
+      return refusal('baseline', NODE_ERRORS.SKILL_EVOLUTION_INPUT, 'preferenceSink must be a function');
+    }
     const skill = input.skill as SkillLike;
     const path = [...skill.path];
     const name = skill.name;
@@ -691,6 +701,8 @@ export function createSkillEvolution(options: SkillEvolutionOptions): SkillEvolu
       evaluate: input.evaluate,
     };
     if (input.taskDigest !== undefined) refineOptions.taskDigest = input.taskDigest;
+    if (input.evaluateDetail !== undefined) refineOptions.evaluateDetail = input.evaluateDetail;
+    if (input.preferenceSink !== undefined) refineOptions.preferenceSink = input.preferenceSink;
     if (input.maxDelta !== undefined) refineOptions.maxDelta = input.maxDelta;
     if (input.maxProposals !== undefined) refineOptions.maxProposals = input.maxProposals;
     if (input.suppressAfter !== undefined) refineOptions.suppressAfter = input.suppressAfter;

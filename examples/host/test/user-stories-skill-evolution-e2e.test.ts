@@ -339,3 +339,41 @@ test('user story: a durable state file carries the lineage and pending review ac
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('user story: a host evaluator detail and preference sink feed the evolution loop opaquely', async () => {
+  const wiki = new __skills.SkillWiki();
+  const engine = createSkillEvolution({ wiki });
+  const preferences: Array<Record<string, unknown>> = [];
+  const proposal = await propose(engine, {
+    taskDigest: 'heldout-suite',
+    evaluateDetail: (candidate: unknown) => ({
+      score: scoreImproved(candidate),
+      criterion: scoreImproved(candidate) > 0.5 ? 'heldout-accuracy' : 'baseline',
+    }),
+    preferenceSink: (record: unknown) => preferences.push(record as Record<string, unknown>),
+  });
+  assert.equal(preferences.length, 1);
+  const [record] = preferences;
+  assert.equal(Object.isFrozen(record), true);
+  assert.equal(record!.schema, __skills.SKILL_PREFERENCE_SCHEMA);
+  assert.deepEqual(
+    Object.keys(record!).sort(),
+    ['aDigest', 'bDigest', 'criterion', 'outcome', 'pairId', 'schema', 'taskDigest'],
+  );
+  assert.equal(record!.outcome, 'b');
+  assert.equal(record!.criterion, 'heldout-accuracy');
+  assert.equal(record!.taskDigest, 'heldout-suite');
+  const serialized = JSON.stringify(record);
+  assert.equal(serialized.includes('orders-skill'), false);
+  assert.equal(serialized.includes('verify'), false);
+  assert.equal(serialized.includes('0.75'), false);
+
+  const approved = await engine.approve({
+    proposalId: proposal.proposalId, actor: 'carol', note: 'preference backed approval',
+  });
+  assert.equal(approved.ok, true);
+  const applied = await engine.apply({ proposalId: proposal.proposalId });
+  assert.equal(applied.ok, true);
+  assert.equal((JSON.stringify(applied) + JSON.stringify(engine.history()) + JSON.stringify(wiki.list()))
+    .includes('heldout-accuracy'), false);
+});

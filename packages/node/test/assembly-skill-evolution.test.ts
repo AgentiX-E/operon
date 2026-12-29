@@ -149,6 +149,72 @@ test('propose refuses malformed input, malformed skills and a non-function evalu
   assert.equal(noEvaluator.code, NODE_ERRORS.SKILL_EVOLUTION_INPUT);
 });
 
+test('propose refuses non-function evaluateDetail and preferenceSink', async () => {
+  const { engine } = makeEngine();
+  const badDetail = await engine.propose({
+    skill: baseSkill(), proposals: [variantA], evaluate: scoreA, evaluateDetail: 'x',
+  } as never);
+  assert.equal(badDetail.ok, false);
+  assert.equal(badDetail.stage, 'baseline');
+  assert.equal(badDetail.code, NODE_ERRORS.SKILL_EVOLUTION_INPUT);
+  assert.equal(badDetail.detail, 'evaluateDetail must be a function');
+  const badSink = await engine.propose({
+    skill: baseSkill(), proposals: [variantA], evaluate: scoreA, preferenceSink: 7,
+  } as never);
+  assert.equal(badSink.ok, false);
+  assert.equal(badSink.stage, 'baseline');
+  assert.equal(badSink.code, NODE_ERRORS.SKILL_EVOLUTION_INPUT);
+  assert.equal(badSink.detail, 'preferenceSink must be a function');
+  assert.deepEqual(engine.history(), []);
+});
+
+test('propose forwards evaluateDetail and emits opaque digest-only preference records', async () => {
+  const { engine } = makeEngine();
+  const records: Array<Record<string, unknown>> = [];
+  const result = await proposeOk(engine, {
+    taskDigest: 'heldout-suite-1',
+    evaluateDetail: (skill: unknown) => ({
+      score: scoreA(skill),
+      criterion: scoreA(skill) > 0.5 ? 'heldout-accuracy' : 'baseline',
+    }),
+    preferenceSink: (record: unknown) => records.push(record as Record<string, unknown>),
+  });
+  assert.equal(result.accepted, 1);
+  assert.equal(records.length, 1);
+  const record = records[0]!;
+  assert.equal(Object.isFrozen(record), true);
+  assert.deepEqual(
+    Object.keys(record).sort(),
+    ['aDigest', 'bDigest', 'criterion', 'outcome', 'pairId', 'schema', 'taskDigest'],
+  );
+  assert.equal(record.schema, __skills.SKILL_PREFERENCE_SCHEMA);
+  assert.equal(record.taskDigest, 'heldout-suite-1');
+  assert.equal(record.outcome, 'b');
+  assert.equal(record.criterion, 'heldout-accuracy');
+  const serialized = JSON.stringify(record);
+  assert.equal(serialized.includes('orders-skill'), false);
+  assert.equal(serialized.includes('verify'), false);
+  assert.equal(serialized.includes('0.75'), false);
+});
+
+test('a throwing preferenceSink fails the proposal before any review or lineage exists', async () => {
+  const { engine } = makeEngine();
+  const result = await engine.propose({
+    skill: baseSkill(),
+    proposals: [variantA],
+    evaluate: scoreA,
+    preferenceSink: () => {
+      throw new Error('sink down');
+    },
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.stage, 'propose');
+  assert.equal(result.code, NODE_ERRORS.SKILL_EVOLUTION_INPUT);
+  assert.equal(result.detail, 'sink down');
+  assert.equal(result.proposalId, null);
+  assert.deepEqual(engine.history(), []);
+});
+
 test('propose maps refinement failures with the underlying code or an input fallback', async () => {
   const { engine } = makeEngine();
   const badProposals = await engine.propose({

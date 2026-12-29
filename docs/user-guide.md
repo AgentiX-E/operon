@@ -416,3 +416,18 @@ What this guarantees:
 - **The state is plain JSON.** Lineages, skill bodies and proposal metadata only; no evaluator code, no scores beyond the numeric summary, no secrets. Hosts own where it lives (a file, a database row, an object store) and how it is protected.
 
 Without a `store` the behaviour is unchanged: the lineage lives as long as the engine instance.
+
+### 16.2 Pairwise preference feedback for evaluator improvement
+
+If you want to improve your judge from real comparisons, pass an optional `evaluateDetail` and `preferenceSink` to `propose`:
+
+```js
+const proposal = await evolution.propose({
+  skill, proposals,
+  evaluate: (s) => score(s),
+  evaluateDetail: (s) => ({ score: score(s), criterion: 'heldout-accuracy' }),
+  preferenceSink: (record) => preferences.push(record),
+});
+```
+
+Each accepted or rejected edit emits one frozen, digest-only `operon.skill-preference/1` record (`schema`, `pairId`, `taskDigest`, `aDigest`, `bDigest`, `outcome`, optional `criterion`). The record never contains skill steps, scores or task text — only identifiers you can resolve on your side — and the sink is never persisted. A malformed sink or detail callback is refused with `E_NODE_SKILL_EVOLUTION_INPUT` before any refinement runs.
