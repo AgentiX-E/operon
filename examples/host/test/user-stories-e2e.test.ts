@@ -72,9 +72,9 @@ test('a session plan and a cron-triggered task share one durable journal that re
     storageFile,
     journalFile,
     functions: {
-      price: ({ sku }: { sku: string }) => {
+      price: (args: Record<string, unknown>) => {
         hostOneCalls += 1;
-        return { sku, unit: 42 };
+        return { sku: String(args.sku), unit: 42 };
       },
     },
   });
@@ -162,19 +162,6 @@ test('a session plan and a cron-triggered task share one durable journal that re
   }
 });
 
-
-const memoryRecallRequest = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
-  contract: 'operon.memory.provider',
-  schema: 'operon.memory.request/1',
-  scope: 'remote',
-  query: 'refund policy',
-  limit: 8,
-  ticket: null,
-  owner: null,
-  deviceId: null,
-  context: null,
-  ...overrides,
-});
 
 const memoryProposeRequest = (text: string, overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
   contract: 'operon.memory.provider',
@@ -318,7 +305,7 @@ test('skill extraction, review and approval turn a session trace batch into a re
   const review = createSkillReview({
     store: new __agent.ReviewStore(),
     reviewId: 'skill-review-extract-1',
-    onEvent: (event) => events.push(event),
+    onEvent: (event: unknown) => events.push(event),
   });
   const candidate = {
     path: ['extracted', 'order-flow'],
