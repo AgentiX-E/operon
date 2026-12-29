@@ -1,0 +1,23 @@
+name: webfetch-probe
+
+# Diagnostic only: probes which HTTP access paths reach pages that return
+# 403/429 from a GitHub runner IP during the BFCL v4 web_search arm. No model
+# calls, no credentials, no report artifact; prints one line per variant.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Probe fetch variants
+        run: node scripts/web-fetch-probe.mjs
