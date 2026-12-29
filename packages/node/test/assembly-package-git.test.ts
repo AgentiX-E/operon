@@ -7,7 +7,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  parsePep723, parseNpmListing, createPackagePlane, scanTextForSupplyChain,
+  parsePep723, parseNpmListing, parsePipReport, createPackagePlane, scanTextForSupplyChain,
   scanSkillDirectory, toSecurityScanRecord, resolveGitConfig, assertFeatureBranch,
   buildPrRequest, redactGitOutput, createGitTool,
   GIT_ALLOWED_SUBCOMMANDS, GIT_FORBIDDEN_SUBCOMMANDS, GIT_ENV_ALLOWLIST,
@@ -34,6 +34,18 @@ test('parsePep723 extracts inline metadata and refuses unclosed blocks', () => {
   assert.equal(parsePep723('print(1)'), null);
   assert.equal(parsePep723('# /// script\n# dependencies = ["a"]\nprint(1)'), null);
   assert.deepEqual(parsePep723('# /// script\n# ///\n'), { dependencies: [], requiresPython: null });
+  assert.deepEqual(
+    parsePep723("# /// script\n# requires-python = '>=3.9'\n# dependencies = []\n# ///\n"),
+    { dependencies: [], requiresPython: '>=3.9' },
+  );
+  assert.deepEqual(
+    parsePep723('# /// script\n# dependencies [\'a\']\n# requires-python 3.11\n# ///\n'),
+    { dependencies: [], requiresPython: null },
+  );
+  assert.deepEqual(
+    parsePep723('# /// script\n# requires-python = 3.11\n# dependencies = [\"a\", \"\"]\n# ///\n'),
+    { dependencies: ['a'], requiresPython: null },
+  );
 });
 
 test('parseNpmListing treats problems and malformed output as failures', () => {
@@ -52,6 +64,32 @@ test('parseNpmListing treats problems and malformed output as failures', () => {
   assert.equal(parseNpmListing(JSON.stringify({ name: 'odd', dependencies: { weird: null } })).sbom[0]!.version, 'unknown');
   assert.equal(parseNpmListing(JSON.stringify({ name: 'odd', dependencies: 5 })).sbom.length, 0);
   assert.equal(parseNpmListing(JSON.stringify({ name: 'odd' })).ok, true);
+});
+
+test('parsePipReport turns an install report into SBOM entries', () => {
+  const report = JSON.stringify({
+    install: [
+      {
+        metadata: { name: 'alpha', version: '1.0.0' },
+        download_info: { archive_info: { hashes: { sha256: 'a'.repeat(64) } } },
+      },
+      { metadata: { name: 'beta', version: '2.0.0' }, download_info: { dir_info: { editable: false } } },
+      { metadata: { name: 'gamma', version: '3.0.0' }, download_info: { archive_info: { hashes: { md5: 'x' } } } },
+      { metadata: { name: '', version: '1.0.0' } },
+      { metadata: { name: 'delta', version: 5 } },
+      { metadata: null },
+      'odd',
+    ],
+  });
+  const entries = parsePipReport(report);
+  assert.deepEqual(entries.map((entry) => `${entry.name}@${entry.version}`), ['alpha@1.0.0', 'beta@2.0.0', 'gamma@3.0.0']);
+  assert.equal(entries[0]!.digest, 'a'.repeat(64));
+  assert.match(entries[1]!.digest, /^[0-9a-f]{64}$/);
+  assert.notEqual(entries[1]!.digest, 'x');
+  assert.match(entries[2]!.digest, /^[0-9a-f]{64}$/);
+  assert.deepEqual(parsePipReport(JSON.stringify({ install: 'no' })), []);
+  assert.deepEqual(parsePipReport('[]'), []);
+  assert.throws(() => parsePipReport('not json'));
 });
 
 test('package plane detects declarations and resolves offline with standard managers', () => {
@@ -114,6 +152,8 @@ test('package plane detects declarations and resolves offline with standard mana
       resolution.problems.join('; '),
     );
     assert.ok(resolution.sbom.some((entry) => entry.name === 'local-dep' && entry.version === '1.2.3'));
+    assert.ok(resolution.sbom.some((entry) => entry.name === 'localpkg' && entry.version === '0.1.0'));
+    assert.ok(resolution.sbom.every((entry) => entry.name.length > 0 && entry.version.length > 0 && entry.digest.length > 0));
     if (hasUv) {
       assert.equal(resolution.code, null);
       assert.equal(resolution.ok, true, resolution.problems.join('; '));

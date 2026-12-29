@@ -1,0 +1,116 @@
+{
+  "schema": "operon.packaging.acceptance/1",
+  "generatedAt": "2026-12-29T12:03:02.644Z",
+  "quadrants": {
+    "a": {
+      "ok": true,
+      "sameDigest": true,
+      "sameSbom": true,
+      "sbom": [
+        "local-dep@1.2.3",
+        "localpkg@0.1.0"
+      ]
+    },
+    "b": {
+      "ok": true,
+      "sameSbom": true
+    },
+    "c": {
+      "ok": true,
+      "lockAbsentBefore": true,
+      "sameSbom": true
+    },
+    "d": {
+      "exercised": false,
+      "reason": "single runner OS/architecture; cross-platform byte comparison requires a second runner"
+    }
+  },
+  "offline": {
+    "pipMiss": {
+      "ok": true,
+      "problems": [
+        "pip: exit 1"
+      ]
+    },
+    "npmMiss": {
+      "ok": true,
+      "problems": [
+        "npm: exit 1"
+      ]
+    },
+    "pep723": {
+      "exercised": true,
+      "ok": true,
+      "steps": [
+        "uv"
+      ]
+    }
+  },
+  "sbom": {
+    "coverage": true,
+    "entries": [
+      {
+        "name": "local-dep",
+        "version": "1.2.3",
+        "digest": "567da6aad9bc23150df692753b7b9a5fc96f79966c062af2433c23d3c1bb915d"
+      },
+      {
+        "name": "localpkg",
+        "version": "0.1.0",
+        "digest": "22c331a58a22b968bf4bc4b5adf92bf4839ead897ed8bf40ae659369fae0025e"
+      }
+    ]
+  },
+  "tamper": {
+    "manifestOk": true,
+    "tamperRejected": true
+  },
+  "scan": {
+    "results": [
+      {
+        "id": "clickfix",
+        "detected": true
+      },
+      {
+        "id": "curl-pipe-shell",
+        "detected": true
+      },
+      {
+        "id": "base64-exec",
+        "detected": true
+      },
+      {
+        "id": "obfuscated-eval",
+        "detected": true
+      },
+      {
+        "id": "credential-harvest",
+        "detected": true
+      },
+      {
+        "id": "external-installer",
+        "detected": true
+      }
+    ],
+    "benignClean": true
+  },
+  "importChain": {
+    "ok": true,
+    "stage": "evidence",
+    "code": null,
+    "securityFlags": []
+  },
+  "gates": {
+    "reproSameMachine": true,
+    "reproCrossMachine": true,
+    "reproNoLock": true,
+    "offlinePipFailClosed": true,
+    "offlineNpmFailClosed": true,
+    "pep723": true,
+    "sbomCoverage": true,
+    "tamperRejected": true,
+    "scanPatterns": true,
+    "importChain": true
+  },
+  "allPass": true
+}

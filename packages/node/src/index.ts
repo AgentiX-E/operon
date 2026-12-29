@@ -61,10 +61,11 @@ export type {
   CortexMemorySessionLike, CortexMemoryTurn,
 } from './memory-cortex.js';
 export {
-  PEP723_START, PEP723_END, parsePep723, parseNpmListing, createPackagePlane,
+  PEP723_START, PEP723_END, parsePep723, parseNpmListing, parsePipReport, createPackagePlane,
 } from './assembly/package-plane.js';
 export type {
   Pep723Declaration, PackageDetection, PackageStepResult, PackageSbomEntry, NpmListingParse,
+  PipReportEntry,
   PackageResolution, PackageMountView, PackagePlaneOptions, PackagePlane,
 } from './assembly/package-plane.js';
 export {

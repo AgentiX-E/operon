@@ -9,7 +9,8 @@
 // Names are never mapped and artifacts are never downloaded by hand.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NodeError, NODE_ERRORS } from '../errors.js';
 import { hash } from '../hash.js';
@@ -66,6 +67,37 @@ export interface PackageResolution {
   readonly digest: string;
 }
 
+export interface PipReportEntry {
+  readonly metadata?: { readonly name?: unknown; readonly version?: unknown };
+  readonly download_info?: { readonly archive_info?: { readonly hashes?: { readonly sha256?: unknown } } };
+}
+
+/**
+ * Parse a `pip install --report` document into SBOM entries. Distributions
+ * built from a directory carry no archive hash, so those fall back to a
+ * digest of the name and version like npm entries do.
+ */
+export function parsePipReport(text: string): readonly PackageSbomEntry[] {
+  const parsed = JSON.parse(text) as unknown;
+  if (!isObject(parsed) || !Array.isArray(parsed.install)) return [];
+  const entries: PackageSbomEntry[] = [];
+  for (const raw of parsed.install as unknown[]) {
+    if (!isObject(raw) || !isObject(raw.metadata)) continue;
+    const entry = raw as unknown as PipReportEntry;
+    const name = entry.metadata?.name;
+    const version = entry.metadata?.version;
+    if (typeof name !== 'string' || name.length === 0) continue;
+    if (typeof version !== 'string' || version.length === 0) continue;
+    const sha256 = entry.download_info?.archive_info?.hashes?.sha256;
+    entries.push(Object.freeze({
+      name,
+      version,
+      digest: typeof sha256 === 'string' && sha256.length > 0 ? sha256 : hash({ name, version }),
+    }));
+  }
+  return Object.freeze(entries);
+}
+
 export interface PackageMountView {
   readonly mounts: ReadonlyArray<{ readonly source: string; readonly mode: 'read-only-overlay' }>;
   readonly packageManager: 'host';
@@ -116,19 +148,50 @@ export function parsePep723(text: string): { dependencies: string[]; requiresPyt
   }
   if (!closed) return null;
   const block = collected.join('\n');
+  // Linear scanning instead of lazy-quantifier regexes: a PEP 723 block is
+  // untrusted text and a backtracking pattern could go polynomial on it.
   const dependencies: string[] = [];
-  const depMatch = /dependencies\s*=\s*\[([\s\S]*?)\]/.exec(block);
-  if (depMatch !== null) {
-    const body = depMatch[1] as string;
-    for (const match of body.matchAll(/["']([^"']+)["']/g)) {
-      dependencies.push(match[1] as string);
+  const depIndex = block.indexOf('dependencies');
+  if (depIndex >= 0) {
+    const afterKey = block.slice(depIndex + 'dependencies'.length);
+    const eq = afterKey.indexOf('=');
+    if (eq >= 0) {
+      const afterEq = afterKey.slice(eq + 1).trimStart();
+      if (afterEq.startsWith('[')) {
+        const close = afterEq.indexOf(']');
+        if (close > 0) {
+          const body = afterEq.slice(1, close);
+          let quoteStart = -1;
+          for (let index = 0; index < body.length; index += 1) {
+            const char = body[index] as string;
+            if (char !== '"' && char !== "'") continue;
+            if (quoteStart < 0) {
+              quoteStart = index;
+            } else if (body[quoteStart] === char) {
+              const value = body.slice(quoteStart + 1, index);
+              if (value.length > 0) dependencies.push(value);
+              quoteStart = -1;
+            }
+          }
+        }
+      }
     }
   }
-  const requiresMatch = /requires-python\s*=\s*["']([^"']+)["']/.exec(block);
-  return {
-    dependencies,
-    requiresPython: requiresMatch === null ? null : (requiresMatch[1] as string),
-  };
+  let requiresPython: string | null = null;
+  const pyIndex = block.indexOf('requires-python');
+  if (pyIndex >= 0) {
+    const afterKey = block.slice(pyIndex + 'requires-python'.length);
+    const eq = afterKey.indexOf('=');
+    if (eq >= 0) {
+      const afterEq = afterKey.slice(eq + 1).trimStart();
+      const quote = afterEq[0];
+      if (quote === '"' || quote === "'") {
+        const close = afterEq.indexOf(quote, 1);
+        if (close > 0) requiresPython = afterEq.slice(1, close);
+      }
+    }
+  }
+  return { dependencies, requiresPython };
 }
 
 function collectNpmSbom(
@@ -326,14 +389,32 @@ export function createPackagePlane(options: PackagePlaneOptions = {}): PackagePl
 
     if (detection.requirements !== null) {
       const target = options.pythonTargetDir ?? join(detection.skillDir, '.operon', 'packages', 'python');
-      const command = [
-        'python3', '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input',
-        '--no-build-isolation',
-        ...(offline ? ['--no-index'] : []),
-        '--target', target,
-        '-r', 'requirements.txt',
-      ];
-      run('pip', command);
+      // pip writes an install report so every installed distribution lands in
+      // the SBOM with its version and, when the artifact carries one, its hash.
+      const reportDir = mkdtempSync(join(tmpdir(), 'operon-pip-report-'));
+      const reportPath = join(reportDir, 'report.json');
+      try {
+        const command = [
+          'python3', '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input',
+          '--no-build-isolation', '--report', reportPath,
+          ...(offline ? ['--no-index'] : []),
+          '--target', target,
+          '-r', 'requirements.txt',
+        ];
+        const outcome = run('pip', command);
+        if (outcome.ok) {
+          try {
+            for (const entry of parsePipReport(readFileSync(reportPath, 'utf8'))) {
+              sbom.set(`${entry.name}@${entry.version}`, entry);
+            }
+          } catch {
+            // The report is additive SBOM evidence; a missing report cannot
+            // turn a successful install into a failure.
+          }
+        }
+      } finally {
+        rmSync(reportDir, { recursive: true, force: true });
+      }
     }
     if (detection.packageJson !== null) {
       const installed = run('npm', ['npm', 'install', '--no-audit', '--no-fund', ...(offline ? ['--offline'] : [])]);
