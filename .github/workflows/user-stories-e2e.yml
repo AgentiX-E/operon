@@ -2,7 +2,7 @@ name: user-stories-e2e
 
 # User-story end-to-end verification on a GitHub-hosted runner.
 #
-# Runs the example-host user-story suites (2053 cases across fourteen files).
+# Runs the example-host user-story suites (2054 cases across fourteen files).
 # The core suite covers: session and cron tasks, dual-end memory, skill
 # extraction and approval, self-improvement, OpenAPI ingest, web_search
 # authorization and content-risk review, workflow audit, scheduling, OWS and

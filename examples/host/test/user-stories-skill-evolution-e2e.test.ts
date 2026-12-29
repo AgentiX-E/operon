@@ -10,6 +10,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { agent as __agent, skills as __skills } from '@agentix-e/operon-runtime';
 import {
   createSkillEvolution, SKILL_EVOLUTION_DEFAULTS, SKILL_EVOLUTION_SCHEMA, SKILL_EVOLUTION_STAGES,
@@ -263,4 +266,76 @@ test('user story: version records and results carry closed key sets', async () =
   assert.deepEqual(Object.keys(version).sort(), [
     'actor', 'digest', 'fromDigest', 'note', 'proposalId', 'rollbackOf', 'state', 'version',
   ]);
+});
+
+test('user story: a durable state file carries the lineage and pending review across a restart', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-skill-evolution-'));
+  const statePath = join(dir, 'evolution-state.json');
+  const store = {
+    load: () => (readFileSync(statePath, 'utf8')),
+    save: (state: unknown) => {
+      const temp = `${statePath}.tmp`;
+      writeFileSync(temp, JSON.stringify(state), { mode: 0o600 });
+      writeFileSync(statePath, readFileSync(temp));
+    },
+  };
+  // A missing file is a fresh store.
+  const fresh = {
+    load: () => {
+      try {
+        return JSON.parse(readFileSync(statePath, 'utf8')) as unknown;
+      } catch {
+        return undefined;
+      }
+    },
+    save: store.save,
+  };
+  try {
+    const firstWiki = new __skills.SkillWiki();
+    const first = createSkillEvolution({ wiki: firstWiki, store: fresh });
+    const proposed = await propose(first);
+    assert.equal(firstWiki.list().length, 0);
+    const raw = JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, unknown>;
+    assert.equal(raw.schema, 'operon.node.skill-evolution-state/v1');
+
+    const secondWiki = new __skills.SkillWiki();
+    const second = createSkillEvolution({ wiki: secondWiki, store: fresh });
+    assert.equal(second.history().length, 1);
+    assert.equal(second.history()[0]!.versions.length, 1);
+    const approved = await second.approve({
+      proposalId: proposed.proposalId, actor: 'carol', note: 'durable approval',
+    });
+    assert.equal(approved.ok, true);
+    const applied = await second.apply({ proposalId: proposed.proposalId });
+    assert.equal(applied.ok, true);
+    assert.equal(applied.ok && applied.version, 2);
+    assert.equal(secondWiki.list().length, 1, 'the restarted engine writes the registered candidate');
+
+    const thirdWiki = new __skills.SkillWiki();
+    const third = createSkillEvolution({ wiki: thirdWiki, store: fresh });
+    const rolled = await third.rollback({
+      proposalId: proposed.proposalId, actor: 'ops', reason: 'durable rollback',
+    });
+    assert.equal(rolled.ok, true);
+    assert.equal(rolled.ok && rolled.version, 3);
+    assert.equal(rolled.ok && rolled.restoredVersion, 1);
+    assert.deepEqual(
+      third.history()[0]!.versions.map((entry) => entry.state),
+      ['baseline', 'applied', 'rollback'],
+    );
+    assert.equal(thirdWiki.list().length, 1, 'the rollback restores the baseline into the wiki');
+
+    const fourthWiki = new __skills.SkillWiki();
+    const fourth = createSkillEvolution({ wiki: fourthWiki, store: fresh });
+    assert.equal(fourth.history()[0]!.versions.length, 3);
+    assert.equal(fourth.history()[0]!.versions[2]!.rollbackOf, 1);
+
+    writeFileSync(statePath, '{not json', { mode: 0o600 });
+    assert.throws(
+      () => createSkillEvolution({ wiki: fourthWiki, store }),
+      (error: unknown) => (error as { code?: string }).code === 'E_NODE_SKILL_EVOLUTION_STATE',
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

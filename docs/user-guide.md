@@ -396,3 +396,23 @@ if (proposal.proposalId !== null) {
 ```
 
 See `docs/contracts.md §18` for the invariants and `docs/architecture.md §11` for the module flow.
+
+### 16.1 Surviving restarts
+
+A self-improving skill store should not forget its history when the process stops. `createSkillEvolution` takes an optional `store` with `load()` and `save(state)`:
+
+```js
+const store = {
+  load: () => { try { return JSON.parse(fs.readFileSync(path, 'utf8')); } catch { return undefined; } },
+  save: (state) => fs.writeFileSync(path + '.tmp', JSON.stringify(state)),
+};
+const evolution = createSkillEvolution({ wiki, memory, store });
+```
+
+What this guarantees:
+
+- **Nothing is lost silently.** A pending proposal is still waiting for review after a restart; an approved proposal can still be applied; an applied version can still be rolled back. Every proposal is re-bound to its candidate digest and review identity on load, so a tampered or partial state file is refused with `E_NODE_SKILL_EVOLUTION_STATE` instead of being "repaired".
+- **A failed write is a refusal, not a corruption.** If `save` throws (disk full, read-only volume), the call fails with `E_NODE_SKILL_EVOLUTION_STATE`, the in-memory state returns to what was last saved, and the same call can be retried.
+- **The state is plain JSON.** Lineages, skill bodies and proposal metadata only; no evaluator code, no scores beyond the numeric summary, no secrets. Hosts own where it lives (a file, a database row, an object store) and how it is protected.
+
+Without a `store` the behaviour is unchanged: the lineage lives as long as the engine instance.

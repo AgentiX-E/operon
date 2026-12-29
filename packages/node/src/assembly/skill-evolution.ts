@@ -17,10 +17,15 @@ import { NodeError, NODE_ERRORS } from '../errors.js';
 import { hash } from '../hash.js';
 
 export const SKILL_EVOLUTION_SCHEMA = 'operon.node.skill-evolution/v1';
+export const SKILL_EVOLUTION_STATE_SCHEMA = 'operon.node.skill-evolution-state/v1';
 
 export const SKILL_EVOLUTION_STAGES = Object.freeze([
   'baseline', 'propose', 'review', 'authorize', 'decide', 'memory', 'register', 'restore', 'record',
 ] as const);
+
+export const PROPOSAL_STATES = Object.freeze(['pending', 'approved', 'rejected', 'applied'] as const);
+
+export type SkillEvolutionProposalState = (typeof PROPOSAL_STATES)[number];
 
 export type SkillEvolutionStage = (typeof SKILL_EVOLUTION_STAGES)[number];
 
@@ -48,9 +53,22 @@ export interface SkillEvolutionMemory {
   readonly id: string | null;
 }
 
+/**
+ * Durable state port. `load` returns the last state written by `save` (or
+ * `undefined`/`null` on a fresh store); `save` receives a frozen, JSON-only
+ * snapshot (`SKILL_EVOLUTION_STATE_SCHEMA`) and must persist it atomically.
+ * A thrown `save` reverts the in-memory mutation and refuses the call.
+ */
+export interface SkillEvolutionStore {
+  load(): unknown;
+  save(state: unknown): void;
+}
+
 export interface SkillEvolutionOptions {
   readonly wiki: SkillEvolutionWiki;
   readonly memory?: SkillEvolutionMemoryPort;
+  /** Optional durable state port; without it lineages live in process memory. */
+  readonly store?: SkillEvolutionStore;
   /** Author recorded on every review; defaults to `operon-skill-evolution`. */
   readonly author?: string;
   /** Maximum versions in one skill lineage (baseline included); at least 2. */
@@ -172,6 +190,41 @@ export interface SkillEvolutionHistory {
   readonly versions: readonly SkillEvolutionVersion[];
 }
 
+/** JSON-only snapshot written through {@link SkillEvolutionStore}. */
+export interface SkillEvolutionState {
+  readonly schema: typeof SKILL_EVOLUTION_STATE_SCHEMA;
+  readonly lineages: readonly {
+    readonly skillKey: string;
+    readonly path: readonly string[];
+    readonly name: string;
+    readonly versions: readonly SkillEvolutionVersion[];
+  }[];
+  readonly skills: Readonly<Record<string, unknown>>;
+  readonly proposals: readonly {
+    readonly id: string;
+    readonly skillKey: string;
+    readonly path: readonly string[];
+    readonly name: string;
+    readonly baseDigest: string;
+    readonly candidateDigest: string;
+    readonly initial: number;
+    readonly final: number;
+    readonly accepted: number;
+    readonly rejected: number;
+    readonly suppressed: number;
+    readonly stepsBefore: number;
+    readonly stepsAfter: number;
+    readonly author: string;
+    readonly reviewId: string;
+    readonly revision: number;
+    readonly reviewDigest: string;
+    readonly candidate: unknown;
+    readonly state: SkillEvolutionProposalState;
+    readonly approvedBy: string | null;
+    readonly approvalNote: string | null;
+  }[];
+}
+
 export interface SkillEvolution {
   readonly schema: typeof SKILL_EVOLUTION_SCHEMA;
   readonly stages: readonly SkillEvolutionStage[];
@@ -228,10 +281,10 @@ interface ProposalRecord {
   readonly author: string;
   readonly reviewId: string;
   readonly review: ReviewFlowLike;
-  readonly revision: string | number;
+  readonly revision: number;
   readonly reviewDigest: string;
   readonly candidate: SkillLike;
-  state: 'pending' | 'approved' | 'rejected' | 'applied';
+  state: SkillEvolutionProposalState;
   approvedBy: string | null;
   approvalNote: string | null;
 }
@@ -305,6 +358,147 @@ const proposeMemory = async (
 
 const boundedText = (value: string): string => value.trim().slice(0, SKILL_EVOLUTION_DEFAULTS.maxNoteChars);
 
+const invalidState = (detail: string): never => {
+  throw new NodeError(NODE_ERRORS.SKILL_EVOLUTION_STATE, detail);
+};
+
+const need = (condition: boolean, detail: string): void => {
+  if (!condition) invalidState(detail);
+};
+
+const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+const readVersion = (value: unknown): SkillEvolutionVersion => {
+  need(isObject(value), 'persisted version must be an object');
+  const entry = value as Record<string, unknown>;
+  need(Number.isInteger(entry.version) && (entry.version as number) >= 1,
+    'persisted version number must be a positive integer');
+  need((STATE_KINDS as readonly unknown[]).includes(entry.state), 'persisted version state is not recognised');
+  need(typeof entry.digest === 'string' && entry.digest.length > 0,
+    'persisted version digest must be a non-empty string');
+  need(entry.proposalId === null || typeof entry.proposalId === 'string',
+    'persisted version proposalId must be a string or null');
+  need(entry.fromDigest === null || typeof entry.fromDigest === 'string',
+    'persisted version fromDigest must be a string or null');
+  need(entry.rollbackOf === null || (Number.isInteger(entry.rollbackOf) && (entry.rollbackOf as number) >= 1),
+    'persisted version rollbackOf must be a positive integer or null');
+  need(entry.actor === null || typeof entry.actor === 'string', 'persisted version actor must be a string or null');
+  need(entry.note === null || typeof entry.note === 'string', 'persisted version note must be a string or null');
+  return Object.freeze({
+    version: entry.version as number,
+    state: entry.state as SkillEvolutionVersionState,
+    digest: entry.digest as string,
+    proposalId: entry.proposalId as string | null,
+    fromDigest: entry.fromDigest as string | null,
+    rollbackOf: entry.rollbackOf as number | null,
+    actor: entry.actor as string | null,
+    note: entry.note as string | null,
+  });
+};
+
+const readLineage = (value: unknown): Lineage => {
+  need(isObject(value), 'persisted lineage must be an object');
+  const entry = value as Record<string, unknown>;
+  need(typeof entry.skillKey === 'string' && entry.skillKey.length > 0,
+    'persisted lineage skillKey must be a non-empty string');
+  need(Array.isArray(entry.path) && entry.path.length > 0
+    && entry.path.every((segment) => typeof segment === 'string' && segment.length > 0),
+  'persisted lineage path must be a non-empty array of non-empty strings');
+  need(typeof entry.name === 'string' && entry.name.length > 0,
+    'persisted lineage name must be a non-empty string');
+  need(Array.isArray(entry.versions) && entry.versions.length > 0,
+    'persisted lineage versions must be a non-empty array');
+  return {
+    skillKey: entry.skillKey as string,
+    path: Object.freeze([...(entry.path as string[])]),
+    name: entry.name as string,
+    versions: (entry.versions as unknown[]).map(readVersion),
+  };
+};
+
+const readSkillEntry = (value: unknown): SkillLike => {
+  need(skillProblem(value) === null, 'persisted skill must satisfy the skill shape');
+  return cloneSkill(value as SkillLike);
+};
+
+const readProposal = (value: unknown): {
+  readonly id: string; readonly skillKey: string; readonly path: readonly string[]; readonly name: string;
+  readonly baseDigest: string; readonly candidateDigest: string; readonly initial: number; readonly final: number;
+  readonly accepted: number; readonly rejected: number; readonly suppressed: number;
+  readonly stepsBefore: number; readonly stepsAfter: number; readonly author: string;
+  readonly reviewId: string; readonly revision: number; readonly reviewDigest: string;
+  readonly candidate: SkillLike; readonly state: SkillEvolutionProposalState;
+  readonly approvedBy: string | null; readonly approvalNote: string | null;
+} => {
+  need(isObject(value), 'persisted proposal must be an object');
+  const entry = value as Record<string, unknown>;
+  for (const field of ['id', 'skillKey', 'name', 'baseDigest', 'candidateDigest', 'author', 'reviewId', 'reviewDigest']) {
+    need(typeof entry[field] === 'string' && (entry[field] as string).length > 0,
+      `persisted proposal ${field} must be a non-empty string`);
+  }
+  need(Array.isArray(entry.path) && entry.path.length > 0
+    && entry.path.every((segment) => typeof segment === 'string' && segment.length > 0),
+  'persisted proposal path must be a non-empty array of non-empty strings');
+  need(isCount(entry.accepted) && isCount(entry.rejected) && isCount(entry.suppressed)
+    && isCount(entry.stepsBefore) && isCount(entry.stepsAfter),
+  'persisted proposal counts must be non-negative numbers');
+  need(typeof entry.initial === 'number' && Number.isFinite(entry.initial)
+    && typeof entry.final === 'number' && Number.isFinite(entry.final),
+  'persisted proposal scores must be finite numbers');
+  need(typeof entry.revision === 'number' && Number.isInteger(entry.revision) && entry.revision >= 0,
+    'persisted proposal revision must be a non-negative integer');
+  need((PROPOSAL_STATES as readonly unknown[]).includes(entry.state), 'persisted proposal state is not recognised');
+  need(entry.approvedBy === null || typeof entry.approvedBy === 'string',
+    'persisted proposal approvedBy must be a string or null');
+  need(entry.approvalNote === null || typeof entry.approvalNote === 'string',
+    'persisted proposal approvalNote must be a string or null');
+  const decided = entry.state === 'approved' || entry.state === 'applied';
+  need(!decided || (typeof entry.approvedBy === 'string' && typeof entry.approvalNote === 'string'),
+    'a decided persisted proposal needs an approver and a note');
+  return {
+    id: entry.id as string,
+    skillKey: entry.skillKey as string,
+    path: Object.freeze([...(entry.path as string[])]),
+    name: entry.name as string,
+    baseDigest: entry.baseDigest as string,
+    candidateDigest: entry.candidateDigest as string,
+    initial: entry.initial as number,
+    final: entry.final as number,
+    accepted: entry.accepted as number,
+    rejected: entry.rejected as number,
+    suppressed: entry.suppressed as number,
+    stepsBefore: entry.stepsBefore as number,
+    stepsAfter: entry.stepsAfter as number,
+    author: entry.author as string,
+    reviewId: entry.reviewId as string,
+    revision: entry.revision as number,
+    reviewDigest: entry.reviewDigest as string,
+    candidate: readSkillEntry(entry.candidate),
+    state: entry.state as SkillEvolutionProposalState,
+    approvedBy: entry.approvedBy as string | null,
+    approvalNote: entry.approvalNote as string | null,
+  };
+};
+
+const readState = (value: unknown): {
+  readonly lineages: readonly Lineage[];
+  readonly skills: ReadonlyArray<readonly [string, SkillLike]>;
+  readonly proposals: readonly ReturnType<typeof readProposal>[];
+} => {
+  need(isObject(value), 'persisted state must be an object');
+  const state = value as Record<string, unknown>;
+  need(state.schema === SKILL_EVOLUTION_STATE_SCHEMA, 'persisted state has an unsupported schema');
+  need(Array.isArray(state.lineages) && Array.isArray(state.proposals) && isObject(state.skills),
+    'persisted state needs lineages, skills and proposals');
+  return {
+    lineages: (state.lineages as unknown[]).map(readLineage),
+    skills: Object.entries(state.skills as Record<string, unknown>)
+      .map(([digest, skill]) => [digest, readSkillEntry(skill)] as const),
+    proposals: (state.proposals as unknown[]).map(readProposal),
+  };
+};
+
 export function createSkillEvolution(options: SkillEvolutionOptions): SkillEvolution {
   if (!isObject(options) || !isObject(options.wiki)
     || typeof options.wiki.put !== 'function' || typeof options.wiki.get !== 'function') {
@@ -321,11 +515,138 @@ export function createSkillEvolution(options: SkillEvolutionOptions): SkillEvolu
   if (!Number.isInteger(maxVersions) || maxVersions < 2) {
     throw new NodeError(NODE_ERRORS.SKILL_EVOLUTION_INPUT, 'maxVersions must be an integer of at least 2');
   }
+  if (options.store !== undefined && (!isObject(options.store)
+    || typeof options.store.load !== 'function' || typeof options.store.save !== 'function')) {
+    throw new NodeError(NODE_ERRORS.SKILL_EVOLUTION_INPUT, 'store must expose load() and save()');
+  }
   const wiki = options.wiki;
   const memory = options.memory;
+  const store = options.store;
   const lineages = new Map<string, Lineage>();
   const proposals = new Map<string, ProposalRecord>();
   const skills = new Map<string, SkillLike>();
+
+  const dumpState = (): SkillEvolutionState => Object.freeze({
+    schema: SKILL_EVOLUTION_STATE_SCHEMA,
+    lineages: Object.freeze([...lineages.values()].map((lineage) => Object.freeze({
+      skillKey: lineage.skillKey,
+      path: Object.freeze([...lineage.path]),
+      name: lineage.name,
+      versions: Object.freeze([...lineage.versions]),
+    }))),
+    skills: Object.freeze(Object.fromEntries(
+      [...skills.entries()].map(([digest, skill]) => [digest, cloneSkill(skill)] as const),
+    )),
+    proposals: Object.freeze([...proposals.values()].map((record) => Object.freeze({
+      id: record.id,
+      skillKey: record.skillKey,
+      path: Object.freeze([...record.path]),
+      name: record.name,
+      baseDigest: record.baseDigest,
+      candidateDigest: record.candidateDigest,
+      initial: record.initial,
+      final: record.final,
+      accepted: record.accepted,
+      rejected: record.rejected,
+      suppressed: record.suppressed,
+      stepsBefore: record.stepsBefore,
+      stepsAfter: record.stepsAfter,
+      author: record.author,
+      reviewId: record.reviewId,
+      revision: record.revision,
+      reviewDigest: record.reviewDigest,
+      candidate: cloneSkill(record.candidate),
+      state: record.state,
+      approvedBy: record.approvedBy,
+      approvalNote: record.approvalNote,
+    }))),
+  });
+
+  const hydrate = (raw: unknown): void => {
+    const state = readState(raw);
+    lineages.clear();
+    proposals.clear();
+    skills.clear();
+    for (const lineage of state.lineages) {
+      lineages.set(lineage.skillKey, {
+        skillKey: lineage.skillKey,
+        path: Object.freeze([...lineage.path]),
+        name: lineage.name,
+        versions: [...lineage.versions],
+      });
+    }
+    for (const [digest, skill] of state.skills) skills.set(digest, skill);
+    for (const entry of state.proposals) {
+      const review = __skills.createSkillReview({
+        store: new __agent.ReviewStore(),
+      }) as unknown as ReviewFlowLike;
+      const submitted = review.submit(cloneSkill(entry.candidate), {
+        revision: entry.revision,
+        author: entry.author,
+      });
+      need(submitted.reviewId === entry.reviewId && submitted.digest === entry.reviewDigest,
+        'persisted proposal review does not match its candidate');
+      if (entry.state === 'approved' || entry.state === 'applied') {
+        try {
+          review.decide({
+            decision: 'approve',
+            actor: entry.approvedBy,
+            note: entry.approvalNote,
+            expectedRevision: entry.revision,
+            expectedDigest: entry.reviewDigest,
+          });
+        } catch {
+          return invalidState('persisted proposal approval cannot be replayed');
+        }
+      }
+      proposals.set(entry.id, {
+        id: entry.id,
+        skillKey: entry.skillKey,
+        path: [...entry.path],
+        name: entry.name,
+        baseDigest: entry.baseDigest,
+        candidateDigest: entry.candidateDigest,
+        initial: entry.initial,
+        final: entry.final,
+        accepted: entry.accepted,
+        rejected: entry.rejected,
+        suppressed: entry.suppressed,
+        stepsBefore: entry.stepsBefore,
+        stepsAfter: entry.stepsAfter,
+        author: entry.author,
+        reviewId: submitted.reviewId,
+        review,
+        revision: Number(submitted.revision),
+        reviewDigest: submitted.digest,
+        candidate: cloneSkill(entry.candidate),
+        state: entry.state,
+        approvedBy: entry.approvedBy,
+        approvalNote: entry.approvalNote,
+      });
+    }
+  };
+
+  /** Write the current state; a refused write restores `before` and returns false. */
+  const persist = (before: SkillEvolutionState | null): boolean => {
+    if (store === undefined) return true;
+    try {
+      store.save(dumpState());
+      return true;
+    } catch {
+      hydrate(before);
+      return false;
+    }
+  };
+
+  if (store !== undefined) {
+    let loaded: unknown;
+    try {
+      loaded = store.load();
+    } catch (error) {
+      throw new NodeError(NODE_ERRORS.SKILL_EVOLUTION_STATE, `state store load failed: ${messageOf(error)}`);
+    }
+    if (loaded !== undefined && loaded !== null) hydrate(loaded);
+  }
 
   const propose = async (input: SkillEvolutionProposalInput): Promise<SkillEvolutionProposalResult> => {
     const stages: SkillEvolutionStageRecord[] = [];
@@ -416,6 +737,7 @@ export function createSkillEvolution(options: SkillEvolutionOptions): SkillEvolu
       store: new __agent.ReviewStore(),
     }) as unknown as ReviewFlowLike;
     const submitted = review.submit(cloneSkill(candidate), { revision: 1, author });
+    const before = store === undefined ? null : dumpState();
     if (lineage === undefined) {
       lineages.set(skillKey, {
         skillKey,
@@ -446,13 +768,18 @@ export function createSkillEvolution(options: SkillEvolutionOptions): SkillEvolu
       author,
       reviewId: submitted.reviewId,
       review,
-      revision: submitted.revision,
+      revision: Number(submitted.revision),
       reviewDigest: submitted.digest,
       candidate: cloneSkill(candidate),
       state: 'pending',
       approvedBy: null,
       approvalNote: null,
     });
+    if (!persist(before)) {
+      return refusal('review', NODE_ERRORS.SKILL_EVOLUTION_STATE, 'state store refused the update', {
+        skillKey, baseDigest, candidateDigest, ...counts,
+      });
+    }
     record('review', true, null, `review ${submitted.reviewId}`);
     return Object.freeze({
       ok: true, stage: 'review', code: null, detail: null, stages: Object.freeze([...stages]),
@@ -513,9 +840,15 @@ export function createSkillEvolution(options: SkillEvolutionOptions): SkillEvolu
         proposalId, reviewId: proposal.reviewId,
       });
     }
+    const before = store === undefined ? null : dumpState();
     proposal.state = decision === 'approve' ? 'approved' : 'rejected';
     proposal.approvedBy = decision === 'approve' ? actor : null;
     proposal.approvalNote = decision === 'approve' ? text : null;
+    if (!persist(before)) {
+      return refusal('decide', NODE_ERRORS.SKILL_EVOLUTION_STATE, 'state store refused the update', {
+        proposalId, reviewId: proposal.reviewId,
+      });
+    }
     record('decide', true, null, `${decision} by ${actor}`);
     return Object.freeze({
       ok: true, stage: 'decide', code: null, detail: null, stages: Object.freeze([...stages]),
@@ -596,6 +929,7 @@ export function createSkillEvolution(options: SkillEvolutionOptions): SkillEvolu
     }
     // The proposal was approved above, so registration always returns the
     // node the wiki derived from the reviewed candidate.
+    const before = store === undefined ? null : dumpState();
     proposal.review.register({ wiki });
     record('register', true, null, `registered ${proposal.candidateDigest.slice(0, 12)}`);
     lineage.versions = [...lineage.versions, Object.freeze({
@@ -610,6 +944,12 @@ export function createSkillEvolution(options: SkillEvolutionOptions): SkillEvolu
     })];
     proposal.state = 'applied';
     skills.set(proposal.candidateDigest, cloneSkill(proposal.candidate));
+    if (!persist(before)) {
+      return refusal('record', NODE_ERRORS.SKILL_EVOLUTION_STATE, 'state store refused the update', {
+        proposalId, reviewId: proposal.reviewId, skillKey: proposal.skillKey, version,
+        digest: proposal.candidateDigest, previousDigest: current.digest, memory: memoryOutcome,
+      });
+    }
     record('record', true, null, `version ${version} ${proposal.candidateDigest.slice(0, 12)}`);
     return Object.freeze({
       ok: true, stage: 'record', code: null, detail: null, stages: Object.freeze([...stages]),
@@ -692,6 +1032,7 @@ export function createSkillEvolution(options: SkillEvolutionOptions): SkillEvolu
     const restored = skills.get(target.digest) as SkillLike;
     wiki.put(cloneSkill(restored));
     record('restore', true, null, `restored ${target.digest.slice(0, 12)}`);
+    const before = store === undefined ? null : dumpState();
     lineage.versions = [...lineage.versions, Object.freeze({
       version,
       state: 'rollback',
@@ -702,6 +1043,12 @@ export function createSkillEvolution(options: SkillEvolutionOptions): SkillEvolu
       actor: boundedText(actor),
       note: boundedText(reason),
     })];
+    if (!persist(before)) {
+      return refusal('record', NODE_ERRORS.SKILL_EVOLUTION_STATE, 'state store refused the update', {
+        proposalId, skillKey: proposal.skillKey, version, digest: target.digest,
+        previousDigest: current.digest, restoredVersion: target.version, memory: memoryOutcome,
+      });
+    }
     record('record', true, null, `version ${version} ${target.digest.slice(0, 12)}`);
     return Object.freeze({
       ok: true, stage: 'record', code: null, detail: null, stages: Object.freeze([...stages]),
