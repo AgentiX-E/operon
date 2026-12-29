@@ -71,7 +71,7 @@ const SECRET_PATTERNS: readonly RegExp[] = Object.freeze([
   /(https?:\/\/)([^/\s:@]+)(?::[^/\s@]*)?@/g,
   /(Authorization:\s*(?:Bearer|token)\s+)[^\s]+/gi,
   /(PRIVATE-TOKEN:\s*)[^\s]+/gi,
-  /\b(?:ghp|gho|ghu|ghs|github_pat|glpat)_[A-Za-z0-9_-]{8,}\b/g,
+  /\b(?:(?:ghp|gho|ghu|ghs|github_pat|glpat)[_-])[A-Za-z0-9_-]{8,}\b/g,
 ]);
 
 /** Redact URL userinfo, auth headers and known token shapes from output. */

@@ -2,7 +2,8 @@ name: user-stories-e2e
 
 # User-story end-to-end verification on a GitHub-hosted runner.
 #
-# Runs the example-host user-story suite (501 cases: session and cron tasks,
+# Runs the example-host user-story suites (1004 cases: 501 core stories plus 503 extended stories).
+# The core suite covers: session and cron tasks,
 # dual-end memory, skill extraction and approval, self-improvement, OpenAPI
 # ingest, web_search authorization and content-risk review, workflow audit,
 # scheduling, OWS and Arazzo contracts, host snapshots, node storage,
@@ -13,6 +14,12 @@ name: user-stories-e2e
 # assembly and playground views/panels/render/SSE/review/observability)
 # plus the cross-process
 # delegate and browser fork end-to-end suites.
+#
+# The extended suite adds the assembly-layer stories: the nine-stage skill
+# import pipeline, the four-profile PR projection trunk over real offline git
+# repositories, provider-neutral git config/tool contracts, the merge-callback
+# bus, the host package plane and supply-chain scan, the layered sandbox
+# providers and the cross-feature compositions that wire them together.
 
 on:
   push:
@@ -38,7 +45,10 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - name: User-story end-to-end suite
-        run: node --test examples/host/test/user-stories-e2e.test.ts
+        run: >-
+          node --test
+          examples/host/test/user-stories-e2e.test.ts
+          examples/host/test/user-stories-extended-e2e.test.ts
       - name: Cross-process delegate, skill and memory end-to-end suites
         run: >-
           node --test
