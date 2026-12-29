@@ -16,6 +16,8 @@ import {
 } from './tool-types.js';
 import type { SandboxTool, SandboxToolContext, ToolServices } from './tool-types.js';
 import type { EgressFetchResult, EgressFetcher } from './egress-fetch.js';
+import { reviewWebSearchRisk } from './content-risk.js';
+import type { WebContentRiskAnswer, WebContentRiskReport } from './content-risk.js';
 
 export const WEB_SEARCH_TOOL_NAME = 'web_search';
 
@@ -27,6 +29,7 @@ export const WEB_SEARCH_ERRORS = Object.freeze({
   TRANSPORT: 'E_WEB_SEARCH_TRANSPORT',
   BACKEND: 'E_WEB_SEARCH_BACKEND',
   USES_EXHAUSTED: 'E_WEB_SEARCH_USES_EXHAUSTED',
+  CONTENT_RISK: 'E_WEB_SEARCH_CONTENT_RISK',
 } as const);
 
 export const WEB_SEARCH_DEFAULT_ENDPOINT = 'https://html.duckduckgo.com/html/';
@@ -197,6 +200,12 @@ export interface WebSearchToolOptions {
   readonly headers?: Readonly<Record<string, string>>;
   readonly userAgent?: string;
   readonly antiBot?: WebSearchAntiBotOptions;
+  readonly contentRisk?: WebSearchContentRiskOptions;
+}
+
+export interface WebSearchContentRiskOptions {
+  readonly enforce?: boolean;
+  readonly confirm?: (report: WebContentRiskReport) => WebContentRiskAnswer | Promise<WebContentRiskAnswer>;
 }
 
 export interface WebSearchResult {
@@ -246,6 +255,10 @@ interface ResolvedConfig {
   readonly pacing: { minDelayMs: number; maxDelayMs: number };
   readonly sessionCookieLimit: number;
   readonly fetch: EgressFetcher | null;
+  readonly contentRisk: {
+    readonly enforce: boolean;
+    readonly confirm: ((report: WebContentRiskReport) => WebContentRiskAnswer | Promise<WebContentRiskAnswer>) | null;
+  };
 }
 
 type ResolvedDomainPolicy =
@@ -523,11 +536,32 @@ function normalizeEndpoints(value: unknown): readonly { readonly href: string; r
   return Object.freeze(out.map((entry) => Object.freeze(entry)));
 }
 
+function normalizeContentRisk(value: unknown): ResolvedConfig['contentRisk'] {
+  if (value === undefined) return Object.freeze({ enforce: true, confirm: null });
+  if (!isPlainRecord(value)) throw toolConfigError('webSearch.contentRisk must be an object');
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (key !== 'enforce' && key !== 'confirm') {
+      throw toolConfigError(`webSearch.contentRisk has unknown field ${key}`, { field: key });
+    }
+  }
+  if (record.enforce !== undefined && typeof record.enforce !== 'boolean') {
+    throw toolConfigError('webSearch.contentRisk.enforce must be a boolean');
+  }
+  if (record.confirm !== undefined && typeof record.confirm !== 'function') {
+    throw toolConfigError('webSearch.contentRisk.confirm must be a function');
+  }
+  return Object.freeze({
+    enforce: record.enforce !== false,
+    confirm: (record.confirm as ((report: WebContentRiskReport) => WebContentRiskAnswer | Promise<WebContentRiskAnswer>) | undefined) ?? null,
+  });
+}
+
 function resolveConfig(raw: unknown, services: ToolServices): ResolvedConfig {
   const options = assertOptionsObject(raw, [
     'enabled', 'search', 'endpoint', 'endpoints', 'domains', 'limit', 'maxResults', 'maxQueryChars',
     'maxSnippetChars', 'maxTitleChars', 'maxReadTop', 'maxContentChars', 'maxUses', 'retry', 'cache',
-    'headers', 'userAgent', 'antiBot',
+    'headers', 'userAgent', 'antiBot', 'contentRisk',
   ], 'webSearch');
   if (options.enabled !== undefined && typeof options.enabled !== 'boolean') {
     throw toolConfigError('webSearch.enabled must be a boolean');
@@ -586,12 +620,13 @@ function resolveConfig(raw: unknown, services: ToolServices): ResolvedConfig {
     ? WEB_SEARCH_DEFAULTS.sessionCookieLimit
     : positiveIntegerOption(antiBotRecord.sessionCookieLimit, 'webSearch.antiBot.sessionCookieLimit', 1, 256);
   const fetch = services.fetch ?? null;
+  const contentRisk = normalizeContentRisk(options.contentRisk);
   if (search === null && fetch === null) throw toolConfigError('webSearch requires a fetch implementation');
   return {
     search, endpoint: endpoint.href, endpointBase: endpoint.base, endpoints, domains, limit, maxResults,
     maxQueryChars, maxSnippetChars, maxTitleChars, maxReadTop, maxContentChars, maxUses,
     retry, cache, headers, userAgent, policy, grey: new Set(policy.grey),
-    userAgents, pacing, sessionCookieLimit, fetch,
+    userAgents, pacing, sessionCookieLimit, fetch, contentRisk,
   };
 }
 
@@ -1272,10 +1307,27 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
       }
       const finalResults = results as readonly WebSearchResult[];
       const pages = input.readTop > 0 ? await readPages(finalResults, input.readTop, runId, tenant) : null;
-      return buildOutput(
+      const output = buildOutput(
         input, finalResults, cached, revalidated, attempts, degraded, pages, enginesOutcome, fusion,
         usesRemaining,
       );
+      const confirmRisk = config.contentRisk.confirm;
+      const review = await reviewWebSearchRisk(
+        output,
+        confirmRisk === null ? {} : { confirm: confirmRisk },
+      );
+      if (config.contentRisk.enforce && review.decision === 'stop') {
+        throw new SandboxError(
+          WEB_SEARCH_ERRORS.CONTENT_RISK,
+          `web_search content risk level ${review.report.level} requires user confirmation`,
+          {
+            level: review.report.level,
+            digest: review.report.digest,
+            signals: review.report.signals.map((signal) => signal.id),
+          },
+        );
+      }
+      return Object.freeze({ ...output, contentRisk: review });
     },
   });
 }

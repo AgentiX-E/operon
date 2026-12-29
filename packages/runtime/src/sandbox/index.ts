@@ -263,7 +263,7 @@ export type {
   WebSearchAntiBotPolicy, WebSearchAntiBotOptions, WebSearchRetryOptions, WebSearchCacheOptions,
   WebSearchDomainPolicy, WebSearchEngineOutcome, WebSearchFusion,
   WebSearchBackendRequest, WebSearchBackend, WebSearchToolOptions, WebSearchResult,
-  WebSearchPage, WebSearchDegraded,
+  WebSearchPage, WebSearchDegraded, WebSearchContentRiskOptions,
 } from './web-search.js';
 export {
   WEB_CONTENT_RISK_SCHEMA, WEB_CONTENT_RISK_SIGNALS,

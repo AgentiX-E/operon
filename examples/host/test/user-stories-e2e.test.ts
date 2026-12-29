@@ -543,15 +543,34 @@ test('web_search asks for network authorization and flags risky content for a us
       },
     };
     const fetcher = createEgressFetch({ guard: guard as never, hop: hop as never, maxBytes: 65_536 });
+    const riskLevels: string[] = [];
+    const services = { fetch: fetcher, now: () => 1_000, sleep: () => undefined, random: () => 0.5 };
     const tool = createWebSearchTool(
-      { endpoint: 'https://search.example.test/search', maxReadTop: 1 },
-      { fetch: fetcher, now: () => 1_000, sleep: () => undefined, random: () => 0.5 },
+      {
+        endpoint: 'https://search.example.test/search', maxReadTop: 1,
+        contentRisk: { confirm: (report: { level: string }) => { riskLevels.push(report.level); return 'continue'; } },
+      },
+      services,
     );
     const output = await tool.execute({ query: 'pricing', readTop: 1 }, { runId: 'story-web' }) as Record<string, unknown>;
     assert.equal(served.includes('/search'), true);
     assert.equal(served.includes('/page'), true);
     assert.equal(asks.length >= 2, true, 'the network hop is authorized by the user before dialling');
     assert.deepEqual([...new Set(asks.map((entry) => entry.host))].sort(), ['page.example.test', 'search.example.test']);
+    assert.deepEqual(riskLevels, ['high'], 'the tool asks the user before returning risky content');
+    const toolRisk = output.contentRisk as { decision: string; confirmed: boolean; report: { level: string } };
+    assert.equal(toolRisk.report.level, 'high');
+    assert.equal(toolRisk.decision, 'continue');
+    assert.equal(toolRisk.confirmed, true);
+
+    const strict = createWebSearchTool(
+      { endpoint: 'https://search.example.test/search', maxReadTop: 1 },
+      services,
+    );
+    await assert.rejects(
+      strict.execute({ query: 'pricing', readTop: 1 }, { runId: 'story-web' }),
+      (error: unknown) => (error as { code?: string }).code === 'E_WEB_SEARCH_CONTENT_RISK',
+    );
 
     const stopped = await reviewWebSearchRisk(output);
     assert.equal(stopped.report.level, 'high');
