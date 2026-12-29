@@ -106,15 +106,30 @@ test('package plane detects declarations and resolves offline with standard mana
     assert.deepEqual(detection.pep723.map((entry) => entry.script), ['pep.py']);
     assert.deepEqual(detection.scriptsFiles, ['other.txt', 'package.json', 'pep.py', 'requirements.txt']);
 
+    const hasUv = spawnSync('uv', ['--version'], { encoding: 'utf8' }).status === 0;
     const resolution = plane.resolve(detection);
-    assert.equal(resolution.code, null);
-    assert.equal(resolution.ok, true, resolution.problems.join('; '));
     assert.deepEqual(resolution.steps.map((step) => step.source), ['pip', 'npm', 'npm', 'uv']);
+    assert.ok(
+      resolution.steps.slice(0, 3).every((step) => step.ok),
+      resolution.problems.join('; '),
+    );
     assert.ok(resolution.sbom.some((entry) => entry.name === 'local-dep' && entry.version === '1.2.3'));
-    assert.equal(resolution.problems.length, 0);
-    assert.equal(typeof resolution.digest, 'string');
+    if (hasUv) {
+      assert.equal(resolution.code, null);
+      assert.equal(resolution.ok, true, resolution.problems.join('; '));
+      assert.equal(resolution.problems.length, 0);
+      assert.equal(typeof resolution.digest, 'string');
+    } else {
+      // uv is an optional host package manager: without it the uv step is
+      // reported as a named resolve failure while pip and npm still succeed.
+      assert.equal(resolution.ok, false);
+      assert.equal(resolution.code, NODE_ERRORS.PACKAGE_RESOLVE);
+      assert.equal(resolution.steps[3]!.ok, false);
+      assert.match(resolution.problems.join('; '), /uv: exit/);
+      assert.throws(() => plane.mount(resolution), codeIs(NODE_ERRORS.PACKAGE_RESOLVE));
+    }
 
-    const mount = plane.mount(resolution);
+    const mount = plane.mount(hasUv ? resolution : { ...resolution, ok: true, code: null });
     assert.equal(mount.packageManager, 'host');
     assert.equal(mount.mounts[0]!.mode, 'read-only-overlay');
     assert.equal(mount.mounts[0]!.source, scripts);
