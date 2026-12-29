@@ -32,10 +32,14 @@ jobs:
       - run: npm run build
       - name: User-story end-to-end suite
         run: node --test examples/host/test/user-stories-e2e.test.ts
-      - name: Cross-process delegate and browser fork end-to-end suites
+      - name: Cross-process delegate, skill and memory end-to-end suites
         run: >-
           node --test
           packages/node/test/delegate-e2e.test.ts
           packages/cluster/test/delegate-e2e.test.ts
+          packages/cluster/test/skill-delegate-e2e.test.ts
+          packages/cluster/test/memory-e2e.test.ts
           packages/federation/test/delegate-e2e.test.ts
+          packages/federation/test/skill-delegate-e2e.test.ts
+          packages/federation/test/memory-e2e.test.ts
           packages/browser/test/fork-e2e.test.ts
