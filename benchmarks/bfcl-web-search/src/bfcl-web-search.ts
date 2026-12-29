@@ -87,6 +87,8 @@ export interface BfclTextResponse {
   ok: boolean;
   status: number;
   text(): Promise<string>;
+  /** Optional response headers; `get` follows the WHATWG `Headers.get` shape. */
+  headers?: { get(name: string): string | null };
 }
 
 export type BfclTextFetch = (
@@ -134,6 +136,11 @@ export interface BfclWebSearchExecutorOptions {
    * at `MAX_FETCH_RETRY_DELAY_MS`); defaults to 500 ms.
    */
   fetchRetryDelayMs?: number;
+  /**
+   * Optional timer used by the retry backoff (defaults to a real timer).
+   * Injectable so tests can observe the exact waits without sleeping.
+   */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 /** Diagnostic buckets for executor-side tool errors. */
@@ -159,6 +166,8 @@ export interface BfclWebSearchStats {
   fetchRetries: number;
   /** Fetch requests that returned `ok` only after at least one retry. */
   fetchRetryRecoveries: number;
+  /** Retry attempts whose wait was extended by a `Retry-After` header. */
+  fetchRetryAfterWaits: number;
   errors: number;
   /** Error counts per bucket; keys always present, zero when unused. */
   errorKinds: Record<BfclWebSearchErrorKind, number>;
@@ -169,6 +178,34 @@ export interface BfclWebSearchStats {
 export interface BfclWebSearchExecutor {
   handle(callString: unknown): Promise<string | null>;
   stats(): BfclWebSearchStats;
+}
+
+const MAX_RETRY_AFTER_MS = 60000;
+const RETRY_AFTER_STATUSES = new Set([429, 503]);
+
+/**
+ * Parse a `Retry-After` header on a throttled response. Both the delta-seconds
+ * form (`10`) and the HTTP-date form are accepted; the value is clamped to
+ * MAX_RETRY_AFTER_MS so a hostile header cannot stall a run. Returns null when
+ * the header is absent, malformed, already elapsed, or the status does not
+ * carry Retry-After meaning (only 429 and 503).
+ */
+export function retryAfterDelayMs(response: BfclTextResponse, now = Date.now()): number | null {
+  if (!RETRY_AFTER_STATUSES.has(response.status)) return null;
+  const headers = response.headers;
+  if (headers === undefined) return null;
+  const raw = headers.get('retry-after');
+  if (raw === null) return null;
+  const trimmed = raw.trim();
+  if (trimmed === '') return null;
+  if (/^\d+$/.test(trimmed)) {
+    return Math.min(Number(trimmed) * 1000, MAX_RETRY_AFTER_MS);
+  }
+  const at = Date.parse(trimmed);
+  if (Number.isNaN(at)) return null;
+  const delta = at - now;
+  if (delta <= 0) return null;
+  return Math.min(delta, MAX_RETRY_AFTER_MS);
 }
 
 const DEFAULT_MAX_RESULTS = 10;
@@ -655,13 +692,17 @@ export function createBfclWebSearchExecutor(
     throw new TypeError('web search fetchRetryDelayMs must be a non-negative integer');
   }
   const fetchRetryDelayMs = rawFetchRetryDelayMs;
+  const sleep: (ms: number) => Promise<void> = options.sleep === undefined
+    ? ((ms) => new Promise((resolve) => { setTimeout(resolve, ms); }))
+    : options.sleep as (ms: number) => Promise<void>;
+  if (typeof sleep !== 'function') throw new TypeError('web search sleep must be a function');
   const errorKinds: Record<BfclWebSearchErrorKind, number> = {
     invalid_arguments: 0, search_failure: 0, fetch_invalid_url: 0, fetch_http_status: 0, fetch_transport: 0,
   };
   const errorSamples: string[] = [];
   const stats: BfclWebSearchStats = {
     searches: 0, cacheHits: 0, fetchUrlRequests: 0, fetchCacheHits: 0, fetchCacheNormalizedHits: 0,
-    fetchRetries: 0, fetchRetryRecoveries: 0,
+    fetchRetries: 0, fetchRetryRecoveries: 0, fetchRetryAfterWaits: 0,
     errors: 0, errorKinds, errorSamples,
   };
 
@@ -714,10 +755,6 @@ export function createBfclWebSearchExecutor(
     return recordError(kind, `An error occurred while fetching ${url}: ${reason}`);
   }
 
-  function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => { setTimeout(resolve, ms); });
-  }
-
   async function fetchAndRender(url: string, mode: string): Promise<string> {
     let retries = 0;
     let response: BfclTextResponse | null = null;
@@ -734,7 +771,10 @@ export function createBfclWebSearchExecutor(
       if (!retryable || retries >= fetchRetries) break;
       retries += 1;
       stats.fetchRetries += 1;
-      await sleep(Math.min(fetchRetryDelayMs * 2 ** (retries - 1), MAX_FETCH_RETRY_DELAY_MS));
+      const backoff = Math.min(fetchRetryDelayMs * 2 ** (retries - 1), MAX_FETCH_RETRY_DELAY_MS);
+      const advised = response === null ? null : retryAfterDelayMs(response);
+      if (advised !== null) stats.fetchRetryAfterWaits += 1;
+      await sleep(Math.max(backoff, advised ?? 0));
     }
     if (response === null) return fetchFailure(url, 'fetch_transport', transportError);
     if (!response.ok) {

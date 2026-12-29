@@ -92,7 +92,7 @@ on:
         default: 'false'
         type: string
       fetch_retries:
-        description: 'Ablation switch: bounded retries for fetch_url_content on retryable HTTP status (429/500/502/503/504) or transport errors (non-negative integer); 0 keeps the upstream single attempt'
+        description: 'Ablation switch: bounded retries for fetch_url_content on retryable HTTP status (429/500/502/503/504) or transport errors (non-negative integer); a 429/503 response carrying Retry-After extends the wait to the advised delay (clamped to 60 s); 0 keeps the upstream single attempt'
         required: false
         default: '0'
         type: string

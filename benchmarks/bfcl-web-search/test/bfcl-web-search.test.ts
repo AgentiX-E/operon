@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { resultString } from '../../bfcl/dist/index.js';
 import {
   bfclHtmlToMarkdown, bfclHtmlToText, createBfclSearxngProvider,
-  createBfclWebSearchExecutor, normalizeFetchUrl, toBfclSerpApiResponse,
+  createBfclWebSearchExecutor, normalizeFetchUrl, retryAfterDelayMs, toBfclSerpApiResponse,
 } from '../dist/bfcl-web-search.js';
 
 type JsonResponse = { ok: boolean; status: number; json(): Promise<unknown> };
@@ -227,7 +227,7 @@ test('web search executor returns BFCL-shaped tool results, caches queries and o
   assert.deepEqual(queries[0], { keywords: 'alpha beta', maxResults: 1, region: 'us-en' });
   assert.deepEqual(executor.stats(), {
     searches: 1, cacheHits: 1, fetchUrlRequests: 0, fetchCacheHits: 0, fetchCacheNormalizedHits: 0,
-    fetchRetries: 0, fetchRetryRecoveries: 0,
+    fetchRetries: 0, fetchRetryRecoveries: 0, fetchRetryAfterWaits: 0,
     errors: 0, errorKinds: zeroKinds, errorSamples: [],
   });
 
@@ -324,7 +324,7 @@ test('web search executor handles fetch_url_content modes, validation and failur
   assert.match(truncated.content, /Hello & welcome here\./);
   assert.deepEqual(executor.stats(), {
     searches: 0, cacheHits: 0, fetchUrlRequests: 3, fetchCacheHits: 0, fetchCacheNormalizedHits: 0,
-    fetchRetries: 0, fetchRetryRecoveries: 0,
+    fetchRetries: 0, fetchRetryRecoveries: 0, fetchRetryAfterWaits: 0,
     errors: 0, errorKinds: zeroKinds, errorSamples: [],
   });
 
@@ -824,5 +824,74 @@ test('fetchUrlNormalization validates its type and requires a fetch cache', () =
       fetchUrlNormalization: true,
     }),
     /fetchUrlNormalization needs a fetchCache/,
+  );
+});
+
+test('retryAfterDelayMs accepts delta-seconds and HTTP-date, clamps, and ignores other statuses', () => {
+  const headers = (value: string | null) => ({ get: () => value });
+  assert.equal(retryAfterDelayMs({ ok: false, status: 429, text: async () => '', headers: headers('10') }), 10000);
+  assert.equal(retryAfterDelayMs({ ok: false, status: 503, text: async () => '', headers: headers(' 2 ') }), 2000);
+  assert.equal(retryAfterDelayMs({ ok: false, status: 429, text: async () => '', headers: headers('999') }), 60000);
+  assert.equal(
+    retryAfterDelayMs(
+      { ok: false, status: 429, text: async () => '', headers: headers('Wed, 21 Oct 2015 07:28:00 GMT') },
+      Date.parse('Wed, 21 Oct 2015 07:27:30 GMT'),
+    ),
+    30000,
+  );
+  assert.equal(
+    retryAfterDelayMs(
+      { ok: false, status: 429, text: async () => '', headers: headers('Wed, 21 Oct 2015 07:28:00 GMT') },
+      Date.parse('Wed, 21 Oct 2015 07:29:00 GMT'),
+    ),
+    null,
+  );
+  assert.equal(retryAfterDelayMs({ ok: false, status: 429, text: async () => '', headers: headers('soon') }), null);
+  assert.equal(retryAfterDelayMs({ ok: false, status: 429, text: async () => '', headers: headers('') }), null);
+  assert.equal(retryAfterDelayMs({ ok: false, status: 429, text: async () => '', headers: headers(null) }), null);
+  assert.equal(retryAfterDelayMs({ ok: false, status: 429, text: async () => '' }), null);
+  assert.equal(retryAfterDelayMs({ ok: false, status: 403, text: async () => '', headers: headers('10') }), null);
+});
+
+test('a 429 with Retry-After waits the advised delay instead of the exponential backoff', async () => {
+  const waits: number[] = [];
+  let calls = 0;
+  const executor = createBfclWebSearchExecutor({
+    provider: { name: 'p', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    fetchRetries: 2,
+    fetchRetryDelayMs: 500,
+    sleep: async (ms: number) => { waits.push(ms); },
+    fetchText: async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          ok: false,
+          status: 429,
+          text: async () => 'slow down',
+          headers: { get: (name: string) => (name.toLowerCase() === 'retry-after' ? '10' : null) },
+        };
+      }
+      return { ok: true, status: 200, text: async () => 'page body' };
+    },
+  });
+  assert.equal(
+    await executor.handle('fetch_url_content("https://wiki.test")'),
+    resultString({ content: 'page body' }),
+  );
+  assert.deepEqual(waits, [10000]);
+  const stats = executor.stats();
+  assert.equal(stats.fetchRetries, 1);
+  assert.equal(stats.fetchRetryAfterWaits, 1);
+  assert.equal(stats.fetchRetryRecoveries, 1);
+  assert.equal(stats.errors, 0);
+
+  assert.throws(
+    () => createBfclWebSearchExecutor({
+      provider: { name: 'p', search: async () => ({ hits: [] }) },
+      showSnippet: true,
+      sleep: 'soon',
+    }),
+    /web search sleep must be a function/,
   );
 });
