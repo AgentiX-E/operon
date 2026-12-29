@@ -40,14 +40,23 @@ for (const file of readdirSync(join(root, 'examples', 'host', 'test')).sort()) {
 }
 
 const rawDir = mkdtempSync(join(tmpdir(), 'operon-cov-'));
+// The TAP stream from the full suite exceeds spawnSync's 1 MiB default buffer
+// on CI, which kills the child with ENOBUFS and masks the real result. Keep a
+// generous ceiling so a passing suite is never mistaken for a failing one.
 const run = spawnSync(process.execPath, ['--test', ...testFiles], {
   cwd: root,
   env: { ...process.env, NODE_V8_COVERAGE: rawDir },
   encoding: 'utf8',
+  maxBuffer: 256 * 1024 * 1024,
 });
+if (run.error) {
+  rmSync(rawDir, { recursive: true, force: true });
+  console.error(`coverage test runner failed to spawn or buffer output: ${run.error.code ?? run.error.name}: ${run.error.message}`);
+  process.exit(1);
+}
 if (run.status !== 0) {
-  process.stderr.write(run.stdout);
-  process.stderr.write(run.stderr);
+  process.stderr.write(run.stdout ?? '');
+  process.stderr.write(run.stderr ?? '');
   rmSync(rawDir, { recursive: true, force: true });
   console.error('tests failed; coverage gate aborted');
   process.exit(1);
