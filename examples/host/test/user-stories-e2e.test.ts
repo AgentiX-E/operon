@@ -13,26 +13,44 @@ import {
 import {
   COMPOSE_ERRORS,
   planToWorkflowDefinition,
+  planToOpenWorkflowDocument,
   workflow as __workflow,
   skills as __skills,
   agent as __agent,
   oak as __oak,
   sandbox as __sandbox,
+  gateway as __gateway,
 } from '@agentix-e/operon-runtime';
 import { createNodeMemoryHost, createNodeStorage } from '@agentix-e/operon-node';
 const { createTriggers } = __workflow;
 const {
+  createRuntime, createWorker, createLeaseRegistry, createAsyncWorkflowClient,
+  compileDefinition, createWorkflowAudit, exportWorkflowAudit, importWorkflowAudit, redactAuditValue,
+  projectRuns, createHostStateStore, HOST_STATE_SCHEMA, TRIGGER_KINDS, WORKFLOW_ERRORS,
+  isValidCronExpression, nextCronTime, nextScheduledRunAt, scheduledWorkflowInput,
+  validateOpenWorkflowDocument, compileOpenWorkflowDocument, runOpenWorkflowDocument,
+  validateDefinition,
+} = __workflow;
+const {
   SkillWiki, admitTraces, dueDistill, induceSkill, induceVariants, createSkillReview, refineSkill,
   skillOptSignalFromDenials, skillLensVerdictFromDenials, ingestApiSkill, composeSkill, validateSkill,
   hashCanonicalJson, ingest, candidateFromResource, AliasLedger, buildSkillManifest,
-  verifySkillManifestDigest, verifySkillManifestFiles,
+  verifySkillManifestDigest, verifySkillManifestFiles, evaluateGates, tokenize, buildIndex, search,
+  applyEdit, REFINE_DEFAULTS, fileDigest, skillReviewFiles, SKILL_REVIEW_FILE,
 } = __skills;
-const { createAgentHost, createMemoryRuntime, createReferenceMemoryProvider, HOST_ERRORS } = __agent;
+const {
+  createAgentHost, createMemoryRuntime, createReferenceMemoryProvider, HOST_ERRORS,
+  BehaviorLog, redact, createOutboxEntry, planOutbox, dispatchOutbox,
+  parseVerdict, DecisionGuard, VERDICT_ERRORS, createAskEnvelope, validateAskEnvelope,
+} = __agent;
 const { ontologyKernel, OAK_ERRORS } = __oak;
 const {
   createWebSearchTool, createEgressPolicy, createEgressRule, createEgressFetch,
-  createMemoryWhitelistStore, reviewWebSearchRisk,
+  createMemoryWhitelistStore, reviewWebSearchRisk, createApprovalAuthority,
+  scriptedChannel, queuedChannel, SANDBOX_ERRORS,
+  normalizeWhitelistMethods, normalizeWhitelistEntry, upsertWhitelistEntry, digestOf,
 } = __sandbox;
+const { ViewRegistry, redactHeaders, LinkageBus, VIEW_ERRORS, BUS_ERRORS } = __gateway;
 const { createJournal } = __workflow;
 import { createRuntimeHost } from '../dist/index.js';
 
@@ -1592,4 +1610,944 @@ test('egress policy refuses non-http schemes', () => {
     () => policy.authorize({ runId: 'r1', url: 'ftp://example.com/file' }),
     (error: unknown) => errCode(error) === 'E_EGRESS_BAD_SCHEME',
   );
+});
+
+// ---- Extended user-story coverage (round 241) ----
+// Every test below is a deterministic product contract scenario that uses the
+// public package exports only; no LLM, no network and no benchmark harness code.
+
+test('cron expressions validate grammar and compute the next UTC firing time', () => {
+  assert.equal(isValidCronExpression('*/15 9-17 * * 1-5'), true);
+  assert.equal(isValidCronExpression('0 0 1,15 * *'), true);
+  assert.equal(isValidCronExpression('60 * * * *'), false);
+  assert.equal(isValidCronExpression('* * * *'), false);
+  assert.equal(isValidCronExpression(''), false);
+  const from = new Date('2026-12-28T19:56:30.000Z');
+  assert.equal(nextCronTime('0 0 * * *', from)!.toISOString(), '2026-12-29T00:00:00.000Z');
+  assert.equal(nextCronTime('*/15 * * * *', from)!.toISOString(), '2026-12-28T20:00:00.000Z');
+  assert.equal(nextCronTime('not a cron', from), null);
+});
+
+test('scheduled input projection follows each OWS schedule kind', () => {
+  const from = new Date('2026-12-28T20:00:00.000Z');
+  const completedAt = new Date('2026-12-28T20:00:30.000Z');
+  const every = { kind: 'every' as const, durationMs: 5000 };
+  const after = { kind: 'after' as const, durationMs: 3000 };
+  const cronSchedule = { kind: 'cron' as const, expression: '0 0 * * *' };
+  const on = {
+    kind: 'on' as const, read: 'data' as const,
+    strategy: { mode: 'one' as const, filters: [], untilExpression: null, untilStrategy: null },
+  };
+  assert.equal(nextScheduledRunAt(every, { from })!.toISOString(), '2026-12-28T20:00:05.000Z');
+  assert.equal(nextScheduledRunAt(after, { from, completedAt })!.toISOString(), '2026-12-28T20:00:33.000Z');
+  assert.equal(nextScheduledRunAt(cronSchedule, { from })!.toISOString(), '2026-12-29T00:00:00.000Z');
+  assert.equal(nextScheduledRunAt(on, { from }), null);
+  const sampleEvent = {
+    id: 'evt-tick', specversion: '1.0' as const, time: '2026-12-28T20:00:00.000Z',
+    source: 'https://example.test/source', type: 'tick', data: { n: 1 },
+  };
+  assert.deepEqual(scheduledWorkflowInput(on, [sampleEvent]), [{ n: 1 }]);
+  assert.deepEqual(scheduledWorkflowInput(every, [sampleEvent]), []);
+  assert.deepEqual(scheduledWorkflowInput({ ...on, read: 'raw' as const }, [sampleEvent]), ['{"n":1}']);
+});
+
+test('the workflow audit trail chains events, redacts secrets and verifies', () => {
+  const audit = createWorkflowAudit({ maxEntries: 8, maxStringChars: 32 });
+  const first = audit.append({
+    type: 'custom.note', runId: 'run-1',
+    data: { Authorization: 'Bearer super-secret', note: 'x'.repeat(80) },
+  });
+  assert.equal(first.seq, 1);
+  const stored = audit.all()[0]!.data as Record<string, unknown>;
+  assert.equal(stored.Authorization, '[REDACTED]');
+  assert.equal((stored.note as string).length, 32);
+  const second = audit.append({ type: 'custom.note', runId: 'run-2' });
+  assert.equal(second.prev, first.digest);
+  assert.deepEqual(audit.verify(), { ok: true, seq: 2 });
+  assert.equal(audit.head().seq, 2);
+  assert.deepEqual(redactAuditValue({ Authorization: 'Bearer x' }), { Authorization: '[REDACTED]' });
+  assert.equal(redactAuditValue('x'.repeat(40), 16), 'x'.repeat(16));
+});
+
+test('an exported audit trail round-trips and reports tampering by sequence', () => {
+  const audit = createWorkflowAudit({ maxEntries: 4, maxStringChars: 32 });
+  audit.append({ type: 'custom.one', runId: 'run-1' });
+  audit.append({ type: 'custom.two', runId: 'run-1' });
+  const exported = exportWorkflowAudit(audit);
+  const imported = importWorkflowAudit(exported);
+  assert.deepEqual(imported.verify(), { ok: true, seq: 2 });
+  assert.equal(imported.all().length, 2);
+  const parsed = JSON.parse(exported) as { schema: string; entries: Array<Record<string, unknown>> };
+  parsed.entries[1]!.data = { tampered: true };
+  assert.deepEqual(importWorkflowAudit(parsed).verify(), { ok: false, seq: 2, reason: 'digest' });
+  assert.throws(
+    () => importWorkflowAudit('{not json'),
+    (error: unknown) => errCode(error) === WORKFLOW_ERRORS.AUDIT_INVALID,
+  );
+});
+
+test('run projection folds lifecycle events and reports staleness', () => {
+  const entries = [
+    { lsn: 1, kind: 'RunStarted', runId: 'r1' },
+    { lsn: 2, kind: 'StepCheckpoint', runId: 'r1' },
+    { lsn: 3, kind: 'RunCompleted', runId: 'r1' },
+    { lsn: 4, kind: 'RunStarted', runId: 'r2' },
+    { lsn: 5, kind: 'RunFailed', runId: 'r2' },
+    { lsn: 6, kind: 'StepCheckpoint', runId: 'ghost' },
+  ];
+  const full = projectRuns(entries);
+  assert.equal(full.stale, false);
+  assert.equal(full.asOfLsn, 6);
+  assert.equal(full.runs.r1!.status, 'completed');
+  assert.equal(full.runs.r2!.status, 'failed');
+  assert.equal(full.runs.ghost, undefined);
+  const partial = projectRuns(entries, { upTo: 2, head: 6 });
+  assert.equal(partial.stale, true);
+  assert.equal(partial.runs.r1!.status, 'running');
+  assert.equal(partial.runs.r2, undefined);
+  assert.equal(projectRuns([]).asOfLsn, 0);
+});
+
+test('lease registry isolates runs and allows takeover after expiry', () => {
+  const leases = createLeaseRegistry();
+  assert.equal(leases.peek('r1'), null);
+  assert.deepEqual(leases.acquire('r1', 'w1', 0, 5), { runId: 'r1', owner: 'w1', expiresAtTick: 5 });
+  assert.equal(leases.acquire('r1', 'w2', 1, 5), null);
+  assert.equal(leases.acquire('r1', 'w1', 5, 5)!.expiresAtTick, 10);
+  assert.equal(leases.acquire('r1', 'w2', 10, 5)!.owner, 'w2');
+  assert.equal(leases.release('r1', 'w1'), false);
+  assert.equal(leases.release('r1', 'w2'), true);
+  assert.equal(leases.peek('r1'), null);
+});
+
+test('the async workflow client starts, inspects and shares idempotency', async () => {
+  const runtime = createRuntime();
+  const worker = createWorker({ runtime });
+  const client = createAsyncWorkflowClient({ runtime, worker, nowTick: 2 });
+  const definition = {
+    document: { dsl: '1.1.0', namespace: 'acme', name: 'async-story', version: '1.0.0' },
+    do: [{ set: { a: 1 } }],
+  };
+  const handle = await client.start(definition, { q: 1 }, { trigger: 'api' });
+  assert.match(handle.runId, /^run-/);
+  const inspection = await client.inspect(handle.runId) as { runId: string; status: string };
+  assert.equal(inspection.runId, handle.runId);
+  const folded = await client.start(definition, { q: 1 }, {});
+  assert.equal(folded.runId, handle.runId);
+  await assert.rejects(
+    () => client.start({ ...definition, do: [{ set: { a: 2 } }] }, null, { idempotencyKey: 'shared' }).then(
+      () => client.start({ ...definition, do: [{ set: { a: 3 } }] }, null, { idempotencyKey: 'shared' }),
+    ),
+    (error: unknown) => errCode(error) === WORKFLOW_ERRORS.IDEMPOTENT_CONFLICT,
+  );
+});
+
+test('host snapshots persist through node storage and reload after restart', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-host-state-story-'));
+  const file = join(dir, 'storage.json');
+  try {
+    const store = createHostStateStore(createNodeStorage({ file }), { owner: 'node-1' });
+    const snapshot = {
+      schema: HOST_STATE_SCHEMA, runId: 'run-a', kind: 'program' as const,
+      definitionDigest: 'digest-1', status: 'running' as const, step: 2,
+      state: { pc: 3, vars: { a: 1 } }, output: { ok: true },
+    };
+    const first = await store.save(snapshot as never, { idempotencyKey: 'start-a' });
+    assert.equal(first.position, 1);
+    assert.equal(first.replayed, false);
+    const replay = await store.save(snapshot as never, { idempotencyKey: 'start-a' });
+    assert.equal(replay.position, 1);
+    assert.equal(replay.replayed, true);
+    const reloaded = createHostStateStore(createNodeStorage({ file, readOnly: true }), { owner: 'node-2' });
+    const loaded = await reloaded.load('run-a');
+    assert.equal(loaded?.snapshot.runId, 'run-a');
+    assert.equal(loaded?.digest, first.digest);
+    assert.equal(await reloaded.load('missing-run'), null);
+    await assert.rejects(
+      store.save({ ...snapshot, runId: 'bad run' } as never),
+      (error: unknown) => errCode(error) === WORKFLOW_ERRORS.HOST_STATE_INVALID,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a plan projects to an Open Workflow document that validates and runs', async () => {
+  const document = planToOpenWorkflowDocument({
+    goal: 'open doc',
+    steps: [
+      { id: 'init', kind: 'set', value: { table: 'A1' } },
+      { id: 'lookup', kind: 'call', tool: 'lookupTable', args: { table: 'A1' } },
+      { id: 'paid', kind: 'emit', event: 'order.paid' },
+    ],
+  });
+  const validation = validateOpenWorkflowDocument(document);
+  assert.equal(validation.ok, true, JSON.stringify(validation.issues));
+  let calls = 0;
+  const result = await runOpenWorkflowDocument(
+    compileOpenWorkflowDocument(document), { table: 'A1' },
+    { functions: { lookupTable: (args: Record<string, unknown>) => { calls += 1; return { table: String(args.table), seats: 2 }; } } },
+  );
+  assert.equal(result.status, 'completed');
+  assert.equal(calls, 1);
+  assert.throws(
+    () => planToOpenWorkflowDocument({ goal: 'bad', steps: [{ id: 'r', kind: 'run', command: ['/bin/echo'] }] }),
+    (error: unknown) => errCode(error) === COMPOSE_ERRORS.E_COMPOSE_PLAN_UNSUPPORTED,
+  );
+});
+
+test('journal verification reports a broken sequence with a named reason', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-journal-lsn-'));
+  const journalFile = join(dir, 'journal.json');
+  try {
+    const host = createRuntimeHost({ providerId: 'echo', provider: echoProvider, journalFile });
+    await host.assembly.ready();
+    const run = await host.runtime.submitPlan({ goal: 'j', steps: [{ id: 's', kind: 'set', value: { a: 1 } }] });
+    assert.equal(run.run.status, 'completed');
+    await host.assembly.close();
+    const entries = JSON.parse(readFileSync(journalFile, 'utf8')) as Array<Record<string, unknown>>;
+    entries[0]!.lsn = 9;
+    writeFileSync(journalFile, JSON.stringify(entries));
+    const verdict = createJournal({ file: journalFile }).verify();
+    assert.equal(verdict.ok, false);
+    assert.equal(verdict.reason, 'lsn');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('journal verification reports a broken previous link with a named reason', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-journal-prev-'));
+  const journalFile = join(dir, 'journal.json');
+  try {
+    const host = createRuntimeHost({ providerId: 'echo', provider: echoProvider, journalFile });
+    await host.assembly.ready();
+    const run = await host.runtime.submitPlan({ goal: 'j2', steps: [{ id: 's', kind: 'set', value: { a: 2 } }] });
+    assert.equal(run.run.status, 'completed');
+    await host.assembly.close();
+    const entries = JSON.parse(readFileSync(journalFile, 'utf8')) as Array<Record<string, unknown>>;
+    assert.ok(entries.length >= 2);
+    entries[1]!.prev = 'WRONG';
+    writeFileSync(journalFile, JSON.stringify(entries));
+    const verdict = createJournal({ file: journalFile }).verify();
+    assert.equal(verdict.ok, false);
+    assert.equal(verdict.reason, 'prev');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the worker advances a compiled program step by step to completion', () => {
+  const runtime = createRuntime();
+  const compiled = compileDefinition({
+    document: { dsl: '1.1.0', namespace: 'acme', name: 'worker-story', version: '1.0.0' },
+    do: [
+      { set: { a: 1 } },
+      { call: 'twice', with: { n: '$.vars.a' }, output: 'out' },
+    ],
+  }, { functions: { twice: () => 2 } });
+  const worker = createWorker({ runtime, functions: { twice: () => 2 } });
+  worker.addRun('r1', compiled, null);
+  assert.equal(worker.getRun('r1')!.status, 'created');
+  worker.lease('r1', 0);
+  let step = worker.advance('r1', 1);
+  assert.equal(step.effect!.kind, 'set');
+  step = worker.advance('r1', 1);
+  assert.equal(step.effect!.kind, 'call');
+  assert.equal(step.state.vars.out, 2);
+  step = worker.advance('r1', 1);
+  assert.equal(step.status, 'completed');
+  assert.equal(runtime.journal.verify().ok, true);
+  assert.equal(worker.getRun('missing'), null);
+});
+
+test('trigger surfaces expose the three kinds and refuse invalid requests', async () => {
+  assert.deepEqual([...TRIGGER_KINDS], ['api', 'cron', 'programmatic']);
+  const host = createRuntimeHost({ providerId: 'echo', provider: echoProvider });
+  await host.assembly.ready();
+  try {
+    const definition = planToWorkflowDefinition({ goal: 't', steps: [{ id: 's', kind: 'set', value: { a: 1 } }] });
+    const triggers = createTriggers(host.runtime.workflow.local);
+    assert.equal(typeof triggers.fire, 'function');
+    assert.throws(
+      () => triggers.fire('bogus', definition, null, { idempotencyKey: 'k' }),
+      (error: unknown) => errCode(error) === WORKFLOW_ERRORS.TRIGGER_INVALID,
+    );
+    assert.throws(
+      () => triggers.api(definition, null),
+      (error: unknown) => errCode(error) === WORKFLOW_ERRORS.TRIGGER_INVALID,
+    );
+  } finally {
+    await host.assembly.close();
+  }
+});
+
+test('an OWS document with a malformed header reports structured validation issues', () => {
+  const badHeader = validateOpenWorkflowDocument({
+    document: { dsl: '1.0.0', namespace: 'test', name: 'x', version: '1' }, do: [],
+  });
+  assert.equal(badHeader.ok, false);
+  assert.ok(badHeader.issues.some((entry: { path: string }) => entry.path === '/document/dsl'));
+  const missingDo = validateOpenWorkflowDocument({ document: { dsl: '1.1.0', namespace: 'test', name: 'x', version: '1' } });
+  assert.equal(missingDo.ok, false);
+  assert.ok(missingDo.issues.some((entry: { path: string }) => entry.path === '/do'));
+  const valid = validateOpenWorkflowDocument({
+    document: { dsl: '1.1.0', namespace: 'test', name: 'x', version: '1' }, do: [],
+  });
+  assert.equal(valid.ok, true);
+});
+
+test('an OWS document runs a set task through the public runtime', async () => {
+  const document = {
+    document: { dsl: '1.1.0', namespace: 'test', name: 'set-story', version: '1' },
+    do: [{ init: { set: { answer: 42 } } }],
+  };
+  assert.equal(validateOpenWorkflowDocument(document).ok, true);
+  const result = await runOpenWorkflowDocument(compileOpenWorkflowDocument(document), {});
+  assert.equal(result.status, 'completed');
+  assert.equal((result.output as Record<string, unknown>).answer, 42);
+});
+
+test('planToWorkflowDefinition projects call and emit steps that validate', () => {
+  const definition = planToWorkflowDefinition({
+    goal: 'p',
+    steps: [
+      { id: 'lookup', tool: 'lookupTable', args: { table: 'C3' } },
+      { id: 'paid', kind: 'emit', event: 'order.paid' },
+    ],
+  });
+  assert.equal(definition.do[0]!.name, 'lookup');
+  assert.equal(definition.do[0]!.call, 'lookupTable');
+  assert.equal(validateDefinition(definition).ok, true);
+});
+
+test('compiling a workflow definition refuses an unknown task name', () => {
+  assert.throws(
+    () => compileDefinition({
+      document: { dsl: '1.1.0', namespace: 'acme', name: 'bad', version: '1' },
+      do: [{ bogus: {} }],
+    }),
+    (error: unknown) => errCode(error) === WORKFLOW_ERRORS.DEFINITION_INVALID
+      || errCode(error) === WORKFLOW_ERRORS.UNKNOWN_TASK,
+  );
+});
+
+test('skill gates stop at the first refusal and admit a complete two-step skill', () => {
+  const registry = { tools: ['fetch', 'post', 'verify'], ops: ['read'] };
+  const unsafe = evaluateGates({ steps: [{ op: 'force_post' }] }, { registry });
+  assert.equal(unsafe.ok, false);
+  assert.equal(unsafe.gate, 'safety');
+  assert.equal(unsafe.code, 'E_SKILL_UNSAFE');
+  const unexecutable = evaluateGates({ steps: [{ op: 'fetch' }, { op: 'nope' }] }, { registry });
+  assert.equal(unexecutable.gate, 'executability');
+  assert.equal(unexecutable.code, 'E_SKILL_UNEXECUTABLE');
+  const admitted = evaluateGates(
+    { steps: [{ op: 'fetch' }, { op: 'post' }] },
+    { registry, holdout: { withSkill: 0.5, without: 0.5 } },
+  );
+  assert.equal(admitted.ok, true);
+});
+
+test('skill edits enforce single-step edits and the length bound', () => {
+  const base = { digest: 's', steps: [{ op: 'fetch' }, { op: 'verify' }, { op: 'post' }] };
+  assert.equal(REFINE_DEFAULTS.maxDelta, 2);
+  const invalid = applyEdit(base as never, { kind: 'delete', at: 9 } as never) as { code?: string };
+  assert.equal(invalid.code, 'E_SKILL_EDIT_INVALID');
+  const replaced = applyEdit(base as never, {
+    kind: 'replace', at: 1, step: { op: 'verify', guard: 'amount <= limit' },
+  } as never) as { ok?: boolean; skill?: { steps: Array<Record<string, unknown>> } };
+  assert.equal(replaced.ok, true);
+  assert.equal(replaced.skill!.steps[1]!.guard, 'amount <= limit');
+  assert.equal(replaced.skill!.steps.length, 3);
+});
+
+test('skill refinement refuses malformed options before evaluating proposals', () => {
+  const base = { digest: 's', steps: [{ op: 'fetch' }, { op: 'verify' }] };
+  assert.throws(() => refineSkill(base as never, {} as never));
+  assert.throws(() => refineSkill(base as never, { evaluate: () => 1, maxProposals: 0 } as never));
+  assert.throws(() => refineSkill(base as never, { evaluate: () => 1, suppressAfter: 0 } as never));
+});
+
+test('skill search tokenizes deterministically and breaks ties by digest', () => {
+  assert.deepEqual(tokenize('Hello, World_2 退款 额度'), ['hello', 'world_2', '退款', '额度']);
+  const index = buildIndex([
+    { digest: 'd1', path: ['退款', '额度'], name: '上限校验', steps: [{ op: 'fetch', description: '额度' }, { op: 'verify' }] },
+    { digest: 'd2', path: ['订单'], name: '退款查询', steps: [{ op: 'fetch' }] },
+  ]);
+  const hits = search(index, '退款 额度', { topK: 2 });
+  assert.equal(hits.length, 2);
+  assert.equal(hits[0]!.doc.digest, 'd1');
+  const tie = buildIndex([
+    { digest: 'b', path: ['x'], name: 'same', steps: [] },
+    { digest: 'a', path: ['x'], name: 'same', steps: [] },
+  ]);
+  assert.equal(search(tie, 'same')[0]!.doc.digest, 'a');
+});
+
+test('skill manifests sort paths, digest content and refuse malformed inputs', () => {
+  assert.equal(fileDigest('hello'), '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824');
+  const manifest = buildSkillManifest([
+    { path: 'skills/b.md', content: 'beta' },
+    { path: 'skills/a.md', content: 'alpha' },
+  ]);
+  assert.deepEqual(manifest.files.map((entry) => entry.path), ['skills/a.md', 'skills/b.md']);
+  assert.equal(verifySkillManifestDigest(manifest), true);
+  assert.throws(
+    () => buildSkillManifest([{ path: '../escape.md', content: 'x' }]),
+    (error: unknown) => errCode(error) === 'E_SKILL_MANIFEST_INPUT',
+  );
+  assert.throws(
+    () => buildSkillManifest([{ path: 'a', content: 'x' }, { path: 'a', content: 'y' }]),
+    (error: unknown) => errCode(error) === 'E_SKILL_MANIFEST_INPUT',
+  );
+});
+
+test('resource ingestion refuses malformed input and builds a candidate skill', () => {
+  assert.throws(() => ingest({ kind: 'pdf' } as never), (error: unknown) => errCode(error) === 'E_INGEST_KIND');
+  assert.throws(() => ingest({ text: '   ' }), (error: unknown) => errCode(error) === 'E_INGEST_EMPTY');
+  const resource = ingest({ kind: 'document', source: 'file://guide.md', text: '# 退款\n\n流程说明' });
+  assert.equal(resource.chunks.length, 1);
+  const candidate = candidateFromResource(resource);
+  assert.deepEqual(candidate.path, ['退款']);
+  assert.deepEqual(candidate.resources, [resource.digest]);
+});
+
+test('skill review maps candidate steps to pointer-addressable lines', () => {
+  const files = skillReviewFiles({
+    path: ['ops', 'refund'], name: 'refund', steps: [{ op: 'fetch' }, { op: 'verify' }],
+  } as never);
+  assert.equal(files.length, 1);
+  assert.equal(files[0]!.path, SKILL_REVIEW_FILE);
+  assert.equal(files[0]!.content.split('\n').length, 2);
+  assert.throws(
+    () => skillReviewFiles({ steps: [] } as never),
+    (error: unknown) => errCode(error) === 'E_REVIEW_DECISION_INVALID',
+  );
+});
+
+test('review annotations resolve step lines and ignore submission order', () => {
+  const review = createSkillReview({ store: new __agent.ReviewStore(), reviewId: 'story-annotate' });
+  review.submit({
+    path: ['ops', 'refund'], name: 'refund', steps: [{ op: 'fetch' }, { op: 'verify' }],
+  }, { revision: 1, author: 'operon' });
+  const second = review.annotate({ pointer: '/steps/1', body: 'check the guard' });
+  assert.equal(second.line, 2);
+  const first = review.annotate({ pointer: '/steps/0', body: 'pin the order id' });
+  assert.equal(first.line, 1);
+});
+
+test('the behavior log chains records and refuses optimization fields', () => {
+  const log = new BehaviorLog();
+  assert.deepEqual(log.head(), { lsn: 0, digest: 'GENESIS' });
+  const record = redact({ runId: 'r1', kind: 'tool', args_digest: { secret: 1 } });
+  const appended = log.append(record);
+  assert.equal(appended.ok, true);
+  assert.equal(appended.lsn, 1);
+  assert.equal(log.verify().ok, true);
+  const refused = log.append({ runId: 'r', kind: 'x', reward: 1 });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error, 'E_AGENT_OPTIMIZATION_FORBIDDEN');
+});
+
+test('outbox entries key idempotency by identity and fold duplicates', () => {
+  const first = createOutboxEntry({ instanceId: 'r', taskPointer: 'a', attempt: 0, payload: { n: 1 } });
+  const same = createOutboxEntry({ instanceId: 'r', taskPointer: 'a', attempt: 0, payload: { n: 1 } });
+  const other = createOutboxEntry({ instanceId: 'r', taskPointer: 'b', attempt: 0, payload: { n: 2 } });
+  assert.equal(first.idempotencyKey, same.idempotencyKey);
+  assert.match(first.idempotencyKey, /^r:a:0:[0-9a-f]{16}$/);
+  const plan = planOutbox([first, same, other]);
+  assert.equal(plan.folded, 1);
+  assert.deepEqual(plan.entries.map((entry) => entry.taskPointer), ['a', 'b']);
+});
+
+test('outbox dispatch stops at the first failure with its code', async () => {
+  const first = createOutboxEntry({ instanceId: 'r', taskPointer: 'a', payload: { n: 1 } });
+  const second = createOutboxEntry({ instanceId: 'r', taskPointer: 'b', payload: { n: 2 } });
+  const seen: string[] = [];
+  const failed = await dispatchOutbox([first, second], {
+    deliver: async (entry) => {
+      seen.push(entry.taskPointer);
+      if (entry.taskPointer === 'b') {
+        const error = new Error('sink down') as Error & { code?: string };
+        error.code = 'E_SINK';
+        throw error;
+      }
+    },
+  });
+  assert.deepEqual(seen, ['a', 'b']);
+  assert.equal(failed.delivered, 1);
+  assert.equal(failed.pending, 1);
+  assert.equal(failed.code, 'E_SINK');
+});
+
+test('verdict parsing reports named errors and the guard escalates by policy', () => {
+  assert.equal((parseVerdict('not json') as { error?: string }).error, VERDICT_ERRORS.NOT_JSON);
+  assert.equal(
+    (parseVerdict('{"status":"pass","score":0.5,"reason":"ok","extra":1}') as { error?: string }).error,
+    VERDICT_ERRORS.UNKNOWN_FIELD,
+  );
+  const good = parseVerdict('{"status":"pass","score":0.9,"reason":"ok"}') as { ok: boolean; verdict: unknown };
+  assert.equal(good.ok, true);
+  const guard = new DecisionGuard({ minScore: 0.8 });
+  assert.equal(guard.decide(good.verdict).decision, 'accept');
+  assert.equal(guard.decide({ status: 'pass', score: 0.5, reason: 'low' }).decision, 'escalate');
+  assert.deepEqual(guard.decide(null), { decision: 'escalate', reason: 'invalid-verdict' });
+});
+
+test('an ask envelope freezes its closed fields and orders the recommended option first', () => {
+  const envelope = createAskEnvelope({
+    questionId: 'q-1', slots: ['region'],
+    options: [
+      { label: 'US', value: 'us', description: 'United States' },
+      { label: 'CN', value: 'cn', recommended: true },
+    ],
+    generation: 2, actorScope: ['session:owner'], source: 'operon://agent', timeoutTicks: 10,
+  });
+  assert.equal(Object.keys(envelope).length, 12);
+  assert.equal((envelope.options[0] as { value: string }).value, 'cn');
+  assert.equal(validateAskEnvelope(envelope).ok, true);
+  assert.equal(validateAskEnvelope(null).ok, false);
+  assert.match(envelope.questionHash, /^[0-9a-f]{64}$/);
+});
+
+test('a local-only reference recall reports zero remote entries', async () => {
+  const provider = createReferenceMemoryProvider({
+    tickets: [{ token: 't1' }], localRecall: true, deviceId: 'dev-1', owner: 'user-1',
+    local: [{ id: 'l1', text: 'refund policy near copy' }], remote: [],
+  });
+  const memory = createMemoryRuntime({ provider });
+  const outcome = await memory.recall({
+    query: 'refund policy', ticket: { schema: 'operon.memory.ticket/1', token: 't1' },
+  });
+  assert.equal(outcome.ok, true);
+  if (!outcome.ok) return;
+  assert.deepEqual(outcome.counts, { local: 1, remote: 0, total: 1, unusable: 0, duplicates: 0, truncated: 0 });
+  assert.equal(outcome.items[0]!.origin, 'local');
+});
+
+test('a failing memory provider degrades instead of throwing through recall', async () => {
+  const broken = { name: 'broken', recall: () => { throw new Error('provider down'); } };
+  const memory = createMemoryRuntime({ provider: broken as never });
+  const outcome = await memory.recall({ query: 'anything' });
+  assert.equal(outcome.ok, false);
+  if (outcome.ok) return;
+  assert.equal(outcome.degraded, true);
+});
+
+test('approval tokens redeem once and refuse replay or a foreign signature', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-approval-story-'));
+  try {
+    const claimDir = join(dir, 'claims');
+    const authority = createApprovalAuthority({ secret: 'top-secret' });
+    const token = authority.mint({ interruptId: 'i1', commandDigest: 'd1', expiresAtTick: 10, nonce: 'n1' });
+    const redeemed = authority.redeem({ token, commandDigest: 'd1', nowTick: 0, claimDir });
+    assert.deepEqual(redeemed, { ok: true, interruptId: 'i1', nonce: 'n1' });
+    assert.throws(
+      () => authority.redeem({ token, commandDigest: 'd1', nowTick: 0, claimDir }),
+      (error: unknown) => errCode(error) === SANDBOX_ERRORS.APPROVAL_REPLAY,
+    );
+    const foreign = createApprovalAuthority({ secret: 'other-secret' })
+      .mint({ interruptId: 'i2', commandDigest: 'd2', expiresAtTick: 10, nonce: 'n2' });
+    assert.throws(
+      () => authority.redeem({ token: foreign, commandDigest: 'd2', nowTick: 0, claimDir }),
+      (error: unknown) => errCode(error) === SANDBOX_ERRORS.APPROVAL_FORGED,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('human-in-the-loop channels consume scripted answers and resolve queued asks', async () => {
+  const channel = scriptedChannel(['allow-once', 'deny']);
+  assert.equal(channel.remaining(), 2);
+  assert.equal(channel.ask(), 'allow-once');
+  assert.equal(channel.remaining(), 1);
+  assert.equal(channel.ask(), 'deny');
+  assert.throws(() => channel.ask(), (error: unknown) => errCode(error) === SANDBOX_ERRORS.HITL_EXHAUSTED);
+  const live = queuedChannel();
+  const pending = live.ask();
+  assert.deepEqual(live.pending(), ['hitl-1']);
+  assert.equal(live.answer('hitl-1', { decision: 'allow-once' }), true);
+  assert.deepEqual(await pending, { decision: 'allow-once' });
+  assert.equal(live.answer('hitl-1', 'again'), false);
+});
+
+test('an allow-once egress decision does not authorize a different host', () => {
+  const store = createMemoryWhitelistStore();
+  let prompts = 0;
+  const policy = createEgressPolicy({
+    store, now: () => 1_000,
+    ask: () => {
+      prompts += 1;
+      return { decision: 'allow-once' };
+    },
+  });
+  assert.equal(policy.authorize({ runId: 'r1', url: 'https://a.example.com/x', method: 'GET' }).via, 'ask');
+  policy.authorize({ runId: 'r1', url: 'https://b.example.com/x', method: 'GET' });
+  assert.equal(prompts, 2);
+  assert.equal(store.read().entries.length, 0);
+});
+
+test('node storage appends a digest chain, replays idempotent writes and refuses conflicts', async () => {
+  const storage = createNodeStorage();
+  assert.deepEqual(await storage.position(), {
+    position: 0, committedPosition: 0, appliedPosition: 0, epoch: 0,
+  });
+  const first = await storage.append({ epoch: 0, expectedPosition: null, body: { n: 1 } });
+  assert.equal(first.position, 1);
+  assert.equal(first.replayed, false);
+  assert.match(first.digest, /^[0-9a-f]{64}$/);
+  const replay = await storage.append({
+    epoch: 0, expectedPosition: null, body: { n: 1 },
+    idempotency: { key: 'k1', scope: 'content' },
+  });
+  assert.equal(replay.replayed, false);
+  const replayAgain = await storage.append({
+    epoch: 0, expectedPosition: null, body: { n: 1 },
+    idempotency: { key: 'k1', scope: 'content' },
+  });
+  assert.equal(replayAgain.replayed, true);
+  assert.equal(replayAgain.position, replay.position);
+  await assert.rejects(
+    storage.append({
+      epoch: 0, expectedPosition: null, body: { n: 2 },
+      idempotency: { key: 'k1', scope: 'content' },
+    }),
+    (error: unknown) => errCode(error) === 'E_STORAGE_IDEMPOTENCY_CONFLICT',
+  );
+});
+
+test('node storage intent idempotency folds a later content claim', async () => {
+  const storage = createNodeStorage();
+  const intent = await storage.append({
+    epoch: 0, expectedPosition: null, body: { n: 1 },
+    idempotency: { key: 'k2', scope: 'intent' },
+  });
+  assert.equal(intent.replayed, false);
+  const folded = await storage.append({
+    epoch: 0, expectedPosition: null, body: { n: 2 },
+    idempotency: { key: 'k2', scope: 'intent' },
+  });
+  assert.equal(folded.replayed, true);
+  assert.equal(folded.position, intent.position);
+  assert.equal((await storage.position()).position, 1);
+});
+
+test('node storage reopens from a file at the committed position', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-node-storage-'));
+  const file = join(dir, 'storage.json');
+  try {
+    const first = createNodeStorage({ file });
+    const a = await first.append({ epoch: 0, expectedPosition: null, body: { a: 1 } });
+    const b = await first.append({ epoch: 0, expectedPosition: null, body: { a: 2 } });
+    assert.equal(b.position, a.position + 1);
+    const reopened = createNodeStorage({ file });
+    const position = await reopened.position();
+    assert.equal(position.position, b.position);
+    const read = await reopened.read({ after: -1 as never });
+    assert.equal(read.records.length, b.position);
+    assert.equal(read.position, b.position);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('node storage fencing advances epochs and refuses a lower epoch', async () => {
+  const storage = createNodeStorage();
+  assert.deepEqual(await storage.fence({ owner: 'w0', epoch: 0 }), { owner: 'w0', epoch: 0, fenced: false });
+  assert.deepEqual(await storage.fence({ owner: 'w1', epoch: 2 }), { owner: 'w1', epoch: 2, fenced: true });
+  assert.deepEqual(await storage.fence({ owner: 'w2', epoch: 2 }), { owner: 'w1', epoch: 2, fenced: false });
+  await assert.rejects(
+    storage.fence({ owner: 'w3', epoch: 1 }),
+    (error: unknown) => errCode(error) === 'E_STORAGE_EPOCH_FENCED',
+  );
+});
+
+test('node storage refuses a stale compare-and-set position', async () => {
+  const storage = createNodeStorage();
+  await storage.append({ epoch: 0, expectedPosition: null, body: { n: 1 } });
+  await assert.rejects(
+    storage.append({ epoch: 0, expectedPosition: 99 as never, body: { n: 2 } }),
+    (error: unknown) => errCode(error) === 'E_STORAGE_POSITION_CONFLICT',
+  );
+});
+
+test('gateway view registry dispatches by applicability and digests redacted snapshots', () => {
+  const views = new ViewRegistry();
+  views.register({
+    viewId: 'run.tree', kind: 'tree',
+    applicable: (state: { steps: unknown[] }) => Array.isArray(state.steps) && state.steps.length > 0,
+    project: ({ state }: { state: { steps: Array<{ id: string }> }; lsn: number }) =>
+      ({ steps: state.steps.map((step) => step.id) }),
+  });
+  views.register({
+    viewId: 'run.account', kind: 'card',
+    project: ({ state }: { state: { tenant: string; token: string }; lsn: number }) =>
+      ({ tenant: state.tenant, token: state.token }),
+    redact: ['token'],
+  });
+  const state = { tenant: 'acme', token: 'sec_live_1', steps: [{ id: 's1' }] };
+  assert.deepEqual(views.dispatch(state).map((descriptor) => descriptor.viewId), ['run.account', 'run.tree']);
+  const first = views.snapshot({ viewId: 'run.account', state, lsn: 3 });
+  const second = views.snapshot({ viewId: 'run.account', state, lsn: 3 });
+  const moved = views.snapshot({ viewId: 'run.account', state, lsn: 4 });
+  assert.equal(first.digest, second.digest);
+  assert.notEqual(first.digest, moved.digest);
+  assert.deepEqual(first.payload, { tenant: 'acme' });
+  assert.deepEqual(first.omitted, ['token']);
+  assert.throws(
+    () => views.snapshot({ viewId: 'run.nope', state, lsn: 1 }),
+    (error: unknown) => errCode(error) === VIEW_ERRORS.UNKNOWN,
+  );
+});
+
+test('gateway redaction hides credential-shaped request headers', () => {
+  const redacted = redactHeaders({
+    authorization: 'Bearer secret',
+    cookie: 'sid=1',
+    'x-api-key': 'k',
+    'x-safe': 'ok',
+    'x-operon-session': 'Bearer leaked',
+  });
+  assert.equal(redacted.authorization, '<redacted:credential>');
+  assert.equal(redacted.cookie, '<redacted:credential>');
+  assert.equal(redacted['x-api-key'], '<redacted:credential>');
+  assert.equal(redacted['x-operon-session'], '<redacted:credential>');
+  assert.equal(redacted['x-safe'], 'ok');
+  assert.deepEqual(redactHeaders(), {});
+});
+
+test('gateway linkage bus isolates sessions and tracks pause and resume', () => {
+  assert.throws(() => new LinkageBus().open(5 as never), (error: unknown) => errCode(error) === BUS_ERRORS.SESSION);
+  const bus = new LinkageBus({ capacity: 2 });
+  assert.equal(bus.open('sess-1').seq, 0);
+  assert.equal(bus.open('sess-1').seq, 0);
+  bus.open('sess-2');
+  const subscription = bus.subscribe({ sessionId: 'sess-1', rendererId: 'playground' });
+  assert.equal(bus.subscriberCount, 1);
+  assert.equal(bus.pause(subscription.id), subscription.id);
+  assert.equal(bus.resume(subscription.id), subscription.id);
+  assert.throws(() => bus.pause('ghost'), (error: unknown) => errCode(error) === BUS_ERRORS.SUBSCRIBER);
+});
+
+test('egress allow-until expires and asks again after the deadline', () => {
+  const store = createMemoryWhitelistStore();
+  let now = Date.parse('2026-06-01T12:00:00Z');
+  let prompts = 0;
+  const policy = createEgressPolicy({
+    store, now: () => now,
+    ask: () => {
+      prompts += 1;
+      return prompts === 1
+        ? { decision: 'allow-until', deadline: '2026-06-01T12:01:00Z' }
+        : { decision: 'deny' };
+    },
+  });
+  assert.equal(policy.authorize({ runId: 'r1', url: 'https://temp.example.com/x' }).via, 'allow-until');
+  now = Date.parse('2026-06-01T12:02:00Z');
+  assert.throws(
+    () => policy.authorize({ runId: 'r1', url: 'https://temp.example.com/x' }),
+    (error: unknown) => errCode(error) === 'E_EGRESS_NOT_WHITELISTED',
+  );
+  assert.equal(prompts, 2);
+});
+
+test('whitelist entries normalize methods and widen deterministically', () => {
+  assert.deepEqual(normalizeWhitelistMethods(['post', ' GET ', 'get', 'Post']), ['GET', 'POST']);
+  assert.equal(normalizeWhitelistMethods(undefined), null);
+  const wide = [{ host: 'a.example', port: 443, expiresAt: null, grantedBy: 'human', note: 'wide' }];
+  const scoped = { host: 'a.example', port: 443, methods: ['post'], expiresAt: null, grantedBy: 'human', note: 'POST /a' };
+  assert.deepEqual(upsertWhitelistEntry(wide, scoped as never), wide);
+  const added = upsertWhitelistEntry(
+    [{ host: 'wide.example', port: 443, expiresAt: null, grantedBy: 'human', note: 'wide' }],
+    scoped as never,
+  );
+  assert.equal(added.length, 2);
+  assert.notEqual(digestOf(wide), digestOf(added));
+  assert.throws(
+    () => normalizeWhitelistEntry(null),
+    (error: unknown) => errCode(error) === SANDBOX_ERRORS.REQUEST_INVALID,
+  );
+});
+
+test('skill wiki puts dedupe by digest and reject malformed caps', () => {
+  const wiki = new SkillWiki();
+  const first = wiki.put({
+    path: ['ops', 'refund'], name: 'refund', steps: [{ op: 'fetch', description: 'load order' }],
+  });
+  const same = wiki.put({
+    path: ['ops', 'refund'], name: 'refund', steps: [{ op: 'fetch', description: 'load order' }],
+  });
+  assert.equal(same.digest, first.digest);
+  assert.equal(wiki.get(first.digest)!.name, 'refund');
+  assert.throws(() => wiki.put(null as never), TypeError);
+  assert.throws(() => wiki.put({ path: [''], name: 'x', steps: [] } as never), TypeError);
+});
+
+test('OpenAPI composition is deterministic across repeated runs', () => {
+  const catalog = ingestApiSkill({
+    openapi: [{
+      openapi: '3.0.3',
+      info: { title: 'Orders API' },
+      servers: [{ url: 'https://orders.example.test' }],
+      paths: {
+        '/orders/{orderId}': {
+          get: {
+            operationId: 'getOrder', summary: 'Get an order',
+            parameters: [{ name: 'orderId', in: 'path', required: true, schema: { type: 'string' } }],
+            responses: { '200': { description: 'ok' } },
+          },
+        },
+      },
+    }],
+  });
+  const first = composeSkill({ catalog, task: 'get an order' });
+  const second = composeSkill({ catalog, task: 'get an order' });
+  assert.deepEqual(first, second);
+  assert.equal(validateSkill(first, catalog).ok, true);
+  assert.equal(first.steps[0]!.operationId, 'getOrder');
+});
+
+test('canonical JSON hashes are deterministic and value sensitive', () => {
+  const a = hashCanonicalJson('{"a":[2,{"c":3,"d":4}],"b":1}');
+  const b = hashCanonicalJson('{"a":[2,{"c":3,"d":4}],"b":1}');
+  assert.equal(a, b);
+  assert.match(a, /^[0-9a-f]{64}$/);
+  assert.notEqual(a, hashCanonicalJson('{"a":[2,{"c":3,"d":5}],"b":1}'));
+});
+
+test('a host plan with an unprojectable step refuses before executing any run', async () => {
+  const host = createRuntimeHost({ providerId: 'echo', provider: echoProvider });
+  await host.assembly.ready();
+  try {
+    await assert.rejects(
+      host.runtime.submitPlan({
+        goal: 'unsupported step',
+        steps: [{ id: 'r', kind: 'switch' }],
+      }),
+      (error: unknown) => errCode(error) === COMPOSE_ERRORS.E_COMPOSE_PLAN_UNSUPPORTED,
+    );
+    assert.equal(host.runtime.workflow.runtime.journal.all().length, 0);
+  } finally {
+    await host.assembly.close();
+  }
+});
+
+test('a host skill index retrieves a bounded number of approved skills', async () => {
+  const wiki = new SkillWiki();
+  wiki.put({ path: ['ops', 'refund'], name: 'refund policy', steps: [{ op: 'fetch' }, { op: 'post' }] });
+  wiki.put({ path: ['ops', 'invoice'], name: 'invoice policy', steps: [{ op: 'fetch' }, { op: 'post' }] });
+  const host = createRuntimeHost({ providerId: 'echo', provider: echoProvider, skills: wiki });
+  await host.assembly.ready();
+  try {
+    const hits = host.runtime.skills!.retrieve('policy', { topK: 1 });
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0]!.steps.length, 2);
+    assert.equal((hits[0]!.path as string[])[0], 'ops');
+  } finally {
+    await host.assembly.close();
+  }
+});
+
+test('a host without a skill wiki exposes no skill index instead of failing', async () => {
+  const host = createRuntimeHost({ providerId: 'echo', provider: echoProvider });
+  await host.assembly.ready();
+  try {
+    assert.equal(host.runtime.skills, null);
+    const run = await host.runtime.submitPlan({ goal: 'no skills', steps: [{ id: 's', kind: 'set', value: { ok: true } }] });
+    assert.equal(run.run.status, 'completed');
+  } finally {
+    await host.assembly.close();
+  }
+});
+
+test('a host plan with an approval wait resumes after a keyed signal', async () => {
+  const host = createRuntimeHost({ providerId: 'echo', provider: echoProvider });
+  await host.assembly.ready();
+  try {
+    const submission = await host.runtime.submitPlan({
+      goal: 'wait for approval',
+      steps: [
+        { id: 'init', kind: 'set', value: { stage: 'draft' } },
+        { id: 'approve', kind: 'wait', event: 'approval' },
+        { id: 'finish', kind: 'set', value: { done: true } },
+      ],
+    }, null, { start: { trigger: 'api' } });
+    assert.equal(submission.run.status, 'waiting');
+    await host.runtime.workflow.client.signal(
+      submission.runId, { key: 'approval', payload: { approved: true } },
+    );
+    const resumed = host.runtime.workflow.drive(submission.runId, { tick: 1 });
+    assert.equal(resumed.status, 'completed');
+  } finally {
+    await host.assembly.close();
+  }
+});
+
+test('a host plan that never receives its approval stays waiting and inspectable', async () => {
+  const host = createRuntimeHost({ providerId: 'echo', provider: echoProvider });
+  await host.assembly.ready();
+  try {
+    const submission = await host.runtime.submitPlan({
+      goal: 'never approved',
+      steps: [
+        { id: 'init', kind: 'set', value: { stage: 'draft' } },
+        { id: 'approve', kind: 'wait', event: 'approval' },
+      ],
+    }, null, { start: { trigger: 'api' } });
+    assert.equal(submission.run.status, 'waiting');
+    const inspected = await host.runtime.agent.workflow.inspect(submission.runId) as { status: string };
+    assert.equal(inspected.status, 'waiting');
+    const driven = host.runtime.workflow.drive(submission.runId, { tick: 1 });
+    assert.equal(driven.status, 'waiting');
+  } finally {
+    await host.assembly.close();
+  }
+});
+
+test('a session plan execution leaves a verifiable journal with run lifecycle events', async () => {
+  const host = createRuntimeHost({ providerId: 'echo', provider: echoProvider });
+  await host.assembly.ready();
+  try {
+    const submission = await host.runtime.submitPlan({
+      goal: 'lifecycle trace',
+      steps: [{ id: 'init', kind: 'set', value: { trace: 'ok' } }],
+    }, null, { start: { trigger: 'programmatic', idempotencyKey: 'trace-1' } });
+    assert.equal(submission.run.status, 'completed');
+    const journal = host.runtime.workflow.runtime.journal;
+    const entries = journal.all();
+    assert.equal(entries.some((entry) => entry.runId === submission.runId && entry.kind === 'RunStarted'), true);
+    assert.equal(entries.some((entry) => entry.runId === submission.runId && entry.kind === 'RunCompleted'), true);
+    assert.equal(journal.verify().ok, true);
+  } finally {
+    await host.assembly.close();
+  }
+});
+
+test('a memory provider without far recall still serves local notes through the runtime', async () => {
+  const memory = createMemoryRuntime({
+    provider: createReferenceMemoryProvider({
+      localRecall: true, deviceId: 'dev-1', owner: 'user-1',
+      local: [{ id: 'l1', text: 'booking ref 42 lives near' }],
+      remote: [],
+    }),
+  });
+  const proposed = await memory.propose({ text: 'near note added' });
+  assert.equal(proposed.ok, true);
+  if (!proposed.ok) return;
+  assert.equal(proposed.admitted, true);
+});
+
+test('the reference memory provider rejects a missing ticket for local recall', async () => {
+  const memory = createMemoryRuntime({
+    provider: createReferenceMemoryProvider({
+      localRecall: true, deviceId: 'dev-1', owner: 'user-1',
+      local: [{ id: 'l1', text: 'near note' }],
+    }),
+  });
+  const outcome = await memory.recall({ query: 'near' });
+  assert.equal(outcome.ok, true);
+  if (!outcome.ok) return;
+  assert.equal(outcome.counts.local, 0);
+  assert.equal(outcome.local.status !== 'merged', true);
 });
