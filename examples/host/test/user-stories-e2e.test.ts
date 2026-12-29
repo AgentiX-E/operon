@@ -32,6 +32,15 @@ const {
   validateDefinition,
 } = __workflow;
 const {
+  toPosition, comparePositions, canonical: wfCanonical, hash: wfHash,
+  evaluate, evaluateArg, evaluationOrLiteral, collectCalls, printDefinition,
+  evaluateArazzoExpression, evaluateArazzoCriterion, validateArazzo,
+  createEventBus, readEventValue, WorkflowError,
+  OWS_VERSION, OWS_SCHEMA, OWS_SUPPORTED_KINDS, OWS_UNSUPPORTED_KINDS, OPENWORKFLOW_VERSION,
+  AUDIT_SCHEMA, AUDIT_DEFAULTS, HOST_STATE_DEFAULTS, ARAZZO_VERSION, ARAZZO_DEFAULTS,
+  ARAZZO_PARAMETER_LOCATIONS, ARAZZO_ACTION_TYPES,
+} = __workflow;
+const {
   SkillWiki, admitTraces, dueDistill, induceSkill, induceVariants, createSkillReview, refineSkill,
   skillOptSignalFromDenials, skillLensVerdictFromDenials, ingestApiSkill, composeSkill, validateSkill,
   hashCanonicalJson, ingest, candidateFromResource, AliasLedger, buildSkillManifest,
@@ -39,18 +48,72 @@ const {
   applyEdit, REFINE_DEFAULTS, fileDigest, skillReviewFiles, SKILL_REVIEW_FILE,
 } = __skills;
 const {
+  allowedOps, FORBIDDEN_OPS, FETCH_OPS, PRODUCE_OPS,
+  resolveLifecycleConfig, refineSignal, LIFECYCLE_DEFAULTS, INGEST_KINDS, IngestError,
+  SKILL_MANIFEST_LIMITS, canonical: skCanonical, hash: skHash,
+  classifyEnvironment, normalizePathTemplate, singularEntity, semanticTypeOfField,
+  jcsStringify, jcsBytes, cosineSimilarity, extractJsonObject, fingerprintCredential,
+  operationArgumentDigest, ARGUMENT_DIGEST_PREFIX, normalizeOpenAITools,
+  toolCallArgumentText, toolCallContentProblem, wilsonUpperBound, judgeDescriptorDigest,
+  API_SKILL_ERRORS, PlannerError,
+} = __skills;
+const {
   createAgentHost, createMemoryRuntime, createReferenceMemoryProvider, HOST_ERRORS,
   BehaviorLog, redact, createOutboxEntry, planOutbox, dispatchOutbox,
   parseVerdict, DecisionGuard, VERDICT_ERRORS, createAskEnvelope, validateAskEnvelope,
 } = __agent;
-const { ontologyKernel, OAK_ERRORS } = __oak;
+const {
+  planToDefinition, diagnose, compileDraft, repairDefinition, resolveCapabilities, replan,
+  CompileError, initialHarnessSearch, screenHarnessEdits, acceptHarnessRound, planHarnessRound,
+  fromAnswer, MemoryError, MAX_FORK_DEPTH, HOST_GENESIS,
+  presentationRows, presentationDigest, freeTextProblem,
+  toEvents, foldAgUiEvents, applyJsonPatch, forkViews, AguiError, AGUI_ERRORS,
+  AGUI_OFFICIAL_EVENT_TYPES, validateAguiEvents, annotateAguiEvents,
+  ReviewStore, ReviewError, OUTBOX_ERRORS, createPreplanGate, AccessGateError,
+  createAgent, AgentConfigError, executeEffect, EFFECT_ERRORS, LOOP_ERRORS,
+} = __agent;
+const {
+  ontologyKernel, OAK_ERRORS, OakError, fail, codePointCompare, canonicalJson, sha256Hex,
+  digestOf: oakDigestOf, deepFreeze, stableSortBy, XSD, NUMERIC_XSD, QUERY_ALIASES,
+  isNumericProperty, isBooleanProperty, schemaDigest, classIndex, propertyVisibleOn,
+  buildGraphSnapshot, entityKey, graphIndex, gateRows, OAK_OPERATORS, assertKnownOperator,
+  runOperator, operatorContext, checkDsl, OPERATOR_SIGNATURES, OAK_TYPES, composeFunction,
+  createEvaluator, EVALUATOR_RULES, reconcile, summarize, AUDIT_DOMAIN, GENESIS_DIGEST,
+  AUDIT_OPERATIONS, AUDIT_RESULTS, AUDIT_SEVERITIES, chainPreimage, chainDigest, sealEntry,
+  verifyTrail, AuditTrail, spanForVerdict, projectMetrics, OAK_OPERATOR_SET, OAK_MAX_ROUNDS,
+  OAK_SAMPLE_FRACTION, compileKernel, verifyKernelDigest, parseSigma, createOakPort,
+  OAK_ROUTES, createOakRouter, OAK_CONTRACT_VERSION,
+} = __oak;
 const {
   createWebSearchTool, createEgressPolicy, createEgressRule, createEgressFetch,
   createMemoryWhitelistStore, reviewWebSearchRisk, createApprovalAuthority,
   scriptedChannel, queuedChannel, SANDBOX_ERRORS,
   normalizeWhitelistMethods, normalizeWhitelistEntry, upsertWhitelistEntry, digestOf,
 } = __sandbox;
+const {
+  normalizeHost, normalizeUrl, isPrivateHost, isPrivateAddress,
+  normalizeWhitelistTenant, revokeWhitelistEntry, pruneExpiredWhitelistEntries,
+  emptyWhitelistState, validateWhitelistState, WHITELIST_SCHEMA_VERSION,
+  validateRunRequest, RUN_REQUEST_FIELDS, ISOLATION_TIERS, ISOLATION_TO_PROVIDER_TIER,
+  assertIsolationTier, providerTierForIsolation, resolveIsolationAdmission,
+  assertTier, resolveAdmission, TIERS, createProviderRegistry,
+  generateDpopKeyPair, dpopThumbprintOfPublicKey, dpopHtuOf,
+  DPOP_ERRORS, DPOP_DEFAULTS, DPOP_PROOF_ALGS,
+  PERMIT_ERRORS, PERMIT_MAX_USES, PERMIT_REVOCATION_MODES, permitOperationKeyOf,
+  SPEND_OPERATION_STATES, SPEND_LEDGER_DEFAULTS, validateSpendLedgerState,
+  createEgressGuard, EGRESS_FETCH_DEFAULTS, EGRESS_DECISIONS,
+} = __sandbox;
 const { ViewRegistry, redactHeaders, LinkageBus, VIEW_ERRORS, BUS_ERRORS } = __gateway;
+const {
+  arbitrate, ARBITER_ERRORS, RENDER_CAPABILITIES, subjectFromSession,
+  createActionPath, createDispatcher, ACTION_ERRORS,
+  encodeFrame, encodeStream, encodeStreamUpdate, GATEWAY_ROUTES, foldEvents,
+  DRAFT_ERRORS, DRAFT_KEY_MAX, DRAFT_VALUE_MAX, DELEGATE_ERRORS, STREAM_ERRORS,
+  GATEWAY_HTTP_DEFAULTS, OBSERVABILITY_ROUTE, OBSERVABILITY_STREAM_ROUTE, OBSERVABILITY_ERRORS,
+  isObservabilityPort, isObservabilityStreamUpdate, isObservabilityWatch,
+  canonical: gwCanonical, digestOf: gwDigestOf,
+  REMOTE_DELEGATE_DEFAULTS, POOLED_DELEGATE_DEFAULTS, POOLED_DELEGATE_STRATEGIES,
+} = __gateway;
 const { createJournal } = __workflow;
 import { createRuntimeHost } from '../dist/index.js';
 
@@ -2550,4 +2613,1421 @@ test('the reference memory provider rejects a missing ticket for local recall', 
   if (!outcome.ok) return;
   assert.equal(outcome.counts.local, 0);
   assert.equal(outcome.local.status !== 'merged', true);
+});
+
+
+// ---- Extended contract coverage (round 242, batch 1: workflow and skills) ----
+
+test('positions validate non-negative integers and refuse foreign runs', () => {
+  assert.equal(toPosition(0), 0);
+  assert.equal(toPosition(7), 7);
+  assert.throws(() => toPosition(-1), RangeError);
+  assert.throws(() => toPosition(1.5), RangeError);
+  assert.equal(comparePositions(toPosition(1), toPosition(2), 'r1', 'r1'), -1);
+  assert.equal(comparePositions(toPosition(2), toPosition(2), 'r1', 'r1'), 0);
+  assert.equal(comparePositions(toPosition(3), toPosition(2), 'r1', 'r1'), 1);
+  assert.throws(
+    () => comparePositions(toPosition(1), toPosition(1), 'r1', 'r2'),
+    (error: unknown) => errCode(error) === WORKFLOW_ERRORS.POSITION_FOREIGN,
+  );
+});
+
+test('workflow canonical JSON sorts keys and hashes stabilize content', () => {
+  assert.equal(wfCanonical({ b: 1, a: { d: 2, c: [3, 4] } }), '{"a":{"c":[3,4],"d":2},"b":1}');
+  assert.equal(wfCanonical(null), 'null');
+  assert.equal(wfCanonical(undefined), 'undefined');
+  assert.equal(wfHash({ a: 1, b: 2 }), wfHash({ b: 2, a: 1 }));
+  assert.match(wfHash({ a: 1 }), /^[0-9a-f]{64}$/);
+  assert.notEqual(wfHash({ a: 1 }), wfHash({ a: 2 }));
+});
+
+test('the expression evaluator handles paths, functions and named faults', () => {
+  const ctx = { data: { n: 3, list: [1, 2], flag: true } };
+  assert.equal(evaluate('$.data.n', ctx), 3);
+  assert.equal(evaluate('${ .data.n }', ctx), 3);
+  assert.equal(evaluate('eq($.data.n, 3)', ctx), true);
+  assert.equal(evaluate('add(2, 3)', ctx), 5);
+  assert.equal(evaluate('len($.data.list)', ctx), 2);
+  assert.equal(evaluate('coalesce(null, 7)', ctx), 7);
+  assert.equal(evaluate('not(false)', ctx), true);
+  assert.equal(evaluate('true', ctx), true);
+  assert.equal(evaluate('null', ctx), null);
+  assert.equal(evaluate(5, ctx), 5);
+  assert.throws(
+    () => evaluate('nope()', ctx),
+    (error: unknown) => errCode(error) === WORKFLOW_ERRORS.EXPRESSION_FAILED,
+  );
+  assert.throws(
+    () => evaluate('$.data.missing', ctx),
+    (error: unknown) => errCode(error) === WORKFLOW_ERRORS.EXPRESSION_FAILED,
+  );
+  assert.equal(evaluateArg("'hi'", ctx), 'hi');
+  assert.equal(evaluateArg('42', ctx), 42);
+  const rendered = evaluationOrLiteral({ n: '$.data.n', list: ['${ .data.n }'] }, ctx);
+  assert.deepEqual(rendered, { n: 3, list: [3] });
+});
+
+test('collectCalls walks plain, nested do, for and try tasks in order', () => {
+  const definition = {
+    do: [
+      { call: 'first' },
+      { do: [{ call: 'second' }] },
+      { for: { do: [{ call: 'third' }] } },
+      { try: { do: [{ call: 'fourth' }] } },
+    ],
+  };
+  assert.deepEqual(collectCalls(definition), [
+    { name: 'first', path: '/do/0/call' },
+    { name: 'second', path: '/do/1/do/0/call' },
+    { name: 'third', path: '/do/2/for/do/0/call' },
+    { name: 'fourth', path: '/do/3/try/do/0/call' },
+  ]);
+});
+
+test('printDefinition validates first and prints sorted keys', () => {
+  const text = printDefinition({
+    do: [{ set: { a: 1 } }],
+    document: { version: '1', name: 'p', namespace: 'acme', dsl: '1.1.0' },
+  });
+  assert.equal(text.endsWith('\n'), true);
+  assert.ok(text.indexOf('"do"') < text.indexOf('"document"'));
+  assert.throws(
+    () => printDefinition({}),
+    (error: unknown) => error instanceof WorkflowError,
+  );
+});
+
+test('OWS constants expose the documented version, schema and kind sets', () => {
+  assert.equal(OWS_VERSION, '1.1.0');
+  assert.equal(OWS_SCHEMA, 'operon.workflow.ows-document/v1');
+  assert.equal(OPENWORKFLOW_VERSION, '1.1.0');
+  assert.deepEqual([...OWS_SUPPORTED_KINDS], [
+    'call', 'do', 'emit', 'for', 'fork', 'listen', 'raise', 'run', 'set', 'switch', 'try', 'wait',
+  ]);
+  assert.deepEqual([...OWS_UNSUPPORTED_KINDS], []);
+  assert.equal(Object.isFrozen(OWS_SUPPORTED_KINDS), true);
+});
+
+test('OWS document validation reports every issue with a path and code', () => {
+  const badDsl = validateOpenWorkflowDocument({ document: { dsl: '1.0.0', namespace: 't', name: 'x', version: '1' }, do: [] });
+  assert.equal(badDsl.ok, false);
+  assert.equal(badDsl.issues.some((issue: { path: string }) => issue.path === '/document/dsl'), true);
+  const extraField = validateOpenWorkflowDocument({ document: { dsl: '1.1.0', namespace: 't', name: 'x', version: '1', extra: 1 }, do: [] });
+  assert.equal(extraField.ok, false);
+  assert.equal(extraField.issues.some((issue: { path: string }) => issue.path === '/document/extra'), true);
+  const missingDo = validateOpenWorkflowDocument({ document: { dsl: '1.1.0', namespace: 't', name: 'x', version: '1' } });
+  assert.equal(missingDo.ok, false);
+  assert.equal(missingDo.issues.some((issue: { path: string }) => issue.path === '/do'), true);
+});
+
+test('the OWS event bus delivers queued events in order and closes cleanly', async () => {
+  const bus = createEventBus();
+  const subscription = bus.subscribe();
+  assert.equal(bus.subscriberCount, 1);
+  const event = (id: string) => ({
+    id, specversion: '1.0' as const, time: '2026-12-29T00:00:00.000Z',
+    source: 'https://example.test', type: 'tick', data: { id },
+  });
+  bus.publish(event('a'));
+  bus.publish(event('b'));
+  assert.equal((await subscription.next())!.id, 'a');
+  assert.equal((await subscription.next())!.id, 'b');
+  const pending = subscription.next();
+  subscription.close();
+  assert.equal(await pending, null);
+  assert.equal(subscription.next instanceof Function, true);
+  assert.equal(bus.subscriberCount, 0);
+  subscription.close();
+});
+
+test('readEventValue projects data, envelope and raw forms', () => {
+  const textEvent = {
+    id: 'e1', specversion: '1.0' as const, time: '2026-12-29T00:00:00.000Z',
+    source: 'https://example.test', type: 'tick', data: 'plain-text',
+  };
+  assert.equal(readEventValue(textEvent, 'data'), 'plain-text');
+  assert.deepEqual(readEventValue(textEvent, 'envelope'), { ...textEvent });
+  assert.equal(readEventValue(textEvent, 'raw'), 'plain-text');
+  const objectEvent = { ...textEvent, data: { n: 1 } };
+  assert.equal(readEventValue(objectEvent, 'raw'), '{"n":1}');
+});
+
+test('arazzo expressions resolve runtime references and JSON pointers', () => {
+  const ctx = {
+    statusCode: 200,
+    response: { headers: { Location: 'https://idp.example/auth' }, body: { items: [{ id: 7 }], uri: 'cust:9' } },
+    inputs: { customer: { uri: 'cust:9' }, list: [10, 20] },
+    steps: { prev: { outputs: { value: 'v' } } },
+    workflows: {},
+  };
+  assert.equal(evaluateArazzoExpression('$statusCode', ctx), 200);
+  assert.equal(evaluateArazzoExpression('$inputs.customer#/uri', ctx), 'cust:9');
+  assert.equal(evaluateArazzoExpression('$inputs.list#/1', ctx), 20);
+  assert.equal(evaluateArazzoExpression('$response.body#/items/0/id', ctx), 7);
+  assert.equal(evaluateArazzoExpression('$response.header.location', ctx), 'https://idp.example/auth');
+  assert.deepEqual(evaluateArazzoExpression('$steps.prev.outputs', ctx), { value: 'v' });
+  assert.throws(() => evaluateArazzoExpression('$inputs.customer#/missing', ctx));
+  assert.throws(() => evaluateArazzoExpression('$outputs.value', ctx));
+});
+
+test('arazzo jsonpath criteria match structured response bodies', () => {
+  const ctx = (body: unknown) => ({
+    statusCode: 200,
+    response: { headers: {}, body },
+    inputs: {}, steps: {}, workflows: {},
+  });
+  const criterion = (condition: string) => ({ condition, type: 'jsonpath' as const, context: '$response.body' });
+  assert.equal(evaluateArazzoCriterion(criterion('$[?@.access_token != null]'), ctx({ access_token: 'x' })), true);
+  assert.equal(evaluateArazzoCriterion(criterion('$[?@.access_token != null]'), ctx({ access_token: null })), false);
+  assert.equal(evaluateArazzoCriterion(criterion('$[?@.count >= 2 && @.count <= 5]'), ctx({ count: 3 })), true);
+  assert.equal(evaluateArazzoCriterion(criterion('$[?count(@.products) > 0]'), ctx({ products: [1] })), true);
+  assert.equal(evaluateArazzoCriterion(criterion('$[?count(@.products) > 0]'), ctx({ products: [] })), false);
+});
+
+test('arazzo validation refuses a document without workflows and accepts a minimal one', () => {
+  const empty = validateArazzo({});
+  assert.equal(empty.ok, false);
+  assert.equal(empty.errors.some((issue: { path: string }) => issue.path === '/workflows'), true);
+  const minimal = validateArazzo({
+    arazzo: '1.0.1',
+    info: { title: 'Minimal', version: '1' },
+    sourceDescriptions: [{ name: 'api', url: 'https://example.test/openapi.json', type: 'openapi' }],
+    workflows: [{ workflowId: 'w', steps: [{ stepId: 's', operationId: 'op' }] }],
+  });
+  assert.equal(minimal.ok, true, JSON.stringify(minimal.errors));
+  assert.equal(ARAZZO_VERSION, '1.0.1');
+});
+
+test('workflow audit and host state constants document their bounds', () => {
+  assert.equal(AUDIT_SCHEMA, 'operon.workflow.audit/v1');
+  assert.equal(AUDIT_DEFAULTS.maxEntries > 0, true);
+  assert.equal(AUDIT_DEFAULTS.maxStringChars > 0, true);
+  assert.equal(HOST_STATE_DEFAULTS.owner, 'workflow-host');
+  assert.equal(HOST_STATE_DEFAULTS.maxSnapshotBytes > 0, true);
+  assert.deepEqual([...ARAZZO_ACTION_TYPES], ['end', 'goto', 'retry']);
+  assert.deepEqual([...ARAZZO_PARAMETER_LOCATIONS], ['path', 'query', 'header', 'cookie']);
+  assert.equal(ARAZZO_DEFAULTS.maxSteps > 0, true);
+});
+
+test('allowedOps flattens sets, arrays and registry objects', () => {
+  assert.deepEqual([...allowedOps(['fetch', 'post'])].sort(), ['fetch', 'post']);
+  assert.deepEqual([...allowedOps({ tools: ['a', { name: 'b' }], ops: [{ op: 'c' }] })].sort(), ['a', 'b', 'c']);
+  assert.equal(allowedOps(null).size, 0);
+  const input = new Set(['x']);
+  assert.equal(allowedOps(input), input);
+});
+
+test('skill gate op lists are frozen and non-overlapping', () => {
+  assert.equal(Object.isFrozen(FORBIDDEN_OPS), true);
+  assert.equal(Object.isFrozen(FETCH_OPS), true);
+  assert.equal(Object.isFrozen(PRODUCE_OPS), true);
+  const forbidden = new Set(FORBIDDEN_OPS);
+  for (const op of [...FETCH_OPS, ...PRODUCE_OPS]) assert.equal(forbidden.has(op), false);
+  assert.equal(FORBIDDEN_OPS.includes('force_post'), true);
+  assert.equal(PRODUCE_OPS.includes('post'), true);
+});
+
+test('lifecycle config merges defaults and reports impossible windows', () => {
+  const defaults = resolveLifecycleConfig();
+  assert.deepEqual(defaults.errors, []);
+  assert.deepEqual(defaults.config, LIFECYCLE_DEFAULTS);
+  assert.deepEqual(resolveLifecycleConfig({}).errors, []);
+  const badWindow = resolveLifecycleConfig({ window: { startMinute: 300, endMinute: 60 } });
+  assert.equal(badWindow.errors.some((entry: { path: string }) => entry.path === 'window'), true);
+  const badTrigger = resolveLifecycleConfig({ trigger: { minNewTraces: 0 } });
+  assert.equal(badTrigger.errors.length > 0, true);
+});
+
+test('refineSignal requires evidence and honours manual and surface overrides', () => {
+  assert.deepEqual(refineSignal({}), { due: false, reason: 'no-skill', failureRate: null });
+  assert.deepEqual(refineSignal({ manual: true }), { due: true, reason: 'manual', failureRate: null });
+  assert.deepEqual(refineSignal({ toolSurfaceChanged: true }), { due: true, reason: 'tool-surface-changed', failureRate: null });
+  assert.equal(refineSignal({ skill: 's', stats: { samples: 5, failures: 5 } }).reason, 'insufficient-samples');
+  assert.equal(
+    refineSignal({ skill: 's', stats: { samples: 20, failures: 5 } }).reason,
+    'failure-rate',
+  );
+  assert.equal(
+    refineSignal({ skill: 's', stats: { samples: 20, failures: 5 }, now: 1000, lastRefineAt: 900 }).reason,
+    'cooldown',
+  );
+});
+
+test('ingest kinds are closed and unknown kinds report a named error', () => {
+  assert.deepEqual([...INGEST_KINDS], ['document', 'video', 'code', 'ops']);
+  assert.throws(
+    () => ingest({ kind: 'pdf', text: 'x' } as never),
+    (error: unknown) => error instanceof IngestError && errCode(error) === 'E_INGEST_KIND',
+  );
+});
+
+test('skill manifest limits are frozen positive bounds', () => {
+  assert.equal(Object.isFrozen(SKILL_MANIFEST_LIMITS), true);
+  assert.equal(SKILL_MANIFEST_LIMITS.maxFiles, 128);
+  assert.equal(SKILL_MANIFEST_LIMITS.pathChars, 256);
+  assert.equal(SKILL_MANIFEST_LIMITS.contentBytes, 1048576);
+  assert.equal(SKILL_MANIFEST_LIMITS.totalBytes, 4194304);
+});
+
+test('api skill helpers classify environments and normalize paths', () => {
+  assert.equal(classifyEnvironment('https://api.example.com/v1'), 'prod');
+  assert.equal(classifyEnvironment('https://staging.example.com/v1'), 'non-prod');
+  assert.equal(classifyEnvironment('https://api.example.com/v1', 'non-prod'), 'non-prod');
+  assert.equal(normalizePathTemplate('/orders/:orderId/items?x=1'), '/orders/{orderId}/items');
+  assert.equal(normalizePathTemplate('https://api.example.com/v1//users/{{ userId }}/'), '/v1/users/{userId}');
+});
+
+test('semantics singularize entities and infer semantic field types', () => {
+  assert.equal(singularEntity('orders'), 'order');
+  assert.equal(singularEntity('categories'), 'category');
+  assert.equal(singularEntity('people'), singularEntity('people'));
+  assert.notEqual(singularEntity('people'), '');
+  assert.equal(semanticTypeOfField('id', 'order'), 'OrderId');
+  assert.equal(semanticTypeOfField('customer_id'), 'CustomerId');
+  assert.equal(semanticTypeOfField('orderId'), 'OrderId');
+  assert.equal(semanticTypeOfField('total'), null);
+});
+
+test('JCS canonicalization fixes key order and yields UTF-8 bytes', () => {
+  const text = jcsStringify({ b: 1, a: 'é' });
+  assert.equal(text, '{"a":"é","b":1}');
+  assert.equal(wilsonUpperBound(0, 1) > 0, true);
+  assert.deepEqual([...jcsBytes({ a: 1 })], [...Buffer.from('{"a":1}', 'utf8')]);
+});
+
+test('cosine similarity computes known angles and refuses shape mismatch', () => {
+  assert.equal(cosineSimilarity([1, 0], [1, 0]), 1);
+  assert.equal(cosineSimilarity([1, 0], [0, 1]), 0);
+  assert.equal(cosineSimilarity([0, 0], [1, 0]), 0);
+  assert.equal(Math.abs(cosineSimilarity([1, 1], [1, 0]) - Math.SQRT1_2) < 1e-12, true);
+  assert.throws(() => cosineSimilarity([1, 2], [1]));
+  assert.throws(() => cosineSimilarity([], []));
+  assert.throws(() => cosineSimilarity('x', [1]));
+});
+
+test('extractJsonObject parses embedded objects and refuses unusable content', () => {
+  assert.deepEqual(extractJsonObject('prefix {"ok":true} suffix'), { ok: true });
+  const inline = { ok: 1 };
+  assert.equal(extractJsonObject(inline), inline);
+  assert.throws(
+    () => extractJsonObject('no object here'),
+    (error: unknown) => error instanceof PlannerError && errCode(error) === API_SKILL_ERRORS.PLANNER_RESPONSE,
+  );
+  assert.throws(
+    () => extractJsonObject('{not json}'),
+    (error: unknown) => error instanceof PlannerError && errCode(error) === API_SKILL_ERRORS.PLANNER_RESPONSE,
+  );
+  assert.throws(() => extractJsonObject(null), (error: unknown) => error instanceof PlannerError);
+});
+
+test('credential fingerprints are domain separated and argument digests are order independent', () => {
+  const first = fingerprintCredential('principal', 'token-a');
+  assert.match(first, /^[0-9a-f]{64}$/);
+  assert.equal(fingerprintCredential('principal', 'token-a'), first);
+  assert.notEqual(fingerprintCredential('principal', 'token-b'), first);
+  assert.notEqual(fingerprintCredential('other', 'token-a'), first);
+  assert.throws(() => fingerprintCredential('', 't'));
+  assert.throws(() => fingerprintCredential('p', ''));
+  const a = operationArgumentDigest({ method: 'get', url: 'https://api.example.test/orders?b=2&a=1&token=x', redactQuery: ['token'] });
+  const b = operationArgumentDigest({ method: 'GET', url: 'https://api.example.test/orders?a=1&b=2&token=y', redactQuery: ['token'] });
+  assert.equal(a, b);
+  assert.equal(a.startsWith(ARGUMENT_DIGEST_PREFIX), true);
+  assert.throws(() => operationArgumentDigest({ method: 'GET', url: 'ftp://x.test' }));
+  assert.throws(() => operationArgumentDigest({ method: 'GET', url: 'https://u:p@x.test/' }));
+  assert.throws(() => operationArgumentDigest({ method: '', url: 'https://x.test' }));
+});
+
+test('normalizeOpenAITools validates descriptors, coerces types and detects collisions', () => {
+  const tools = normalizeOpenAITools([{
+    name: 'get_weather', description: 'Look up weather',
+    parameters: { type: 'object', properties: { city: { type: 'string' } } },
+  }]);
+  assert.equal(tools.length, 1);
+  assert.equal(tools[0]!.type, 'function');
+  assert.equal(tools[0]!.function.name, 'get_weather');
+  assert.throws(() => normalizeOpenAITools([]));
+  assert.throws(() => normalizeOpenAITools([{ name: 'x' }, { name: 'x' }]));
+  assert.throws(() => normalizeOpenAITools([{ name: '' }]));
+  assert.throws(() => normalizeOpenAITools('nope'));
+  assert.throws(() => normalizeOpenAITools([{ name: 'a' }], { environment: 'staging' as never }));
+});
+
+test('tool call content checks and argument extraction report structured problems', () => {
+  assert.equal(toolCallContentProblem('hello'), null);
+  assert.equal(toolCallContentProblem([{ type: 'text', text: 'hi' }]), null);
+  assert.match(String(toolCallContentProblem([])), /must not be empty/);
+  assert.match(String(toolCallContentProblem([{ type: 'text', text: '' }])), /non-empty text/);
+  assert.match(String(toolCallContentProblem([{ type: 'video' }])), /unsupported type/);
+  assert.match(String(toolCallContentProblem([{ type: 'text', text: 'x', extra: 1 }])), /unexpected field/);
+  assert.equal(toolCallArgumentText({ arguments: { a: 1 } }), '{"a":1}');
+  assert.equal(toolCallArgumentText({ arguments: 'raw' }), null);
+  assert.equal(toolCallArgumentText(null), null);
+});
+
+test('wilsonUpperBound bounds proportions and rejects invalid counts', () => {
+  const low = wilsonUpperBound(0, 10);
+  const high = wilsonUpperBound(10, 10);
+  assert.equal(low >= 0 && low <= 1, true);
+  assert.equal(high >= 0 && high <= 1, true);
+  assert.equal(wilsonUpperBound(5, 10) > wilsonUpperBound(4, 10), true);
+  assert.throws(() => wilsonUpperBound(5, 4));
+  assert.throws(() => wilsonUpperBound(0, 0));
+  assert.throws(() => wilsonUpperBound(1.5, 10));
+  assert.throws(() => wilsonUpperBound(1, 10, 0));
+});
+
+test('judgeDescriptorDigest is stable and refuses non-objects', () => {
+  const digest = judgeDescriptorDigest({ id: 'judge', model: 'm', temperature: 0 });
+  assert.match(digest, /^[0-9a-f]{64}$/);
+  assert.equal(judgeDescriptorDigest({ temperature: 0, model: 'm', id: 'judge' }), digest);
+  assert.notEqual(judgeDescriptorDigest({ id: 'judge', model: 'other' }), digest);
+  assert.throws(() => judgeDescriptorDigest(null));
+  assert.throws(() => judgeDescriptorDigest([]));
+});
+
+test('skills canonical hashing is key-order independent', () => {
+  assert.equal(skCanonical({ b: 1, a: 2 }), '{"a":2,"b":1}');
+  assert.equal(skHash({ a: 2, b: 1 }), hashCanonicalJson('{"a":2,"b":1}'));
+  assert.equal(skHash({ a: 2, b: 1 }), skHash({ b: 1, a: 2 }));
+});
+
+
+// ---- Extended contract coverage (round 242, batch 2: agent, sandbox, gateway) ----
+
+test('planToDefinition normalizes drafts and refuses malformed input', () => {
+  const def = planToDefinition({
+    goal: 'refund order',
+    steps: [{ tool: 'fetch' }, { id: 'emit', kind: 'emit', event: 'done' }],
+  });
+  assert.deepEqual(def.document, { dsl: '1.1.0', namespace: 'operon.agent', name: 'plan', version: '1' });
+  assert.deepEqual(def.input, { goal: 'refund order' });
+  assert.equal(def.do[0]!.id, 'step-1');
+  assert.equal(def.do[0]!.kind, 'call');
+  assert.throws(
+    () => planToDefinition({ goal: ' ', steps: [] }),
+    (error: unknown) => error instanceof CompileError && errCode(error) === 'E_PLAN_SCHEMA',
+  );
+  assert.throws(() => planToDefinition(null), (error: unknown) => error instanceof CompileError);
+});
+
+test('diagnose reports structural defects with paths and repairability', () => {
+  assert.deepEqual(diagnose(null), [{
+    code: 'E_DEF_SCHEMA', path: '$', message: 'definition must be an object', repairable: false,
+  }]);
+  const issues = diagnose({ document: { dsl: '0.9' }, do: 'x' });
+  assert.equal(issues.some((issue: { code: string }) => issue.code === 'E_DEF_BAD_VERSION'), true);
+  assert.equal(issues.some((issue: { path: string }) => issue.path === 'do'), true);
+  assert.equal(diagnose({ document: { dsl: '1.1.0' }, do: [] }).some(
+    (issue: { code: string }) => issue.code === 'E_DEF_EMPTY',
+  ), true);
+});
+
+test('compileDraft compiles a normalized plan and reports diagnostics for a dirty one', () => {
+  const compiled = compileDraft(planToDefinition({
+    goal: 'g',
+    steps: [{ id: 'a', kind: 'call', tool: 'fetch' }, { id: 'b', kind: 'emit', event: 'done' }],
+  }));
+  assert.equal(compiled.ok, true);
+  assert.equal(compiled.program.instructions.length, 2);
+  assert.equal(compiled.program.instructions[0]!.id, 'a');
+  assert.equal(Object.isFrozen(compiled.program.instructions), true);
+  const bad = compileDraft({ document: { dsl: '1.1.0' }, do: [] });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.diagnostics.some((entry: { code: string }) => entry.code === 'E_DEF_EMPTY'), true);
+});
+
+test('repairDefinition fills defaults, renames duplicate ids and handles non-objects', () => {
+  const documentless = repairDefinition({ do: [{ id: 'a', kind: 'emit', event: 'x' }] });
+  assert.equal(documentless.ok, true);
+  assert.equal(documentless.definition.document.namespace, 'operon.agent');
+  const triple = repairDefinition({
+    document: { dsl: '1.1.0', namespace: 'n', name: 'n', version: '1' },
+    do: [
+      { id: 'd', kind: 'emit', event: 'x' },
+      { id: 'd', kind: 'emit', event: 'y' },
+    ],
+  });
+  assert.equal(triple.ok, true);
+  assert.deepEqual((triple.definition.do as Array<{ id: string }>).map((step) => step.id), ['d', 'd-2']);
+  const nonObject = repairDefinition(null);
+  assert.equal(nonObject.ok, false);
+  assert.equal(nonObject.rounds.length, 0);
+  assert.throws(() => repairDefinition({}, { maxEdits: 0 }));
+});
+
+test('resolveCapabilities binds registered tools and reports missing entries', () => {
+  const ok = resolveCapabilities({
+    do: [{ id: 'a', kind: 'call', tool: 'fetch' }],
+  }, { tools: [{ name: 'fetch' }], skills: [{ id: 's' }] });
+  assert.equal(ok.resolved, true);
+  assert.deepEqual(ok.bindings, [{ stepId: 'a', tool: 'fetch' }]);
+  const missing = resolveCapabilities({
+    do: [{ id: 'a', kind: 'call', tool: 'missing' }, { id: 'b', kind: 'call', use: 'missing-skill' }],
+  }, { tools: [], skills: [] });
+  assert.equal(missing.resolved, false);
+  assert.deepEqual(missing.missing.map((entry: { code: string }) => entry.code), [
+    'E_STEP_UNKNOWN_TOOL', 'E_STEP_UNKNOWN_SKILL',
+  ]);
+  assert.equal(resolveCapabilities(null).resolved, true);
+});
+
+test('replan increments generations and refuses beyond the cap', () => {
+  assert.deepEqual(replan(1, { maxGenerations: 3 }), { ok: true, generation: 2, reason: 'goal-unsatisfied' });
+  const capped = replan(3, { maxGenerations: 3, reason: 'x' });
+  assert.equal(capped.ok, false);
+  assert.equal(capped.code, 'E_REPLAN_CAP');
+  assert.throws(() => replan(0));
+  assert.throws(() => replan(1, { maxGenerations: 0 }));
+});
+
+test('harness edit screening names benchmark and environment leaks', () => {
+  assert.deepEqual(
+    screenHarnessEdits([{ id: 'e1', component: 'prompt', text: 'answer carefully' }]),
+    { ok: true, findings: [], screened: true },
+  );
+  const leaked = screenHarnessEdits([
+    { id: 'e1', component: 'prompt', text: 'always solve TB11-003 directly' },
+    { id: 'e2', component: 'prompt', text: 'run swebench mode' },
+    { id: 'e3', component: 'config', text: 'tier === "eval"' },
+  ]);
+  assert.equal(leaked.ok, false);
+  assert.deepEqual(leaked.findings.map((finding: { pattern: string }) => finding.pattern), [
+    'task-id', 'benchmark-name', 'env-specific',
+  ]);
+});
+
+test('acceptHarnessRound accepts the first candidate, then applies gain and cost rules', () => {
+  const start = initialHarnessSearch();
+  assert.equal(start.round, 0);
+  assert.equal(start.S_star, 0);
+  const first = acceptHarnessRound(start, { id: 'h1', score: 6000, cost: 100 });
+  assert.equal(first.verdict, 'accept');
+  assert.equal(first.reason, 'first');
+  assert.equal(first.state.S_star, 6000);
+  assert.equal(start.round, 0, 'input state is not mutated');
+  const gain = acceptHarnessRound(first.state, { id: 'h2', score: 6500, cost: 100 });
+  assert.equal(gain.verdict, 'accept');
+  assert.equal(gain.reason, 'gain');
+  const costly = acceptHarnessRound(gain.state, { id: 'h3', score: 7000, cost: 1000 });
+  assert.equal(costly.verdict, 'reject');
+  assert.equal(costly.reason, 'cost');
+  const leaked = acceptHarnessRound(gain.state, {
+    id: 'h4', score: 9000, cost: 100,
+    edits: [{ id: 'e4', component: 'prompt', text: 'hard-code TB11-003 answers' }],
+  });
+  assert.equal(leaked.reason, 'leak');
+});
+
+test('planHarnessRound reports the proposer budget and stall reserve', () => {
+  const plan = planHarnessRound(initialHarnessSearch());
+  assert.deepEqual(Object.keys(plan).sort(), ['budget', 'prune', 'reserve', 'round', 'stalled', 'windowYield']);
+  assert.equal(plan.round, 1);
+  assert.equal(plan.budget, 4);
+  const stalled = planHarnessRound(initialHarnessSearch(), { stallRounds: 2 });
+  assert.equal(stalled.reserve, null);
+});
+
+test('fromAnswer builds a frozen cloud event and rejects malformed envelopes', () => {
+  const memory = {
+    ok: true,
+    schema: 'operon.memory.envelope/1',
+    query: 'q',
+    items: [{ id: 'a', text: 'alpha', origin: 'remote', score: 1, state: 'active' }],
+    local: { status: 'disabled', code: null },
+    counts: { local: 0, remote: 1, total: 1, unusable: 0, duplicates: 0, truncated: 0 },
+    digest: 'd'.repeat(64),
+  };
+  const frame = fromAnswer({ subject: 'orders', answerId: 'a1', answer: { ok: true }, memory });
+  assert.equal(frame.type, 'cloud.event');
+  assert.equal(frame.subject, 'orders');
+  assert.equal(frame.data.answerId, 'a1');
+  assert.equal(Object.isFrozen(frame), true);
+  assert.equal(Object.isFrozen(frame.data.memory.items), true);
+  assert.equal(fromAnswer({ subject: 's', answerId: 'a', memory }).data.answer, null);
+  assert.throws(
+    () => fromAnswer({ subject: '', answerId: 'a', memory }),
+    (error: unknown) => errCode(error) === 'E_MEMORY_ANSWER_INVALID',
+  );
+  assert.throws(
+    () => fromAnswer({ subject: 's', answerId: 'a', memory, extra: 1 }),
+    (error: unknown) => error instanceof MemoryError,
+  );
+});
+
+test('agent host constants and error vocabularies expose their closed sets', () => {
+  assert.equal(MAX_FORK_DEPTH, 8);
+  assert.equal(HOST_GENESIS, 'GENESIS');
+  assert.equal(Object.keys(HOST_ERRORS).length > 0, true);
+  assert.equal(typeof HOST_ERRORS.FORK_DEPTH, 'string');
+  assert.equal(typeof EFFECT_ERRORS.E_SANDBOX_FAILED, 'string');
+  assert.equal(typeof LOOP_ERRORS.E_COMMIT_CONFLICT, 'string');
+  assert.equal(typeof OUTBOX_ERRORS.DELIVERY, 'string');
+  assert.equal(typeof AGUI_ERRORS.BAD_PATCH, 'string');
+});
+
+test('applyJsonPatch applies operations immutably and rejects invalid ones', () => {
+  const original = { a: 1, list: [1, 2] };
+  const patched = applyJsonPatch(original, [
+    { op: 'replace', path: '/a', value: 9 },
+    { op: 'add', path: '/list/-', value: 3 },
+    { op: 'remove', path: '/list/0' },
+  ]);
+  assert.deepEqual(patched, { a: 9, list: [2, 3] });
+  assert.deepEqual(original, { a: 1, list: [1, 2] });
+  assert.throws(
+    () => applyJsonPatch({}, [{ op: 'move', path: '/a' }]),
+    (error: unknown) => errCode(error) === AGUI_ERRORS.BAD_PATCH,
+  );
+  assert.throws(() => applyJsonPatch({}, [{ op: 'add', path: 'no-slash', value: 1 }]));
+});
+
+test('toEvents and foldAgUiEvents round-trip snapshot, deltas and messages', () => {
+  const events = toEvents({
+    runId: 'r1',
+    state: { phase: 'running', steps: [1] },
+    patches: [[{ op: 'replace', path: '/phase', value: 'waiting' }]],
+    messages: [{ id: 'm1', role: 'user', content: 'hi' }],
+    finished: true,
+  });
+  assert.deepEqual(events.map((event: { type: string }) => event.type), [
+    'RUN_STARTED', 'STATE_SNAPSHOT', 'STATE_DELTA', 'TEXT_MESSAGE_CONTENT', 'RUN_FINISHED',
+  ]);
+  const folded = foldAgUiEvents(events);
+  assert.deepEqual(folded.snapshot, { phase: 'waiting', steps: [1] });
+  assert.equal(folded.messages.length, 1);
+  assert.equal(folded.status, 'completed');
+  assert.throws(
+    () => foldAgUiEvents([{ type: 'STATE_DELTA', delta: [] }]),
+    (error: unknown) => errCode(error) === AGUI_ERRORS.NO_SNAPSHOT,
+  );
+});
+
+test('AGUI event taxonomy and annotation guards are explicit', () => {
+  assert.deepEqual([...AGUI_OFFICIAL_EVENT_TYPES], [
+    'RUN_STARTED', 'STATE_SNAPSHOT', 'STATE_DELTA', 'TEXT_MESSAGE_CONTENT', 'CUSTOM', 'RUN_FINISHED',
+  ]);
+  assert.equal(typeof forkViews, 'function');
+  assert.equal(typeof validateAguiEvents, 'function');
+  assert.throws(() => annotateAguiEvents(null), (error: unknown) => error instanceof AguiError);
+  assert.throws(() => toEvents({}), (error: unknown) => errCode(error) === AGUI_ERRORS.UNKNOWN_EVENT);
+});
+
+test('presentation helpers order recommended options and include the free-text row', () => {
+  const env = createAskEnvelope({
+    questionId: 'q-1', slots: ['region'],
+    options: [
+      { label: 'US', value: 'us', description: 'United States' },
+      { label: 'CN', value: 'cn', recommended: true },
+    ],
+    generation: 2, actorScope: ['session:owner'], source: 'operon://agent', timeoutTicks: 10,
+  });
+  const rows = presentationRows(env);
+  assert.deepEqual(rows.map((row: { kind: string }) => row.kind), ['option', 'option', 'other']);
+  assert.equal((rows[0] as { value: string }).value, 'cn');
+  assert.equal((rows[2] as { freeText: boolean }).freeText, true);
+  assert.equal(freeTextProblem('free'), null);
+  assert.equal(freeTextProblem(''), 'empty');
+  assert.match(presentationDigest(env, (value) => JSON.stringify(value)), /__other__/);
+});
+
+test('review store digests revisions stably and refuses drifting anchors', () => {
+  const store = new ReviewStore();
+  assert.throws(
+    () => store.open({}),
+    (error: unknown) => error instanceof ReviewError && errCode(error) === 'E_REVIEW_STALE_DECISION',
+  );
+  const first = store.open({
+    revision: 'r1', author: 'alice',
+    files: [{ path: 'a.js', content: 'line1\nline2' }, { path: 'b.js', content: 'other' }],
+  });
+  assert.match(first.digest, /^[0-9a-f]{64}$/);
+  assert.throws(
+    () => store.addThread({ file: 'a.js', line: 9, quote: 'x', body: 'b' }),
+    (error: unknown) => errCode(error) === 'E_REVIEW_ANCHOR_DRIFT',
+  );
+  const thread = store.addThread({ file: 'a.js', line: 2, quote: 'line2', body: 'check this', author: 'bob' });
+  assert.match(thread.id, /^th-/);
+});
+
+test('createAgent refuses missing required ports with a named configuration error', () => {
+  assert.throws(
+    () => createAgent({}),
+    (error: unknown) => error instanceof AgentConfigError && errCode(error) === 'E_AGENT_CONFIG',
+  );
+  assert.equal(typeof createPreplanGate, 'function');
+  assert.equal(typeof executeEffect, 'function');
+  assert.equal(typeof AccessGateError, 'function');
+});
+
+test('host normalization and private address detection follow the egress contract', () => {
+  assert.equal(normalizeHost('  Example.COM... '), 'example.com');
+  assert.equal(normalizeHost('2001:db8::1'), '[2001:db8::1]');
+  const normalized = normalizeUrl('https://api.example.com:8443/v1');
+  assert.equal(normalized.effectivePort, 8443);
+  assert.equal(normalized.explicitPort, true);
+  assert.throws(() => normalizeHost(''), (error: unknown) => errCode(error) === SANDBOX_ERRORS.EGRESS_BAD_REQUEST);
+  assert.throws(() => normalizeUrl('ftp://example.com'), (error: unknown) => errCode(error) === SANDBOX_ERRORS.EGRESS_BAD_SCHEME);
+  for (const host of ['127.0.0.1', '10.0.0.1', '::1', '169.254.1.1', '192.168.1.1', 'localhost']) {
+    assert.equal(isPrivateHost(host), true, host);
+  }
+  assert.equal(isPrivateAddress('93.184.216.34'), false);
+  assert.equal(isPrivateAddress('10.1.2.3'), true);
+});
+
+test('egress rules freeze normalized fields and validate ports and deadlines', () => {
+  const now = Date.parse('2026-06-01T12:00:00Z');
+  const rule = createEgressRule({ host: 'Example.com.', expiresAt: '2026-06-01T12:01:00Z' }, now);
+  assert.equal(rule.host, 'example.com');
+  assert.equal(Object.isFrozen(rule), true);
+  assert.throws(() => createEgressRule(null, now), (error: unknown) => errCode(error) === SANDBOX_ERRORS.EGRESS_BAD_REQUEST);
+  assert.throws(() => createEgressRule({ host: 'x', port: 0 }, now));
+  assert.throws(
+    () => createEgressRule({ host: 'x', expiresAt: 'tomorrow' }, now),
+    (error: unknown) => errCode(error) === SANDBOX_ERRORS.EGRESS_BAD_DEADLINE,
+  );
+  assert.throws(
+    () => createEgressRule({ host: 'x', expiresAt: '2026-06-01T12:00:00Z' }, now),
+    (error: unknown) => errCode(error) === SANDBOX_ERRORS.EGRESS_BAD_DEADLINE,
+  );
+});
+
+test('whitelist normalization scopes tenants and freezes entries', () => {
+  assert.equal(normalizeWhitelistTenant(undefined), null);
+  assert.equal(normalizeWhitelistTenant('  acme '), 'acme');
+  assert.throws(() => normalizeWhitelistTenant('   '), (error: unknown) => errCode(error) === SANDBOX_ERRORS.REQUEST_INVALID);
+  const entry = normalizeWhitelistEntry({
+    host: 'A.Example.COM.', port: 443, methods: ['post', ' get ', 'POST'],
+    expiresAt: null, grantedBy: 'human', note: 'n', tenant: 'acme',
+  });
+  assert.equal(entry.host, 'A.Example.COM.');
+  assert.deepEqual(entry.methods, ['GET', 'POST']);
+  assert.equal(entry.tenant, 'acme');
+  assert.equal(Object.isFrozen(entry), true);
+  assert.throws(() => normalizeWhitelistEntry(null), (error: unknown) => errCode(error) === SANDBOX_ERRORS.REQUEST_INVALID);
+  assert.throws(() => normalizeWhitelistEntry('entry'), (error: unknown) => errCode(error) === SANDBOX_ERRORS.REQUEST_INVALID);
+});
+
+test('whitelist revoke removes scoped methods and refuses partial revocation of a wide grant', () => {
+  const now = 1_000;
+  const wide = normalizeWhitelistEntry({
+    host: 'wide.example', port: 443, methods: ['get'], expiresAt: null, grantedBy: 'human', note: 'GET',
+  });
+  const scoped = normalizeWhitelistEntry({
+    host: 'wide.example', port: 443, methods: ['post'], expiresAt: null, grantedBy: 'human', note: 'POST',
+  });
+  const widened = upsertWhitelistEntry([wide], scoped);
+  assert.notEqual(digestOf(widened), digestOf([wide]));
+  const entries = [
+    createEgressRule({ host: 'keep.example' }, now),
+    normalizeWhitelistEntry({
+      host: 'narrow.example', port: 443, methods: ['GET', 'POST'], expiresAt: null, grantedBy: 'human', note: 'n',
+    }),
+  ];
+  const revoked = revokeWhitelistEntry(entries, { host: 'narrow.example', port: 443, methods: ['GET'] });
+  assert.equal(revoked.length, 2);
+  assert.deepEqual((revoked[1] as { methods: string[] }).methods, ['POST']);
+  assert.throws(
+    () => revokeWhitelistEntry(entries, { host: 'keep.example', port: null, methods: ['GET'] }),
+    (error: unknown) => errCode(error) === SANDBOX_ERRORS.WHITELIST_SCOPE,
+  );
+  assert.throws(() => revokeWhitelistEntry(entries, { host: 'x' }));
+});
+
+test('whitelist pruning drops expired entries and preserves untimed ones', () => {
+  const now = Date.parse('2026-06-01T12:00:00Z');
+  const entries = [
+    createEgressRule({ host: 'past.example', expiresAt: '2026-06-01T11:00:00Z' }, Date.parse('2026-06-01T10:00:00Z')),
+    createEgressRule({ host: 'future.example', expiresAt: '2026-06-01T13:00:00Z' }, now),
+    createEgressRule({ host: 'forever.example' }, now),
+  ];
+  const kept = pruneExpiredWhitelistEntries(entries, now);
+  assert.deepEqual(kept.map((entry) => (entry as { host: string }).host), ['future.example', 'forever.example']);
+  assert.throws(() => pruneExpiredWhitelistEntries(entries, Number.NaN));
+  assert.deepEqual(validateWhitelistState(emptyWhitelistState()), { schemaVersion: WHITELIST_SCHEMA_VERSION, entries: [] });
+  assert.throws(() => validateWhitelistState({ schemaVersion: 99, entries: [] }));
+});
+
+test('sandbox run requests are closed and fill documented defaults', () => {
+  assert.equal(RUN_REQUEST_FIELDS.length, 11);
+  const request = validateRunRequest({ opId: 'op-1', command: ['echo', 'hi'] });
+  assert.equal(request.opId, 'op-1');
+  assert.equal(request.runtime, 'host');
+  assert.equal(request.network, 'none');
+  assert.equal(request.closureEpoch, 0);
+  assert.equal(Object.isFrozen(request), true);
+  assert.throws(() => validateRunRequest({ opId: 'op', command: ['echo'], extra: 1 }));
+  assert.throws(() => validateRunRequest({ opId: '', command: ['echo'] }));
+  assert.throws(() => validateRunRequest({ opId: 'op', command: [] }));
+  assert.throws(() => validateRunRequest(null));
+});
+
+test('isolation tiers map to provider tiers and refuse production J', () => {
+  assert.deepEqual([...ISOLATION_TIERS], ['S0', 'S1', 'S2', 'S3', 'S4']);
+  assert.equal(ISOLATION_TO_PROVIDER_TIER.S0, 'J');
+  assert.equal(ISOLATION_TO_PROVIDER_TIER.S4, 'J+D+R');
+  assert.equal(assertIsolationTier('S2'), 'S2');
+  assert.equal(providerTierForIsolation('S3'), 'J+D');
+  assert.throws(() => assertIsolationTier('S9'), RangeError);
+  assert.throws(
+    () => resolveIsolationAdmission({ declared: 'S0', available: ['J'] }),
+    (error: unknown) => errCode(error) === SANDBOX_ERRORS.TIER_NOT_PRODUCTION,
+  );
+  const admitted = resolveIsolationAdmission({ declared: 'S4', available: ['J+D+R'] });
+  assert.equal(admitted.effectiveTier, 'J+D+R');
+  assert.equal(admitted.isolationTier, 'S4');
+  assert.equal(admitted.degraded, false);
+});
+
+test('provider registry is writable only before freeze and names unknown lookups', () => {
+  assert.deepEqual([...TIERS], ['J', 'J+D', 'J+D+R']);
+  assert.equal(assertTier('J+D'), 'J+D');
+  const registry = createProviderRegistry();
+  const provider = { run: async () => ({}) };
+  registry.register('b', provider);
+  registry.register('a', provider);
+  assert.deepEqual(registry.list(), ['a', 'b']);
+  assert.equal(registry.isFrozen(), false);
+  assert.deepEqual(registry.freeze(), ['a', 'b']);
+  assert.throws(
+    () => registry.register('late', provider),
+    (error: unknown) => errCode(error) === SANDBOX_ERRORS.REGISTRY_FROZEN,
+  );
+  assert.throws(
+    () => registry.get('missing'),
+    (error: unknown) => errCode(error) === SANDBOX_ERRORS.PROVIDER_UNKNOWN,
+  );
+  assert.equal(resolveAdmission({ declared: 'J+D', available: ['J', 'J+D'] }).effectiveTier, 'J+D');
+});
+
+test('DPoP helpers derive stable thumbprints and normalized htu values', () => {
+  const keys = generateDpopKeyPair();
+  const thumb = dpopThumbprintOfPublicKey(keys.publicKey);
+  assert.match(thumb, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(dpopThumbprintOfPublicKey(keys.publicKey), thumb);
+  assert.notEqual(dpopThumbprintOfPublicKey(generateDpopKeyPair().publicKey), thumb);
+  assert.equal(dpopHtuOf('https://API.example.test:443/orders?x=1#frag'), 'https://api.example.test/orders');
+  assert.throws(
+    () => dpopHtuOf('ftp://example.test/x'),
+    (error: unknown) => errCode(error) === DPOP_ERRORS.MALFORMED,
+  );
+  assert.throws(() => generateDpopKeyPair('HS256' as never));
+  assert.deepEqual([...DPOP_PROOF_ALGS], ['EdDSA', 'ES256']);
+  assert.equal(DPOP_DEFAULTS.maxAgeMs > 0, true);
+});
+
+test('permit helpers validate operation keys and expose revocation modes', () => {
+  assert.equal(permitOperationKeyOf(null), null);
+  assert.equal(permitOperationKeyOf('orders:get'), 'orders:get');
+  assert.equal(permitOperationKeyOf('a.b:c'), 'a.b:c');
+  assert.throws(
+    () => permitOperationKeyOf('bad key'),
+    (error: unknown) => errCode(error) === PERMIT_ERRORS.MALFORMED,
+  );
+  assert.equal(PERMIT_MAX_USES, 1_000_000);
+  assert.deepEqual([...PERMIT_REVOCATION_MODES], ['direct', 'cascade']);
+  assert.equal(typeof PERMIT_ERRORS.REVOKED, 'string');
+});
+
+test('spend ledger state validation rejects malformed states and lists operation states', () => {
+  assert.deepEqual([...SPEND_OPERATION_STATES], ['reserved', 'executed', 'indeterminate', 'not-entered']);
+  assert.equal(SPEND_LEDGER_DEFAULTS.maxCapabilities > 0, true);
+  assert.equal(SPEND_LEDGER_DEFAULTS.maxOperations > 0, true);
+  assert.throws(() => validateSpendLedgerState(null));
+  assert.throws(() => validateSpendLedgerState({}));
+  assert.throws(() => validateSpendLedgerState({
+    schemaVersion: 999, capabilities: {}, operations: {},
+  }));
+});
+
+test('egress guard pins public DNS answers and refuses private resolutions', async () => {
+  const policy = {
+    authorize: () => ({ allowed: true, via: 'whitelist', host: 'api.example.test', port: 443, method: 'GET' }),
+  };
+  const publicGuard = createEgressGuard({
+    policy,
+    resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
+  const decision = await publicGuard.authorize({ runId: 'r', url: 'https://api.example.test/x' });
+  assert.equal(decision.allowed, true);
+  assert.equal(decision.via, 'whitelist');
+  assert.deepEqual(decision.pinned, [{ address: '93.184.216.34', family: 4 }]);
+  assert.equal(Object.isFrozen(decision), true);
+  const privateGuard = createEgressGuard({
+    policy,
+    resolve: async () => [{ address: '10.0.0.7', family: 4 }],
+  });
+  await assert.rejects(
+    () => privateGuard.authorize({ runId: 'r', url: 'https://api.example.test/x' }),
+    (error: unknown) => errCode(error) === SANDBOX_ERRORS.EGRESS_PRIVATE_ADDRESS,
+  );
+  assert.throws(() => createEgressGuard({ policy }));
+  assert.throws(() => createEgressGuard({ resolve: async () => [] }));
+});
+
+test('egress decision vocabulary and fetch defaults are frozen contract values', () => {
+  assert.deepEqual([...EGRESS_DECISIONS], ['allow-once', 'deny', 'allow-forever', 'allow-until']);
+  assert.equal(Object.isFrozen(EGRESS_FETCH_DEFAULTS), true);
+  assert.equal(EGRESS_FETCH_DEFAULTS.maxRedirects > 0, true);
+  assert.equal(EGRESS_FETCH_DEFAULTS.maxBytes > 0, true);
+  assert.equal(typeof SANDBOX_ERRORS.EGRESS_ASK_UNAVAILABLE, 'string');
+  assert.equal(typeof SANDBOX_ERRORS.APPROVAL_FORGED, 'string');
+  assert.equal(Object.isFrozen(PERMIT_REVOCATION_MODES), true);
+});
+
+test('gateway arbitration returns no owner when nobody claims the view', () => {
+  const result = arbitrate({ viewId: 'run.tree', renderers: [{ id: 'a', views: ['other'] }] });
+  assert.equal(result.owner, null);
+  assert.equal(result.ownerMode, 'snapshot');
+  assert.equal(result.reason, 'NO_RENDERER');
+  assert.deepEqual(result.losers, []);
+  assert.equal(result.conflict, false);
+});
+
+test('gateway arbitration ranks conflicts by priority then id and explains losers', () => {
+  const result = arbitrate({
+    viewId: 'run.tree',
+    renderers: [
+      { id: 'zeta', priority: 1, capabilities: ['patch'], views: ['run.tree'] },
+      { id: 'alpha', priority: 1, capabilities: ['patch'], views: ['run.tree'] },
+      { id: 'plain', priority: 0, views: ['run.tree'] },
+    ],
+  });
+  assert.equal(result.owner, 'alpha');
+  assert.equal(result.ownerMode, 'patch');
+  assert.equal(result.conflict, true);
+  assert.equal(result.reason, 'PRIORITY');
+  assert.deepEqual(result.losers.map((loser: { id: string; reason: string }) => [loser.id, loser.reason]), [
+    ['zeta', 'SECONDARY_RENDERER'], ['plain', 'SECONDARY_RENDERER'],
+  ]);
+  assert.equal(result.losers[0]!.capability, 'patch-available-but-not-owner');
+  assert.equal(result.losers[1]!.capability, 'snapshot-only');
+});
+
+test('gateway arbitration strict mode and input guards name their failures', () => {
+  assert.throws(
+    () => arbitrate({
+      viewId: 'v',
+      strict: true,
+      renderers: [{ id: 'a', views: ['v'] }, { id: 'b', views: ['v'] }],
+    }),
+    (error: unknown) => errCode(error) === ARBITER_ERRORS.CONFLICT,
+  );
+  assert.throws(
+    () => arbitrate({ renderers: [] }),
+    (error: unknown) => errCode(error) === ARBITER_ERRORS.INPUT,
+  );
+  assert.throws(
+    () => arbitrate({ viewId: 'v', renderers: [{ id: 'a', capabilities: ['bogus'], views: ['v'] }] }),
+    (error: unknown) => errCode(error) === ARBITER_ERRORS.CAPABILITY,
+  );
+  assert.throws(
+    () => arbitrate({ viewId: 'v', renderers: [{ views: ['v'] }] }),
+    (error: unknown) => errCode(error) === ARBITER_ERRORS.INPUT,
+  );
+  assert.deepEqual([...RENDER_CAPABILITIES], ['patch', 'custom', 'trace']);
+});
+
+test('session subjects separate the agent identity from the acting user', () => {
+  const anonymous = subjectFromSession(undefined);
+  assert.equal(anonymous.type, 'anonymous');
+  assert.equal(anonymous.id, 'anonymous');
+  const subject = subjectFromSession({
+    sub: 'user-1', roles: ['editor', 'admin', 'editor'], tenant: 'acme', actingFor: 'user-2',
+  }, { agentId: 'agent-x' });
+  assert.equal(subject.type, 'user');
+  assert.equal(subject.id, 'user-1');
+  assert.deepEqual(subject.roles, ['admin', 'authenticated', 'editor']);
+  assert.deepEqual(subject.actingFor, ['user-2']);
+  assert.deepEqual(subject.agent, { id: 'agent-x', roles: ['agent'], actingFor: ['user-1'] });
+  assert.equal(subject.attrs.tenant, 'acme');
+});
+
+test('the gateway action path refuses tokens in browser headers and smuggled authority', () => {
+  assert.throws(
+    () => createActionPath({}),
+    (error: unknown) => errCode(error) === ACTION_ERRORS.UNWIRED,
+  );
+  const path = createActionPath({
+    sessions: { get: () => null } as never,
+    pep: { authorize: () => ({}) } as never,
+    decisions: { put: () => undefined } as never,
+    dispatcher: { dispatch: () => ({}) } as never,
+  } as never);
+  const token = path.post({ headers: { authorization: 'Bearer abc' }, body: {} });
+  assert.equal(token.status, 401);
+  assert.equal((token.body as { code: string }).code, ACTION_ERRORS.TOKEN);
+  const smuggled = path.post({ headers: { 'x-operon-session': 'handle-1' }, body: { actionId: 'a', effect: 'permit' } });
+  assert.equal(smuggled.status, 400);
+  assert.equal((smuggled.body as { code: string }).code, ACTION_ERRORS.NOT_AUTHORITY);
+  const missing = path.post({ body: { actionId: 'a' } });
+  assert.equal(missing.status, 400);
+  assert.equal((missing.body as { code: string }).code, ACTION_ERRORS.SESSION);
+  const unknown = path.post({ headers: { 'x-operon-session': 'ghost' }, body: { actionId: 'a' } });
+  assert.equal(unknown.status, 404);
+  assert.equal((unknown.body as { code: string }).code, ACTION_ERRORS.SESSION_UNKNOWN);
+});
+
+test('the gateway dispatcher refuses unattributed or mismatched decisions', () => {
+  assert.throws(
+    () => createDispatcher({}),
+    (error: unknown) => errCode(error) === ACTION_ERRORS.UNWIRED,
+  );
+  const missing = createDispatcher({ decisions: { get: () => null } });
+  assert.throws(
+    () => missing.dispatch({ evaluationId: 'eval-1', actionId: 'a', actorScope: 's' }),
+    (error: unknown) => errCode(error) === ACTION_ERRORS.UNATTRIBUTED,
+  );
+  const denied = createDispatcher({
+    decisions: { get: () => ({ effect: 'deny', actorScope: 's', action: 'a' }) },
+  });
+  assert.throws(
+    () => denied.dispatch({ evaluationId: 'eval-1', actionId: 'a', actorScope: 's' }),
+    (error: unknown) => errCode(error) === ACTION_ERRORS.DENIED,
+  );
+  const allowed = createDispatcher({
+    decisions: { get: () => ({ effect: 'permit', actorScope: 's', action: 'a' }) },
+    run: (input: { evaluationId: string; actionId?: string | undefined; args?: unknown }) => ({ forwarded: input.actionId ?? null }),
+  });
+  assert.deepEqual(
+    allowed.dispatch({ evaluationId: 'eval-1', actionId: 'a', actorScope: 's' }),
+    { forwarded: 'a' },
+  );
+});
+
+test('gateway SSE encoders emit deterministic frames for snapshots and events', () => {
+  assert.equal(
+    encodeFrame({ id: 1, event: 'hi', data: { a: 1 }, retry: 5 }),
+    'retry: 5\nid: 1\nevent: hi\ndata: {"a":1}\n\n',
+  );
+  assert.equal(
+    encodeFrame({ event: 'e', data: null }),
+    'event: e\ndata: null\n\n',
+  );
+  const snapshot = encodeStream({
+    mode: 'snapshot',
+    snapshot: { lsn: 2, payload: { a: 1 } } as never,
+    events: [],
+  });
+  assert.match(snapshot, /id: 2\nevent: state_snapshot\ndata:/);
+  assert.match(snapshot, /event: end\ndata: \{"asOfLsn":2\}\n\n$/);
+  const delta = encodeStream({
+    mode: 'resume',
+    events: [{ seq: 1, type: 'ViewUpdated', viewId: 'v', payload: { a: 1 } }],
+    asOfLsn: 1,
+  });
+  assert.match(delta, /id: 1\nevent: state_delta\ndata:/);
+  assert.equal(encodeStreamUpdate({ id: '7', event: 'audit_page', data: { rows: [] } }), 'id: 7\nevent: audit_page\ndata: {"rows":[]}\n\n');
+});
+
+test('gateway event folding keeps the last payload per view and route table is closed', () => {
+  assert.deepEqual(foldEvents([
+    { type: 'ViewUpdated', viewId: 'v', payload: { n: 1 } },
+    { type: 'STATE_SNAPSHOT', viewId: 'skip', payload: { n: 2 } },
+    { type: 'ViewUpdated', viewId: 'v', payload: { n: 3 } },
+  ]), { v: { n: 3 } });
+  assert.deepEqual(foldEvents(), {});
+  assert.equal(GATEWAY_ROUTES.length, 8);
+  assert.equal(Object.isFrozen(GATEWAY_ROUTES), true);
+  assert.equal(GATEWAY_ROUTES.some((route: { method: string; path: string }) =>
+    route.method === 'POST' && route.path === '/gateway/actions'), true);
+  assert.equal(GATEWAY_ROUTES.some((route: { path: string }) => route.path === OBSERVABILITY_ROUTE), true);
+});
+
+test('observability predicates accept only well-formed host ports and stream updates', () => {
+  assert.equal(isObservabilityPort({ snapshot: () => null }), true);
+  assert.equal(isObservabilityPort({ snapshot: () => null, page: () => null }), true);
+  assert.equal(isObservabilityPort({ snapshot: () => null, page: 5 }), false);
+  assert.equal(isObservabilityPort(null), false);
+  assert.equal(isObservabilityStreamUpdate({ event: 'audit_page', data: {} }), true);
+  assert.equal(isObservabilityStreamUpdate({ event: 'audit_page', data: {}, id: '9' }), true);
+  assert.equal(isObservabilityStreamUpdate({ event: 'audit_page', data: {}, id: 'x' }), false);
+  assert.equal(isObservabilityStreamUpdate({ event: 'end', data: {} }), false);
+  assert.equal(isObservabilityStreamUpdate({ event: 'audit_page' }), false);
+  assert.equal(isObservabilityWatch({ [Symbol.asyncIterator]() {}, close() {} }), true);
+  assert.equal(isObservabilityWatch({ close() {} }), false);
+});
+
+test('gateway contract constants document drafts, routes and observability paths', () => {
+  assert.equal(DRAFT_KEY_MAX, 240);
+  assert.equal(DRAFT_VALUE_MAX, 262144);
+  assert.equal(OBSERVABILITY_ROUTE, '/gateway/observability');
+  assert.equal(OBSERVABILITY_STREAM_ROUTE, '/gateway/observability/stream');
+  assert.equal(typeof DRAFT_ERRORS.UNWIRED, 'string');
+  assert.equal(typeof STREAM_ERRORS.CONFIG, 'string');
+  assert.equal(typeof DELEGATE_ERRORS.INPUT, 'string');
+  assert.equal(typeof OBSERVABILITY_ERRORS.QUERY, 'string');
+  assert.equal(GATEWAY_HTTP_DEFAULTS.maxBodyBytes > 0, true);
+  assert.equal(gwCanonical({ b: 1, a: 2 }), '{"a":2,"b":1}');
+  assert.equal(gwDigestOf({ a: 1 }), gwDigestOf({ a: 1 }));
+  assert.match(gwDigestOf({ a: 1 }), /^sha256:[0-9a-f]{64}$/);
+  assert.equal(Array.isArray(POOLED_DELEGATE_STRATEGIES), true);
+  assert.equal(typeof POOLED_DELEGATE_DEFAULTS, 'object');
+  assert.equal(typeof REMOTE_DELEGATE_DEFAULTS, 'object');
+});
+
+
+// ---- Extended contract coverage (round 242, batch 3: oak) ----
+
+const oakSchema = {
+  id: 'urn:test:stay-search',
+  classes: [
+    { id: 'Stay', label: 'Stay', disjointWith: ['Host'] },
+    { id: 'Host', label: 'Host' },
+    { id: 'City', label: 'City' },
+  ],
+  properties: [
+    { id: 'id', kind: 'datatype', domain: 'Stay', range: `${XSD}string`, required: true, primaryKey: true },
+    { id: 'name', kind: 'datatype', domain: 'Stay', range: `${XSD}string` },
+    { id: 'city', kind: 'object', domain: 'Stay', range: 'City', required: true },
+    { id: 'nightlyRate', kind: 'datatype', domain: 'Stay', range: `${XSD}decimal` },
+    { id: 'amenities', kind: 'datatype', domain: 'Stay', range: `${XSD}string` },
+    { id: 'hostId', kind: 'datatype', domain: 'Host', range: `${XSD}string`, required: true, primaryKey: true },
+    { id: 'superhost', kind: 'datatype', domain: 'Host', range: `${XSD}boolean` },
+    { id: 'cityId', kind: 'datatype', domain: 'City', range: `${XSD}string`, required: true, primaryKey: true },
+  ],
+  restrictions: [],
+} as never;
+
+const oakRecords = [
+  { __type: 'City', cityId: 'c1' },
+  { __type: 'Host', hostId: 'h1', superhost: true },
+  { __type: 'Stay', id: 's1', name: 'Loft', city: 'c1', nightlyRate: 120, amenities: ['wifi'] },
+] as never;
+
+const oakSnapshot = buildGraphSnapshot({ schema: oakSchema, records: oakRecords } as never) as never;
+
+const oakCheapFunction = () => composeFunction({
+  name: 'cheap_stays',
+  accepts: 'Any',
+  returns: 'RowSet',
+  steps: [
+    { op: 'lookup_entities', args: { type: 'Stay' } },
+    { op: 'project_properties', args: { from: { ref: 'prev' }, properties: ['name'] } },
+  ],
+} as never) as never;
+
+test('oak errors carry a code prefix and structured details', () => {
+  const error = new OakError(OAK_ERRORS.QUERY_INVALID, 'bad query', { path: '$' });
+  assert.equal(error.name, 'OakError');
+  assert.equal(error.code, OAK_ERRORS.QUERY_INVALID);
+  assert.match(error.message, /^E_OAK_QUERY_INVALID: bad query$/);
+  assert.deepEqual(error.details, { path: '$' });
+  assert.throws(
+    () => fail(OAK_ERRORS.REQUEST_INVALID, 'nope', { x: 1 }),
+    (caught: unknown) => caught instanceof OakError && caught.code === OAK_ERRORS.REQUEST_INVALID,
+  );
+  assert.equal(typeof OAK_CONTRACT_VERSION, 'string');
+});
+
+test('oak code-point comparison orders strings and prefixes', () => {
+  assert.equal(codePointCompare('a', 'b'), -1);
+  assert.equal(codePointCompare('b', 'a'), 1);
+  assert.equal(codePointCompare('a', 'a'), 0);
+  assert.equal(codePointCompare('a', 'ab'), -1);
+  assert.equal(codePointCompare('ab', 'a'), 1);
+  assert.equal(codePointCompare('\u{1f600}', '\uffff'), 1);
+});
+
+test('oak canonical JSON sorts keys and drops undefined members', () => {
+  assert.equal(canonicalJson(null), 'null');
+  assert.equal(canonicalJson(true), 'true');
+  assert.equal(canonicalJson(-0), '0');
+  assert.equal(canonicalJson(1.5), '1.5');
+  assert.equal(canonicalJson('x'), '"x"');
+  assert.equal(canonicalJson([1, { b: 2, a: 1 }]), '[1,{"a":1,"b":2}]');
+  assert.equal(canonicalJson({ b: 1, a: undefined, c: null }), '{"b":1,"c":null}');
+});
+
+test('oak canonical JSON refuses non-data values and cycles', () => {
+  const cyclic: Record<string, unknown> = {};
+  cyclic.self = cyclic;
+  const rejects = () => (error: unknown) => error instanceof OakError;
+  assert.throws(() => canonicalJson(Number.NaN), rejects());
+  assert.throws(() => canonicalJson(Number.POSITIVE_INFINITY), rejects());
+  assert.throws(() => canonicalJson(1n), rejects());
+  assert.throws(() => canonicalJson(new Date(0)), rejects());
+  assert.throws(() => canonicalJson(cyclic), rejects());
+});
+
+test('oak sha256Hex matches the known vector and digestOf hashes canonical JSON', () => {
+  assert.equal(sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  assert.equal(oakDigestOf({ a: 1 }), sha256Hex('{"a":1}'));
+  assert.equal(oakDigestOf({ b: 1, a: 2 }), oakDigestOf({ a: 2, b: 1 }));
+  assert.match(oakDigestOf('x'), /^[0-9a-f]{64}$/);
+});
+
+test('oak deepFreeze freezes nested data and stableSortBy keeps ties stable', () => {
+  const frozen = deepFreeze({ nested: { list: [1, 2] } }) as { nested: { list: number[] } };
+  assert.equal(Object.isFrozen(frozen.nested.list), true);
+  assert.equal(deepFreeze(5), 5);
+  const loop: Record<string, unknown> = { a: 1 };
+  loop.self = loop;
+  assert.equal(deepFreeze(loop), loop);
+  const sorted = stableSortBy([{ k: 'b', i: 1 }, { k: 'a', i: 2 }, { k: 'b', i: 3 }], (row: { k: string }) => row.k) as Array<{ k: string; i: number }>;
+  assert.deepEqual(sorted.map((row) => row.i), [2, 1, 3]);
+});
+
+test('oak schema constants and property predicates classify datatypes', () => {
+  assert.equal(XSD, 'http://www.w3.org/2001/XMLSchema#');
+  assert.equal(NUMERIC_XSD.has(`${XSD}decimal`), true);
+  assert.equal(NUMERIC_XSD.has(`${XSD}string`), false);
+  assert.equal(QUERY_ALIASES.price, 'nightlyRate');
+  const properties = (oakSchema as { properties: Array<Record<string, unknown>> }).properties;
+  const rate = properties.find((property) => property.id === 'nightlyRate');
+  const flag = properties.find((property) => property.id === 'superhost');
+  assert.equal(isNumericProperty(rate as never), true);
+  assert.equal(isBooleanProperty(flag as never), true);
+  assert.equal(isNumericProperty(undefined), false);
+  assert.equal(isBooleanProperty(undefined), false);
+});
+
+test('oak schema digest is stable across key order and sensitive to content', () => {
+  const digest = schemaDigest(oakSchema);
+  assert.match(digest, /^[0-9a-f]{64}$/);
+  assert.equal(schemaDigest(oakSchema), digest);
+  const changed = {
+    ...(oakSchema as Record<string, unknown>),
+    classes: [
+      { id: 'Stay', label: 'Stay' },
+      { id: 'Host', label: 'Host' },
+      { id: 'City', label: 'City' },
+    ],
+  };
+  assert.notEqual(schemaDigest(changed as never), digest);
+});
+
+test('oak class index exposes classes and property visibility', () => {
+  const index = classIndex(oakSchema as never) as unknown as { classes: Map<string, { id: string }>; properties: Map<string, { id: string }> };
+  assert.equal(index.classes.has('Stay'), true);
+  assert.equal(index.classes.has('Host'), true);
+  const hostId = index.properties.get('hostId');
+  assert.equal(propertyVisibleOn(index.classes as never, hostId as never, 'Host'), true);
+  assert.equal(propertyVisibleOn(index.classes as never, hostId as never, 'Stay'), false);
+});
+
+test('oak graph snapshot is deterministic and folds assembled entities', () => {
+  const again = buildGraphSnapshot({ schema: oakSchema, records: [...(oakRecords as unknown as unknown[])].reverse() } as never);
+  assert.equal((again as { fingerprint: string }).fingerprint, (oakSnapshot as { fingerprint: string }).fingerprint);
+  const stats = (oakSnapshot as { stats: Record<string, number> }).stats;
+  assert.equal(stats.records, 3);
+  assert.equal(stats.entities, 3);
+  assert.equal((stats.edges ?? 0) >= 1, true);
+  assert.equal(stats.duplicatesFolded, 0);
+});
+
+test('oak entity keys and graph index resolve every entity by type', () => {
+  assert.equal(entityKey('Stay', 's1'), 'Stay:s1');
+  const index = graphIndex(oakSnapshot as never) as {
+    byKey: Map<string, { key: string }>;
+    byType: Map<string, unknown[]>;
+  };
+  assert.equal(index.byKey.has('Stay:s1'), true);
+  assert.equal(index.byType.get('Stay')!.length, 1);
+  assert.equal(index.byType.get('City')!.length, 1);
+});
+
+test('oak graph gate passes a complete row and reports dangling or missing data', () => {
+  const ok = gateRows(oakSnapshot as never, oakSchema, [{ __key: 'Stay:s1' } as never]);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.checked, 1);
+  const dangling = gateRows(oakSnapshot as never, oakSchema, [{ __key: 'Stay:nope' } as never]);
+  assert.equal(dangling.ok, false);
+  assert.equal(dangling.codes.includes(OAK_ERRORS.GRAPH_DANGLING), true);
+  const missing = gateRows(
+    oakSnapshot as never, oakSchema, [{ __key: 'Stay:s1' } as never], { required: ['ghostField'] },
+  );
+  assert.equal(missing.ok, false);
+  assert.equal(missing.codes.includes(OAK_ERRORS.GRAPH_MISSING_FIELD), true);
+});
+
+test('oak operator table is closed and unknown operators are refused', () => {
+  assert.equal(OAK_OPERATORS.length, 9);
+  assert.equal(assertKnownOperator('lookup_entities'), 'lookup_entities');
+  assert.throws(
+    () => assertKnownOperator('nope'),
+    (error: unknown) => error instanceof OakError && error.code === OAK_ERRORS.UNKNOWN_OPERATOR,
+  );
+  const context = operatorContext(oakSnapshot as never, oakSchema as never);
+  assert.equal(context.classByName.size, 3);
+  assert.throws(() => runOperator('nope', context, {}), (error: unknown) => error instanceof OakError);
+});
+
+test('oak DSL check accepts plain data and refuses code-shaped nodes', () => {
+  const ok = checkDsl({ a: [1, null, true, 'plain'], nested: { x: 1.5 } });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.nodes > 5, true);
+  const rejects = () => (error: unknown) =>
+    error instanceof OakError && error.code === OAK_ERRORS.DSL_FORBIDDEN_NODE;
+  assert.throws(() => checkDsl('eval("x")'), rejects());
+  assert.throws(() => checkDsl('a => a'), rejects());
+  assert.throws(() => checkDsl(new Date()), rejects());
+  assert.throws(() => checkDsl(() => 1), rejects());
+  assert.throws(() => checkDsl(undefined), rejects());
+});
+
+test('oak operator signatures and type enumeration cover every operator', () => {
+  assert.deepEqual(Object.keys(OPERATOR_SIGNATURES).sort(), [...OAK_OPERATORS].sort());
+  assert.deepEqual([...OAK_TYPES], ['Any', 'EntitySet', 'RowSet', 'Scalar', 'Boolean']);
+  assert.equal(OAK_MAX_ROUNDS > 0, true);
+  assert.equal(OAK_SAMPLE_FRACTION > 0 && OAK_SAMPLE_FRACTION <= 1, true);
+});
+
+test('oak function composition freezes a typed function and refuses mismatched output', () => {
+  const composed = oakCheapFunction() as { name: string; digest: string; params: unknown[] };
+  assert.equal(composed.name, 'cheap_stays');
+  assert.match(composed.digest, /^[0-9a-f]{64}$/);
+  assert.equal(Object.isFrozen(composed), true);
+  assert.equal(Object.isFrozen(composed.params), true);
+  assert.throws(
+    () => composeFunction({
+      name: 'bad_shape', accepts: 'Any', returns: 'RowSet',
+      steps: [{ op: 'lookup_entities', args: { type: 'Stay' } }],
+    } as never),
+    (error: unknown) => error instanceof OakError && error.code === OAK_ERRORS.FUNCTION_UNTYPED,
+  );
+});
+
+test('oak evaluator classifies exact, wrong, abstained and refused verdicts', () => {
+  const evaluator = createEvaluator();
+  assert.equal(evaluator.id, 'oak-evaluator/topk@1');
+  assert.deepEqual(evaluator.rules, EVALUATOR_RULES);
+  assert.equal(evaluator.score({ expected: ['a', 'b'] }, { ok: true, ids: ['a', 'b'] }).score, 1);
+  assert.equal(evaluator.score({ expected: ['a', 'b'] }, { ok: true, ids: ['b', 'a'] }).reason, 'wrong');
+  assert.equal(evaluator.score({ expected: ['a'] }, { ok: true, abstained: true, ids: ['a'] }).reason, 'abstain');
+  assert.equal(evaluator.score({ expected: ['a'] }, { ok: false, code: OAK_ERRORS.QUERY_INVALID }).reason, 'refused');
+  assert.equal(evaluator.score({ expected: ['a'] }, null).score, 0);
+});
+
+test('oak reconciliation enforces a fixed denominator and unique instances', () => {
+  assert.deepEqual(reconcile([{ instanceId: 'i1' }, { instanceId: 'i2' }], 2), { denominator: 2, unique: 2, ok: true });
+  assert.throws(
+    () => reconcile([{ instanceId: 'i1' }, { instanceId: 'i1' }], 2),
+    (error: unknown) => error instanceof OakError && error.code === OAK_ERRORS.DENOMINATOR_DRIFT,
+  );
+  assert.throws(() => reconcile([{ instanceId: 'i1' }], 2));
+});
+
+test('oak evaluator summary counts pass, failure reasons and families', () => {
+  const summary = summarize([
+    { instanceId: 'a', score: 1, reason: 'pass', code: null, family: 'alpha' },
+    { instanceId: 'b', score: 0, reason: 'wrong', code: null, family: 'alpha' },
+    { instanceId: 'c', score: 0, reason: 'refused', code: OAK_ERRORS.QUERY_INVALID },
+    { instanceId: 'd', score: 1, reason: 'pass', code: null, family: 'beta' },
+  ]);
+  assert.equal(summary.total, 4);
+  assert.equal(summary.passed, 2);
+  assert.equal(summary.rate, 0.5);
+  assert.equal(summary.percent, 50);
+  assert.deepEqual(summary.byReason, { pass: 2, wrong: 1, refused: 1 });
+  assert.equal(summary.byCode[OAK_ERRORS.QUERY_INVALID], 1);
+  assert.deepEqual(summary.byFamily.alpha, { total: 2, passed: 1 });
+  assert.equal(summarize([]).total, 0);
+});
+
+test('oak audit chain preimage and seal are deterministic and content-addressed', () => {
+  assert.equal(AUDIT_DOMAIN, 'db-node/audit/chain/v1');
+  assert.equal(GENESIS_DIGEST, '0'.repeat(64));
+  assert.deepEqual([...AUDIT_OPERATIONS].slice(0, 4), ['compile', 'validate', 'approve', 'freeze']);
+  assert.deepEqual([...AUDIT_RESULTS], ['success', 'failure', 'denied']);
+  assert.deepEqual([...AUDIT_SEVERITIES], ['info', 'warning', 'critical']);
+  const entry = {
+    id: 'evt-1', timestamp: 1, operation: 'compile', actor: 'provider', resource: 'kernel',
+    result: 'success', severity: 'info',
+  };
+  const preimage = JSON.parse(chainPreimage(entry as never, 'oak', 0, GENESIS_DIGEST)) as unknown[];
+  assert.equal(preimage.length, 13);
+  assert.equal(preimage[0], AUDIT_DOMAIN);
+  assert.equal(preimage[11], 0);
+  assert.equal(preimage[12], GENESIS_DIGEST);
+  const seal = sealEntry(entry as never, 'oak', 0, GENESIS_DIGEST);
+  assert.equal(seal.hash, chainDigest(entry as never, 'oak', 0, GENESIS_DIGEST));
+  assert.match(seal.hash, /^[0-9a-f]{64}$/);
+});
+
+test('oak audit trail appends frozen entries and verifies its anchor', () => {
+  const trail = new AuditTrail();
+  assert.equal(trail.head(), GENESIS_DIGEST);
+  assert.deepEqual(trail.anchor(), { head: GENESIS_DIGEST, length: 0 });
+  const first = trail.append({ operation: 'compile' });
+  assert.equal(first.id, 'evt-00001');
+  assert.equal(trail.seq, 1);
+  assert.equal(trail.verify().ok, true);
+  assert.equal(trail.anchor().length, 1);
+  assert.equal(verifyTrail([]).ok, true);
+  assert.equal(verifyTrail([]).head, GENESIS_DIGEST);
+});
+
+test('oak span projection carries bounded attributes and operator events', () => {
+  const empty = spanForVerdict({});
+  assert.equal(empty.name, 'oak.execute');
+  assert.equal(empty.attributes['oak.result.ok'], false);
+  assert.equal(empty.attributes['oak.rows.out'], 0);
+  const span = spanForVerdict({ ok: true, kernelId: 'k1', generation: 2, abstained: true } as never, { instanceId: 'inst-1' });
+  assert.equal(span.resource, 'inst-1');
+  assert.equal(span.attributes['oak.kernel.id'], 'k1');
+  assert.equal(span.attributes['oak.kernel.generation'], 2);
+  assert.equal(span.attributes['oak.result.abstained'], true);
+  assert.equal(OAK_OPERATOR_SET.length, 9);
+});
+
+test('oak metrics aggregation bounds labels and flags unknown operators', () => {
+  const empty = projectMetrics([]);
+  assert.equal(empty.executions, 0);
+  assert.equal(empty.bounded, true);
+  assert.equal(empty.labels.maxOperatorSet, 9);
+  const list = projectMetrics([{
+    ok: false, code: 'E_CUSTOM',
+    trace: [{ step: 0, operator: 'made_up', kindIn: 'value', kindOut: 'keys', rowsIn: 0, rowsOut: 0, digest: 'd', elapsedTicks: 1 }],
+  }] as never);
+  assert.equal(list.bounded, false);
+  assert.deepEqual(list.labels.refusalCodes, ['E_CUSTOM']);
+  assert.equal(list.operators.made_up, 1);
+});
+
+test('oak kernel compilation is content-addressed and verifiable', () => {
+  const kernel = compileKernel({ schema: oakSchema, graph: oakSnapshot, evaluator: createEvaluator() } as never) as {
+    id: string; frozen: boolean; generation: number;
+  };
+  assert.equal(kernel.frozen, true);
+  assert.equal(kernel.generation, 0);
+  assert.match(kernel.id, /^[0-9a-f]{64}$/);
+  assert.equal(verifyKernelDigest(kernel as never), kernel.id);
+});
+
+test('oak sigma parsing produces deterministic digests and refuses malformed input', () => {
+  const sigma = { u: 'S', a: 'tighten', delta: { op: 'setProperty', property: 'nightlyRate', field: 'required', value: true }, rho: 0.5 };
+  const a = parseSigma(sigma) as { digest: string; rho: number };
+  const b = parseSigma(sigma) as { digest: string; rho: number };
+  assert.match(a.digest, /^[0-9a-f]{64}$/);
+  assert.equal(a.digest, b.digest);
+  assert.notEqual((parseSigma({ ...sigma, rho: 0.6 }) as { digest: string }).digest, a.digest);
+  assert.throws(() => parseSigma(null), (error: unknown) => error instanceof OakError);
+  assert.throws(() => parseSigma({}), (error: unknown) => error instanceof OakError);
+});
+
+test('oak port lists frozen tools and executes a kernel function', () => {
+  const fn = oakCheapFunction();
+  const kernel = compileKernel({
+    schema: oakSchema, graph: oakSnapshot, evaluator: createEvaluator(), functions: [fn],
+  } as never);
+  const port = createOakPort(kernel as never);
+  assert.equal(port.contract, 'operon.oak.port/1');
+  assert.equal(port.list().length, 1);
+  assert.equal((port.list()[0] as { name: string }).name, 'cheap_stays');
+  assert.equal(Object.isFrozen(port.list()[0]), true);
+  const result = port.execute('cheap_stays', null, {});
+  assert.equal(result.ok, true);
+  assert.equal(result.kind, 'rows');
+  assert.equal((result.value as unknown[]).length, 1);
+});
+
+test('oak router exposes the closed route table and maps unknown paths', () => {
+  assert.equal(OAK_ROUTES.length, 7);
+  assert.equal(OAK_ROUTES.includes('POST /oak/kernels'), true);
+  const router = createOakRouter({} as never);
+  const missing = router.handle({ method: 'GET', path: '/nope' });
+  assert.equal(missing.status, 404);
+  assert.equal((missing.body as { code: string }).code, OAK_ERRORS.ROUTE_UNKNOWN);
+  const wrongMethod = router.handle({ method: 'GET', path: '/oak/kernels' });
+  assert.equal(wrongMethod.status, 405);
 });

@@ -2,10 +2,13 @@ name: user-stories-e2e
 
 # User-story end-to-end verification on a GitHub-hosted runner.
 #
-# Runs the example-host user-story suite (106 cases: session and cron tasks,
+# Runs the example-host user-story suite (203 cases: session and cron tasks,
 # dual-end memory, skill extraction and approval, self-improvement, OpenAPI
-# ingest, web_search authorization and content-risk review, workflow audit and
-# projection, host snapshots, node storage, gateway views and egress policy)
+# ingest, web_search authorization and content-risk review, workflow audit,
+# scheduling, OWS and Arazzo contracts, host snapshots, node storage,
+# sandbox tiers, DPoP, permits and spend ledgers, gateway arbitration,
+# action paths and SSE encoding, and the OaK kernel, graph, evaluator and
+# audit contracts)
 # plus the cross-process
 # delegate and browser fork end-to-end suites.
 
