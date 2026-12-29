@@ -50,7 +50,7 @@ on:
         default: '512'
         type: string
       system_prompt:
-        description: 'Optional system prompt text or preset @tool_discipline / @tool_discipline_strict / @multi_turn_discipline (empty = no system message)'
+        description: 'Optional system prompt text or preset @tool_discipline / @tool_discipline_strict / @multi_turn_discipline / @operon_tool_turn (empty = no system message)'
         required: false
         default: ''
         type: string
@@ -61,6 +61,11 @@ on:
         type: string
       completion_guard:
         description: 'Empty-response guard: off (default) or nudge (one corrective nudge when a turn returns no call)'
+        required: false
+        default: 'off'
+        type: string
+      tool_turn_guard:
+        description: 'Product tool-turn guard: off (default) or enforce (runtime agent guard blocks repeated identical calls)'
         required: false
         default: 'off'
         type: string
@@ -142,6 +147,7 @@ jobs:
           OPERON_BFCL_SYSTEM_PROMPT: ${{ inputs.system_prompt }}
           OPERON_BFCL_TOOL_CHOICE: ${{ inputs.tool_choice }}
           OPERON_BFCL_COMPLETION_GUARD: ${{ inputs.completion_guard }}
+          OPERON_BFCL_TOOL_TURN_GUARD: ${{ inputs.tool_turn_guard }}
         run: node scripts/bfcl-multi-turn-benchmark.mjs --out bfcl-multi-turn-report.json
 
       - name: Publish benchmark summary

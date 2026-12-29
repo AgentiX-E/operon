@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import {
   API_SKILL_ERRORS, BFCL_MULTI_TURN_RUN_SCHEMA, BFCL_MULTI_TURN_MAX_STEPS,
   BFCL_MULTI_TURN_MISSED_PROMPT, BFCL_MULTI_TURN_COMPLETION_GUARD_MODES,
+  BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES,
   BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT, PyFloat,
   BFCL_MULTI_TURN_DISCIPLINE_PROMPT, BFCL_MULTI_TURN_PROMPT_PRESETS,
   BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_TOOL_DISCIPLINE_STRICT_PROMPT,
@@ -15,6 +16,8 @@ import {
 } from '../dist/index.js';
 import { skills as __skills } from '@agentix-e/operon-runtime';
 const { createToolCallClient, toolCallArgumentText } = __skills;
+import { agent as __agent } from '@agentix-e/operon-runtime';
+const { AGENT_TOOL_TURN_GUIDANCE } = __agent;
 
 const isInput = (error: unknown): boolean =>
   (error as { code?: string }).code === API_SKILL_ERRORS.INPUT;
@@ -587,6 +590,72 @@ test('runBfclMultiTurnArm completion guard nudges an early stop once per turn', 
   }
 });
 
+test('runBfclMultiTurnArm tool turn guard blocks an identical repeat through the product guard', async () => {
+  assert.deepEqual(BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES, ['off', 'enforce']);
+  const item = filesItem({
+    id: 'multi_turn_base_turn_guard',
+    question: [[{ role: 'user', content: 'create a directory named docs2' }]],
+    groundTruth: [["mkdir('docs2')"]],
+  });
+  const scenario = (res: ServerResponse, index: number) => {
+    if (index === 0) reply(res, { tool_calls: [toolCall('c1', 'mkdir', '{"dir_name": "docs2"}')] });
+    else if (index === 1) reply(res, { tool_calls: [toolCall('c2', 'mkdir', '{"dir_name": "docs2"}')] });
+    else reply(res, { content: 'created' });
+  };
+
+  const off = await withServer((_request, res, index) => scenario(res, index), async ({ baseUrl, requests }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-turn-off', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    return { report: await runBfclMultiTurnArm({ client, items: [item] }), requests };
+  });
+  assert.equal(off.report.toolTurnGuard, 'off');
+  assert.equal(off.report.guardBlocked, 0);
+  assert.equal(off.requests.length, 3);
+
+  const on = await withServer((_request, res, index) => scenario(res, index), async ({ baseUrl, requests }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-turn-on', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    return { report: await runBfclMultiTurnArm({ client, items: [item], toolTurnGuard: 'enforce' }), requests };
+  });
+  assert.equal(on.report.toolTurnGuard, 'enforce');
+  assert.equal(on.report.guardBlocked, 1);
+  const blockedMessage = on.requests[2]!.messages.at(-1);
+  assert.equal(blockedMessage!.role, 'tool');
+  assert.match(String(blockedMessage!.content), /Tool mkdir already succeeded with these exact arguments/);
+
+  // A failed call is recorded too: its verbatim retry is blocked as a repeat.
+  const failing = filesItem({
+    id: 'multi_turn_base_turn_guard_fail',
+    question: [[{ role: 'user', content: 'create the docs directory' }]],
+    groundTruth: [["mkdir('docs')"]],
+  });
+  const failScenario = (res: ServerResponse, index: number) => {
+    if (index === 0) reply(res, { tool_calls: [toolCall('c1', 'mkdir', '{}')] });
+    else if (index === 1) reply(res, { tool_calls: [toolCall('c2', 'mkdir', '{}')] });
+    else reply(res, { content: 'done' });
+  };
+  const failed = await withServer((_request, res, index) => failScenario(res, index), async ({ baseUrl, requests }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-turn-fail', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    return { report: await runBfclMultiTurnArm({ client, items: [failing], toolTurnGuard: 'enforce' }), requests };
+  });
+  assert.equal(failed.report.guardBlocked, 1);
+  assert.match(String(failed.requests[2]!.messages.at(-1)!.content), /Tool mkdir already failed with these exact arguments/);
+
+  for (const toolTurnGuard of ['on', 5]) {
+    await assert.rejects(
+      () => runBfclMultiTurnArm({ client: stubClient, items: [item], toolTurnGuard }),
+      isInput,
+    );
+  }
+});
+
 test('runBfclMultiTurnArm reports upstream checker failures with exact error types', async () => {
   // instance_state_mismatch: model creates another directory than ground truth.
   const stateReport = await withServer((request, res) => {
@@ -859,9 +928,10 @@ test('resolveBfclMultiTurnSystemPrompt maps preset tokens and passes text verbat
   assert.equal(resolveBfclMultiTurnSystemPrompt('@tool_discipline'), BFCL_TOOL_DISCIPLINE_PROMPT);
   assert.equal(resolveBfclMultiTurnSystemPrompt('@tool_discipline_strict'), BFCL_TOOL_DISCIPLINE_STRICT_PROMPT);
   assert.equal(resolveBfclMultiTurnSystemPrompt('@multi_turn_discipline'), BFCL_MULTI_TURN_DISCIPLINE_PROMPT);
+  assert.equal(resolveBfclMultiTurnSystemPrompt('@operon_tool_turn'), AGENT_TOOL_TURN_GUIDANCE);
   assert.equal(Object.isFrozen(BFCL_MULTI_TURN_PROMPT_PRESETS), true);
   assert.deepEqual(Object.keys(BFCL_MULTI_TURN_PROMPT_PRESETS).sort(), [
-    '@multi_turn_discipline', '@tool_discipline', '@tool_discipline_strict',
+    '@multi_turn_discipline', '@operon_tool_turn', '@tool_discipline', '@tool_discipline_strict',
   ]);
   assert.equal(resolveBfclMultiTurnSystemPrompt(' @tool_discipline'), ' @tool_discipline');
   assert.equal(resolveBfclMultiTurnSystemPrompt('be precise'), 'be precise');

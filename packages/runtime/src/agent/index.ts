@@ -14,6 +14,7 @@
 // Memory:    createMemoryRuntime, fromAnswer, createReferenceMemoryProvider,
 //            MemoryError
 // Host:      createAgentHost, AgentHostError, HOST_ERRORS, HOST_GENESIS
+// Turn:      createToolTurnGuard, AGENT_TOOL_TURN_GUIDANCE, TOOL_TURN_VERDICT_CODES
 
 export { createAgent, createWorker, AgentConfigError } from './assembly.js';
 export {
@@ -28,6 +29,12 @@ export {
   initialHarnessSearch, screenHarnessEdits, acceptHarnessRound, planHarnessRound,
 } from './evolution.js';
 export type { HarnessCandidate } from './evolution.js';
+export {
+  createToolTurnGuard, TOOL_TURN_GUARD_SCHEMA, TOOL_TURN_VERDICT_CODES, AGENT_TOOL_TURN_GUIDANCE,
+} from './tool-turn.js';
+export type {
+  ToolTurnCall, ToolTurnVerdict, ToolTurnGuardOptions, ToolTurnGuardStats, ToolTurnGuard,
+} from './tool-turn.js';
 export { parseVerdict, DecisionGuard, VERDICT_ERRORS } from './verdict.js';
 export {
   createAskEnvelope, validateAskEnvelope, answerAsk, AskSession, AskError,

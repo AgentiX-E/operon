@@ -113,6 +113,14 @@ export type BfclHoldoutPromptMode = 'upstream' | 'describe';
  */
 export type BfclCompletionGuardMode = 'off' | 'nudge';
 
+/**
+ * Deterministic tool-turn guard mode: `off` executes every decoded call;
+ * `enforce` routes each call through the product `createToolTurnGuard` from
+ * the runtime agent surface and answers a repeated identical call with a
+ * correction result instead of executing it again.
+ */
+export type BfclToolTurnGuardMode = 'off' | 'enforce';
+
 /** Per-item arm outcome with the token delta spent on that item. */
 export interface BfclMultiTurnItemOutcome {
   readonly id: string;
@@ -143,6 +151,8 @@ export interface BfclMultiTurnArmReport {
   holdoutPrompt: BfclHoldoutPromptMode;
   completionGuard: BfclCompletionGuardMode;
   completionNudges: number;
+  toolTurnGuard: BfclToolTurnGuardMode;
+  guardBlocked: number;
   budgetError: string | null;
   systemPromptHash: string | null;
   toolChoice: BfclToolChoice | null;

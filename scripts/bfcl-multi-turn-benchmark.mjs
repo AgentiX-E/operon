@@ -78,6 +78,12 @@ if (!bfcl.BFCL_MULTI_TURN_COMPLETION_GUARD_MODES.includes(rawCompletionGuard)) {
   process.exit(2);
 }
 const completionGuard = rawCompletionGuard;
+const rawToolTurnGuard = option('--tool-turn-guard', process.env.OPERON_BFCL_TOOL_TURN_GUARD ?? 'off').trim() || 'off';
+if (!bfcl.BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES.includes(rawToolTurnGuard)) {
+  console.error(`--tool-turn-guard must be one of ${bfcl.BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES.join(', ')}`);
+  process.exit(2);
+}
+const toolTurnGuard = rawToolTurnGuard;
 const systemPromptHash = systemPrompt === null
   ? null : createHash('sha256').update(systemPrompt).digest('hex');
 function retryOption(name, raw, fallback, minimum) {
@@ -113,6 +119,7 @@ const config = {
   systemPromptHash,
   toolChoice,
   completionGuard,
+  toolTurnGuard,
   counts: loaded,
   functionDocs: docCounts,
 };
@@ -150,6 +157,7 @@ if (apiKey.trim() === '') {
     systemPrompt,
     toolChoice,
     completionGuard,
+    toolTurnGuard,
   });
   report = { schema: 'operon.benchmark.bfcl-multi-turn/v1', status: 'completed', config, arm };
 }

@@ -21,6 +21,8 @@ import { skills as __skills } from '@agentix-e/operon-runtime';
 const { API_SKILL_ERRORS, TOOL_CHOICES, toolCallArgumentText } = __skills;
 type ToolCallMessage = __skills.ToolCallMessage;
 type ToolCallStats = __skills.ToolCallStats;
+import { agent as __agent } from '@agentix-e/operon-runtime';
+const { AGENT_TOOL_TURN_GUIDANCE, createToolTurnGuard } = __agent;
 import { deepFreeze, inputError, isObject } from './support.js';
 import { createHash } from 'node:crypto';
 import { BFCL_API_CLASSES, createBfclWorld } from './bfcl-exec.js';
@@ -30,6 +32,7 @@ import { parsePyJson, pyRepr } from './py-runtime.js';
 
 import type {
   BfclCategoryRunStats, BfclCompletionGuardMode, BfclHoldoutPromptMode, BfclMultiTurnArmReport,
+  BfclToolTurnGuardMode,
   BfclMultiTurnCategory, BfclMultiTurnEvaluation, BfclMultiTurnItemOutcome, BfclMultiTurnRunItem,
 } from './types.js';
 
@@ -41,6 +44,9 @@ export const BFCL_MULTI_TURN_HOLDOUT_PROMPT_MODES: readonly BfclHoldoutPromptMod
 ]);
 export const BFCL_MULTI_TURN_COMPLETION_GUARD_MODES: readonly BfclCompletionGuardMode[] = Object.freeze([
   'off', 'nudge',
+]);
+export const BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES: readonly BfclToolTurnGuardMode[] = Object.freeze([
+  'off', 'enforce',
 ]);
 export const BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT =
   'Check the original request again. If it still needs tool calls you have not made yet, '
@@ -69,6 +75,8 @@ export const BFCL_MULTI_TURN_PROMPT_PRESETS: Readonly<Record<string, string>> = 
   '@tool_discipline': BFCL_TOOL_DISCIPLINE_PROMPT,
   '@tool_discipline_strict': BFCL_TOOL_DISCIPLINE_STRICT_PROMPT,
   '@multi_turn_discipline': BFCL_MULTI_TURN_DISCIPLINE_PROMPT,
+  // Product-owned generic tool-turn guidance (operon-runtime agent surface).
+  '@operon_tool_turn': AGENT_TOOL_TURN_GUIDANCE,
 });
 
 /**
@@ -116,6 +124,7 @@ interface BfclMultiTurnRunConfig {
   maxStepsPerTurn: number;
   holdoutPrompt: BfclHoldoutPromptMode;
   completionGuard: BfclCompletionGuardMode;
+  toolTurnGuard: BfclToolTurnGuardMode;
 }
 
 interface MultiTurnItemResult {
@@ -145,6 +154,10 @@ function isHoldoutPromptMode(value: string): value is BfclHoldoutPromptMode {
 
 function isCompletionGuardMode(value: string): value is BfclCompletionGuardMode {
   return BFCL_MULTI_TURN_COMPLETION_GUARD_MODES.some((mode) => mode === value);
+}
+
+function isToolTurnGuardMode(value: string): value is BfclToolTurnGuardMode {
+  return BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES.some((mode) => mode === value);
 }
 
 function isToolCallClient(value: unknown): value is BfclMultiTurnRunClient {
@@ -361,6 +374,14 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     }
     completionGuard = value;
   }
+  let toolTurnGuard: BfclToolTurnGuardMode = 'off';
+  if (options.toolTurnGuard !== undefined) {
+    const value = options.toolTurnGuard;
+    if (typeof value !== 'string' || !isToolTurnGuardMode(value)) {
+      throw inputError(`toolTurnGuard must be one of ${BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES.join(', ')}`);
+    }
+    toolTurnGuard = value;
+  }
   return {
     client: rawClient,
     categories,
@@ -372,6 +393,7 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     maxStepsPerTurn,
     holdoutPrompt,
     completionGuard,
+    toolTurnGuard,
   };
 }
 
@@ -473,6 +495,13 @@ function assistantMessage(
 interface ScoredItem {
   evaluation: BfclMultiTurnEvaluation;
   nudges: number;
+  guardBlocked: number;
+}
+
+/** Tool name prefix of one decoded Python call string (`name(args)`). */
+function callToolName(callString: string): string {
+  const at = callString.indexOf('(');
+  return at === -1 ? callString : callString.slice(0, at);
 }
 
 async function scoreItem(
@@ -480,6 +509,8 @@ async function scoreItem(
   config: BfclMultiTurnRunConfig,
 ): Promise<ScoredItem> {
   let nudges = 0;
+  let guardBlocked = 0;
+  const turnGuard = config.toolTurnGuard === 'enforce' ? createToolTurnGuard() : null;
   const functions: Array<Record<string, unknown>> = [...item.functions];
   const world = createBfclWorld({
     involvedClasses: item.involvedClasses,
@@ -544,7 +575,21 @@ async function scoreItem(
         });
         break;
       }
-      const results = world.execute(callStrings);
+      const results: string[] = [];
+      for (const callString of callStrings) {
+        const proposal = { tool: callToolName(callString), args: callString };
+        const verdict = turnGuard === null ? null : turnGuard.inspect(proposal);
+        if (verdict !== null && !verdict.allow) {
+          guardBlocked += 1;
+          results.push(`Error during execution: ${verdict.message}`);
+          continue;
+        }
+        const result = world.execute([callString])[0]!;
+        if (turnGuard !== null) {
+          turnGuard.record(proposal, { ok: !result.startsWith('Error during execution') });
+        }
+        results.push(result);
+      }
       for (let at = 0; at < results.length; at += 1) {
         messages.push({ role: 'tool', tool_call_id: callId(calls[at], at), content: results[at]! });
       }
@@ -567,6 +612,7 @@ async function scoreItem(
       decodeStep: decodeBfclModelStep,
     }),
     nudges,
+    guardBlocked,
   };
 }
 
@@ -608,6 +654,7 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
   let failed = 0;
   let notRun = 0;
   let completionNudges = 0;
+  let guardBlocked = 0;
   const failures: BfclMultiTurnArmReport['failures'] = [];
   const itemOutcomes: BfclMultiTurnItemOutcome[] = [];
 
@@ -624,6 +671,7 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
     try {
       const scored = await scoreItem(item, config);
       completionNudges += scored.nudges;
+      guardBlocked += scored.guardBlocked;
       result = scored.evaluation;
     } catch (error) {
       if (isBudgetError(error)) {
@@ -680,6 +728,8 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
     holdoutPrompt: config.holdoutPrompt,
     completionGuard: config.completionGuard,
     completionNudges,
+    toolTurnGuard: config.toolTurnGuard,
+    guardBlocked,
     budgetError,
     systemPromptHash: config.systemPrompt === null
       ? null : createHash('sha256').update(config.systemPrompt, 'utf8').digest('hex'),
