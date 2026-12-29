@@ -59,6 +59,8 @@ export interface WorkflowClient {
   signal(runId: string, event: unknown, opts?: SignalOptions): SignalReceipt;
   inspect(runId: string): InspectReport;
   drive(runId: string, opts?: DriveOptions): WorkerRun;
+  /** Drive with the async interpreter so sandbox-bound and async handlers settle. */
+  driveAsync(runId: string, opts?: DriveOptions): Promise<WorkerRun>;
 }
 
 export interface WorkflowClientOptions {
@@ -73,11 +75,32 @@ export function createWorkflowClient({
 }: WorkflowClientOptions): WorkflowClient {
   const byKey = new Map<string, ClientHandle>();
 
-  const driveOne = (runId: string, tick: number, interrupt: Interrupt | null = null): WorkerSnapshot => {
+  const assertLease = (runId: string, tick: number): void => {
     if (worker.lease(runId, tick) === null) {
       throw new WorkflowError(WORKFLOW_ERRORS.LEASE_EXPIRED, `lease held by another worker for ${runId}`);
     }
+  };
+
+  const driveOne = (runId: string, tick: number, interrupt: Interrupt | null = null): WorkerSnapshot => {
+    assertLease(runId, tick);
     return worker.advance(runId, tick, interrupt);
+  };
+
+  const driveOneAsync = async (
+    runId: string, tick: number, interrupt: Interrupt | null = null,
+  ): Promise<WorkerSnapshot> => {
+    assertLease(runId, tick);
+    return worker.advanceAsync(runId, tick, interrupt);
+  };
+
+  // A run that has finished, failed or parked needs no more steps; unknown
+  // runs are refused rather than reported as settled.
+  const settled = (runId: string): WorkerRun | undefined => {
+    const run = worker.getRun(runId);
+    if (run === null) throw new WorkflowError(WORKFLOW_ERRORS.NOT_FOUND, `unknown run ${runId}`);
+    return run.status === 'completed' || run.status === 'failed' || run.status === 'waiting'
+      ? run
+      : undefined;
   };
 
   return {
@@ -139,10 +162,18 @@ export function createWorkflowClient({
 
     drive(runId, { tick = nowTick, maxSteps = 1000 } = {}) {
       for (let i = 0; i < maxSteps; i += 1) {
-        const run = worker.getRun(runId);
-        if (run === null) throw new WorkflowError(WORKFLOW_ERRORS.NOT_FOUND, `unknown run ${runId}`);
-        if (run.status === 'completed' || run.status === 'failed' || run.status === 'waiting') return run;
+        const run = settled(runId);
+        if (run !== undefined) return run;
         driveOne(runId, tick);
+      }
+      throw new WorkflowError(WORKFLOW_ERRORS.STEP_LIMIT, `run ${runId} exceeded ${maxSteps} steps`);
+    },
+
+    async driveAsync(runId, { tick = nowTick, maxSteps = 1000 } = {}) {
+      for (let i = 0; i < maxSteps; i += 1) {
+        const run = settled(runId);
+        if (run !== undefined) return run;
+        await driveOneAsync(runId, tick);
       }
       throw new WorkflowError(WORKFLOW_ERRORS.STEP_LIMIT, `run ${runId} exceeded ${maxSteps} steps`);
     },

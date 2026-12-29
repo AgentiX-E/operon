@@ -23,10 +23,12 @@ import type { DriveOptions, StartOptions, WorkflowClient } from '../workflow/cli
 import type { Journal } from '../workflow/journal.js';
 import { createRuntime } from '../workflow/runtime.js';
 import type { DurableRuntime } from '../workflow/runtime.js';
+import { ISOLATED_EXECUTOR_KEY } from '../workflow/types.js';
 import type { FunctionRegistry } from '../workflow/types.js';
 import { createWorker } from '../workflow/worker.js';
 import type { Worker, WorkerRun } from '../workflow/worker.js';
 import { ComposeError, COMPOSE_ERRORS } from './errors.js';
+import { createIsolatedExecutor } from './isolated.js';
 import { planToWorkflowDefinition } from './plan.js';
 import { createSandboxPort, createSkillIndexPort } from './ports.js';
 import type { SandboxEnvironment } from './ports.js';
@@ -60,6 +62,7 @@ export interface WorkflowFacade {
   /** The synchronous local client; also owns `drive`. */
   readonly local: WorkflowClient;
   drive(runId: string, options?: DriveOptions): WorkerRun;
+  driveAsync(runId: string, options?: DriveOptions): Promise<WorkerRun>;
 }
 
 export interface PlanSubmission {
@@ -111,13 +114,20 @@ export function createOperonRuntime(environment: OperonEnvironment): OperonRunti
   const record = environment as unknown as Record<string, unknown>;
   const sandboxEnvironment = assertSandbox(record);
 
+  const sandbox = createSandboxPort(sandboxEnvironment);
+  // Host functions win; without an explicit isolated executor the sandbox
+  // port runs shell `run` tasks, so a compiled run step is never left dead.
+  const functions: FunctionRegistry = { ...(environment.functions ?? {}) };
+  if (!(ISOLATED_EXECUTOR_KEY in functions)) {
+    functions[ISOLATED_EXECUTOR_KEY] = createIsolatedExecutor(sandbox);
+  }
   const durable = createRuntime({
     ...(environment.journal === undefined ? {} : { journal: environment.journal }),
     ...(environment.epoch === undefined ? {} : { epoch: environment.epoch }),
   });
   const worker = createWorker({
     runtime: durable,
-    ...(environment.functions === undefined ? {} : { functions: environment.functions }),
+    functions,
     ...(environment.workerId === undefined ? {} : { workerId: environment.workerId }),
     ...(environment.leaseTicks === undefined ? {} : { leaseTicks: environment.leaseTicks }),
     ...(environment.epoch === undefined ? {} : { epoch: environment.epoch }),
@@ -125,11 +135,10 @@ export function createOperonRuntime(environment: OperonEnvironment): OperonRunti
   const local = createWorkflowClient({
     runtime: durable,
     worker,
-    ...(environment.functions === undefined ? {} : { functions: environment.functions }),
+    functions,
     ...(environment.nowTick === undefined ? {} : { nowTick: environment.nowTick }),
   });
   const client = toAsyncWorkflowClient(local);
-  const sandbox = createSandboxPort(sandboxEnvironment);
   const skills = environment.skills === undefined ? null : createSkillIndexPort(environment.skills);
   const agent = createAgent({
     workflow: client,
@@ -146,6 +155,7 @@ export function createOperonRuntime(environment: OperonEnvironment): OperonRunti
     client,
     local,
     drive: (runId, options = {}) => local.drive(runId, options),
+    driveAsync: (runId, options = {}) => local.driveAsync(runId, options),
   };
   return {
     agent,
@@ -155,7 +165,7 @@ export function createOperonRuntime(environment: OperonEnvironment): OperonRunti
     async submitPlan(draft, input = null, options = {}) {
       const definition = planToWorkflowDefinition(draft);
       const handle = await client.start(definition, input, { ...(options.start ?? {}) });
-      const run = workflow.drive(handle.runId, options.drive ?? {});
+      const run = await workflow.driveAsync(handle.runId, options.drive ?? {});
       return { definition, runId: handle.runId, position: handle.position, digest: handle.digest, run };
     },
   };

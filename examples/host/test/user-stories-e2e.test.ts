@@ -4031,3 +4031,50 @@ test('oak router exposes the closed route table and maps unknown paths', () => {
   const wrongMethod = router.handle({ method: 'GET', path: '/oak/kernels' });
   assert.equal(wrongMethod.status, 405);
 });
+
+test('run tasks execute in the sandbox through the host runtime and journal an isolated effect', async () => {
+  const host = createRuntimeHost({ providerId: 'echo', provider: echoProvider });
+  try {
+    const definition = {
+      document: { dsl: '1.1.0', namespace: 'acme', name: 'isolated', version: '1.0.0' },
+      do: [{
+        name: 'echo',
+        run: { shell: { command: ['echo', 'isolated'] } },
+        with: { label: '$.input.label' },
+        output: 'res',
+      }],
+    };
+    const handle = await host.runtime.workflow.client.start(definition, { label: 'hi' }, { idempotencyKey: 'isolated-1' });
+    const run = await host.runtime.workflow.driveAsync(handle.runId);
+    assert.equal(run.status, 'completed');
+    const output = run.output as Record<string, unknown>;
+    assert.equal(output.exitCode, 0);
+    assert.equal(output.stdout, 'echo isolated');
+    assert.equal(output.providerId, 'echo');
+    assert.equal(typeof output.opId, 'undefined');
+    const journal = host.runtime.workflow.runtime.journal.all();
+    assert.equal(journal.length > 0, true);
+    assert.deepEqual(host.runtime.workflow.runtime.journal.verify(), { ok: true, lsn: journal.length });
+  } finally {
+    await host.assembly.close();
+  }
+});
+
+test('run tasks with a container form fail with the named default isolated executor fault', async () => {
+  const host = createRuntimeHost({ providerId: 'echo', provider: echoProvider });
+  try {
+    const definition = {
+      document: { dsl: '1.1.0', namespace: 'acme', name: 'isolated', version: '1.0.0' },
+      do: [{
+        name: 'boxed',
+        run: { container: { image: `alpine@sha256:${'b'.repeat(64)}`, command: ['id'] } },
+      }],
+    };
+    const handle = await host.runtime.workflow.client.start(definition, null, { idempotencyKey: 'isolated-2' });
+    const run = await host.runtime.workflow.driveAsync(handle.runId);
+    assert.equal(run.status, 'failed');
+    assert.equal(run.fault!.type, COMPOSE_ERRORS.E_COMPOSE_ISOLATED_FORM);
+  } finally {
+    await host.assembly.close();
+  }
+});

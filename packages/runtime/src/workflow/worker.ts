@@ -6,12 +6,12 @@
 // the worker only commits its effect and checkpoint.
 
 import { WorkflowError, WORKFLOW_ERRORS } from './errors.js';
-import { initialState, stepOnce } from './interpret.js';
+import { initialState, stepOnce, stepOnceAsync } from './interpret.js';
 import { hash } from './hash.js';
 import { toPosition, type Position } from './position.js';
 import type { DurableRuntime } from './runtime.js';
 import type {
-  CompiledDefinition, CompiledProgram, Effect, Fault, FunctionRegistry, RunState, WaitingState,
+  CompiledDefinition, CompiledProgram, Effect, Fault, FunctionRegistry, RunState, StepResult, WaitingState,
 } from './types.js';
 
 export interface LeaseHandle {
@@ -83,6 +83,8 @@ export interface Worker {
   addRun(runId: string, compiled: CompiledDefinition, input?: unknown): void;
   getRun(runId: string): WorkerRun | null;
   advance(runId: string, nowTick: number, interrupt?: unknown): WorkerSnapshot;
+  /** Same step, but awaits sandbox-bound and async handlers before committing. */
+  advanceAsync(runId: string, nowTick: number, interrupt?: unknown): Promise<WorkerSnapshot>;
 }
 
 export interface WorkerOptions {
@@ -111,6 +113,56 @@ export function createWorker({
 }: WorkerOptions): Worker {
   const runs = new Map<string, WorkerRun>();
 
+  const activeRun = (runId: string, nowTick: number): { run: WorkerRun } | { settled: WorkerSnapshot } => {
+    const current = leases.peek(runId);
+    if (!current || current.owner !== workerId || current.expiresAtTick <= nowTick) {
+      throw new WorkflowError(WORKFLOW_ERRORS.LEASE_EXPIRED, `lease missing or expired for ${runId}`);
+    }
+    const run = runs.get(runId);
+    if (!run) throw new WorkflowError(WORKFLOW_ERRORS.NOT_FOUND, `unknown run ${runId}`);
+    if (run.status === 'completed' || run.status === 'failed') return { settled: snapshot(run) };
+    return { run };
+  };
+
+  const commitStep = (run: WorkerRun, step: StepResult): WorkerSnapshot => {
+    const kind = step.fault ? 'RunFailed' : step.waiting ? 'RunSuspended' : step.done ? 'RunCompleted' : 'StepCheckpoint';
+    const payloadDigest = hash({ pc: run.pc, effect: step.effect, fault: step.fault });
+    // A loop revisits the same pc with the same effect, so pc and effect
+    // digest alone would fold a later iteration onto the first one's entry
+    // and make its checkpoint regress. The committed position before this
+    // step is the monotonic identity; a retry of the same attempt keeps it.
+    const fromPosition = run.position === null ? runtime.position().committedPosition : run.position;
+    const commit = runtime.commitCAS({
+      runId: run.runId,
+      idempotencyKey: `step:${run.runId}:${fromPosition}:${run.pc}:${payloadDigest.slice(0, 16)}`,
+      epoch,
+      event: { kind, runId: run.runId, generation: run.generation, taskPath: String(run.pc) },
+      payloadDigest,
+    });
+    if (!commit.ok) throw new WorkflowError(commit.code as string, `advance refused: ${commit.error}`);
+    const position = toPosition(commit.lsn as number);
+    runtime.checkpoint(run.runId, position, payloadDigest);
+    if (!step.done) run.pc = step.pc;
+    run.state = step.state;
+    run.position = position;
+    if (step.fault) {
+      run.status = 'failed';
+      run.fault = step.fault;
+      run.waiting = null;
+    } else if (step.waiting) {
+      run.status = 'waiting';
+      run.waiting = step.waiting;
+    } else if (step.done) {
+      run.status = 'completed';
+      run.output = step.state.output;
+      run.waiting = null;
+    } else {
+      run.status = 'running';
+      run.waiting = null;
+    }
+    return { ...snapshot(run), effect: step.effect };
+  };
+
   return {
     workerId,
     lease(runId, nowTick) {
@@ -137,13 +189,9 @@ export function createWorker({
       return runs.get(runId) ?? null;
     },
     advance(runId, nowTick, interrupt = null) {
-      const current = leases.peek(runId);
-      if (!current || current.owner !== workerId || current.expiresAtTick <= nowTick) {
-        throw new WorkflowError(WORKFLOW_ERRORS.LEASE_EXPIRED, `lease missing or expired for ${runId}`);
-      }
-      const run = runs.get(runId);
-      if (!run) throw new WorkflowError(WORKFLOW_ERRORS.NOT_FOUND, `unknown run ${runId}`);
-      if (run.status === 'completed' || run.status === 'failed') return snapshot(run);
+      const active = activeRun(runId, nowTick);
+      if ('settled' in active) return active.settled;
+      const run = active.run;
       const step = stepOnce({
         program: run.program,
         pc: run.pc,
@@ -151,42 +199,20 @@ export function createWorker({
         functions,
         interrupt: interrupt as Parameters<typeof stepOnce>[0]['interrupt'] ?? null,
       });
-      const kind = step.fault ? 'RunFailed' : step.waiting ? 'RunSuspended' : step.done ? 'RunCompleted' : 'StepCheckpoint';
-      const payloadDigest = hash({ pc: run.pc, effect: step.effect, fault: step.fault });
-      // A loop revisits the same pc with the same effect, so pc and effect
-      // digest alone would fold a later iteration onto the first one's entry
-      // and make its checkpoint regress. The committed position before this
-      // step is the monotonic identity; a retry of the same attempt keeps it.
-      const fromPosition = run.position === null ? runtime.position().committedPosition : run.position;
-      const commit = runtime.commitCAS({
-        runId,
-        idempotencyKey: `step:${runId}:${fromPosition}:${run.pc}:${payloadDigest.slice(0, 16)}`,
-        epoch,
-        event: { kind, runId, generation: run.generation, taskPath: String(run.pc) },
-        payloadDigest,
+      return commitStep(run, step);
+    },
+    async advanceAsync(runId, nowTick, interrupt = null) {
+      const active = activeRun(runId, nowTick);
+      if ('settled' in active) return active.settled;
+      const run = active.run;
+      const step = await stepOnceAsync({
+        program: run.program,
+        pc: run.pc,
+        state: run.state,
+        functions,
+        interrupt: interrupt as Parameters<typeof stepOnce>[0]['interrupt'] ?? null,
       });
-      if (!commit.ok) throw new WorkflowError(commit.code as string, `advance refused: ${commit.error}`);
-      const position = toPosition(commit.lsn as number);
-      runtime.checkpoint(runId, position, payloadDigest);
-      if (!step.done) run.pc = step.pc;
-      run.state = step.state;
-      run.position = position;
-      if (step.fault) {
-        run.status = 'failed';
-        run.fault = step.fault;
-        run.waiting = null;
-      } else if (step.waiting) {
-        run.status = 'waiting';
-        run.waiting = step.waiting;
-      } else if (step.done) {
-        run.status = 'completed';
-        run.output = step.state.output;
-        run.waiting = null;
-      } else {
-        run.status = 'running';
-        run.waiting = null;
-      }
-      return { ...snapshot(run), effect: step.effect };
+      return commitStep(run, step);
     },
   };
 }

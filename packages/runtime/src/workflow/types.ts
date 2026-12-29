@@ -3,6 +3,22 @@
 
 export type GlobalFunction = (args: Record<string, unknown>, ctx: Record<string, unknown>) => unknown;
 
+// Registry key prefix for isolated `run` executors. A host registers a default
+// executor under `isolated`; one named task may override it under
+// `isolated:<task name>`. The executor receives `{ name, form, input }` and
+// must settle the sandbox-bound run asynchronously.
+export const ISOLATED_EXECUTOR_KEY = 'isolated';
+export const ISOLATED_EXECUTOR_PREFIX = 'isolated:';
+
+export interface IsolatedRunRequest {
+  /** The compiled task name, or null when the step is unnamed. */
+  readonly name: string | null;
+  /** The run form verbatim: exactly one of shell / container / script. */
+  readonly form: Readonly<Record<string, unknown>>;
+  /** The evaluated `with` bindings of the task. */
+  readonly input: Readonly<Record<string, unknown>>;
+}
+
 export interface FunctionTarget {
   readonly type: string;
   readonly operation?: string;

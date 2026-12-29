@@ -40,11 +40,12 @@ export { createTriggers, TRIGGER_KINDS } from './triggers.js';
 export type { TriggerKind, TriggerOptions, TriggerSurface } from './triggers.js';
 export { projectRuns } from './projection.js';
 export type { ProjectionEntry, ProjectedRun, RunProjection } from './projection.js';
+export { ISOLATED_EXECUTOR_KEY, ISOLATED_EXECUTOR_PREFIX } from './types.js';
 export type {
   GlobalFunction, FunctionEntry, FunctionTarget, FunctionDescriptor, FunctionRegistry,
   Requirement, FunctionContract, ValidationError, CompiledInstruction, CompiledProgram,
   CompiledDefinition, OutboxRecord, RunState, Interrupt, WaitingState, Fault, Effect,
-  StepResult, StepArgs, TraceEntry, RunProgramResult,
+  StepResult, StepArgs, TraceEntry, RunProgramResult, IsolatedRunRequest,
 } from './types.js';
 
 export {

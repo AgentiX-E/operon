@@ -17,7 +17,7 @@ export * as gateway from './gateway/index.js';
 // from its environment instead of assembling engines itself.
 export {
   createOperonRuntime, planToWorkflowDefinition, planToOpenWorkflowDocument,
-  createSandboxPort, createSkillIndexPort, COMPOSE_ERRORS, ComposeError,
+  createSandboxPort, createSkillIndexPort, createIsolatedExecutor, COMPOSE_ERRORS, ComposeError,
 } from './compose/index.js';
 export type {
   OperonEnvironment, OperonRuntime, PlanSubmission, SubmitPlanOptions, WorkflowFacade,

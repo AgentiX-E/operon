@@ -9,10 +9,15 @@ import { WorkflowError, WORKFLOW_ERRORS } from './errors.js';
 import { evaluate, evaluationOrLiteral } from './expr.js';
 import { hash } from './hash.js';
 import { setOwn } from './own.js';
+import {
+  ISOLATED_EXECUTOR_KEY, ISOLATED_EXECUTOR_PREFIX,
+} from './types.js';
 import type {
   CompiledDefinition, CompiledInstruction, CompiledProgram, Effect, Fault, FunctionRegistry,
   GlobalFunction, OutboxRecord, RunProgramResult, RunState, StepArgs, StepResult, TraceEntry, WaitingState,
 } from './types.js';
+
+const SANDBOX_RUN_REQUIRED = 'sandbox-bound run requires an injected sandbox provider';
 
 function resolveHandler(functions: FunctionRegistry, name: string): GlobalFunction | null {
   const entry = functions[name];
@@ -21,6 +26,21 @@ function resolveHandler(functions: FunctionRegistry, name: string): GlobalFuncti
     return entry.handler;
   }
   return null;
+}
+
+// A named `run` task resolves `isolated:<task name>` first; any other task
+// falls back to the host's default `isolated` executor.
+function isolatedHandler(
+  functions: FunctionRegistry,
+  name: string | null,
+): { key: string; handler: GlobalFunction } | null {
+  if (name !== null) {
+    const key = `${ISOLATED_EXECUTOR_PREFIX}${name}`;
+    const named = resolveHandler(functions, key);
+    if (named !== null) return { key, handler: named };
+  }
+  const fallback = resolveHandler(functions, ISOLATED_EXECUTOR_KEY);
+  return fallback === null ? null : { key: ISOLATED_EXECUTOR_KEY, handler: fallback };
 }
 
 function synchronous(value: unknown, ref: string): unknown {
@@ -308,8 +328,17 @@ export function stepOnce({ program, pc, state, functions = {}, interrupt = null 
         ) as ChildResult | null | undefined;
         return completeChild(result, key, instruction, state, vars, pc);
       }
-      case 'runIsolated':
-        throw new WorkflowError(WORKFLOW_ERRORS.SANDBOX_DISABLED, 'sandbox-bound run requires an injected sandbox provider');
+      case 'runIsolated': {
+        const resolved = isolatedHandler(functions, (instruction.name as string | null | undefined) ?? null);
+        if (resolved === null) {
+          throw new WorkflowError(WORKFLOW_ERRORS.SANDBOX_DISABLED, SANDBOX_RUN_REQUIRED);
+        }
+        throw new WorkflowError(
+          WORKFLOW_ERRORS.ASYNC_UNSUPPORTED,
+          `handler ${resolved.key} executes in an isolated sandbox; drive the run through the async interpreter`,
+          { ref: resolved.key },
+        );
+      }
       case 'end':
         return { pc, done: true, state, effect: null, fault: null };
       default:
@@ -320,11 +349,47 @@ export function stepOnce({ program, pc, state, functions = {}, interrupt = null 
   }
 }
 
+async function isolatedStep(
+  instruction: CompiledInstruction,
+  program: CompiledProgram,
+  state: RunState,
+  functions: FunctionRegistry,
+  pc: number,
+): Promise<StepResult> {
+  const vars = state.vars;
+  const name = (instruction.name as string | null | undefined) ?? null;
+  try {
+    const resolved = isolatedHandler(functions, name);
+    if (resolved === null) {
+      throw new WorkflowError(WORKFLOW_ERRORS.SANDBOX_DISABLED, SANDBOX_RUN_REQUIRED);
+    }
+    const ctx = { input: state.input, vars, output: state.output };
+    const input: Record<string, unknown> = {};
+    for (const [key, expr] of Object.entries(instruction.input as Record<string, unknown>)) {
+      setOwn(input, key, evaluate(expr, ctx));
+    }
+    const request: Record<string, unknown> = { name, form: instruction.form, input };
+    const result: unknown = await resolved.handler(request, ctx);
+    const out = instruction.out ?? null;
+    const next = out === null ? vars : { ...vars, [out]: result };
+    return {
+      pc: pc + 1,
+      done: false,
+      state: { ...state, vars: next, output: out === null ? state.output : result },
+      effect: { kind: 'isolated', name, out, resultDigest: hash(result) },
+      fault: null,
+    };
+  } catch (err) {
+    return catchFault(err, instruction, program, state, vars, pc);
+  }
+}
+
 /** One step that awaits handlers, so a task may call an async child (for example an Arazzo workflow). */
 export async function stepOnceAsync(args: StepArgs): Promise<StepResult> {
   const { program, pc, state, functions = {} } = args;
   const instruction = program.code[pc];
   if (instruction === undefined) return { pc, state, done: true, effect: null, fault: null };
+  if (instruction.op === 'runIsolated') return isolatedStep(instruction, program, state, functions, pc);
   if (instruction.op !== 'call' && instruction.op !== 'runChild') return stepOnce(args);
   const vars = state.vars;
   try {
