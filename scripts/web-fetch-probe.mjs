@@ -1,48 +1,56 @@
 #!/usr/bin/env node
-// Probe which access paths reach the pages that return HTTP 403/429 from a
-// GitHub runner IP during the BFCL v4 web_search arm. Diagnostic only: it
-// prints status and size for each variant and never writes a report.
+// Probe Wikimedia rate-limit dynamics from a GitHub runner IP: how many
+// sequential page requests succeed before HTTP 429, whether Retry-After is
+// sent, how long the block lasts, and which alternative endpoints still answer
+// while the HTML path is blocked. Diagnostic only.
 
-const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
-  + 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Safari/537.36';
-const DESCRIPTIVE_UA = 'OperonBenchmark/1.0 (https://github.com/AgentiX-E/operon; '
-  + 'benchmark@agentix-e.invalid) node-fetch';
-
-const targets = [
-  ['wiki-chrome', 'https://en.wikipedia.org/wiki/Bangkok', CHROME_UA],
-  ['wiki-descriptive', 'https://en.wikipedia.org/wiki/Bangkok', DESCRIPTIVE_UA],
-  ['wiki-mobile-chrome', 'https://en.m.wikipedia.org/wiki/Bangkok', CHROME_UA],
-  ['wiki-rest-summary', 'https://en.wikipedia.org/api/rest_v1/page/summary/Bangkok', CHROME_UA],
-  ['wiki-action-extracts',
-    'https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&titles=Bangkok',
-    CHROME_UA],
-  ['wiki-action-raw',
-    'https://en.wikipedia.org/w/api.php?action=query&prop=revisions&rvprop=content&rvslots=main&format=json&titles=Bangkok',
-    CHROME_UA],
-  ['wiki-raw-path', 'https://en.wikipedia.org/w/index.php?title=Bangkok&action=raw', CHROME_UA],
-  ['wikimedia-core',
-    'https://api.wikimedia.org/core/v1/wikipedia/en/page/Bangkok', CHROME_UA],
-  ['jina-reader', 'https://r.jina.ai/https://en.wikipedia.org/wiki/Bangkok', CHROME_UA],
-  ['wikiwand', 'https://www.wikiwand.com/en/articles/Bangkok', CHROME_UA],
-  ['wiki-simple', 'https://simple.wikipedia.org/wiki/Bangkok', CHROME_UA],
-];
+const CHROME_UA = 'Mozilla/5.0 (Windows NT 22.0; Win64; x64) '
+  + 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
-for (const [name, url, ua] of targets) {
+async function probe(label, url, ua = CHROME_UA) {
   const started = Date.now();
   try {
     const response = await fetch(url, {
       headers: { 'User-Agent': ua, Accept: 'text/html,application/json;q=0.9,*/*;q=0.8' },
       redirect: 'follow',
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(30000),
     });
     const body = await response.text();
-    console.log(`${name} status=${response.status} bytes=${body.length} ms=${Date.now() - started}`
-      + ` head=${JSON.stringify(body.slice(0, 80))}`);
+    const retryAfter = response.headers.get('retry-after');
+    console.log(`P2 ${label} status=${response.status} bytes=${body.length} ms=${Date.now() - started}`
+      + ` retry-after=${retryAfter === null ? 'none' : retryAfter}`);
+    return response.status;
   } catch (error) {
-    console.log(`${name} error=${error instanceof Error ? error.message : String(error)}`
+    console.log(`P2 ${label} error=${error instanceof Error ? error.message : String(error)}`
       + ` ms=${Date.now() - started}`);
+    return 0;
   }
-  await sleep(1500);
 }
+
+const titles = ['Bangkok', 'Chiang_Mai', 'Phuket', 'Krabi', 'Pattaya', 'Ayutthaya',
+  'Sukhothai', 'Chiang_Rai', 'Hat_Yai', 'Surat_Thani'];
+
+let okCount = 0;
+for (let i = 0; i < titles.length; i += 1) {
+  const status = await probe(`burst-${i}-${titles[i]}`, `https://en.wikipedia.org/wiki/${titles[i]}`);
+  if (status === 200) okCount += 1;
+  else break;
+  await sleep(700);
+}
+console.log(`P2 burst-summary ok=${okCount}`);
+
+await sleep(5000);
+await probe('after5-wiki', 'https://en.wikipedia.org/wiki/Bangkok');
+await probe('after5-rest-html', 'https://en.wikipedia.org/api/rest_v1/page/html/Bangkok');
+await probe('after5-rest-summary', 'https://en.wikipedia.org/api/rest_v1/page/summary/Bangkok');
+await probe('after5-mobile', 'https://en.m.wikipedia.org/wiki/Bangkok');
+
+await sleep(15000);
+await probe('after20-wiki', 'https://en.wikipedia.org/wiki/Bangkok');
+
+await sleep(30000);
+await probe('after50-wiki', 'https://en.wikipedia.org/wiki/Bangkok');
+
+await probe('jina', 'https://r.jina.ai/https://en.wikipedia.org/wiki/Bangkok');
