@@ -6,17 +6,29 @@
 
 import { SandboxError, SANDBOX_ERRORS } from './errors.js';
 import { validateRunRequest } from './request.js';
-import { assertTier, resolveAdmission } from './tiers.js';
+import { assertTier, resolveAdmission, resolveProviderAdmission } from './tiers.js';
+import type { ProviderCandidate, ProviderAdmissionResult } from './tiers.js';
 import type { ProviderRegistry } from './registry.js';
 
 export interface SandboxGatewayOptions {
   registry?: ProviderRegistry;
   providerId?: string;
+  /** Candidate providers with their tiers; when present the gateway resolves the provider per admission. */
+  providers?: readonly ProviderCandidate[];
   declaredTier?: string;
   available?: string[];
   profile?: 'production' | 'development';
   enabled?: boolean;
   clock?: () => unknown;
+}
+
+export interface SandboxGatewayChecks {
+  effectiveTier: string;
+  degraded: boolean;
+  providerId: string;
+  'degrade.decision'?: string;
+  'degrade.missing'?: string | null;
+  'degrade.suggestedTier'?: string;
 }
 
 export interface SandboxGatewayResult {
@@ -27,11 +39,7 @@ export interface SandboxGatewayResult {
   sbomDigest: string;
   attestation: string;
   providerId: string;
-  checks: {
-    effectiveTier: string;
-    degraded: boolean;
-    providerId: string;
-  };
+  checks: SandboxGatewayChecks;
   timings: unknown;
 }
 
@@ -79,6 +87,7 @@ function normalizeArtifacts(value: unknown): ReadonlyArray<{ path: string; diges
 export function createSandboxGateway({
   registry,
   providerId,
+  providers,
   declaredTier = 'J+D',
   available = ['J+D'],
   profile = 'production',
@@ -87,26 +96,71 @@ export function createSandboxGateway({
 }: SandboxGatewayOptions = {}): SandboxGateway {
   if (!registry) throw new TypeError('sandbox gateway requires a provider registry');
   if (typeof providerId !== 'string' || providerId.length === 0) {
-    throw new TypeError('sandbox gateway requires a providerId');
+    if (providers === undefined) throw new TypeError('sandbox gateway requires a providerId');
   }
   assertTier(declaredTier);
   // Admission is checked at assembly time as well as at resolve time: a
   // production gateway declared as J is a configuration error, not a request
   // that fails on every call.
   resolveAdmission({ declared: declaredTier, available, profile });
+  const selection: ProviderAdmissionResult | null = providers === undefined
+    ? null
+    : resolveProviderAdmission({
+      declared: declaredTier, available, profile, providers,
+    });
+  if (selection !== null && !registry.list().includes(selection.providerId)) {
+    throw new SandboxError(SANDBOX_ERRORS.PROVIDER_UNKNOWN, `admitted provider ${selection.providerId} is not registered`, {
+      id: selection.providerId,
+    });
+  }
 
   return {
     async run(request) {
       if (!enabled) throw new SandboxError(SANDBOX_ERRORS.DISABLED, 'sandbox is disabled');
       const validated = validateRunRequest(request);
-      const admission = resolveAdmission({ declared: declaredTier, available, profile });
-      const provider = registry.get(providerId);
+      let effectiveProviderId: string;
+      let checks: SandboxGatewayChecks;
+      if (selection === null) {
+        const admission = resolveAdmission({ declared: declaredTier, available, profile });
+        effectiveProviderId = providerId as string;
+        checks = {
+          effectiveTier: admission.effectiveTier,
+          degraded: admission.degraded,
+          providerId: effectiveProviderId,
+        };
+      } else {
+        effectiveProviderId = selection.providerId;
+        if (selection.providerTier !== 'M' && (validated.capabilities as string[]).includes('python-runtime')) {
+          throw new SandboxError(
+            SANDBOX_ERRORS.CAPABILITY_MISSING,
+            'python-runtime requires a Monty provider; the admitted provider cannot execute Python semantics',
+            {
+              missing: 'python-runtime',
+              suggestedTier: 'J+D',
+              reason: 'monty-unavailable',
+              providerId: selection.providerId,
+              providerTier: selection.providerTier,
+            },
+          );
+        }
+        checks = {
+          effectiveTier: selection.effectiveTier,
+          degraded: selection.degraded,
+          providerId: effectiveProviderId,
+        };
+        if (selection.degraded) {
+          checks['degrade.decision'] = 'development-fallback';
+          checks['degrade.missing'] = null;
+          checks['degrade.suggestedTier'] = selection.declaredTier;
+        }
+      }
+      const provider = registry.get(effectiveProviderId);
       let result: Record<string, unknown>;
       try {
         result = await provider.run(validated);
       } catch (err) {
         if (err instanceof SandboxError) throw err;
-        throw new SandboxError(SANDBOX_ERRORS.CRASH, `sandbox provider failed: ${(err as Error).message}`, { providerId });
+        throw new SandboxError(SANDBOX_ERRORS.CRASH, `sandbox provider failed: ${(err as Error).message}`, { providerId: effectiveProviderId });
       }
       return {
         exitCode: typeof result.exitCode === 'number' ? result.exitCode : 1,
@@ -115,12 +169,8 @@ export function createSandboxGateway({
         artifacts: normalizeArtifacts(result.artifacts),
         sbomDigest: typeof result.sbomDigest === 'string' ? result.sbomDigest : '',
         attestation: typeof result.attestation === 'string' ? result.attestation : '',
-        providerId,
-        checks: {
-          effectiveTier: admission.effectiveTier,
-          degraded: admission.degraded,
-          providerId,
-        },
+        providerId: effectiveProviderId,
+        checks,
         timings: clock(),
       };
     },

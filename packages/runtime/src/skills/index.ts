@@ -2,7 +2,26 @@
 
 export { evaluateGates, allowedOps, FORBIDDEN_OPS, FETCH_OPS, PRODUCE_OPS } from './gates.js';
 export { SkillWiki, AliasLedger, buildIndex, search, tokenize, BM25_K1, BM25_B, PATH_PRIOR } from './wiki.js';
-export { ingest, candidateFromResource, INGEST_KINDS, IngestError } from './ingest.js';
+export {
+  ingest, candidateFromResource, INGEST_KINDS, IngestError,
+  parseSkillBody, validateFrontmatter,
+  E_SKILL_NO_STEPS, SKILL_FRONTMATTER_ERRORS, SKILL_NAME_MAX_LENGTH, SKILL_DESCRIPTION_MAX_LENGTH,
+} from './ingest.js';
+export type {
+  SkillFrontmatter, SkillBody, SkillActionLine, FrontmatterIssue, FrontmatterValidation,
+} from './ingest.js';
+export {
+  normalizeToGateVocabulary, classifyOp, NORMALIZE_RULES, MIDDLE_OPS, NORMALIZE_OPS,
+} from './normalize.js';
+export type {
+  OpMatch, NormalizedStep, NormalizationEvidence, NormalizationResult,
+} from './normalize.js';
+export {
+  DISPATCH_DEFAULTS, routeCategoryOf, softRerank, createSkillDispatcher,
+} from './dispatch.js';
+export type {
+  DispatchOptions, DispatcherHit, SkillDispatcher,
+} from './dispatch.js';
 export { induceSkill, induceVariants } from './induce.js';
 export { applyEdit, refineSkill, REFINE_DEFAULTS, SKILL_PREFERENCE_SCHEMA, RefineError } from './refine.js';
 export {

@@ -43,7 +43,9 @@
   "dependencies": {
     "@agentix-e/operon-specs": "0.1.0",
     "@noble/post-quantum": "0.8.1",
-    "dockerode": "5.0.1"
+    "@pydantic/monty": "1.7.0",
+    "dockerode": "5.0.1",
+    "just-bash": "3.6.5"
   },
   "devDependencies": {
     "@types/dockerode": "4.0.2"

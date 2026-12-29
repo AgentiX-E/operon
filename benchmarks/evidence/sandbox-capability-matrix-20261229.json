@@ -1,0 +1,160 @@
+{
+  "schema": "operon.sandbox.capability-matrix/1",
+  "generatedAt": "2026-12-29T11:01:18.007Z",
+  "replays": 100,
+  "matrix": [
+    {
+      "layer": "just-bash",
+      "name": "fs-write-read",
+      "expect": "ok",
+      "exitCode": 0,
+      "ok": true,
+      "stderr": ""
+    },
+    {
+      "layer": "just-bash",
+      "name": "pipeline-awk",
+      "expect": "ok",
+      "exitCode": 0,
+      "ok": true,
+      "stderr": ""
+    },
+    {
+      "layer": "just-bash",
+      "name": "no-python-runtime",
+      "expect": "blocked",
+      "exitCode": 127,
+      "ok": true,
+      "stderr": "bash: python3: command not available in browser environments. Exclude 'python3' from your commands or use the Node.js bundle.\n"
+    },
+    {
+      "layer": "just-bash",
+      "name": "no-node-runtime",
+      "expect": "blocked",
+      "exitCode": 127,
+      "ok": true,
+      "stderr": "bash: node: command not found\n"
+    },
+    {
+      "layer": "just-bash",
+      "name": "no-host-fs",
+      "expect": "blocked",
+      "exitCode": 1,
+      "ok": true,
+      "stderr": "cat: /etc/passwd: No such file or directory\n"
+    },
+    {
+      "layer": "just-bash",
+      "name": "no-network-by-default",
+      "expect": "blocked",
+      "exitCode": 127,
+      "ok": true,
+      "stderr": "bash: curl: command not found\n"
+    },
+    {
+      "layer": "just-bash",
+      "name": "no-host-env",
+      "expect": "ok",
+      "exitCode": 0,
+      "ok": true,
+      "stderr": ""
+    },
+    {
+      "layer": "just-bash",
+      "name": "symlink-escape-blocked",
+      "expect": "blocked",
+      "exitCode": 1,
+      "ok": true,
+      "stderr": "cat: <path>: No such file or directory\n"
+    },
+    {
+      "layer": "monty",
+      "name": "arithmetic",
+      "expect": "ok",
+      "exitCode": 0,
+      "ok": true,
+      "stderr": ""
+    },
+    {
+      "layer": "monty",
+      "name": "function-closure",
+      "expect": "ok",
+      "exitCode": 0,
+      "ok": true,
+      "stderr": ""
+    },
+    {
+      "layer": "monty",
+      "name": "no-host-fs",
+      "expect": "blocked",
+      "exitCode": 1,
+      "ok": true,
+      "stderr": "MontyRuntimeError: PermissionError: Permission denied: '/etc/passwd'"
+    },
+    {
+      "layer": "monty",
+      "name": "no-os-listdir",
+      "expect": "blocked",
+      "exitCode": 1,
+      "ok": true,
+      "stderr": "MontyRuntimeError: PermissionError: Permission denied: '/'"
+    },
+    {
+      "layer": "monty",
+      "name": "no-socket",
+      "expect": "blocked",
+      "exitCode": 1,
+      "ok": true,
+      "stderr": "MontyRuntimeError: ModuleNotFoundError: No module named 'socket'"
+    },
+    {
+      "layer": "monty",
+      "name": "no-ffi-ctypes",
+      "expect": "blocked",
+      "exitCode": 1,
+      "ok": true,
+      "stderr": "MontyRuntimeError: ModuleNotFoundError: No module named 'ctypes'"
+    }
+  ],
+  "equivalence": [
+    {
+      "name": "python-vs-cpython-oracle",
+      "oracle": "5050 alpha-beta-gamma",
+      "monty": "5050 alpha-beta-gamma",
+      "ok": true
+    },
+    {
+      "name": "bash-sum-1-100-vs-python",
+      "expected": "5050",
+      "bash": "5050",
+      "ok": true
+    }
+  ],
+  "boundaries": [
+    {
+      "name": "maxCommandCount-10-run-9",
+      "stopped": true,
+      "exitCode": 126
+    },
+    {
+      "name": "maxCommandCount-10-run-10",
+      "stopped": true,
+      "exitCode": 126
+    },
+    {
+      "name": "monty-recursion-depth-50",
+      "stopped": true,
+      "exitCode": 1
+    }
+  ],
+  "determinism": {
+    "replays": 100,
+    "distinctDigests": 1,
+    "ok": true
+  },
+  "pass5": {
+    "runs": 5,
+    "ok": true
+  },
+  "allPass": true
+}

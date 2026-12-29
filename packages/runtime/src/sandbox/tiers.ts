@@ -84,6 +84,95 @@ export function resolveIsolationAdmission({
  * Production refuses J at assembly time, and refuses a resolution that lands
  * on J at resolve time.
  */
+/**
+ * Provider tiers are the concrete language/runtime layers a registry can hold.
+ * The isolation ladder (`TIERS`) stays closed at three combinations; `M` is
+ * the Monty Python language layer and satisfies the same admission class as
+ * `J` (both are in-process language interpreters with a low escape radius).
+ */
+export const PROVIDER_TIERS = Object.freeze(['M', 'J', 'J+D', 'J+D+R'] as const);
+
+export type ProviderTier = (typeof PROVIDER_TIERS)[number];
+
+export function assertProviderTier(name: unknown): ProviderTier {
+  if (!PROVIDER_TIERS.includes(name as ProviderTier)) {
+    throw new RangeError(`unknown provider tier: ${String(name)}`);
+  }
+  return name as ProviderTier;
+}
+
+/** The admission tier a provider tier belongs to. `M` belongs to `J`. */
+export function providerTierClass(tier: ProviderTier): Tier {
+  return tier === 'M' ? 'J' : tier;
+}
+
+export interface ProviderCandidate {
+  readonly providerId: string;
+  readonly tier: ProviderTier;
+}
+
+export interface ProviderAdmissionArgs extends AdmissionArgs {
+  readonly providers: readonly ProviderCandidate[];
+}
+
+export interface ProviderAdmissionResult extends AdmissionResult {
+  readonly providerId: string;
+  readonly providerTier: ProviderTier;
+}
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function validateCandidates(providers: unknown): readonly ProviderCandidate[] {
+  if (!Array.isArray(providers) || providers.length === 0) {
+    throw new TypeError('providers must be a non-empty array of provider candidates');
+  }
+  const seen = new Set<string>();
+  const validated: ProviderCandidate[] = [];
+  for (const entry of providers) {
+    if (!isPlainRecord(entry)) throw new TypeError('provider candidate must be an object');
+    const { providerId, tier } = entry;
+    if (typeof providerId !== 'string' || providerId.length === 0) {
+      throw new TypeError('provider candidate needs a non-empty providerId');
+    }
+    if (seen.has(providerId)) throw new TypeError(`duplicate providerId ${providerId}`);
+    seen.add(providerId);
+    validated.push(Object.freeze({ providerId, tier: assertProviderTier(tier) }));
+  }
+  return Object.freeze(validated);
+}
+
+/**
+ * Resolve both the admission tier and the concrete provider that serves it.
+ * The admission rules are unchanged (`resolveAdmission` owns them); selection
+ * is deterministic: within the admitted class the richer language tier `M`
+ * wins over `J`, then the lexicographically smallest providerId. A production
+ * profile still fails closed on `J` because admission runs first.
+ */
+export function resolveProviderAdmission({
+  declared,
+  available,
+  profile = 'production',
+  providers,
+}: ProviderAdmissionArgs): Readonly<ProviderAdmissionResult> {
+  const candidates = validateCandidates(providers);
+  const admission = resolveAdmission({ declared, available, profile });
+  const eligible = candidates
+    .filter((candidate) => providerTierClass(candidate.tier) === admission.effectiveTier)
+    .sort((a, b) => {
+      const rank = (tier: ProviderTier): number => (tier === 'M' ? 0 : 1);
+      return rank(a.tier) - rank(b.tier) || a.providerId.localeCompare(b.providerId);
+    });
+  const chosen = eligible[0];
+  if (chosen === undefined) {
+    throw new SandboxError(SANDBOX_ERRORS.UNAVAILABLE, 'no provider serves the admitted sandbox tier', {
+      declared, effectiveTier: admission.effectiveTier,
+      providers: candidates.map((candidate) => `${candidate.providerId}:${candidate.tier}`),
+    });
+  }
+  return Object.freeze({ ...admission, providerId: chosen.providerId, providerTier: chosen.tier });
+}
+
 export function resolveAdmission({ declared, available, profile = 'production' }: AdmissionArgs): Readonly<AdmissionResult> {
   assertTier(declared);
   if (!Array.isArray(available)) throw new TypeError('available must be an array');

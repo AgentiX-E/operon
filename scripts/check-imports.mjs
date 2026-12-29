@@ -242,7 +242,7 @@ for (const entry of readdirSync(benchmarkRoot, { withFileTypes: true })) {
 
 const expectedDeps = {
   specs: [],
-  runtime: ["@agentix-e/operon-specs", "dockerode", "@noble/post-quantum"],
+  runtime: ["@agentix-e/operon-specs", "dockerode", "@noble/post-quantum", "@pydantic/monty", "just-bash"],
   browser: ["@agentix-e/operon-runtime", "@agentix-e/operon-specs"],
   node: ["@agentix-e/db-node", "@agentix-e/operon-runtime", "@agentix-e/operon-specs"],
   cluster: ["@agentix-e/db-cluster", "@agentix-e/operon-runtime", "@agentix-e/operon-specs"],
@@ -260,7 +260,9 @@ for (const [pkg, expected] of Object.entries(expectedDeps)) {
   for (const dependency of expected) {
     const version = dependency === '@noble/post-quantum' ? '0.8.1'
       : dependency === 'dockerode' ? '5.0.1'
-        : dependency.startsWith('@agentix-e/db-') ? '3.3.0' : '0.1.0';
+        : dependency === '@pydantic/monty' ? '1.7.0'
+          : dependency === 'just-bash' ? '3.6.5'
+            : dependency.startsWith('@agentix-e/db-') ? '3.3.0' : '0.1.0';
     if (dependencies[dependency] !== version) {
       failures.push(`packages/${pkg}/package.json: ${dependency} must be pinned to ${version}`);
     }

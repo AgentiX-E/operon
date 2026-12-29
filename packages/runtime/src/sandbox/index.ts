@@ -4,14 +4,28 @@ export { SandboxError, SANDBOX_ERRORS } from './errors.js';
 export { hash, canonical } from './hash.js';
 export {
   TIERS, ISOLATION_TIERS, ISOLATION_TO_PROVIDER_TIER,
-  assertTier, assertIsolationTier, providerTierForIsolation,
+  PROVIDER_TIERS, providerTierClass, resolveProviderAdmission,
+  assertTier, assertIsolationTier, assertProviderTier, providerTierForIsolation,
   resolveAdmission, resolveIsolationAdmission,
 } from './tiers.js';
 export type {
   Tier, IsolationTier, AdmissionArgs, AdmissionResult, IsolationAdmissionResult,
+  ProviderTier, ProviderCandidate, ProviderAdmissionArgs, ProviderAdmissionResult,
 } from './tiers.js';
 export { createProviderRegistry } from './registry.js';
 export type { SandboxProvider, ProviderRegistry } from './registry.js';
+export {
+  JUST_BASH_PROVIDER_ID, JUST_BASH_DEFAULT_CAPABILITIES, JUST_BASH_DEFAULT_LIMITS,
+  shellJoin, justBashCommandLine, justBashLimits, snapshotVirtualFiles, createJustBashProvider,
+} from './just-bash-provider.js';
+export type { JustBashProviderOptions } from './just-bash-provider.js';
+export {
+  MONTY_PROVIDER_ID, MONTY_DEFAULT_CAPABILITIES, MONTY_DEFAULT_LIMITS,
+  montyLimits, montySourceOf, createMontyProvider,
+} from './monty-provider.js';
+export type {
+  MontyProviderOptions, MontySandboxProvider, MontyPoolLike, MontySessionLike,
+} from './monty-provider.js';
 export { validateRunRequest, RUN_REQUEST_FIELDS } from './request.js';
 export {
   createMemoryWhitelistStore, createFileWhitelistStore, digestState, digestOf,
@@ -230,7 +244,9 @@ export type {
 export { scriptedChannel, queuedChannel } from './hitl.js';
 export type { ScriptedChannel, QueuedChannel } from './hitl.js';
 export { createSandboxGateway, runResultToJson } from './gateway.js';
-export type { SandboxGatewayOptions, SandboxGatewayResult, SandboxGateway } from './gateway.js';
+export type {
+  SandboxGatewayOptions, SandboxGatewayResult, SandboxGateway, SandboxGatewayChecks,
+} from './gateway.js';
 export { createSandboxPortGroup } from './ports.js';
 export type {
   SandboxPortGroup, SandboxPortGroupOptions, SandboxPortContext,

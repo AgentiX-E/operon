@@ -60,4 +60,39 @@ export type {
   CortexMemoryBackendOptions, CortexMemoryHit, CortexMemoryIngestReport, CortexMemorySession,
   CortexMemorySessionLike, CortexMemoryTurn,
 } from './memory-cortex.js';
+export {
+  PEP723_START, PEP723_END, parsePep723, parseNpmListing, createPackagePlane,
+} from './assembly/package-plane.js';
+export type {
+  Pep723Declaration, PackageDetection, PackageStepResult, PackageSbomEntry, NpmListingParse,
+  PackageResolution, PackageMountView, PackagePlaneOptions, PackagePlane,
+} from './assembly/package-plane.js';
+export {
+  SUPPLY_CHAIN_PATTERN_IDS, SUPPLY_CHAIN_PATTERNS, scanTextForSupplyChain,
+  scanSkillDirectory, toSecurityScanRecord,
+} from './assembly/supply-chain-scan.js';
+export type {
+  SupplyChainPatternId, SupplyChainPattern, SupplyChainMatch, SupplyChainScanResult,
+} from './assembly/supply-chain-scan.js';
+export {
+  GIT_PROVIDERS, resolveGitConfig, assertFeatureBranch, buildPrRequest,
+} from './assembly/git-config.js';
+export type {
+  GitProvider, PrContract, GitRemoteConfigInput, GitRemoteConfig, PrRequestInput, PrRequest,
+} from './assembly/git-config.js';
+export {
+  GIT_ALLOWED_SUBCOMMANDS, GIT_FORBIDDEN_SUBCOMMANDS, GIT_ENV_ALLOWLIST, GIT_COMMIT_MESSAGE,
+  redactGitOutput, createGitTool,
+} from './assembly/git-tool.js';
+export type {
+  GitToolOptions, GitToolInput, GitToolResult, GitToolDescriptor, GitTool,
+} from './assembly/git-tool.js';
+export {
+  CALLBACK_PROVIDERS, hlcKey, parseSseCursor, resumeEvents, encodeSseFrame, createCallbackBus,
+} from './assembly/callback-bus.js';
+export type {
+  CallbackProvider, CallbackConfig, CallbackEnvelope, SkillMergeEvent, WebhookResponse,
+  WebhookSecretResolver, NodeConvergence, CallbackBusOptions, NodeCallbackResult, CallbackBus,
+} from './assembly/callback-bus.js';
+
 export type * from './types.js';

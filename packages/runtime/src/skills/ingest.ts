@@ -220,3 +220,288 @@ export function candidateFromResource(
     resources: [resource.digest],
   };
 }
+
+// ---------------------------------------------------------------------------
+// SKILL.md parsing and frontmatter validation (Agent Skills Specification).
+//
+// A skill is a directory whose SKILL.md carries YAML frontmatter and a body of
+// numbered steps, headings and resource references. Parsing is line-based and
+// deterministic: the same text yields the same steps, line numbers and
+// frontmatter record on every host.
+// ---------------------------------------------------------------------------
+
+export const E_SKILL_NO_STEPS = 'E_SKILL_NO_STEPS';
+
+export const SKILL_FRONTMATTER_ERRORS = Object.freeze({
+  NAME_REQUIRED: 'E_SKILL_FRONTMATTER_NAME_REQUIRED',
+  NAME_TOO_LONG: 'E_SKILL_FRONTMATTER_NAME_TOO_LONG',
+  NAME_FORMAT: 'E_SKILL_FRONTMATTER_NAME_FORMAT',
+  NAME_DIRECTORY_MISMATCH: 'E_SKILL_FRONTMATTER_NAME_DIRECTORY_MISMATCH',
+  DESCRIPTION_REQUIRED: 'E_SKILL_FRONTMATTER_DESCRIPTION_REQUIRED',
+  DESCRIPTION_TOO_LONG: 'E_SKILL_FRONTMATTER_DESCRIPTION_TOO_LONG',
+} as const);
+
+export const SKILL_NAME_MAX_LENGTH = 64;
+export const SKILL_DESCRIPTION_MAX_LENGTH = 1024;
+const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export interface SkillFrontmatter {
+  readonly name?: string;
+  readonly description?: string;
+  readonly license?: string;
+  readonly compatibility?: string;
+  readonly allowedTools?: readonly string[];
+  readonly metadata?: Readonly<Record<string, string>>;
+  readonly raw: Readonly<Record<string, unknown>>;
+}
+
+export interface SkillActionLine {
+  readonly text: string;
+  /** 1-based line number in the original SKILL.md text. */
+  readonly line: number;
+}
+
+export interface SkillBody {
+  readonly frontmatter: SkillFrontmatter;
+  readonly body: string;
+  readonly hasFrontmatter: boolean;
+  /** Number of lines before the body (0 without frontmatter, close+1 with). */
+  readonly bodyStartLine: number;
+  readonly numbered: readonly SkillActionLine[];
+  readonly headings: readonly SkillActionLine[];
+  readonly steps: readonly SkillActionLine[];
+}
+
+export interface FrontmatterIssue {
+  readonly code: string;
+  readonly field: string;
+  readonly message: string;
+}
+
+export interface FrontmatterValidation {
+  readonly ok: boolean;
+  readonly issues: readonly FrontmatterIssue[];
+}
+
+const stripQuotes = (value: string): string => {
+  const trimmed = value.trim();
+  if (trimmed.length >= 2) {
+    const first = trimmed[0];
+    const last = trimmed[trimmed.length - 1];
+    if ((first === '"' || first === "'") && first === last) return trimmed.slice(1, -1);
+  }
+  return trimmed;
+};
+
+const parseFlowList = (value: string): string[] => {
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('[') || !trimmed.endsWith(']')) return [];
+  return trimmed.slice(1, -1).split(',').map((item) => stripQuotes(item)).filter((item) => item.length > 0);
+};
+
+const parseFrontmatterBlock = (lines: readonly string[]): Record<string, unknown> => {
+  const result: Record<string, unknown> = {};
+  let currentKey: string | null = null;
+  let nested: Record<string, string> | null = null;
+  for (const rawLine of lines) {
+    if (rawLine.trim().length === 0 || rawLine.trim().startsWith('#')) continue;
+    const indented = /^\s+/.test(rawLine);
+    if (indented) {
+      if (currentKey === null) continue;
+      const nestedMatch = /^\s+([A-Za-z0-9_-]+):\s*(.*)$/.exec(rawLine);
+      if (nestedMatch !== null && nested !== null) {
+        nested[nestedMatch[1] as string] = stripQuotes(nestedMatch[2] as string);
+        result[currentKey] = nested;
+      }
+      continue;
+    }
+    const match = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(rawLine);
+    if (match === null) {
+      currentKey = null;
+      nested = null;
+      continue;
+    }
+    const key = match[1] as string;
+    const value = (match[2] as string).trim();
+    currentKey = key;
+    nested = null;
+    if (value.length === 0) {
+      nested = {};
+      result[key] = nested;
+    } else if (value.startsWith('[') && value.endsWith(']')) {
+      result[key] = parseFlowList(value);
+    } else {
+      result[key] = stripQuotes(value);
+    }
+  }
+  return result;
+};
+
+const toTools = (value: unknown): string[] | undefined => {
+  if (Array.isArray(value)) {
+    return value.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0);
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    return value.trim().split(/[\s,]+/).filter((entry) => entry.length > 0);
+  }
+  return undefined;
+};
+
+const toMetadata = (value: unknown): Record<string, string> | undefined => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const output: Record<string, string> = {};
+  for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof inner === 'string') output[key] = inner;
+  }
+  return output;
+};
+
+const actionLineOf = (raw: string, line: number): SkillActionLine | null => {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  return { text: trimmed, line };
+};
+
+const numberedStep = (line: string): string | null => {
+  const match = /^\s*\d+[.)]\s+(.+)$/.exec(line);
+  return match === null ? null : (match[1] as string).trim();
+};
+
+const headingLine = (line: string): string | null => {
+  const match = /^(#{1,6})\s+(.+)$/.exec(line.trim());
+  return match === null ? null : (match[2] as string).trim();
+};
+
+/**
+ * Parse a SKILL.md text into its frontmatter, body, numbered steps, headings
+ * and ordered steps (numbered list first, headings second). Lines inside
+ * fenced code blocks are ignored for step extraction.
+ */
+export function parseSkillBody(text: string): SkillBody {
+  if (typeof text !== 'string') throw new TypeError('skill text must be a string');
+  const lines = text.split('\n');
+  let frontmatter: SkillFrontmatter = { raw: Object.freeze({}) };
+  let hasFrontmatter = false;
+  let bodyStart = 0;
+  if (lines.length > 0 && lines[0]?.trim() === '---') {
+    let close = -1;
+    for (let index = 1; index < lines.length; index += 1) {
+      if (lines[index]?.trim() === '---') { close = index; break; }
+    }
+    if (close > 0) {
+      hasFrontmatter = true;
+      const raw = parseFrontmatterBlock(lines.slice(1, close));
+      const name = typeof raw.name === 'string' ? raw.name : undefined;
+      const description = typeof raw.description === 'string' ? raw.description : undefined;
+      const license = typeof raw.license === 'string' ? raw.license : undefined;
+      const compatibility = typeof raw.compatibility === 'string' ? raw.compatibility : undefined;
+      const allowedTools = toTools(raw['allowed-tools'] ?? raw.allowedTools);
+      const metadata = toMetadata(raw.metadata);
+      frontmatter = Object.freeze({
+        ...(name === undefined ? {} : { name }),
+        ...(description === undefined ? {} : { description }),
+        ...(license === undefined ? {} : { license }),
+        ...(compatibility === undefined ? {} : { compatibility }),
+        ...(allowedTools === undefined ? {} : { allowedTools: Object.freeze(allowedTools) }),
+        ...(metadata === undefined ? {} : { metadata: Object.freeze(metadata) }),
+        raw: Object.freeze(raw),
+      });
+      bodyStart = close + 1;
+    }
+  }
+  const bodyLines = lines.slice(bodyStart);
+  const body = bodyLines.join('\n');
+  const numbered: SkillActionLine[] = [];
+  const headings: SkillActionLine[] = [];
+  let inFence = false;
+  for (let index = 0; index < bodyLines.length; index += 1) {
+    const raw = bodyLines[index] as string;
+    if (raw.trimStart().startsWith('```')) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const lineNumber = bodyStart + index + 1;
+    const step = numberedStep(raw);
+    if (step !== null) {
+      const entry = actionLineOf(step, lineNumber);
+      if (entry !== null) numbered.push(entry);
+      continue;
+    }
+    const heading = headingLine(raw);
+    if (heading !== null) {
+      const entry = actionLineOf(heading, lineNumber);
+      if (entry !== null) headings.push(entry);
+    }
+  }
+  const steps = numbered.length > 0 ? numbered : headings;
+  return Object.freeze({
+    frontmatter,
+    body,
+    hasFrontmatter,
+    bodyStartLine: bodyStart,
+    numbered: Object.freeze(numbered),
+    headings: Object.freeze(headings),
+    steps: Object.freeze(steps),
+  });
+}
+
+/**
+ * Validate frontmatter against the Agent Skills Specification: `name` is
+ * required, at most 64 characters, lowercase alphanumerics joined by single
+ * hyphens, and equals the parent directory name when given; `description` is
+ * required and at most 1024 characters.
+ */
+export function validateFrontmatter(
+  frontmatter: SkillFrontmatter | Readonly<Record<string, unknown>>,
+  options: { readonly directoryName?: string } = {},
+): FrontmatterValidation {
+  const record = frontmatter as Record<string, unknown>;
+  const source = (record.raw !== null && typeof record.raw === 'object' ? record.raw : record) as Record<string, unknown>;
+  const rawName = typeof record.name === 'string' ? record.name : source.name;
+  const rawDescription = typeof record.description === 'string' ? record.description : source.description;
+  const issues: FrontmatterIssue[] = [];
+  if (typeof rawName !== 'string' || rawName.length === 0) {
+    issues.push({
+      code: SKILL_FRONTMATTER_ERRORS.NAME_REQUIRED,
+      field: 'name',
+      message: 'name is required',
+    });
+  } else {
+    if (rawName.length > SKILL_NAME_MAX_LENGTH) {
+      issues.push({
+        code: SKILL_FRONTMATTER_ERRORS.NAME_TOO_LONG,
+        field: 'name',
+        message: `name exceeds ${SKILL_NAME_MAX_LENGTH} characters`,
+      });
+    }
+    if (!SKILL_NAME_PATTERN.test(rawName)) {
+      issues.push({
+        code: SKILL_FRONTMATTER_ERRORS.NAME_FORMAT,
+        field: 'name',
+        message: 'name must be lowercase alphanumerics separated by single hyphens',
+      });
+    }
+    if (options.directoryName !== undefined && rawName !== options.directoryName) {
+      issues.push({
+        code: SKILL_FRONTMATTER_ERRORS.NAME_DIRECTORY_MISMATCH,
+        field: 'name',
+        message: `name ${rawName} does not match directory ${options.directoryName}`,
+      });
+    }
+  }
+  if (typeof rawDescription !== 'string' || rawDescription.trim().length === 0) {
+    issues.push({
+      code: SKILL_FRONTMATTER_ERRORS.DESCRIPTION_REQUIRED,
+      field: 'description',
+      message: 'description is required',
+    });
+  } else if (rawDescription.length > SKILL_DESCRIPTION_MAX_LENGTH) {
+    issues.push({
+      code: SKILL_FRONTMATTER_ERRORS.DESCRIPTION_TOO_LONG,
+      field: 'description',
+      message: `description exceeds ${SKILL_DESCRIPTION_MAX_LENGTH} characters`,
+    });
+  }
+  return Object.freeze({ ok: issues.length === 0, issues: Object.freeze(issues) });
+}
