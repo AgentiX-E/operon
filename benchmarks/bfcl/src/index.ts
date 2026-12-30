@@ -73,4 +73,11 @@ export {
   bfclReportReplacer,
 } from './py-runtime.js';
 
+export {
+  BFCL_V4_COMPOSITE_SCHEMA, BFCL_V4_COMPOSITE_WEIGHTS, computeBfclV4Composite,
+} from './bfcl-composite.js';
+export type {
+  BfclCompositeCategory, BfclV4CompositeBuckets, BfclV4CompositeResult,
+} from './bfcl-composite.js';
+
 export type * from './types.js';
