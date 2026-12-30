@@ -873,7 +873,7 @@ function extractPage(
       // A matching query yields selected passages with the `[excerpted from`
       // footer; a non-matching query falls back to a marked head cap, which
       // is longer than the budget and therefore skipped here.
-      if (excerpt.includes('[excerpted from ') && excerpt.length <= maxChars) {
+      if (excerpt.includes('[excerpted from') && excerpt.length <= maxChars) {
         return { title, content: excerpt, truncated: true };
       }
     }

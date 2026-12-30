@@ -6942,7 +6942,7 @@ test('web search capabilities resolve host policy, grey controls and audit tags'
   assert.equal(defaults.kind, 'host-policy');
   assert.equal(defaults.decisionOwner, 'host');
   assert.equal(defaults.allowGrey, false);
-  assert.equal(defaults.enabled.length, 6);
+  assert.equal(defaults.enabled.length, 7);
   assert.match(defaults.hostPolicyDigest, /^[0-9a-f]{64}$/);
   assert.equal(Object.isFrozen(defaults), true);
   const grey = __sandbox.resolveWebSearchCapabilities({
