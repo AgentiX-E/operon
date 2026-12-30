@@ -1,0 +1,100 @@
+{
+  "schema": "operon.lab.bfcl-multi-turn-runner-arms/v1",
+  "recordedAt": "2026-12-30",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl-multi-turn",
+  "runId": 52715030199,
+  "commit": "69cfeb0",
+  "note": "Round 263: full BFCL v4 multi-turn confirmation (200 per category: multi_turn_base, multi_turn_long_context, multi_turn_miss_func, multi_turn_miss_param), deepseek-chat, temperature 0, max_tokens_per_call 512, system_prompt=@multi_turn_discipline (pinned SHA-256 946cf5b3...), tool_choice_policy=first_step_required, 12,000 requests / 64M tokens budget; 9,802 requests / 55,026,890 tokens, 0 retries, 0 rate-limited requests. 550/800 = 68.75% (base 153/200 = 76.50%, long_context 135/200 = 67.50%, miss_func 135/200 = 67.50%, miss_param 127/200 = 63.50%).",
+  "arms": [
+    {
+      "name": "@multi_turn_discipline+first_step_required",
+      "systemPromptHash": "946cf5b3fafb54baec101bbe425879dd032cd5c8eeabaa12a0c15f3d0e7be620",
+      "toolChoicePolicy": "first_step_required",
+      "selected": 800,
+      "attempted": 800,
+      "passed": 550,
+      "failed": 250,
+      "notRun": 0,
+      "accuracy": 0.6875,
+      "categories": {
+        "multi_turn_base": {
+          "total": 200,
+          "attempted": 200,
+          "passed": 153,
+          "failed": 47,
+          "notRun": 0,
+          "accuracy": 0.765,
+          "errorsByType": {
+            "multi_turn:execution_response_mismatch": 11,
+            "multi_turn:instance_state_mismatch": 35,
+            "multi_turn:force_terminated": 1
+          }
+        },
+        "multi_turn_long_context": {
+          "total": 200,
+          "attempted": 200,
+          "passed": 135,
+          "failed": 65,
+          "notRun": 0,
+          "accuracy": 0.675,
+          "errorsByType": {
+            "multi_turn:execution_response_mismatch": 18,
+            "multi_turn:instance_state_mismatch": 46,
+            "multi_turn:force_terminated": 1
+          }
+        },
+        "multi_turn_miss_func": {
+          "total": 200,
+          "attempted": 200,
+          "passed": 135,
+          "failed": 65,
+          "notRun": 0,
+          "accuracy": 0.675,
+          "errorsByType": {
+            "multi_turn:execution_response_mismatch": 12,
+            "multi_turn:force_terminated": 9,
+            "multi_turn:instance_state_mismatch": 44
+          }
+        },
+        "multi_turn_miss_param": {
+          "total": 200,
+          "attempted": 200,
+          "passed": 127,
+          "failed": 73,
+          "notRun": 0,
+          "accuracy": 0.635,
+          "errorsByType": {
+            "multi_turn:execution_response_mismatch": 14,
+            "multi_turn:instance_state_mismatch": 57,
+            "multi_turn:force_terminated": 2
+          }
+        }
+      },
+      "client": {
+        "schema": "operon.apiskill.toolcall/v1",
+        "provider": "deepseek",
+        "model": "deepseek-chat",
+        "requests": 9802,
+        "retries": 0,
+        "rateLimited": 0,
+        "promptTokens": 54376026,
+        "completionTokens": 650864,
+        "totalTokens": 55026890,
+        "toolCalls": 7192,
+        "maxRequests": 12000,
+        "maxTotalTokens": 64000000,
+        "remainingRequests": 2198,
+        "remainingTokens": 8973110
+      }
+    }
+  ],
+  "summary": {
+    "selected": 800,
+    "attempted": 800,
+    "passed": 550,
+    "failed": 250,
+    "notRun": 0,
+    "accuracy": 0.6875
+  }
+}
