@@ -65,7 +65,7 @@ on:
         default: 'off'
         type: string
       tool_turn_guard:
-        description: 'Product tool-turn guard: off (default) or enforce (runtime agent guard blocks repeated identical calls)'
+        description: 'Product tool-turn guard: off (default), enforce (whole episode) or turn (reset each user turn)'
         required: false
         default: 'off'
         type: string

@@ -116,10 +116,11 @@ export type BfclCompletionGuardMode = 'off' | 'nudge';
 /**
  * Deterministic tool-turn guard mode: `off` executes every decoded call;
  * `enforce` routes each call through the product `createToolTurnGuard` from
- * the runtime agent surface and answers a repeated identical call with a
- * correction result instead of executing it again.
+ * the runtime agent surface for the whole episode; `turn` does the same but
+ * resets the guard at the start of every user turn, so only an identical
+ * repeated call inside one turn is refused.
  */
-export type BfclToolTurnGuardMode = 'off' | 'enforce';
+export type BfclToolTurnGuardMode = 'off' | 'enforce' | 'turn';
 
 /** Per-item arm outcome with the token delta spent on that item. */
 export interface BfclMultiTurnItemOutcome {

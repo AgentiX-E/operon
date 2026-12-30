@@ -46,7 +46,7 @@ export const BFCL_MULTI_TURN_COMPLETION_GUARD_MODES: readonly BfclCompletionGuar
   'off', 'nudge',
 ]);
 export const BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES: readonly BfclToolTurnGuardMode[] = Object.freeze([
-  'off', 'enforce',
+  'off', 'enforce', 'turn',
 ]);
 export const BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT =
   'Check the original request again. If it still needs tool calls you have not made yet, '
@@ -510,7 +510,7 @@ async function scoreItem(
 ): Promise<ScoredItem> {
   let nudges = 0;
   let guardBlocked = 0;
-  const turnGuard = config.toolTurnGuard === 'enforce' ? createToolTurnGuard() : null;
+  const turnGuard = config.toolTurnGuard === 'off' ? null : createToolTurnGuard();
   const functions: Array<Record<string, unknown>> = [...item.functions];
   const world = createBfclWorld({
     involvedClasses: item.involvedClasses,
@@ -526,6 +526,7 @@ async function scoreItem(
   const modelTurns: RecordedStep[][] = [];
   let forceQuit = false;
   for (let turnIndex = 0; turnIndex < item.question.length; turnIndex += 1) {
+    if (turnGuard !== null && config.toolTurnGuard === 'turn') turnGuard.reset();
     const holdout = item.missedFunction === undefined
       ? undefined : item.missedFunction[String(turnIndex)];
     if (holdout !== undefined) functions.push(...holdout);

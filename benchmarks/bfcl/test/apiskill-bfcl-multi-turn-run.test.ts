@@ -591,7 +591,7 @@ test('runBfclMultiTurnArm completion guard nudges an early stop once per turn', 
 });
 
 test('runBfclMultiTurnArm tool turn guard blocks an identical repeat through the product guard', async () => {
-  assert.deepEqual(BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES, ['off', 'enforce']);
+  assert.deepEqual(BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES, ['off', 'enforce', 'turn']);
   const item = filesItem({
     id: 'multi_turn_base_turn_guard',
     question: [[{ role: 'user', content: 'create a directory named docs2' }]],
@@ -654,6 +654,42 @@ test('runBfclMultiTurnArm tool turn guard blocks an identical repeat through the
       isInput,
     );
   }
+});
+
+test('runBfclMultiTurnArm tool turn guard turn mode resets the guard at every user turn', async () => {
+  const item = filesItem({
+    id: 'multi_turn_base_turn_scope',
+    question: [
+      [{ role: 'user', content: 'show the current directory' }],
+      [{ role: 'user', content: 'show the current directory again' }],
+    ],
+    groundTruth: [['pwd()'], ['pwd()']],
+  });
+  const scenario = (res: ServerResponse, index: number) => {
+    if (index === 0) reply(res, { tool_calls: [toolCall('c1', 'pwd', '{}')] });
+    else if (index === 1) reply(res, { content: 'first done' });
+    else if (index === 2) reply(res, { tool_calls: [toolCall('c2', 'pwd', '{}')] });
+    else reply(res, { content: 'second done' });
+  };
+  const run = (toolTurnGuard: 'enforce' | 'turn') => withServer(
+    (_request, res, index) => scenario(res, index),
+    async ({ baseUrl, requests }) => {
+      const client = createToolCallClient({
+        model: 'test-model', baseUrl, apiKey: `sk-turn-${toolTurnGuard}`, timeoutMs: 5000,
+        maxRequests: 10, maxTotalTokens: 1000,
+      });
+      return { report: await runBfclMultiTurnArm({ client, items: [item], toolTurnGuard }), requests };
+    },
+  );
+  const whole = await run('enforce');
+  assert.equal(whole.report.guardBlocked, 1);
+  assert.match(String(whole.requests[3]!.messages.at(-1)!.content), /already succeeded/);
+  const perTurn = await run('turn');
+  assert.equal(perTurn.report.guardBlocked, 0);
+  assert.equal(perTurn.report.toolTurnGuard, 'turn');
+  assert.equal(perTurn.requests.length, 4);
+  assert.equal(perTurn.report.passed, 1);
+  for (const message of [whole, perTurn]) assert.equal(message.report.toolTurnGuard === 'turn', message === perTurn);
 });
 
 test('runBfclMultiTurnArm reports upstream checker failures with exact error types', async () => {
