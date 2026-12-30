@@ -1,0 +1,79 @@
+name: bfcl-websearch-probe
+
+# Deterministic zero-LLM probes for the BFCL v4 web_search harness: Wikipedia
+# User-Agent and interval response matrix, ground-truth answer offsets inside
+# ground-truth source pages, and top-10 source recall for each SearXNG engine
+# plus reciprocal-rank fusion. Dispatch-only; spends no model budget.
+
+on:
+  workflow_dispatch:
+    inputs:
+      fetch_urls:
+        description: 'Unique source URLs exercised per User-Agent/interval config'
+        required: false
+        default: '12'
+        type: string
+      content_urls:
+        description: 'Ground-truth source pages fetched to locate the answer offset'
+        required: false
+        default: '20'
+        type: string
+      recall_queries:
+        description: 'Unique sub-question queries measured for Recall@10'
+        required: false
+        default: '60'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download pinned official BFCL v4 web-search files
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/bfcl-web-search"
+          mkdir -p "$dir/possible_answer" "$dir/multi_turn_func_doc"
+          base="https://raw.githubusercontent.com/ShishirPatil/gorilla/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/berkeley-function-call-leaderboard/bfcl_eval/data"
+          curl -fsSL --retry 3 -o "$dir/BFCL_v4_web_search.json" "$base/BFCL_v4_web_search.json"
+          curl -fsSL --retry 3 -o "$dir/possible_answer/BFCL_v4_web_search.json" "$base/possible_answer/BFCL_v4_web_search.json"
+          curl -fsSL --retry 3 -o "$dir/multi_turn_func_doc/web_search.json" "$base/multi_turn_func_doc/web_search.json"
+
+      - name: Start ephemeral SearXNG (JSON API)
+        run: |
+          set -euo pipefail
+          docker run -d --name searxng -p 8080:8080 \
+            -e SEARXNG_SECRET=operon-benchmark-ephemeral-searxng-not-a-credential \
+            -v "${GITHUB_WORKSPACE}/.github/searxng/settings.yml:/etc/searxng/settings.yml:ro" \
+            searxng/searxng:2026.12.23-83df62b08
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/config > /dev/null; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+
+      - name: Run deterministic probes
+        env:
+          BFCL_ROOT: ${{ runner.temp }}/bfcl-web-search
+          OPERON_SEARXNG_URL: http://127.0.0.1:8080
+          PROBE_FETCH_URLS: ${{ inputs.fetch_urls }}
+          PROBE_CONTENT_URLS: ${{ inputs.content_urls }}
+          PROBE_RECALL_QUERIES: ${{ inputs.recall_queries }}
+        run: node scripts/bfcl-websearch-probe.mjs
+
+      - name: Upload probe report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bfcl-websearch-probe
+          path: bfcl-websearch-probe.json
+          if-no-files-found: ignore
