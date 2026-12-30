@@ -1,0 +1,124 @@
+{
+  "schema": "operon.lab.bfcl-agentic-runner-arms/v1",
+  "recordedAt": "2026-12-30",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl-agentic",
+  "commit": "78921a2a",
+  "note": "Round 262: memory_rec_sum full set with system_prompt=@memory_rec_sum_ledger v1 (rewrite the whole memory whenever it is near 10000 characters), deepseek-chat, temperature 0, max_tokens_per_call 4096. The token budget of 14,000,000 was exhausted after 50 of 155 scored entries: 11/50 = 0.22 with 868 requests. 170 of 173 prereq memory_update calls failed because the rewritten ledger exceeded the 10000-character backend limit, and the near-limit clause triggered a rewrite attempt on every turn. Rejected; superseded by @memory_rec_sum_ledger_v2 (compaction only after an overflow error, at most one update per turn).",
+  "arms": [
+    {
+      "name": "@memory_rec_sum_ledger",
+      "backend": "memory_rec_sum",
+      "systemPromptHash": "5659ce131f0ae46e8269ecd42af3e35775fbbefd81c179fcf95fca3f2c4a66a7",
+      "selected": 155,
+      "attempted": 50,
+      "passed": 11,
+      "failed": 39,
+      "notRun": 105,
+      "accuracy": 0.22,
+      "budgetError": "tool call token budget of 14000000 is exhausted",
+      "client": {
+        "schema": "operon.apiskill.toolcall/v1",
+        "provider": "deepseek",
+        "model": "deepseek-chat",
+        "requests": 868,
+        "retries": 0,
+        "rateLimited": 0,
+        "promptTokens": 13065479,
+        "completionTokens": 964330,
+        "totalTokens": 14029809,
+        "toolCalls": 686,
+        "maxRequests": 4000,
+        "maxTotalTokens": 14000000,
+        "remainingRequests": 3132,
+        "remainingTokens": 0
+      },
+      "prereq": {
+        "student": {
+          "total": 10,
+          "completed": 10,
+          "failed": 0,
+          "notRun": 0,
+          "memoryCharacters": 9856,
+          "toolCalls": {
+            "memory_append": 28,
+            "memory_retrieve": 12,
+            "memory_update": 173
+          },
+          "toolErrors": {
+            "memory_append": 12,
+            "memory_update": 170
+          }
+        },
+        "customer": {
+          "total": 10,
+          "completed": 10,
+          "failed": 0,
+          "notRun": 0,
+          "memoryCharacters": 9998,
+          "toolCalls": {
+            "memory_append": 37,
+            "memory_retrieve": 10,
+            "memory_update": 155
+          },
+          "toolErrors": {
+            "memory_append": 10,
+            "memory_update": 153
+          }
+        },
+        "healthcare": {
+          "total": 5,
+          "completed": 5,
+          "failed": 0,
+          "notRun": 0,
+          "memoryCharacters": 8921,
+          "toolCalls": {
+            "memory_append": 48,
+            "memory_retrieve": 2,
+            "memory_update": 3
+          },
+          "toolErrors": {
+            "memory_append": 2,
+            "memory_update": 1
+          }
+        },
+        "finance": {
+          "total": 7,
+          "completed": 7,
+          "failed": 0,
+          "notRun": 0,
+          "memoryCharacters": 9768,
+          "toolCalls": {
+            "memory_append": 20,
+            "memory_retrieve": 5,
+            "memory_update": 78
+          },
+          "toolErrors": {
+            "memory_append": 5,
+            "memory_update": 77
+          }
+        },
+        "notetaker": {
+          "total": 5,
+          "completed": 5,
+          "failed": 0,
+          "notRun": 0,
+          "memoryCharacters": 4294,
+          "toolCalls": {
+            "memory_append": 24
+          },
+          "toolErrors": {}
+        }
+      }
+    }
+  ],
+  "summary": {
+    "selected": 155,
+    "attempted": 50,
+    "passed": 11,
+    "failed": 39,
+    "notRun": 105,
+    "accuracy": 0.22,
+    "budgetError": "tool call token budget of 14000000 is exhausted"
+  }
+}

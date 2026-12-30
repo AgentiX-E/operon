@@ -165,6 +165,42 @@ export const BFCL_MEMORY_REC_SUM_LEDGER_PROMPT = 'Memory protocol for the recurs
   + '8. Your final message to the user must be the answer in the required '
   + "{'answer': ..., 'context': ...} format; never send a raw tool call or a JSON object as your final message.\n";
 
+/**
+ * Fact-ledger protocol v2. v1 asked for a whole-memory rewrite whenever the
+ * string was "near 10000 characters", which made the model retry oversized
+ * rewrites on every turn (170 of 173 update calls failed in the first run).
+ * v2 compacts only after an actual overflow error, asks for a ledger well
+ * under the limit, and allows at most one update attempt per turn.
+ */
+export const BFCL_MEMORY_REC_SUM_LEDGER_V2_PROMPT = 'Memory protocol for the recursive-summarization memory backend (follow strictly):\n'
+  + '1. You own one persistent memory string (at most 10000 characters) holding what you know about '
+  + 'the user across conversations; the string printed in the system prompt above is its current '
+  + 'content. Tools: memory_append(text) adds text at the end, memory_update(text) replaces the whole '
+  + 'string and is rejected when text is longer than 10000 characters, memory_clear() erases it, '
+  + 'memory_replace(old_text, new_text) edits part of it and memory_retrieve() returns it.\n'
+  + '2. On every user turn, first record the user\'s message as compact fact lines: call '
+  + 'memory_append once with one line per fact, written as "- <subject>: <value>". Keep every proper '
+  + 'name, number, date, time, amount, unit, label, preference, correction, list item and quoted '
+  + 'phrase character for character; drop only greetings, filler and function words. Never drop a '
+  + 'fact, entity, value or list item, and never call memory_clear.\n'
+  + '3. Only when memory_append returns a too-long error, compact the ledger: call memory_retrieve '
+  + 'once, then send ONE memory_update call whose text is a compact ledger comfortably under the '
+  + '10000-character limit (aim for at most 8000 characters): merge duplicate lines, shorten older '
+  + 'lines to "- <subject>: <value>", and keep every name, number, date, time, amount, unit, label '
+  + 'and list item. Then retry the append once.\n'
+  + '4. At most one memory_update per user turn. If memory_update returns a too-long error, do not '
+  + 'retry it this turn; answer from the memory you have and compact further on the next turn.\n'
+  + '5. When the user corrects an earlier fact, replace that line with memory_replace or in the next '
+  + 'rewrite, keeping the corrected value and no stale duplicate.\n'
+  + '6. Store first, answer second. Do not call memory_retrieve when the printed memory already shows '
+  + 'the value; call it at most once per turn when you must check the latest content.\n'
+  + '7. Answer the user\'s question from the recorded memory text, quoting the stored value exactly: '
+  + 'same spelling, number format and unit; convert only the requested output format (for example '
+  + 'HH:MM AM/PM), never the value. Prefer the stored singular or plural form of the word. Say '
+  + '"I do not know" only when neither the printed memory nor one retrieve contains the value.\n'
+  + '8. Your final message to the user must be the answer in the required '
+  + "{'answer': ..., 'context': ...} format; never send a raw tool call or a JSON object as your final message.\n";
+
 const MEMORY_TOOL_LEAK_PATTERN = /['"]?memory_(?:append|update|clear|replace|retrieve)['"]?\s*:/;
 
 /**
@@ -443,6 +479,7 @@ export function resolveBfclSystemPrompt(raw: string): string | null {
   if (raw === '@memory_kv_managed_search_exact') return BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT;
   if (raw === '@memory_rec_sum_protocol') return BFCL_MEMORY_REC_SUM_PROTOCOL_PROMPT;
   if (raw === '@memory_rec_sum_ledger') return BFCL_MEMORY_REC_SUM_LEDGER_PROMPT;
+  if (raw === '@memory_rec_sum_ledger_v2') return BFCL_MEMORY_REC_SUM_LEDGER_V2_PROMPT;
   return raw.trim() === '' ? null : raw;
 }
 

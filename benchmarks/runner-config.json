@@ -52,6 +52,10 @@
     "memory_rec_sum_ledger": {
       "promptSha256": "5659ce131f0ae46e8269ecd42af3e35775fbbefd81c179fcf95fca3f2c4a66a7",
       "evidence": "benchmarks/evidence/bfcl-agentic-rec-sum-ledger-deepseek-20261230.json"
+    },
+    "memory_rec_sum_ledger_v2": {
+      "promptSha256": "88a3108538a6f6f28d48f4f9b2ce700a35cf8679b0ff43ba59d65f7d7b2e5d9c",
+      "evidence": "benchmarks/evidence/bfcl-agentic-rec-sum-ledger-v2-deepseek-20261230.json"
     }
   },
   "description": "Single source of truth for the GitHub Runner benchmark configuration: every workflow_dispatch default, the fixed retry environment each workflow job exports, and the deterministic RESTBench floors. scripts/check-runner-config.mjs fails on any drift, on any retry env that is rewired to a dispatch input, and on more than 25 dispatch inputs in a workflow (GitHub rejects such workflows). The measured tool-discipline prompt preset is pinned by its SHA-256 so the exported product constant and the measured evidence cannot drift apart.",
