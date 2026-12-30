@@ -1,0 +1,65 @@
+{
+  "schema": "operon.lab.bfcl-agentic-runner-arms/v1",
+  "recordedAt": "2026-12-30",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl-agentic",
+  "commit": "392d6e1a",
+  "note": "Round 262: memory_rec_sum student smoke with system_prompt=@memory_rec_sum_ledger_v2 (compact only after a too-long append error, one memory_update per turn, target 8000 characters), deepseek-chat, temperature 0, max_tokens_per_call 4096, 3 scored items requested, 5,000,000 token cap. The cap was exhausted after the seventh of ten prerequisite conversations: 0 scored entries attempted, 234 requests / 5,019,357 tokens. Prereq student recorded 104 memory_append calls with 88 too-long errors and 31 memory_update calls with 27 errors; the model still wrote whole-memory rewrites above the 10000-character limit (memory stuck at 9922 characters). Rejected; superseded by @memory_rec_sum_ledger_v3 (never call memory_update, compact old lines with memory_replace).",
+  "arms": [
+    {
+      "name": "@memory_rec_sum_ledger_v2",
+      "backend": "memory_rec_sum",
+      "systemPromptHash": "88a3108538a6f6f28d48f4f9b2ce700a35cf8679b0ff43ba59d65f7d7b2e5d9c",
+      "selected": 10,
+      "attempted": 0,
+      "passed": 0,
+      "failed": 0,
+      "notRun": 10,
+      "accuracy": null,
+      "budgetError": "tool call token budget of 5000000 is exhausted",
+      "client": {
+        "schema": "operon.apiskill.toolcall/v1",
+        "provider": "deepseek",
+        "model": "deepseek-chat",
+        "requests": 234,
+        "retries": 0,
+        "rateLimited": 0,
+        "promptTokens": 4890207,
+        "completionTokens": 129150,
+        "totalTokens": 5019357,
+        "toolCalls": 177,
+        "maxRequests": 1200,
+        "maxTotalTokens": 5000000,
+        "remainingRequests": 966,
+        "remainingTokens": 0
+      },
+      "prereq": {
+        "student": {
+          "total": 10,
+          "completed": 7,
+          "failed": 0,
+          "notRun": 3,
+          "memoryCharacters": 9922,
+          "toolCalls": {
+            "memory_append": 104,
+            "memory_retrieve": 31,
+            "memory_update": 31
+          },
+          "toolErrors": {
+            "memory_append": 88,
+            "memory_update": 27
+          }
+        }
+      }
+    }
+  ],
+  "summary": {
+    "selected": 10,
+    "attempted": 0,
+    "passed": 0,
+    "failed": 0,
+    "notRun": 10,
+    "accuracy": null,
+    "budgetError": "tool call token budget of 5000000 is exhausted"
+  }
+}
