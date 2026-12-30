@@ -122,6 +122,15 @@ export type BfclCompletionGuardMode = 'off' | 'nudge';
  */
 export type BfclToolTurnGuardMode = 'off' | 'enforce' | 'turn';
 
+/**
+ * Deterministic value-fidelity mode: `off` executes decoded arguments as the
+ * model wrote them; `enforce` records every string a tool returned and, before
+ * dispatching a call, rewrites a quoted literal whose value is an unambiguous
+ * noisy copy (whitespace, case or word order) of a recorded value back to the
+ * exact recorded text.
+ */
+export type BfclToolFidelityMode = 'off' | 'enforce';
+
 /** Per-item arm outcome with the token delta spent on that item. */
 export interface BfclMultiTurnItemOutcome {
   readonly id: string;
@@ -154,6 +163,8 @@ export interface BfclMultiTurnArmReport {
   completionNudges: number;
   toolTurnGuard: BfclToolTurnGuardMode;
   guardBlocked: number;
+  toolFidelity: BfclToolFidelityMode;
+  fidelityRepairs: number;
   budgetError: string | null;
   systemPromptHash: string | null;
   toolChoice: BfclToolChoice | null;

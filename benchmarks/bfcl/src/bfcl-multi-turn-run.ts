@@ -22,7 +22,8 @@ const { API_SKILL_ERRORS, TOOL_CHOICES, toolCallArgumentText } = __skills;
 type ToolCallMessage = __skills.ToolCallMessage;
 type ToolCallStats = __skills.ToolCallStats;
 import { agent as __agent } from '@agentix-e/operon-runtime';
-const { AGENT_TOOL_TURN_GUIDANCE, createToolTurnGuard } = __agent;
+const { AGENT_TOOL_TURN_GUIDANCE, createToolTurnGuard, createToolValueLedger } = __agent;
+type ToolValueLedger = __agent.ToolValueLedger;
 import { deepFreeze, inputError, isObject } from './support.js';
 import { createHash } from 'node:crypto';
 import { BFCL_API_CLASSES, createBfclWorld } from './bfcl-exec.js';
@@ -32,7 +33,7 @@ import { parsePyJson, pyRepr } from './py-runtime.js';
 
 import type {
   BfclCategoryRunStats, BfclCompletionGuardMode, BfclHoldoutPromptMode, BfclMultiTurnArmReport,
-  BfclToolTurnGuardMode,
+  BfclToolTurnGuardMode, BfclToolFidelityMode,
   BfclMultiTurnCategory, BfclMultiTurnEvaluation, BfclMultiTurnItemOutcome, BfclMultiTurnRunItem,
 } from './types.js';
 
@@ -47,6 +48,9 @@ export const BFCL_MULTI_TURN_COMPLETION_GUARD_MODES: readonly BfclCompletionGuar
 ]);
 export const BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES: readonly BfclToolTurnGuardMode[] = Object.freeze([
   'off', 'enforce', 'turn',
+]);
+export const BFCL_MULTI_TURN_TOOL_FIDELITY_MODES: readonly BfclToolFidelityMode[] = Object.freeze([
+  'off', 'enforce',
 ]);
 export const BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT =
   'Check the original request again. If it still needs tool calls you have not made yet, '
@@ -125,6 +129,7 @@ interface BfclMultiTurnRunConfig {
   holdoutPrompt: BfclHoldoutPromptMode;
   completionGuard: BfclCompletionGuardMode;
   toolTurnGuard: BfclToolTurnGuardMode;
+  toolFidelity: BfclToolFidelityMode;
 }
 
 interface MultiTurnItemResult {
@@ -158,6 +163,10 @@ function isCompletionGuardMode(value: string): value is BfclCompletionGuardMode 
 
 function isToolTurnGuardMode(value: string): value is BfclToolTurnGuardMode {
   return BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES.some((mode) => mode === value);
+}
+
+function isToolFidelityMode(value: string): value is BfclToolFidelityMode {
+  return BFCL_MULTI_TURN_TOOL_FIDELITY_MODES.some((mode) => mode === value);
 }
 
 function isToolCallClient(value: unknown): value is BfclMultiTurnRunClient {
@@ -382,6 +391,14 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     }
     toolTurnGuard = value;
   }
+  let toolFidelity: BfclToolFidelityMode = 'off';
+  if (options.toolFidelity !== undefined) {
+    const value = options.toolFidelity;
+    if (typeof value !== 'string' || !isToolFidelityMode(value)) {
+      throw inputError(`toolFidelity must be one of ${BFCL_MULTI_TURN_TOOL_FIDELITY_MODES.join(', ')}`);
+    }
+    toolFidelity = value;
+  }
   return {
     client: rawClient,
     categories,
@@ -394,6 +411,7 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     holdoutPrompt,
     completionGuard,
     toolTurnGuard,
+    toolFidelity,
   };
 }
 
@@ -460,12 +478,49 @@ function callId(call: unknown, index: number): string {
     ? call.id : `call_${index + 1}`;
 }
 
-function recordedStep(calls: readonly unknown[], content: string | null): RecordedStep {
+function repairArguments(
+  argumentText: string,
+  ledger: ToolValueLedger,
+): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(argumentText);
+  } catch {
+    return argumentText;
+  }
+  let changed = false;
+  const walk = (value: unknown): unknown => {
+    if (typeof value === 'string') {
+      const hit = ledger.match(value);
+      if (hit === null) return value;
+      changed = true;
+      return hit;
+    }
+    if (Array.isArray(value)) return value.map(walk);
+    if (value !== null && typeof value === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) out[key] = walk(item);
+      return out;
+    }
+    return value;
+  };
+  const next = walk(parsed);
+  return changed ? JSON.stringify(next) : argumentText;
+}
+
+function recordedStep(
+  calls: readonly unknown[],
+  content: string | null,
+  ledger: ToolValueLedger | null = null,
+): RecordedStep {
   if (calls.length === 0) return content ?? '';
   return calls.map((call) => {
     const name = isObject(call) && typeof call.name === 'string' ? call.name : '';
     const argumentText = toolCallArgumentText(call);
-    return { [name]: typeof argumentText === 'string' ? argumentText : null };
+    const text = typeof argumentText !== 'string'
+      ? argumentText
+      : ledger === null ? argumentText : repairArguments(argumentText, ledger);
+    return { [name]: typeof text === 'string' ? text : null };
   });
 }
 
@@ -496,6 +551,7 @@ interface ScoredItem {
   evaluation: BfclMultiTurnEvaluation;
   nudges: number;
   guardBlocked: number;
+  fidelityRepairs: number;
 }
 
 /** Tool name prefix of one decoded Python call string (`name(args)`). */
@@ -511,6 +567,7 @@ async function scoreItem(
   let nudges = 0;
   let guardBlocked = 0;
   const turnGuard = config.toolTurnGuard === 'off' ? null : createToolTurnGuard();
+  const ledger = config.toolFidelity === 'off' ? null : createToolValueLedger();
   const functions: Array<Record<string, unknown>> = [...item.functions];
   const world = createBfclWorld({
     involvedClasses: item.involvedClasses,
@@ -557,7 +614,7 @@ async function scoreItem(
         if (retry.calls.length > 0) response = retry;
       }
       const { calls, content, reasoningContent } = response;
-      const step = recordedStep(calls, content);
+      const step = recordedStep(calls, content, ledger);
       steps.push(step);
       messages.push(assistantMessage(calls, content, reasoningContent));
       let callStrings: string[];
@@ -577,7 +634,8 @@ async function scoreItem(
         break;
       }
       const results: string[] = [];
-      for (const callString of callStrings) {
+      for (const rawCallString of callStrings) {
+        const callString = ledger === null ? rawCallString : ledger.repairText(rawCallString);
         const proposal = { tool: callToolName(callString), args: callString };
         const verdict = turnGuard === null ? null : turnGuard.inspect(proposal);
         if (verdict !== null && !verdict.allow) {
@@ -586,6 +644,7 @@ async function scoreItem(
           continue;
         }
         const result = world.execute([callString])[0]!;
+        if (ledger !== null) ledger.observe(result);
         if (turnGuard !== null) {
           turnGuard.record(proposal, { ok: !result.startsWith('Error during execution') });
         }
@@ -614,6 +673,7 @@ async function scoreItem(
     }),
     nudges,
     guardBlocked,
+    fidelityRepairs: ledger === null ? 0 : ledger.stats().matched,
   };
 }
 
@@ -656,6 +716,7 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
   let notRun = 0;
   let completionNudges = 0;
   let guardBlocked = 0;
+  let fidelityRepairs = 0;
   const failures: BfclMultiTurnArmReport['failures'] = [];
   const itemOutcomes: BfclMultiTurnItemOutcome[] = [];
 
@@ -673,6 +734,7 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
       const scored = await scoreItem(item, config);
       completionNudges += scored.nudges;
       guardBlocked += scored.guardBlocked;
+      fidelityRepairs += scored.fidelityRepairs;
       result = scored.evaluation;
     } catch (error) {
       if (isBudgetError(error)) {
@@ -731,6 +793,8 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
     completionNudges,
     toolTurnGuard: config.toolTurnGuard,
     guardBlocked,
+    toolFidelity: config.toolFidelity,
+    fidelityRepairs,
     budgetError,
     systemPromptHash: config.systemPrompt === null
       ? null : createHash('sha256').update(config.systemPrompt, 'utf8').digest('hex'),

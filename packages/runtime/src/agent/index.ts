@@ -15,6 +15,7 @@
 //            MemoryError
 // Host:      createAgentHost, AgentHostError, HOST_ERRORS, HOST_GENESIS
 // Turn:      createToolTurnGuard, AGENT_TOOL_TURN_GUIDANCE, TOOL_TURN_VERDICT_CODES
+// Fidelity:  createToolValueLedger, TOOL_VALUE_REPAIR_MIN_LENGTH
 
 export { createAgent, createWorker, AgentConfigError } from './assembly.js';
 export {
@@ -35,6 +36,10 @@ export {
 export type {
   ToolTurnCall, ToolTurnVerdict, ToolTurnGuardOptions, ToolTurnGuardStats, ToolTurnGuard,
 } from './tool-turn.js';
+export { createToolValueLedger, TOOL_VALUE_REPAIR_MIN_LENGTH } from './tool-fidelity.js';
+export type {
+  ToolValueLedger, ToolValueLedgerOptions, ToolValueLedgerStats,
+} from './tool-fidelity.js';
 export { parseVerdict, DecisionGuard, VERDICT_ERRORS } from './verdict.js';
 export {
   createAskEnvelope, validateAskEnvelope, answerAsk, AskSession, AskError,

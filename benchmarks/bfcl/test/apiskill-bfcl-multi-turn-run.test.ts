@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import {
   API_SKILL_ERRORS, BFCL_MULTI_TURN_RUN_SCHEMA, BFCL_MULTI_TURN_MAX_STEPS,
   BFCL_MULTI_TURN_MISSED_PROMPT, BFCL_MULTI_TURN_COMPLETION_GUARD_MODES,
-  BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES,
+  BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES, BFCL_MULTI_TURN_TOOL_FIDELITY_MODES,
   BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT, PyFloat,
   BFCL_MULTI_TURN_DISCIPLINE_PROMPT, BFCL_MULTI_TURN_PROMPT_PRESETS,
   BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_TOOL_DISCIPLINE_STRICT_PROMPT,
@@ -690,6 +690,68 @@ test('runBfclMultiTurnArm tool turn guard turn mode resets the guard at every us
   assert.equal(perTurn.requests.length, 4);
   assert.equal(perTurn.report.passed, 1);
   for (const message of [whole, perTurn]) assert.equal(message.report.toolTurnGuard === 'turn', message === perTurn);
+});
+
+test('runBfclMultiTurnArm tool fidelity repairs a reproducibly re-quoted argument before dispatch', async () => {
+  assert.deepEqual(BFCL_MULTI_TURN_TOOL_FIDELITY_MODES, ['off', 'enforce']);
+  const item = filesItem({
+    id: 'multi_turn_base_fidelity',
+    question: [[{ role: 'user', content: 'copy the note content into copy.txt' }]],
+    initialConfig: {
+      GorillaFileSystem: {
+        root: {
+          '/': {
+            type: 'directory',
+            contents: {
+              'note.txt': { type: 'file', content: 'alpha beta\n gamma delta\n epsilon zeta' },
+            },
+          },
+        },
+      },
+    },
+    functions: [
+      doc('cat', { file_name: { type: 'string' } }, ['file_name']),
+      doc('touch', { file_name: { type: 'string' } }, ['file_name']),
+      doc('echo', { content: { type: 'string' }, file_name: { type: 'string' } }, ['content', 'file_name']),
+    ],
+    groundTruth: [['touch(\'copy.txt\')', "echo('alpha beta\\n gamma delta\\n epsilon zeta', 'copy.txt')"]],
+  });
+  const scenario = (res: ServerResponse, index: number) => {
+    if (index === 0) reply(res, { tool_calls: [toolCall('c1', 'cat', '{"file_name":"note.txt"}')] });
+    else if (index === 1) reply(res, { tool_calls: [toolCall('c2', 'touch', '{"file_name":"copy.txt"}')] });
+    else if (index === 2) {
+      reply(res, {
+        tool_calls: [toolCall('c3', 'echo', '{"content":"epsilon zeta alpha beta gamma delta","file_name":"copy.txt"}')],
+      });
+    } else reply(res, { content: 'done' });
+  };
+  const run = (toolFidelity: 'off' | 'enforce') => withServer(
+    (_request, res, index) => scenario(res, index),
+    async ({ baseUrl, requests }) => {
+      const client = createToolCallClient({
+        model: 'test-model', baseUrl, apiKey: `sk-fidelity-${toolFidelity}`, timeoutMs: 5000,
+        maxRequests: 10, maxTotalTokens: 1000,
+      });
+      return { report: await runBfclMultiTurnArm({ client, items: [item], toolFidelity }), requests };
+    },
+  );
+  const off = await run('off');
+  assert.equal(off.report.toolFidelity, 'off');
+  assert.equal(off.report.fidelityRepairs, 0);
+  assert.equal(off.report.passed, 0, 'the re-quoted value is written verbatim and misses the expected state');
+  assert.equal(off.requests.length, 4);
+
+  const on = await run('enforce');
+  assert.equal(on.report.toolFidelity, 'enforce');
+  assert.equal(on.report.fidelityRepairs, 1);
+  assert.equal(on.report.passed, 1);
+
+  for (const toolFidelity of ['on', 5]) {
+    await assert.rejects(
+      () => runBfclMultiTurnArm({ client: stubClient, items: [item], toolFidelity }),
+      isInput,
+    );
+  }
 });
 
 test('runBfclMultiTurnArm reports upstream checker failures with exact error types', async () => {

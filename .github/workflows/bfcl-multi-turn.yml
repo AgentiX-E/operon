@@ -69,6 +69,11 @@ on:
         required: false
         default: 'off'
         type: string
+      tool_fidelity:
+        description: 'Product value-fidelity repair: off (default) or enforce (exact observed tool values replace noisy re-quotes before dispatch)'
+        required: false
+        default: 'off'
+        type: string
       timeout_ms:
         description: 'Per-request timeout in milliseconds'
         required: false
@@ -148,6 +153,7 @@ jobs:
           OPERON_BFCL_TOOL_CHOICE: ${{ inputs.tool_choice }}
           OPERON_BFCL_COMPLETION_GUARD: ${{ inputs.completion_guard }}
           OPERON_BFCL_TOOL_TURN_GUARD: ${{ inputs.tool_turn_guard }}
+          OPERON_BFCL_TOOL_FIDELITY: ${{ inputs.tool_fidelity }}
         run: node scripts/bfcl-multi-turn-benchmark.mjs --out bfcl-multi-turn-report.json
 
       - name: Publish benchmark summary

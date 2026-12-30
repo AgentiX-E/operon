@@ -151,7 +151,8 @@
       "system_prompt": "",
       "tool_choice": "",
       "timeout_ms": "45000",
-      "tool_turn_guard": "off"
+      "tool_turn_guard": "off",
+      "tool_fidelity": "off"
     },
     "judge-paired.yml": {},
     "bfcl-agentic.yml": {
