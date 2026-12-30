@@ -890,9 +890,7 @@ test('runBfclAgenticArm drives the host-managed rec-sum writer across turns', as
     { calls: [{ name: 'memory_append', arguments: { text: 'ignored model text' } }] },
     toolCall('memory_retrieve', {}),
     contentOnly('noted'),
-    toolCall('memory_retrieve', {}),
     contentOnly('noted'),
-    toolCall('memory_retrieve', {}),
     contentOnly('{"answer": "Michael", "context": "recorded"}'),
   ]);
   const report = await runBfclAgenticArm({
@@ -911,12 +909,14 @@ test('runBfclAgenticArm drives the host-managed rec-sum writer across turns', as
   assert.equal(report.prereq.scenarios.customer!.memoryCharacters, 38);
   const appendResult = requests[1]!.messages.at(-1)!.content!;
   assert.ok(appendResult.includes('maintained by the host'));
-  const retrieved = requests[2]!.messages.at(-1)!.content!;
-  assert.ok(retrieved.includes('My name is Michael.'));
-  assert.ok(!retrieved.includes('ignored model text'));
-  const secondRetrieved = requests[4]!.messages.at(-1)!.content!;
-  assert.ok(secondRetrieved.includes('My name is Michael.'));
-  assert.ok(secondRetrieved.includes('I live in Seattle.'));
+  const retrieveResult = requests[2]!.messages.at(-1)!.content!;
+  assert.ok(retrieveResult.includes('maintained by the host'));
+  assert.ok(!retrieveResult.includes('ignored model text'));
+  const secondPrereqPrompt = requests[3]!.messages[0]!.content!;
+  assert.ok(secondPrereqPrompt.includes('My name is Michael.'));
+  const scoredPrompt = requests[4]!.messages[0]!.content!;
+  assert.ok(scoredPrompt.includes('My name is Michael.'));
+  assert.ok(scoredPrompt.includes('I live in Seattle.'));
 });
 
 test('runBfclAgenticArm compacts host-managed rec-sum memory through the chat client', async () => {
@@ -924,7 +924,6 @@ test('runBfclAgenticArm compacts host-managed rec-sum memory through the chat cl
   const long = 'x'.repeat(10001);
   const { client, requests } = clientFrom([
     contentOnly(ledger),
-    toolCall('memory_retrieve', {}),
     contentOnly('noted'),
     contentOnly('{"answer": "ledger after compaction", "context": "recorded"}'),
   ]);
@@ -945,7 +944,7 @@ test('runBfclAgenticArm compacts host-managed rec-sum memory through the chat cl
   assert.ok(requests[0]!.messages[0]!.content!.includes('at most 9000 characters'));
   assert.equal(requests[0]!.messages[0]!.role, 'user');
   assert.ok(requests[1]!.messages[0]!.content!.includes(BFCL_MEMORY_REC_SUM_MANAGED_PROMPT));
-  assert.ok(requests[2]!.messages.at(-1)!.content!.includes(ledger));
+  assert.ok(requests[2]!.messages[0]!.content!.includes(ledger));
 });
 
 test('runBfclAgenticArm rejects a non-boolean recSumPacking option', async () => {

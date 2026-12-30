@@ -62,7 +62,7 @@
       "evidence": "benchmarks/evidence/bfcl-agentic-rec-sum-ledger-v3-deepseek-20261230.json"
     },
     "memory_rec_sum_managed": {
-      "promptSha256": "b034f571b621223c7d2c4e09f001a1814ba69b478ee6931569d439908a8943b9",
+      "promptSha256": "f524544473ffdaf7714853c9cb6c4c21dc025c72f487a5974b5ab6f61033d8a1",
       "evidence": "benchmarks/evidence/bfcl-agentic-rec-sum-managed-deepseek-20261230.json"
     }
   },

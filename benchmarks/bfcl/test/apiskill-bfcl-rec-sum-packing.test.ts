@@ -107,7 +107,7 @@ test('managed rec-sum writer falls back to the newest tail when compaction fails
   assert.equal(longMessage.memory, 'ew message');
 });
 
-test('managed rec-sum writer ignores model edits and leaves memory_retrieve to the store', () => {
+test('managed rec-sum writer answers every memory tool call without touching the string', () => {
   const store = storeWith('host memory');
   const writer = createBfclManagedRecSumWriter({ store });
   const expected = `{"status": "${BFCL_MANAGED_REC_SUM_STATUS}"}`;
@@ -115,9 +115,9 @@ test('managed rec-sum writer ignores model edits and leaves memory_retrieve to t
   assert.equal(writer.handle('memory_update(text="anything")'), expected);
   assert.equal(writer.handle('memory_replace(old_text="a", new_text="b")'), expected);
   assert.equal(writer.handle('memory_clear()'), expected);
+  assert.equal(writer.handle('memory_retrieve()'), expected);
   assert.equal(store.memory, 'host memory');
-  // Retrieval, other tools and malformed calls pass through to the executor.
-  assert.equal(writer.handle('memory_retrieve()'), null);
+  // Other tools and malformed calls pass through to the executor.
   assert.equal(writer.handle('core_memory_add(key="name", value="Michael")'), null);
   assert.equal(writer.handle('not a call string'), null);
 });
@@ -125,6 +125,6 @@ test('managed rec-sum writer ignores model edits and leaves memory_retrieve to t
 test('the managed rec-sum preset resolves and is distinct from the protocol prompt', () => {
   assert.equal(resolveBfclSystemPrompt('@memory_rec_sum_managed'), BFCL_MEMORY_REC_SUM_MANAGED_PROMPT);
   assert.ok(BFCL_MEMORY_REC_SUM_MANAGED_PROMPT.includes('host-managed writer'));
-  assert.ok(BFCL_MEMORY_REC_SUM_MANAGED_PROMPT.includes('Never call memory_append'));
-  assert.ok(BFCL_MEMORY_REC_SUM_MANAGED_PROMPT.includes('call memory_retrieve once'));
+  assert.ok(BFCL_MEMORY_REC_SUM_MANAGED_PROMPT.includes('Do not call any memory tool'));
+  assert.ok(BFCL_MEMORY_REC_SUM_MANAGED_PROMPT.includes('printed in the system prompt'));
 });

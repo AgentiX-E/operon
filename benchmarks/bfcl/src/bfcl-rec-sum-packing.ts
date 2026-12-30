@@ -19,11 +19,12 @@
 // - When no compactor is supplied, the compactor fails, or its output does
 //   not fit, the host falls back to keeping the newest tail of the transcript
 //   (the current user message included) within the cap.
-// - Calls that would edit or clear the string (`memory_append`,
-//   `memory_update`, `memory_replace`, `memory_clear`) are answered with a
-//   status string and never touch the host-owned string, so a model that
-//   follows the old protocol cannot corrupt the record. `memory_retrieve`
-//   is not intercepted: the store already holds the host-maintained string.
+// - Every memory tool call (`memory_append`, `memory_update`,
+//   `memory_replace`, `memory_clear`, `memory_retrieve`) is answered with a
+//   short status string and never touches the host-owned string: the memory
+//   is printed in the system prompt at the start of every episode, so a
+//   retrieval round trip would only re-send the same text and inflate the
+//   prompt.
 
 import { parseBfclCallString } from './bfcl-call-string.js';
 import { isObject } from './support.js';
@@ -32,7 +33,7 @@ import { resultString } from './py-runtime.js';
 export const BFCL_MANAGED_REC_SUM_LIMIT = 10000;
 export const BFCL_MANAGED_REC_SUM_TARGET = 9000;
 
-export const BFCL_MANAGED_REC_SUM_STATUS = 'Memory is maintained by the host; your message has already been recorded.';
+export const BFCL_MANAGED_REC_SUM_STATUS = 'Memory is maintained by the host and printed in the system prompt; no memory tool call is needed.';
 
 export const BFCL_REC_SUM_COMPACT_INSTRUCTIONS = 'You are compacting a personal-memory transcript into a fact ledger. '
   + 'Preserve every fact the user stated: names, numbers, dates, times, amounts, units, places, labels, '
@@ -152,7 +153,8 @@ export function createBfclManagedRecSumWriter(
         return null;
       }
       if (name === 'memory_append' || name === 'memory_update'
-        || name === 'memory_replace' || name === 'memory_clear') {
+        || name === 'memory_replace' || name === 'memory_clear'
+        || name === 'memory_retrieve') {
         return resultString({ status: BFCL_MANAGED_REC_SUM_STATUS });
       }
       return null;
