@@ -36,6 +36,7 @@ Golden tests compare the adapter payloads with the official `@opentelemetry/expo
 - Observers receive a validated, redacted `PipelineHookEvent` (`node`, `atEpochMs`, optional `runId`/`traceId`/`spanId`, `attributes`). An observer error is isolated and counted, never propagated into the pipeline.
 - Interceptors run only on vetoable nodes. Returning `undefined` allows; returning `{ allow: false, code, reason? }` refuses. The first refusal wins. A throwing interceptor or an invalid verdict fails closed with `E_HOOK_THREW` / `E_HOOK_INPUT`.
 - `isPipelineNode`, `isVetoPipelineNode`, `validatePipelineHookEvent` and `validatePipelineVerdict` are exported from `@agentix-e/operon-specs`.
+- Runtime implementation (`@agentix-e/operon-runtime`, `observability` namespace): `createPipelineHooks` registers observers (`observe(node | '*', fn)`) and vetoable-node interceptors (`intercept(node, fn)`), validates and redacts every event before dispatch, isolates observer errors and counts them, fails closed on throwing or invalid interceptors (first refusal wins), enforces a bounded recursion depth (default 4, 1..16) that drops nested dispatches and counts them, and returns idempotent disposers. `createTelemetrySink` wraps an optional `TelemetryPort` with deterministic trace/span identifiers and contained `emit`/`flush`/`shutdown` so a throwing or malformed port is counted rather than thrown into the pipeline. Both modules are browser-safe and re-exported from the browser entry.
 
 ## 4. Learning port (`operon.learning.port/1`)
 

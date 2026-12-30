@@ -82,6 +82,24 @@ const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$
 const MLDSA_PUBLIC_KEY = /^[0-9a-f]{2624}$/;
 const EM_DASH = '\u2014';
 
+// Refusal codes a consensus-backed witness state throws when this replica
+// cannot order the write right now (lost leadership, quorum failure, timeout,
+// or an exhausted compare-and-set). The witness HTTP surface reports them as a
+// retryable 503 so a client can retry or move to the current leader, instead
+// of an opaque 500 that looks like a permanent failure.
+const RETRYABLE_WITNESS_CODES: ReadonlySet<string> = new Set([
+  'E_NOT_ORDERED',
+  'E_DECISION_UNAVAILABLE',
+  'E_DECISION_TIMEOUT',
+  'E_SANDBOX_CONSENSUS_CONTENDED',
+]);
+
+function retryableWitnessFailure(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' && RETRYABLE_WITNESS_CODES.has(code);
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -1370,7 +1388,12 @@ export async function startTransparencyWitnessServer(
           'content-length': String(Buffer.byteLength(result.body, 'utf8')),
         });
         res.end(result.body);
-      } catch {
+      } catch (error) {
+        if (retryableWitnessFailure(error)) {
+          res.writeHead(503, { 'content-type': PLAIN, 'retry-after': '1' });
+          res.end('witness temporarily unavailable\n');
+          return;
+        }
         res.writeHead(500, { 'content-type': PLAIN });
         res.end('witness internal error\n');
       }

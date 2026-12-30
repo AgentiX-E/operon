@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ClusterError as RaftClusterError, ClusterErrorCode,
   DECISION_ENTRY_TYPE, DecisionRegister, encodeDecision,
 } from '@agentix-e/db-cluster';
 import type {
@@ -281,4 +282,44 @@ test('cluster decision replica validates options and replica methods', () => {
   const valid: ClusterDecisionReplicaOptions = { port, replica: inner };
   const assembled = createClusterDecisionReplica(valid);
   assert.equal(assembled.replica.shardId(), 7);
+});
+
+test('decision failures from the Raft adapter translate into retryable domain codes', async () => {
+  const failingPort = (failure: unknown): DecisionReplicationPort => ({
+    proposeAt: async () => { throw failure; },
+    waitForApplied: async () => {},
+    isLeader: async () => true,
+    leaderId: async () => 1,
+  });
+
+  const notLeader = createClusterDecisionLog({
+    port: failingPort(new RaftClusterError('Not the Raft leader for this shard', ClusterErrorCode.NOT_LEADER)),
+  });
+  await assert.rejects(notLeader.read('quota'), (error: unknown) => error instanceof ClusterError
+    && error.code === 'E_NOT_ORDERED' && error.details.cause === ClusterErrorCode.NOT_LEADER);
+  await assert.rejects(notLeader.compareAndSet('quota', undefined, 1), isCode('E_NOT_ORDERED'));
+
+  const quorumFailed = createClusterDecisionLog({
+    port: failingPort(new RaftClusterError('write refused: lost quorum', ClusterErrorCode.QUORUM_FAILED)),
+  });
+  await assert.rejects(quorumFailed.read('quota'), (error: unknown) => error instanceof ClusterError
+    && error.code === 'E_DECISION_UNAVAILABLE' && error.details.cause === ClusterErrorCode.QUORUM_FAILED);
+  await assert.rejects(quorumFailed.compareAndSet('quota', undefined, 1), isCode('E_DECISION_UNAVAILABLE'));
+
+  const proposeFailed = createClusterDecisionLog({
+    port: failingPort(new RaftClusterError('Raft propose failed: timeout', ClusterErrorCode.INTERNAL_ERROR)),
+  });
+  await assert.rejects(proposeFailed.compareAndSet('quota', undefined, 1), isCode('E_DECISION_UNAVAILABLE'));
+
+  // Non-Raft errors and already-coded domain refusals pass through unchanged.
+  const plain = createClusterDecisionLog({
+    port: failingPort(new Error('transport closed')),
+  });
+  await assert.rejects(plain.read('quota'), (error: unknown) => error instanceof Error
+    && !(error instanceof ClusterError) && error.message === 'transport closed');
+  const coded = createClusterDecisionLog({
+    port: failingPort(Object.assign(new Error('not ordered'), { code: 'E_NOT_ORDERED' })),
+  });
+  await assert.rejects(coded.read('quota'), (error: unknown) =>
+    (error as { code?: unknown }).code === 'E_NOT_ORDERED');
 });

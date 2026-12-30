@@ -996,6 +996,37 @@ test('witness HTTP server serves add-checkpoint, monitoring, limits and internal
   } finally {
     await broken.close();
   }
+
+  // Consensus-backed state that cannot order a write right now produces a
+  // retryable 503 instead of an opaque 500; non-object throws stay 500.
+  for (const thrown of [
+    Object.assign(new Error('not ordered'), { code: 'E_NOT_ORDERED' }),
+    Object.assign(new Error('lost quorum'), { code: 'E_DECISION_UNAVAILABLE' }),
+    Object.assign(new Error('timed out'), { code: 'E_DECISION_TIMEOUT' }),
+    Object.assign(new Error('contended'), { code: 'E_SANDBOX_CONSENSUS_CONTENDED' }),
+  ]) {
+    const unavailable = await startTransparencyWitnessServer({
+      witness: { handle: () => { throw thrown; } } as never,
+    });
+    try {
+      const reply = await requestText(`${unavailable.url}/add-checkpoint`, 'POST', 'x');
+      assert.equal(reply.status, 503);
+      assert.equal(reply.headers['retry-after'], '1');
+      assert.equal(reply.body, 'witness temporarily unavailable\n');
+    } finally {
+      await unavailable.close();
+    }
+  }
+  const nonObjectBroken = await startTransparencyWitnessServer({
+    witness: { handle: () => { throw 'plain failure'; } } as never,
+  });
+  try {
+    const reply = await requestText(`${nonObjectBroken.url}/add-checkpoint`, 'POST', 'x');
+    assert.equal(reply.status, 500);
+    assert.equal(reply.body, 'witness internal error\n');
+  } finally {
+    await nonObjectBroken.close();
+  }
 });
 
 

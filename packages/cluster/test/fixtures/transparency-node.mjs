@@ -50,8 +50,12 @@ const others = peers
 const adapter = new RaftAdapter({
   id,
   peers: others.map((peer) => peer.id),
-  electionTick: 40,
-  heartbeatTick: 10,
+  // Six-second election window (120 × 50 ms) with a 1.5 s heartbeat: under
+  // V8 coverage instrumentation the parallel node:test pool can starve a
+  // process's event loop long enough for a 2 s window to fire a spurious
+  // election, turning a healthy leader's append into a refusal.
+  electionTick: 120,
+  heartbeatTick: 30,
   tickIntervalMs: 50,
   storagePath: join(dir, 'raft.db'),
   snapshotInterval: 8,

@@ -205,7 +205,8 @@ async function onLeader(
     const leader = await probeLeader(nodes);
     const reply = await httpCall(`${leader.url}${path}`, method, options);
     const code = (reply.body as ProblemBody | null)?.code;
-    if (reply.status === 409 && code === 'E_NOT_ORDERED') continue;
+    if ((reply.status === 409 && code === 'E_NOT_ORDERED')
+      || (reply.status === 503 && code === 'E_DECISION_UNAVAILABLE')) continue;
     return { node: leader, reply };
   }
   throw new Error('leader refused every routing attempt');

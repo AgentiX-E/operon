@@ -285,10 +285,28 @@ async function onLeader(
   for (let attempt = 0; attempt < 12; attempt += 1) {
     const leader = await probeLeader(nodes);
     const reply = await httpCall(`${leader.url}${path}`, method, options);
-    if (reply.status === 409 && problemOf(reply).code === 'E_NOT_ORDERED') continue;
+    const problemCode = problemOf(reply).code;
+    if ((reply.status === 409 && problemCode === 'E_NOT_ORDERED')
+      || (reply.status === 503 && problemCode === 'E_DECISION_UNAVAILABLE')) continue;
     return { node: leader, reply };
   }
   throw new Error('leader refused every routing attempt');
+}
+
+let activeWitnessPool: readonly RunningNode[] = [];
+
+/** Call the witness surface of the current leader, retrying a retryable 503. */
+async function onWitness(path: string, method: string, body = ''): Promise<WitnessReply> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const leader = await probeLeader(activeWitnessPool);
+    const reply = await witnessCall(`${leader.witnessUrl}${path}`, method, body);
+    if (reply.status === 503) {
+      await sleep(150);
+      continue;
+    }
+    return reply;
+  }
+  throw new Error('witness refused every routing attempt');
 }
 
 async function appendEntry(
@@ -373,29 +391,29 @@ test('three mTLS Raft processes share a witness that cosigns checkpoints and exp
   for (const spec of specs) mkdirSync(spec.dir, { recursive: true });
 
   let nodes: RunningNode[] = await Promise.all(specs.map((spec) => spawnNode(spec)));
+  activeWitnessPool = nodes;
   try {
     let leader = await probeLeader(nodes);
     const addUrl = `${leader.witnessUrl}/add-checkpoint`;
-    const monitorUrl = `${leader.witnessUrl}/${originHash}/checkpoint`;
 
     // The witness listener enforces mutual TLS: a client without the cluster CA
     // certificate cannot even complete a request.
     await assert.rejects(() => witnessCall(addUrl, 'POST', 'old 0\n\n', false));
 
     // Closed witness surface: wrong methods, unknown path, missing state, malformed body.
-    const wrongMethodAdd = await witnessCall(addUrl, 'GET');
+    const wrongMethodAdd = await onWitness('/add-checkpoint', 'GET');
     assert.equal(wrongMethodAdd.status, 405);
     assert.equal(wrongMethodAdd.headers.allow, 'POST');
-    const wrongMethodMonitor = await witnessCall(monitorUrl, 'POST', '');
+    const wrongMethodMonitor = await onWitness(`/${originHash}/checkpoint`, 'POST', '');
     assert.equal(wrongMethodMonitor.status, 405);
     assert.equal(wrongMethodMonitor.headers.allow, 'GET');
     const unknownPath = await witnessCall(`${leader.witnessUrl}/unknown`, 'GET');
     assert.equal(unknownPath.status, 404);
     assert.equal(unknownPath.body, 'not found\n');
-    const unknownMonitor = await witnessCall(monitorUrl, 'GET');
+    const unknownMonitor = await onWitness(`/${originHash}/checkpoint`, 'GET');
     assert.equal(unknownMonitor.status, 404);
     assert.equal(unknownMonitor.body, 'unknown log\n');
-    const malformed = await witnessCall(addUrl, 'POST', 'not a witness request');
+    const malformed = await onWitness('/add-checkpoint', 'POST', 'not a witness request');
     assert.equal(malformed.status, 400);
     assert.equal(malformed.body, 'malformed add-checkpoint request\n');
 
@@ -405,30 +423,30 @@ test('three mTLS Raft processes share a witness that cosigns checkpoints and exp
     const unknownNote = unknownSigner.signCheckpoint({ treeSize: 0, rootHash: EMPTY_ROOT });
     const forgedNote = forgedSigner.signCheckpoint({ treeSize: 0, rootHash: EMPTY_ROOT });
 
-    const unknownOrigin = await witnessCall(addUrl, 'POST', addCheckpointRequest(0, unknownNote));
+    const unknownOrigin = await onWitness('/add-checkpoint', 'POST', addCheckpointRequest(0, unknownNote));
     assert.equal(unknownOrigin.status, 404);
     assert.equal(unknownOrigin.body, 'unknown log origin\n');
-    const forgedReply = await witnessCall(addUrl, 'POST', addCheckpointRequest(0, forgedNote));
+    const forgedReply = await onWitness('/add-checkpoint', 'POST', addCheckpointRequest(0, forgedNote));
     assert.equal(forgedReply.status, 403);
     assert.equal(forgedReply.body, 'checkpoint carries no valid signature from a trusted log key\n');
-    const missingProofTrick = await witnessCall(
-      addUrl, 'POST', addCheckpointRequest(0, zeroNote, [Buffer.alloc(32, 7).toString('base64')]),
+    const missingProofTrick = await onWitness(
+      '/add-checkpoint', 'POST', addCheckpointRequest(0, zeroNote, [Buffer.alloc(32, 7).toString('base64')]),
     );
     assert.equal(missingProofTrick.status, 422);
     assert.equal(missingProofTrick.body, 'consistency proof for an empty tree must be empty\n');
-    const wrongEmpty = await witnessCall(addUrl, 'POST', addCheckpointRequest(0, badEmptyNote));
+    const wrongEmpty = await onWitness('/add-checkpoint', 'POST', addCheckpointRequest(0, badEmptyNote));
     assert.equal(wrongEmpty.status, 422);
     assert.equal(wrongEmpty.body, 'zero-size checkpoint must carry the empty tree root\n');
-    const oversizedOld = await witnessCall(addUrl, 'POST', addCheckpointRequest(1, zeroNote));
+    const oversizedOld = await onWitness('/add-checkpoint', 'POST', addCheckpointRequest(1, zeroNote));
     assert.equal(oversizedOld.status, 400);
     assert.equal(oversizedOld.body, 'old size exceeds the checkpoint tree size\n');
 
     // A valid genesis checkpoint is cosigned once and persisted in the shared log.
-    const genesis = await witnessCall(addUrl, 'POST', addCheckpointRequest(0, zeroNote));
+    const genesis = await onWitness('/add-checkpoint', 'POST', addCheckpointRequest(0, zeroNote));
     assert.equal(genesis.status, 200);
     assert.ok(genesis.body.startsWith(COSIGNED_PREFIX), JSON.stringify(genesis.body));
     assert.ok(genesis.body.endsWith('\n'));
-    const genesisMonitor = await witnessCall(monitorUrl, 'GET');
+    const genesisMonitor = await onWitness(`/${originHash}/checkpoint`, 'GET');
     assert.equal(genesisMonitor.status, 200);
     assert.equal(genesisMonitor.headers['content-type'], 'text/plain; charset=utf-8');
     const verifiedGenesis = verifyTransparencyCosignedCheckpoint(genesisMonitor.body, trusted);
@@ -451,12 +469,12 @@ test('three mTLS Raft processes share a witness that cosigns checkpoints and exp
 
     const note1 = noteSigner.signCheckpoint({ treeSize: 1, rootHash: first.appended.rootHash });
     const note2 = noteSigner.signCheckpoint({ treeSize: 2, rootHash: second.appended.rootHash });
-    const size1 = await witnessCall(
-      `${leader.witnessUrl}/add-checkpoint`, 'POST', addCheckpointRequest(0, note1),
+    const size1 = await onWitness(
+      '/add-checkpoint', 'POST', addCheckpointRequest(0, note1),
     );
     assert.equal(size1.status, 200);
-    const stateAt1 = await witnessCall(
-      `${leader.witnessUrl}/${originHash}/checkpoint`, 'GET',
+    const stateAt1 = await onWitness(
+      `/${originHash}/checkpoint`, 'GET',
     );
     assert.equal(stateAt1.status, 200);
     const verified1 = verifyTransparencyCosignedCheckpoint(stateAt1.body, trusted);
@@ -464,8 +482,8 @@ test('three mTLS Raft processes share a witness that cosigns checkpoints and exp
     assert.equal(verified1.checkpoint.rootHash, first.appended.rootHash);
 
     // Stale old sizes report the latest head in text/x.tlog.size.
-    const staleHead = await witnessCall(
-      `${leader.witnessUrl}/add-checkpoint`, 'POST', addCheckpointRequest(0, note2),
+    const staleHead = await onWitness(
+      '/add-checkpoint', 'POST', addCheckpointRequest(0, note2),
     );
     assert.equal(staleHead.status, 409);
     assert.equal(staleHead.headers['content-type'], 'text/x.tlog.size');
@@ -474,22 +492,22 @@ test('three mTLS Raft processes share a witness that cosigns checkpoints and exp
     // Equal-size forks, unproven growth, and bad consistency proofs are refused
     // without advancing the stored head.
     const forkNote = noteSigner.signCheckpoint({ treeSize: 1, rootHash: 'cd'.repeat(32) });
-    const forkReply = await witnessCall(
-      `${leader.witnessUrl}/add-checkpoint`, 'POST', addCheckpointRequest(1, forkNote),
+    const forkReply = await onWitness(
+      '/add-checkpoint', 'POST', addCheckpointRequest(1, forkNote),
     );
     assert.equal(forkReply.status, 422);
     assert.equal(forkReply.body, 'checkpoint is not consistent with the latest cosigned checkpoint\n');
-    const unproven = await witnessCall(
-      `${leader.witnessUrl}/add-checkpoint`, 'POST', addCheckpointRequest(1, note2),
+    const unproven = await onWitness(
+      '/add-checkpoint', 'POST', addCheckpointRequest(1, note2),
     );
     assert.equal(unproven.status, 422);
     assert.equal(unproven.body, 'checkpoint is not consistent with the latest cosigned checkpoint\n');
-    const badProof = await witnessCall(
-      `${leader.witnessUrl}/add-checkpoint`, 'POST',
+    const badProof = await onWitness(
+      '/add-checkpoint', 'POST',
       addCheckpointRequest(1, note2, [Buffer.alloc(32, 9).toString('base64')]),
     );
     assert.equal(badProof.status, 422);
-    const unchanged = await witnessCall(`${leader.witnessUrl}/${originHash}/checkpoint`, 'GET');
+    const unchanged = await onWitness(`/${originHash}/checkpoint`, 'GET');
     assert.equal(
       verifyTransparencyCosignedCheckpoint(unchanged.body, trusted).checkpoint.rootHash,
       first.appended.rootHash,
@@ -499,17 +517,17 @@ test('three mTLS Raft processes share a witness that cosigns checkpoints and exp
     assert.equal(proof12.firstRootHash, first.appended.rootHash);
     assert.equal(proof12.secondRootHash, second.appended.rootHash);
     const proof12Lines = proof12.path.map(hexToBase64);
-    const size2 = await witnessCall(
-      `${leader.witnessUrl}/add-checkpoint`, 'POST',
+    const size2 = await onWitness(
+      '/add-checkpoint', 'POST',
       addCheckpointRequest(1, note2, proof12Lines),
     );
     assert.equal(size2.status, 200);
-    const stateAt2 = await witnessCall(`${leader.witnessUrl}/${originHash}/checkpoint`, 'GET');
+    const stateAt2 = await onWitness(`/${originHash}/checkpoint`, 'GET');
     const verified2 = verifyTransparencyCosignedCheckpoint(stateAt2.body, trusted);
     assert.equal(verified2.checkpoint.treeSize, 2);
     assert.equal(verified2.checkpoint.rootHash, second.appended.rootHash);
-    const repeatedStale = await witnessCall(
-      `${leader.witnessUrl}/add-checkpoint`, 'POST', addCheckpointRequest(0, note2),
+    const repeatedStale = await onWitness(
+      '/add-checkpoint', 'POST', addCheckpointRequest(0, note2),
     );
     assert.equal(repeatedStale.status, 409);
     assert.equal(repeatedStale.body, '2\n');
@@ -524,8 +542,8 @@ test('three mTLS Raft processes share a witness that cosigns checkpoints and exp
     const note3 = noteSigner.signCheckpoint({ treeSize: 3, rootHash: third.appended.rootHash });
     const note4 = noteSigner.signCheckpoint({ treeSize: 4, rootHash: fourth.appended.rootHash });
     const proof23 = await consistencyProof(leader.url, 2, 3);
-    const size3 = await witnessCall(
-      `${leader.witnessUrl}/add-checkpoint`, 'POST',
+    const size3 = await onWitness(
+      '/add-checkpoint', 'POST',
       addCheckpointRequest(2, note3, proof23.path.map(hexToBase64)),
     );
     assert.equal(size3.status, 200);
@@ -533,8 +551,8 @@ test('three mTLS Raft processes share a witness that cosigns checkpoints and exp
     const proof34Lines = proof34.path.map(hexToBase64);
     const raceBody = addCheckpointRequest(3, note4, proof34Lines);
     const [raceLeft, raceRight] = await Promise.all([
-      witnessCall(`${leader.witnessUrl}/add-checkpoint`, 'POST', raceBody),
-      witnessCall(`${leader.witnessUrl}/add-checkpoint`, 'POST', raceBody),
+      onWitness('/add-checkpoint', 'POST', raceBody),
+      onWitness('/add-checkpoint', 'POST', raceBody),
     ]);
     const raceStatuses = [raceLeft.status, raceRight.status].sort((left, right) => left - right);
     assert.deepEqual(raceStatuses, [200, 409]);
@@ -543,7 +561,7 @@ test('three mTLS Raft processes share a witness that cosigns checkpoints and exp
     assert.equal(raceConflict.body, '4\n');
     assert.equal(raceConflict.headers['content-type'], 'text/x.tlog.size');
     assert.ok(raceWinner.body.startsWith(COSIGNED_PREFIX));
-    const stateAt4 = await witnessCall(`${leader.witnessUrl}/${originHash}/checkpoint`, 'GET');
+    const stateAt4 = await onWitness(`/${originHash}/checkpoint`, 'GET');
     const verified4 = verifyTransparencyCosignedCheckpoint(stateAt4.body, trusted);
     assert.equal(verified4.checkpoint.treeSize, 4);
     assert.equal(verified4.checkpoint.rootHash, fourth.appended.rootHash);
@@ -566,16 +584,17 @@ test('three mTLS Raft processes share a witness that cosigns checkpoints and exp
     const failedLeader = leader;
     await stopNode(failedLeader);
     const survivors = nodes.filter((node) => node.id !== failedLeader.id);
-    const nextLeader = await probeLeader(survivors);
-    const failoverMonitor = await witnessCall(
-      `${nextLeader.witnessUrl}/${originHash}/checkpoint`, 'GET',
+    activeWitnessPool = survivors;
+    await probeLeader(survivors);
+    const failoverMonitor = await onWitness(
+      `/${originHash}/checkpoint`, 'GET',
     );
     assert.equal(failoverMonitor.status, 200);
     const verifiedFailover = verifyTransparencyCosignedCheckpoint(failoverMonitor.body, trusted);
     assert.equal(verifiedFailover.checkpoint.treeSize, 4);
     assert.equal(verifiedFailover.checkpoint.rootHash, fourth.appended.rootHash);
-    const rollback = await witnessCall(
-      `${nextLeader.witnessUrl}/add-checkpoint`, 'POST', addCheckpointRequest(3, note4, proof34Lines),
+    const rollback = await onWitness(
+      '/add-checkpoint', 'POST', addCheckpointRequest(3, note4, proof34Lines),
     );
     assert.equal(rollback.status, 409);
     assert.equal(rollback.body, '4\n');
@@ -585,13 +604,13 @@ test('three mTLS Raft processes share a witness that cosigns checkpoints and exp
     assert.equal(fifth.appended.treeSize, 5);
     const note5 = noteSigner.signCheckpoint({ treeSize: 5, rootHash: fifth.appended.rootHash });
     const proof45 = await consistencyProof(leaderAfterFailover.url, 4, 5);
-    const size5 = await witnessCall(
-      `${leaderAfterFailover.witnessUrl}/add-checkpoint`, 'POST',
+    const size5 = await onWitness(
+      '/add-checkpoint', 'POST',
       addCheckpointRequest(4, note5, proof45.path.map(hexToBase64)),
     );
     assert.equal(size5.status, 200);
-    const stateAt5 = await witnessCall(
-      `${leaderAfterFailover.witnessUrl}/${originHash}/checkpoint`, 'GET',
+    const stateAt5 = await onWitness(
+      `/${originHash}/checkpoint`, 'GET',
     );
     assert.equal(stateAt5.status, 200);
     const verified5 = verifyTransparencyCosignedCheckpoint(stateAt5.body, trusted);
@@ -603,16 +622,17 @@ test('three mTLS Raft processes share a witness that cosigns checkpoints and exp
     // witness's latest cosigned head both come back from Raft persistence.
     for (const node of survivors) await stopNode(node);
     nodes = await Promise.all(specs.map((spec) => spawnNode(spec)));
-    const restartedLeader = await probeLeader(nodes);
-    const restartedMonitor = await witnessCall(
-      `${restartedLeader.witnessUrl}/${originHash}/checkpoint`, 'GET',
+    activeWitnessPool = nodes;
+    await probeLeader(nodes);
+    const restartedMonitor = await onWitness(
+      `/${originHash}/checkpoint`, 'GET',
     );
     assert.equal(restartedMonitor.status, 200);
     const verifiedRestarted = verifyTransparencyCosignedCheckpoint(restartedMonitor.body, trusted);
     assert.equal(verifiedRestarted.checkpoint.treeSize, 5);
     assert.equal(verifiedRestarted.checkpoint.rootHash, fifth.appended.rootHash);
-    const restartedStale = await witnessCall(
-      `${restartedLeader.witnessUrl}/add-checkpoint`, 'POST',
+    const restartedStale = await onWitness(
+      '/add-checkpoint', 'POST',
       addCheckpointRequest(4, note5, proof45.path.map(hexToBase64)),
     );
     assert.equal(restartedStale.status, 409);
@@ -624,13 +644,13 @@ test('three mTLS Raft processes share a witness that cosigns checkpoints and exp
     const note6 = noteSigner.signCheckpoint({ treeSize: 6, rootHash: sixth.appended.rootHash });
     const proof56 = await consistencyProof(finalLeader.url, 5, 6);
     const proof56Base64 = proof56.path.map(hexToBase64);
-    const size6 = await witnessCall(
-      `${finalLeader.witnessUrl}/add-checkpoint`, 'POST',
+    const size6 = await onWitness(
+      '/add-checkpoint', 'POST',
       addCheckpointRequest(5, note6, proof56Base64),
     );
     assert.equal(size6.status, 200);
-    const stateAt6 = await witnessCall(
-      `${finalLeader.witnessUrl}/${originHash}/checkpoint`, 'GET',
+    const stateAt6 = await onWitness(
+      `/${originHash}/checkpoint`, 'GET',
     );
     const verified6 = verifyTransparencyCosignedCheckpoint(stateAt6.body, trusted);
     assert.equal(verified6.checkpoint.treeSize, 6);

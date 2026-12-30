@@ -12,6 +12,7 @@ export * as skills from './skills/index.js';
 export * as workflow from './workflow/index.js';
 export * as sandbox from './sandbox/index.js';
 export * as gateway from './gateway/index.js';
+export * as observability from './observability/index.js';
 
 // The composition root: the only cross-engine API. A host builds a runtime
 // from its environment instead of assembling engines itself.

@@ -10,6 +10,7 @@
 // consumes without either package importing the other.
 
 import {
+  ClusterError as RaftClusterError, ClusterErrorCode,
   DecisionRegister, RaftDecisionLog, withDecisions,
 } from '@agentix-e/db-cluster';
 import type {
@@ -62,6 +63,22 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const configError = (message: string): ClusterError =>
   new ClusterError(CLUSTER_ERRORS.CONFIG, message);
 
+// db-cluster reports Raft failures with numeric gRPC-style codes, while the
+// cluster transport maps only named string codes onto RFC 9457 problems; an
+// untranslated numeric code collapses into a non-retryable 500
+// E_CLUSTER_INTERNAL. Translate at this seam: lost leadership becomes
+// E_NOT_ORDERED (409, retry at the leader) and every other consensus failure
+// becomes E_DECISION_UNAVAILABLE (503, retryable). Refusals that already carry
+// a domain code (DecisionNotOrderedByMemberError, DecisionTimeoutError) pass
+// through untouched.
+function decisionFailure(error: unknown): unknown {
+  if (!(error instanceof RaftClusterError)) return error;
+  const code = error.code === ClusterErrorCode.NOT_LEADER
+    ? 'E_NOT_ORDERED'
+    : 'E_DECISION_UNAVAILABLE';
+  return new ClusterError(code, error.message, { cause: error.code });
+}
+
 const REPLICA_METHODS = Object.freeze([
   'apply', 'getAppliedIndex', 'lastAppliedIndex', 'shardId', 'snapshot', 'restore', 'dataSize',
 ] as const);
@@ -108,13 +125,21 @@ function logOver(
   });
   return Object.freeze({
     register,
-    read<T>(key: string): Promise<T | undefined> {
-      return log.read<T>(key);
+    async read<T>(key: string): Promise<T | undefined> {
+      try {
+        return await log.read<T>(key);
+      } catch (error) {
+        throw decisionFailure(error);
+      }
     },
-    compareAndSet<T>(
+    async compareAndSet<T>(
       key: string, expect: T | undefined, next: T,
     ): Promise<ClusterDecisionOutcome<T>> {
-      return log.compareAndSet<T>(key, expect, next);
+      try {
+        return await log.compareAndSet<T>(key, expect, next);
+      } catch (error) {
+        throw decisionFailure(error);
+      }
     },
     absorb(entry: DecisionEntryView): boolean {
       return register.absorb(entry);

@@ -319,6 +319,8 @@ test('the budget lifecycle runs through real cluster envelopes and the consensus
   assert.equal(problemOf({ code: 'E_NOT_ORDERED' }).retryable, true);
   assert.equal(problemOf({ code: 'E_DECISION_TIMEOUT' }).status, 504);
   assert.equal(problemOf({ code: 'E_DECISION_TIMEOUT' }).retryable, false);
+  assert.equal(problemOf({ code: 'E_DECISION_UNAVAILABLE' }).status, 503);
+  assert.equal(problemOf({ code: 'E_DECISION_UNAVAILABLE' }).retryable, true);
   assert.equal(problemOf({ code: 'E_SANDBOX_CONSENSUS_CONTENDED' }).status, 409);
   assert.equal(problemOf({ code: 'E_SANDBOX_CONSENSUS_CONTENDED' }).retryable, true);
   assert.equal(problemOf({ code: 'E_APPROVAL_REVOKED' }).status, 403);

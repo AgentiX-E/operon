@@ -8,3 +8,4 @@
 
 export * as oak from './oak/index.js';
 export * as agent from './agent/index.js';
+export * as observability from './observability/index.js';
