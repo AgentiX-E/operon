@@ -8,8 +8,10 @@
 // with a named code so an executor cannot silently skip it.
 
 import type {
-  AgentConfig, OakKernelToolResult, SandboxRunRequest, SandboxRunResult,
+  AgentConfig, OakKernelToolResult, SandboxRunRequest, SandboxRunResult, TelemetryAttributes,
 } from '@agentix-e/operon-specs';
+import { safeAttributeCode } from '../observability/attributes.js';
+import type { Observability, ObservabilityIds } from '../observability/emit.js';
 import { hash } from './hash.js';
 
 export const EFFECT_ERRORS = Object.freeze({
@@ -33,6 +35,30 @@ export interface EffectExecution {
 
 export interface EffectExecutionOptions {
   runId?: string | undefined;
+  /** Observability facade; when present oak tool effects emit hook events and tool metrics. */
+  observability?: Observability | null | undefined;
+  /** Run-scoped identity attached to hook events. */
+  ids?: ObservabilityIds | undefined;
+}
+
+function recordOakTool(
+  obs: Observability | null,
+  attributes: TelemetryAttributes,
+  ids: ObservabilityIds,
+  outcome: 'ok' | 'error',
+  errorCode: string | undefined,
+  startedAt: number,
+): void {
+  if (obs === null) return;
+  obs.event('agent.tool.after', {
+    ...attributes,
+    'operon.outcome': outcome,
+    ...(errorCode === undefined ? {} : { 'operon.error_code': errorCode }),
+  }, ids);
+  obs.metric('operon.tool.calls', 1, { 'operon.tool.source': 'oak', 'operon.outcome': outcome });
+  obs.metric('operon.tool.duration', Math.max(0, obs.now() - startedAt) / 1000, {
+    'operon.tool.source': 'oak', 'operon.outcome': outcome,
+  });
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => (
@@ -118,6 +144,21 @@ export async function executeEffect(
         message: 'tool effect requires a non-empty tool name',
       };
     }
+    const obs = options.observability ?? null;
+    const ids = options.ids ?? {};
+    const baseAttributes: TelemetryAttributes = {
+      'operon.tool.name': safeAttributeCode(record.tool),
+      'operon.tool.source': 'oak',
+    };
+    if (obs !== null) {
+      const verdict = obs.veto('agent.tool.before', baseAttributes, ids);
+      if (!verdict.allow) {
+        const code = safeAttributeCode(verdict.code, 'E_HOOK_DENIED');
+        recordOakTool(obs, baseAttributes, ids, 'error', code, obs.now());
+        return { ok: false, kind: 'oak', code, message: verdict.reason ?? 'tool denied by hook' };
+      }
+    }
+    const startedAt = obs === null ? 0 : obs.now();
     const args = record.args === undefined ? {} : record.args;
     const slots = isObject(record.slots) ? record.slots : undefined;
     let result: OakKernelToolResult;
@@ -125,20 +166,23 @@ export async function executeEffect(
       result = oak.execute(record.tool, args, slots === undefined ? undefined : { slots });
     } catch (error) {
       const failure = error as { code?: unknown; message?: unknown } | null | undefined;
+      const code = typeof failure?.code === 'string' ? failure.code : EFFECT_ERRORS.E_OAK_TOOL_FAILED;
+      recordOakTool(obs, baseAttributes, ids, 'error', safeAttributeCode(code, EFFECT_ERRORS.E_OAK_TOOL_FAILED), startedAt);
       return {
-        ok: false, kind: 'oak',
-        code: typeof failure?.code === 'string' ? failure.code : EFFECT_ERRORS.E_OAK_TOOL_FAILED,
+        ok: false, kind: 'oak', code,
         message: typeof failure?.message === 'string' ? failure.message : 'kernel port failed',
       };
     }
     if (!result || result.ok !== true) {
+      const code = typeof result?.code === 'string' ? result.code : EFFECT_ERRORS.E_OAK_TOOL_FAILED;
+      recordOakTool(obs, baseAttributes, ids, 'error', safeAttributeCode(code, EFFECT_ERRORS.E_OAK_TOOL_FAILED), startedAt);
       return {
-        ok: false, kind: 'oak',
-        code: typeof result?.code === 'string' ? result.code : EFFECT_ERRORS.E_OAK_TOOL_FAILED,
+        ok: false, kind: 'oak', code,
         message: typeof result?.message === 'string' ? result.message : 'kernel tool failed',
         ...(result === null || result === undefined ? {} : { tool: result }),
       };
     }
+    recordOakTool(obs, baseAttributes, ids, 'ok', undefined, startedAt);
     return { ok: true, kind: 'oak', tool: result };
   }
   return { ok: true, kind: 'none' };

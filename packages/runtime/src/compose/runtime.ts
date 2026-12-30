@@ -12,11 +12,15 @@
 // `compose/` is the only module inside runtime that crosses engine boundaries.
 
 import type {
-  AgentConfig, IWorkflowClient, JsonValue, MemoryPort, OakKernelPort, SandboxProvider, SkillIndex,
+  AgentConfig, IWorkflowClient, JsonValue, MemoryPort, OakKernelPort, SandboxProvider, SkillIndex, TelemetryPort,
 } from '@agentix-e/operon-specs';
 import { createAgent } from '../agent/assembly.js';
 import { BehaviorLog } from '../agent/history.js';
 import type { Definition, FrozenAgent } from '../agent/types.js';
+import { createObservability } from '../observability/emit.js';
+import type { Observability } from '../observability/emit.js';
+import type { PipelineHooks } from '../observability/hooks.js';
+import type { TelemetrySink } from '../observability/trace.js';
 import type { SkillWiki } from '../skills/wiki.js';
 import { createWorkflowClient, toAsyncWorkflowClient } from '../workflow/client.js';
 import type { DriveOptions, StartOptions, WorkflowClient } from '../workflow/client.js';
@@ -52,6 +56,10 @@ export interface OperonEnvironment {
   readonly memory?: MemoryPort;
   readonly oak?: OakKernelPort;
   readonly limits?: AgentConfig['limits'];
+  /** Host pipeline hook registry; omitted means no hook delivery. */
+  readonly hooks?: PipelineHooks | null;
+  /** Host telemetry port or sink; omitted means no telemetry records are exported. */
+  readonly telemetry?: TelemetryPort | TelemetrySink | null;
 }
 
 export interface WorkflowFacade {
@@ -83,6 +91,8 @@ export interface OperonRuntime {
   readonly workflow: WorkflowFacade;
   readonly sandbox: SandboxProvider;
   readonly skills: SkillIndex | null;
+  /** The facade every engine in this runtime emits through. */
+  readonly observability: Observability;
   /** Project a plan draft, start the run through the async port and drive it. */
   submitPlan(draft: unknown, input?: JsonValue | null, options?: SubmitPlanOptions): Promise<PlanSubmission>;
 }
@@ -107,14 +117,37 @@ function assertSandbox(environment: Record<string, unknown>): SandboxEnvironment
   return sandbox as unknown as SandboxEnvironment;
 }
 
+function assertObservability(environment: Record<string, unknown>): {
+  hooks: PipelineHooks | null;
+  telemetry: TelemetryPort | TelemetrySink | null;
+} {
+  const hooks = environment.hooks ?? null;
+  if (hooks !== null && (typeof hooks !== 'object' || Array.isArray(hooks)
+    || typeof (hooks as { emit?: unknown }).emit !== 'function'
+    || typeof (hooks as { decide?: unknown }).decide !== 'function')) {
+    throw invalidEnvironment('environment.hooks must be a pipeline hooks registry', { field: 'hooks' });
+  }
+  const telemetry = environment.telemetry ?? null;
+  if (telemetry !== null && (typeof telemetry !== 'object' || Array.isArray(telemetry)
+    || typeof (telemetry as { emit?: unknown }).emit !== 'function')) {
+    throw invalidEnvironment('environment.telemetry must be a telemetry port or sink', { field: 'telemetry' });
+  }
+  return { hooks: hooks as PipelineHooks | null, telemetry: telemetry as TelemetryPort | TelemetrySink | null };
+}
+
 export function createOperonRuntime(environment: OperonEnvironment): OperonRuntime {
   if (environment === null || typeof environment !== 'object' || Array.isArray(environment)) {
     throw invalidEnvironment('environment must be an object');
   }
   const record = environment as unknown as Record<string, unknown>;
   const sandboxEnvironment = assertSandbox(record);
+  const { hooks, telemetry } = assertObservability(record);
+  const observability = createObservability({
+    ...(hooks === null ? {} : { hooks }),
+    ...(telemetry === null ? {} : { telemetry }),
+  });
 
-  const sandbox = createSandboxPort(sandboxEnvironment);
+  const sandbox = createSandboxPort(sandboxEnvironment, { observability });
   // Host functions win; without an explicit isolated executor the sandbox
   // port runs shell `run` tasks, so a compiled run step is never left dead.
   const functions: FunctionRegistry = { ...(environment.functions ?? {}) };
@@ -128,6 +161,7 @@ export function createOperonRuntime(environment: OperonEnvironment): OperonRunti
   const worker = createWorker({
     runtime: durable,
     functions,
+    observability,
     ...(environment.workerId === undefined ? {} : { workerId: environment.workerId }),
     ...(environment.leaseTicks === undefined ? {} : { leaseTicks: environment.leaseTicks }),
     ...(environment.epoch === undefined ? {} : { epoch: environment.epoch }),
@@ -144,6 +178,7 @@ export function createOperonRuntime(environment: OperonEnvironment): OperonRunti
     workflow: client,
     sandbox,
     history: environment.history ?? new BehaviorLog(),
+    observability,
     ...(skills === null ? {} : { skillIndex: skills }),
     ...(environment.memory === undefined ? {} : { memory: environment.memory }),
     ...(environment.oak === undefined ? {} : { oak: environment.oak }),
@@ -162,6 +197,7 @@ export function createOperonRuntime(environment: OperonEnvironment): OperonRunti
     workflow,
     sandbox,
     skills,
+    observability,
     async submitPlan(draft, input = null, options = {}) {
       const definition = planToWorkflowDefinition(draft);
       const handle = await client.start(definition, input, { ...(options.start ?? {}) });

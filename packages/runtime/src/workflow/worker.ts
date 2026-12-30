@@ -5,6 +5,9 @@
 // worker's later writes are refused. The step itself is the pure interpreter;
 // the worker only commits its effect and checkpoint.
 
+import type { TelemetryAttributes } from '@agentix-e/operon-specs';
+import { safeAttributeCode } from '../observability/attributes.js';
+import type { Observability } from '../observability/emit.js';
 import { WorkflowError, WORKFLOW_ERRORS } from './errors.js';
 import { initialState, stepOnce, stepOnceAsync } from './interpret.js';
 import { hash } from './hash.js';
@@ -94,6 +97,8 @@ export interface WorkerOptions {
   leaseTicks?: number;
   leases?: LeaseRegistry;
   epoch?: number;
+  /** Observability facade; when present each node and commit emits hook events and metrics. */
+  observability?: Observability | null;
 }
 
 const snapshot = (run: WorkerRun): WorkerSnapshot => ({
@@ -109,9 +114,37 @@ const snapshot = (run: WorkerRun): WorkerSnapshot => ({
 
 export function createWorker({
   runtime, functions = {}, workerId = 'worker-1', leaseTicks = 5,
-  leases = createLeaseRegistry(), epoch = runtime.position().epoch,
+  leases = createLeaseRegistry(), epoch = runtime.position().epoch, observability = null,
 }: WorkerOptions): Worker {
   const runs = new Map<string, WorkerRun>();
+  const obs = observability;
+
+  const nodeAttributes = (run: WorkerRun): TelemetryAttributes => ({
+    'operon.workflow.pc': run.pc,
+    'operon.workflow.op': safeAttributeCode(run.program.code[run.pc]?.op),
+  });
+
+  const finishNode = (
+    runId: string, attributes: TelemetryAttributes, outcome: 'ok' | 'error', errorCode?: string,
+  ): void => {
+    if (obs === null) return;
+    obs.event('workflow.node.after', {
+      ...attributes,
+      'operon.outcome': outcome,
+      ...(errorCode === undefined ? {} : { 'operon.error_code': errorCode }),
+    }, { runId });
+    obs.metric('operon.workflow.nodes', 1, { 'operon.workflow.outcome': outcome });
+  };
+
+  const beginNode = (runId: string, attributes: TelemetryAttributes): void => {
+    if (obs === null) return;
+    const verdict = obs.veto('workflow.node.before', attributes, { runId });
+    if (!verdict.allow) {
+      const code = safeAttributeCode(verdict.code, 'E_HOOK_DENIED');
+      finishNode(runId, attributes, 'error', code);
+      throw new WorkflowError(code, verdict.reason ?? 'workflow node denied by hook');
+    }
+  };
 
   const activeRun = (runId: string, nowTick: number): { run: WorkerRun } | { settled: WorkerSnapshot } => {
     const current = leases.peek(runId);
@@ -124,7 +157,7 @@ export function createWorker({
     return { run };
   };
 
-  const commitStep = (run: WorkerRun, step: StepResult): WorkerSnapshot => {
+  const commitStep = (run: WorkerRun, step: StepResult, attributes: TelemetryAttributes): WorkerSnapshot => {
     const kind = step.fault ? 'RunFailed' : step.waiting ? 'RunSuspended' : step.done ? 'RunCompleted' : 'StepCheckpoint';
     const payloadDigest = hash({ pc: run.pc, effect: step.effect, fault: step.fault });
     // A loop revisits the same pc with the same effect, so pc and effect
@@ -132,6 +165,7 @@ export function createWorker({
     // and make its checkpoint regress. The committed position before this
     // step is the monotonic identity; a retry of the same attempt keeps it.
     const fromPosition = run.position === null ? runtime.position().committedPosition : run.position;
+    if (obs !== null) obs.event('workflow.commit.before', attributes, { runId: run.runId });
     const commit = runtime.commitCAS({
       runId: run.runId,
       idempotencyKey: `step:${run.runId}:${fromPosition}:${run.pc}:${payloadDigest.slice(0, 16)}`,
@@ -139,7 +173,18 @@ export function createWorker({
       event: { kind, runId: run.runId, generation: run.generation, taskPath: String(run.pc) },
       payloadDigest,
     });
-    if (!commit.ok) throw new WorkflowError(commit.code as string, `advance refused: ${commit.error}`);
+    if (!commit.ok) {
+      if (obs !== null) {
+        obs.event('workflow.commit.after', {
+          ...attributes,
+          'operon.outcome': 'error',
+          'operon.error_code': safeAttributeCode(commit.code as unknown, 'E_WORKFLOW_COMMIT_FAILED'),
+        }, { runId: run.runId });
+      }
+      finishNode(run.runId, attributes, 'error', 'E_WORKFLOW_COMMIT_FAILED');
+      throw new WorkflowError(commit.code as string, `advance refused: ${commit.error}`);
+    }
+    if (obs !== null) obs.event('workflow.commit.after', { ...attributes, 'operon.outcome': 'ok' }, { runId: run.runId });
     const position = toPosition(commit.lsn as number);
     runtime.checkpoint(run.runId, position, payloadDigest);
     if (!step.done) run.pc = step.pc;
@@ -192,27 +237,35 @@ export function createWorker({
       const active = activeRun(runId, nowTick);
       if ('settled' in active) return active.settled;
       const run = active.run;
-      const step = stepOnce({
+      const attributes = nodeAttributes(run);
+      beginNode(run.runId, attributes);
+      const step: StepResult = stepOnce({
         program: run.program,
         pc: run.pc,
         state: run.state,
         functions,
         interrupt: interrupt as Parameters<typeof stepOnce>[0]['interrupt'] ?? null,
       });
-      return commitStep(run, step);
+      const result = commitStep(run, step, attributes);
+      finishNode(run.runId, attributes, step.fault ? 'error' : 'ok');
+      return result;
     },
     async advanceAsync(runId, nowTick, interrupt = null) {
       const active = activeRun(runId, nowTick);
       if ('settled' in active) return active.settled;
       const run = active.run;
-      const step = await stepOnceAsync({
+      const attributes = nodeAttributes(run);
+      beginNode(run.runId, attributes);
+      const step: StepResult = await stepOnceAsync({
         program: run.program,
         pc: run.pc,
         state: run.state,
         functions,
         interrupt: interrupt as Parameters<typeof stepOnce>[0]['interrupt'] ?? null,
       });
-      return commitStep(run, step);
+      const result = commitStep(run, step, attributes);
+      finishNode(run.runId, attributes, step.fault ? 'error' : 'ok');
+      return result;
     },
   };
 }

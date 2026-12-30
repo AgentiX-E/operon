@@ -12,6 +12,7 @@ import { toEvents, foldAgUiEvents, applyJsonPatch } from './agui.js';
 import { ReviewStore } from './review.js';
 import { isOakKernelPort, projectOakTools } from './oak.js';
 import type { AgentConfig, BehaviorRecord, OakKernelPort } from '@agentix-e/operon-specs';
+import type { Observability } from '../observability/emit.js';
 import type {
   AskEnvelope, CompiledProgram, FrozenAgent, LoopState, PreplanGate,
   PreplanPlanInput, PreplanPlanResult,
@@ -73,6 +74,16 @@ export function createAgent(config: unknown): FrozenAgent {
   }
   const oak = oakRaw as OakKernelPort | null;
 
+  const obsRaw = record.observability ?? null;
+  if (obsRaw !== null && (typeof obsRaw !== 'object' || Array.isArray(obsRaw)
+    || typeof (obsRaw as { veto?: unknown }).veto !== 'function'
+    || typeof (obsRaw as { event?: unknown }).event !== 'function'
+    || typeof (obsRaw as { metric?: unknown }).metric !== 'function'
+    || typeof (obsRaw as { now?: unknown }).now !== 'function')) {
+    throw new AgentConfigError('observability must be an observability facade', { port: 'observability' });
+  }
+  const observability = obsRaw as Observability | null;
+
   const guard = record.guard instanceof DecisionGuard
     ? record.guard
     : new DecisionGuard((record.guard ?? {}) as ConstructorParameters<typeof DecisionGuard>[0]);
@@ -119,12 +130,27 @@ export function createAgent(config: unknown): FrozenAgent {
         ...(oak === null ? {} : { oak }),
       },
       effect,
-      options ?? {},
+      observability === null ? (options ?? {}) : { ...(options ?? {}), observability },
     ),
     parseVerdict,
     judge(text: string, options: Record<string, unknown> = {}): Record<string, unknown> {
       const parsed = parseVerdict(text);
-      if (!parsed.ok) return Object.freeze({ ok: false, error: parsed.error, decision: 'escalate', reason: 'invalid-verdict' });
+      if (!parsed.ok) {
+        if (observability !== null) {
+          observability.event('verdict.parsed', {
+            'operon.validation.kind': 'verdict_parse', 'operon.validation.code': parsed.error,
+          });
+          observability.metric('operon.validation.failures', 1, {
+            'operon.validation.kind': 'verdict_parse', 'operon.validation.code': parsed.error,
+          });
+        }
+        return Object.freeze({ ok: false, error: parsed.error, decision: 'escalate', reason: 'invalid-verdict' });
+      }
+      if (observability !== null) {
+        observability.event('verdict.parsed', {
+          'operon.verdict.status': parsed.verdict.status, 'operon.verdict.score': parsed.verdict.score,
+        });
+      }
       return Object.freeze({
         ok: true,
         verdict: parsed.verdict,

@@ -7,6 +7,9 @@
 // agent was written against.
 
 import type { SkillEntry, SkillIndex, SandboxProvider } from '@agentix-e/operon-specs';
+import type { Observability } from '../observability/emit.js';
+import { safeAttributeCode } from '../observability/attributes.js';
+import { SandboxError } from '../sandbox/errors.js';
 import { createSandboxGateway } from '../sandbox/gateway.js';
 import type { ProviderCandidate } from '../sandbox/tiers.js';
 import type { ProviderRegistry } from '../sandbox/registry.js';
@@ -23,13 +26,43 @@ export interface SandboxEnvironment {
   readonly profile?: 'production' | 'development';
 }
 
+export interface SandboxPortOptions {
+  /** Observability facade; when present each run emits hook events and sandbox metrics. */
+  readonly observability?: Observability | null;
+}
+
+type SandboxOutcome = 'ok' | 'error';
+
+function recordSandboxRun(
+  obs: Observability,
+  provider: string,
+  outcome: SandboxOutcome,
+  durationSeconds: number,
+  errorCode?: string,
+): void {
+  obs.event('sandbox.run.after', {
+    'operon.provider': provider,
+    'operon.outcome': outcome,
+    ...(errorCode === undefined ? {} : { 'operon.error_code': errorCode }),
+  });
+  obs.metric('operon.sandbox.runs', 1, { 'operon.provider': provider, 'operon.outcome': outcome });
+  obs.metric('operon.tool.calls', 1, { 'operon.tool.source': 'sandbox', 'operon.outcome': outcome });
+  obs.metric('operon.tool.duration', durationSeconds, {
+    'operon.tool.source': 'sandbox', 'operon.outcome': outcome,
+  });
+}
+
 /**
  * Build the specs `SandboxProvider` over the sandbox engine's gateway: the
  * gateway validates the eleven-field request, resolves tier admission and
  * invokes the registered provider; the adapter returns its result unchanged
- * because the two result shapes are the same bytes.
+ * because the two result shapes are the same bytes. With an observability
+ * facade the adapter also exposes the vetoable `sandbox.run.before` hook.
  */
-export function createSandboxPort(environment: SandboxEnvironment): SandboxProvider {
+export function createSandboxPort(
+  environment: SandboxEnvironment,
+  options: SandboxPortOptions = {},
+): SandboxProvider {
   const gateway = createSandboxGateway({
     registry: environment.registry,
     providerId: environment.providerId,
@@ -38,8 +71,29 @@ export function createSandboxPort(environment: SandboxEnvironment): SandboxProvi
     ...(environment.available === undefined ? {} : { available: environment.available }),
     ...(environment.profile === undefined ? {} : { profile: environment.profile }),
   });
+  const obs = options.observability ?? null;
+  if (obs === null) return { run: (request) => gateway.run(request) };
+  const provider = safeAttributeCode(environment.providerId);
   return {
-    run: (request) => gateway.run(request),
+    async run(request) {
+      const verdict = obs.veto('sandbox.run.before', { 'operon.provider': provider });
+      if (!verdict.allow) {
+        const code = safeAttributeCode(verdict.code, 'E_HOOK_DENIED');
+        recordSandboxRun(obs, provider, 'error', 0, code);
+        throw new SandboxError(code, verdict.reason ?? 'sandbox run denied by hook');
+      }
+      const startedAt = obs.now();
+      try {
+        const result = await gateway.run(request);
+        const resolved = safeAttributeCode(result.providerId, provider);
+        recordSandboxRun(obs, resolved, 'ok', Math.max(0, obs.now() - startedAt) / 1000);
+        return result;
+      } catch (error) {
+        const code = safeAttributeCode((error as { code?: unknown }).code, 'E_SANDBOX_FAILED');
+        recordSandboxRun(obs, provider, 'error', Math.max(0, obs.now() - startedAt) / 1000, code);
+        throw error;
+      }
+    },
   };
 }
 
