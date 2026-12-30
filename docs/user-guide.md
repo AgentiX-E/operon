@@ -483,3 +483,36 @@ const toolChoice = forced ?? 'auto';
 
 - `inherit` never overrides the host's choice; `first_step_required` forces `required` only on the first request of each user turn, so the turn cannot end empty while later steps stay free to stop.
 - The decision is a pure function of the policy and the zero-based step index, so a replayed call log reproduces it exactly.
+
+## 20. Web research etiquette: budget finalization, host politeness, search fusion and excerpts
+
+A web-using agent fails in predictable ways: it spends its last tool round fetching instead of answering, it hammers one origin until the origin blocks it, one search engine returns a weak ranking, and whole pages overflow the context. Four small runtime helpers cover those cases without hiding I/O.
+
+**Finish before the step budget runs out.** `createFinalizePolicy({ maxSteps, reserveSteps })` reserves the last round (default 1) for an answer:
+
+```js
+const policy = createFinalizePolicy({ maxSteps: 20 });
+// ...after each executed tool round:
+if (policy.shouldFinalize(executed)) {
+  // send one request with tools: [] and `policy.guidance(executed)` as the user message
+}
+```
+
+`shouldFinalize` turns true at `maxSteps - reserveSteps`, `exhausted` at `maxSteps`, and `guidance` returns the exact instruction to append when you drop tools.
+
+**Stay welcome on the origin.** `createHostPoliteness({ minIntervalMs, cooldownMs, maxCooldownMs, now, sleep })` paces fetches per host and arms a cooldown on 429/503:
+
+```js
+const pacer = createHostPoliteness();
+await pacer.wait('en.wikipedia.org');               // spaces starts by 250 ms by default
+pacer.report('en.wikipedia.org', { status: 429, retryAfterMs: retryAfterDelayMs(res) });
+await pacer.wait('en.wikipedia.org');               // now waits out the cooldown
+```
+
+Hosts are case-insensitive; the cooldown is `min(maxCooldownMs, max(cooldownMs, Retry-After))`; `stats()` reports waits, waited time and cooldown waits. Use an identifiable User-Agent (name plus contact URL) rather than a copied browser string, as Wikimedia and other origins require.
+
+**Fuse engines instead of trusting one.** When more than one search source answers, rank their lists together with `fuseRankedResults(lists, limit, k)` (reciprocal rank fusion, `k = 60` by default): every URL scores the sum of `1 / (k + rank)` across the lists that returned it, the first title/URL wins and an empty snippet is filled from a later list. Ties keep first-seen order and the result is frozen.
+
+**Cut pages by relevance, not by position.** `extractRelevantExcerpt(text, query, maxChars)` keeps the paragraphs that contain the query's terms, in document order, with `...` between non-adjacent passages and a footer stating the source length; it windows long paragraphs around the first hit and falls back to a marked head truncation when nothing matches. `maxChars = 0` disables excerpting.
+
+All four modules are exported from the runtime agent or sandbox surface; their contracts are stated in `docs/contracts.md §22`.
