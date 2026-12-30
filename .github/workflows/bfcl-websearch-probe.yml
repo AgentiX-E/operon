@@ -23,6 +23,11 @@ on:
         required: false
         default: '60'
         type: string
+      engines:
+        description: 'Comma-separated SearXNG engine names queried through the engines parameter'
+        required: false
+        default: 'duckduckgo,bing,brave,google,startpage,yahoo,mojeek,qwant'
+        type: string
 
 permissions:
   contents: read
@@ -68,6 +73,7 @@ jobs:
           PROBE_FETCH_URLS: ${{ inputs.fetch_urls }}
           PROBE_CONTENT_URLS: ${{ inputs.content_urls }}
           PROBE_RECALL_QUERIES: ${{ inputs.recall_queries }}
+          PROBE_ENGINES: ${{ inputs.engines }}
         run: node scripts/bfcl-websearch-probe.mjs
 
       - name: Upload probe report

@@ -25,6 +25,8 @@ const searxngUrl = (process.env.OPERON_SEARXNG_URL ?? '').trim();
 const fetchLimit = Number(process.env.PROBE_FETCH_URLS ?? '12');
 const contentLimit = Number(process.env.PROBE_CONTENT_URLS ?? '20');
 const recallLimit = Number(process.env.PROBE_RECALL_QUERIES ?? '60');
+const probeEngines = (process.env.PROBE_ENGINES ?? 'duckduckgo,bing,brave,google,startpage,yahoo,mojeek,qwant')
+  .split(',').map((name) => name.trim()).filter((name) => name !== '');
 
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
   + '(KHTML, like Gecko) Chrome/112.0.0.0 Safari/537.36';
@@ -254,8 +256,7 @@ function resultMatches(expected, url) {
 }
 
 async function searxngSearch(engine, query) {
-  const bang = engine === 'duckduckgo' ? '!ddg ' : `!${engine} `;
-  const url = `${searxngUrl}/search?q=${encodeURIComponent(`${bang}${query}`)}&format=json&language=all`;
+  const url = `${searxngUrl}/search?q=${encodeURIComponent(query)}&engines=${encodeURIComponent(engine)}&format=json&language=all`;
   const result = await timedFetch(url, { accept: 'application/json' }, 15000);
   if (result.error !== null || result.status !== 200) return { ok: false, hits: [], error: result.error ?? `status ${result.status}`, unresponsive: [] };
   try {
@@ -291,7 +292,7 @@ async function recallProbe() {
     queries.push({ query, expected: normalizeUrlPattern(entry.url), url: entry.url });
     if (queries.length >= recallLimit) break;
   }
-  const engines = ['duckduckgo', 'bing', 'brave'];
+  const engines = probeEngines;
   const perEngine = Object.fromEntries(engines.map((engine) => [engine, {
     ok: 0, failed: 0, noResults: 0, hits: 0, recall: 0, recalls: [], totalHits: 0, unresponsive: {}, sampleUrls: [],
   }]));
