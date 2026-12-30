@@ -21,7 +21,7 @@ function harness(options: Record<string, unknown>, fetch?: EgressFetcher): Harne
   const services: ToolServices = {
     ...(fetch === undefined ? {} : { fetch }),
     now: () => now,
-    sleep: (ms: number) => { sleeps.push(ms); },
+    sleep: (ms: number) => { sleeps.push(ms); now += ms; },
     random: () => 0.5,
   };
   const tool = createWebSearchTool(options, services);

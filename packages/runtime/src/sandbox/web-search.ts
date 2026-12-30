@@ -17,6 +17,8 @@ import {
 import type { SandboxTool, SandboxToolContext, ToolServices } from './tool-types.js';
 import type { EgressFetchResult, EgressFetcher } from './egress-fetch.js';
 import { SEARCH_FUSION_RRF_K, fuseRankedResults } from './search-fusion.js';
+import { HOST_POLITENESS_DEFAULTS, createHostPoliteness } from './host-politeness.js';
+import { QUERY_EXCERPT_MIN_PASSAGE_CHARS, extractRelevantExcerpt } from './query-excerpt.js';
 import { reviewWebSearchRisk } from './content-risk.js';
 import type { WebContentRiskAnswer, WebContentRiskReport } from './content-risk.js';
 
@@ -60,6 +62,7 @@ export const WEB_SEARCH_DEFAULTS = Object.freeze({
   cache: Object.freeze({ ttlMs: 300000, maxEntries: 128 }),
   pacing: Object.freeze({ minDelayMs: 50, maxDelayMs: 250 }),
   sessionCookieLimit: 64,
+  politeness: HOST_POLITENESS_DEFAULTS,
 });
 
 export const WEB_SEARCH_CAPABILITIES = Object.freeze([
@@ -92,6 +95,11 @@ export const WEB_SEARCH_CAPABILITIES = Object.freeze([
     id: 'egress-delegation', tier: 'white', defaultEnabled: true,
     auditTag: 'web_search.egress_delegation',
     description: 'Every HTTP hop is delegated to the host egress fetcher.',
+  }),
+  Object.freeze({
+    id: 'host-politeness', tier: 'white', defaultEnabled: true,
+    auditTag: 'web_search.host_politeness',
+    description: 'Per-host request spacing and 429/503 cooldown honouring Retry-After.',
   }),
   Object.freeze({
     id: 'user-agent-rotation', tier: 'grey', defaultEnabled: false,
@@ -135,6 +143,12 @@ export interface WebSearchAntiBotOptions {
   readonly userAgents?: readonly string[];
   readonly pacing?: { readonly minDelayMs?: number; readonly maxDelayMs?: number };
   readonly sessionCookieLimit?: number;
+}
+
+export interface WebSearchPolitenessOptions {
+  readonly minIntervalMs?: number;
+  readonly cooldownMs?: number;
+  readonly maxCooldownMs?: number;
 }
 
 export interface WebSearchRetryOptions {
@@ -200,6 +214,7 @@ export interface WebSearchToolOptions {
   readonly cache?: boolean | WebSearchCacheOptions;
   readonly headers?: Readonly<Record<string, string>>;
   readonly userAgent?: string;
+  readonly politeness?: WebSearchPolitenessOptions;
   readonly antiBot?: WebSearchAntiBotOptions;
   readonly contentRisk?: WebSearchContentRiskOptions;
 }
@@ -255,6 +270,7 @@ interface ResolvedConfig {
   readonly userAgents: readonly string[];
   readonly pacing: { minDelayMs: number; maxDelayMs: number };
   readonly sessionCookieLimit: number;
+  readonly politeness: { minIntervalMs: number; cooldownMs: number; maxCooldownMs: number };
   readonly fetch: EgressFetcher | null;
   readonly contentRisk: {
     readonly enforce: boolean;
@@ -484,6 +500,49 @@ function normalizeCache(value: unknown): ResolvedConfig['cache'] {
   return { ttlMs, maxEntries };
 }
 
+function normalizePoliteness(value: unknown): ResolvedConfig['politeness'] {
+  if (value === undefined) return Object.freeze({ ...HOST_POLITENESS_DEFAULTS });
+  const record = assertOptionsObject(value, ['minIntervalMs', 'cooldownMs', 'maxCooldownMs'], 'webSearch.politeness');
+  const minIntervalMs = record.minIntervalMs === undefined
+    ? HOST_POLITENESS_DEFAULTS.minIntervalMs
+    : nonNegativeIntegerOption(record.minIntervalMs, 'webSearch.politeness.minIntervalMs', 600000);
+  const cooldownMs = record.cooldownMs === undefined
+    ? HOST_POLITENESS_DEFAULTS.cooldownMs
+    : nonNegativeIntegerOption(record.cooldownMs, 'webSearch.politeness.cooldownMs', 3600000);
+  const maxCooldownMs = record.maxCooldownMs === undefined
+    ? HOST_POLITENESS_DEFAULTS.maxCooldownMs
+    : nonNegativeIntegerOption(record.maxCooldownMs, 'webSearch.politeness.maxCooldownMs', 3600000);
+  if (maxCooldownMs < cooldownMs) {
+    throw toolConfigError('webSearch.politeness.maxCooldownMs must not be less than cooldownMs');
+  }
+  return Object.freeze({ minIntervalMs, cooldownMs, maxCooldownMs });
+}
+
+function nonNegativeIntegerOption(value: unknown, label: string, max: number): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > max) {
+    throw toolConfigError(`${label} must be an integer between 0 and ${max}`);
+  }
+  return value;
+}
+
+function retryAfterToMs(value: unknown, nowMs: number): number | null {
+  if (typeof value !== 'string' || value.trim() === '') return null;
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
+  const at = Date.parse(trimmed);
+  if (!Number.isFinite(at)) return null;
+  return Math.max(0, at - nowMs);
+}
+
+function hostOfUrl(url: string): string | null {
+  try {
+    const host = new URL(url).hostname.trim().toLowerCase();
+    return host === '' ? null : host;
+  } catch {
+    return null;
+  }
+}
+
 function cacheTtlMs(config: ResolvedConfig): number {
   return config.cache === null ? 0 : config.cache.ttlMs;
 }
@@ -562,7 +621,7 @@ function resolveConfig(raw: unknown, services: ToolServices): ResolvedConfig {
   const options = assertOptionsObject(raw, [
     'enabled', 'search', 'endpoint', 'endpoints', 'domains', 'limit', 'maxResults', 'maxQueryChars',
     'maxSnippetChars', 'maxTitleChars', 'maxReadTop', 'maxContentChars', 'maxUses', 'retry', 'cache',
-    'headers', 'userAgent', 'antiBot', 'contentRisk',
+    'headers', 'userAgent', 'politeness', 'antiBot', 'contentRisk',
   ], 'webSearch');
   if (options.enabled !== undefined && typeof options.enabled !== 'boolean') {
     throw toolConfigError('webSearch.enabled must be a boolean');
@@ -611,6 +670,7 @@ function resolveConfig(raw: unknown, services: ToolServices): ResolvedConfig {
   const userAgent = options.userAgent === undefined
     ? WEB_SEARCH_DEFAULTS.userAgent
     : boundedStringOption(options.userAgent, 'webSearch.userAgent', 1, 512);
+  const politeness = normalizePoliteness(options.politeness);
   const policy = resolveWebSearchCapabilities(options.antiBot);
   const antiBotRecord = (options.antiBot ?? {}) as Record<string, unknown>;
   const userAgents = antiBotRecord.userAgents === undefined
@@ -627,7 +687,7 @@ function resolveConfig(raw: unknown, services: ToolServices): ResolvedConfig {
     search, endpoint: endpoint.href, endpointBase: endpoint.base, endpoints, domains, limit, maxResults,
     maxQueryChars, maxSnippetChars, maxTitleChars, maxReadTop, maxContentChars, maxUses,
     retry, cache, headers, userAgent, policy, grey: new Set(policy.grey),
-    userAgents, pacing, sessionCookieLimit, fetch, contentRisk,
+    userAgents, pacing, sessionCookieLimit, politeness, fetch, contentRisk,
   };
 }
 
@@ -791,16 +851,33 @@ function readableText(html: string, minChars: number): string {
     const text = stripMarkup(match[1] as string);
     if (text !== '') paragraphs.push(text);
   }
-  const paragraphText = paragraphs.join(' ');
+  const paragraphText = paragraphs.join('\n');
   const chosen = paragraphText.length > best.length ? paragraphText : best;
   if (chosen.length >= minChars) return chosen;
   return stripMarkup(cleaned);
 }
 
-function extractPage(html: string, maxChars: number): { title: string; content: string; truncated: boolean } {
+/** Characters reserved for the excerpt footer ('\n[excerpted from N characters: M passages]'). */
+const EXCERPT_FOOTER_RESERVE = 64;
+
+function extractPage(
+  html: string, maxChars: number, query = '',
+): { title: string; content: string; truncated: boolean } {
   const title = truncateText(extractTitle(html), 200);
   const text = readableText(html, WEB_SEARCH_READABILITY_MIN_CHARS);
   if (text.length <= maxChars) return { title, content: text, truncated: false };
+  if (query !== '') {
+    const budget = maxChars - EXCERPT_FOOTER_RESERVE;
+    if (budget >= QUERY_EXCERPT_MIN_PASSAGE_CHARS) {
+      const excerpt = extractRelevantExcerpt(text, query, budget);
+      // A matching query yields selected passages with the `[excerpted from`
+      // footer; a non-matching query falls back to a marked head cap, which
+      // is longer than the budget and therefore skipped here.
+      if (excerpt.includes('[excerpted from ') && excerpt.length <= maxChars) {
+        return { title, content: excerpt, truncated: true };
+      }
+    }
+  }
   return { title, content: `${text.slice(0, maxChars - 1)}…`, truncated: true };
 }
 
@@ -886,6 +963,13 @@ function citationExcerpt(snippet: string, query: string): {
 
 export function createWebSearchTool(rawOptions: unknown, services: ToolServices): SandboxTool {
   const config = resolveConfig(rawOptions, services);
+  const politeness = createHostPoliteness({
+    minIntervalMs: config.politeness.minIntervalMs,
+    cooldownMs: config.politeness.cooldownMs,
+    maxCooldownMs: config.politeness.maxCooldownMs,
+    now: services.now,
+    sleep: (ms: number) => Promise.resolve(services.sleep(ms)),
+  });
   const cache = new Map<string, CacheEntry>();
   const cookies = new Map<string, string>();
   let uses = 0;
@@ -940,9 +1024,11 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
     runId: string,
     tenant: string | null,
   ): Promise<RawResponse> {
+    const host = hostOfUrl(url);
     let attempt = 0;
     for (;;) {
       attempt += 1;
+      if (host !== null) await politeness.wait(host);
       await pace();
       const headers = buildHeaders(url, extra);
       let response: EgressFetchResult;
@@ -958,6 +1044,12 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
         );
       }
       const responseHeaders = lowerHeaders(response.headers);
+      if (host !== null) {
+        politeness.report(host, {
+          status: response.status,
+          retryAfterMs: retryAfterToMs(responseHeaders['retry-after'], services.now()),
+        });
+      }
       rememberCookie(url, responseHeaders);
       const text = new TextDecoder().decode(response.body);
       const challenge = detectChallenge(response.status, responseHeaders, text);
@@ -1027,6 +1119,7 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
     readTop: number,
     runId: string,
     tenant: string | null,
+    query: string,
   ): Promise<readonly WebSearchPage[]> {
     const pages: WebSearchPage[] = [];
     for (const result of results.slice(0, readTop)) {
@@ -1046,7 +1139,7 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
             error: Object.freeze({ code, message: `page returned HTTP ${raw.response.status}` }),
           }));
         } else {
-          const extracted = extractPage(raw.text, config.maxContentChars);
+          const extracted = extractPage(raw.text, config.maxContentChars, query);
           pages.push(Object.freeze({
             url: result.url, ok: true, status: raw.response.status,
             title: extracted.title, content: extracted.content, truncated: extracted.truncated, error: null,
@@ -1277,7 +1370,9 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
         });
       }
       const finalResults = results as readonly WebSearchResult[];
-      const pages = input.readTop > 0 ? await readPages(finalResults, input.readTop, runId, tenant) : null;
+      const pages = input.readTop > 0
+        ? await readPages(finalResults, input.readTop, runId, tenant, input.query)
+        : null;
       const output = buildOutput(
         input, finalResults, cached, revalidated, attempts, degraded, pages, enginesOutcome, fusion,
         usesRemaining,

@@ -28,7 +28,7 @@ function harness(options: Record<string, unknown>, fetch?: EgressFetcher): Harne
   const services: ToolServices = {
     ...(fetch === undefined ? {} : { fetch }),
     now: () => now,
-    sleep: (ms: number) => { sleeps.push(ms); },
+    sleep: (ms: number) => { sleeps.push(ms); now += ms; },
     random: () => random,
   };
   const tool = createWebSearchTool(options, services);
@@ -50,7 +50,7 @@ test('web_search constants and defaults are frozen and complete', () => {
   assert.equal(Object.isFrozen(WEB_SEARCH_CAPABILITIES), true);
   const white = WEB_SEARCH_CAPABILITIES.filter((entry) => entry.tier === 'white').map((entry) => entry.id);
   const grey = WEB_SEARCH_CAPABILITIES.filter((entry) => entry.tier === 'grey').map((entry) => entry.id);
-  assert.equal(white.length, 6);
+  assert.equal(white.length, 7);
   assert.equal(grey.length, 3);
   for (const entry of WEB_SEARCH_CAPABILITIES) {
     assert.equal(Object.isFrozen(entry), true);
@@ -67,8 +67,8 @@ test('resolveWebSearchCapabilities defaults to white controls and is host-owned'
   assert.equal(resolved.allowGrey, false);
   assert.equal(resolved.epoch, null);
   assert.equal(resolved.grey.length, 0);
-  assert.equal(resolved.enabled.length, 6);
-  assert.equal(resolved.auditTags.length, 6);
+  assert.equal(resolved.enabled.length, 7);
+  assert.equal(resolved.auditTags.length, 7);
   assert.equal(Object.isFrozen(resolved), true);
   assert.equal(Object.isFrozen(resolved.enabled), true);
   assert.match(resolved.hostPolicyDigest, /^[0-9a-f]{64}$/);
@@ -83,7 +83,7 @@ test('resolveWebSearchCapabilities defaults to white controls and is host-owned'
   });
   assert.equal(authorised.allowGrey, true);
   assert.deepEqual([...authorised.grey], ['request-pacing-jitter', 'user-agent-rotation']);
-  assert.equal(authorised.enabled.length, 8);
+  assert.equal(authorised.enabled.length, 9);
   assert.ok(authorised.auditTags.includes('web_search.user_agent_rotation'));
   assert.ok(authorised.auditTags.includes('web_search.request_pacing_jitter'));
   assert.equal(authorised.auditTags.includes('web_search.session_cookie_consistency'), false);
@@ -540,41 +540,48 @@ test('web_search retries transient statuses with Retry-After, dates, backoff and
   });
   try {
     const okBody = searchHtml([{ url: 'https://ok.example/', title: 'OK', snippet: 's' }]);
+    const make = () => harness({
+      endpoint: `${server.origin}/s`, cache: false, retry: { maxAttempts: 3, baseDelayMs: 250, maxDelayMs: 5000 },
+    }, loopbackFetcher());
+
+    // A 429 with Retry-After 1s arms a 5s polite cooldown; the 1s retry
+    // backoff elapses first, then the pacer waits the remaining 4s.
     responses.push({ status: 429, headers: { 'retry-after': '1' }, body: 'slow' });
     responses.push({ status: 200, headers: {}, body: okBody });
-    const h = harness({ endpoint: `${server.origin}/s`, cache: false, retry: { maxAttempts: 3, baseDelayMs: 250, maxDelayMs: 5000 } }, loopbackFetcher());
+    const h = make();
     const first = await h.tool.execute({ query: 'q' }, {});
     assert.equal(first.attempts, 2);
-    assert.deepEqual(h.sleeps, [1000]);
+    assert.deepEqual(h.sleeps, [1000, 4000]);
     assert.equal((first.results as Array<Record<string, string>>)[0]!.url, 'https://ok.example/');
 
-    h.sleeps.length = 0;
     responses.push({ status: 503, headers: {}, body: 'err' });
     responses.push({ status: 200, headers: {}, body: okBody });
-    const second = await h.tool.execute({ query: 'q2' }, {});
+    const h2 = make();
+    const second = await h2.tool.execute({ query: 'q2' }, {});
     assert.equal(second.attempts, 2);
-    assert.deepEqual(h.sleeps, [250]);
+    assert.deepEqual(h2.sleeps, [250, 4750]);
 
-    h.sleeps.length = 0;
-    h.setNow(1_700_000_000_000);
     responses.push({ status: 502, headers: { 'retry-after': new Date(1_700_000_003_000).toUTCString() }, body: 'err' });
     responses.push({ status: 200, headers: {}, body: okBody });
-    const third = await h.tool.execute({ query: 'q3' }, {});
+    const h3 = make();
+    h3.setNow(1_700_000_000_000);
+    const third = await h3.tool.execute({ query: 'q3' }, {});
     assert.equal(third.attempts, 2);
-    assert.deepEqual(h.sleeps, [3000]);
+    assert.deepEqual(h3.sleeps, [3000]);
 
-    h.sleeps.length = 0;
     responses.push({ status: 504, headers: { 'retry-after': new Date(1_699_999_999_000).toUTCString() }, body: 'err' });
     responses.push({ status: 200, headers: {}, body: okBody });
-    const fourth = await h.tool.execute({ query: 'q4' }, {});
+    const h4 = make();
+    const fourth = await h4.tool.execute({ query: 'q4' }, {});
     assert.equal(fourth.attempts, 2);
-    assert.deepEqual(h.sleeps, []);
+    // Zero Retry-After delay still respects the per-host spacing interval.
+    assert.deepEqual(h4.sleeps, [250]);
 
-    h.sleeps.length = 0;
     responses.push({ status: 503, headers: { 'retry-after': 'soon' }, body: 'err' });
     responses.push({ status: 200, headers: {}, body: okBody });
-    await h.tool.execute({ query: 'q5' }, {});
-    assert.deepEqual(h.sleeps, [250]);
+    const h5 = make();
+    await h5.tool.execute({ query: 'q5' }, {});
+    assert.deepEqual(h5.sleeps, [250, 4750]);
   } finally {
     await server.close();
   }
@@ -601,7 +608,8 @@ test('web_search retry exhaustion, zero delay, custom statuses and challenge sho
       return true;
     });
     assert.equal(calls, 3);
-    assert.deepEqual(h.sleeps, []);
+    // Each 503 arms the 5s politeness cooldown before the next attempt.
+    assert.deepEqual(h.sleeps, [5000, 5000]);
 
     calls = 0;
     status = 404;
@@ -610,7 +618,8 @@ test('web_search retry exhaustion, zero delay, custom statuses and challenge sho
     }, loopbackFetcher());
     await assert.rejects(custom.tool.execute({ query: 'q' }, {}), isCode(WEB_SEARCH_ERRORS.HTTP));
     assert.equal(calls, 2);
-    assert.deepEqual(custom.sleeps, [5]);
+    // 404 is not a cooldown status: the 5ms backoff leaves 245ms of host spacing.
+    assert.deepEqual(custom.sleeps, [5, 245]);
 
     calls = 0;
     status = 503;
@@ -844,10 +853,10 @@ test('web_search grey capabilities rotate user agents and pace requests under ho
     h.setRandom(-1);
     await h.tool.execute({ query: 'd' }, {});
     assert.deepEqual(seenAgents, ['AgentOne/1', 'AgentTwo/2', 'AgentTwo/2', 'AgentOne/1']);
-    assert.equal(h.sleeps.length, 4);
-    for (const delay of h.sleeps) {
-      assert.ok(delay >= 10 && delay <= 20);
-    }
+    // Each of the four requests incurs its 10-20ms jitter; requests two to
+    // four also wait the default 250ms per-host spacing interval.
+    assert.equal(h.sleeps.length, 7);
+    assert.deepEqual(h.sleeps, [10, 240, 20, 230, 20, 230, 10]);
     assert.equal((last.capabilities as Record<string, any>).epoch, 'e1');
     assert.ok((last.capabilities as Record<string, any>).auditTags.includes('web_search.user_agent_rotation'));
   } finally {
@@ -1176,6 +1185,79 @@ test('web_search gates risky content on an explicit user decision and reports be
     assert.equal(reportRisk.report.level, 'high');
     assert.equal(reportRisk.decision, 'stop');
     assert.equal(reportRisk.confirmed, false);
+  } finally {
+    await server.close();
+  }
+});
+
+test('web_search readTop returns query-relevant passages within maxContentChars', async () => {
+  let base = '';
+  const filler = `<p>${'unrelated filler sentence about nothing at all. '.repeat(6)}</p>`;
+  const relevant = `<p>${'background '.repeat(8)}The capital of Ruritania is Zubrowka, a river city. ${'context '.repeat(8)}</p>`;
+  const server = await startServer((req, res) => {
+    if (req.url?.startsWith('/search')) {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(searchHtml([{ url: `${base}/p1`, title: 'Ruritania', snippet: 's' }]));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<html><body>${filler}${filler}${relevant}${filler}${filler}</body></html>`);
+  });
+  base = server.origin;
+  try {
+    const h = harness({
+      endpoint: `${server.origin}/search`, maxContentChars: 300, maxReadTop: 1, retry: false, cache: false,
+    }, loopbackFetcher());
+    const output = await h.tool.execute({ query: 'capital of Ruritania', readTop: 1 }, {});
+    const page = (output.pages as Array<Record<string, any>>)[0]!;
+    assert.equal(page.ok, true);
+    assert.equal(page.truncated, true);
+    assert.ok(String(page.content).includes('Zubrowka'));
+    assert.ok(String(page.content).includes('[excerpted from '));
+    assert.ok(String(page.content).length <= 300);
+
+    const missing = await h.tool.execute({ query: 'quantum chromodynamics', readTop: 1 }, {});
+    const fallback = (missing.pages as Array<Record<string, any>>)[0]!;
+    assert.equal(fallback.truncated, true);
+    assert.ok(String(fallback.content).endsWith('…'));
+    assert.ok(String(fallback.content).length <= 300);
+  } finally {
+    await server.close();
+  }
+});
+
+test('web_search host politeness spaces same-host requests, cools down on 429 and validates options', async () => {
+  let hits = 0;
+  const server = await startServer((_req, res) => {
+    hits += 1;
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(searchHtml([{ url: 'https://ok.example/', title: 'OK', snippet: 's' }]));
+  });
+  try {
+    const h = harness({ endpoint: `${server.origin}/s`, cache: false }, loopbackFetcher());
+    await h.tool.execute({ query: 'one' }, {});
+    await h.tool.execute({ query: 'two' }, {});
+    await h.tool.execute({ query: 'three' }, {});
+    assert.equal(hits, 3);
+    assert.deepEqual(h.sleeps, [250, 250]);
+
+    const tuned = harness({
+      endpoint: `${server.origin}/s`, cache: false, politeness: { minIntervalMs: 0, cooldownMs: 0, maxCooldownMs: 0 },
+    }, loopbackFetcher());
+    await tuned.tool.execute({ query: 'four' }, {});
+    await tuned.tool.execute({ query: 'five' }, {});
+    assert.deepEqual(tuned.sleeps, []);
+
+    const bad = (options: Record<string, unknown>): void => {
+      assert.throws(
+        () => harness({ endpoint: `${server.origin}/s`, ...options }, loopbackFetcher()),
+        (error: unknown) => error instanceof SandboxError && error.code === SANDBOX_TOOL_ERRORS.CONFIG,
+      );
+    };
+    bad({ politeness: { minIntervalMs: -1 } });
+    bad({ politeness: { cooldownMs: 1000, maxCooldownMs: 500 } });
+    bad({ politeness: { extra: 1 } });
+    bad({ politeness: 'fast' });
   } finally {
     await server.close();
   }

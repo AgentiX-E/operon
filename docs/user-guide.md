@@ -515,4 +515,4 @@ Hosts are case-insensitive; the cooldown is `min(maxCooldownMs, max(cooldownMs, 
 
 **Cut pages by relevance, not by position.** `extractRelevantExcerpt(text, query, maxChars)` keeps the paragraphs that contain the query's terms, in document order, with `...` between non-adjacent passages and a footer stating the source length; it windows long paragraphs around the first hit and falls back to a marked head truncation when nothing matches. `maxChars = 0` disables excerpting.
 
-All four modules are exported from the runtime agent or sandbox surface; their contracts are stated in `docs/contracts.md §22`.
+All four modules are exported from the runtime agent or sandbox surface; their contracts are stated in `docs/contracts.md §22`. The product `web_search` tool uses three of them directly: every result page is cut by query-relevant passages rather than by position, every search or page fetch waits for its host's pacing/cooldown slot (the always-on `host-politeness` capability, tunable through `webSearch.politeness`), and multi-endpoint searches are already fused with `fuseRankedResults`.
