@@ -1,0 +1,39 @@
+{
+  "schema": "operon.lab.bfcl-agentic-runner-arms/v1",
+  "recordedAt": "2026-12-30",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl-agentic",
+  "commit": "f13144a8",
+  "note": "Round 260: memory_rec_sum full 155 scored entries with system_prompt=@memory_rec_sum_protocol (harness-authored verbatim-transcription protocol for the single-string recursive-summarization backend), deepseek-chat, temperature 0: 95/155 = 0.6129 (vs 84/155 = 0.5419 baseline), 1,079 requests, 7,484,222 tokens, 0 retries, 0 rate limits.",
+  "arms": [
+    {
+      "name": "@memory_rec_sum_protocol",
+      "backend": "memory_rec_sum",
+      "systemPromptHash": "b0d19632c4011cc826ebf610ecfba8b815bfb9fb9b9068ddc0aa791c64200047",
+      "passed": 95,
+      "attempted": 155,
+      "accuracy": 0.6129032258064516,
+      "client": {
+        "schema": "operon.apiskill.toolcall/v1",
+        "provider": "deepseek",
+        "model": "deepseek-chat",
+        "requests": 1079,
+        "retries": 0,
+        "rateLimited": 0,
+        "promptTokens": 7265100,
+        "completionTokens": 219122,
+        "totalTokens": 7484222,
+        "toolCalls": 760,
+        "maxRequests": 3000,
+        "maxTotalTokens": 10000000,
+        "remainingRequests": 1921,
+        "remainingTokens": 2515778
+      }
+    }
+  ],
+  "summary": {
+    "passed": 95,
+    "attempted": 155,
+    "accuracy": 0.6129032258064516
+  }
+}
