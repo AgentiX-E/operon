@@ -36,10 +36,12 @@ import { deepFreeze, inputError, isObject } from './support.js';
 import { createBfclWorld } from './bfcl-exec.js';
 import { createBfclManagedArchivalPacker } from './bfcl-vector-packing.js';
 import { createBfclManagedKvPacker } from './bfcl-kv-packing.js';
+import { createBfclManagedRecSumWriter, buildBfclRecSumCompactPrompt } from './bfcl-rec-sum-packing.js';
 import { createBfclKvSearchValues } from './bfcl-kv-search.js';
 import { createBfclLexicalReranker } from './bfcl-vector-retrieval.js';
 import type { BfclManagedArchivalStore } from './bfcl-vector-packing.js';
 import type { BfclManagedKvStore } from './bfcl-kv-packing.js';
+import type { BfclManagedRecSumStore } from './bfcl-rec-sum-packing.js';
 import type { BfclKvSearchRank, BfclKvSearchStore } from './bfcl-kv-search.js';
 import type { BfclLexicalRerankMode, BfclVectorRetrieveStore } from './bfcl-vector-retrieval.js';
 import { dumpBfclKvCoreMemory } from './bfcl-exec-kv.js';
@@ -235,6 +237,28 @@ export const BFCL_MEMORY_REC_SUM_LEDGER_V3_PROMPT = 'Memory protocol for the rec
   + 'HH:MM AM/PM), never the value. Prefer the stored singular or plural form of the word. Say '
   + '"I do not know" only when neither the printed memory nor one retrieve contains the value.\n'
   + '8. Your final message to the user must be the answer in the required '
+  + "{'answer': ..., 'context': ...} format; never send a raw tool call or a JSON object as your final message.\n";
+
+/**
+ * Protocol for the recursive-summarization backend with the host-side managed
+ * writer (`recSumPacking`): the host records every user message verbatim into
+ * the single memory string, compacts it when it would exceed the 10,000-code-
+ * point cap, and ignores model-initiated edits; the model reads the latest
+ * host-maintained string with `memory_retrieve` and answers from it.
+ */
+export const BFCL_MEMORY_REC_SUM_MANAGED_PROMPT = 'Memory protocol for the recursive-summarization memory backend (host-managed writer; follow strictly):\n'
+  + '1. The host owns and maintains your one persistent memory string (at most 10000 characters). It '
+  + 'automatically records every user message verbatim as the message arrives. Never call '
+  + 'memory_append, memory_update, memory_replace or memory_clear: those calls are ignored and never '
+  + 'change the memory. memory_retrieve returns the latest host-maintained memory.\n'
+  + '2. The memory printed in the system prompt above is the snapshot from the moment this '
+  + 'conversation began. Before answering each user message, call memory_retrieve once to read the '
+  + 'latest full memory (the new user message is already included); then answer only from the text '
+  + 'returned by memory_retrieve.\n'
+  + '3. Answer questions about the user with the exact recorded value (name, number, date, place or '
+  + 'phrase) taken from the retrieved memory text. Follow any output format the question requires (for '
+  + 'example HH:MM AM/PM). Say "I do not know" only when the retrieved memory does not contain the value.\n'
+  + '4. Your final message to the user must be the answer in the required '
   + "{'answer': ..., 'context': ...} format; never send a raw tool call or a JSON object as your final message.\n";
 
 const MEMORY_TOOL_LEAK_PATTERN = /['"]?memory_(?:append|update|clear|replace|retrieve)['"]?\s*:/;
@@ -517,6 +541,7 @@ export function resolveBfclSystemPrompt(raw: string): string | null {
   if (raw === '@memory_rec_sum_ledger') return BFCL_MEMORY_REC_SUM_LEDGER_PROMPT;
   if (raw === '@memory_rec_sum_ledger_v2') return BFCL_MEMORY_REC_SUM_LEDGER_V2_PROMPT;
   if (raw === '@memory_rec_sum_ledger_v3') return BFCL_MEMORY_REC_SUM_LEDGER_V3_PROMPT;
+  if (raw === '@memory_rec_sum_managed') return BFCL_MEMORY_REC_SUM_MANAGED_PROMPT;
   return raw.trim() === '' ? null : raw;
 }
 
@@ -555,6 +580,7 @@ interface AgenticRunConfig {
   replayReasoning: boolean;
   vectorPacking: boolean;
   kvPacking: boolean;
+  recSumPacking: boolean;
   kvSearchValues: boolean;
   kvSearchRank: BfclKvSearchRank;
   lexicalRerank: BfclLexicalRerankMode | null;
@@ -1019,6 +1045,10 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
   if (typeof rawKvPacking !== 'boolean') {
     throw inputError('kvPacking must be a boolean');
   }
+  const rawRecSumPacking = options.recSumPacking === undefined ? false : options.recSumPacking;
+  if (typeof rawRecSumPacking !== 'boolean') {
+    throw inputError('recSumPacking must be a boolean');
+  }
   const rawKvSearchValues = options.kvSearchValues === undefined ? false : options.kvSearchValues;
   if (typeof rawKvSearchValues !== 'boolean') {
     throw inputError('kvSearchValues must be a boolean');
@@ -1057,6 +1087,7 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
     replayReasoning: rawReplay,
     vectorPacking: rawVectorPacking,
     kvPacking: rawKvPacking,
+    recSumPacking: rawRecSumPacking,
     kvSearchValues: rawKvSearchValues,
     kvSearchRank: rawKvSearchRank,
     lexicalRerank,
@@ -1235,6 +1266,23 @@ function executionErrorText(error: unknown): string {
   return `Error during execution: ${error instanceof Error ? error.message : String(error)}`;
 }
 
+/** Compact one host-managed rec-sum transcript through the arm's chat client. */
+async function compactRecSumMemory(
+  client: AgenticRunClient,
+  text: string,
+  targetChars: number,
+): Promise<string> {
+  const response = await client.call({
+    messages: [{ role: 'user', content: buildBfclRecSumCompactPrompt(text, targetChars) }],
+    tools: [],
+    maxTokens: 4096,
+    temperature: 0,
+  });
+  const content = normalizeResponse(response).content;
+  if (content === null) throw new Error('rec-sum compactor returned no content');
+  return content;
+}
+
 async function runEpisode(
   item: BfclAgenticRunItem,
   config: AgenticRunConfig,
@@ -1264,6 +1312,12 @@ async function runEpisode(
         store: world.instances['MemoryAPI_kv'] as unknown as BfclManagedKvStore,
       })
     : null;
+  const recSumWriter = config.recSumPacking && category === 'memory_rec_sum'
+    ? createBfclManagedRecSumWriter({
+        store: world.instances['MemoryAPI_rec_sum'] as unknown as BfclManagedRecSumStore,
+        compact: (text, targetChars) => compactRecSumMemory(config.client, text, targetChars),
+      })
+    : null;
   const kvSearch = config.kvSearchValues && category === 'memory_kv'
     ? createBfclKvSearchValues({
         store: world.instances['MemoryAPI_kv'] as unknown as BfclKvSearchStore,
@@ -1286,6 +1340,11 @@ async function runEpisode(
   const toolErrors: Record<string, number> = {};
   let forceQuit = false;
   for (const turnMessages of turns) {
+    if (recSumWriter !== null) {
+      for (const message of turnMessages) {
+        if (message.role === 'user') await recSumWriter.absorb(message.content);
+      }
+    }
     messages.push(...turnMessages as ToolCallMessage[]);
     const steps: RecordedStep[] = [];
     let count = 0;
@@ -1326,8 +1385,8 @@ async function runEpisode(
       }
       const results: string[] = [];
       for (const callString of callStrings) {
-        let intercepted: string | null = null;
-        if (packer !== null) {
+        let intercepted: string | null = recSumWriter === null ? null : recSumWriter.handle(callString);
+        if (intercepted === null && packer !== null) {
           try {
             intercepted = await packer.handle(callString);
           } catch (error) {

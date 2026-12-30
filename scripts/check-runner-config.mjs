@@ -284,6 +284,7 @@ async function checkProductDefaults(config) {
     memory_rec_sum_ledger: 'BFCL_MEMORY_REC_SUM_LEDGER_PROMPT',
     memory_rec_sum_ledger_v2: 'BFCL_MEMORY_REC_SUM_LEDGER_V2_PROMPT',
     memory_rec_sum_ledger_v3: 'BFCL_MEMORY_REC_SUM_LEDGER_V3_PROMPT',
+    memory_rec_sum_managed: 'BFCL_MEMORY_REC_SUM_MANAGED_PROMPT',
   };
   for (const [name, constant] of Object.entries(presetConstants)) {
     const preset = config.presets?.[name];

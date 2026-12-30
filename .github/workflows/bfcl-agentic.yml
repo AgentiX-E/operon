@@ -57,9 +57,14 @@ on:
         default: '512'
         type: string
       system_prompt:
-        description: 'Optional extra system prompt text or @tool_discipline, @memory_protocol, @memory_vector_protocol, @memory_vector_managed, @memory_vector_managed_exact, @memory_vector_managed_exact_format, @memory_vector_managed_scoped_format, @memory_rec_sum_protocol, @memory_rec_sum_ledger, @memory_rec_sum_ledger_v2, @memory_rec_sum_ledger_v3 (empty = upstream prompt only)'
+        description: 'Optional extra system prompt text or @tool_discipline, @memory_protocol, @memory_vector_protocol, @memory_vector_managed, @memory_vector_managed_exact, @memory_vector_managed_exact_format, @memory_vector_managed_scoped_format, @memory_rec_sum_protocol, @memory_rec_sum_ledger, @memory_rec_sum_ledger_v2, @memory_rec_sum_ledger_v3, @memory_rec_sum_managed (empty = upstream prompt only)'
         required: false
         default: ''
+        type: string
+      rec_sum_packing:
+        description: 'Host-managed writer for memory_rec_sum (true requires system_prompt @memory_rec_sum_managed: the host records each user message verbatim and compacts the memory string when it would exceed the 10,000-character cap)'
+        required: false
+        default: 'false'
         type: string
       tool_choice:
         description: 'Per-request tool_choice: auto, none, required (empty = client default)'
@@ -188,6 +193,7 @@ jobs:
           OPERON_BFCL_VECTOR_PACKING: ${{ inputs.vector_packing }}
           OPERON_BFCL_LEXICAL_RERANK: ${{ inputs.lexical_rerank }}
           OPERON_BFCL_KV_PACKING: ${{ inputs.kv_packing }}
+          OPERON_BFCL_REC_SUM_PACKING: ${{ inputs.rec_sum_packing }}
           OPERON_BFCL_KV_SEARCH_VALUES: ${{ inputs.kv_search_values }}
           OPERON_BFCL_KV_SEARCH_RANK: ${{ inputs.kv_search_rank }}
         run: node scripts/bfcl-agentic-benchmark.mjs --out bfcl-agentic-report.json

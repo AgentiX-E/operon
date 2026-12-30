@@ -244,6 +244,21 @@ if (rawKvPacking !== 'true' && rawKvPacking !== 'false') {
   process.exit(2);
 }
 const kvPacking = rawKvPacking === 'true';
+const rawRecSumPacking = option('--rec-sum-packing', process.env.OPERON_BFCL_REC_SUM_PACKING ?? 'false').trim();
+if (rawRecSumPacking !== 'true' && rawRecSumPacking !== 'false') {
+  console.error('--rec-sum-packing must be true or false');
+  process.exit(2);
+}
+const recSumPacking = rawRecSumPacking === 'true';
+const recSumManagedPromptSelected = systemPrompt === bfcl.BFCL_MEMORY_REC_SUM_MANAGED_PROMPT;
+if (recSumPacking !== recSumManagedPromptSelected) {
+  console.error('rec-sum packing must be enabled exactly when system_prompt is @memory_rec_sum_managed');
+  process.exit(2);
+}
+if (recSumManagedPromptSelected && backendName !== 'memory_rec_sum') {
+  console.error('system_prompt @memory_rec_sum_managed requires backend memory_rec_sum');
+  process.exit(2);
+}
 const rawKvSearchValues = option('--kv-search-values', process.env.OPERON_BFCL_KV_SEARCH_VALUES ?? 'false').trim();
 if (rawKvSearchValues !== 'true' && rawKvSearchValues !== 'false') {
   console.error('--kv-search-values must be true or false');
@@ -365,6 +380,7 @@ const config = {
   replayReasoning,
   vectorPacking,
   kvPacking,
+  recSumPacking,
   kvSearchValues,
   kvSearchRank,
   lexicalRerank,
@@ -418,6 +434,7 @@ if (apiKey.trim() === '') {
     replayReasoning,
     vectorPacking,
     kvPacking,
+    recSumPacking,
     kvSearchValues,
     kvSearchRank,
     lexicalRerank,

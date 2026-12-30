@@ -7,7 +7,7 @@ import {
   BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL, BFCL_MEMORY_INSTRUCTION_UNIFIED, BFCL_MEMORY_PROTOCOL_PROMPT,
   BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, BFCL_MEMORY_KV_MANAGED_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
   buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor, evaluateBfclAgenticEntry, resolveBfclSystemPrompt, runBfclAgenticArm,
-  BFCL_MEMORY_REC_SUM_PROTOCOL_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_V2_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_V3_PROMPT, looksLikeToolCallLeak,
+  BFCL_MEMORY_REC_SUM_PROTOCOL_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_V2_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_V3_PROMPT, BFCL_MEMORY_REC_SUM_MANAGED_PROMPT, looksLikeToolCallLeak,
 } from '../dist/index.js';
 
 const isInput = (error: unknown): boolean =>
@@ -882,6 +882,77 @@ test('runBfclAgenticArm turns managed writer failures into tool errors', async (
     const expected = `Error during execution: ${thrown instanceof Error ? thrown.message : String(thrown)}`;
     assert.equal(requests[1]!.messages.at(-1)!.content, expected);
   }
+});
+
+test('runBfclAgenticArm drives the host-managed rec-sum writer across turns', async () => {
+  const recPrereq = (id: string, content: string) => prereq({ id, question: userTurn(content) });
+  const { client, requests } = clientFrom([
+    { calls: [{ name: 'memory_append', arguments: { text: 'ignored model text' } }] },
+    toolCall('memory_retrieve', {}),
+    contentOnly('noted'),
+    toolCall('memory_retrieve', {}),
+    contentOnly('noted'),
+    toolCall('memory_retrieve', {}),
+    contentOnly('{"answer": "Michael", "context": "recorded"}'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client,
+    items: [
+      recPrereq('memory_prereq_1-customer-0', 'My name is Michael.'),
+      recPrereq('memory_prereq_2-customer-1', 'I live in Seattle.'),
+      scored(),
+    ],
+    limitPerScenario: 1,
+    systemPrompt: BFCL_MEMORY_REC_SUM_MANAGED_PROMPT,
+    recSumPacking: true,
+  });
+  assert.equal(report.prereq.completed, 2);
+  assert.equal(report.passed, 1);
+  assert.equal(report.prereq.scenarios.customer!.memoryCharacters, 38);
+  const appendResult = requests[1]!.messages.at(-1)!.content!;
+  assert.ok(appendResult.includes('maintained by the host'));
+  const retrieved = requests[2]!.messages.at(-1)!.content!;
+  assert.ok(retrieved.includes('My name is Michael.'));
+  assert.ok(!retrieved.includes('ignored model text'));
+  const secondRetrieved = requests[4]!.messages.at(-1)!.content!;
+  assert.ok(secondRetrieved.includes('My name is Michael.'));
+  assert.ok(secondRetrieved.includes('I live in Seattle.'));
+});
+
+test('runBfclAgenticArm compacts host-managed rec-sum memory through the chat client', async () => {
+  const ledger = 'ledger after compaction';
+  const long = 'x'.repeat(10001);
+  const { client, requests } = clientFrom([
+    contentOnly(ledger),
+    toolCall('memory_retrieve', {}),
+    contentOnly('noted'),
+    contentOnly('{"answer": "ledger after compaction", "context": "recorded"}'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client,
+    items: [
+      prereq({ id: 'memory_prereq_1-customer-0', question: userTurn(long) }),
+      scored({ possibleAnswers: [ledger] }),
+    ],
+    limitPerScenario: 1,
+    systemPrompt: BFCL_MEMORY_REC_SUM_MANAGED_PROMPT,
+    recSumPacking: true,
+  });
+  assert.equal(report.prereq.completed, 1);
+  assert.equal(report.passed, 1);
+  assert.equal(report.prereq.scenarios.customer!.memoryCharacters, ledger.length);
+  assert.deepEqual(requests[0]!.tools, []);
+  assert.ok(requests[0]!.messages[0]!.content!.includes('at most 9000 characters'));
+  assert.equal(requests[0]!.messages[0]!.role, 'user');
+  assert.ok(requests[1]!.messages[0]!.content!.includes(BFCL_MEMORY_REC_SUM_MANAGED_PROMPT));
+  assert.ok(requests[2]!.messages.at(-1)!.content!.includes(ledger));
+});
+
+test('runBfclAgenticArm rejects a non-boolean recSumPacking option', async () => {
+  await assert.rejects(
+    runBfclAgenticArm({ client: stubClient, items: [scored()], recSumPacking: 'yes' }),
+    isInput,
+  );
 });
 
 test('runBfclAgenticArm tallies calls without a string tool name as unnamed', async () => {
