@@ -8,6 +8,8 @@ import {
   SKILL_ERRORS, initialState, screenBeforeScore, selectRound,
 } from '@agentix-e/operon-specs';
 import type { EvolutionEdit, SearchState } from '@agentix-e/operon-specs';
+import { isObservability } from '../observability/emit.js';
+import type { Observability } from '../observability/emit.js';
 import { hash } from './hash.js';
 import { isObject } from './apiskill/internal.js';
 import type { Skill, SkillPreferenceRecord, SkillStep } from './types.js';
@@ -103,6 +105,7 @@ interface RefineOptions {
   maxDelta?: number;
   maxProposals?: number;
   suppressAfter?: number;
+  observability?: unknown;
 }
 
 interface AcceptedEdit {
@@ -238,7 +241,12 @@ export function refineSkill(skill: Skill, {
   maxDelta = REFINE_DEFAULTS.maxDelta,
   maxProposals = REFINE_DEFAULTS.maxProposals,
   suppressAfter = REFINE_DEFAULTS.suppressAfter,
+  observability = null,
 }: RefineOptions = {}): RefineResult {
+  if (observability !== null && !isObservability(observability)) {
+    throw new RefineError('E_SKILL_EDIT_INVALID', 'observability must be an observability facade');
+  }
+  const obs: Observability | null = observability;
   if (typeof evaluate !== 'function' && typeof evaluateDetail !== 'function') {
     throw new RefineError('E_SKILL_EDIT_INVALID', 'evaluate must be a function');
   }
@@ -314,6 +322,8 @@ export function refineSkill(skill: Skill, {
     throw new RefineError('E_SKILL_EDIT_INVALID', 'evaluate must return a finite number');
   }
   const initial = initialDetail.score;
+  const startedAt = obs === null ? 0 : obs.now();
+  if (obs !== null) obs.event('skill.refine.before', { 'operon.skill.steps': skill.steps.length });
   let current = skill;
   let baseline = initial;
   let baselineDetail: ScoreDetail = initialDetail;
@@ -361,6 +371,16 @@ export function refineSkill(skill: Skill, {
     }
     const candidateDetail = readScore(edited.skill);
     emitPreference(current, edited.skill, baselineDetail, candidateDetail);
+    if (obs !== null) {
+      const baseScore = baselineDetail.score;
+      const candScore = candidateDetail.score;
+      const outcome = baseScore === null || candScore === null
+        ? 'rejected'
+        : candScore > baseScore + tieTolerance
+          ? 'improved'
+          : baseScore > candScore + tieTolerance ? 'rejected' : 'tie';
+      obs.metric('operon.skill.refine.rounds', 1, { 'operon.skill.outcome': outcome });
+    }
     if (candidateDetail.abstain) {
       rejected.push({
         index, direction, score: null, code: SKILL_ERRORS.E_SKILL_NO_LIFT, reason: 'abstain',
@@ -395,6 +415,31 @@ export function refineSkill(skill: Skill, {
       rejectedBuffer.push({ index, direction, score, code: SKILL_ERRORS.E_SKILL_NO_LIFT });
       rejectStreak.set(direction, (rejectStreak.get(direction) ?? 0) + 1);
     }
+  }
+  if (obs !== null) {
+    const outcome = accepted.length > 0 ? 'improved' : 'rejected';
+    obs.event('skill.refine.after', {
+      'operon.skill.outcome': outcome,
+      'operon.skill.accepted': accepted.length,
+      'operon.skill.rejected': rejected.length,
+      'operon.skill.suppressed': suppressed.length,
+    });
+    obs.span({
+      kind: 'span',
+      traceId: obs.telemetry.traceId(),
+      spanId: obs.telemetry.spanId(),
+      parentSpanId: null,
+      name: 'operon.skill.refine',
+      spanKind: 'internal',
+      startEpochMs: startedAt,
+      durationMs: Math.max(0, obs.now() - startedAt),
+      status: 'ok',
+      attributes: {
+        'operon.skill.outcome': outcome,
+        'operon.refine.rounds': accepted.length + rejected.length,
+        'operon.skill.steps': current.steps.length,
+      },
+    });
   }
   return { skill: current, initial, baseline, accepted, rejected, suppressed, rejectedBuffer };
 }

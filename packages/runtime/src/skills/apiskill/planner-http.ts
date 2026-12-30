@@ -19,6 +19,12 @@ import {
 } from './chat.js';
 import { RETRY_DEFAULTS, nonNegativeIntOption, retryDelayMs } from './retry.js';
 import type { RetryPolicy } from './retry.js';
+import {
+  beginLlmCall, completeLlmCall, failLlmCall, normalizeLlmPurpose, rateLimitedLlmCall,
+  refusalLlmCall, resolveLlmObservability, retryLlmCall,
+} from './llm-telemetry.js';
+import type { LlmCallTrace, LlmPurpose, LlmRetryReason } from './llm-telemetry.js';
+import type { Observability } from '../../observability/emit.js';
 import type { HttpPlanner } from '../types.js';
 
 export const API_SKILL_HTTP_PLANNER_SCHEMA = 'operon.apiskill.planner-http/v1';
@@ -57,6 +63,8 @@ interface OpenAICompatiblePlannerOptions {
   maxDelayMs?: unknown;
   sleep?: unknown;
   random?: unknown;
+  purpose?: unknown;
+  observability?: unknown;
 }
 
 type SleepImpl = (ms: number) => unknown;
@@ -100,6 +108,8 @@ export function createOpenAICompatiblePlanner(options: OpenAICompatiblePlannerOp
   const model = options.model;
   if (typeof model !== 'string' || model.trim() === '') throw inputError('model must be a non-empty string');
   const modelName = model.trim();
+  const defaultPurpose = normalizeLlmPurpose(options.purpose, 'planner');
+  const observability: Observability | null = resolveLlmObservability(options.observability);
   const baseUrl = options.baseUrl;
   if (typeof baseUrl !== 'string' || baseUrl.trim() === '') {
     throw inputError('baseUrl must be a non-empty string');
@@ -157,7 +167,37 @@ export function createOpenAICompatiblePlanner(options: OpenAICompatiblePlannerOp
   const requestHeaders: Record<string, string> = { ...normalizeHttpHeaders(options.headers), 'content-type': 'application/json' };
   if (apiKey !== undefined) requestHeaders.authorization = `Bearer ${apiKey.trim()}`;
 
-  async function send(userContent: string): Promise<Record<string, unknown>> {
+  async function send(userContent: string, purpose: LlmPurpose): Promise<Record<string, unknown>> {
+    const { trace, verdict } = beginLlmCall(observability, {
+      provider: providerName, model: modelName, purpose, maxTokens, temperature,
+    });
+    if (!verdict.allow) {
+      refusalLlmCall(observability, trace, verdict.code);
+      throw new PlannerError(verdict.code, 'planner call denied by pipeline hook');
+    }
+    let result: PlannerAttempt;
+    try {
+      result = await sendAttempts(userContent, trace);
+    } catch (error) {
+      failLlmCall(observability, trace, error instanceof PlannerError ? error.code : API_SKILL_ERRORS.PLANNER_HTTP);
+      throw error;
+    }
+    completeLlmCall(observability, trace, {
+      finishReason: result.finishReason,
+      promptTokens: result.promptTokens,
+      completionTokens: result.completionTokens,
+    });
+    return result.parsed;
+  }
+
+  interface PlannerAttempt {
+    readonly parsed: Record<string, unknown>;
+    readonly finishReason: string | null;
+    readonly promptTokens: number;
+    readonly completionTokens: number;
+  }
+
+  async function sendAttempts(userContent: string, trace: LlmCallTrace): Promise<PlannerAttempt> {
     const payload: {
       model: string;
       messages: Array<{ role: string; content: string }>;
@@ -181,6 +221,7 @@ export function createOpenAICompatiblePlanner(options: OpenAICompatiblePlannerOp
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       let response: FetchResponse | null = null;
       let failure: string | null = null;
+      let retryReason: LlmRetryReason | null = null;
       try {
         response = await fetchImpl(url, {
           method: 'POST',
@@ -203,12 +244,19 @@ export function createOpenAICompatiblePlanner(options: OpenAICompatiblePlannerOp
           throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP,
             `planner endpoint returned HTTP ${status}`);
         }
+        if (status === 429) {
+          retryReason = '429';
+          rateLimitedLlmCall(observability, trace);
+        } else {
+          retryReason = '5xx';
+        }
         const suffix = attempt === 0 ? '' : ` after ${attempt + 1} attempts`;
         failure = status === 429
           ? `planner endpoint rate limited (HTTP 429)${suffix}`
           : `planner endpoint returned HTTP ${status}${suffix}`;
       } catch (error) {
         if (error instanceof PlannerError) throw error;
+        if (controller.signal.aborted) retryReason = 'timeout';
         const reason = controller.signal.aborted ? `timed out after ${timeoutMs}ms` : `failed: ${String(error)}`;
         const suffix = attempt === 0 ? '' : ` (attempt ${attempt + 1})`;
         failure = `planner request ${reason}${suffix}`;
@@ -219,6 +267,7 @@ export function createOpenAICompatiblePlanner(options: OpenAICompatiblePlannerOp
       if (failure === null || attempt >= maxRetries) {
         throw new PlannerError(API_SKILL_ERRORS.PLANNER_HTTP, failure!);
       }
+      if (retryReason !== null) retryLlmCall(observability, trace, retryReason);
       await sleep(retryDelayMs(response, attempt, policy, random));
     }
     let data: unknown;
@@ -231,8 +280,9 @@ export function createOpenAICompatiblePlanner(options: OpenAICompatiblePlannerOp
     const choice: unknown = Array.isArray(root.choices) ? root.choices[0] : null;
     const message = isObject(choice) && isObject(choice.message) ? choice.message : null;
     const finishReason = isObject(choice) && typeof choice.finish_reason === 'string' ? choice.finish_reason : null;
+    let parsed: Record<string, unknown>;
     try {
-      return parseContent(message === null ? null : message.content);
+      parsed = parseContent(message === null ? null : message.content);
     } catch (error) {
       if (finishReason === 'length') {
         const detail = (error as Error).message;
@@ -240,16 +290,22 @@ export function createOpenAICompatiblePlanner(options: OpenAICompatiblePlannerOp
       }
       throw error;
     }
+    const usage = isObject(root.usage) ? root.usage : {};
+    const promptTokens = typeof usage.prompt_tokens === 'number' && Number.isFinite(usage.prompt_tokens)
+      ? usage.prompt_tokens : 0;
+    const completionTokens = typeof usage.completion_tokens === 'number' && Number.isFinite(usage.completion_tokens)
+      ? usage.completion_tokens : 0;
+    return { parsed, finishReason, promptTokens, completionTokens };
   }
 
   async function propose(request: unknown): Promise<Record<string, unknown>> {
     if (!isObject(request)) throw inputError('planner propose needs a request object');
-    return send(plannerUserContent(request));
+    return send(plannerUserContent(request), defaultPurpose);
   }
 
   async function repair(input: unknown): Promise<Record<string, unknown>> {
     const { request, previous, errors } = normalizePlannerRepairInput(input);
-    return send(plannerUserContent(request, { previous, errors }));
+    return send(plannerUserContent(request, { previous, errors }), 'repair');
   }
 
   return Object.freeze({

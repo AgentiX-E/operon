@@ -10,6 +10,8 @@ import {
 import { composeSkill } from './compose.js';
 import { validateSkill } from './validate.js';
 import { deriveSemantics } from './semantics.js';
+import { resolveLlmObservability } from './llm-telemetry.js';
+import { safeAttributeCode } from '../../observability/attributes.js';
 import type { PlannerRequest } from '../types.js';
 
 export const API_SKILL_PLANNER_SCHEMA = 'operon.apiskill.planner/v1';
@@ -64,6 +66,7 @@ interface PlanSkillOptions {
   version?: unknown;
   inputs?: unknown;
   maxRepairRounds?: unknown;
+  observability?: unknown;
 }
 
 interface SkillDocument {
@@ -243,6 +246,16 @@ export async function planSkill(options: PlanSkillOptions = {}): Promise<PlanSki
     throw inputError(`maxRepairRounds must be an integer in [0, ${API_SKILL_PLANNER_MAX_REPAIR_ROUNDS}]`);
   }
   const maxRepairRounds = rawMaxRepairRounds;
+  const observability = resolveLlmObservability(options.observability);
+  const recordFailure = (record: PlannerFailure): PlannerFailure => {
+    if (observability !== null) {
+      observability.metric('operon.validation.failures', 1, {
+        'operon.validation.kind': 'planner_repair',
+        'operon.validation.code': safeAttributeCode(record.code, API_SKILL_ERRORS.INPUT),
+      });
+    }
+    return record;
+  };
   const provider = planner.provider;
   const model = typeof planner.model === 'string' && planner.model !== '' ? planner.model : null;
   const request = deepFreeze<PlannerRequest>({
@@ -263,7 +276,7 @@ export async function planSkill(options: PlanSkillOptions = {}): Promise<PlanSki
       try {
         proposed = await planner.propose(request);
       } catch (error) {
-        errors.push(failure('propose', error));
+        errors.push(recordFailure(failure('propose', error)));
         break;
       }
     } else {
@@ -277,7 +290,7 @@ export async function planSkill(options: PlanSkillOptions = {}): Promise<PlanSki
       try {
         proposed = await repair!(repairInput);
       } catch (error) {
-        errors.push(failure('repair', error));
+        errors.push(recordFailure(failure('repair', error)));
         break;
       }
     }
@@ -285,7 +298,7 @@ export async function planSkill(options: PlanSkillOptions = {}): Promise<PlanSki
     try {
       candidate = JSON.parse(JSON.stringify(proposed) as string);
     } catch (error) {
-      const record = failure('validate', error);
+      const record = recordFailure(failure('validate', error));
       errors.push(record);
       lastErrors = Object.freeze([Object.freeze({ ...record })]);
       lastCandidate = null;
@@ -295,7 +308,7 @@ export async function planSkill(options: PlanSkillOptions = {}): Promise<PlanSki
     try {
       validateSkill(candidate, catalog);
     } catch (error) {
-      const record = failure('validate', error);
+      const record = recordFailure(failure('validate', error));
       errors.push(record);
       lastErrors = Object.freeze([Object.freeze({ ...record })]);
       failedRepairs = repairs;

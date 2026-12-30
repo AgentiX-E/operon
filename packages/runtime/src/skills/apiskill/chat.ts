@@ -19,6 +19,12 @@ import {
 } from './retry.js';
 import type { RetryPolicy } from './retry.js';
 import { resolveRateLimiter } from './rate-limit.js';
+import {
+  beginLlmCall, completeLlmCall, failLlmCall, normalizeLlmPurpose, rateLimitedLlmCall,
+  refusalLlmCall, resolveLlmObservability, retryLlmCall,
+} from './llm-telemetry.js';
+import type { LlmRetryReason } from './llm-telemetry.js';
+import type { Observability } from '../../observability/emit.js';
 import type { ChatClient, ChatResult, ChatStats } from '../types.js';
 
 export const API_SKILL_CHAT_SCHEMA = 'operon.apiskill.chat/v1';
@@ -60,6 +66,8 @@ interface ChatClientOptions {
   sleep?: unknown;
   random?: unknown;
   rateLimiter?: unknown;
+  purpose?: unknown;
+  observability?: unknown;
 }
 
 type SleepImpl = (ms: number) => unknown;
@@ -183,6 +191,8 @@ export function createChatClient(options: ChatClientOptions = {}): ChatClient {
   const model = options.model;
   if (typeof model !== 'string' || model.trim() === '') throw inputError('model must be a non-empty string');
   const modelName = model.trim();
+  const defaultPurpose = normalizeLlmPurpose(options.purpose, 'chat');
+  const observability: Observability | null = resolveLlmObservability(options.observability);
   const baseUrl = options.baseUrl;
   if (typeof baseUrl !== 'string' || baseUrl.trim() === '') {
     throw inputError('baseUrl must be a non-empty string');
@@ -283,12 +293,22 @@ export function createChatClient(options: ChatClientOptions = {}): ChatClient {
     const callResponseFormat = callOptions.responseFormat === undefined
       ? responseFormat : callOptions.responseFormat;
     if (typeof callResponseFormat !== 'boolean') throw inputError('responseFormat must be a boolean');
-    if (maxRequests !== null && requests >= maxRequests) {
-      throw new PlannerError(API_SKILL_ERRORS.BUDGET, `chat request budget of ${maxRequests} is exhausted`);
+    const purpose = normalizeLlmPurpose(callOptions.purpose, defaultPurpose);
+    const { trace, verdict } = beginLlmCall(observability, {
+      provider: providerName, model: modelName, purpose, maxTokens: callMaxTokens, temperature: callTemperature,
+    });
+    if (!verdict.allow) {
+      refusalLlmCall(observability, trace, verdict.code);
+      throw new PlannerError(verdict.code, 'chat call denied by pipeline hook');
     }
-    if (maxTotalTokens !== null && totalTokens >= maxTotalTokens) {
-      throw new PlannerError(API_SKILL_ERRORS.BUDGET, `chat token budget of ${maxTotalTokens} is exhausted`);
-    }
+    let result: ChatResult;
+    try {
+      if (maxRequests !== null && requests >= maxRequests) {
+        throw new PlannerError(API_SKILL_ERRORS.BUDGET, `chat request budget of ${maxRequests} is exhausted`);
+      }
+      if (maxTotalTokens !== null && totalTokens >= maxTotalTokens) {
+        throw new PlannerError(API_SKILL_ERRORS.BUDGET, `chat token budget of ${maxTotalTokens} is exhausted`);
+      }
 
     const payload: {
       model: string;
@@ -301,13 +321,14 @@ export function createChatClient(options: ChatClientOptions = {}): ChatClient {
     };
     if (callResponseFormat) payload.response_format = { type: 'json_object' };
 
-    let text = '';
-    for (let attempt = 0; ; attempt += 1) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      let response: FetchResponse | null = null;
-      let failure: { code: string; message: string } | null = null;
-      try {
+      let text = '';
+      for (let attempt = 0; ; attempt += 1) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        let response: FetchResponse | null = null;
+        let failure: { code: string; message: string } | null = null;
+        let retryReason: LlmRetryReason | null = null;
+        try {
         requests += 1;
         const release = rateLimiter === null ? null : await rateLimiter.acquire();
         try {
@@ -335,7 +356,11 @@ export function createChatClient(options: ChatClientOptions = {}): ChatClient {
         }
         if (status === 429) {
           rateLimited += 1;
+          retryReason = '429';
+          rateLimitedLlmCall(observability, trace);
           if (rateLimiter !== null) rateLimiter.onRateLimit(retryAfterMs(response, maxDelayMs));
+        } else if (status >= 500) {
+          retryReason = '5xx';
         }
         const suffix = attempt === 0 ? '' : ` after ${attempt + 1} attempts`;
         failure = status === 429
@@ -347,58 +372,70 @@ export function createChatClient(options: ChatClientOptions = {}): ChatClient {
             code: API_SKILL_ERRORS.PLANNER_HTTP,
             message: `chat endpoint returned HTTP ${status}${suffix}`,
           };
-      } catch (error) {
-        if (error instanceof PlannerError) throw error;
-        const reason = controller.signal.aborted ? `timed out after ${timeoutMs}ms` : `failed: ${String(error)}`;
-        const suffix = attempt === 0 ? '' : ` (attempt ${attempt + 1})`;
-        failure = { code: API_SKILL_ERRORS.PLANNER_HTTP, message: `chat request ${reason}${suffix}` };
-        response = null;
-      } finally {
-        clearTimeout(timer);
+        } catch (error) {
+          if (error instanceof PlannerError) throw error;
+          if (controller.signal.aborted) retryReason = 'timeout';
+          const reason = controller.signal.aborted ? `timed out after ${timeoutMs}ms` : `failed: ${String(error)}`;
+          const suffix = attempt === 0 ? '' : ` (attempt ${attempt + 1})`;
+          failure = { code: API_SKILL_ERRORS.PLANNER_HTTP, message: `chat request ${reason}${suffix}` };
+          response = null;
+        } finally {
+          clearTimeout(timer);
+        }
+        if (failure === null || attempt >= maxRetries) {
+          throw new PlannerError(failure!.code, failure!.message);
+        }
+        if (maxRequests !== null && requests >= maxRequests) {
+          throw new PlannerError(API_SKILL_ERRORS.BUDGET, `chat request budget of ${maxRequests} is exhausted`);
+        }
+        retries += 1;
+        if (retryReason !== null) retryLlmCall(observability, trace, retryReason);
+        await sleep(retryDelayMs(response, attempt, policy, random));
       }
-      if (failure === null || attempt >= maxRetries) {
-        throw new PlannerError(failure!.code, failure!.message);
+      let data: unknown;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE, 'chat response is not JSON');
       }
-      if (maxRequests !== null && requests >= maxRequests) {
-        throw new PlannerError(API_SKILL_ERRORS.BUDGET, `chat request budget of ${maxRequests} is exhausted`);
+      const root: Record<string, unknown> = isObject(data) ? data : {};
+      const choice: unknown = Array.isArray(root.choices) ? root.choices[0] : null;
+      const message = isObject(choice) && isObject(choice.message) ? choice.message : null;
+      if (message === null) {
+        throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE, 'chat response has no message content');
       }
-      retries += 1;
-      await sleep(retryDelayMs(response, attempt, policy, random));
+      const content = message.content;
+      if (typeof content !== 'string' && !isObject(content)) {
+        throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE, 'chat response has no message content');
+      }
+      const usage = isObject(root.usage) ? root.usage : {};
+      const prompt = typeof usage.prompt_tokens === 'number' && Number.isFinite(usage.prompt_tokens)
+        ? usage.prompt_tokens : 0;
+      const completion = typeof usage.completion_tokens === 'number' && Number.isFinite(usage.completion_tokens)
+        ? usage.completion_tokens : 0;
+      const total = typeof usage.total_tokens === 'number' && Number.isFinite(usage.total_tokens)
+        ? usage.total_tokens : prompt + completion;
+      promptTokens += prompt;
+      completionTokens += completion;
+      totalTokens += total;
+      result = Object.freeze({
+        schema: API_SKILL_CHAT_SCHEMA,
+        provider: providerName,
+        model: modelName,
+        content,
+        finishReason: isObject(choice) && typeof choice.finish_reason === 'string' ? choice.finish_reason : null,
+        usage: Object.freeze({ promptTokens: prompt, completionTokens: completion, totalTokens: total }),
+      });
+    } catch (error) {
+      failLlmCall(observability, trace, error instanceof PlannerError ? error.code : API_SKILL_ERRORS.PLANNER_HTTP);
+      throw error;
     }
-    let data: unknown;
-    try {
-      data = JSON.parse(text);
-    } catch {
-      throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE, 'chat response is not JSON');
-    }
-    const root: Record<string, unknown> = isObject(data) ? data : {};
-    const choice: unknown = Array.isArray(root.choices) ? root.choices[0] : null;
-    const message = isObject(choice) && isObject(choice.message) ? choice.message : null;
-    if (message === null) {
-      throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE, 'chat response has no message content');
-    }
-    const content = message.content;
-    if (typeof content !== 'string' && !isObject(content)) {
-      throw new PlannerError(API_SKILL_ERRORS.PLANNER_RESPONSE, 'chat response has no message content');
-    }
-    const usage = isObject(root.usage) ? root.usage : {};
-    const prompt = typeof usage.prompt_tokens === 'number' && Number.isFinite(usage.prompt_tokens)
-      ? usage.prompt_tokens : 0;
-    const completion = typeof usage.completion_tokens === 'number' && Number.isFinite(usage.completion_tokens)
-      ? usage.completion_tokens : 0;
-    const total = typeof usage.total_tokens === 'number' && Number.isFinite(usage.total_tokens)
-      ? usage.total_tokens : prompt + completion;
-    promptTokens += prompt;
-    completionTokens += completion;
-    totalTokens += total;
-    return Object.freeze({
-      schema: API_SKILL_CHAT_SCHEMA,
-      provider: providerName,
-      model: modelName,
-      content,
-      finishReason: isObject(choice) && typeof choice.finish_reason === 'string' ? choice.finish_reason : null,
-      usage: Object.freeze({ promptTokens: prompt, completionTokens: completion, totalTokens: total }),
+    completeLlmCall(observability, trace, {
+      finishReason: result.finishReason,
+      promptTokens: result.usage.promptTokens,
+      completionTokens: result.usage.completionTokens,
     });
+    return result;
   }
 
   return Object.freeze({ schema: API_SKILL_CHAT_SCHEMA, provider: providerName, model: modelName, chat, stats });
@@ -524,7 +561,7 @@ export function createChatPlanner(client: unknown, options: ChatPlannerOptions =
   const maxTokens = options.maxTokens === undefined ? undefined : positiveIntOption(options.maxTokens, 'maxTokens');
   async function propose(request: unknown): Promise<Record<string, unknown>> {
     if (!isObject(request)) throw inputError('planner propose needs a request object');
-    const callOptions: { maxTokens?: number } = {};
+    const callOptions: { maxTokens?: number; purpose: string } = { purpose: 'planner' };
     if (maxTokens !== undefined) callOptions.maxTokens = maxTokens;
     const response = await chatClient.chat([
       { role: 'system', content: systemPrompt },
@@ -534,7 +571,7 @@ export function createChatPlanner(client: unknown, options: ChatPlannerOptions =
   }
   async function repair(input: unknown): Promise<Record<string, unknown>> {
     const { request, previous, errors } = normalizePlannerRepairInput(input);
-    const callOptions: { maxTokens?: number } = {};
+    const callOptions: { maxTokens?: number; purpose: string } = { purpose: 'repair' };
     if (maxTokens !== undefined) callOptions.maxTokens = maxTokens;
     const response = await chatClient.chat([
       { role: 'system', content: systemPrompt },

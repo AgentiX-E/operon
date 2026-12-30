@@ -11,6 +11,9 @@ import {
   REVIEW_ERRORS, SKILL_ERRORS, SKILL_REVIEW_FILE,
   SKILL_REVIEW_EVENTS, SKILL_REVIEW_PROVIDER_CONTRACT, SKILL_REVIEW_PROVIDER_ERRORS,
 } from '@agentix-e/operon-specs';
+import { safeAttributeCode } from '../observability/attributes.js';
+import { isObservability } from '../observability/emit.js';
+import type { Observability } from '../observability/emit.js';
 import { hash, canonical } from './hash.js';
 import { buildSkillManifest } from './manifest.js';
 import type { SkillManifest } from './manifest.js';
@@ -204,6 +207,7 @@ interface CreateSkillReviewOptions {
   reviewId?: string;
   provider?: unknown;
   onEvent?: unknown;
+  observability?: unknown;
 }
 
 const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
@@ -344,9 +348,13 @@ function normalizeFindings(rawFindings: readonly unknown[], steps: readonly Skil
  * pointers, archives edit proposals and gates registration on an approval.
  */
 export function createSkillReview(
-  { store, reviewId, provider, onEvent }: CreateSkillReviewOptions = {},
+  { store, reviewId, provider, onEvent, observability = null }: CreateSkillReviewOptions = {},
 ): Readonly<SkillReviewFlow> {
   assertStore(store);
+  if (observability !== null && !isObservability(observability)) {
+    throw new SkillReviewError(REVIEW_ERRORS.DECISION_INVALID, 'observability must be an observability facade');
+  }
+  const obs: Observability | null = observability;
   const reviewStore: SkillReviewStore = store;
   if (reviewId !== undefined && !nonEmpty(reviewId)) {
     throw new SkillReviewError(REVIEW_ERRORS.DECISION_INVALID, 'reviewId must be a non-empty string when present');
@@ -550,6 +558,27 @@ export function createSkillReview(
   }
 
   async function review({ context }: { context?: unknown } = {}): Promise<Readonly<SkillReviewOutcome>> {
+    const current = requireOpen();
+    if (obs !== null) {
+      const verdict = obs.veto('skill.review.before', { 'operon.skill.steps': current.steps.length });
+      if (!verdict.allow) {
+        const code = safeAttributeCode(verdict.code, 'E_HOOK_DENIED');
+        obs.event('skill.review.after', { 'operon.outcome': 'refused', 'operon.error_code': code });
+        const revisionValue = revision as string | number;
+        const activeReviewId = id as string;
+        const digestValue = digest;
+        const eventId = hash({
+          contract: SKILL_REVIEW_PROVIDER_CONTRACT, revision: revisionValue, steps: hash(current.steps),
+        }).slice(0, 24);
+        return degrade(eventId, revisionValue, activeReviewId, digestValue, verdict.code, 'pipeline hook denied');
+      }
+    }
+    const outcome = await runReview(context === undefined ? {} : { context });
+    if (obs !== null) obs.event('skill.review.after', { 'operon.outcome': outcome.ok ? 'ok' : 'error' });
+    return outcome;
+  }
+
+  async function runReview({ context }: { context?: unknown } = {}): Promise<Readonly<SkillReviewOutcome>> {
     const current = requireOpen();
     const revisionValue = revision as string | number;
     const activeReviewId = id as string;

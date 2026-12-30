@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OAK_KERNEL_PORT, validateTelemetryRecord } from '@agentix-e/operon-specs';
 import type {
-  PipelineHookEvent, TelemetryMetric, TelemetryPort, TelemetryRecord,
+  OakKernelToolResult, PipelineHookEvent, TelemetryMetric, TelemetryPort, TelemetryRecord,
 } from '@agentix-e/operon-specs';
 import { BehaviorLog, createAgent } from '../../dist/agent/index.js';
 import { COMPOSE_ERRORS, ComposeError, createOperonRuntime } from '../../dist/compose/index.js';
@@ -22,7 +22,7 @@ function recorder(): { port: TelemetryPort; records: TelemetryRecord[] } {
 const metricsNamed = (records: readonly TelemetryRecord[], name: string): TelemetryMetric[] =>
   records.filter((record): record is TelemetryMetric => record.kind === 'metric' && record.name === name);
 
-const registryWith = (run?: (request: unknown) => Promise<unknown>) => {
+const registryWith = (run?: (request: unknown) => Promise<Record<string, unknown>>) => {
   const registry = createProviderRegistry();
   registry.register('host-tool', {
     run: run ?? (async (request: unknown) => {
@@ -38,7 +38,9 @@ const sandboxEnvironment = (registry = registryWith()) => ({
   sandbox: { registry, providerId: 'host-tool', declaredTier: 'J+D', available: ['J+D'], profile: 'development' as const },
 });
 
-const oakPort = (execute: (tool: string, args: unknown, options?: unknown) => unknown) => ({
+const oakPort = (execute: (
+  tool: string, args: unknown, options?: { readonly slots?: Record<string, unknown> },
+) => OakKernelToolResult) => ({
   contract: OAK_KERNEL_PORT,
   list: () => [],
   execute,

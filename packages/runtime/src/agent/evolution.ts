@@ -13,6 +13,9 @@ import {
 import type {
   EvolutionEdit, ProposerPlan, RoundVerdict, ScreenResult, SearchState, SelectRoundOptions,
 } from '@agentix-e/operon-specs';
+import { safeAttributeCode } from '../observability/attributes.js';
+import { ObservabilityError, isObservability } from '../observability/emit.js';
+import type { Observability } from '../observability/emit.js';
 
 export interface HarnessCandidate {
   readonly id: string;
@@ -22,6 +25,10 @@ export interface HarnessCandidate {
   readonly cost: number;
   readonly edits?: readonly EvolutionEdit[];
   readonly guards?: Readonly<Record<string, boolean>>;
+}
+
+export interface HarnessRoundOptions extends SelectRoundOptions {
+  readonly observability?: Observability | null;
 }
 
 /** A search starts with no incumbent: the first screened candidate is accepted. */
@@ -42,10 +49,41 @@ export function screenHarnessEdits(edits: readonly EvolutionEdit[]): ScreenResul
 export function acceptHarnessRound(
   state: SearchState,
   candidate: HarnessCandidate,
-  options: SelectRoundOptions = {},
+  options: HarnessRoundOptions = {},
 ): RoundVerdict {
+  const { observability = null, ...selectOptions } = options;
+  if (observability !== null && !isObservability(observability)) {
+    throw new ObservabilityError('observability must be an observability facade');
+  }
   const edits = candidate.edits ?? [];
-  return selectRound(
+  if (observability !== null) {
+    const verdict = observability.veto('skill.evolution.before', {
+      'operon.evolution.stage': 'select',
+      'operon.evolution.candidate': safeAttributeCode(candidate.id, 'unknown'),
+    });
+    if (!verdict.allow) {
+      const code = safeAttributeCode(verdict.code, 'E_HOOK_DENIED');
+      const reason = `hook:${code}`;
+      const round = selectOptions.round ?? state.round + 1;
+      observability.event('skill.evolution.after', {
+        'operon.evolution.stage': 'select', 'operon.outcome': 'refused', 'operon.error_code': code,
+      });
+      return {
+        verdict: 'reject',
+        reason,
+        round,
+        budget: 0,
+        edits: edits.length,
+        state: {
+          ...state,
+          round,
+          stalled: state.stalled + 1,
+          rejected: [...state.rejected, { id: candidate.id, reason, code }].slice(-50),
+        },
+      };
+    }
+  }
+  const result = selectRound(
     state,
     {
       id: candidate.id,
@@ -56,8 +94,15 @@ export function acceptHarnessRound(
       screen: screenBeforeScore(edits),
       ...(candidate.guards === undefined ? {} : { guards: candidate.guards }),
     },
-    options,
+    selectOptions,
   );
+  if (observability !== null) {
+    observability.event('skill.evolution.after', {
+      'operon.evolution.stage': 'select',
+      'operon.outcome': result.verdict === 'accept' ? 'ok' : 'rejected',
+    });
+  }
+  return result;
 }
 
 /** What the next proposer is told: budget, stall reserve, yield and prune set. */

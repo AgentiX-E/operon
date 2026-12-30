@@ -63,6 +63,19 @@ export interface Observability {
 
 const ALLOW = Object.freeze({ allow: true }) as PipelineVerdict;
 
+/** Structural check for an observability facade supplied by a host or engine. */
+export function isObservability(value: unknown): value is Observability {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  const telemetry = candidate.telemetry;
+  const telemetryOk = telemetry !== null && typeof telemetry === 'object'
+    && typeof (telemetry as { emit?: unknown }).emit === 'function';
+  return telemetryOk
+    && typeof candidate.event === 'function' && typeof candidate.veto === 'function'
+    && typeof candidate.metric === 'function' && typeof candidate.span === 'function'
+    && typeof candidate.log === 'function' && typeof candidate.now === 'function';
+}
+
 type DropReason = 'invalid' | 'redacted';
 
 function isSink(value: unknown): value is TelemetrySink {

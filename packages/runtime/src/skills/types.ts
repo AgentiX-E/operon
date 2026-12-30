@@ -867,7 +867,7 @@ export interface ChatClient {
   provider: string;
   model: string;
   chat(messages: ChatMessage[], options?: {
-    maxTokens?: number; temperature?: number; responseFormat?: boolean;
+    maxTokens?: number; temperature?: number; responseFormat?: boolean; purpose?: string;
   }): Promise<ChatResult>;
   stats(): ChatStats;
 }

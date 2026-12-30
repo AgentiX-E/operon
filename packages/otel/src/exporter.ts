@@ -67,7 +67,11 @@ function endpointOf(value: unknown): string {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new TypeError('url must use http or https');
   }
-  return value.replace(/\/+$/, '');
+  // Trim trailing slashes with a linear scan: a trailing `/+$` regex over a
+  // caller-supplied URL is quadratic on long runs of slashes.
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
 }
 
 function headerRecord(value: unknown): Readonly<Record<string, string>> {
