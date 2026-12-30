@@ -251,16 +251,19 @@ test('three mTLS Raft processes order a consensus spend budget across failover a
   let nodes: RunningNode[] = await Promise.all(specs.map((spec) => spawnNode(spec)));
   try {
     let leader = await probeLeader(nodes);
+    const call = async (
+      method: string, path: string, options: RequestOptions = {}, pool: readonly RunningNode[] = nodes,
+    ): Promise<HttpReply> => (await onLeader(pool, method, path, options)).reply;
 
-    const anonymous = await httpCall(`${leader.url}/control/budgets/digest`, 'GET', { token: null });
+    const anonymous = await call('GET', '/control/budgets/digest', { token: null });
     assert.equal(anonymous.status, 401);
     assert.equal(problemOf(anonymous).code, 'E_CLUSTER_UNAUTHENTICATED');
-    const forbidden = await httpCall(`${leader.url}/control/budgets/capabilities`, 'POST', {
+    const forbidden = await call('POST', '/control/budgets/capabilities', {
       token: 'read', body: { capabilityId: 'e2e-budget', total: 10 },
     });
     assert.equal(forbidden.status, 403);
     assert.equal(problemOf(forbidden).code, 'E_CLUSTER_FORBIDDEN');
-    const queryRefused = await httpCall(`${leader.url}/control/budgets/digest?extra=1`, 'GET', { token: 'read' });
+    const queryRefused = await call('GET', '/control/budgets/digest?extra=1', { token: 'read' });
     assert.equal(queryRefused.status, 400);
     assert.equal(problemOf(queryRefused).code, 'E_CLUSTER_BUDGET_INPUT');
 
@@ -274,8 +277,8 @@ test('three mTLS Raft processes order a consensus spend budget across failover a
 
     // Four concurrent reservations of four against ten: exactly two win and the
     // losers receive the named budget refusal rather than an overspend.
-    const attempts = await Promise.all([0, 1, 2, 3].map((index) => httpCall(
-      `${leader.url}/control/budgets/capabilities/e2e-budget/reserve`, 'POST', {
+    const attempts = await Promise.all([0, 1, 2, 3].map((index) => call(
+      'POST', '/control/budgets/capabilities/e2e-budget/reserve', {
         body: { operationKey: `op-${index}`, amount: 4 }, idem: `e2e-reserve-${index}`,
       },
     )));
@@ -293,7 +296,7 @@ test('three mTLS Raft processes order a consensus spend budget across failover a
     const first = reservations[0]!;
     const second = reservations[1]!;
 
-    const reservedState = await httpCall(`${leader.url}/control/budgets/state`, 'GET', { token: 'read' });
+    const reservedState = await call('GET', '/control/budgets/state', { token: 'read' });
     assert.equal(reservedState.status, 200);
     const reservedValue = envelopeOf(reservedState).results[0] as {
       capabilities: Record<string, { total: number; reserved: number; consumed: number; allocated: number }>;
@@ -304,69 +307,67 @@ test('three mTLS Raft processes order a consensus spend budget across failover a
     assert.equal(reservedCap.total - reservedCap.consumed - reservedCap.reserved - reservedCap.allocated, 2);
     assert.equal(Object.keys(reservedValue.operations['e2e-budget']!).length, 2);
 
-    const inspected = await httpCall(
-      `${leader.url}/control/budgets/capabilities/e2e-budget/operations/${first.operationKey}`,
-      'GET', { token: 'read' },
+    const inspected = await call(
+      'GET', `/control/budgets/capabilities/e2e-budget/operations/${first.operationKey}`, { token: 'read' },
     );
     assert.equal(inspected.status, 200);
     assert.equal((envelopeOf(inspected).results[0] as { state: string }).state, 'reserved');
-    const unknown = await httpCall(
-      `${leader.url}/control/budgets/capabilities/e2e-budget/operations/absent`,
-      'GET', { token: 'read' },
+    const unknown = await call(
+      'GET', '/control/budgets/capabilities/e2e-budget/operations/absent', { token: 'read' },
     );
     assert.deepEqual(envelopeOf(unknown).results, [null]);
 
-    const forged = await httpCall(
-      `${leader.url}/control/budgets/capabilities/e2e-budget/operations/${first.operationKey}/commit`,
-      'POST', { body: { token: 'A'.repeat(24), outcome: 'executed' } },
+    const forged = await call(
+      'POST', `/control/budgets/capabilities/e2e-budget/operations/${first.operationKey}/commit`,
+      { body: { token: 'A'.repeat(24), outcome: 'executed' } },
     );
     assert.equal(forged.status, 403);
     assert.equal(problemOf(forged).code, 'E_APPROVAL_FORGED');
-    const committed = await httpCall(
-      `${leader.url}/control/budgets/capabilities/e2e-budget/operations/${first.operationKey}/commit`,
-      'POST', { body: { token: first.token, outcome: 'executed' }, idem: 'e2e-commit-first' },
+    const committed = await call(
+      'POST', `/control/budgets/capabilities/e2e-budget/operations/${first.operationKey}/commit`,
+      { body: { token: first.token, outcome: 'executed' }, idem: 'e2e-commit-first' },
     );
     assert.equal(committed.status, 200);
     assert.equal((envelopeOf(committed).results[0] as { state: string }).state, 'executed');
-    const replayCommit = await httpCall(
-      `${leader.url}/control/budgets/capabilities/e2e-budget/operations/${first.operationKey}/commit`,
-      'POST', { body: { token: first.token, outcome: 'executed' }, idem: 'e2e-commit-first-again' },
+    const replayCommit = await call(
+      'POST', `/control/budgets/capabilities/e2e-budget/operations/${first.operationKey}/commit`,
+      { body: { token: first.token, outcome: 'executed' }, idem: 'e2e-commit-first-again' },
     );
     assert.equal(replayCommit.status, 409);
     assert.equal(problemOf(replayCommit).code, 'E_APPROVAL_REPLAY');
 
-    const released = await httpCall(
-      `${leader.url}/control/budgets/capabilities/e2e-budget/operations/${second.operationKey}/reconcile`,
-      'POST', { body: { outcome: 'not-entered' }, idem: 'e2e-reconcile-second' },
+    const released = await call(
+      'POST', `/control/budgets/capabilities/e2e-budget/operations/${second.operationKey}/reconcile`,
+      { body: { outcome: 'not-entered' }, idem: 'e2e-reconcile-second' },
     );
     assert.equal(released.status, 200);
     assert.equal((envelopeOf(released).results[0] as { state: string }).state, 'not-entered');
 
-    const tail = await httpCall(
-      `${leader.url}/control/budgets/capabilities/e2e-budget/reserve`, 'POST', {
+    const tail = await call(
+      'POST', '/control/budgets/capabilities/e2e-budget/reserve', {
         body: { operationKey: 'op-tail', amount: 6 }, idem: 'e2e-reserve-tail',
       },
     );
     assert.equal(tail.status, 200);
     const tailToken = (envelopeOf(tail).results[0] as { token: string }).token;
-    const tailCommitted = await httpCall(
-      `${leader.url}/control/budgets/capabilities/e2e-budget/operations/op-tail/commit`,
-      'POST', { body: { token: tailToken, outcome: 'executed' }, idem: 'e2e-commit-tail' },
+    const tailCommitted = await call(
+      'POST', '/control/budgets/capabilities/e2e-budget/operations/op-tail/commit',
+      { body: { token: tailToken, outcome: 'executed' }, idem: 'e2e-commit-tail' },
     );
     assert.equal(tailCommitted.status, 200);
-    const exhausted = await httpCall(
-      `${leader.url}/control/budgets/capabilities/e2e-budget/reserve`, 'POST', {
+    const exhausted = await call(
+      'POST', '/control/budgets/capabilities/e2e-budget/reserve', {
         body: { operationKey: 'op-over', amount: 1 }, idem: 'e2e-reserve-over',
       },
     );
     assert.equal(exhausted.status, 409);
     assert.equal(problemOf(exhausted).code, 'E_GATE_BUDGET');
 
-    const finalDigestReply = await httpCall(`${leader.url}/control/budgets/digest`, 'GET', { token: 'read' });
+    const finalDigestReply = await call('GET', '/control/budgets/digest', { token: 'read' });
     assert.equal(finalDigestReply.status, 200);
     const finalDigest = envelopeOf(finalDigestReply).results[0];
     assert.match(String(finalDigest), /^[0-9a-f]{64}$/);
-    const finalStateReply = await httpCall(`${leader.url}/control/budgets/state`, 'GET', { token: 'read' });
+    const finalStateReply = await call('GET', '/control/budgets/state', { token: 'read' });
     const finalState = envelopeOf(finalStateReply).results[0] as {
       capabilities: Record<string, { total: number; consumed: number; reserved: number; allocated: number }>;
     };
@@ -380,19 +381,18 @@ test('three mTLS Raft processes order a consensus spend budget across failover a
     const failedLeader = leader;
     await stopNode(failedLeader);
     const survivors = nodes.filter((node) => node.id !== failedLeader.id);
-    const nextLeader = await probeLeader(survivors);
-    const failedOverDigest = await httpCall(`${nextLeader.url}/control/budgets/digest`, 'GET', { token: 'read' });
+    const failedOverDigest = await call('GET', '/control/budgets/digest', { token: 'read' }, survivors);
     assert.equal(failedOverDigest.status, 200);
     assert.equal(envelopeOf(failedOverDigest).results[0], finalDigest);
-    const failedOverState = await httpCall(`${nextLeader.url}/control/budgets/state`, 'GET', { token: 'read' });
+    const failedOverState = await call('GET', '/control/budgets/state', { token: 'read' }, survivors);
     const failedOverValue = envelopeOf(failedOverState).results[0] as {
       capabilities: Record<string, { consumed: number }>;
     };
     assert.equal(failedOverValue.capabilities['e2e-budget']!.consumed, 10);
-    const afterFailover = await httpCall(
-      `${nextLeader.url}/control/budgets/capabilities/e2e-budget/reserve`, 'POST', {
-        body: { operationKey: 'op-after-failover', amount: 1 }, idem: 'e2e-reserve-after-failover',
-      },
+    const afterFailover = await call(
+      'POST', '/control/budgets/capabilities/e2e-budget/reserve',
+      { body: { operationKey: 'op-after-failover', amount: 1 }, idem: 'e2e-reserve-after-failover' },
+      survivors,
     );
     assert.equal(afterFailover.status, 409);
     assert.equal(problemOf(afterFailover).code, 'E_GATE_BUDGET');
@@ -401,23 +401,18 @@ test('three mTLS Raft processes order a consensus spend budget across failover a
     // decisions must come back from the persisted Raft log and snapshots.
     for (const node of survivors) await stopNode(node);
     nodes = await Promise.all(specs.map((spec) => spawnNode(spec)));
-    const restartedLeader = await probeLeader(nodes);
-    const restartedDigest = await httpCall(
-      `${restartedLeader.url}/control/budgets/digest`, 'GET', { token: 'read' },
-    );
+    const restartedDigest = await call('GET', '/control/budgets/digest', { token: 'read' });
     assert.equal(restartedDigest.status, 200);
     assert.equal(envelopeOf(restartedDigest).results[0], finalDigest);
-    const restartedState = await httpCall(
-      `${restartedLeader.url}/control/budgets/state`, 'GET', { token: 'read' },
-    );
+    const restartedState = await call('GET', '/control/budgets/state', { token: 'read' });
     const restartedValue = envelopeOf(restartedState).results[0] as {
       capabilities: Record<string, { total: number; consumed: number; reserved: number; allocated: number }>;
     };
     assert.equal(restartedValue.capabilities['e2e-budget']!.consumed, 10);
     const restartedCap = restartedValue.capabilities['e2e-budget']!;
     assert.equal(restartedCap.total - restartedCap.consumed - restartedCap.reserved - restartedCap.allocated, 0);
-    const afterRestart = await httpCall(
-      `${restartedLeader.url}/control/budgets/capabilities/e2e-budget/reserve`, 'POST', {
+    const afterRestart = await call(
+      'POST', '/control/budgets/capabilities/e2e-budget/reserve', {
         body: { operationKey: 'op-after-restart', amount: 1 }, idem: 'e2e-reserve-after-restart',
       },
     );
