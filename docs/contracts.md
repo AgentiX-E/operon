@@ -283,3 +283,20 @@ Four runtime helpers shared by sandbox web tools and agent loops, the first in t
 - **QE3 — validation.** Non-string `text`/`query` and a `maxChars` that is not a non-negative integer throw `TypeError`. In the product `web_search` tool, `readTop` page extraction joins readable paragraphs with newlines and, whenever the page overflows `maxContentChars`, selects query-relevant passages with `extractRelevantExcerpt` (budget `maxContentChars - 64` for the footer) and returns the selection only when it carries the `[excerpted from` footer and fits the cap; a partial selection or a non-matching query keeps the previous head truncation with `…`.
 
 **Verification.** `packages/runtime/test/agent/finalize-policy.test.ts` (3 cases), `packages/runtime/test/sandbox/host-politeness.test.ts` (6 cases), `packages/runtime/test/sandbox/search-fusion.test.ts` (4 cases) and `packages/runtime/test/sandbox/query-excerpt.test.ts` (7 cases); the BFCL web-search suites cover the arm options (`budgetFinalize`, `firstStepRequired`) and the executor options (`engines`, `fetchUserAgent`, `hostPoliteness`). Full gate: `npm run check`, `npm run typecheck` and `npm run coverage`.
+
+## 23. Telemetry contract (`operon.telemetry/1`)
+
+`@agentix-e/operon-specs` owns the internal telemetry contract with no dependency on any telemetry SDK: `TelemetrySpan` (absolute `startEpochMs`, monotonic `durationMs`, optional `traceStartEpochMs`), `TelemetryMetric` (counter or histogram), `TelemetryLog` and the `TelemetryPort` (`emit`, optional `flush`/`shutdown`). `TELEMETRY_INSTRUMENTS` freezes 17 metric names with units, allowed dimension keys and closed enum values; `TELEMETRY_LIMITS` bounds attributes, tags, log bodies and metric series (256 per metric). Pure validators and `redactTelemetryAttributes` enforce the contract before a record reaches a host port. The adapter package `@agentix-e/operon-otel` maps records to OTLP/HTTP JSON and optional real SDK providers; see [`observability.md`](observability.md).
+
+## 24. Pipeline hook contract (`operon.pipeline.hooks/1`)
+
+`PIPELINE_NODES` closes the lifecycle node vocabulary and `VETO_PIPELINE_NODES` lists the eight nodes where an interceptor may refuse. `validatePipelineHookEvent` validates node, epoch, run/trace/span ids and attributes; `validatePipelineVerdict` accepts `undefined` as allow and a refusal object with a closed error code. Observer errors are isolated from the pipeline; interceptor errors fail closed. Existing `onEvent` streams are unchanged.
+
+## 25. Learning port contract (`operon.learning.port/1`)
+
+`LearningPort` exposes `recall`, `record` and optional `distill`; `LEARNING_FEEDBACK_KINDS`, `LEARNING_OPERATIONS`, `LEARNING_LIMITS` and `LEARNING_ERRORS` are closed. `normalizeLearningRecallQuery`, `normalizeLearningRecordInput` and `normalizeLearningDistillInput` are the only accepted normalizers. Product packages never import a learning provider; a host adapter injects one.
+
+## 26. Host telemetry assembly
+
+`examples/host` (not published) assembles two real paths over the contract: `createHostOtlpTelemetry` over `createOtlpHttpExporter` and `createHostSdkTelemetry` over `createOtelSdkTelemetryPort`. `createHostTelemetry` wraps a port with host lifecycle isolation: `emit` contains throwing ports, `flush` and `shutdown` contain transport errors, and `stats` reports offered, delivered and failed record counts.
+

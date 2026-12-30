@@ -17,8 +17,16 @@
     }
   },
   "dependencies": {
+    "@agentix-e/operon-node": "0.1.0",
+    "@agentix-e/operon-otel": "0.1.0",
     "@agentix-e/operon-runtime": "0.1.0",
-    "@agentix-e/operon-specs": "0.1.0",
-    "@agentix-e/operon-node": "0.1.0"
+    "@agentix-e/operon-specs": "0.1.0"
+  },
+  "devDependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/resources": "3.2.0",
+    "@opentelemetry/sdk-logs": "3.2.0",
+    "@opentelemetry/sdk-metrics": "3.2.0",
+    "@opentelemetry/sdk-trace": "3.2.0"
   }
 }

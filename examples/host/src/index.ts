@@ -37,3 +37,5 @@ export { createRuntimeEffectExecutor } from './runtime-effect.js';
 export type {
   RuntimeEffectExecutorOptions, RuntimeHostTool, RuntimeHostToolContext,
 } from './runtime-effect.js';
+export { createHostTelemetry, createHostOtlpTelemetry, createHostSdkTelemetry } from './telemetry.js';
+export type { HostTelemetry, HostTelemetryCounters, HostTelemetryMode } from './telemetry.js';

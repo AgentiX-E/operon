@@ -16,7 +16,7 @@ npm run coverage       # per-file four-dimension coverage gate
 
 Each public behavior is guarded by a named `node:test` case in `packages/*/test`, `examples/host/test` or `benchmarks/*/test`; a missing optional external backend is reported as skipped with a reason, never as a pass. Model-backed measurements run only in the GitHub workflows with organization secrets and record their budgets in `benchmarks/runner-config.json` and their evidence in `benchmarks/evidence/`.
 
-The package sources for the seven public packages — `@agentix-e/operon-specs`, `@agentix-e/operon-runtime` (the server-side product package holding the `oak`, `agent`, `skills`, `workflow`, `sandbox` and `gateway` engines as namespaces, plus the browser-safe `./browser` subpath), `@agentix-e/operon-node`, `@agentix-e/operon-cluster`, `@agentix-e/operon-federation` and `@agentix-e/operon-playground` — live in `packages/` of this repository with their tests and CI gates. The former engine packages (`operon-oak`, `operon-agent`, `operon-skills`, `operon-workflow`, `operon-sandbox`, `operon-gateway`) were folded into `@agentix-e/operon-runtime` in Round 234; round notes below keep their historical names.
+The package sources for the eight public packages — `@agentix-e/operon-specs`, `@agentix-e/operon-runtime` (the server-side product package holding the `oak`, `agent`, `skills`, `workflow`, `sandbox` and `gateway` engines as namespaces, plus the browser-safe `./browser` subpath), `@agentix-e/operon-node`, `@agentix-e/operon-cluster`, `@agentix-e/operon-federation` and `@agentix-e/operon-playground` — live in `packages/` of this repository with their tests and CI gates. The former engine packages (`operon-oak`, `operon-agent`, `operon-skills`, `operon-workflow`, `operon-sandbox`, `operon-gateway`) were folded into `@agentix-e/operon-runtime` in Round 234; round notes below keep their historical names.
 
 ```bash
 npm ci
@@ -264,6 +264,10 @@ Persistence is supplied by the host as a nine-method `StoragePort` (`append`, `r
 - **Views** are projections of the trace model. The vocabulary projects to OpenTelemetry GenAI and OpenInference without storing foreign keys.
 - **Live updates** use AG-UI events over SSE with monotonic event ids; event resume replays from `lastEventId` without advancing state.
 - **Evidence packs** package runs, approvals, replays and attestations with digests. Sign-off supports three modes: `dryrun` (rehearsal with no side effects), release signing, and freeze (blocks scheduling changes). Signatures are off by default.
+
+- **Internal telemetry (`operon.telemetry/1`).** Hosts inject a `TelemetryPort`; agents, tools, LLM calls, sandbox runs, memory/learning operations, skills and workflow nodes emit spans, metrics and logs defined by `TELEMETRY_INSTRUMENTS`. Install `@agentix-e/operon-otel` and call `createOtlpHttpExporter` from its main entry for a zero-dependency OTLP/HTTP JSON path, or `createOtelSdkTelemetryPort` from `@agentix-e/operon-otel/sdk` to reuse host-owned OpenTelemetry SDK providers. Neither path registers global providers, and `emit()` never throws into the pipeline.
+- **Pipeline hooks (`operon.pipeline.hooks/1`).** Observers run on every closed pipeline node; interceptors run only on the eight vetoable nodes and fail closed (`E_HOOK_THREW` / `E_HOOK_INPUT`). Observer errors are counted and isolated.
+- **Learning port (`operon.learning.port/1`).** Hosts may inject a feedback port for recall, record and distill; normalization uses the closed bounds in `LEARNING_LIMITS`. See [`observability.md`](observability.md).
 
 ### Attribution
 
