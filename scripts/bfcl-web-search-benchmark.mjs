@@ -22,6 +22,12 @@ const pkg = await import(pathToFileURL(path.join(ROOT, 'packages', 'runtime', 'd
 const bfcl = await import(pathToFileURL(path.join(ROOT, 'benchmarks', 'bfcl', 'dist', 'index.js')).href);
 const bench = await import(pathToFileURL(path.join(ROOT, 'benchmarks', 'bfcl-web-search', 'dist', 'bfcl-web-search.js')).href);
 const arm = await import(pathToFileURL(path.join(ROOT, 'benchmarks', 'bfcl-web-search', 'dist', 'bfcl-web-search-arm.js')).href);
+const runtimeSandbox = await import(pathToFileURL(path.join(ROOT, 'packages', 'runtime', 'dist', 'sandbox', 'index.js')).href);
+
+// Identifiable crawler User-Agent per Wikimedia's User-Agent policy; the
+// harness uses it only when polite fetch is enabled.
+const POLITE_USER_AGENT = 'OperonBenchmark/0.1 (https://github.com/AgentiX-E/operon; '
+  + 'operon-benchmark@agentix-e.dev) node';
 
 const args = process.argv.slice(2);
 const option = (name, fallback = null) => {
@@ -137,6 +143,20 @@ const finalizeNudge = boolFlag(
   '--finalize-nudge',
   option('--finalize-nudge', process.env.OPERON_WEB_SEARCH_FINALIZE_NUDGE ?? '0'),
 );
+const budgetFinalize = boolFlag(
+  '--budget-finalize',
+  option('--budget-finalize', process.env.OPERON_WEB_SEARCH_BUDGET_FINALIZE ?? '0'),
+);
+const politeFetch = boolFlag(
+  '--polite-fetch',
+  option('--polite-fetch', process.env.OPERON_WEB_SEARCH_POLITE_FETCH ?? '0'),
+);
+const firstStepRequired = boolFlag(
+  '--first-step-required',
+  option('--first-step-required', process.env.OPERON_WEB_SEARCH_FIRST_STEP_REQUIRED ?? '0'),
+);
+const searchEngines = (option('--search-engines', process.env.OPERON_WEB_SEARCH_ENGINES ?? '') ?? '')
+  .split(',').map((name) => name.trim()).filter((name) => name !== '');
 const apiKey = process.env.DEEPSEEK_API_KEY ?? '';
 
 const rows = readJsonLines(path.join(datasetRoot, DATA_FILE), EXPECTED_ROWS);
@@ -173,6 +193,11 @@ const config = {
   traceFailures,
   fetchDiscipline,
   finalizeNudge,
+  budgetFinalize,
+  politeFetch,
+  firstStepRequired,
+  searchEngines: searchEngines.length === 0 ? null : searchEngines,
+  fetchUserAgent: politeFetch ? POLITE_USER_AGENT : null,
   responseFormatPromptSha256: createHash('sha256').update(arm.BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT).digest('hex'),
   tools: names,
 };
@@ -194,10 +219,14 @@ if (missing.length > 0) {
   const arms = {};
   let attempted = 0;
   let passed = 0;
+  const hostPoliteness = politeFetch
+    ? runtimeSandbox.createHostPoliteness({ minIntervalMs: 250, cooldownMs: 5000, maxCooldownMs: 60000 })
+    : null;
   for (const category of uniqueCategories) {
     const items = arm.buildBfclWebSearchItems({ rows, answers, functions, category, fetchDiscipline }).slice(0, limit);
     const provider = bench.createBfclSearxngProvider({
       baseUrl: searxngUrl, engine: searchEngine, timeoutMs, maxRetries: searchRetries,
+      ...(searchEngines.length > 0 ? { engines: searchEngines } : {}),
     });
     const executor = bench.createBfclWebSearchExecutor({
       provider,
@@ -207,6 +236,7 @@ if (missing.length > 0) {
       fetchRetries,
       fetchRetryDelayMs,
       ...(fetchCache ? { fetchCache: new Map(), fetchUrlNormalization } : {}),
+      ...(hostPoliteness === null ? {} : { fetchUserAgent: POLITE_USER_AGENT, hostPoliteness }),
     });
     const client = pkg.createToolCallClient({
       provider: 'deepseek',
@@ -223,7 +253,7 @@ if (missing.length > 0) {
       maxDelayMs,
     });
     const armReport = await arm.runBfclWebSearchArm({
-      client, items, executor, maxSteps, traceFailures, finalizeNudge,
+      client, items, executor, maxSteps, traceFailures, finalizeNudge, budgetFinalize, firstStepRequired,
     });
     arms[category] = armReport;
     attempted += armReport.attempted;

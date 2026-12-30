@@ -48,6 +48,10 @@
     "memory_rec_sum_protocol": {
       "promptSha256": "b0d19632c4011cc826ebf610ecfba8b815bfb9fb9b9068ddc0aa791c64200047",
       "evidence": "benchmarks/evidence/bfcl-agentic-rec-sum-protocol-deepseek-20261230.json"
+    },
+    "memory_rec_sum_ledger": {
+      "promptSha256": "5659ce131f0ae46e8269ecd42af3e35775fbbefd81c179fcf95fca3f2c4a66a7",
+      "evidence": "benchmarks/evidence/bfcl-agentic-rec-sum-ledger-deepseek-20261230.json"
     }
   },
   "description": "Single source of truth for the GitHub Runner benchmark configuration: every workflow_dispatch default, the fixed retry environment each workflow job exports, and the deterministic RESTBench floors. scripts/check-runner-config.mjs fails on any drift, on any retry env that is rewired to a dispatch input, and on more than 25 dispatch inputs in a workflow (GitHub rejects such workflows). The measured tool-discipline prompt preset is pinned by its SHA-256 so the exported product constant and the measured evidence cannot drift apart.",
@@ -186,7 +190,7 @@
       "timeout_ms": "120000",
       "max_steps": "20",
       "searxng_url": "http://127.0.0.1:8080",
-      "searxng_engine": "duckduckgo",
+      "searxng_engine": "startpage,mojeek,yahoo",
       "max_content_chars": "8000",
       "fetch_cache": "false",
       "fetch_url_normalization": "false",
@@ -194,7 +198,11 @@
       "fetch_retry_delay_ms": "500",
       "trace_failures": "true",
       "fetch_discipline": "false",
-      "finalize_nudge": "true"
+      "finalize_nudge": "true",
+      "budget_finalize": "true",
+      "polite_fetch": "true",
+      "first_step_required": "false",
+      "search_engines": "startpage,mojeek,yahoo"
     },
     "browser-tasks.yml": {
       "limit": "10",

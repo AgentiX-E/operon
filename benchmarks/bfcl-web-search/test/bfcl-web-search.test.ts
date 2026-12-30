@@ -82,7 +82,7 @@ test('SearXNG provider fetches JSON, normalizes results and honours region and e
   ]);
   assert.equal(
     urls[0],
-    'http://searx.local/search?q=!ddg%20alpha%20beta&format=json&language=en',
+    'http://searx.local/search?q=alpha%20beta&engines=duckduckgo&format=json&language=en',
   );
 
   const custom = createBfclSearxngProvider({
@@ -96,7 +96,7 @@ test('SearXNG provider fetches JSON, normalizes results and honours region and e
   await custom.search({ keywords: 'tea', maxResults: 3, region: 'cn-zh' });
   await custom.search({ keywords: 'tea', maxResults: 3, region: 'wt-wt' });
   await custom.search({ keywords: 'tea', maxResults: 3, region: 'us' });
-  assert.match(urls[1]!, /q=!google%20tea/);
+  assert.match(urls[1]!, /q=tea&engines=google/);
   assert.match(urls[1]!, /language=zh-CN/);
   assert.match(urls[2]!, /language=all/);
 });
@@ -228,6 +228,7 @@ test('web search executor returns BFCL-shaped tool results, caches queries and o
   assert.deepEqual(executor.stats(), {
     searches: 1, cacheHits: 1, fetchUrlRequests: 0, fetchCacheHits: 0, fetchCacheNormalizedHits: 0,
     fetchRetries: 0, fetchRetryRecoveries: 0, fetchRetryAfterWaits: 0,
+    fetchStatuses: {}, fetchHostErrors: {}, fetchCapped: 0, hostPoliteness: null,
     errors: 0, errorKinds: zeroKinds, errorSamples: [],
   });
 
@@ -325,6 +326,7 @@ test('web search executor handles fetch_url_content modes, validation and failur
   assert.deepEqual(executor.stats(), {
     searches: 0, cacheHits: 0, fetchUrlRequests: 3, fetchCacheHits: 0, fetchCacheNormalizedHits: 0,
     fetchRetries: 0, fetchRetryRecoveries: 0, fetchRetryAfterWaits: 0,
+    fetchStatuses: { '200': 3 }, fetchHostErrors: {}, fetchCapped: 0, hostPoliteness: null,
     errors: 0, errorKinds: zeroKinds, errorSamples: [],
   });
 
@@ -404,6 +406,120 @@ test('default fetch_url_content client aborts a hanging request after its timeou
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+test('SearXNG provider fuses multiple engines with RRF and tolerates partial failures', async () => {
+  const urls: string[] = [];
+  const provider = createBfclSearxngProvider({
+    baseUrl: 'http://searx.local',
+    maxRetries: 0,
+    engines: ['duckduckgo', 'bing', 'duckduckgo'],
+    fetch: async (url: string) => {
+      urls.push(url);
+      if (url.includes('engines=bing')) return jsonResponse({ error: 'down' }, 503);
+      return jsonResponse({
+        results: [
+          { title: 'A', url: 'https://a.example', content: 'a1' },
+          { title: 'B', url: 'https://b.example', content: 'b1' },
+        ],
+      });
+    },
+  });
+  const response = await provider.search({ keywords: 'q', maxResults: 2, region: 'wt-wt' });
+  assert.equal(urls.length, 2);
+  assert.match(urls[0]!, /engines=duckduckgo/);
+  assert.match(urls[1]!, /engines=bing/);
+  assert.deepEqual(response.hits.map((hit) => hit.link), ['https://a.example', 'https://b.example']);
+
+  const bothDown = createBfclSearxngProvider({
+    baseUrl: 'http://searx.local',
+    maxRetries: 0,
+    engines: ['duckduckgo', 'bing'],
+    fetch: async () => jsonResponse({}, 503),
+  });
+  await assert.rejects(bothDown.search({ keywords: 'q', maxResults: 1, region: 'wt-wt' }), /status 503/);
+
+  const nonError = createBfclSearxngProvider({
+    baseUrl: 'http://searx.local',
+    maxRetries: 0,
+    engines: ['duckduckgo', 'bing'],
+    fetch: async () => { throw 'plain-down'; },
+  });
+  await assert.rejects(nonError.search({ keywords: 'q', maxResults: 1, region: 'wt-wt' }), /plain-down/);
+});
+
+test('SearXNG provider validates engine lists', () => {
+  const base = { baseUrl: 'http://x', fetch: async () => jsonResponse({ results: [] }) };
+  assert.throws(() => createBfclSearxngProvider({ ...base, engines: [] } as never), /array of 1 to 5/);
+  assert.throws(() => createBfclSearxngProvider({ ...base, engines: 'bing' } as never), /array of 1 to 5/);
+  assert.throws(() => createBfclSearxngProvider({ ...base, engines: ['a', 'b', 'c', 'd', 'e', 'f'] } as never), /array of 1 to 5/);
+  assert.throws(() => createBfclSearxngProvider({ ...base, engines: ['bing', ' '] } as never), /non-empty strings/);
+  assert.throws(() => createBfclSearxngProvider({ ...base, engines: [5] } as never), /non-empty strings/);
+});
+
+test('web search executor validates fetchUserAgent and hostPoliteness options', () => {
+  const provider = { name: 'test', search: async () => ({ hits: [] }) };
+  for (const fetchUserAgent of ['', 'a\nb', 5, 'x'.repeat(513)]) {
+    assert.throws(
+      () => createBfclWebSearchExecutor({ provider, showSnippet: true, fetchUserAgent } as never),
+      /fetchUserAgent must be a single-line non-empty string/,
+    );
+  }
+  for (const hostPoliteness of [null, {}, { wait: () => 0 }, { wait: () => 0, report: () => true }, 5]) {
+    assert.throws(
+      () => createBfclWebSearchExecutor({ provider, showSnippet: true, hostPoliteness } as never),
+      /hostPoliteness must provide wait, report and stats/,
+    );
+  }
+});
+
+test('polite fetch uses the configured User-Agent, pacer and per-host stats', async () => {
+  const waits: string[] = [];
+  const reports: Array<Record<string, unknown>> = [];
+  const pacerStats = { waits: 1, waitedMs: 0, cooldowns: 1, cooldownWaits: 0, hosts: 1 };
+  const pacer = {
+    wait: async (host: string) => { waits.push(host); return 0; },
+    report: (_host: string, response: Record<string, unknown>) => { reports.push(response); return true; },
+    stats: () => pacerStats,
+  };
+  const headersSeen: Array<Record<string, string>> = [];
+  let calls = 0;
+  const executor = createBfclWebSearchExecutor({
+    provider: { name: 'test', search: async () => ({ hits: [] }) },
+    showSnippet: true,
+    fetchUserAgent: 'OperonBenchmark/0.1 (https://github.com/AgentiX-E/operon)',
+    hostPoliteness: pacer,
+    maxContentChars: 20,
+    fetchText: async (_url: string, headers: Record<string, string>) => {
+      headersSeen.push(headers);
+      calls += 1;
+      if (calls === 1) {
+        return {
+          ok: false, status: 429, text: async () => '',
+          headers: { get: (name: string) => (name === 'retry-after' ? '7' : null) },
+        };
+      }
+      return { ok: true, status: 200, text: async () => 'abcdefghijklmnopqrstuvwxyz0123456789' };
+    },
+  });
+  assert.equal(
+    await executor.handle('fetch_url_content("https://EN.Wikipedia.org/wiki/X")'),
+    resultString({ error: 'An error occurred while fetching https://EN.Wikipedia.org/wiki/X: HTTP status 429' }),
+  );
+  const second = JSON.parse(await executor.handle('fetch_url_content("https://en.wikipedia.org/wiki/Y")') as string) as { content: string };
+  assert.equal(second.content, 'abcdefghijklmnopqrst\n[truncated 16 characters]');
+  assert.equal(headersSeen[0]!['User-Agent'], 'OperonBenchmark/0.1 (https://github.com/AgentiX-E/operon)');
+  assert.deepEqual(waits, ['en.wikipedia.org', 'en.wikipedia.org']);
+  assert.deepEqual(reports, [
+    { status: 429, retryAfterMs: 7000 },
+    { status: 200, retryAfterMs: null },
+  ]);
+  const stats = executor.stats();
+  assert.deepEqual(stats.fetchStatuses, { '429': 1, '200': 1 });
+  assert.deepEqual(stats.fetchHostErrors, { 'en.wikipedia.org': 1 });
+  assert.equal(stats.fetchCapped, 1);
+  assert.deepEqual(stats.hostPoliteness, pacerStats);
 });
 
 test('HTML conversion helpers strip non-content and preserve readable structure', () => {

@@ -72,9 +72,9 @@ on:
         default: 'http://127.0.0.1:8080'
         type: string
       searxng_engine:
-        description: 'Comma-separated SearXNG bang candidates tried in order by the preflight; the first returning results is used and recorded in the report (duckduckgo matches the upstream SerpAPI engine, bing shortcut bi, brave shortcut br)'
+        description: 'Comma-separated SearXNG engine candidates tried in order by the preflight; the first returning results is used and recorded in the report (startpage, mojeek and yahoo measured 0.58-0.75 Recall@10 from the runner; duckduckgo, brave and qwant were suspended and google/bing returned unusable or low-recall results)'
         required: false
-        default: 'duckduckgo'
+        default: 'startpage,mojeek,yahoo'
         type: string
       max_content_chars:
         description: 'Benchmark-side cap on characters of fetched page content returned to the model (0 = upstream full content); truncation is marked and recorded in the report'
@@ -116,12 +116,34 @@ on:
         required: false
         default: 'true'
         type: string
+      budget_finalize:
+        description: 'Give an item that reached the tool-round limit one tool-free final-answer request instead of ending with no answer (true/false)'
+        required: false
+        default: 'true'
+        type: string
+      polite_fetch:
+        description: 'Fetch pages with an identifiable User-Agent and per-host spacing plus 429/503 cooldown (true/false); off restores the upstream browser User-Agent without pacing'
+        required: false
+        default: 'true'
+        type: string
+      first_step_required:
+        description: 'Force tool_choice=required on the first request of each item so the model must search before answering (true/false)'
+        required: false
+        default: 'false'
+        type: string
+      search_engines:
+        description: 'Comma-separated SearXNG engines queried independently and fused by RRF (empty uses the preflight-selected single engine)'
+        required: false
+        default: 'startpage,mojeek,yahoo'
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: bfcl-web-search
+  # Identical configurations queue behind each other; different ablation
+  # settings run in parallel because each runner owns its SearXNG container.
+  group: bfcl-web-search-${{ inputs.categories }}-${{ inputs.limit }}-${{ inputs.search_engines }}-${{ inputs.polite_fetch }}-${{ inputs.budget_finalize }}-${{ inputs.first_step_required }}
   cancel-in-progress: false
 
 jobs:
@@ -210,8 +232,7 @@ jobs:
             }
             const failures = [];
             for (const engine of engines) {
-              const bang = engine === 'duckduckgo' ? '!ddg ' : `!${engine} `;
-              const target = `${url}/search?q=${encodeURIComponent(`${bang}github actions`)}&format=json&language=all`;
+              const target = `${url}/search?q=${encodeURIComponent('github actions')}&engines=${encodeURIComponent(engine)}&format=json&language=all`;
               let detail = 'no attempt';
               for (let attempt = 0; attempt < 5; attempt += 1) {
                 try {
@@ -267,6 +288,10 @@ jobs:
           OPERON_WEB_SEARCH_TRACE_FAILURES: ${{ inputs.trace_failures }}
           OPERON_WEB_SEARCH_FETCH_DISCIPLINE: ${{ inputs.fetch_discipline }}
           OPERON_WEB_SEARCH_FINALIZE_NUDGE: ${{ inputs.finalize_nudge }}
+          OPERON_WEB_SEARCH_BUDGET_FINALIZE: ${{ inputs.budget_finalize }}
+          OPERON_WEB_SEARCH_POLITE_FETCH: ${{ inputs.polite_fetch }}
+          OPERON_WEB_SEARCH_FIRST_STEP_REQUIRED: ${{ inputs.first_step_required }}
+          OPERON_WEB_SEARCH_ENGINES: ${{ inputs.search_engines }}
           OPERON_SEARXNG_ENGINE: ${{ steps.preflight.outputs.engine }}
         run: node scripts/bfcl-web-search-benchmark.mjs --out bfcl-web-search-report.json
 
@@ -282,16 +307,16 @@ jobs:
             const report = JSON.parse(fs.readFileSync('bfcl-web-search-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; max_content_chars ${cfg.maxContentChars}; fetch_cache ${cfg.fetchCache}; fetch_url_normalization ${cfg.fetchUrlNormalization}; fetch_retries ${cfg.fetchRetries}; fetch_retry_delay_ms ${cfg.fetchRetryDelayMs}; trace_failures ${cfg.traceFailures}; fetch_discipline ${cfg.fetchDiscipline}; finalize_nudge ${cfg.finalizeNudge}; searxng ${cfg.searxngUrl} engine ${cfg.searchEngine}; response format prompt SHA-256 ${cfg.responseFormatPromptSha256}`, '');
+              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; max_content_chars ${cfg.maxContentChars}; fetch_cache ${cfg.fetchCache}; fetch_url_normalization ${cfg.fetchUrlNormalization}; fetch_retries ${cfg.fetchRetries}; fetch_retry_delay_ms ${cfg.fetchRetryDelayMs}; trace_failures ${cfg.traceFailures}; fetch_discipline ${cfg.fetchDiscipline}; finalize_nudge ${cfg.finalizeNudge}; budget_finalize ${cfg.budgetFinalize}; polite_fetch ${cfg.politeFetch}; first_step_required ${cfg.firstStepRequired}; search_engines ${cfg.searchEngines === null ? 'preflight' : cfg.searchEngines.join('+')}; searxng ${cfg.searxngUrl} engine ${cfg.searchEngine}; response format prompt SHA-256 ${cfg.responseFormatPromptSha256}`, '');
             if (report.arms) {
               const fmt = (obj) => Object.entries(obj ?? {}).filter(([, v]) => v > 0).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
-              lines.push('| category | total | attempted | passed | failed | notRun | accuracy | steps | tool calls | searches | cache hits | fetches | fetch cache hits | normalized cache hits | tool errors | error types |',
+              lines.push('| category | total | attempted | passed | failed | notRun | accuracy | steps | tool calls | searches | cache hits | fetches | fetch cache hits | normalized cache hits | tool errors | finalized | finalize refused | error types |',
                 '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
               for (const [name, c] of Object.entries(report.arms)) {
                 const counts = {};
                 for (const failure of c.failures ?? []) counts[failure.errorType] = (counts[failure.errorType] ?? 0) + 1;
                 const errors = Object.entries(counts).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
-                lines.push(`| ${name} | ${c.selected} | ${c.attempted} | ${c.passed} | ${c.failed} | ${c.notRun} | ${c.accuracy === null ? 'n/a' : c.accuracy.toFixed(4)} | ${c.steps} | ${c.toolCalls} | ${c.executor?.searches ?? 0} | ${c.executor?.cacheHits ?? 0} | ${c.executor?.fetchUrlRequests ?? 0} | ${c.executor?.fetchCacheHits ?? 0} | ${c.executor?.fetchCacheNormalizedHits ?? 0} | ${c.toolErrors ?? 0} | ${errors} |`);
+                lines.push(`| ${name} | ${c.selected} | ${c.attempted} | ${c.passed} | ${c.failed} | ${c.notRun} | ${c.accuracy === null ? 'n/a' : c.accuracy.toFixed(4)} | ${c.steps} | ${c.toolCalls} | ${c.executor?.searches ?? 0} | ${c.executor?.cacheHits ?? 0} | ${c.executor?.fetchUrlRequests ?? 0} | ${c.executor?.fetchCacheHits ?? 0} | ${c.executor?.fetchCacheNormalizedHits ?? 0} | ${c.toolErrors ?? 0} | ${c.finalized ?? 0} | ${c.finalizeRefused ?? 0} | ${errors} |`);
                 lines.push('', `- ${name} arm tool errors: ${fmt(c.toolErrorKinds)}; executor error kinds: ${fmt(c.executor?.errorKinds)}`);
                 const samples = c.executor?.errorSamples ?? [];
                 if (samples.length > 0) lines.push(`- ${name} error samples: ${samples.map((s) => JSON.stringify(s)).join(' | ')}`);

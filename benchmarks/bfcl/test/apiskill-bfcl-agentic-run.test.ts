@@ -7,7 +7,7 @@ import {
   BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL, BFCL_MEMORY_INSTRUCTION_UNIFIED, BFCL_MEMORY_PROTOCOL_PROMPT,
   BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, BFCL_MEMORY_KV_MANAGED_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
   buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor, evaluateBfclAgenticEntry, resolveBfclSystemPrompt, runBfclAgenticArm,
-  BFCL_MEMORY_REC_SUM_PROTOCOL_PROMPT,
+  BFCL_MEMORY_REC_SUM_PROTOCOL_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_PROMPT, looksLikeToolCallLeak,
 } from '../dist/index.js';
 
 const isInput = (error: unknown): boolean =>
@@ -1398,4 +1398,43 @@ test('runBfclAgenticArm surfaces kv search enrichment failures as tool errors', 
   });
   assert.equal(report.prereq.completed, 1);
   assert.equal(requests[1]!.messages.at(-1)!.content, 'Error during execution: division by zero');
+});
+
+test('BFCL_MEMORY_REC_SUM_LEDGER_PROMPT is pinned and resolves by preset token', () => {
+  assert.ok(BFCL_MEMORY_REC_SUM_LEDGER_PROMPT.includes('compact fact lines'));
+  assert.ok(BFCL_MEMORY_REC_SUM_LEDGER_PROMPT.includes('Never call memory_clear'));
+  assert.equal(
+    sha256(BFCL_MEMORY_REC_SUM_LEDGER_PROMPT),
+    '5659ce131f0ae46e8269ecd42af3e35775fbbefd81c179fcf95fca3f2c4a66a7',
+  );
+  assert.equal(resolveBfclSystemPrompt('@memory_rec_sum_ledger'), BFCL_MEMORY_REC_SUM_LEDGER_PROMPT);
+});
+
+test('looksLikeToolCallLeak detects only serialized memory tool payloads', () => {
+  assert.equal(looksLikeToolCallLeak("{'memory_update': '{\"text\": \"a\"}'}"), true);
+  assert.equal(looksLikeToolCallLeak('  {"memory_append": "x"}'), true);
+  assert.equal(looksLikeToolCallLeak('```{"memory_retrieve": 1}'), true);
+  assert.equal(looksLikeToolCallLeak("{'answer': 'Michael', 'context': 'c'}"), false);
+  assert.equal(looksLikeToolCallLeak('memory_update: x'), false);
+  assert.equal(looksLikeToolCallLeak('   '), false);
+});
+
+test('a raw memory tool-call leak is re-asked once and the next answer is scored', async () => {
+  const items = [prereq(), scored()];
+  const scripts: Script[] = [
+    toolCall('memory_append', { text: 'Name: Michael.' }),
+    contentOnly('ok'),
+    contentOnly("{'memory_update': '{\"text\": \"Name: Michael.\"}'}"),
+    contentOnly("{'answer': 'Michael', 'context': 'Stored.'}"),
+  ];
+  const { client, requests } = clientFrom(scripts);
+  const report = await runBfclAgenticArm({ client, items });
+  assert.equal(report.passed, 1);
+  assert.equal(report.failed, 0);
+  assert.equal(requests.length, 4);
+  const retried = requests[3]!;
+  const nudges = retried.messages.filter((m) => m.role === 'user' && String(m.content).includes('raw tool-call payload'));
+  assert.equal(nudges.length, 1);
+  const leakAssistant = retried.messages.find((m) => m.role === 'assistant' && String(m.content).includes('memory_update'));
+  assert.ok(leakAssistant !== undefined);
 });

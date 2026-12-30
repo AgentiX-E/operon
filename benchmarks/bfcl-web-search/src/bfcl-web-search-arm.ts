@@ -16,7 +16,7 @@
 import { skills as __skills } from '@agentix-e/operon-runtime';
 const { API_SKILL_ERRORS, toolCallArgumentText } = __skills;
 import { agent as __agent } from '@agentix-e/operon-runtime';
-const { BehaviorLog, createAgent } = __agent;
+const { BehaviorLog, createAgent, createFinalizePolicy, FINALIZE_ANSWER_GUIDANCE } = __agent;
 type LoopState = __agent.LoopState;
 
 import { decodeBfclModelStep, evaluateBfclAgentic, resultString, standardizeAgenticText } from '../../bfcl/dist/index.js';
@@ -86,7 +86,11 @@ export interface BfclWebSearchItem {
 }
 
 export interface BfclWebSearchClient {
-  call(request: { messages: BfclWebSearchMessage[]; tools: Array<Record<string, unknown>> }): Promise<unknown>;
+  call(request: {
+    messages: BfclWebSearchMessage[];
+    tools: Array<Record<string, unknown>>;
+    toolChoice?: 'required';
+  }): Promise<unknown>;
   stats(): Record<string, unknown>;
 }
 
@@ -103,9 +107,18 @@ export interface BfclWebSearchTraceEntry {
   args: string;
 }
 
+export type BfclWebSearchEndReason =
+  | 'answer'
+  | 'budget_finalize'
+  | 'finalize_refused'
+  | 'step_limit'
+  | 'request_error';
+
 export interface BfclWebSearchFailureEntry {
   id: string;
   errorType: string;
+  /** How the item ended: a model answer, a budget-finalized answer or a hard limit. */
+  endedBy: BfclWebSearchEndReason;
   errors: string[];
   /** Chat requests issued for the item, including the final answer turn. */
   steps: number;
@@ -141,6 +154,14 @@ export interface BfclWebSearchArmReport {
   traceFailures: boolean;
   /** Whether the budget nudge was enabled for this arm (ablation switch). */
   finalizeNudge: boolean;
+  /** Whether exhausted items received one tool-free final-answer request. */
+  budgetFinalize: boolean;
+  /** Whether the first request forced a tool call (`tool_choice: required`). */
+  firstStepRequired: boolean;
+  /** Items whose final answer came from the budget-finalization request. */
+  finalized: number;
+  /** Budget-finalization requests that returned no content. */
+  finalizeRefused: number;
   /** Product loop package that interprets every round and enforces the step budget. */
   loop: 'operon-agent';
   failures: BfclWebSearchFailureEntry[];
@@ -374,6 +395,15 @@ interface ItemOutcome {
   answerPreview: string | null;
   lastToolError: string | null;
   trace: BfclWebSearchTraceEntry[] | null;
+  endedBy: BfclWebSearchEndReason;
+}
+
+interface RunItemOptions {
+  maxSteps: number;
+  traceFailures: boolean;
+  finalizeNudge: boolean;
+  budgetFinalize: boolean;
+  firstStepRequired: boolean;
 }
 
 /**
@@ -400,10 +430,9 @@ async function runItem(
   item: BfclWebSearchItem,
   client: BfclWebSearchClient,
   executor: BfclWebSearchToolExecutor,
-  maxSteps: number,
-  traceFailures: boolean,
-  finalizeNudge: boolean,
+  options: RunItemOptions,
 ): Promise<ItemOutcome> {
+  const { maxSteps, traceFailures, finalizeNudge, budgetFinalize, firstStepRequired } = options;
   const messages: BfclWebSearchMessage[] = item.question.map((entry) => ({ ...entry }));
   let steps = 0;
   let toolCalls = 0;
@@ -426,39 +455,80 @@ async function runItem(
   const history = new BehaviorLog();
   const agent = createAgent({ workflow: ports.workflow, sandbox: ports.sandbox, history });
   let loopState: LoopState = { pc: 0, values: {}, effects: [], steps: 0, toolCalls: 0, done: false };
+  const finalizePolicy = budgetFinalize ? createFinalizePolicy({ maxSteps, reserveSteps: 0 }) : null;
   const nudgeAt = maxSteps - 2;
   let nudged = false;
+  const finishWithAnswer = (
+    content: string,
+    endedBy: BfclWebSearchEndReason,
+  ): ItemOutcome => {
+    const finalStep = agent.interpretStep(
+      loopState, { kind: 'emit', event: 'final_answer', args: { answer: content } }, null,
+    );
+    if (finalStep.fault === null) loopState = finalStep.state;
+    history.append({
+      runId: item.id, generation: 1, parentLsn: history.head().digest,
+      kind: 'step', taskPath: item.id, outcome: 'final_answer', tick: steps, actor: 'bfcl-web-search-arm',
+    });
+    const check = checkAgenticAnswer(content, item.groundTruth);
+    return {
+      valid: check.valid,
+      errorType: check.errorType,
+      errors: check.valid ? [] : ['None of the expected answers were found in the model response.'],
+      steps,
+      toolCalls,
+      toolErrors,
+      toolErrorKinds,
+      repeatCalls,
+      answerPreview: preview(content, MAX_ANSWER_PREVIEW_CHARS),
+      lastToolError,
+      trace: traceFailures ? trace : null,
+      endedBy,
+    };
+  };
+  const makeAssistant = (calls: readonly unknown[], content: string | null, reasoning: string | null) => (
+    assistantMessage(calls, content, reasoning)
+  );
   for (;;) {
+    if (finalizePolicy !== null && finalizePolicy.shouldFinalize(executed)) {
+      messages.push({ role: 'user', content: FINALIZE_ANSWER_GUIDANCE });
+      const finalResponse = normalizeResponse(await client.call({
+        messages: messages.map((entry) => ({ ...entry })), tools: [],
+      }));
+      steps += 1;
+      messages.push(makeAssistant(finalResponse.calls, finalResponse.content, finalResponse.reasoningContent));
+      const finalContent = finalResponse.content ?? '';
+      if (finalContent.trim() === '') {
+        return {
+          valid: false,
+          errorType: 'agentic:finalize_refused',
+          errors: ['budget finalization returned no final answer'],
+          steps,
+          toolCalls,
+          toolErrors,
+          toolErrorKinds,
+          repeatCalls,
+          answerPreview: null,
+          lastToolError,
+          trace: traceFailures ? trace : null,
+          endedBy: 'finalize_refused',
+        };
+      }
+      return finishWithAnswer(finalContent, 'budget_finalize');
+    }
     if (finalizeNudge && !nudged && nudgeAt >= 1 && executed === nudgeAt) {
       nudged = true;
       messages.push({ role: 'user', content: BFCL_WEB_SEARCH_FINALIZE_NUDGE_PROMPT });
     }
-    const { calls, content, reasoningContent } = normalizeResponse(
-      await client.call({ messages: messages.map((entry) => ({ ...entry })), tools: item.functions }),
-    );
+    const request: { messages: BfclWebSearchMessage[]; tools: Array<Record<string, unknown>>; toolChoice?: 'required' } = {
+      messages: messages.map((entry) => ({ ...entry })), tools: item.functions,
+    };
+    if (firstStepRequired && steps === 0) request.toolChoice = 'required';
+    const { calls, content, reasoningContent } = normalizeResponse(await client.call(request));
     steps += 1;
     messages.push(assistantMessage(calls, content, reasoningContent));
     if (calls.length === 0) {
-      const finalStep = agent.interpretStep(loopState, { kind: 'emit', event: 'final_answer', args: { answer: content ?? '' } }, null);
-      if (finalStep.fault === null) loopState = finalStep.state;
-      history.append({
-        runId: item.id, generation: 1, parentLsn: history.head().digest,
-        kind: 'step', taskPath: item.id, outcome: 'final_answer', tick: steps, actor: 'bfcl-web-search-arm',
-      });
-      const check = checkAgenticAnswer(content ?? '', item.groundTruth);
-      return {
-        valid: check.valid,
-        errorType: check.errorType,
-        errors: check.valid ? [] : ['None of the expected answers were found in the model response.'],
-        steps,
-        toolCalls,
-        toolErrors,
-        toolErrorKinds,
-        repeatCalls,
-        answerPreview: preview(content ?? '', MAX_ANSWER_PREVIEW_CHARS),
-        lastToolError,
-        trace: traceFailures ? trace : null,
-      };
+      return finishWithAnswer(content ?? '', 'answer');
     }
     const roundTools = calls.map((call) => callName(call));
     const roundStep = {
@@ -518,6 +588,7 @@ async function runItem(
         answerPreview: null,
         lastToolError,
         trace: traceFailures ? trace : null,
+        endedBy: 'step_limit',
       };
     }
   }
@@ -555,6 +626,14 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     throw new TypeError('finalizeNudge must be a boolean');
   }
   const finalizeNudge = options.finalizeNudge === true;
+  if (options.budgetFinalize !== undefined && typeof options.budgetFinalize !== 'boolean') {
+    throw new TypeError('budgetFinalize must be a boolean');
+  }
+  const budgetFinalize = options.budgetFinalize === true;
+  if (options.firstStepRequired !== undefined && typeof options.firstStepRequired !== 'boolean') {
+    throw new TypeError('firstStepRequired must be a boolean');
+  }
+  const firstStepRequired = options.firstStepRequired === true;
   const showSnippet = items[0]!.showSnippet;
 
   let status: 'completed' | 'budget-exhausted' = 'completed';
@@ -569,6 +648,8 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
   let toolErrors = 0;
   const toolErrorKinds = emptyToolErrorKinds();
   const failures: BfclWebSearchFailureEntry[] = [];
+  let finalized = 0;
+  let finalizeRefused = 0;
 
   for (const item of items) {
     if (aborted) {
@@ -577,7 +658,9 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     }
     let outcome: ItemOutcome;
     try {
-      outcome = await runItem(item, client, executor, maxSteps, traceFailures, finalizeNudge);
+      outcome = await runItem(item, client, executor, {
+        maxSteps, traceFailures, finalizeNudge, budgetFinalize, firstStepRequired,
+      });
     } catch (error) {
       if (budgetExhausted(error)) {
         status = 'budget-exhausted';
@@ -598,6 +681,7 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
         answerPreview: null,
         lastToolError: null,
         trace: null,
+        endedBy: 'request_error',
       };
     }
     attempted += 1;
@@ -607,6 +691,8 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     for (const kind of BFCL_WEB_SEARCH_TOOL_ERROR_KINDS) {
       toolErrorKinds[kind] += outcome.toolErrorKinds[kind];
     }
+    if (outcome.endedBy === 'budget_finalize') finalized += 1;
+    if (outcome.endedBy === 'finalize_refused') finalizeRefused += 1;
     if (outcome.valid) {
       passed += 1;
     } else {
@@ -614,6 +700,7 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
       failures.push({
         id: item.id,
         errorType: String(outcome.errorType),
+        endedBy: outcome.endedBy,
         errors: outcome.errors,
         steps: outcome.steps,
         toolCalls: outcome.toolCalls,
@@ -644,6 +731,10 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     toolErrorKinds,
     traceFailures,
     finalizeNudge,
+    budgetFinalize,
+    firstStepRequired,
+    finalized,
+    finalizeRefused,
     loop: 'operon-agent',
     failures,
     budgetError,

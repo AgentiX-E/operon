@@ -42,11 +42,19 @@ function fakeClient(
   responses: Array<unknown | ((request: unknown) => unknown)>,
   stats: Record<string, unknown> = { requests: 1 },
 ) {
-  const requests: Array<{ messages: Array<Record<string, unknown>>; tools: Array<Record<string, unknown>> }> = [];
+  const requests: Array<{
+    messages: Array<Record<string, unknown>>;
+    tools: Array<Record<string, unknown>>;
+    toolChoice?: string;
+  }> = [];
   let index = 0;
   return {
     requests,
-    async call(request: { messages: Array<Record<string, unknown>>; tools: Array<Record<string, unknown>> }) {
+    async call(request: {
+      messages: Array<Record<string, unknown>>;
+      tools: Array<Record<string, unknown>>;
+      toolChoice?: string;
+    }) {
       requests.push(request);
       const next = responses[Math.min(index, responses.length - 1)];
       index += 1;
@@ -287,13 +295,13 @@ test('a wrong or missing final answer fails with answer_not_found', async () => 
   assert.equal(report.accuracy, 0);
   assert.deepEqual(report.failures, [
     {
-      id: 'a', errorType: 'agentic:answer_not_found',
+      id: 'a', errorType: 'agentic:answer_not_found', endedBy: 'answer',
       errors: ['None of the expected answers were found in the model response.'],
       steps: 1, toolCalls: 0, toolErrors: 0, toolErrorKinds: zeroToolErrorKinds,
       repeatCalls: 0, answerPreview: "{'answer': '41'}", lastToolError: null, trace: null,
     },
     {
-      id: 'b', errorType: 'agentic:answer_not_found',
+      id: 'b', errorType: 'agentic:answer_not_found', endedBy: 'answer',
       errors: ['None of the expected answers were found in the model response.'],
       steps: 1, toolCalls: 0, toolErrors: 0, toolErrorKinds: zeroToolErrorKinds,
       repeatCalls: 0, answerPreview: '', lastToolError: null, trace: null,
@@ -312,7 +320,7 @@ test('the step limit fails an item after more than maxSteps executed steps', asy
   assert.equal(report.toolCalls, 2);
   assert.deepEqual(report.failures, [
     {
-      id: 'web_search_base_0', errorType: 'agentic:step_limit',
+      id: 'web_search_base_0', errorType: 'agentic:step_limit', endedBy: 'step_limit',
       errors: ['model was forced to quit after 1 steps'],
       steps: 2, toolCalls: 2, toolErrors: 0, toolErrorKinds: zeroToolErrorKinds,
       repeatCalls: 1, answerPreview: null, lastToolError: null, trace: null,
@@ -350,12 +358,12 @@ test('transport failures fail the item without aborting the run', async () => {
   assert.equal(report.failed, 2);
   assert.deepEqual(report.failures, [
     {
-      id: 'a', errorType: 'tool_call:request_error', errors: ['boom'],
+      id: 'a', errorType: 'tool_call:request_error', endedBy: 'request_error', errors: ['boom'],
       steps: 0, toolCalls: 0, toolErrors: 0, toolErrorKinds: zeroToolErrorKinds,
       repeatCalls: 0, answerPreview: null, lastToolError: null, trace: null,
     },
     {
-      id: 'b', errorType: 'tool_call:request_error', errors: ['not-an-error-object'],
+      id: 'b', errorType: 'tool_call:request_error', endedBy: 'request_error', errors: ['not-an-error-object'],
       steps: 0, toolCalls: 0, toolErrors: 0, toolErrorKinds: zeroToolErrorKinds,
       repeatCalls: 0, answerPreview: null, lastToolError: null, trace: null,
     },
@@ -387,7 +395,7 @@ test('a response without a call array or string content is scored as an empty an
   assert.equal(report.steps, 1);
   assert.deepEqual(report.failures, [
     {
-      id: 'web_search_base_0', errorType: 'agentic:answer_not_found',
+      id: 'web_search_base_0', errorType: 'agentic:answer_not_found', endedBy: 'answer',
       errors: ['None of the expected answers were found in the model response.'],
       steps: 1, toolCalls: 0, toolErrors: 0, toolErrorKinds: zeroToolErrorKinds,
       repeatCalls: 0, answerPreview: '', lastToolError: null, trace: null,
@@ -466,6 +474,7 @@ test('tool errors are classified and counted per item and across the arm', async
   assert.deepEqual(failed.failures[0], {
     id: 'web_search_base_0',
     errorType: 'agentic:answer_not_found',
+    endedBy: 'answer',
     errors: ['None of the expected answers were found in the model response.'],
     steps: 2,
     toolCalls: 1,
@@ -662,4 +671,77 @@ test('BFCL web_search ports satisfy the agent contract and refuse command execut
   assert.deepEqual(await ports.workflow.start(), { runId: 'bfcl-1', position: 0, digest: 'GENESIS' });
   assert.deepEqual(await ports.workflow.inspect(), { runId: 'bfcl-1', state: 'running' });
   await assert.rejects(ports.sandbox.run(), /not part of the BFCL web_search protocol/);
+});
+
+
+test('budgetFinalize sends one tool-free final request at the step limit', async () => {
+  const call = { calls: [{ name: 'fetch_url_content', arguments: { url: 'https://x.test' } }] };
+  const client = fakeClient([call, { calls: [], content: "{'answer': '42', 'context': 'c'}" }]);
+  const report = await runBfclWebSearchArm({
+    client, executor: fakeExecutor([resultString({ content: 'c' })]), items: [item()],
+    maxSteps: 1, budgetFinalize: true,
+  });
+  assert.equal(report.passed, 1);
+  assert.equal(report.finalized, 1);
+  assert.equal(report.finalizeRefused, 0);
+  assert.equal(report.budgetFinalize, true);
+  assert.equal(report.firstStepRequired, false);
+  assert.equal(client.requests.length, 2);
+  assert.deepEqual(client.requests[1]!.tools, []);
+  const last = client.requests[1]!.messages.at(-1) as Record<string, unknown>;
+  assert.equal(last.role, 'user');
+  assert.match(String(last.content), /No tool rounds remain/);
+});
+
+test('budgetFinalize records a refusal when the final request has no content', async () => {
+  const call = { calls: [{ name: 'fetch_url_content', arguments: { url: 'https://x.test' } }] };
+  const client = fakeClient([call, { calls: [], content: '   ' }]);
+  const report = await runBfclWebSearchArm({
+    client, executor: fakeExecutor([resultString({ content: 'c' })]), items: [item()],
+    maxSteps: 1, budgetFinalize: true,
+  });
+  assert.equal(report.failed, 1);
+  assert.equal(report.finalizeRefused, 1);
+  assert.deepEqual(report.failures[0], {
+    id: 'web_search_base_0',
+    errorType: 'agentic:finalize_refused',
+    endedBy: 'finalize_refused',
+    errors: ['budget finalization returned no final answer'],
+    steps: 2,
+    toolCalls: 1,
+    toolErrors: 0,
+    toolErrorKinds: zeroToolErrorKinds,
+    repeatCalls: 0,
+    answerPreview: null,
+    lastToolError: null,
+    trace: null,
+  });
+});
+
+test('firstStepRequired forces a tool call on the first request only', async () => {
+  const client = fakeClient([
+    { calls: [{ name: 'fetch_url_content', arguments: { url: 'https://x.test' } }] },
+    { calls: [], content: '42' },
+  ]);
+  const report = await runBfclWebSearchArm({
+    client, executor: fakeExecutor([resultString({ content: 'c' })]), items: [item()],
+    firstStepRequired: true,
+  });
+  assert.equal(report.passed, 1);
+  assert.equal(report.firstStepRequired, true);
+  assert.equal(client.requests[0]!.toolChoice, 'required');
+  assert.equal('toolChoice' in client.requests[1]!, false);
+});
+
+test('budgetFinalize and firstStepRequired reject non-boolean options', async () => {
+  for (const value of ['true', 1, null]) {
+    await assert.rejects(
+      runBfclWebSearchArm({ client: fakeClient([]), executor: fakeExecutor(), items: [item()], budgetFinalize: value }),
+      /budgetFinalize must be a boolean/,
+    );
+    await assert.rejects(
+      runBfclWebSearchArm({ client: fakeClient([]), executor: fakeExecutor(), items: [item()], firstStepRequired: value }),
+      /firstStepRequired must be a boolean/,
+    );
+  }
 });

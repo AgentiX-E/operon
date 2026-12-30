@@ -16,8 +16,12 @@
 // GitHub workflow runs it against a self-hosted SearXNG instance.
 
 import { createHash } from 'node:crypto';
+import { sandbox as __sandbox } from '@agentix-e/operon-runtime';
 import { parseBfclCallString, resultString } from '../../bfcl/dist/index.js';
 import type { ParsedBfclCall } from '../../bfcl/dist/index.js';
+const { fuseRankedResults } = __sandbox;
+type HostPoliteness = __sandbox.HostPoliteness;
+type HostPolitenessStats = __sandbox.HostPolitenessStats;
 
 const isObject = (value: unknown): value is Record<string, unknown> => (
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -75,6 +79,11 @@ export interface BfclSearxngProviderOptions {
   baseUrl: string;
   /** SearXNG engine selected through a bang prefix; defaults to `duckduckgo`. */
   engine?: string;
+  /**
+   * Multiple SearXNG engines queried independently in parallel and fused by
+   * reciprocal-rank fusion; overrides `engine` when non-empty.
+   */
+  engines?: readonly string[];
   fetch?: BfclJsonFetch;
   timeoutMs?: number;
   maxRetries?: number;
@@ -117,6 +126,13 @@ export interface BfclWebSearchExecutorOptions {
    */
   fetchUrlNormalization?: boolean;
   fetchText?: BfclTextFetch;
+  /** Optional User-Agent for `fetch_url_content` (defaults to the upstream browser UA). */
+  fetchUserAgent?: string;
+  /**
+   * Optional per-host politeness pacer (spacing plus 429/503 cooldown) applied
+   * around every `fetch_url_content` attempt.
+   */
+  hostPoliteness?: HostPoliteness;
   timeoutMs?: number;
   /**
    * Optional cap on characters of fetched page content returned to the model
@@ -169,6 +185,14 @@ export interface BfclWebSearchStats {
   /** Retry attempts whose wait was extended by a `Retry-After` header. */
   fetchRetryAfterWaits: number;
   errors: number;
+  /** Fetch attempts grouped by outcome (`200`, `429`, …, `transport`). */
+  fetchStatuses: Record<string, number>;
+  /** Non-2xx and transport fetch failures grouped by host name. */
+  fetchHostErrors: Record<string, number>;
+  /** Fetch responses whose rendered content exceeded `maxContentChars`. */
+  fetchCapped: number;
+  /** Per-host politeness counters when a pacer is configured, else null. */
+  hostPoliteness: HostPolitenessStats | null;
   /** Error counts per bucket; keys always present, zero when unused. */
   errorKinds: Record<BfclWebSearchErrorKind, number>;
   /** First eight distinct error messages, each capped at 200 characters. */
@@ -341,13 +365,27 @@ export function createBfclSearxngProvider(
   if (typeof engine !== 'string' || engine.trim() === '') {
     throw new TypeError('searxng engine must be a non-empty string');
   }
+  let engineList: readonly string[] = [engine];
+  if (options.engines !== undefined) {
+    if (!Array.isArray(options.engines) || options.engines.length === 0 || options.engines.length > 5) {
+      throw new TypeError('searxng engines must be an array of 1 to 5 engine names');
+    }
+    const unique: string[] = [];
+    for (const entry of options.engines) {
+      if (typeof entry !== 'string' || entry.trim() === '') {
+        throw new TypeError('searxng engine names must be non-empty strings');
+      }
+      if (!unique.includes(entry.trim())) unique.push(entry.trim());
+    }
+    engineList = unique;
+  }
   const fetchImpl: BfclJsonFetch = options.fetch === undefined
     ? ((url, init) => fetch(url, init) as unknown as Promise<BfclJsonResponse>)
     : options.fetch as BfclJsonFetch;
   if (typeof fetchImpl !== 'function') throw new TypeError('searxng fetch must be a function');
-  const timeoutMs = options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : options.timeoutMs;
-  const maxRetries = options.maxRetries === undefined ? DEFAULT_MAX_RETRIES : options.maxRetries;
-  const baseDelayMs = options.baseDelayMs === undefined ? DEFAULT_BASE_DELAY_MS : options.baseDelayMs;
+  const timeoutMs = (options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : options.timeoutMs) as number;
+  const maxRetries = (options.maxRetries === undefined ? DEFAULT_MAX_RETRIES : options.maxRetries) as number;
+  const baseDelayMs = (options.baseDelayMs === undefined ? DEFAULT_BASE_DELAY_MS : options.baseDelayMs) as number;
   const sleep: (ms: number) => Promise<void> = options.sleep === undefined
     ? ((ms) => new Promise((resolve) => { setTimeout(resolve, ms); }))
     : options.sleep as (ms: number) => Promise<void>;
@@ -360,33 +398,53 @@ export function createBfclSearxngProvider(
   if (typeof baseDelayMs !== 'number' || !Number.isInteger(baseDelayMs) || baseDelayMs < 0) {
     throw new TypeError('searxng baseDelayMs must be a non-negative integer');
   }
+  async function searchOne(
+    engineName: string, query: BfclWebSearchQuery,
+  ): Promise<{ hits: BfclWebSearchHit[] }> {
+    const url = `${baseUrl}/search?q=${encodeURIComponent(query.keywords)}`
+      + `&engines=${encodeURIComponent(engineName)}`
+      + `&format=json&language=${encodeURIComponent(searxngLanguage(query.region))}`;
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => { controller.abort(); }, timeoutMs);
+      try {
+        const response = await fetchImpl(url, {
+          headers: { accept: 'application/json' },
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error(`searxng request failed with status ${response.status}`);
+        return { hits: searxngHits(await response.json()).slice(0, query.maxResults) };
+      } catch (error) {
+        lastError = error;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (attempt < maxRetries) {
+        await sleep(baseDelayMs * 2 ** attempt);
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(String(lastError));
+  }
   return {
     name: 'searxng',
     async search(query: BfclWebSearchQuery): Promise<{ hits: BfclWebSearchHit[] }> {
-      const bang = engine === 'duckduckgo' ? '!ddg ' : `!${engine} `;
-      const url = `${baseUrl}/search?q=${encodeURIComponent(`${bang}${query.keywords}`)}`
-        + `&format=json&language=${encodeURIComponent(searxngLanguage(query.region))}`;
-      let lastError: unknown = null;
-      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => { controller.abort(); }, timeoutMs);
-        try {
-          const response = await fetchImpl(url, {
-            headers: { accept: 'application/json' },
-            signal: controller.signal,
-          });
-          if (!response.ok) throw new Error(`searxng request failed with status ${response.status}`);
-          return { hits: searxngHits(await response.json()).slice(0, query.maxResults) };
-        } catch (error) {
-          lastError = error;
-        } finally {
-          clearTimeout(timer);
-        }
-        if (attempt < maxRetries) {
-          await sleep(baseDelayMs * 2 ** attempt);
-        }
+      if (engineList.length === 1) return searchOne(engineList[0]!, query);
+      const settled = await Promise.allSettled(engineList.map((name) => searchOne(name, query)));
+      const successes: Array<{ hits: BfclWebSearchHit[] }> = [];
+      let failure: unknown = null;
+      for (const entry of settled) {
+        if (entry.status === 'fulfilled') successes.push(entry.value);
+        else if (failure === null) failure = entry.reason;
       }
-      throw lastError instanceof Error ? lastError : new Error(String(lastError));
+      if (successes.length === 0) {
+        throw failure instanceof Error ? failure : new Error(String(failure));
+      }
+      const fused = fuseRankedResults(
+        successes.map((entry) => entry.hits.map((hit) => ({ title: hit.title, url: hit.link, snippet: hit.snippet }))),
+        query.maxResults,
+      );
+      return { hits: fused.map((hit) => ({ title: hit.title, link: hit.url, snippet: hit.snippet })) };
     },
   };
 }
@@ -665,7 +723,7 @@ export function createBfclWebSearchExecutor(
   if (fetchUrlNormalization && fetchCache === null) {
     throw new TypeError('web search fetchUrlNormalization needs a fetchCache');
   }
-  const timeoutMs = options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : options.timeoutMs;
+  const timeoutMs = (options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : options.timeoutMs) as number;
   if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1) {
     throw new TypeError('web search timeoutMs must be a positive integer');
   }
@@ -673,6 +731,27 @@ export function createBfclWebSearchExecutor(
     ? defaultTextFetch(timeoutMs)
     : options.fetchText as BfclTextFetch;
   if (typeof fetchText !== 'function') throw new TypeError('web search fetchText must be a function');
+  let fetchUserAgent: string | null = null;
+  if (options.fetchUserAgent !== undefined) {
+    if (typeof options.fetchUserAgent !== 'string' || options.fetchUserAgent.trim() === ''
+      || options.fetchUserAgent.length > 512 || /[\r\n]/.test(options.fetchUserAgent)) {
+      throw new TypeError('web search fetchUserAgent must be a single-line non-empty string');
+    }
+    fetchUserAgent = options.fetchUserAgent;
+  }
+  const fetchHeaders: Record<string, string> = fetchUserAgent === null
+    ? BROWSER_HEADERS
+    : { ...BROWSER_HEADERS, 'User-Agent': fetchUserAgent };
+  let hostPoliteness: HostPoliteness | null = null;
+  if (options.hostPoliteness !== undefined) {
+    const candidate = options.hostPoliteness as Partial<HostPoliteness> | null;
+    if (candidate === null || typeof candidate !== 'object'
+      || typeof candidate.wait !== 'function' || typeof candidate.report !== 'function'
+      || typeof candidate.stats !== 'function') {
+      throw new TypeError('web search hostPoliteness must provide wait, report and stats');
+    }
+    hostPoliteness = candidate as HostPoliteness;
+  }
   const rawMaxContentChars = options.maxContentChars === undefined ? 0 : options.maxContentChars;
   if (typeof rawMaxContentChars !== 'number' || !Number.isInteger(rawMaxContentChars)
     || rawMaxContentChars < 0) {
@@ -700,10 +779,13 @@ export function createBfclWebSearchExecutor(
     invalid_arguments: 0, search_failure: 0, fetch_invalid_url: 0, fetch_http_status: 0, fetch_transport: 0,
   };
   const errorSamples: string[] = [];
+  const fetchStatuses: Record<string, number> = {};
+  const fetchHostErrors: Record<string, number> = {};
   const stats: BfclWebSearchStats = {
     searches: 0, cacheHits: 0, fetchUrlRequests: 0, fetchCacheHits: 0, fetchCacheNormalizedHits: 0,
     fetchRetries: 0, fetchRetryRecoveries: 0, fetchRetryAfterWaits: 0,
-    errors: 0, errorKinds, errorSamples,
+    errors: 0, fetchStatuses, fetchHostErrors, fetchCapped: 0, hostPoliteness: null,
+    errorKinds, errorSamples,
   };
 
   function recordError(kind: BfclWebSearchErrorKind, message: string): string {
@@ -755,17 +837,35 @@ export function createBfclWebSearchExecutor(
     return recordError(kind, `An error occurred while fetching ${url}: ${reason}`);
   }
 
+  function hostOf(url: string): string {
+    try {
+      return new URL(url).hostname.toLowerCase();
+    } catch {
+      return url;
+    }
+  }
+
   async function fetchAndRender(url: string, mode: string): Promise<string> {
     let retries = 0;
     let response: BfclTextResponse | null = null;
     let transportError = '';
+    const host = hostOf(url);
     for (;;) {
+      if (hostPoliteness !== null) await hostPoliteness.wait(host);
       try {
-        response = await fetchText(url, BROWSER_HEADERS);
+        response = await fetchText(url, fetchHeaders);
         transportError = '';
       } catch (error) {
         response = null;
         transportError = error instanceof Error ? error.message : String(error);
+      }
+      const outcomeKey = response === null ? 'transport' : String(response.status);
+      fetchStatuses[outcomeKey] = (fetchStatuses[outcomeKey] ?? 0) + 1;
+      if (response === null || !response.ok) {
+        fetchHostErrors[host] = (fetchHostErrors[host] ?? 0) + 1;
+      }
+      if (response !== null && hostPoliteness !== null) {
+        hostPoliteness.report(host, { status: response.status, retryAfterMs: retryAfterDelayMs(response) });
       }
       const retryable = response === null || RETRYABLE_FETCH_STATUSES.has(response.status);
       if (!retryable || retries >= fetchRetries) break;
@@ -790,7 +890,9 @@ export function createBfclWebSearchExecutor(
     const rendered = mode === 'raw'
       ? body
       : mode === 'markdown' ? bfclHtmlToMarkdown(body) : bfclHtmlToText(body);
-    return resultString({ content: capContent(rendered, maxContentChars) });
+    const content = capContent(rendered, maxContentChars);
+    if (content !== rendered) stats.fetchCapped += 1;
+    return resultString({ content });
   }
 
   async function runFetch(call: ParsedBfclCall): Promise<string> {
@@ -825,7 +927,14 @@ export function createBfclWebSearchExecutor(
       return null;
     },
     stats(): BfclWebSearchStats {
-      return { ...stats, errorKinds: { ...errorKinds }, errorSamples: [...errorSamples] };
+      return {
+        ...stats,
+        fetchStatuses: { ...fetchStatuses },
+        fetchHostErrors: { ...fetchHostErrors },
+        hostPoliteness: hostPoliteness === null ? null : hostPoliteness.stats(),
+        errorKinds: { ...errorKinds },
+        errorSamples: [...errorSamples],
+      };
     },
   };
 }

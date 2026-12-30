@@ -129,6 +129,53 @@ export const BFCL_MEMORY_REC_SUM_PROTOCOL_PROMPT = 'Memory protocol for the recu
   + 'example HH:MM AM/PM). Say "I do not know" only when neither the printed memory nor one '
   + 'retrieve shows the value.\n';
 
+/**
+ * Fact-ledger protocol for the recursive-summarization memory backend. Unlike
+ * verbatim transcription it appends compact `- subject: value` fact lines so
+ * long conversations fit the 10,000-character string without dropping early
+ * facts, rewrites the ledger instead of deleting lines on overflow, and
+ * answers from stored spellings.
+ */
+export const BFCL_MEMORY_REC_SUM_LEDGER_PROMPT = 'Memory protocol for the recursive-summarization memory backend (follow strictly):\n'
+  + '1. You own one persistent memory string (at most 10000 characters) holding what you know about '
+  + 'the user across conversations; the string printed in the system prompt above is its current '
+  + 'content. Tools: memory_append(text) adds text at the end, memory_update(text) replaces the whole '
+  + 'string, memory_clear() erases it, memory_replace(old_text, new_text) edits part of it and '
+  + 'memory_retrieve() returns it.\n'
+  + '2. Before replying on every user turn, record the user\'s message as compact fact lines: call '
+  + 'memory_append once with one line per fact, written as "- <subject>: <value>". Keep every proper '
+  + 'name, number, date, time, amount, unit, label, preference, correction, list item and quoted '
+  + 'phrase character for character; drop only greetings, filler and function words. Never drop a '
+  + 'fact, entity, value or list item.\n'
+  + '3. The memory never forgets a fact. If the string in the system prompt is already near 10000 '
+  + 'characters, first call memory_retrieve, then rewrite it with one memory_update call as a compact '
+  + 'ledger: merge duplicate lines, shorten older lines to "- <subject>: <value>", and keep every '
+  + 'name, number, date, time, amount, unit, label and list item. Never call memory_clear and never '
+  + 'drop a unique fact.\n'
+  + '4. If memory_append returns a too-long error, call memory_retrieve once, rewrite the ledger with '
+  + 'memory_update while preserving every unique fact as described above, then retry the append once.\n'
+  + '5. When the user corrects an earlier fact, replace that line with memory_replace or in the next '
+  + 'rewrite, keeping the corrected value and no stale duplicate.\n'
+  + '6. Store first, answer second. Do not call memory_retrieve when the printed memory already shows '
+  + 'the value; call it at most once per turn when you must check the latest content.\n'
+  + '7. Answer the user\'s question from the recorded memory text, quoting the stored value exactly: '
+  + 'same spelling, number format and unit; convert only the requested output format (for example '
+  + 'HH:MM AM/PM), never the value. Prefer the stored singular or plural form of the word. Say '
+  + '"I do not know" only when neither the printed memory nor one retrieve contains the value.\n'
+  + '8. Your final message to the user must be the answer in the required '
+  + "{'answer': ..., 'context': ...} format; never send a raw tool call or a JSON object as your final message.\n";
+
+const MEMORY_TOOL_LEAK_PATTERN = /['"]?memory_(?:append|update|clear|replace|retrieve)['"]?\s*:/;
+
+/**
+ * True when a final assistant message is a serialized memory tool call (for
+ * example `{'memory_update': '{"text": ...}'}`) rather than an answer.
+ */
+export function looksLikeToolCallLeak(content: string): boolean {
+  const trimmed = content.trim();
+  return trimmed.length > 0 && /^[`{\[]/.test(trimmed) && MEMORY_TOOL_LEAK_PATTERN.test(trimmed);
+}
+
 export const BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT = 'For your final answer to the user, you must respond in this format: '
   + "{'answer': A short and precise answer to the question, 'context': A brief explanation of how "
   + 'you arrived at this answer or why it is correct}. If you do not know the answer, respond with '
@@ -395,6 +442,7 @@ export function resolveBfclSystemPrompt(raw: string): string | null {
   if (raw === '@memory_kv_managed_search') return BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT;
   if (raw === '@memory_kv_managed_search_exact') return BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT;
   if (raw === '@memory_rec_sum_protocol') return BFCL_MEMORY_REC_SUM_PROTOCOL_PROMPT;
+  if (raw === '@memory_rec_sum_ledger') return BFCL_MEMORY_REC_SUM_LEDGER_PROMPT;
   return raw.trim() === '' ? null : raw;
 }
 
@@ -1167,6 +1215,7 @@ async function runEpisode(
     messages.push(...turnMessages as ToolCallMessage[]);
     const steps: RecordedStep[] = [];
     let count = 0;
+    let leakRetries = 0;
     for (;;) {
       const { calls, content, reasoningContent } = normalizeResponse(
         await config.client.call({ ...requestBase, messages: [...messages], tools: functions }),
@@ -1174,6 +1223,20 @@ async function runEpisode(
       const step = recordedStep(calls, content);
       steps.push(step);
       messages.push(assistantMessage(calls, content, reasoningContent, config.replayReasoning));
+      if (calls.length === 0 && leakRetries < 1 && content !== null && looksLikeToolCallLeak(content)) {
+        leakRetries += 1;
+        count += 1;
+        messages.push({
+          role: 'user',
+          content: 'That message was a raw tool-call payload, not an answer. Reply now with your '
+            + "final answer in the required {'answer': ..., 'context': ...} format.",
+        });
+        if (count > config.maxStepsPerTurn) {
+          forceQuit = true;
+          break;
+        }
+        continue;
+      }
       let callStrings: string[];
       try {
         callStrings = decodeBfclModelStep(step);
