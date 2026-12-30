@@ -7,7 +7,7 @@ import {
   BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL, BFCL_MEMORY_INSTRUCTION_UNIFIED, BFCL_MEMORY_PROTOCOL_PROMPT,
   BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, BFCL_MEMORY_KV_MANAGED_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
   buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor, evaluateBfclAgenticEntry, resolveBfclSystemPrompt, runBfclAgenticArm,
-  BFCL_MEMORY_REC_SUM_PROTOCOL_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_V2_PROMPT, looksLikeToolCallLeak,
+  BFCL_MEMORY_REC_SUM_PROTOCOL_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_V2_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_V3_PROMPT, looksLikeToolCallLeak,
 } from '../dist/index.js';
 
 const isInput = (error: unknown): boolean =>
@@ -1418,6 +1418,17 @@ test('BFCL_MEMORY_REC_SUM_LEDGER_V2_PROMPT compacts only after overflow and is p
     '88a3108538a6f6f28d48f4f9b2ce700a35cf8679b0ff43ba59d65f7d7b2e5d9c',
   );
   assert.equal(resolveBfclSystemPrompt('@memory_rec_sum_ledger_v2'), BFCL_MEMORY_REC_SUM_LEDGER_V2_PROMPT);
+});
+
+test('BFCL_MEMORY_REC_SUM_LEDGER_V3_PROMPT appends short lines and compacts with replace', () => {
+  assert.ok(BFCL_MEMORY_REC_SUM_LEDGER_V3_PROMPT.includes('never call memory_update'));
+  assert.ok(BFCL_MEMORY_REC_SUM_LEDGER_V3_PROMPT.includes('memory_replace'));
+  assert.ok(BFCL_MEMORY_REC_SUM_LEDGER_V3_PROMPT.includes('\n1. '));
+  assert.equal(
+    sha256(BFCL_MEMORY_REC_SUM_LEDGER_V3_PROMPT),
+    '9e2348194f7527bcbbc1ddbd6ea15c3ea8d62c490c66981a2060a9f51bbf85af',
+  );
+  assert.equal(resolveBfclSystemPrompt('@memory_rec_sum_ledger_v3'), BFCL_MEMORY_REC_SUM_LEDGER_V3_PROMPT);
 });
 
 test('looksLikeToolCallLeak detects only serialized memory tool payloads', () => {
