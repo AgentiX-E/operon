@@ -298,6 +298,16 @@ export type {
   ApiClientToolOptions,
 } from './api-client.js';
 export { SANDBOX_TOOLKIT_DEFAULTS, createSandboxToolkit } from './tools.js';
+export { SEARCH_FUSION_RRF_K, fuseRankedResults } from './search-fusion.js';
+export type { RankedSearchResult } from './search-fusion.js';
+export { HOST_POLITENESS_DEFAULTS, HOST_COOLDOWN_STATUSES, createHostPoliteness } from './host-politeness.js';
+export type {
+  HostPolitenessOptions, HostPolitenessResponse, HostPolitenessStats, HostPoliteness,
+} from './host-politeness.js';
+export {
+  QUERY_EXCERPT_MIN_PASSAGE_CHARS, QUERY_EXCERPT_SEPARATOR, extractRelevantExcerpt,
+} from './query-excerpt.js';
+
 export type { SandboxToolkitOptions, SandboxToolkit } from './tools.js';
 export {
   TOOL_GATEWAY_DEFAULTS, TOOL_GATEWAY_ERRORS, createToolGateway,

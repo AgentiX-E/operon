@@ -257,13 +257,14 @@ async function searxngSearch(engine, query) {
   const bang = engine === 'duckduckgo' ? '!ddg ' : `!${engine} `;
   const url = `${searxngUrl}/search?q=${encodeURIComponent(`${bang}${query}`)}&format=json&language=all`;
   const result = await timedFetch(url, { accept: 'application/json' }, 15000);
-  if (result.error !== null || result.status !== 200) return { ok: false, hits: [], error: result.error ?? `status ${result.status}` };
+  if (result.error !== null || result.status !== 200) return { ok: false, hits: [], error: result.error ?? `status ${result.status}`, unresponsive: [] };
   try {
     const payload = JSON.parse(result.body);
     const hits = Array.isArray(payload.results) ? payload.results.map((hit) => hit.url).filter((u) => typeof u === 'string') : [];
-    return { ok: true, hits };
+    const unresponsive = Array.isArray(payload.unresponsive_engines) ? payload.unresponsive_engines : [];
+    return { ok: true, hits, unresponsive };
   } catch (error) {
-    return { ok: false, hits: [], error: String(error) };
+    return { ok: false, hits: [], error: String(error), unresponsive: [] };
   }
 }
 
@@ -292,7 +293,7 @@ async function recallProbe() {
   }
   const engines = ['duckduckgo', 'bing', 'brave'];
   const perEngine = Object.fromEntries(engines.map((engine) => [engine, {
-    ok: 0, failed: 0, noResults: 0, hits: 0, recall: 0, recalls: [],
+    ok: 0, failed: 0, noResults: 0, hits: 0, recall: 0, recalls: [], totalHits: 0, unresponsive: {}, sampleUrls: [],
   }]));
   const rrf = { ok: 0, recall: 0, recalls: [] };
   const records = [];
@@ -308,7 +309,15 @@ async function recallProbe() {
       }
       bucket.ok += 1;
       bucket.hits += outcome.hits.length;
+      bucket.totalHits += outcome.hits.length;
       if (outcome.hits.length === 0) bucket.noResults += 1;
+      for (const engine of outcome.unresponsive) {
+        const key = JSON.stringify(engine).slice(0, 120);
+        bucket.unresponsive[key] = (bucket.unresponsive[key] ?? 0) + 1;
+      }
+      if (bucket.sampleUrls.length < 6) {
+        for (const url of outcome.hits.slice(0, 2)) bucket.sampleUrls.push(url.slice(0, 140));
+      }
       const top10 = outcome.hits.slice(0, 10);
       lists.push(top10);
       const hit = top10.some((url) => resultMatches(item.expected, url));
@@ -319,11 +328,13 @@ async function recallProbe() {
     const fusedHit = fused.some((url) => resultMatches(item.expected, url));
     rrf.recalls.push(fusedHit ? 1 : 0);
     if (fusedHit) rrf.recall += 1;
-    records.push({ query: item.query, url: item.url, hit: Object.fromEntries(engines.map((engine, index) => [engine, lists[index].some((url) => resultMatches(item.expected, url))])), fused: fusedHit });
+    records.push({ query: item.query, url: item.url, hitCounts: Object.fromEntries(engines.map((engine, index) => [engine, lists[index].length])), topUrls: records.length < 5 ? Object.fromEntries(engines.map((engine, index) => [engine, lists[index].slice(0, 3)])) : null, hit: Object.fromEntries(engines.map((engine, index) => [engine, lists[index].some((url) => resultMatches(item.expected, url))])), fused: fusedHit });
   }
   const summarize = (bucket) => ({
     recallAt10: bucket.recalls.length === 0 ? null : bucket.recall / bucket.recalls.length,
     hits: bucket.recall, of: bucket.recalls.length, ok: bucket.ok, failed: bucket.failed,
+    noResults: bucket.noResults ?? 0, totalHits: bucket.totalHits ?? 0,
+    unresponsive: bucket.unresponsive ?? {}, sampleUrls: bucket.sampleUrls ?? [],
   });
   return {
     queries: queries.length,

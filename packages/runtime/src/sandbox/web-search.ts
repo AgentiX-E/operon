@@ -16,6 +16,7 @@ import {
 } from './tool-types.js';
 import type { SandboxTool, SandboxToolContext, ToolServices } from './tool-types.js';
 import type { EgressFetchResult, EgressFetcher } from './egress-fetch.js';
+import { SEARCH_FUSION_RRF_K, fuseRankedResults } from './search-fusion.js';
 import { reviewWebSearchRisk } from './content-risk.js';
 import type { WebContentRiskAnswer, WebContentRiskReport } from './content-risk.js';
 
@@ -35,7 +36,7 @@ export const WEB_SEARCH_ERRORS = Object.freeze({
 export const WEB_SEARCH_DEFAULT_ENDPOINT = 'https://html.duckduckgo.com/html/';
 
 /** Reciprocal Rank Fusion constant used when multiple search endpoints are configured. */
-export const WEB_SEARCH_RRF_K = 60;
+export { SEARCH_FUSION_RRF_K as WEB_SEARCH_RRF_K } from './search-fusion.js';
 
 /** Minimum readable text length before the readability extractor prefers a container over the full page. */
 export const WEB_SEARCH_READABILITY_MIN_CHARS = 200;
@@ -803,36 +804,6 @@ function extractPage(html: string, maxChars: number): { title: string; content: 
   return { title, content: `${text.slice(0, maxChars - 1)}…`, truncated: true };
 }
 
-function fuseResults(
-  engineRanks: readonly (readonly WebSearchResult[])[],
-  limit: number,
-): readonly WebSearchResult[] {
-  interface FusedEntry { score: number; order: number; title: string; url: string; snippet: string; }
-  const fused = new Map<string, FusedEntry>();
-  let order = 0;
-  for (const results of engineRanks) {
-    results.forEach((result, index) => {
-      const contribution = 1 / (WEB_SEARCH_RRF_K + index + 1);
-      const existing = fused.get(result.url);
-      if (existing === undefined) {
-        fused.set(result.url, {
-          score: contribution, order, title: result.title, url: result.url, snippet: result.snippet,
-        });
-        order += 1;
-        return;
-      }
-      existing.score += contribution;
-      if (existing.snippet === '' && result.snippet !== '') existing.snippet = result.snippet;
-    });
-  }
-  const ranked = [...fused.values()]
-    .sort((a, b) => b.score - a.score || a.order - b.order)
-    .slice(0, limit);
-  return Object.freeze(ranked.map((entry) => Object.freeze({
-    title: entry.title, url: entry.url, snippet: entry.snippet,
-  })));
-}
-
 function primaryEngineError(outcomes: readonly EngineAttempt[]): {
   readonly code: string; readonly message: string; readonly status: number | null;
 } {
@@ -1192,7 +1163,7 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
         })));
         const successful = outcomes.filter((outcome) => outcome.ok);
         if (successful.length > 0) {
-          results = fuseResults(successful.map((outcome) => outcome.results), input.limit);
+          results = fuseRankedResults(successful.map((outcome) => outcome.results), input.limit);
           storeCache(key, {
             results, expiresAt: services.now() + cacheTtlMs(config),
             etag: null, lastModified: null, engines: enginesOutcome,
@@ -1301,7 +1272,7 @@ export function createWebSearchTool(rawOptions: unknown, services: ToolServices)
       if (config.endpoints !== null && enginesOutcome !== null) {
         fusion = Object.freeze({
           algorithm: 'rrf' as const,
-          k: WEB_SEARCH_RRF_K,
+          k: SEARCH_FUSION_RRF_K,
           contributors: enginesOutcome.filter((entry) => entry.ok).length,
         });
       }
