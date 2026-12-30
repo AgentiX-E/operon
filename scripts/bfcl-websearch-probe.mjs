@@ -171,11 +171,12 @@ function htmlToText(html) {
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<[^>]*>/g, ' ')
     .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
+    // Decode named entities before the ampersand so "&amp;lt;" stays literal.
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
     .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&amp;/gi, '&')
     .replace(/[ \t]+/g, ' ')
     .replace(/\n\s*\n+/g, '\n')
     .trim();
@@ -243,7 +244,7 @@ function resultMatches(expected, url) {
     const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
     const hostMatches = host === expected.host || host.endsWith(`.${expected.host}`) || expected.host.endsWith(`.${host}`);
     if (!hostMatches) return false;
-    if (expected.host.includes('wikipedia.org')) {
+    if (expected.host === 'wikipedia.org' || expected.host.endsWith('.wikipedia.org')) {
       const expectedTitle = expected.path.split('/wiki/')[1] ?? '';
       const actualTitle = parsed.pathname.split('/wiki/')[1] ?? '';
       if (expectedTitle === '') return true;
