@@ -101,6 +101,34 @@ export const BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL = '{scenario_setting}\n\n'
   + 'has a much larger capacity, but will be held outside of your immediate context due to its size.\n\n'
   + 'Here is the content of your Core Memory from previous interactions:\n{memory_content}\n';
 
+/**
+ * Harness-authored protocol for the recursive-summarization backend
+ * (`memory_rec_sum`): one persistent string with append/update/clear/replace/
+ * retrieve tools. The protocol transcribes every user message verbatim before
+ * answering, never overwrites stored facts, and answers from the recorded text.
+ */
+export const BFCL_MEMORY_REC_SUM_PROTOCOL_PROMPT = 'Memory protocol for the recursive-summarization memory backend (follow strictly):\n'
+  + '1. You own one persistent memory string (at most 10000 characters) holding what you know about '
+  + 'the user across conversations; the string printed in the system prompt above is its current '
+  + 'content. Tools: memory_append(text) adds text at the end, memory_update(text) replaces the whole '
+  + 'string, memory_clear() erases it, memory_replace(old_text, new_text) edits part of it and '
+  + 'memory_retrieve() returns it.\n'
+  + '2. Before replying on every user turn, store the user\'s message verbatim: call memory_append '
+  + 'once with the message copied exactly, character for character, keeping every name, number, '
+  + 'date, time, amount, place, label, list item and spelling unchanged. Never summarize, '
+  + 'paraphrase, translate or drop anything the user said.\n'
+  + '3. Never call memory_clear and never overwrite facts already stored: use memory_append for new '
+  + 'messages. Only if memory_append returns the too-long error, call memory_retrieve, drop the '
+  + 'oldest irrelevant lines while keeping every personal fact and the newest message verbatim, '
+  + 'and call memory_update with the remaining text.\n'
+  + '4. Store first, answer second. Do not call memory_retrieve while the string printed in the '
+  + 'system prompt already contains what you need; call it at most once when you must check the '
+  + 'latest content.\n'
+  + '5. Answer questions about the user with the exact recorded value (name, number, date, place or '
+  + 'phrase) taken from the memory text. Follow any output format the question requires (for '
+  + 'example HH:MM AM/PM). Say "I do not know" only when neither the printed memory nor one '
+  + 'retrieve shows the value.\n';
+
 export const BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT = 'For your final answer to the user, you must respond in this format: '
   + "{'answer': A short and precise answer to the question, 'context': A brief explanation of how "
   + 'you arrived at this answer or why it is correct}. If you do not know the answer, respond with '
@@ -366,6 +394,7 @@ export function resolveBfclSystemPrompt(raw: string): string | null {
   if (raw === '@memory_kv_managed') return BFCL_MEMORY_KV_MANAGED_PROMPT;
   if (raw === '@memory_kv_managed_search') return BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT;
   if (raw === '@memory_kv_managed_search_exact') return BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT;
+  if (raw === '@memory_rec_sum_protocol') return BFCL_MEMORY_REC_SUM_PROTOCOL_PROMPT;
   return raw.trim() === '' ? null : raw;
 }
 

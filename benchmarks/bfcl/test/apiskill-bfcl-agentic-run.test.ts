@@ -7,6 +7,7 @@ import {
   BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL, BFCL_MEMORY_INSTRUCTION_UNIFIED, BFCL_MEMORY_PROTOCOL_PROMPT,
   BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, BFCL_MEMORY_KV_MANAGED_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
   buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor, evaluateBfclAgenticEntry, resolveBfclSystemPrompt, runBfclAgenticArm,
+  BFCL_MEMORY_REC_SUM_PROTOCOL_PROMPT,
 } from '../dist/index.js';
 
 const isInput = (error: unknown): boolean =>
@@ -1073,6 +1074,7 @@ test('resolveBfclSystemPrompt maps preset tokens and passes other prompts throug
   assert.equal(resolveBfclSystemPrompt('@memory_vector_managed_exact'), BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT);
   assert.equal(resolveBfclSystemPrompt('@memory_vector_managed_exact_format'), BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT);
   assert.equal(resolveBfclSystemPrompt('@memory_vector_managed_scoped_format'), BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT);
+  assert.equal(resolveBfclSystemPrompt('@memory_rec_sum_protocol'), BFCL_MEMORY_REC_SUM_PROTOCOL_PROMPT);
   assert.equal(resolveBfclSystemPrompt('@memory_kv_managed'), BFCL_MEMORY_KV_MANAGED_PROMPT);
   assert.equal(resolveBfclSystemPrompt('@memory_kv_managed_search'), BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT);
   assert.equal(resolveBfclSystemPrompt('@memory_kv_managed_search_exact'), BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT);
