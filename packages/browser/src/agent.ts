@@ -12,7 +12,7 @@
 // (CDP / WebDriver) is a separate, optional capability exported from
 // `@agentix-e/operon-browser/page-control`.
 
-import { agent as __agent } from '@agentix-e/operon-runtime/browser';
+import { agent as __agent, observability as __observability } from '@agentix-e/operon-runtime/browser';
 const { createAgentHost, createMemoryRuntime } = __agent;
 type AgentHostBudget = __agent.AgentHostBudget;
 type AgentHostOutcome = __agent.AgentHostOutcome;
@@ -24,7 +24,10 @@ type CompiledProgram = __agent.CompiledProgram;
 type MemoryProposeOutcome = __agent.MemoryProposeOutcome;
 type MemoryRecallOutcome = __agent.MemoryRecallOutcome;
 type MemoryRuntime = __agent.MemoryRuntime;
+type PipelineHooks = __observability.PipelineHooks;
+type TelemetrySink = __observability.TelemetrySink;
 
+import type { TelemetryPort } from '@agentix-e/operon-specs';
 import { createBrowserMemoryProvider } from './memory.js';
 import type { BrowserMemoryProviderOptions } from './memory.js';
 import { createGatewayDelegateTransport } from './transport.js';
@@ -43,6 +46,10 @@ export interface BrowserAgentRuntimeOptions {
   readonly policy?: AgentHostPolicy | null;
   /** Observer for namespaced fork branch events (passed to the agent host). */
   readonly onEvent?: ((event: AguiEvent) => void) | null;
+  /** Pipeline hook registry passed through to the agent host. */
+  readonly hooks?: PipelineHooks | null;
+  /** Telemetry port or sink passed through to the agent host. */
+  readonly telemetry?: TelemetryPort | TelemetrySink | null;
 }
 
 export interface BrowserAgentRuntime {
@@ -71,7 +78,9 @@ function configFail(message: string): never {
  */
 export function createBrowserAgentRuntime(options: unknown): BrowserAgentRuntime {
   if (!isPlainObject(options)) configFail('browser agent runtime needs an options object');
-  const allowed = ['runId', 'program', 'delegate', 'transport', 'memory', 'limits', 'policy', 'onEvent'];
+  const allowed = [
+    'runId', 'program', 'delegate', 'transport', 'memory', 'limits', 'policy', 'onEvent', 'hooks', 'telemetry',
+  ];
   const unknown = Object.keys(options).filter((key) => !allowed.includes(key));
   if (unknown.length > 0) configFail('browser agent runtime options have unknown fields');
   const hasDelegate = options.delegate !== undefined;
@@ -96,6 +105,8 @@ export function createBrowserAgentRuntime(options: unknown): BrowserAgentRuntime
     limits: options.limits,
     policy: options.policy,
     onEvent: options.onEvent ?? null,
+    hooks: options.hooks ?? null,
+    telemetry: options.telemetry ?? null,
   });
   return Object.freeze({
     contract: 'operon.browser.agent' as const,

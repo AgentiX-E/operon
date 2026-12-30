@@ -38,6 +38,23 @@ Golden tests compare the adapter payloads with the official `@opentelemetry/expo
 - `isPipelineNode`, `isVetoPipelineNode`, `validatePipelineHookEvent` and `validatePipelineVerdict` are exported from `@agentix-e/operon-specs`.
 - Runtime implementation (`@agentix-e/operon-runtime`, `observability` namespace): `createPipelineHooks` registers observers (`observe(node | '*', fn)`) and vetoable-node interceptors (`intercept(node, fn)`), validates and redacts every event before dispatch, isolates observer errors and counts them, fails closed on throwing or invalid interceptors (first refusal wins), enforces a bounded recursion depth (default 4, 1..16) that drops nested dispatches and counts them, and returns idempotent disposers. `createTelemetrySink` wraps an optional `TelemetryPort` with deterministic trace/span identifiers and contained `emit`/`flush`/`shutdown` so a throwing or malformed port is counted rather than thrown into the pipeline. Both modules are browser-safe and re-exported from the browser entry.
 
+### Runtime facade and agent host wiring
+
+`createObservability({ hooks?, telemetry?, now? })` in `packages/runtime/src/observability/emit.ts` is the single seam engines use to emit both signals without importing each other:
+
+- `event(node, attributes, ids?)` and `veto(node, attributes, ids?)` dispatch `operon.pipeline.hooks/1` events. A hook registry is created lazily on first access to `obs.hooks`, so an engine with no observers pays nothing. `veto` returns `{ allow: true }` when no registry exists, and a registry that throws on `decide` fails closed with `E_HOOK_THREW` (counted as an interceptor hook error).
+- `metric(name, value, attributes)` builds the metric record from the closed `TELEMETRY_INSTRUMENTS` registry and validates the whole record with `validateTelemetryRecord` before sending it; an unknown name, wrong value, missing dimension, forbidden high-cardinality key or invalid enum value is dropped and counted as `operon.telemetry.dropped{reason="invalid"}`. `span` and `log` validate the same way. With no telemetry port every call is inert.
+- Hook failures reported by the registry become `operon.hooks.errors{operon.hook.node, operon.hook.kind}` for observer and interceptor failures plus a `hook error` log carrying the same attributes; malformed-event diagnostics are logged only (kind `event`).
+- Identifiers and timestamps are derived from the injected clock clamped to a non-negative integer, so hook events stay valid.
+
+`createAgentHost` accepts `hooks` and `telemetry` (a `TelemetryPort` or an existing sink) and emits:
+
+- `agent.run.before` / `agent.run.after` (root span `operon.run`, `operon.surface=agent`) and `operon.agent.steps` on finish (histogram value = executed steps, `operon.agent.outcome=done|refused|error`).
+- `agent.step.before` / `agent.step.after` per interpreted step (`operon.step.index`, `operon.step.kind`, `operon.outcome`, `operon.error_code`), `agent.gate.before` / `agent.gate.after` around `runGates`, and `operon.agent.gate.refusals{operon.gate, operon.error_code}` with the gate category (`budget`, `step`/`tool` from the effect, `delegation` for delegation budgets).
+- `agent.tool.before` (vetoable, `operon.tool.name`, `operon.tool.source=gateway`) before a delegated `tool`/`run` effect, `agent.tool.after` with the outcome, and `operon.tool.calls` / `operon.tool.duration` (`ok`/`error`).
+- Fork steps report delegation budget and nested policy refusals with the same gate metric and `agent.step.after` (outcome `error` for a stale authority or failed branch receipt).
+- `memory.recall.before` / `memory.recall.after` and `memory.propose.before` (vetoable) / `memory.propose.after` with `operon.memory.operations{operon.memory.op, operon.outcome}`. A throwing memory runtime is counted, observed and re-thrown for direct calls; fork memory recall stays fail-open through the degraded outcome.
+
 ## 4. Learning port (`operon.learning.port/1`)
 
 `LearningPort` is the host-injected feedback boundary for recall, record and optional distillation. Feedback kinds are closed (`rating`, `edit`, `outcome`, `clarify`, `abstain`, `preference`). `normalizeLearningRecallQuery`, `normalizeLearningRecordInput` and `normalizeLearningDistillInput` enforce the bounds in `LEARNING_LIMITS` before a provider sees a request. Product packages never import a learning provider; a host adapter supplies one.

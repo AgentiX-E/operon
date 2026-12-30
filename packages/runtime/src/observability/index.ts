@@ -4,3 +4,5 @@ export type {
 } from './hooks.js';
 export { TelemetrySinkInputError, createTelemetrySink } from './trace.js';
 export type { TelemetrySink, TelemetrySinkOptions, TelemetrySinkStats } from './trace.js';
+export { ObservabilityError, createObservability } from './emit.js';
+export type { Observability, ObservabilityIds, ObservabilityOptions } from './emit.js';

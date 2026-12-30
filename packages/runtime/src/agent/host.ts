@@ -28,7 +28,13 @@
 // browser tab or a worker.
 
 import { MEMORY_ERRORS } from '@agentix-e/operon-specs';
-import type { JsonValue } from '@agentix-e/operon-specs';
+import type {
+  JsonValue, TelemetryAttributes, TelemetryPort,
+} from '@agentix-e/operon-specs';
+import { createObservability } from '../observability/emit.js';
+import type { PipelineHooks } from '../observability/hooks.js';
+import type { Observability, ObservabilityIds } from '../observability/emit.js';
+import type { TelemetrySink } from '../observability/trace.js';
 import { commitBatch, interpretStep, runGates } from './loop.js';
 import { hash } from './hash.js';
 import type { AguiEvent, CompiledProgram, LoopState } from './types.js';
@@ -122,6 +128,10 @@ export interface AgentHostOptions {
    * interleave; a throwing observer aborts the run before the fork commits.
    */
   readonly onEvent?: ((event: AguiEvent) => void) | null;
+  /** Pipeline hook registry (`operon.pipeline.hooks/1`); omitted means lazy. */
+  readonly hooks?: PipelineHooks | null;
+  /** OTel-shaped telemetry port or sink; omitted means no records are sent. */
+  readonly telemetry?: TelemetryPort | TelemetrySink | null;
 }
 
 export interface AgentHostRunOptions {
@@ -176,6 +186,8 @@ interface HostConfig {
   readonly limits: AgentHostBudget;
   readonly policy: AgentHostPolicy | null;
   readonly onEvent: ((event: AguiEvent) => void) | null;
+  readonly hooks: PipelineHooks | null;
+  readonly telemetry: TelemetryPort | TelemetrySink | null;
 }
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -212,7 +224,8 @@ function parseBudget(raw: unknown): AgentHostBudget {
 function parseConfig(options: unknown): HostConfig {
   if (!isPlainObject(options)) configFail('createAgentHost needs an options object');
   const unknown = Object.keys(options)
-    .filter((key) => !['runId', 'program', 'delegate', 'memory', 'limits', 'policy', 'onEvent'].includes(key));
+    .filter((key) => !['runId', 'program', 'delegate', 'memory', 'limits', 'policy', 'onEvent', 'hooks', 'telemetry']
+      .includes(key));
   if (unknown.length > 0) configFail('createAgentHost options have unknown fields', { unknown });
   const runId = options.runId;
   if (typeof runId !== 'string' || runId.trim().length === 0) configFail('runId must be a non-empty string');
@@ -235,6 +248,15 @@ function parseConfig(options: unknown): HostConfig {
   if (rawOnEvent !== null && typeof rawOnEvent !== 'function') {
     configFail('onEvent must be a function');
   }
+  const rawHooks = options.hooks ?? null;
+  if (rawHooks !== null && (!isPlainObject(rawHooks)
+    || typeof rawHooks.emit !== 'function' || typeof rawHooks.decide !== 'function')) {
+    configFail('hooks must be a pipeline hooks registry');
+  }
+  const rawTelemetry = options.telemetry ?? null;
+  if (rawTelemetry !== null && (!isPlainObject(rawTelemetry) || typeof rawTelemetry.emit !== 'function')) {
+    configFail('telemetry must be a telemetry port or sink');
+  }
   return {
     runId,
     program,
@@ -243,6 +265,8 @@ function parseConfig(options: unknown): HostConfig {
     limits: parseBudget(options.limits),
     policy: rawPolicy as AgentHostPolicy | null,
     onEvent: rawOnEvent as ((event: AguiEvent) => void) | null,
+    hooks: rawHooks as PipelineHooks | null,
+    telemetry: rawTelemetry as TelemetryPort | TelemetrySink | null,
   };
 }
 
@@ -322,6 +346,38 @@ const emptyState = (): LoopState => ({
   toolCalls: 0,
   done: false,
 });
+
+type RefusalGate = 'step' | 'tool' | 'delegation' | 'budget';
+
+const SAFE_ATTRIBUTE_CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const SPAN_ERROR_CODE = /^E_[A-Z0-9_]+$/;
+
+/** Codes become span/log attributes only when they fit the closed shape. */
+function attributeCode(code: string | null | undefined): string | null {
+  return typeof code === 'string' && SAFE_ATTRIBUTE_CODE.test(code) ? code : null;
+}
+
+function errorCodeAttribute(code: string | null | undefined): TelemetryAttributes {
+  const safe = attributeCode(code);
+  return safe === null ? {} : { 'operon.error_code': safe };
+}
+
+function spanErrorCode(code: string | null): string {
+  return code !== null && SPAN_ERROR_CODE.test(code) ? code : 'E_RUN_FAILED';
+}
+
+function effectToolName(effect: Record<string, unknown>): string {
+  const name = effect.type === 'tool' ? effect.tool : effect.ref;
+  return typeof name === 'string' && SAFE_ATTRIBUTE_CODE.test(name) ? name : 'unknown';
+}
+
+function gateCategory(
+  gate: 'budget' | 'policy' | 'approval' | 'verdict',
+  effect: Record<string, unknown> | null,
+): RefusalGate {
+  if (gate === 'budget') return 'budget';
+  return effect !== null && (effect.type === 'tool' || effect.type === 'run') ? 'tool' : 'step';
+}
 
 interface ForkMemoryRequest {
   readonly query: string;
@@ -569,6 +625,7 @@ function finish(
  */
 export function createAgentHost(options: unknown): AgentHostRuntime {
   const config = parseConfig(options);
+  const obs: Observability = createObservability({ hooks: config.hooks, telemetry: config.telemetry });
   const delegateCache = new Map<string, ParsedDelegateResult>();
   const commitSeen = new Map<string, { ok: true; replayed: boolean; position: number; digest: string }>();
   const limitsForGates = {
@@ -586,18 +643,37 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
     return parseDelegateResult(raw);
   };
 
-  const run = async (runOptions: unknown = {}): Promise<AgentHostOutcome> => {
-    if (!isPlainObject(runOptions)) configFail('run options must be an object');
-    const unknown = Object.keys(runOptions).filter((key) => key !== 'program' && key !== 'state');
-    if (unknown.length > 0) configFail('run options have unknown fields', { unknown });
-    const programOption = runOptions.program;
-    if (programOption !== undefined && programOption !== null && !isProgram(programOption)) {
-      configFail('program must be null or a compiled program');
+  const memoryIds: ObservabilityIds = { runId: config.runId };
+
+  const recallWithObservability = async (
+    runtime: MemoryRuntime,
+    request: unknown,
+    ids: ObservabilityIds,
+  ): Promise<MemoryRecallOutcome> => {
+    obs.event('memory.recall.before', { 'operon.memory.op': 'recall' }, ids);
+    let outcome: MemoryRecallOutcome;
+    try {
+      outcome = await runtime.recall(request);
+    } catch (error) {
+      obs.metric('operon.memory.operations', 1, { 'operon.memory.op': 'recall', 'operon.outcome': 'error' });
+      obs.event('memory.recall.after', { 'operon.memory.op': 'recall', 'operon.outcome': 'error' }, ids);
+      throw error;
     }
-    const program = programOption === undefined ? config.program : (programOption as CompiledProgram | null);
+    const outcomeName = outcome.ok ? 'ok' : 'error';
+    obs.metric('operon.memory.operations', 1, { 'operon.memory.op': 'recall', 'operon.outcome': outcomeName });
+    obs.event('memory.recall.after', {
+      'operon.memory.op': 'recall', 'operon.outcome': outcomeName, ...errorCodeAttribute(outcome.ok ? null : outcome.code),
+    }, ids);
+    return outcome;
+  };
+
+  const runLoop = async (
+    program: CompiledProgram | null,
+    initialState: LoopState,
+    ids: ObservabilityIds,
+  ): Promise<AgentHostOutcome> => {
     const instructions = program === null ? [] : program.instructions;
-    let state = (runOptions.state === undefined ? emptyState() : runOptions.state) as LoopState;
-    if (!isPlainObject(state)) configFail('state must be an object');
+    let state = initialState;
     let journal: AgentHostAuthority = Object.freeze({ position: 0, digest: HOST_GENESIS });
     // The authority sequence is the server's own monotonic journal, not the
     // browser's local step counter: a run may commit local steps the server
@@ -614,10 +690,19 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
       const pc = state.pc;
       const step = instructions[pc]!;
       const stepDigest = hash(step);
+      const stepAttributes: TelemetryAttributes = {
+        'operon.step.index': pc,
+        'operon.step.kind': attributeCode(step.kind) ?? 'unknown',
+      };
+      obs.event('agent.step.before', stepAttributes, ids);
       const interpreted = interpretStep(state, step, program);
       if (interpreted.fault !== null) {
+        obs.event('agent.step.after', {
+          ...stepAttributes, 'operon.outcome': 'error', 'operon.error_code': interpreted.fault,
+        }, ids);
         return finish(false, 'failed', interpreted.fault, interpreted.state, trace, journal, delegated, commits);
       }
+      obs.event('agent.gate.before', stepAttributes, ids);
       const gates = runGates({
         state: interpreted.state,
         effect: interpreted.effect as Record<string, unknown>,
@@ -625,16 +710,33 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
         policy: config.policy,
       });
       if (!gates.ok) {
+        const refusal = gates.first!;
+        obs.metric('operon.agent.gate.refusals', 1, {
+          'operon.gate': gateCategory(refusal.gate, interpreted.effect as Record<string, unknown>),
+          'operon.error_code': refusal.code,
+        });
+        const refusedAttributes: TelemetryAttributes = {
+          ...stepAttributes, 'operon.outcome': 'refused', 'operon.error_code': refusal.code,
+        };
+        obs.event('agent.gate.after', refusedAttributes, ids);
+        obs.event('agent.step.after', refusedAttributes, ids);
         return finish(false, 'refused', gates.first!.code, interpreted.state, trace, journal, delegated, commits);
       }
+      obs.event('agent.gate.after', { ...stepAttributes, 'operon.outcome': 'ok' }, ids);
       const effect = interpreted.effect as Record<string, unknown>;
       if (effect.type === 'fork') {
         const parsed = parseForkEffect(effect);
         if (!parsed.ok) {
+          obs.event('agent.step.after', {
+            ...stepAttributes, 'operon.outcome': 'error', 'operon.error_code': parsed.code,
+          }, ids);
           return finish(false, 'failed', parsed.code, interpreted.state, trace, journal, delegated, commits);
         }
         const fork = parsed.value;
         if (fork.cost.needsMemory && config.memory === null) {
+          obs.event('agent.step.after', {
+            ...stepAttributes, 'operon.outcome': 'error', 'operon.error_code': HOST_ERRORS.FORK_MEMORY,
+          }, ids);
           return finish(false, 'failed', HOST_ERRORS.FORK_MEMORY, interpreted.state, trace, journal, delegated, commits);
         }
         const branchGates = runGates({
@@ -645,18 +747,44 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
           limits: limitsForGates,
         });
         if (!branchGates.ok) {
+          const refusal = branchGates.first!;
+          obs.metric('operon.agent.gate.refusals', 1, {
+            'operon.gate': gateCategory(refusal.gate, null), 'operon.error_code': refusal.code,
+          });
+          const refusedAttributes: TelemetryAttributes = {
+            ...stepAttributes, 'operon.outcome': 'refused', 'operon.error_code': refusal.code,
+          };
+          obs.event('agent.gate.after', refusedAttributes, ids);
+          obs.event('agent.step.after', refusedAttributes, ids);
           return finish(false, 'refused', branchGates.first!.code, interpreted.state, trace, journal, delegated, commits);
         }
         if (config.limits.maxDelegations !== undefined
           && delegated + fork.cost.delegations > config.limits.maxDelegations) {
+          obs.metric('operon.agent.gate.refusals', 1, {
+            'operon.gate': 'delegation', 'operon.error_code': HOST_ERRORS.DELEGATION_BUDGET,
+          });
+          obs.event('agent.step.after', {
+            ...stepAttributes, 'operon.outcome': 'refused', 'operon.error_code': HOST_ERRORS.DELEGATION_BUDGET,
+          }, ids);
           return finish(false, 'refused', HOST_ERRORS.DELEGATION_BUDGET, interpreted.state, trace, journal, delegated, commits);
         }
+        let deniedEffect: Record<string, unknown> | null = null;
         if (config.policy !== null) {
           for (const nestedEffect of nestedForkEffects(fork)) {
             if (!config.policy.allow(nestedEffect)) {
-              return finish(false, 'refused', 'E_GATE_POLICY', interpreted.state, trace, journal, delegated, commits);
+              deniedEffect = nestedEffect;
+              break;
             }
           }
+        }
+        if (deniedEffect !== null) {
+          obs.metric('operon.agent.gate.refusals', 1, {
+            'operon.gate': gateCategory('policy', deniedEffect), 'operon.error_code': 'E_GATE_POLICY',
+          });
+          obs.event('agent.step.after', {
+            ...stepAttributes, 'operon.outcome': 'refused', 'operon.error_code': 'E_GATE_POLICY',
+          }, ids);
+          return finish(false, 'refused', 'E_GATE_POLICY', interpreted.state, trace, journal, delegated, commits);
         }
         const floor = authorityFloor;
         const nextDelegated = delegated + fork.cost.delegations;
@@ -667,14 +795,14 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
           if (config.onEvent !== null) config.onEvent(event);
         };
 
-        const recallMemory = (request: ForkMemoryRequest): Promise<MemoryRecallOutcome | null> => Promise.resolve()
-          .then(() => (memoryRuntime as MemoryRuntime).recall(request))
-          .catch((): MemoryRecallOutcome => Object.freeze({
-            ok: false as const,
-            degraded: true as const,
-            code: MEMORY_ERRORS.PROVIDER_FAILED,
-            cause: null,
-          }));
+        const recallMemory = (request: ForkMemoryRequest): Promise<MemoryRecallOutcome | null> => recallWithObservability(
+          memoryRuntime as MemoryRuntime, request, ids,
+        ).catch((): MemoryRecallOutcome => Object.freeze({
+          ok: false as const,
+          degraded: true as const,
+          code: MEMORY_ERRORS.PROVIDER_FAILED,
+          cause: null,
+        }));
 
         const dispatchRemote = async (
           forkPath: readonly string[],
@@ -906,6 +1034,9 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
           const authority = receipt.result.authority ?? null;
           if (authority === null) continue;
           if (authority.position < floor) {
+            obs.event('agent.step.after', {
+              ...stepAttributes, 'operon.outcome': 'error', 'operon.error_code': HOST_ERRORS.AUTHORITY_STALE,
+            }, ids);
             return finish(false, 'failed', HOST_ERRORS.AUTHORITY_STALE, interpreted.state, trace, journal, nextDelegated, commits);
           }
           if (maxAuthority === null || authority.position > maxAuthority.position) maxAuthority = authority;
@@ -913,6 +1044,11 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
         const partialJournal = maxAuthority ?? journal;
         for (const receipt of receipts) {
           if (!receipt.result.ok) {
+            obs.event('agent.step.after', {
+              ...stepAttributes,
+              'operon.outcome': 'error',
+              'operon.error_code': attributeCode(receipt.result.code) ?? HOST_ERRORS.DELEGATE_FAILED,
+            }, ids);
             return finish(false, 'failed', receipt.result.code, interpreted.state, trace, partialJournal, nextDelegated, commits);
           }
         }
@@ -951,6 +1087,7 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
         }));
         delegated = nextDelegated;
         state = nextState;
+        obs.event('agent.step.after', { ...stepAttributes, 'operon.outcome': 'done' }, ids);
         continue;
       }
       const routed = effect.type === 'tool' || effect.type === 'run' ? 'delegated' : 'local';
@@ -958,15 +1095,54 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
       let authority: AgentHostAuthority | null = null;
       let opId: string | null = null;
       if (routed === 'delegated') {
+        const toolAttributes: TelemetryAttributes = {
+          'operon.tool.name': effectToolName(effect),
+          'operon.tool.source': 'gateway',
+        };
+        const verdict = obs.veto('agent.tool.before', toolAttributes, ids);
+        if (!verdict.allow) {
+          obs.metric('operon.agent.gate.refusals', 1, {
+            'operon.gate': 'tool', 'operon.error_code': verdict.code,
+          });
+          const refusedAttributes: TelemetryAttributes = {
+            ...stepAttributes, 'operon.outcome': 'refused', 'operon.error_code': verdict.code,
+          };
+          obs.event('agent.tool.after', { ...toolAttributes, 'operon.outcome': 'refused' }, ids);
+          obs.event('agent.step.after', refusedAttributes, ids);
+          return finish(false, 'refused', verdict.code, interpreted.state, trace, journal, delegated, commits);
+        }
         if (config.limits.maxDelegations !== undefined && delegated >= config.limits.maxDelegations) {
+          obs.metric('operon.agent.gate.refusals', 1, {
+            'operon.gate': 'delegation', 'operon.error_code': HOST_ERRORS.DELEGATION_BUDGET,
+          });
+          obs.event('agent.step.after', {
+            ...stepAttributes, 'operon.outcome': 'refused', 'operon.error_code': HOST_ERRORS.DELEGATION_BUDGET,
+          }, ids);
           return finish(false, 'refused', HOST_ERRORS.DELEGATION_BUDGET, interpreted.state, trace, journal, delegated, commits);
         }
         delegated += 1;
         opId = hash({ runId: config.runId, pc, stepDigest });
         const cached = delegateCache.get(opId);
+        const delegateStartedAt = obs.now();
         const result = cached ?? await invokeDelegate({ opId, runId: config.runId, pc, step, effect });
+        const delegateSeconds = Math.max(0, obs.now() - delegateStartedAt) / 1000;
         if (cached === undefined) delegateCache.set(opId, result);
+        const toolOutcome = result.ok ? 'ok' : 'error';
+        obs.metric('operon.tool.calls', 1, { 'operon.tool.source': 'gateway', 'operon.outcome': toolOutcome });
+        obs.metric('operon.tool.duration', delegateSeconds, {
+          'operon.tool.source': 'gateway', 'operon.outcome': toolOutcome,
+        });
+        obs.event('agent.tool.after', {
+          ...toolAttributes,
+          'operon.outcome': toolOutcome,
+          ...errorCodeAttribute(result.ok ? null : result.code),
+        }, ids);
         if (!result.ok) {
+          obs.event('agent.step.after', {
+            ...stepAttributes,
+            'operon.outcome': 'error',
+            'operon.error_code': attributeCode(result.code) ?? HOST_ERRORS.DELEGATE_FAILED,
+          }, ids);
           return finish(false, 'failed', result.code, interpreted.state, trace, journal, delegated, commits);
         }
         value = result.value ?? null;
@@ -989,6 +1165,9 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
       let entryAuthority: AgentHostAuthority | null = null;
       if (authority !== null) {
         if (authority.position < authorityFloor) {
+          obs.event('agent.step.after', {
+            ...stepAttributes, 'operon.outcome': 'error', 'operon.error_code': HOST_ERRORS.AUTHORITY_STALE,
+          }, ids);
           return finish(false, 'failed', HOST_ERRORS.AUTHORITY_STALE, nextState, trace, journal, delegated, commits);
         }
         entryAuthority = authority;
@@ -1009,8 +1188,75 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
         authority: entryAuthority,
       }));
       state = nextState;
+      obs.event('agent.step.after', { ...stepAttributes, 'operon.outcome': 'done' }, ids);
     }
     return finish(true, 'completed', null, state, trace, journal, delegated, commits);
+  };
+
+  const run = async (runOptions: unknown = {}): Promise<AgentHostOutcome> => {
+    if (!isPlainObject(runOptions)) configFail('run options must be an object');
+    const unknown = Object.keys(runOptions).filter((key) => key !== 'program' && key !== 'state');
+    if (unknown.length > 0) configFail('run options have unknown fields', { unknown });
+    const programOption = runOptions.program;
+    if (programOption !== undefined && programOption !== null && !isProgram(programOption)) {
+      configFail('program must be null or a compiled program');
+    }
+    const program = programOption === undefined ? config.program : (programOption as CompiledProgram | null);
+    const initial = runOptions.state === undefined ? emptyState() : runOptions.state;
+    if (!isPlainObject(initial)) configFail('state must be an object');
+    const startedAt = obs.now();
+    const traceId = obs.telemetry.traceId();
+    const spanId = obs.telemetry.spanId();
+    const ids: ObservabilityIds = { runId: config.runId, traceId, spanId };
+    obs.event('agent.run.before', { 'operon.run.kind': 'agent.host' }, ids);
+    const outcome = await runLoop(program, initial as unknown as LoopState, ids);
+    const outcomeName = outcome.status === 'completed' ? 'done' : outcome.status === 'refused' ? 'refused' : 'error';
+    const runAttributes: TelemetryAttributes = {
+      'operon.agent.outcome': outcomeName, ...errorCodeAttribute(outcome.code),
+    };
+    obs.metric('operon.agent.steps', outcome.counts.steps, { 'operon.agent.outcome': outcomeName });
+    obs.span({
+      kind: 'span',
+      traceId,
+      spanId,
+      parentSpanId: null,
+      name: 'operon.run',
+      spanKind: 'internal',
+      startEpochMs: startedAt,
+      durationMs: Math.max(0, obs.now() - startedAt),
+      status: outcome.ok ? 'ok' : 'error',
+      ...(outcome.ok ? {} : { errorCode: spanErrorCode(outcome.code) }),
+      attributes: { 'operon.surface': 'agent', 'operon.run.kind': 'agent.host', ...errorCodeAttribute(outcome.code) },
+    });
+    obs.event('agent.run.after', runAttributes, ids);
+    return outcome;
+  };
+
+  const proposeWithObservability = async (input: unknown): Promise<MemoryProposeOutcome | null> => {
+    const runtime = config.memory;
+    if (runtime === null) return null;
+    const verdict = obs.veto('memory.propose.before', { 'operon.memory.op': 'propose' }, memoryIds);
+    if (!verdict.allow) {
+      obs.metric('operon.memory.operations', 1, { 'operon.memory.op': 'propose', 'operon.outcome': 'error' });
+      obs.event('memory.propose.after', {
+        'operon.memory.op': 'propose', 'operon.outcome': 'refused', ...errorCodeAttribute(verdict.code),
+      }, memoryIds);
+      return Object.freeze({ ok: false, degraded: true, code: verdict.code, cause: 'hook-denied' });
+    }
+    let outcome: MemoryProposeOutcome;
+    try {
+      outcome = await runtime.propose(input);
+    } catch (error) {
+      obs.metric('operon.memory.operations', 1, { 'operon.memory.op': 'propose', 'operon.outcome': 'error' });
+      obs.event('memory.propose.after', { 'operon.memory.op': 'propose', 'operon.outcome': 'error' }, memoryIds);
+      throw error;
+    }
+    const outcomeName = outcome.ok ? 'ok' : 'error';
+    obs.metric('operon.memory.operations', 1, { 'operon.memory.op': 'propose', 'operon.outcome': outcomeName });
+    obs.event('memory.propose.after', {
+      'operon.memory.op': 'propose', 'operon.outcome': outcomeName, ...errorCodeAttribute(outcome.ok ? null : outcome.code),
+    }, memoryIds);
+    return outcome;
   };
 
   return Object.freeze({
@@ -1019,10 +1265,8 @@ export function createAgentHost(options: unknown): AgentHostRuntime {
     hasMemory: config.memory !== null,
     run,
     recall: async (input: unknown): Promise<MemoryRecallOutcome | null> => (
-      config.memory === null ? null : config.memory.recall(input)
+      config.memory === null ? null : recallWithObservability(config.memory, input, memoryIds)
     ),
-    propose: async (input: unknown): Promise<MemoryProposeOutcome | null> => (
-      config.memory === null ? null : config.memory.propose(input)
-    ),
+    propose: proposeWithObservability,
   });
 }

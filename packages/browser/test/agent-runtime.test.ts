@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agent as __agent } from '@agentix-e/operon-runtime';
+import { agent as __agent, observability as __observability } from '@agentix-e/operon-runtime';
 const { AgentHostError, HOST_ERRORS } = __agent;
 type AgentHostDelegateRequest = __agent.AgentHostDelegateRequest;
 type CompiledProgram = __agent.CompiledProgram;
@@ -64,6 +64,25 @@ test('a runtime without memory runs the local loop and delegates server-authorit
   assert.equal(outcome.counts.delegated, 1);
   assert.equal(requests.length, 1);
   assert.deepEqual(outcome.state.values, { s0: 'local', 'step.1': { answer: 4 } });
+});
+
+test('pipeline hooks and telemetry ports pass through to the browser agent host', async () => {
+  const hooks = __observability.createPipelineHooks();
+  const seen: string[] = [];
+  hooks.observe('*', (event: { node: string }) => { seen.push(event.node); });
+  const records: Array<{ name?: string }> = [];
+  const port = {
+    contract: 'operon.telemetry.port/1' as const,
+    emit(list: readonly { name?: string }[]) { records.push(...list); },
+  };
+  const runtime = createBrowserAgentRuntime({
+    runId: 'run-observable', program, delegate, hooks, telemetry: port,
+  });
+  const outcome = await runtime.run();
+  assert.equal(outcome.status, 'completed');
+  assert.equal(seen.includes('agent.run.before'), true);
+  assert.equal(seen.includes('agent.tool.before'), true);
+  assert.equal(records.some((record) => record.name === 'operon.agent.steps'), true);
 });
 
 test('memory is nearest-first and proposals stay in the browser store', async () => {
