@@ -471,3 +471,15 @@ Why it is safe and cheap:
 - **Conservative matching.** Only whitespace/case drift and free-text word reordering are repaired; JSON-shaped values are never reordered, short strings are ignored, and anything that matches two recorded values is left alone.
 - **Deterministic and local.** No network, no model, no clock: the same result strings and the same call text always produce the same repair, and the repair count is exposed through `stats()`.
 - **Visible repairs.** `stats()` reports `{observed, recorded, matched, repaired}` so a host can log how often the model drifted, and `reset()` starts a new task.
+
+## 19. Turn tool-choice policy: never open a turn with no action
+
+A host that lets the model answer a user turn in prose without calling any tool gets a turn that did nothing. `turnToolChoice(policy, stepInTurn)` from the runtime agent surface says when to force a call:
+
+```js
+const forced = turnToolChoice('first_step_required', step); // 'required' on step 0, null after
+const toolChoice = forced ?? 'auto';
+```
+
+- `inherit` never overrides the host's choice; `first_step_required` forces `required` only on the first request of each user turn, so the turn cannot end empty while later steps stay free to stop.
+- The decision is a pure function of the policy and the zero-based step index, so a replayed call log reproduces it exactly.

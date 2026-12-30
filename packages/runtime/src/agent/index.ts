@@ -16,6 +16,7 @@
 // Host:      createAgentHost, AgentHostError, HOST_ERRORS, HOST_GENESIS
 // Turn:      createToolTurnGuard, AGENT_TOOL_TURN_GUIDANCE, TOOL_TURN_VERDICT_CODES
 // Fidelity:  createToolValueLedger, TOOL_VALUE_REPAIR_MIN_LENGTH
+// Policy:    turnToolChoice, TURN_TOOL_CHOICE_POLICIES
 
 export { createAgent, createWorker, AgentConfigError } from './assembly.js';
 export {
@@ -37,6 +38,8 @@ export type {
   ToolTurnCall, ToolTurnVerdict, ToolTurnGuardOptions, ToolTurnGuardStats, ToolTurnGuard,
 } from './tool-turn.js';
 export { createToolValueLedger, TOOL_VALUE_REPAIR_MIN_LENGTH } from './tool-fidelity.js';
+export { turnToolChoice, TURN_TOOL_CHOICE_POLICIES } from './turn-policy.js';
+export type { TurnToolChoicePolicy } from './turn-policy.js';
 export type {
   ToolValueLedger, ToolValueLedgerOptions, ToolValueLedgerStats,
 } from './tool-fidelity.js';

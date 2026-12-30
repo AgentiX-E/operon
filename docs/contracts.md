@@ -240,3 +240,14 @@ Operon's credential boundary is a product invariant, not a deployment convention
 - **F5 — wiring.** The BFCL multi-turn arm exposes `toolFidelity: 'off' | 'enforce'` (`BFCL_MULTI_TURN_TOOL_FIDELITY_MODES`). Under `enforce` the arm records every executed tool result, repairs the string leaves of each decoded call's arguments before dispatch (so the recorded step, the conversation and the evaluator all see the repaired call), counts hits in `fidelityRepairs`, and reports `toolFidelity` and `fidelityRepairs`. The option is `off` by default and pinned in `benchmarks/runner-config.json`.
 
 **Verification.** `packages/runtime/test/agent/tool-fidelity.test.ts` (8 cases covering constants, option validation, JSON and bare-text observation, whitespace/case and reordered matching, ambiguity, JSON-shaped rejection, quote and escape encoding on both sides, and reset); `benchmarks/bfcl/test/apiskill-bfcl-multi-turn-run.test.ts` covers the arm option (a re-quoted argument passes only under `enforce`). Full gate: `npm run check` and `npm run coverage`.
+
+## 21. Turn tool-choice policy (`turnToolChoice`)
+
+`packages/runtime/src/agent/turn-policy.ts` (runtime agent surface) answers whether a host loop should force `tool_choice: 'required'` on one request of a user turn. A turn that opens with plain prose and no call is a silent dead end; forcing `required` on every request would never let the model stop.
+
+- **P1 — policies.** `TURN_TOOL_CHOICE_POLICIES` is a frozen tuple `['inherit', 'first_step_required']`.
+- **P2 — verdict.** `turnToolChoice(policy, stepInTurn)` returns `'required'` when `policy` is `first_step_required` and the zero-based `stepInTurn` is 0, and `null` otherwise (pass the host's own choice). `inherit` always returns `null`.
+- **P3 — validation.** An unknown policy throws `TypeError('turn tool-choice policy must be one of inherit, first_step_required')`; a step index that is not a non-negative integer throws `TypeError('turn step index must be a non-negative integer')`.
+- **P4 — wiring.** The BFCL multi-turn arm option `toolChoicePolicy: 'off' | 'first_step_required'` maps `off` to `inherit` and calls `turnToolChoice(policy, count)` per request, so the first request of every user turn carries `required` and later steps stay `auto`; the report carries `toolChoicePolicy`.
+
+**Verification.** `packages/runtime/test/agent/turn-policy.test.ts` (3 cases: frozen policies, per-step verdicts, invalid inputs) and the multi-turn arm suite (`first_step_required` asserts the `required, auto, required, auto` request sequence; `off` asserts four `auto` requests).

@@ -22,7 +22,7 @@ const { API_SKILL_ERRORS, TOOL_CHOICES, toolCallArgumentText } = __skills;
 type ToolCallMessage = __skills.ToolCallMessage;
 type ToolCallStats = __skills.ToolCallStats;
 import { agent as __agent } from '@agentix-e/operon-runtime';
-const { AGENT_TOOL_TURN_GUIDANCE, createToolTurnGuard, createToolValueLedger } = __agent;
+const { AGENT_TOOL_TURN_GUIDANCE, createToolTurnGuard, createToolValueLedger, turnToolChoice } = __agent;
 type ToolValueLedger = __agent.ToolValueLedger;
 import { deepFreeze, inputError, isObject } from './support.js';
 import { createHash } from 'node:crypto';
@@ -616,10 +616,12 @@ async function scoreItem(
     const steps: RecordedStep[] = [];
     let count = 0;
     let nudged = false;
-    let firstStep = config.toolChoicePolicy === 'first_step_required';
     for (;;) {
-      const stepBase = firstStep ? { ...requestBase, toolChoice: 'required' as const } : requestBase;
-      firstStep = false;
+      const forced = turnToolChoice(
+        config.toolChoicePolicy === 'first_step_required' ? 'first_step_required' : 'inherit',
+        count,
+      );
+      const stepBase = forced === null ? requestBase : { ...requestBase, toolChoice: forced };
       let response = normalizeResponse(
         await config.client.call({ ...stepBase, messages: [...messages], tools: functions }),
       );
