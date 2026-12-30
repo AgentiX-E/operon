@@ -453,3 +453,21 @@ Why it is safe and cheap:
 - **Opt-in per tool.** Read-only tools that may legitimately repeat (a clock, a quota probe) are listed in `repeatableTools` and are never blocked.
 - **The model is told why.** The denial message is fed back as the tool result, and `AGENT_TOOL_TURN_GUIDANCE` states the same rules up front if a host wants the model to avoid them without a refusal: call only when needed, ask instead of guessing a missing required parameter, finish in dependency order, reuse tool values verbatim, do not repeat a success, change arguments after a failure.
 - **No hidden state.** `stats()` exposes `{inspected, recorded, blocked, failures}` for your own accounting, and `reset()` starts a fresh turn or task.
+
+## 18. Value fidelity: putting back a value the model re-quoted
+
+A model that re-types a string it saw in a tool result (a file body, a message, an identifier) loses information: line breaks collapse, words swap, case drifts. `createToolValueLedger` from the runtime agent surface remembers the exact strings tools returned so the host can restore one unambiguously:
+
+```js
+const ledger = createToolValueLedger();
+const result = await runTool(tool, args);
+ledger.observe(result);                 // remembers every string the result carries
+
+const dispatch = ledger.repairText(callString); // re-quotes inside call arguments are repaired
+```
+
+Why it is safe and cheap:
+
+- **Conservative matching.** Only whitespace/case drift and free-text word reordering are repaired; JSON-shaped values are never reordered, short strings are ignored, and anything that matches two recorded values is left alone.
+- **Deterministic and local.** No network, no model, no clock: the same result strings and the same call text always produce the same repair, and the repair count is exposed through `stats()`.
+- **Visible repairs.** `stats()` reports `{observed, recorded, matched, repaired}` so a host can log how often the model drifted, and `reset()` starts a new task.
