@@ -15,7 +15,6 @@ export const QUERY_EXCERPT_SEPARATOR = '\n...\n';
 const TERM_PATTERN = /[\p{L}\p{N}]{3,}/gu;
 
 function headCap(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
   return `${text.slice(0, maxChars)}\n[truncated ${text.length - maxChars} characters]`;
 }
 
@@ -77,7 +76,6 @@ export function extractRelevantExcerpt(text: string, query: string, maxChars: nu
       );
       passage = passage.slice(start, start + passageBudget).trim();
     }
-    if (passage.length === 0) continue;
     selected.push({ index: candidate.index, text: passage });
     remaining -= passage.length + separatorCost;
   }

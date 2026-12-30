@@ -37,8 +37,8 @@ test('relevant passages are ranked, ordered by document position and budgeted', 
   const excerpt = extractRelevantExcerpt(text, 'capital Zenda', 220);
   const blocks = excerpt.slice(0, excerpt.lastIndexOf('\n[excerpted')).split(QUERY_EXCERPT_SEPARATOR);
   assert.equal(blocks.length, 2);
-  assert.ok(blocks[0].includes('low detail'), 'earlier selected passage stays first');
-  assert.ok(blocks[1].includes('Ruritania'));
+  assert.ok(blocks[0]!.includes('low detail'), 'earlier selected passage stays first');
+  assert.ok(blocks[1]!.includes('Ruritania'));
   assert.match(excerpt, /\[excerpted from \d+ characters: 2 passages\]$/);
 });
 
@@ -61,6 +61,15 @@ test('separator cost stops selection when remaining budget is too small', () => 
   const excerpt = extractRelevantExcerpt(text, 'alpha beta', budget);
   assert.equal(excerpt.includes('beta'), false);
   assert.match(excerpt, /: 1 passages\]$/);
+});
+
+test('repeated query terms are counted once', () => {
+  const first = `alpha ${'filler '.repeat(30)}`.trim();
+  const second = `beta ${'more '.repeat(30)}`.trim();
+  const text = `${first}\n${second}`;
+  const once = extractRelevantExcerpt(text, 'alpha beta', 120);
+  const repeated = extractRelevantExcerpt(text, 'alpha ALPHA beta Beta', 120);
+  assert.equal(repeated, once);
 });
 
 test('query excerpt rejects malformed arguments', () => {

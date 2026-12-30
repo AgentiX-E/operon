@@ -80,6 +80,13 @@ test('wait accounts for max of spacing and cooldown', async () => {
   assert.equal(pacer.stats().cooldownWaits, 0);
 });
 
+test('default sleep paces a repeated host with a fixed clock', async () => {
+  const pacer = createHostPoliteness({ minIntervalMs: 10, now: () => 5000 });
+  assert.equal(await pacer.wait('default.example'), 0);
+  assert.equal(await pacer.wait('default.example'), 10);
+  assert.equal(pacer.stats().waits, 1);
+});
+
 test('host politeness rejects malformed configuration and hosts', async () => {
   assert.throws(() => createHostPoliteness(null), /needs an options object/);
   assert.throws(() => createHostPoliteness([]), /needs an options object/);
