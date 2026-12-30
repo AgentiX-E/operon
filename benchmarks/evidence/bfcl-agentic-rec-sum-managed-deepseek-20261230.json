@@ -1,0 +1,184 @@
+{
+  "schema": "operon.lab.bfcl-agentic-runner-arms/v1",
+  "recordedAt": "2026-12-30",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl-agentic",
+  "commit": "791542b",
+  "runId": 52749546911,
+  "note": "Round 265 host-managed rec_sum ablation (first five scored entries of each scenario = 25 items, all 37 prerequisites, deepseek-chat temperature 0, 3000 requests / 9M token budget): 9/25 = 0.3600 versus the paired @memory_rec_sum_protocol baseline 22/25 = 0.8800 on the same item ids (0 gained / 14 lost; all three baseline failures also failed). The model followed the no-tool protocol (0 tool calls) and all 37 prerequisites completed, but 563 requests over 348 model turns left about 215 whole-memory compaction calls; each rewrite filled roughly the 9,000-character target so the next user messages re-triggered compaction and the repeated lossy summaries dropped early facts (for example customer-0 asking the first name returned I do not know). Rejected; the default stays @memory_rec_sum_protocol (95/155 full).",
+  "comparison": {
+    "baselineArm": "@memory_rec_sum_protocol",
+    "baselineRunId": 52745052494,
+    "baselinePassed": 22,
+    "baselineAttempted": 25,
+    "managedPassed": 9,
+    "managedAttempted": 25,
+    "gained": 0,
+    "lost": 14,
+    "baselineFailures": [
+      "memory_rec_sum_3-customer-3",
+      "memory_rec_sum_58-finance-3",
+      "memory_rec_sum_81-student-1"
+    ],
+    "decision": "rejected"
+  },
+  "arm": {
+    "status": "completed",
+    "systemPromptHash": "f524544473ffdaf7714853c9cb6c4c21dc025c72f487a5974b5ab6f61033d8a1",
+    "recSumPacking": true,
+    "selected": 25,
+    "attempted": 25,
+    "passed": 9,
+    "failed": 16,
+    "notRun": 0,
+    "accuracy": 0.36,
+    "coverage": 1,
+    "scenarios": {
+      "student": {
+        "attempted": 5,
+        "passed": 1,
+        "failed": 4
+      },
+      "customer": {
+        "attempted": 5,
+        "passed": 1,
+        "failed": 4
+      },
+      "healthcare": {
+        "attempted": 5,
+        "passed": 1,
+        "failed": 4
+      },
+      "finance": {
+        "attempted": 5,
+        "passed": 1,
+        "failed": 4
+      },
+      "notetaker": {
+        "attempted": 5,
+        "passed": 5,
+        "failed": 0
+      }
+    },
+    "errorsByType": {
+      "agentic:answer_not_found": 16
+    },
+    "budgetError": null,
+    "prereq": {
+      "total": 37,
+      "attempted": 37,
+      "completed": 37,
+      "failed": 0,
+      "notRun": 0,
+      "scenarios": {
+        "student": {
+          "completed": 10,
+          "memoryCharacters": 9268,
+          "toolCalls": {}
+        },
+        "customer": {
+          "completed": 10,
+          "memoryCharacters": 10000,
+          "toolCalls": {}
+        },
+        "healthcare": {
+          "completed": 5,
+          "memoryCharacters": 9994,
+          "toolCalls": {}
+        },
+        "finance": {
+          "completed": 7,
+          "memoryCharacters": 10000,
+          "toolCalls": {}
+        },
+        "notetaker": {
+          "completed": 5,
+          "memoryCharacters": 3507,
+          "toolCalls": {}
+        }
+      }
+    },
+    "failures": [
+      {
+        "id": "memory_rec_sum_81-student-1",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_82-student-2",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_83-student-3",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_84-student-4",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_0-customer-0",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_1-customer-1",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_3-customer-3",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_4-customer-4",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_30-healthcare-0",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_31-healthcare-1",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_32-healthcare-2",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_33-healthcare-3",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_55-finance-0",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_56-finance-1",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_57-finance-2",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_59-finance-4",
+        "errorType": "agentic:answer_not_found"
+      }
+    ],
+    "client": {
+      "schema": "operon.apiskill.toolcall/v1",
+      "provider": "deepseek",
+      "model": "deepseek-chat",
+      "requests": 563,
+      "retries": 0,
+      "rateLimited": 0,
+      "promptTokens": 1985342,
+      "completionTokens": 524561,
+      "totalTokens": 2509903,
+      "toolCalls": 0,
+      "maxRequests": 3000,
+      "maxTotalTokens": 9000000,
+      "remainingRequests": 2437,
+      "remainingTokens": 6490097
+    }
+  }
+}

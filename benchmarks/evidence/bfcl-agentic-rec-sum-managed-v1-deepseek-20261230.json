@@ -1,0 +1,107 @@
+{
+  "schema": "operon.lab.bfcl-agentic-runner-arms/v1",
+  "recordedAt": "2026-12-30",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl-agentic",
+  "commit": "97a553e",
+  "runId": 52745048816,
+  "note": "Round 265 negative evidence: the first host-managed rec_sum protocol required a memory_retrieve round trip before each answer and left memory_retrieve to the store. Each retrieve returned the full 10,000-character memory into the conversation history, so the 25-item run exhausted the 9,000,000-token budget during prerequisites after 650 requests (8,600,639 prompt + 406,432 completion tokens; student and customer prerequisites completed with memory at the 10,000-character cap, healthcare 2/5, finance/notetaker 0 prerequisites, 0 scored entries). Fixed by instructing the model to answer from the memory printed in the system prompt and answering all memory tool calls with a short host status.",
+  "arm": {
+    "status": "completed",
+    "systemPromptHash": "b034f571b621223c7d2c4e09f001a1814ba69b478ee6931569d439908a8943b9",
+    "recSumPacking": true,
+    "selected": 25,
+    "attempted": 0,
+    "passed": 0,
+    "failed": 0,
+    "notRun": 25,
+    "accuracy": null,
+    "coverage": 0,
+    "scenarios": {
+      "student": {
+        "attempted": 0,
+        "passed": 0,
+        "failed": 0
+      },
+      "customer": {
+        "attempted": 0,
+        "passed": 0,
+        "failed": 0
+      },
+      "healthcare": {
+        "attempted": 0,
+        "passed": 0,
+        "failed": 0
+      },
+      "finance": {
+        "attempted": 0,
+        "passed": 0,
+        "failed": 0
+      },
+      "notetaker": {
+        "attempted": 0,
+        "passed": 0,
+        "failed": 0
+      }
+    },
+    "errorsByType": {},
+    "budgetError": "tool call token budget of 9000000 is exhausted",
+    "prereq": {
+      "total": 37,
+      "attempted": 22,
+      "completed": 22,
+      "failed": 0,
+      "notRun": 15,
+      "scenarios": {
+        "student": {
+          "completed": 10,
+          "memoryCharacters": 10000,
+          "toolCalls": {
+            "memory_retrieve": 127
+          }
+        },
+        "customer": {
+          "completed": 10,
+          "memoryCharacters": 10000,
+          "toolCalls": {
+            "memory_retrieve": 112
+          }
+        },
+        "healthcare": {
+          "completed": 2,
+          "memoryCharacters": 9510,
+          "toolCalls": {
+            "memory_retrieve": 19
+          }
+        },
+        "finance": {
+          "completed": 0,
+          "memoryCharacters": 0,
+          "toolCalls": {}
+        },
+        "notetaker": {
+          "completed": 0,
+          "memoryCharacters": 0,
+          "toolCalls": {}
+        }
+      }
+    },
+    "failures": [],
+    "client": {
+      "schema": "operon.apiskill.toolcall/v1",
+      "provider": "deepseek",
+      "model": "deepseek-chat",
+      "requests": 650,
+      "retries": 0,
+      "rateLimited": 0,
+      "promptTokens": 8600639,
+      "completionTokens": 406432,
+      "totalTokens": 9007071,
+      "toolCalls": 263,
+      "maxRequests": 3000,
+      "maxTotalTokens": 9000000,
+      "remainingRequests": 2350,
+      "remainingTokens": 0
+    }
+  }
+}

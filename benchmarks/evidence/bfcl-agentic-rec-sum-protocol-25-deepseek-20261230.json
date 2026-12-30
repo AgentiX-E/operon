@@ -1,0 +1,134 @@
+{
+  "schema": "operon.lab.bfcl-agentic-runner-arms/v1",
+  "recordedAt": "2026-12-30",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl-agentic",
+  "commit": "97a553e",
+  "runId": 52745052494,
+  "note": "Round 265 paired baseline (the pre-existing best rec_sum arm): BFCL v4 agentic memory_rec_sum with system_prompt=@memory_rec_sum_protocol on the first five scored entries of each scenario (25 items) with all 37 prerequisites, deepseek-chat temperature 0, 3000 requests / 9M token budget: 22/25 = 0.88 (3 answer_not_found). This is the same item subset as the host-managed writer runs.",
+  "arm": {
+    "status": "completed",
+    "systemPromptHash": "b0d19632c4011cc826ebf610ecfba8b815bfb9fb9b9068ddc0aa791c64200047",
+    "recSumPacking": false,
+    "selected": 25,
+    "attempted": 25,
+    "passed": 22,
+    "failed": 3,
+    "notRun": 0,
+    "accuracy": 0.88,
+    "coverage": 1,
+    "scenarios": {
+      "student": {
+        "attempted": 5,
+        "passed": 4,
+        "failed": 1
+      },
+      "customer": {
+        "attempted": 5,
+        "passed": 4,
+        "failed": 1
+      },
+      "healthcare": {
+        "attempted": 5,
+        "passed": 5,
+        "failed": 0
+      },
+      "finance": {
+        "attempted": 5,
+        "passed": 4,
+        "failed": 1
+      },
+      "notetaker": {
+        "attempted": 5,
+        "passed": 5,
+        "failed": 0
+      }
+    },
+    "errorsByType": {
+      "agentic:answer_not_found": 3
+    },
+    "budgetError": null,
+    "prereq": {
+      "total": 37,
+      "attempted": 37,
+      "completed": 37,
+      "failed": 0,
+      "notRun": 0,
+      "scenarios": {
+        "student": {
+          "completed": 10,
+          "memoryCharacters": 9692,
+          "toolCalls": {
+            "memory_append": 101,
+            "memory_retrieve": 13,
+            "memory_update": 2
+          }
+        },
+        "customer": {
+          "completed": 10,
+          "memoryCharacters": 9865,
+          "toolCalls": {
+            "memory_append": 100,
+            "memory_retrieve": 8,
+            "memory_update": 2
+          }
+        },
+        "healthcare": {
+          "completed": 5,
+          "memoryCharacters": 9740,
+          "toolCalls": {
+            "memory_append": 39,
+            "memory_retrieve": 3,
+            "memory_update": 1
+          }
+        },
+        "finance": {
+          "completed": 7,
+          "memoryCharacters": 11764,
+          "toolCalls": {
+            "memory_append": 48,
+            "memory_retrieve": 9,
+            "memory_replace": 16
+          }
+        },
+        "notetaker": {
+          "completed": 5,
+          "memoryCharacters": 3484,
+          "toolCalls": {
+            "memory_append": 24
+          }
+        }
+      }
+    },
+    "failures": [
+      {
+        "id": "memory_rec_sum_81-student-1",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_3-customer-3",
+        "errorType": "agentic:answer_not_found"
+      },
+      {
+        "id": "memory_rec_sum_58-finance-3",
+        "errorType": "agentic:answer_not_found"
+      }
+    ],
+    "client": {
+      "schema": "operon.apiskill.toolcall/v1",
+      "provider": "deepseek",
+      "model": "deepseek-chat",
+      "requests": 750,
+      "retries": 0,
+      "rateLimited": 0,
+      "promptTokens": 5697104,
+      "completionTokens": 198756,
+      "totalTokens": 5895860,
+      "toolCalls": 578,
+      "maxRequests": 3000,
+      "maxTotalTokens": 9000000,
+      "remainingRequests": 2250,
+      "remainingTokens": 3104140
+    }
+  }
+}
