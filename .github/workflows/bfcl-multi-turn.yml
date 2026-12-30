@@ -69,6 +69,11 @@ on:
         required: false
         default: 'off'
         type: string
+      tool_choice_policy:
+        description: 'Tool-choice policy: off (default) or first_step_required (force tool_choice=required on the first request of every user turn)'
+        required: false
+        default: 'off'
+        type: string
       tool_fidelity:
         description: 'Product value-fidelity repair: off (default) or enforce (exact observed tool values replace noisy re-quotes before dispatch)'
         required: false
@@ -154,6 +159,7 @@ jobs:
           OPERON_BFCL_COMPLETION_GUARD: ${{ inputs.completion_guard }}
           OPERON_BFCL_TOOL_TURN_GUARD: ${{ inputs.tool_turn_guard }}
           OPERON_BFCL_TOOL_FIDELITY: ${{ inputs.tool_fidelity }}
+          OPERON_BFCL_TOOL_CHOICE_POLICY: ${{ inputs.tool_choice_policy }}
         run: node scripts/bfcl-multi-turn-benchmark.mjs --out bfcl-multi-turn-report.json
 
       - name: Publish benchmark summary

@@ -131,6 +131,14 @@ export type BfclToolTurnGuardMode = 'off' | 'enforce' | 'turn';
  */
 export type BfclToolFidelityMode = 'off' | 'enforce';
 
+/**
+ * Tool-choice policy for the multi-turn arm: `off` passes `toolChoice` to
+ * every request; `first_step_required` forces `tool_choice: 'required'` on the
+ * first request of every user turn only, so a turn can never end without a
+ * call while the rest of the turn keeps `auto` (and can therefore stop).
+ */
+export type BfclToolChoicePolicy = 'off' | 'first_step_required';
+
 /** Per-item arm outcome with the token delta spent on that item. */
 export interface BfclMultiTurnItemOutcome {
   readonly id: string;
@@ -165,6 +173,7 @@ export interface BfclMultiTurnArmReport {
   guardBlocked: number;
   toolFidelity: BfclToolFidelityMode;
   fidelityRepairs: number;
+  toolChoicePolicy: BfclToolChoicePolicy;
   budgetError: string | null;
   systemPromptHash: string | null;
   toolChoice: BfclToolChoice | null;

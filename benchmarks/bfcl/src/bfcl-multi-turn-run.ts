@@ -33,7 +33,7 @@ import { parsePyJson, pyRepr } from './py-runtime.js';
 
 import type {
   BfclCategoryRunStats, BfclCompletionGuardMode, BfclHoldoutPromptMode, BfclMultiTurnArmReport,
-  BfclToolTurnGuardMode, BfclToolFidelityMode,
+  BfclToolTurnGuardMode, BfclToolFidelityMode, BfclToolChoicePolicy,
   BfclMultiTurnCategory, BfclMultiTurnEvaluation, BfclMultiTurnItemOutcome, BfclMultiTurnRunItem,
 } from './types.js';
 
@@ -51,6 +51,9 @@ export const BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES: readonly BfclToolTurnGuardMo
 ]);
 export const BFCL_MULTI_TURN_TOOL_FIDELITY_MODES: readonly BfclToolFidelityMode[] = Object.freeze([
   'off', 'enforce',
+]);
+export const BFCL_MULTI_TURN_TOOL_CHOICE_POLICIES: readonly BfclToolChoicePolicy[] = Object.freeze([
+  'off', 'first_step_required',
 ]);
 export const BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT =
   'Check the original request again. If it still needs tool calls you have not made yet, '
@@ -130,6 +133,7 @@ interface BfclMultiTurnRunConfig {
   completionGuard: BfclCompletionGuardMode;
   toolTurnGuard: BfclToolTurnGuardMode;
   toolFidelity: BfclToolFidelityMode;
+  toolChoicePolicy: BfclToolChoicePolicy;
 }
 
 interface MultiTurnItemResult {
@@ -167,6 +171,10 @@ function isToolTurnGuardMode(value: string): value is BfclToolTurnGuardMode {
 
 function isToolFidelityMode(value: string): value is BfclToolFidelityMode {
   return BFCL_MULTI_TURN_TOOL_FIDELITY_MODES.some((mode) => mode === value);
+}
+
+function isToolChoicePolicy(value: string): value is BfclToolChoicePolicy {
+  return BFCL_MULTI_TURN_TOOL_CHOICE_POLICIES.some((policy) => policy === value);
 }
 
 function isToolCallClient(value: unknown): value is BfclMultiTurnRunClient {
@@ -399,6 +407,14 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     }
     toolFidelity = value;
   }
+  let toolChoicePolicy: BfclToolChoicePolicy = 'off';
+  if (options.toolChoicePolicy !== undefined) {
+    const value = options.toolChoicePolicy;
+    if (typeof value !== 'string' || !isToolChoicePolicy(value)) {
+      throw inputError(`toolChoicePolicy must be one of ${BFCL_MULTI_TURN_TOOL_CHOICE_POLICIES.join(', ')}`);
+    }
+    toolChoicePolicy = value;
+  }
   return {
     client: rawClient,
     categories,
@@ -412,6 +428,7 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     completionGuard,
     toolTurnGuard,
     toolFidelity,
+    toolChoicePolicy,
   };
 }
 
@@ -599,9 +616,12 @@ async function scoreItem(
     const steps: RecordedStep[] = [];
     let count = 0;
     let nudged = false;
+    let firstStep = config.toolChoicePolicy === 'first_step_required';
     for (;;) {
+      const stepBase = firstStep ? { ...requestBase, toolChoice: 'required' as const } : requestBase;
+      firstStep = false;
       let response = normalizeResponse(
-        await config.client.call({ ...requestBase, messages: [...messages], tools: functions }),
+        await config.client.call({ ...stepBase, messages: [...messages], tools: functions }),
       );
       if (response.calls.length === 0 && config.completionGuard === 'nudge' && !nudged) {
         nudged = true;
@@ -795,6 +815,7 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
     guardBlocked,
     toolFidelity: config.toolFidelity,
     fidelityRepairs,
+    toolChoicePolicy: config.toolChoicePolicy,
     budgetError,
     systemPromptHash: config.systemPrompt === null
       ? null : createHash('sha256').update(config.systemPrompt, 'utf8').digest('hex'),

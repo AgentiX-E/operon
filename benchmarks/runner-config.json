@@ -152,7 +152,8 @@
       "tool_choice": "",
       "timeout_ms": "45000",
       "tool_turn_guard": "off",
-      "tool_fidelity": "off"
+      "tool_fidelity": "off",
+      "tool_choice_policy": "off"
     },
     "judge-paired.yml": {},
     "bfcl-agentic.yml": {
