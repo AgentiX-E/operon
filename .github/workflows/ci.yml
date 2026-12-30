@@ -46,7 +46,7 @@ jobs:
       - run: node scripts/packaging-repro.mjs > /dev/null
       - name: Check type declarations parse
         run: |
-          node -e "const fs=require('fs'); for (const p of ['packages/specs/dist/index.d.ts','packages/runtime/dist/index.d.ts','packages/runtime/dist/browser.d.ts','packages/browser/dist/index.d.ts','packages/node/dist/index.d.ts','packages/cluster/dist/index.d.ts','packages/federation/dist/index.d.ts','packages/playground/dist/index.d.ts']) { const t=fs.readFileSync(p,'utf8'); if (!t.includes('export')) { console.error('empty declarations', p); process.exit(1); } }"
+          node -e "const fs=require('fs'); for (const p of ['packages/specs/dist/index.d.ts','packages/runtime/dist/index.d.ts','packages/runtime/dist/browser.d.ts','packages/browser/dist/index.d.ts','packages/node/dist/index.d.ts','packages/cluster/dist/index.d.ts','packages/federation/dist/index.d.ts','packages/playground/dist/index.d.ts','packages/otel/dist/index.d.ts','packages/otel/dist/sdk.d.ts']) { const t=fs.readFileSync(p,'utf8'); if (!t.includes('export')) { console.error('empty declarations', p); process.exit(1); } }"
 
   cortex-memory:
     runs-on: ubuntu-latest

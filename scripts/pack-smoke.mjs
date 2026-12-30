@@ -77,7 +77,7 @@ try {
         failOn(pkg, `bin ${name} target ${relative} is not executable`);
       }
     }
-    if (manifest.private !== true && binPaths.length === 0 && pkg !== 'playground' && pkg !== 'specs') {
+    if (manifest.private !== true && binPaths.length === 0 && pkg !== 'playground' && pkg !== 'specs' && pkg !== 'otel') {
       failOn(pkg, 'public runtime package must declare a bin');
     }
 

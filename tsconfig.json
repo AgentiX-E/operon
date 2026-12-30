@@ -23,6 +23,9 @@
       "path": "./packages/playground"
     },
     {
+      "path": "./packages/otel"
+    },
+    {
       "path": "./benchmarks/bfcl"
     },
     {

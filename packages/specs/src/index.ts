@@ -3841,3 +3841,711 @@ export function proposerPlan(
     prune: pruneSet(state.history),
   };
 }
+
+// ── Telemetry: internal traces, metrics and logs (operon.telemetry/1) ─────
+//
+// The internal record model is the source of truth. It carries the OTel data
+// model shape so an adapter can project it, but nothing here depends on a
+// telemetry SDK: a host injects a TelemetryPort and `@agentix-e/operon-otel`
+// projects records to OTLP or to an SDK. Records are immutable values.
+
+export const TELEMETRY_CONTRACT = 'operon.telemetry.port/1' as const;
+export const TELEMETRY_SCHEMA = 'operon.telemetry/1' as const;
+
+export type TelemetryScalar = string | number | boolean;
+export type TelemetryAttributes = Readonly<Record<string, TelemetryScalar>>;
+
+export const TELEMETRY_SPAN_KINDS = Object.freeze(['internal', 'server', 'client'] as const);
+export type TelemetrySpanKind = (typeof TELEMETRY_SPAN_KINDS)[number];
+
+export const TELEMETRY_LOG_LEVELS = Object.freeze(['debug', 'info', 'warn', 'error'] as const);
+export type TelemetryLogLevel = (typeof TELEMETRY_LOG_LEVELS)[number];
+
+export const TELEMETRY_LIMITS = Object.freeze({
+  maxAttributes: 16,
+  maxAttributeKeyLength: 64,
+  maxAttributeValueLength: 64,
+  maxTagKeyLength: 32,
+  maxTagValueLength: 64,
+  maxTags: 16,
+  maxSeriesPerMetric: 256,
+  maxLogBodyLength: 96,
+  maxReasonLength: 160,
+} as const);
+
+export const TELEMETRY_ERRORS = Object.freeze({
+  RECORD: 'E_TELEMETRY_RECORD',
+  METRIC: 'E_TELEMETRY_METRIC',
+  ATTRIBUTE: 'E_TELEMETRY_ATTRIBUTE',
+  TAG: 'E_TELEMETRY_TAG',
+  TRACEPARENT: 'E_TELEMETRY_TRACEPARENT',
+} as const);
+
+export interface TelemetryInstrument {
+  readonly type: 'counter' | 'histogram';
+  readonly unit: string;
+  readonly attributes: readonly string[];
+  readonly values?: Readonly<Record<string, readonly string[]>>;
+}
+
+function instrument(
+  type: 'counter' | 'histogram',
+  unit: string,
+  attributes: readonly string[],
+  values?: Readonly<Record<string, readonly string[]>>,
+): TelemetryInstrument {
+  const spec: Record<string, unknown> = { type, unit, attributes: Object.freeze([...attributes]) };
+  if (values !== undefined) spec.values = Object.freeze({ ...values });
+  return Object.freeze(spec) as unknown as TelemetryInstrument;
+}
+
+const OUTCOME_OK = Object.freeze(['ok', 'error'] as const);
+const PURPOSE = 'operon.purpose';
+
+export const TELEMETRY_INSTRUMENTS: Readonly<Record<string, TelemetryInstrument>> = Object.freeze({
+  'gen_ai.client.token.usage': instrument('histogram', '{token}',
+    ['gen_ai.provider.name', 'gen_ai.request.model', 'gen_ai.token.type', PURPOSE],
+    { 'gen_ai.token.type': ['input', 'output'] }),
+  'gen_ai.client.operation.duration': instrument('histogram', 's',
+    ['gen_ai.provider.name', 'gen_ai.request.model', PURPOSE]),
+  'operon.llm.requests': instrument('counter', '{request}', [PURPOSE, 'operon.outcome'], { 'operon.outcome': OUTCOME_OK }),
+  'operon.llm.retries': instrument('counter', '{retry}', [PURPOSE, 'operon.reason'], { 'operon.reason': ['429', '5xx', 'timeout'] }),
+  'operon.llm.rate_limited': instrument('counter', '{retry}', [PURPOSE, 'operon.reason'], { 'operon.reason': ['429', '5xx', 'timeout'] }),
+  'operon.validation.failures': instrument('counter', '{failure}',
+    ['operon.validation.kind', 'operon.validation.code'],
+    { 'operon.validation.kind': ['verdict_parse', 'planner_repair', 'tool_args', 'skill_edit', 'schema', 'evidence'] }),
+  'operon.agent.steps': instrument('histogram', '{step}', ['operon.agent.outcome'],
+    { 'operon.agent.outcome': ['done', 'refused', 'error'] }),
+  'operon.agent.gate.refusals': instrument('counter', '{refusal}', ['operon.gate', 'operon.error_code'],
+    { 'operon.gate': ['step', 'tool', 'delegation', 'budget'] }),
+  'operon.tool.calls': instrument('counter', '{call}', ['operon.tool.source', 'operon.outcome'],
+    { 'operon.tool.source': ['oak', 'sandbox', 'gateway'], 'operon.outcome': OUTCOME_OK }),
+  'operon.tool.duration': instrument('histogram', 's', ['operon.tool.source', 'operon.outcome'],
+    { 'operon.tool.source': ['oak', 'sandbox', 'gateway'], 'operon.outcome': OUTCOME_OK }),
+  'operon.sandbox.runs': instrument('counter', '{run}', ['operon.provider', 'operon.outcome'],
+    { 'operon.outcome': OUTCOME_OK }),
+  'operon.memory.operations': instrument('counter', '{op}', ['operon.memory.op', 'operon.outcome'],
+    { 'operon.memory.op': ['recall', 'propose'], 'operon.outcome': OUTCOME_OK }),
+  'operon.learning.operations': instrument('counter', '{op}', ['operon.learning.op', 'operon.outcome'],
+    { 'operon.learning.op': ['recall', 'record', 'distill'], 'operon.outcome': OUTCOME_OK }),
+  'operon.skill.refine.rounds': instrument('counter', '{round}', ['operon.skill.outcome'],
+    { 'operon.skill.outcome': ['improved', 'tie', 'rejected'] }),
+  'operon.workflow.nodes': instrument('histogram', '{node}', ['operon.workflow.outcome'], { 'operon.workflow.outcome': OUTCOME_OK }),
+  'operon.hooks.errors': instrument('counter', '{error}', ['operon.hook.node', 'operon.hook.kind'],
+    { 'operon.hook.kind': ['observer', 'interceptor'] }),
+  'operon.telemetry.dropped': instrument('counter', '{record}', ['operon.reason'],
+    { 'operon.reason': ['cardinality', 'invalid', 'redacted', 'export'] }),
+});
+
+export const TELEMETRY_METRIC_NAMES = Object.freeze(Object.keys(TELEMETRY_INSTRUMENTS));
+
+export const TELEMETRY_SCOPE_KEYS = Object.freeze(['tenant_tier', 'workload_class'] as const);
+export type TelemetryScopeKey = (typeof TELEMETRY_SCOPE_KEYS)[number];
+
+// Request identity and user/query text belong on spans and logs, never on a
+// metric dimension: they explode series cardinality and leak user content.
+export const TELEMETRY_FORBIDDEN_METRIC_KEYS = Object.freeze([
+  'operon.run_id', 'operon.session_id', 'operon.trace_id', 'operon.request_id', 'operon.user_id', 'operon.query',
+  'run_id', 'session_id', 'trace_id', 'request_id', 'user_id', 'query',
+] as const);
+
+export interface TelemetrySpan {
+  readonly kind: 'span';
+  readonly traceId: string;
+  readonly spanId: string;
+  readonly parentSpanId: string | null;
+  readonly name: string;
+  readonly spanKind: TelemetrySpanKind;
+  readonly startEpochMs: number;
+  readonly durationMs: number;
+  readonly traceStartEpochMs?: number;
+  readonly status: 'ok' | 'error';
+  readonly errorCode?: string;
+  readonly attributes?: TelemetryAttributes;
+}
+
+export interface TelemetryMetric {
+  readonly kind: 'metric';
+  readonly name: string;
+  readonly type: 'counter' | 'histogram';
+  readonly value: number;
+  readonly unit?: string;
+  readonly attributes: TelemetryAttributes;
+}
+
+export interface TelemetryLog {
+  readonly kind: 'log';
+  readonly epochMs: number;
+  readonly level: TelemetryLogLevel;
+  readonly body: string;
+  readonly traceId?: string;
+  readonly spanId?: string;
+  readonly attributes?: TelemetryAttributes;
+}
+
+export type TelemetryRecord = TelemetrySpan | TelemetryMetric | TelemetryLog;
+
+export interface TelemetryPort {
+  readonly contract: typeof TELEMETRY_CONTRACT;
+  emit(records: readonly TelemetryRecord[]): void;
+  flush?(): Promise<void>;
+  shutdown?(): Promise<void>;
+}
+
+export type TelemetryValidation =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly code: string; readonly reason: string };
+
+export interface TelemetryTagValidation {
+  readonly ok: true;
+  readonly tags: TelemetryAttributes;
+}
+
+export interface TelemetryTagRejection {
+  readonly ok: false;
+  readonly code: typeof TELEMETRY_ERRORS.TAG;
+  readonly reason: string;
+}
+
+export interface TelemetryRedaction {
+  readonly attributes: TelemetryAttributes;
+  readonly redacted: number;
+}
+
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
+const CREDENTIAL_SHAPED = /(?:sk-[A-Za-z0-9_-]{12,}|github_pat_[A-Za-z0-9_]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{12,}|Bearer\s+\S{12,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,})/;
+const ATTRIBUTE_KEY = /^[a-z][a-z0-9_.]{0,63}$/;
+const TAG_KEY = /^[a-z][a-z0-9_]{0,31}$/;
+const SPAN_NAME = /^(?:operon|gen_ai)\.[a-z0-9][a-z0-9_.]*$/;
+const HEX32 = /^[0-9a-f]{32}$/;
+const HEX16 = /^[0-9a-f]{16}$/;
+const ERROR_CODE = /^E_[A-Z0-9_]+$/;
+const ZERO_TRACE = '00000000000000000000000000000000';
+const ZERO_SPAN = '0000000000000000';
+
+function telemetryTraceId(value: unknown): boolean {
+  return typeof value === 'string' && HEX32.test(value) && value !== ZERO_TRACE;
+}
+
+function telemetrySpanId(value: unknown): boolean {
+  return typeof value === 'string' && HEX16.test(value) && value !== ZERO_SPAN;
+}
+
+function telemetryScalarProblem(value: unknown): string | null {
+  if (typeof value === 'string') {
+    if (value.length === 0) return 'empty';
+    if (value.length > TELEMETRY_LIMITS.maxAttributeValueLength) return 'too-long';
+    if (CONTROL_CHARACTER.test(value)) return 'control-character';
+    if (CREDENTIAL_SHAPED.test(value)) return 'credential-shaped';
+    return null;
+  }
+  if (typeof value === 'number') return Number.isFinite(value) ? null : 'non-finite';
+  if (typeof value === 'boolean') return null;
+  return 'not-scalar';
+}
+
+export type TelemetryAttributeValidation =
+  | { readonly ok: true; readonly attributes: TelemetryAttributes }
+  | { readonly ok: false; readonly code: string; readonly reason: string };
+
+/** Validate a plain attribute bag for spans, logs, hooks and learning ports. */
+export function validateTelemetryAttributes(value: unknown): TelemetryAttributeValidation {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return { ok: false, code: TELEMETRY_ERRORS.ATTRIBUTE, reason: 'not-object' };
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length > TELEMETRY_LIMITS.maxAttributes) {
+    return { ok: false, code: TELEMETRY_ERRORS.ATTRIBUTE, reason: 'too-many' };
+  }
+  const attributes: Record<string, TelemetryScalar> = {};
+  for (const key of keys) {
+    if (!ATTRIBUTE_KEY.test(key)) {
+      return { ok: false, code: TELEMETRY_ERRORS.ATTRIBUTE, reason: `bad-key:${key}` };
+    }
+    const problem = telemetryScalarProblem(record[key]);
+    if (problem !== null) {
+      return { ok: false, code: TELEMETRY_ERRORS.ATTRIBUTE, reason: `${problem}:${key}` };
+    }
+    attributes[key] = record[key] as TelemetryScalar;
+  }
+  return { ok: true, attributes: Object.freeze(attributes) };
+}
+
+/** Validate host static tags: string values only, bounded, never credential shaped. */
+export function validateTelemetryTags(value: unknown): TelemetryTagValidation | TelemetryTagRejection {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return { ok: false, code: TELEMETRY_ERRORS.TAG, reason: 'not-object' };
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length > TELEMETRY_LIMITS.maxTags) {
+    return { ok: false, code: TELEMETRY_ERRORS.TAG, reason: 'too-many' };
+  }
+  const tags: Record<string, string> = {};
+  for (const key of keys) {
+    if (!TAG_KEY.test(key)) {
+      return { ok: false, code: TELEMETRY_ERRORS.TAG, reason: `bad-key:${key}` };
+    }
+    const tag = record[key];
+    if (typeof tag !== 'string') {
+      return { ok: false, code: TELEMETRY_ERRORS.TAG, reason: `not-string:${key}` };
+    }
+    if (tag.length === 0 || tag.length > TELEMETRY_LIMITS.maxTagValueLength) {
+      return { ok: false, code: TELEMETRY_ERRORS.TAG, reason: `length:${key}` };
+    }
+    if (CONTROL_CHARACTER.test(tag)) {
+      return { ok: false, code: TELEMETRY_ERRORS.TAG, reason: `control-character:${key}` };
+    }
+    if (CREDENTIAL_SHAPED.test(tag)) {
+      return { ok: false, code: TELEMETRY_ERRORS.TAG, reason: `credential-shaped:${key}` };
+    }
+    tags[key] = tag;
+  }
+  return { ok: true, tags: Object.freeze(tags) };
+}
+
+const REDACTED_VALUE = '<redacted>';
+const CREDENTIAL_KEY = /^(?:authorization|cookie|credentials?|password|passwd|secret|token|api[-_]?key|x-api-key|x-auth-token|.*[_-](?:secret|token|password|api_key|apikey))$/i;
+
+/**
+ * Total, deterministic redaction: credential-shaped keys and values are
+ * replaced, control characters are stripped and long values are truncated.
+ * `redacted` counts the entries that changed so the caller can emit
+ * `operon.telemetry.dropped{reason="redacted"}` without touching the record.
+ */
+export function redactTelemetryAttributes(value: unknown): TelemetryRedaction {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return { attributes: Object.freeze({}), redacted: 0 };
+  }
+  const record = value as Record<string, unknown>;
+  const attributes: Record<string, TelemetryScalar> = {};
+  let redacted = 0;
+  for (const [key, entry] of Object.entries(record)) {
+    if (CREDENTIAL_KEY.test(key)) {
+      attributes[key] = REDACTED_VALUE;
+      redacted += 1;
+      continue;
+    }
+    if (typeof entry === 'string') {
+      let next = entry.replace(new RegExp(CONTROL_CHARACTER.source, 'g'), '');
+      if (CREDENTIAL_SHAPED.test(next)) next = REDACTED_VALUE;
+      if (next.length > TELEMETRY_LIMITS.maxAttributeValueLength) next = next.slice(0, TELEMETRY_LIMITS.maxAttributeValueLength);
+      if (next !== entry) redacted += 1;
+      attributes[key] = next;
+      continue;
+    }
+    if (typeof entry === 'number') {
+      attributes[key] = Number.isFinite(entry) ? entry : 0;
+      if (!Number.isFinite(entry)) redacted += 1;
+      continue;
+    }
+    if (typeof entry === 'boolean') {
+      attributes[key] = entry;
+      continue;
+    }
+    attributes[key] = REDACTED_VALUE;
+    redacted += 1;
+  }
+  return { attributes: Object.freeze(attributes), redacted };
+}
+
+function metricAttributeProblem(key: string, value: TelemetryScalar, spec: TelemetryInstrument): string | null {
+  const allowed = spec.attributes.includes(key)
+    || (key.startsWith('operon.host.') && TAG_KEY.test(key.slice('operon.host.'.length)))
+    || (key.startsWith('operon.scope.')
+      && (TELEMETRY_SCOPE_KEYS as readonly string[]).includes(key.slice('operon.scope.'.length)));
+  if (!allowed) {
+    if ((TELEMETRY_FORBIDDEN_METRIC_KEYS as readonly string[]).includes(key)) return `high-cardinality:${key}`;
+    return `unregistered:${key}`;
+  }
+  const allowedValues = spec.values?.[key];
+  if (allowedValues !== undefined) {
+    if (typeof value !== 'string' || !allowedValues.includes(value)) return `invalid-value:${key}`;
+  }
+  return null;
+}
+
+function metricProblem(record: Record<string, unknown>): string | null {
+  const name = record.name;
+  if (typeof name !== 'string' || !(name in TELEMETRY_INSTRUMENTS)) return 'metric-name';
+  const spec = TELEMETRY_INSTRUMENTS[name] as TelemetryInstrument;
+  if (record.type !== spec.type) return 'metric-type';
+  if (record.unit !== undefined && record.unit !== spec.unit) return 'metric-unit';
+  if (typeof record.value !== 'number' || !Number.isFinite(record.value) || record.value < 0) return 'metric-value';
+  if (record.attributes === null || typeof record.attributes !== 'object' || Array.isArray(record.attributes)) {
+    return 'metric-attributes';
+  }
+  const attributes = record.attributes as Record<string, unknown>;
+  for (const key of spec.attributes) {
+    if (!(key in attributes)) return `missing-attribute:${key}`;
+  }
+  for (const [key, value] of Object.entries(attributes)) {
+    const scalarProblem = telemetryScalarProblem(value);
+    if (scalarProblem !== null) return `${scalarProblem}:${key}`;
+    const dimProblem = metricAttributeProblem(key, value as TelemetryScalar, spec);
+    if (dimProblem !== null) return dimProblem;
+  }
+  return null;
+}
+
+function spanProblem(record: Record<string, unknown>): string | null {
+  if (!(TELEMETRY_SPAN_KINDS as readonly unknown[]).includes(record.spanKind)) return 'span-kind';
+  if (typeof record.name !== 'string' || !SPAN_NAME.test(record.name)) return 'span-name';
+  if (!telemetryTraceId(record.traceId)) return 'trace-id';
+  if (!telemetrySpanId(record.spanId)) return 'span-id';
+  if (record.parentSpanId !== null && !telemetrySpanId(record.parentSpanId)) return 'parent-span-id';
+  if (!Number.isSafeInteger(record.startEpochMs) || (record.startEpochMs as number) < 0) return 'start-epoch';
+  if (typeof record.durationMs !== 'number' || !Number.isFinite(record.durationMs) || record.durationMs < 0) return 'duration';
+  if (record.traceStartEpochMs !== undefined
+    && (!Number.isSafeInteger(record.traceStartEpochMs) || (record.traceStartEpochMs as number) < 0)) {
+    return 'trace-start-epoch';
+  }
+  if (record.status !== 'ok' && record.status !== 'error') return 'status';
+  if (record.status === 'error' && (typeof record.errorCode !== 'string' || !ERROR_CODE.test(record.errorCode))) {
+    return 'error-code';
+  }
+  if (record.status === 'ok' && record.errorCode !== undefined) return 'unexpected-error-code';
+  if (record.attributes !== undefined) {
+    const checked = validateTelemetryAttributes(record.attributes);
+    if (!checked.ok) return `attributes:${checked.reason}`;
+  }
+  return null;
+}
+
+function logProblem(record: Record<string, unknown>): string | null {
+  if (!Number.isSafeInteger(record.epochMs) || (record.epochMs as number) < 0) return 'log-epoch';
+  if (!(TELEMETRY_LOG_LEVELS as readonly unknown[]).includes(record.level)) return 'log-level';
+  if (typeof record.body !== 'string' || record.body.length === 0) return 'log-body';
+  if (record.body.length > TELEMETRY_LIMITS.maxLogBodyLength) return 'log-body-too-long';
+  if (CONTROL_CHARACTER.test(record.body)) return 'log-body-control';
+  if (record.traceId !== undefined && !telemetryTraceId(record.traceId)) return 'trace-id';
+  if (record.spanId !== undefined) {
+    if (record.traceId === undefined) return 'span-without-trace';
+    if (!telemetrySpanId(record.spanId)) return 'span-id';
+  }
+  if (record.attributes !== undefined) {
+    const checked = validateTelemetryAttributes(record.attributes);
+    if (!checked.ok) return `attributes:${checked.reason}`;
+  }
+  return null;
+}
+
+/** Validate one internal record against the closed contract. Never throws. */
+export function validateTelemetryRecord(value: unknown): TelemetryValidation {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return { ok: false, code: TELEMETRY_ERRORS.RECORD, reason: 'not-object' };
+  }
+  const record = value as Record<string, unknown>;
+  if (record.kind === 'span') {
+    const problem = spanProblem(record);
+    return problem === null
+      ? { ok: true }
+      : { ok: false, code: TELEMETRY_ERRORS.RECORD, reason: problem };
+  }
+  if (record.kind === 'metric') {
+    const problem = metricProblem(record);
+    return problem === null
+      ? { ok: true }
+      : { ok: false, code: TELEMETRY_ERRORS.METRIC, reason: problem };
+  }
+  if (record.kind === 'log') {
+    const problem = logProblem(record);
+    return problem === null
+      ? { ok: true }
+      : { ok: false, code: TELEMETRY_ERRORS.RECORD, reason: problem };
+  }
+  return { ok: false, code: TELEMETRY_ERRORS.RECORD, reason: 'unknown-kind' };
+}
+
+// ── Pipeline hooks: observer and interceptor callbacks (operon.pipeline.hooks/1) ──
+
+export const PIPELINE_HOOKS_CONTRACT = 'operon.pipeline.hooks/1' as const;
+export const PIPELINE_HOOK_MODES = Object.freeze(['observer', 'interceptor'] as const);
+export type PipelineHookMode = (typeof PIPELINE_HOOK_MODES)[number];
+
+export const PIPELINE_NODES = Object.freeze([
+  'agent.run.before', 'agent.run.after',
+  'agent.step.before', 'agent.step.after',
+  'agent.tool.before', 'agent.tool.after',
+  'agent.llm.before', 'agent.llm.after',
+  'agent.gate.before', 'agent.gate.after',
+  'sandbox.run.before', 'sandbox.run.after',
+  'memory.recall.before', 'memory.recall.after',
+  'memory.propose.before', 'memory.propose.after',
+  'learning.recall.before', 'learning.recall.after',
+  'learning.record.before', 'learning.record.after',
+  'learning.feedback.before', 'learning.feedback.after',
+  'skill.refine.before', 'skill.refine.after',
+  'skill.evolution.before', 'skill.evolution.after',
+  'skill.review.before', 'skill.review.after',
+  'workflow.node.before', 'workflow.node.after',
+  'workflow.commit.before', 'workflow.commit.after',
+  'verdict.parsed',
+] as const);
+export type PipelineNode = (typeof PIPELINE_NODES)[number];
+
+export const VETO_PIPELINE_NODES = Object.freeze([
+  'agent.tool.before', 'agent.llm.before', 'sandbox.run.before', 'memory.propose.before',
+  'learning.feedback.before', 'workflow.node.before', 'skill.evolution.before', 'skill.review.before',
+] as const);
+export type VetoPipelineNode = (typeof VETO_PIPELINE_NODES)[number];
+
+export const PIPELINE_HOOK_ERRORS = Object.freeze({
+  HOOK_THREW: 'E_HOOK_THREW',
+  HOOK_INPUT: 'E_HOOK_INPUT',
+  HOOK_DENIED: 'E_HOOK_DENIED',
+} as const);
+
+export interface PipelineHookEvent {
+  readonly node: PipelineNode;
+  readonly atEpochMs: number;
+  readonly runId?: string;
+  readonly traceId?: string;
+  readonly spanId?: string;
+  readonly attributes: TelemetryAttributes;
+}
+
+export interface PipelineAllow {
+  readonly allow: true;
+}
+
+export interface PipelineRefuse {
+  readonly allow: false;
+  readonly code: string;
+  readonly reason?: string;
+}
+
+export type PipelineVerdict = PipelineAllow | PipelineRefuse;
+export type PipelineObserver = (event: PipelineHookEvent) => void;
+export type PipelineInterceptor = (event: PipelineHookEvent) => PipelineVerdict | undefined;
+
+export type PipelineVerdictValidation =
+  | { readonly ok: true; readonly verdict: PipelineVerdict }
+  | { readonly ok: false; readonly code: typeof PIPELINE_HOOK_ERRORS.HOOK_INPUT; readonly reason: string };
+
+export function isPipelineNode(value: unknown): value is PipelineNode {
+  return typeof value === 'string' && (PIPELINE_NODES as readonly string[]).includes(value);
+}
+
+export function isVetoPipelineNode(value: unknown): value is VetoPipelineNode {
+  return typeof value === 'string' && (VETO_PIPELINE_NODES as readonly string[]).includes(value);
+}
+
+/** Validate the event handed to a hook (payload is a redacted attribute bag). */
+export function validatePipelineHookEvent(value: unknown): TelemetryValidation {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return { ok: false, code: PIPELINE_HOOK_ERRORS.HOOK_INPUT, reason: 'not-object' };
+  }
+  const event = value as Record<string, unknown>;
+  if (!isPipelineNode(event.node)) return { ok: false, code: PIPELINE_HOOK_ERRORS.HOOK_INPUT, reason: 'node' };
+  if (!Number.isSafeInteger(event.atEpochMs) || (event.atEpochMs as number) < 0) {
+    return { ok: false, code: PIPELINE_HOOK_ERRORS.HOOK_INPUT, reason: 'at-epoch' };
+  }
+  if (event.runId !== undefined) {
+    if (typeof event.runId !== 'string' || event.runId.length === 0 || event.runId.length > 128
+      || CONTROL_CHARACTER.test(event.runId)) {
+      return { ok: false, code: PIPELINE_HOOK_ERRORS.HOOK_INPUT, reason: 'run-id' };
+    }
+  }
+  if (event.traceId !== undefined && !telemetryTraceId(event.traceId)) {
+    return { ok: false, code: PIPELINE_HOOK_ERRORS.HOOK_INPUT, reason: 'trace-id' };
+  }
+  if (event.spanId !== undefined && !telemetrySpanId(event.spanId)) {
+    return { ok: false, code: PIPELINE_HOOK_ERRORS.HOOK_INPUT, reason: 'span-id' };
+  }
+  const attributes = validateTelemetryAttributes(event.attributes);
+  if (!attributes.ok) return { ok: false, code: PIPELINE_HOOK_ERRORS.HOOK_INPUT, reason: `attributes:${attributes.reason}` };
+  return { ok: true };
+}
+
+/** `undefined` means allow: an interceptor only refuses by returning a verdict. */
+export function validatePipelineVerdict(value: unknown): PipelineVerdictValidation {
+  if (value === undefined) return { ok: true, verdict: Object.freeze({ allow: true }) };
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return { ok: false, code: PIPELINE_HOOK_ERRORS.HOOK_INPUT, reason: 'not-object' };
+  }
+  const verdict = value as Record<string, unknown>;
+  if (verdict.allow === true) return { ok: true, verdict: Object.freeze({ allow: true }) };
+  if (verdict.allow !== false) return { ok: false, code: PIPELINE_HOOK_ERRORS.HOOK_INPUT, reason: 'allow' };
+  if (typeof verdict.code !== 'string' || !ERROR_CODE.test(verdict.code)) {
+    return { ok: false, code: PIPELINE_HOOK_ERRORS.HOOK_INPUT, reason: 'code' };
+  }
+  if (verdict.reason !== undefined) {
+    if (typeof verdict.reason !== 'string' || verdict.reason.length > TELEMETRY_LIMITS.maxReasonLength
+      || CONTROL_CHARACTER.test(verdict.reason)) {
+      return { ok: false, code: PIPELINE_HOOK_ERRORS.HOOK_INPUT, reason: 'reason' };
+    }
+  }
+  const refusal: PipelineRefuse = verdict.reason === undefined
+    ? Object.freeze({ allow: false, code: verdict.code })
+    : Object.freeze({ allow: false, code: verdict.code, reason: verdict.reason });
+  return { ok: true, verdict: refusal };
+}
+
+// ── Learning port: feedback, recall and optional distillation (operon.learning.port/1) ──
+
+export const LEARNING_PORT_CONTRACT = 'operon.learning.port/1' as const;
+export const LEARNING_FEEDBACK_KINDS = Object.freeze(['rating', 'edit', 'outcome', 'clarify', 'abstain', 'preference'] as const);
+export type LearningFeedbackKind = (typeof LEARNING_FEEDBACK_KINDS)[number];
+export const LEARNING_OPERATIONS = Object.freeze(['recall', 'record', 'distill'] as const);
+export type LearningOperation = (typeof LEARNING_OPERATIONS)[number];
+
+export const LEARNING_LIMITS = Object.freeze({
+  recallLimitDefault: 5,
+  recallLimitMax: 20,
+  queryMaxChars: 2000,
+  textMaxChars: 4000,
+  taskIdMaxChars: 128,
+  examplesMax: 16,
+  valueMin: -1000,
+  valueMax: 1000,
+} as const);
+
+export const LEARNING_ERRORS = Object.freeze({
+  QUERY: 'E_LEARNING_QUERY',
+  RECORD: 'E_LEARNING_RECORD',
+  DISTILL: 'E_LEARNING_DISTILL',
+} as const);
+
+export interface LearningRecallQuery {
+  readonly query: string;
+  readonly taskId?: string;
+  readonly limit?: number;
+  readonly attributes?: TelemetryAttributes;
+}
+
+export interface LearningRecallItem {
+  readonly id: string;
+  readonly text: string;
+  readonly score?: number;
+  readonly kind?: string;
+}
+
+export interface LearningRecordInput {
+  readonly kind: LearningFeedbackKind;
+  readonly taskId: string;
+  readonly text?: string;
+  readonly value?: number;
+  readonly attributes?: TelemetryAttributes;
+}
+
+export interface LearningDistillInput {
+  readonly taskId: string;
+  readonly examples?: readonly string[];
+  readonly attributes?: TelemetryAttributes;
+}
+
+export interface LearningPort {
+  readonly contract: typeof LEARNING_PORT_CONTRACT;
+  recall(query: LearningRecallQuery): Promise<readonly LearningRecallItem[]> | readonly LearningRecallItem[];
+  record(input: LearningRecordInput): Promise<void> | void;
+  distill?(input: LearningDistillInput): Promise<unknown> | unknown;
+}
+
+export type LearningNormalization<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly code: string; readonly reason: string };
+
+function learningTextProblem(value: unknown, maxChars: number): string | null {
+  if (typeof value !== 'string' || value.trim().length === 0) return 'empty';
+  if (value.length > maxChars) return 'too-long';
+  if (CONTROL_CHARACTER.test(value)) return 'control-character';
+  return null;
+}
+
+function learningTaskIdProblem(value: unknown): string | null {
+  if (typeof value !== 'string' || value.trim().length === 0) return 'empty';
+  if (value.length > LEARNING_LIMITS.taskIdMaxChars) return 'too-long';
+  if (CONTROL_CHARACTER.test(value)) return 'control-character';
+  return null;
+}
+
+export function normalizeLearningRecallQuery(value: unknown): LearningNormalization<LearningRecallQuery> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return { ok: false, code: LEARNING_ERRORS.QUERY, reason: 'not-object' };
+  }
+  const record = value as Record<string, unknown>;
+  const textProblem = learningTextProblem(record.query, LEARNING_LIMITS.queryMaxChars);
+  if (textProblem !== null) return { ok: false, code: LEARNING_ERRORS.QUERY, reason: `query:${textProblem}` };
+  const query: Record<string, unknown> = { query: record.query };
+  if (record.taskId !== undefined) {
+    const taskProblem = learningTaskIdProblem(record.taskId);
+    if (taskProblem !== null) return { ok: false, code: LEARNING_ERRORS.QUERY, reason: `taskId:${taskProblem}` };
+    query.taskId = record.taskId;
+  }
+  if (record.limit !== undefined) {
+    if (!Number.isSafeInteger(record.limit) || (record.limit as number) < 1
+      || (record.limit as number) > LEARNING_LIMITS.recallLimitMax) {
+      return { ok: false, code: LEARNING_ERRORS.QUERY, reason: 'limit' };
+    }
+    query.limit = record.limit;
+  } else {
+    query.limit = LEARNING_LIMITS.recallLimitDefault;
+  }
+  if (record.attributes !== undefined) {
+    const attributes = validateTelemetryAttributes(record.attributes);
+    if (!attributes.ok) return { ok: false, code: LEARNING_ERRORS.QUERY, reason: `attributes:${attributes.reason}` };
+    query.attributes = attributes.attributes;
+  }
+  return { ok: true, value: Object.freeze(query) as unknown as LearningRecallQuery };
+}
+
+export function normalizeLearningRecordInput(value: unknown): LearningNormalization<LearningRecordInput> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return { ok: false, code: LEARNING_ERRORS.RECORD, reason: 'not-object' };
+  }
+  const record = value as Record<string, unknown>;
+  if (!(LEARNING_FEEDBACK_KINDS as readonly unknown[]).includes(record.kind)) {
+    return { ok: false, code: LEARNING_ERRORS.RECORD, reason: 'kind' };
+  }
+  const taskProblem = learningTaskIdProblem(record.taskId);
+  if (taskProblem !== null) return { ok: false, code: LEARNING_ERRORS.RECORD, reason: `taskId:${taskProblem}` };
+  const input: Record<string, unknown> = { kind: record.kind, taskId: record.taskId };
+  if (record.text !== undefined) {
+    const textProblem = learningTextProblem(record.text, LEARNING_LIMITS.textMaxChars);
+    if (textProblem !== null) return { ok: false, code: LEARNING_ERRORS.RECORD, reason: `text:${textProblem}` };
+    input.text = record.text;
+  }
+  if (record.value !== undefined) {
+    if (typeof record.value !== 'number' || !Number.isFinite(record.value)
+      || record.value < LEARNING_LIMITS.valueMin || record.value > LEARNING_LIMITS.valueMax) {
+      return { ok: false, code: LEARNING_ERRORS.RECORD, reason: 'value' };
+    }
+    input.value = record.value;
+  }
+  if (record.attributes !== undefined) {
+    const attributes = validateTelemetryAttributes(record.attributes);
+    if (!attributes.ok) return { ok: false, code: LEARNING_ERRORS.RECORD, reason: `attributes:${attributes.reason}` };
+    input.attributes = attributes.attributes;
+  }
+  return { ok: true, value: Object.freeze(input) as unknown as LearningRecordInput };
+}
+
+export function normalizeLearningDistillInput(value: unknown): LearningNormalization<LearningDistillInput> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return { ok: false, code: LEARNING_ERRORS.DISTILL, reason: 'not-object' };
+  }
+  const record = value as Record<string, unknown>;
+  const taskProblem = learningTaskIdProblem(record.taskId);
+  if (taskProblem !== null) return { ok: false, code: LEARNING_ERRORS.DISTILL, reason: `taskId:${taskProblem}` };
+  const input: Record<string, unknown> = { taskId: record.taskId };
+  if (record.examples !== undefined) {
+    if (!Array.isArray(record.examples) || record.examples.length > LEARNING_LIMITS.examplesMax) {
+      return { ok: false, code: LEARNING_ERRORS.DISTILL, reason: 'examples' };
+    }
+    const examples: string[] = [];
+    for (const example of record.examples) {
+      const exampleProblem = learningTextProblem(example, LEARNING_LIMITS.textMaxChars);
+      if (exampleProblem !== null) return { ok: false, code: LEARNING_ERRORS.DISTILL, reason: `example:${exampleProblem}` };
+      examples.push(example as string);
+    }
+    input.examples = Object.freeze(examples);
+  }
+  if (record.attributes !== undefined) {
+    const attributes = validateTelemetryAttributes(record.attributes);
+    if (!attributes.ok) return { ok: false, code: LEARNING_ERRORS.DISTILL, reason: `attributes:${attributes.reason}` };
+    input.attributes = attributes.attributes;
+  }
+  return { ok: true, value: Object.freeze(input) as unknown as LearningDistillInput };
+}

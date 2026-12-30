@@ -16,11 +16,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
 
-const PACKAGES = ['specs', 'runtime', 'browser', 'node', 'cluster', 'federation', 'playground'];
+const PACKAGES = ['specs', 'runtime', 'browser', 'node', 'cluster', 'federation', 'playground', 'otel'];
 // The engines live inside runtime as internal modules; only the composition
 // root and the two entries may cross engine directories.
 const ENGINES = ['oak', 'agent', 'skills', 'workflow', 'sandbox', 'gateway'];
-const PUBLIC_NOT_PRIVATE = ['runtime', 'browser', 'node', 'cluster', 'federation', 'playground'];
+const PUBLIC_NOT_PRIVATE = ['runtime', 'browser', 'node', 'cluster', 'federation', 'playground', 'otel'];
 // Packages that are both runtime and host implementation: they own a host-side
 // memory server and may inject a cortex-backed provider through a seam.
 const HOST_PACKAGES = new Set(['browser', 'node', 'cluster', 'federation']);
@@ -45,6 +45,16 @@ for (const pkg of PACKAGES) {
       const nodeBuiltin = spec.startsWith('node:');
       const declared = Object.keys(manifests.get(pkg).dependencies ?? {})
         .some((dependency) => spec === dependency || spec.startsWith(`${dependency}/`));
+      // OpenTelemetry is a host capability: only the adapter's SDK bridge names
+      // it, and only through an optional peer dependency.
+      if (spec.startsWith('@opentelemetry/')) {
+        if (pkg === 'otel' && file === 'sdk.ts') continue;
+        failures.push(`${rel}: @opentelemetry import is only allowed in packages/otel/src/sdk.ts (${spec})`);
+        continue;
+      }
+      if (pkg !== 'otel' && (spec === '@agentix-e/operon-otel' || spec.startsWith('@agentix-e/operon-otel/'))) {
+        failures.push(`${rel}: only host applications may import the OTel adapter (${spec})`);
+      }
       if (spec.includes('benchmarks/')) {
         failures.push(`${rel}: package source must not import benchmark tooling (${spec})`);
       } else if (spec.includes('operon-example-host') || spec.includes('examples/')) {
@@ -131,6 +141,13 @@ for (const file of readdirSync(join(root, 'packages', 'runtime', 'src', 'agent')
 }
 assertBrowserSafe(join(root, 'packages', 'runtime', 'src', 'oak', 'index.ts'), 'oak core browser-safe');
 assertBrowserSafe(join(root, 'packages', 'runtime', 'src', 'browser.ts'), 'runtime browser entry');
+assertBrowserSafe(join(root, 'packages', 'otel', 'src', 'index.ts'), 'otel main entry');
+for (const file of moduleGraph(join(root, 'packages', 'otel', 'src', 'index.ts'))) {
+  const source = readFileSync(file, 'utf8');
+  if (/from\s+['"]@opentelemetry\//.test(source)) {
+    failures.push(`packages/otel/src/index.ts graph: main entry must not import @opentelemetry (${file.slice(root.length + 1)})`);
+  }
+}
 for (const file of moduleGraph(join(root, 'packages', 'runtime', 'src', 'browser.ts'))) {
   const rel = file.slice(join(root, 'packages', 'runtime', 'src').length + 1);
   const top = rel.split('/')[0];
@@ -248,6 +265,7 @@ const expectedDeps = {
   cluster: ["@agentix-e/db-cluster", "@agentix-e/operon-runtime", "@agentix-e/operon-specs"],
   federation: ["@agentix-e/db-federation", "@agentix-e/operon-runtime", "@agentix-e/operon-specs"],
   playground: ["@agentix-e/operon-specs"],
+  otel: ["@agentix-e/operon-specs"],
 };
 for (const [pkg, expected] of Object.entries(expectedDeps)) {
   const manifest = manifests.get(pkg);
@@ -280,15 +298,34 @@ for (const pkg of PACKAGES) {
   }
 }
 
+// `@opentelemetry/*` may never be a package dependency: the adapter carries it
+// as an optional peer, installed by the host that assembles SDK providers.
+for (const pkg of PACKAGES) {
+  const manifest = manifests.get(pkg);
+  for (const name of Object.keys(manifest.dependencies ?? {})) {
+    if (name.startsWith('@opentelemetry/')) {
+      failures.push(`packages/${pkg}/package.json: @opentelemetry dependency must be an optional peer (${name})`);
+    }
+  }
+  for (const name of Object.keys(manifest.peerDependencies ?? {})) {
+    if (name.startsWith('@opentelemetry/') && manifest.peerDependenciesMeta?.[name]?.optional !== true) {
+      failures.push(`packages/${pkg}/package.json: peer ${name} must be optional`);
+    }
+  }
+}
+
 for (const pkg of PUBLIC_NOT_PRIVATE) {
   const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
   if (manifest.private === true) {
     failures.push(`packages/${pkg}/package.json: must not be private`);
   }
-  if (pkg === 'playground') {
-    if (manifest.private === true) failures.push('packages/playground/package.json: must not be private');
-    if (manifest.name !== '@agentix-e/operon-playground') failures.push('packages/playground/package.json: package name must be @agentix-e/operon-playground');
-    if (Object.keys(manifest.bin ?? {}).length !== 0) failures.push('packages/playground/package.json: a static client ships no bin');
+  if (pkg === 'playground' || pkg === 'otel') {
+    if (manifest.name !== `@agentix-e/operon-${pkg}`) {
+      failures.push(`packages/${pkg}/package.json: package name must be @agentix-e/operon-${pkg}`);
+    }
+    if (Object.keys(manifest.bin ?? {}).length !== 0) {
+      failures.push(`packages/${pkg}/package.json: a library package ships no bin`);
+    }
     continue;
   }
   for (const [name, target] of Object.entries(manifest.bin ?? {})) {
@@ -576,6 +613,9 @@ const required = {
     'createDpopProver', 'createDpopNonceIssuer', 'createDpopVerifier',
     'DPOP_SERVER_SCHEME', 'DPOP_SERVER_METADATA_KEY', 'DPOP_SERVER_DEFAULTS', 'DPOP_CHALLENGE_ERRORS',
     'dpopServerChallenge', 'dpopServerMetadata', 'createDpopResourceServer'],
+  otel: ['createOtlpHttpExporter', 'parseTraceparent', 'formatTraceparent', 'createOtelResourceAttributes',
+    'OTEL_ADAPTER_SCHEMA', 'OTEL_ADAPTER_VERSION', 'OTEL_SCOPE_NAME', 'encodeOtlpAttributes', 'spanToOtlp',
+    'logToOtlp'],
   gateway: ['canonical', 'digestOf', 'ViewRegistry', 'VIEW_ERRORS', 'LinkageBus', 'BUS_ERRORS',
     'arbitrate', 'ARBITER_ERRORS', 'RENDER_CAPABILITIES', 'subjectFromSession', 'createActionPath',
     'createDispatcher', 'ACTION_ERRORS', 'redactHeaders', 'Gateway', 'foldEvents', 'STREAM_ERRORS',
