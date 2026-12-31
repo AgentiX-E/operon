@@ -654,3 +654,56 @@ benchmark report schemas.
   only a budget stop ends the run.
   `.github/workflows/tau2-bench.yml` is dispatch-only (ten pinned inputs,
   pinned retry env) and registered in `benchmarks/runner-config.json`.
+
+## 40. API-Bank personal-assistant slice harness (`benchmarks/apibank`)
+
+Round 301 adds `benchmarks/apibank`, a benchmark-side slice of
+`AlibabaResearch/DAMO-ConvAI` (`api-bank/`, commit
+`faf754671f5b850e1b4d1ff870db37a6a2480df6`). Report schema family
+`operon.benchmark.apibank` (`APIBANK_REPORT_SCHEMA`) and tool catalogue schema
+`operon.benchmark.apibank-tools` are benchmark-only identifiers declared in
+`benchmarks/apibank/src/types.ts`.
+
+- **Pins.** `fixtures/slice-apis.json` records the upstream commit, the
+  corpus digest over all 214 `lv1-lv2-samples/level-1-given-desc/*.jsonl`
+  files, `data/all_apis.csv`'s SHA-256, the four initial database digests
+  (`Account`, `Agenda`, `Alarm`, `Reminder`) and each selected API's source
+  file digest. `run.mjs` re-computes every digest before parsing and rejects
+  any mismatch with `E_APIBANK_DATASET`.
+- **Slice.** Twelve APIs form the assistant slice: `GetUserToken`, `GetToday`,
+  `Calculator`, `AddAgenda`, `QueryAgenda`, `DeleteAgenda`, `AddAlarm`,
+  `QueryAlarm`, `DeleteAlarm`, `AddReminder`, `QueryReminder`,
+  `DeleteReminder`. A dialogue is in the slice when it has at least one gold
+  call and every gold call names an API in the catalogue; 31 dialogues qualify
+  (24 level-1, 7 level-2) with 58 gold calls. Selection is level round-robin by
+  default (`--limit`, default 8, max 31) or explicit `--ids`.
+- **Environment.** `createApiBankEnv` executes the twelve tools on a deep clone
+  of the four initial tables with the upstream argument check order
+  (`missing parameter`, `invalid parameter name. parameter: X`,
+  `invalid tool name.`, `The token is invalid.`), upstream id allocation
+  (`len(database) + 1` for agenda/alarm, `max(id) + 1` from 0 for reminder),
+  the upstream `QueryAgenda`/`DeleteAgenda` content-or-time matching, and a
+  recursive-descent `Calculator` with whitespace removal and upstream error
+  text. Each call returns `{api_name, input, output, exception}` and is logged.
+- **Scoring.** `apiBankCallMatches` mirrors upstream
+  `check_api_call_correctness` per API family: strict equality for token and
+  alarm tools; `GetToday` requiring `input === null`, non-null output and null
+  exception; `Calculator` on whitespace-free formula plus output/exception;
+  agenda/reminder content word-set Jaccard > 0.5 with time, location, output and
+  exception; deletes comparing only time on success and full equality
+  otherwise. `scoreApiBankDialogue` greedily matches calls in order, reports
+  `callChecks`, `matchedCalls`, `extraCalls`; a dialogue is solved only with an
+  exact match of every expected call.
+- **Product path.** `buildApiBankOpenApi` renders the catalogue as OpenAPI
+  3.0.3 (`POST /api/{name}` with a JSON body schema); `run.mjs` ingests it
+  through the product's `skills.ingestApiSkill` and `skills.normalizeOpenAITools`
+  (asserting the twelve tool names survive), maps each normalized tool to the
+  slice environment, and drives `runtime.createAgentRunner` over one
+  `createToolCallClient` and one combined request/token budget.
+- **Runner and workflow.** `run.mjs` verifies pins, replays every in-slice
+  dialogue's gold calls on a fresh environment (byte-equal responses,
+  `--verify-golden` runs without a key), then runs the paid slice. The report
+  is asserted not to contain the API key. `.github/workflows/apibank.yml` is
+  dispatch-only (seven pinned inputs, pinned retry env), sparse-checks out the
+  pinned upstream directory, verifies then runs, and is registered in
+  `benchmarks/runner-config.json`.

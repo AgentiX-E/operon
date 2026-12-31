@@ -138,9 +138,11 @@ for (const file of packageFiles) {
   }
 }
 
+const escapeRegExp = (text) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+
 const unwired = [];
 for (const { name, file, declaration } of definitions) {
-  const pattern = new RegExp(`\\b${name.replace(/\$/g, '\\$')}\\b`, 'g');
+  const pattern = new RegExp(`\\b${escapeRegExp(name)}\\b`, 'g');
   let callSites = 0;
   for (const [other, source] of productionText) {
     if (barrels.has(other) || other === file) continue;
@@ -151,7 +153,7 @@ for (const { name, file, declaration } of definitions) {
     // A mention inside the defining module (below its declaration) is still a
     // call site; strip the declaration itself and look again.
     const rest = (productionText.get(file) ?? '').replace(declaration, '');
-    if (!new RegExp(`\\b${name.replace(/\$/g, '\\$')}\\b`).test(rest)) unwired.push(name);
+    if (!new RegExp(`\\b${escapeRegExp(name)}\\b`).test(rest)) unwired.push(name);
   }
 }
 unwired.sort();

@@ -1,0 +1,139 @@
+name: apibank
+
+# API-Bank slice on a GitHub-hosted runner.
+#
+# Sparse-checks out the pinned AlibabaResearch/DAMO-ConvAI api-bank directory
+# at the exact commit, verifies the corpus/table/database/API-source digests
+# inside `benchmarks/apibank/run.mjs`, replays every in-slice dialogue's gold
+# calls on the slice environment, projects the catalogue through the product's
+# API-skill pipeline (ingestApiSkill -> normalizeOpenAITools) and drives the
+# product agent runner over the selected dialogues inside one combined
+# request/token budget. Dispatch-only because the model arm spends tokens.
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'In-slice dialogues sampled round-robin across levels'
+        required: false
+        default: '8'
+        type: string
+      max_requests:
+        description: 'Hard combined chat/tool request budget'
+        required: false
+        default: '120'
+        type: string
+      max_total_tokens:
+        description: 'Hard combined chat/tool token budget'
+        required: false
+        default: '200000'
+        type: string
+      model:
+        description: 'Agent model id'
+        required: false
+        default: 'deepseek-chat'
+        type: string
+      temperature:
+        description: 'Chat temperature'
+        required: false
+        default: '0'
+        type: string
+      max_agent_tokens:
+        description: 'Per-call max_tokens for an agent completion'
+        required: false
+        default: '512'
+        type: string
+      max_steps:
+        description: 'Maximum tool rounds per agent turn'
+        required: false
+        default: '8'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apibank
+  cancel-in-progress: false
+
+jobs:
+  apibank:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # Rate-limit retry policy is pinned in benchmarks/runner-config.json.
+      OPERON_LLM_MAX_RETRIES: '4'
+      OPERON_LLM_BASE_DELAY_MS: '250'
+      OPERON_LLM_MAX_DELAY_MS: '8000'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build packages and benchmark
+        run: npm run build
+
+      - name: Check out pinned api-bank directory
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/apibank-data
+          git clone --depth 1 --filter=blob:none --no-checkout \
+            https://github.com/AlibabaResearch/DAMO-ConvAI.git /tmp/apibank-data/upstream
+          cd /tmp/apibank-data/upstream
+          git sparse-checkout init --no-cone
+          cat > .git/info/sparse-checkout <<'PATTERNS'
+          /api-bank/lv1-lv2-samples/level-1-given-desc/
+          /api-bank/init_database/
+          /api-bank/data/all_apis.csv
+          /api-bank/apis/
+          PATTERNS
+          git fetch --depth 1 --filter=blob:none origin faf754671f5b850e1b4d1ff870db37a6a2480df6
+          git checkout --detach FETCH_HEAD
+
+      - name: Verify pinned digests and golden replay
+        run: |
+          node benchmarks/apibank/run.mjs \
+            --root /tmp/apibank-data/upstream \
+            --limit '${{ inputs.limit }}' \
+            --verify-golden \
+            --out apibank-verify.json
+
+      - name: Require org DeepSeek secret
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          if [ -z "$DEEPSEEK_API_KEY" ]; then
+            echo "DEEPSEEK_API_KEY secret is not available to this runner" >&2
+            exit 1
+          fi
+
+      - name: Run budgeted apibank slice
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          node benchmarks/apibank/run.mjs \
+            --root /tmp/apibank-data/upstream \
+            --limit '${{ inputs.limit }}' \
+            --max-requests '${{ inputs.max_requests }}' \
+            --max-total-tokens '${{ inputs.max_total_tokens }}' \
+            --model '${{ inputs.model }}' \
+            --temperature '${{ inputs.temperature }}' \
+            --max-agent-tokens '${{ inputs.max_agent_tokens }}' \
+            --max-steps '${{ inputs.max_steps }}' \
+            --out apibank-report.json
+
+      - name: Upload apibank reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apibank-reports
+          path: |
+            apibank-report.json
+            apibank-verify.json
+          if-no-files-found: ignore

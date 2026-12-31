@@ -96,7 +96,12 @@ async function startPageServer(input: {
         if (typeof value === 'string') headers[name] = value;
       }
       headers['content-length'] = String(body.length);
-      const target = new URL(req.url ?? '/', input.nodeUrl);
+      const nodeBase = new URL(input.nodeUrl);
+      const target = new URL(req.url ?? '/', nodeBase);
+      if (target.origin !== nodeBase.origin || !target.pathname.startsWith('/node/')) {
+        sendJson(res, 400, { code: 'E_PAGE_HARNESS_PROXY_TARGET' });
+        return;
+      }
       const answer = await new Promise<{ status: number; text: string }>((settle, reject) => {
         const forward = http.request(target, { method: req.method, headers }, (reply) => {
           const chunks: Buffer[] = [];

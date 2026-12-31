@@ -1,0 +1,340 @@
+{
+  "schema": "operon.benchmark.apibank-tools/v1",
+  "source": {
+    "repository": "AlibabaResearch/DAMO-ConvAI",
+    "commit": "faf754671f5b850e1b4d1ff870db37a6a2480df6",
+    "directory": "api-bank",
+    "corpus": {
+      "path": "api-bank/lv1-lv2-samples/level-1-given-desc",
+      "files": 214,
+      "sha256": "fc8b7e80c68fc5df6a3889c39c3ddebf20ab003874918a7ae6eac6f8c62db48f"
+    },
+    "allApisCsv": {
+      "path": "api-bank/data/all_apis.csv",
+      "sha256": "9341ebe9a9ab396b69310b80d6954a3dbba6c9ffd2fa5931e20bcf89202be6c0"
+    },
+    "databases": [
+      {
+        "name": "Account",
+        "path": "api-bank/init_database/Account.json",
+        "sha256": "179761beb5b0ed6ed46f4e0c1e9aaafee2c57d81d068d5ee7432af1ea2856afb"
+      },
+      {
+        "name": "Agenda",
+        "path": "api-bank/init_database/Agenda.json",
+        "sha256": "6064f59450d0a604001dd49780d935c259d0316ac77c73a8e065d0c296855902"
+      },
+      {
+        "name": "Alarm",
+        "path": "api-bank/init_database/Alarm.json",
+        "sha256": "5b4892abb58bd04ac1aa83ac6073d66e7d54c0b347fed11b9e051d0a64a9b4d6"
+      },
+      {
+        "name": "Reminder",
+        "path": "api-bank/init_database/Reminder.json",
+        "sha256": "c944fe6892a453525709aec20dc490247727c87881140769631f4b4174e9b305"
+      }
+    ]
+  },
+  "apis": [
+    {
+      "name": "GetUserToken",
+      "description": "Get the user token by username and password.",
+      "databaseName": "Account",
+      "inputParameters": {
+        "username": {
+          "type": "str",
+          "description": "The username of the user."
+        },
+        "password": {
+          "type": "str",
+          "description": "The password of the user."
+        }
+      },
+      "outputParameters": {
+        "token": {
+          "type": "str",
+          "description": "The token of the user."
+        }
+      },
+      "sourcePath": "api-bank/apis/get_user_token.py",
+      "sourceSha256": "c37aafe5ed930ff0b0ef0343073d8b13d573d9e2b676df24a067fc809532fc44"
+    },
+    {
+      "name": "GetToday",
+      "description": "This API gets the current date.",
+      "databaseName": null,
+      "inputParameters": {},
+      "outputParameters": {
+        "date": {
+          "type": "str",
+          "description": "The current date. Format: %Y-%m-%d"
+        }
+      },
+      "sourcePath": "api-bank/apis/get_today.py",
+      "sourceSha256": "17f8983599f883be0eddfe4069720ac07d24b17b64a8ceab85094459a20e50e8"
+    },
+    {
+      "name": "Calculator",
+      "description": "This API provides basic arithmetic operations: addition, subtraction, multiplication, and division.",
+      "databaseName": null,
+      "inputParameters": {
+        "formula": {
+          "type": "str",
+          "description": "The formula that needs to be calculated. Only integers are supported. Valid operators are +, -, *, /, and (, ). For example, '(1 + 2) * 3'."
+        }
+      },
+      "outputParameters": {
+        "result": {
+          "type": "float",
+          "description": "The result of the formula."
+        }
+      },
+      "sourcePath": "api-bank/apis/calculator.py",
+      "sourceSha256": "4052e743ec52c02c76b53a8557aba310370fe98542180752800320dcc4a82605"
+    },
+    {
+      "name": "AddAgenda",
+      "description": "The API for adding a agenda item includes content, time and location.",
+      "databaseName": "Agenda",
+      "inputParameters": {
+        "token": {
+          "type": "str",
+          "description": "User's token."
+        },
+        "content": {
+          "type": "str",
+          "description": "The content of the agenda."
+        },
+        "time": {
+          "type": "str",
+          "description": "The time for agenda. Format: %Y-%m-%d %H:%M:%S"
+        },
+        "location": {
+          "type": "str",
+          "description": "The location of the agenda."
+        }
+      },
+      "outputParameters": {
+        "status": {
+          "type": "str",
+          "description": "success or failed"
+        }
+      },
+      "sourcePath": "api-bank/apis/add_agenda.py",
+      "sourceSha256": "8c930c082b4c411f2f6951cb69217d10ebffa27c0a375261c687366937255dc1"
+    },
+    {
+      "name": "QueryAgenda",
+      "description": "The API for getting a schedule item includes parameters for token, content, time, and location.",
+      "databaseName": "Agenda",
+      "inputParameters": {
+        "token": {
+          "type": "str",
+          "description": "User's token."
+        },
+        "content": {
+          "type": "str",
+          "description": "The content of the agenda."
+        },
+        "time": {
+          "type": "str",
+          "description": "The time for agenda. Format: %Y-%m-%d %H:%M:%S"
+        },
+        "location": {
+          "type": "str",
+          "description": "The location of the agenda."
+        }
+      },
+      "outputParameters": {
+        "info": {
+          "type": "json",
+          "description": "agenda info including username and time"
+        }
+      },
+      "sourcePath": "api-bank/apis/query_agenda.py",
+      "sourceSha256": "1d4a163ba1c1aa406b7dbaf6f5464b32c5b863c08720de67f51c13a9c953e5f2"
+    },
+    {
+      "name": "DeleteAgenda",
+      "description": "The API for deleting a schedule item includes parameters for token, content, time, and location.",
+      "databaseName": "Agenda",
+      "inputParameters": {
+        "token": {
+          "type": "str",
+          "description": "User's token."
+        },
+        "content": {
+          "type": "str",
+          "description": "The content of the agenda."
+        },
+        "time": {
+          "type": "str",
+          "description": "The time for agenda. Format: %Y-%m-%d %H:%M:%S"
+        },
+        "location": {
+          "type": "str",
+          "description": "The location of the agenda."
+        }
+      },
+      "outputParameters": {
+        "status": {
+          "type": "str",
+          "description": "success or failed"
+        }
+      },
+      "sourcePath": "api-bank/apis/delete_agenda.py",
+      "sourceSha256": "87e643ea0185c0ea3a44fe3609ac2660f737c943810101137aa575d3eeffc461"
+    },
+    {
+      "name": "AddAlarm",
+      "description": "The API for setting an alarm includes a parameter for the alarm time.",
+      "databaseName": "Alarm",
+      "inputParameters": {
+        "token": {
+          "type": "str",
+          "description": "User's token."
+        },
+        "time": {
+          "type": "str",
+          "description": "The time for alarm. Format: %Y-%m-%d %H:%M:%S"
+        }
+      },
+      "outputParameters": {
+        "status": {
+          "type": "str",
+          "description": "success or failed"
+        }
+      },
+      "sourcePath": "api-bank/apis/add_alarm.py",
+      "sourceSha256": "8f033dc9bed764abc8000ceb3d5a93e480085f1b0ef9f69e0dbc263303fc988c"
+    },
+    {
+      "name": "QueryAlarm",
+      "description": "The API for querying alarm clock, help user to check the alarm clock they have set.",
+      "databaseName": "Alarm",
+      "inputParameters": {
+        "token": {
+          "type": "str",
+          "description": "User's token."
+        },
+        "time": {
+          "type": "str",
+          "description": "The time for alarm. Format: %Y-%m-%d %H:%M:%S"
+        }
+      },
+      "outputParameters": {
+        "info": {
+          "type": "json",
+          "description": "alarm info including username, time, content and location"
+        }
+      },
+      "sourcePath": "api-bank/apis/query_alarm.py",
+      "sourceSha256": "8a9fd25da2a5aadcdaa4e5c1c815ceff7429ffbdcac790f8accb0bb330d9314d"
+    },
+    {
+      "name": "DeleteAlarm",
+      "description": "The API for removing an alarm includes a parameter for the time.",
+      "databaseName": "Alarm",
+      "inputParameters": {
+        "token": {
+          "type": "str",
+          "description": "User's token."
+        },
+        "time": {
+          "type": "str",
+          "description": "The time for alarm. Format: %Y-%m-%d %H:%M:%S"
+        }
+      },
+      "outputParameters": {
+        "status": {
+          "type": "str",
+          "description": "success or failed"
+        }
+      },
+      "sourcePath": "api-bank/apis/delete_alarm.py",
+      "sourceSha256": "2eab319cfb2b96db0f87b5bbee41d2767e732a1a08a697bbc814818f4831b172"
+    },
+    {
+      "name": "AddReminder",
+      "description": "The API for adding a reminder item includes content and time.",
+      "databaseName": "Reminder",
+      "inputParameters": {
+        "token": {
+          "type": "str",
+          "description": "User's token."
+        },
+        "content": {
+          "type": "str",
+          "description": "The content of the conference."
+        },
+        "time": {
+          "type": "str",
+          "description": "The time for conference. Format: %Y-%m-%d %H:%M:%S"
+        }
+      },
+      "outputParameters": {
+        "status": {
+          "type": "str",
+          "description": "success or failed"
+        }
+      },
+      "sourcePath": "api-bank/apis/add_reminder.py",
+      "sourceSha256": "d75901872aeee2fe304a640926e313994b608d598173d541d64fe91e5a4de459"
+    },
+    {
+      "name": "QueryReminder",
+      "description": "The API for querying a reminder item includes content and time.",
+      "databaseName": "Reminder",
+      "inputParameters": {
+        "token": {
+          "type": "str",
+          "description": "User's token."
+        },
+        "content": {
+          "type": "str",
+          "description": "The content of the reminder."
+        },
+        "time": {
+          "type": "str",
+          "description": "The time for the reminder. Format: %Y-%m-%d %H:%M:%S"
+        }
+      },
+      "outputParameters": {
+        "reminder_info": {
+          "type": "json",
+          "description": "remind info"
+        }
+      },
+      "sourcePath": "api-bank/apis/query_reminder.py",
+      "sourceSha256": "477ec6c6f678df2736489b57c832bc11bb12fc4503840b54fa2802daaca8b62a"
+    },
+    {
+      "name": "DeleteReminder",
+      "description": "The API for deleting a reminder item includes content and time.",
+      "databaseName": "Reminder",
+      "inputParameters": {
+        "token": {
+          "type": "str",
+          "description": "User's token."
+        },
+        "content": {
+          "type": "str",
+          "description": "The content of the conference."
+        },
+        "time": {
+          "type": "str",
+          "description": "The time for conference. Format: %Y-%m-%d %H:%M:%S"
+        }
+      },
+      "outputParameters": {
+        "status": {
+          "type": "str",
+          "description": "success or failed"
+        }
+      },
+      "sourcePath": "api-bank/apis/delete_reminder.py",
+      "sourceSha256": "cdbe7269513c9b2a0cd9356286df50e9ea7a52e7d85d149e283cfa4e5be7c8cc"
+    }
+  ]
+}

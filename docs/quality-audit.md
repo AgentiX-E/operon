@@ -477,3 +477,43 @@ mean reward 0.6667 (4/6 solved, DB 5/6, action 12/12, communicate 1/2) for 102
 requests / 498,180 tokens inside the 240 / 600,000 guard (about CNY 1.0);
 report `benchmarks/evidence/tau2-airline-6-deepseek-20261231.json`. Six-task
 calibration slice only; no npm publish; no SOTA claim.
+
+## 14. Round 301: API-Bank personal-assistant slice and the post-transfer stop
+
+S10.6b is now a harness (`benchmarks/apibank`, benchmark side) alongside the
+tau2 one. The slice covers twelve assistant APIs of
+`AlibabaResearch/DAMO-ConvAI` `api-bank/` at a pinned commit: 31 eligible
+dialogues (24 level-1, 7 level-2) with 58 gold calls. Every input digest —
+corpus manifest over 214 files, `all_apis.csv`, four initial databases and each
+API source — is pinned in `fixtures/slice-apis.json` and re-verified by the
+runner before parsing.
+
+**Environment and scoring.** `env.ts` reimplements the twelve tools over a
+deep clone of the four tables with the upstream argument check order, id
+allocation, agenda matching and calculator grammar, returning the upstream
+`{api_name, input, output, exception}` call record. `scoring.ts` mirrors
+upstream `check_api_call_correctness` per API family (strict equality, `GetToday`
+null-input rule, calculator whitespace-free formula, Jaccard > 0.5 content
+match, delete-by-time on success) and solves a dialogue only when every expected
+call matches in order with no extra calls.
+
+**Product path.** The catalogue is rendered as OpenAPI 3.0.3, ingested through
+the product's `ingestApiSkill`, normalized with `normalizeOpenAITools`, mapped
+onto the slice environment and driven by the product's `createAgentRunner` under
+one combined request/token budget. The workflow sparse-checks out the pinned
+upstream directory and runs verify-before-paid; the harness never enters a
+product package.
+
+**tau2 episode stop.** After a `transfer_to_human_agents` call the runner ends
+the episode instead of asking the simulated customer for more turns. New runner
+case: transfer ends the episode with zero user replies.
+
+**Security.** Two CodeQL findings fixed: regex escaping of dynamic capability
+names in `scripts/audit-capabilities.mjs`, and origin plus path-prefix
+binding on the `/node/` proxy in the browser host page test.
+
+**Verification.** `--verify-golden`: 31 dialogues, 58 gold calls, 0 errors;
+local stub ran the whole wiring without a live model. `npm run check`: 4,914
+tests / 4,911 pass / 0 fail / 3 skipped; `npm run coverage`: 408 source files
+at ≥95% on every dimension. Paid dispatch happens on the GitHub runner only; no
+npm publish; no SOTA claim.

@@ -120,6 +120,9 @@
     ],
     "tau2-bench.yml": [
       "llm"
+    ],
+    "apibank.yml": [
+      "llm"
     ]
   },
   "workflows": {
@@ -322,6 +325,15 @@
       "max_agent_tokens": "512",
       "max_user_tokens": "200",
       "max_user_turns": "10",
+      "max_steps": "8"
+    },
+    "apibank.yml": {
+      "limit": "8",
+      "max_requests": "120",
+      "max_total_tokens": "200000",
+      "model": "deepseek-chat",
+      "temperature": "0",
+      "max_agent_tokens": "512",
       "max_steps": "8"
     }
   },

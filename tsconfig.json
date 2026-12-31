@@ -48,6 +48,9 @@
     },
     {
       "path": "./benchmarks/tau2"
+    },
+    {
+      "path": "./benchmarks/apibank"
     }
   ]
 }

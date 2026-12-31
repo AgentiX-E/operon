@@ -751,3 +751,62 @@ Verification: `npm run check`: 4,749 tests / 4,746 pass / 0 fail / 3 skipped; `n
 **Paid run (run `52981934953`, commit `4e7ecdf`).** Six-task slice (`0,1,3,10,2,7` from the stratified round-robin), `deepseek-chat` on both arms, temperature 0: `status: completed`, mean reward **0.6667** (4/6 solved, 6/6 judged), DB matches 5/6, action checks 12/12, communicate checks 1/2. Usage 59 agent requests (50 tool calls, 460,903 tokens) + 43 user requests (37,277 tokens) = 102 requests / 498,180 tokens inside the 240 / 600,000 guard, no retries or rate limits (about CNY 1.0 at CNY 2/M tokens). Findings: task 1 matched both action checks and failed the DB digest because the agent cancelled reservation `Q69X3R` after the simulated customer said "please go ahead and cancel it since I'll get the refund", while the golden action list is two reads only; task 7 matched the DB and all five action checks but never communicated `1628` (the summed total the customer asked for, although the individual amounts were listed); task 3 called `transfer_to_human_agents` and then spent seven held turns until `maxUserTurns` (10) truncated it, still scoring 1. The truncation after a transfer is a simulator-fidelity gap to close next (the customer should treat a transfer as ending the call), not a scoring defect. Report archived at `benchmarks/evidence/tau2-airline-6-deepseek-20261231.json` (SHA-256 `2554cc78…`); six-task calibration reading only, not a SOTA claim.
 
 **Next.** Close the post-transfer turn loop in the user simulator and re-run a larger slice inside the budget guard; then the APIBank/API-skill slice; E2E toward 2,000 cases; S4.1/S2.1/S3.1/S6.1 main track.
+
+## Round 301: API-Bank personal-assistant slice and the transfer-to-human episode stop (benchmark + product)
+
+**Why.** Two gaps from round 300: the APIBank/API-skill slice (S10.6b) was not
+yet a harness, and the tau2 paid reading showed task 3 calling
+`transfer_to_human_agents` and then consuming seven held turns until
+`maxUserTurns` truncated it — a simulator-fidelity gap, not a scoring defect.
+
+**Shipped (`benchmarks/apibank`, benchmark side only).** A slice of
+`AlibabaResearch/DAMO-ConvAI` `api-bank/` at commit
+`faf754671f5b850e1b4d1ff870db37a6a2480df6`: twelve assistant APIs
+(`GetUserToken`, `GetToday`, `Calculator`, `AddAgenda`, `QueryAgenda`,
+`DeleteAgenda`, `AddAlarm`, `QueryAlarm`, `DeleteAlarm`, `AddReminder`,
+`QueryReminder`, `DeleteReminder`), 31 eligible dialogues (24 level-1, 7
+level-2) and 58 gold calls. Modules: `types.ts` (error codes, schemas, data
+shapes), `datasets.ts` (SHA-256 pins for the corpus manifest over 214 files,
+`all_apis.csv`, four databases and each API source; strict parsers tolerant of
+missing `result.api_name`, empty files and call-free dialogues; slice filter and
+level round-robin selection), `openapi.ts` (OpenAPI 3.0.3 document per API),
+`env.ts` (the twelve tools over a deep clone of `Account`/`Agenda`/`Alarm`/
+`Reminder` with upstream check order, id allocation, matching and calculator
+semantics), `scoring.ts` (upstream `check_api_call_correctness` per API family,
+ordered greedy call matching, strict solved criterion), `runner.ts` (episode
+loop over dialogue user turns, budget check before each turn, budget stop ends
+the run while other errors only abort that dialogue, summary).
+
+**Wiring.** `benchmarks/apibank/run.mjs` re-verifies every pin, replays all 31
+in-slice dialogues' gold calls on a fresh environment and requires byte-equal
+responses (`--verify-golden`, no key needed), projects the catalogue through
+the product's `ingestApiSkill` → `normalizeOpenAITools`, asserts the twelve tool
+names survive, maps them onto the slice environment and drives
+`createAgentRunner` over one `createToolCallClient` and one combined
+request/token budget; reports are asserted key-free.
+`.github/workflows/apibank.yml` (dispatch-only, seven pinned inputs, pinned
+retry env, sparse checkout at the pinned commit, verify step before the paid
+step) is registered in `benchmarks/runner-config.json`.
+
+**tau2 hardening.** The runner ends an episode immediately once a tool call
+named `transfer_to_human_agents` appears in the calls made during the agent's
+turn, so the simulated customer no longer answers held turns after a transfer.
+New runner case asserts the episode ends with `userReplies === 0` after the
+transfer; `benchmarks/tau2` tests 47 → 48.
+
+**Security.** Two CodeQL findings fixed: `scripts/audit-capabilities.mjs`
+regExp-escapes dynamic capability names (`js/incomplete-sanitization`) and
+`packages/browser/test/browser-host-page-e2e.test.ts` binds its `/node/` proxy
+to the target origin and path prefix (`js/request-forgery`).
+
+**Verification.** `--verify-golden` on the pinned sparse checkout: `status:
+verified`, golden replay 31 dialogues / 58 calls / 0 errors (0.18 s). A local
+OpenAI-compatible stub exercised the full path (ingest → normalize → tool call
+→ report) with no live model. `npm run check`: 4,914 tests / 4,911 pass / 0
+fail / 3 skipped. `npm run coverage`: 408 source files at ≥95% on every
+dimension (`apibank/env` lowest branch 96.58, `datasets` function 97.97,
+`runner` 98.00, `scoring` 98.44). No paid run from the dev sandbox; the paid
+slice runs on the GitHub runner only; not published to npm.
+
+**Next.** Dispatch the APIBank slice and a larger tau2 slice within the guard;
+then E2E toward 2,000 cases and the S4.1/S2.1/S3.1/S6.1 main track.

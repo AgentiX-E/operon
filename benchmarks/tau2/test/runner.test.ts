@@ -433,3 +433,35 @@ test('a failing greeting aborts only its episode, a budgeted greeting stops the 
   assert.equal(stopped.episodes.length, 1);
   assert.equal(stopped.episodes[0]!.abortedReason, 'budget');
 });
+
+test('a human transfer ends the episode without another user turn', async () => {
+  let userReplies = 0;
+  const result = await runTau2Bench(baseOptions({
+    createUser: (task) => ({
+      greet: async () => ({ message: task.reasonForCall, done: false }),
+      respond: async () => {
+        userReplies += 1;
+        return { message: 'still waiting', done: false };
+      },
+      answer: async () => 'ok',
+    }),
+    agent: (context) => ({
+      run: async (input) => {
+        if (context.env.calls().length === 0) {
+          context.env.call('transfer_to_human_agents', { summary: 'customer asks for a supervisor' });
+        }
+        return {
+          messages: [...input.messages, { role: 'assistant', content: 'You are being transferred to a human agent.' }],
+          answer: 'You are being transferred to a human agent.',
+          endedBy: 'answer',
+          steps: 1,
+        };
+      },
+    }),
+  }));
+  assert.equal(userReplies, 0);
+  const episode = result.episodes[0]!;
+  assert.equal(episode.status, 'scored');
+  assert.equal(episode.turns, 1);
+  assert.equal(episode.toolCalls[0]!.name, 'transfer_to_human_agents');
+});

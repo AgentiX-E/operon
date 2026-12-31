@@ -189,12 +189,15 @@ async function runTau2Episode(
   while (turns < options.maxUserTurns) {
     if (budgetExhausted(options.budget)) return aborted('budget');
     try {
+      const callsBefore = env.calls().length;
       const result = await agent.run({ messages });
       turns += 1;
       agentSteps += result.steps;
       agentTexts.push(result.answer);
       turnsLog.push({ user: currentUser, assistant: result.answer });
       messages.splice(0, messages.length, ...result.messages);
+      // A human transfer ends the call: the customer does not keep waiting.
+      if (env.calls().slice(callsBefore).some((call) => call.name === 'transfer_to_human_agents')) break;
       const reply = await user.respond(result.answer);
       if (reply.done) break;
       messages.push({ role: 'user', content: reply.message });
