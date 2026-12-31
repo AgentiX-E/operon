@@ -61,7 +61,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: AgentiX-E/microglia
-          ref: edf3438
+          ref: edf3438513a302a6574a01239b015a33e7a60d8b
           path: microglia-src
       - name: Build @agentix-e/microglia
         working-directory: microglia-src

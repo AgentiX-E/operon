@@ -150,6 +150,158 @@ try {
       op, metrics.filter((record) => record.attributes['operon.learning.op'] === op).length,
     ]),
   );
+
+  // Host learning scenarios (P6: M1-M4) against the same real microglia store.
+  const evaluatorModule = await import('@agentix-e/microglia/evaluator');
+  expect(typeof evaluatorModule.scoreEvaluatorProgram === 'function',
+    'microglia evaluator subpath does not export scoreEvaluatorProgram');
+  expect(typeof evaluatorModule.compareCandidates === 'function',
+    'microglia evaluator subpath does not export compareCandidates');
+
+  const repair = host.createRepairLearning({ learning: learningRuntime, taskId: 'tickets.repair-1', limit: 3 });
+  expect(repair.enabled === true, 'repair learning should be enabled');
+  const initialHint = await repair.hint(0);
+  expect(initialHint.block === null && initialHint.reason === 'initial-turn',
+    `first attempt must not receive hints: ${JSON.stringify(initialHint)}`);
+  const rounds = await host.runRepairRounds({
+    repair,
+    attempts: 2,
+    run: async (input) => (input.round === 0
+      ? { status: 'refused', code: 'E_GATE_REFUSED' }
+      : { status: 'completed' }),
+  });
+  expect(rounds.passed === true && rounds.rounds === 2,
+    `repair loop should recover on the repair round: ${JSON.stringify(rounds)}`);
+
+  const feedback = host.createFeedbackLearning({ learning: learningRuntime, taskId: 'tickets.feedback-1' });
+  const editResult = await feedback.edit({ before: { bucket: 'open' }, after: { bucket: 'active' }, source: 'hitl' });
+  const rateResult = await feedback.rate({ direction: 'down', reason: 'wrong bucket' });
+  const clarifyResult = await feedback.clarify({
+    question: 'what is active?', answer: 'a ticket opened in the last 90 days',
+  });
+  const abstainResult = await feedback.abstain({ reason: 'insufficient evidence' });
+  for (const [name, result] of Object.entries({ edit: editResult, rate: rateResult, clarify: clarifyResult, abstain: abstainResult })) {
+    expect(result.applied === true, `feedback ${name} should be recorded: ${JSON.stringify(result)}`);
+  }
+
+  const nodeEdit = host.createNodeEditLearning({
+    learning: learningRuntime, taskId: 'workflow.edit-1', op: 'call', nodeType: 'http.request',
+  });
+  const nodeResult = await nodeEdit.record({ before: { url: '/a' }, after: { url: '/b' } });
+  expect(nodeResult.applied === true, `node edit should be recorded: ${JSON.stringify(nodeResult)}`);
+
+  const program = {
+    schema: 'microglia.evaluator-program/1',
+    id: 'operon-skill-score',
+    promptVersion: 'prompt/1',
+    sheet: [{ id: 'lang', definition: 'task language', values: ['en', 'fr'] }],
+    groups: [{
+      id: 'g',
+      fields: [
+        {
+          id: 'accuracy', definition: 'accurate?', values: ['high', 'mid', 'low'],
+          ordered: true, direction: 'higher-better', na: true,
+        },
+        { id: 'strict', definition: 'strict check', values: ['ok', 'bad'] },
+      ],
+    }],
+    rules: [
+      { field: 'accuracy', utilities: { high: 2, mid: 1 } },
+      { field: 'strict', utilities: { ok: 1, bad: -1 }, tier: 'decisive', when: { lang: ['en'] } },
+    ],
+    retired: [],
+  };
+  const evaluatorSeat = host.createMicrogliaEvaluator({
+    program,
+    evaluator: {
+      scoreEvaluatorProgram: evaluatorModule.scoreEvaluatorProgram,
+      compareCandidates: evaluatorModule.compareCandidates,
+    },
+    project: (skill) => ({
+      sheet: { lang: 'en' },
+      observations: [
+        {
+          field: 'accuracy',
+          value: Array.isArray(skill?.steps) && skill.steps.length >= 2 ? 'high' : 'mid',
+        },
+        { field: 'strict', value: 'ok' },
+      ],
+    }),
+  });
+  const baseSkill = { path: ['ops'], name: 'triage', steps: [{ id: 'a' }] };
+  const candidateSkill = { path: ['ops'], name: 'triage', steps: [{ id: 'a' }, { id: 'b' }] };
+  const baseScore = evaluatorSeat.evaluate(baseSkill);
+  const candidateScore = evaluatorSeat.evaluate(candidateSkill);
+  expect(baseScore.score === 1001 && baseScore.criterion === 'decisive',
+    `base skill score was ${JSON.stringify(baseScore)}`);
+  expect(candidateScore.score === 1002 && candidateScore.criterion === 'decisive',
+    `candidate skill score was ${JSON.stringify(candidateScore)}`);
+  const comparison = evaluatorSeat.compare(baseSkill, candidateSkill);
+  expect(comparison.winner === 'b' && comparison.margin === 1 && comparison.tie === false,
+    `skill comparison was ${JSON.stringify(comparison)}`);
+
+  const refinePort = host.createMicrogliaLearningPort({ microglia: mg, defaultTaskType: 'operon.skill.refine' });
+  const refineRuntime = learning.createLearningRuntime({ port: refinePort, observability: obs });
+  const evolution = host.createSkillEvolutionLearning({
+    learning: refineRuntime,
+    taskId: 'operon.skill.refine',
+    evaluate: (skill) => evaluatorSeat.evaluate(skill),
+  });
+  const detail = evolution.evaluateDetail(candidateSkill);
+  expect(detail !== null && detail.score === 1002 && detail.criterion === 'decisive',
+    `skill detail was ${JSON.stringify(detail)}`);
+  evolution.preferenceSink({
+    schema: 'operon.skill-preference/1',
+    pairId: 'pair-evidence',
+    taskDigest: 'digest-evidence',
+    aDigest: 'a'.repeat(64),
+    bDigest: 'b'.repeat(64),
+    outcome: 'b',
+    criterion: 'higher accuracy',
+  });
+  evolution.preferenceSink({
+    schema: 'operon.skill-preference/1',
+    pairId: 'pair-tie',
+    taskDigest: 'digest-evidence',
+    aDigest: 'a'.repeat(64),
+    bDigest: 'b'.repeat(64),
+    outcome: 'tie',
+  });
+  await evolution.flush();
+  const evolutionStats = evolution.stats();
+  expect(evolutionStats.accepted === 1 && evolutionStats.skipped === 1
+    && evolutionStats.degraded === 0 && evolutionStats.invalid === 0 && evolutionStats.pending === 0,
+  `preference sink stats were ${JSON.stringify(evolutionStats)}`);
+  const approved = await evolution.recordReview({
+    decision: 'approved', note: 'clearer steps', proposalId: 'proposal-1',
+  });
+  const rejected = await evolution.recordReview({ decision: 'rejected', note: 'too verbose' });
+  expect(approved.applied === true && rejected.applied === true,
+    `skill review feedback failed: ${JSON.stringify({ approved, rejected })}`);
+  const refineHints = await evolution.recall('how to make the skill clearer?');
+  expect(refineHints.code === null,
+    `skill refine recall failed: ${JSON.stringify(refineHints)}`);
+
+  summary.scenarios = {
+    m1: {
+      rounds: rounds.rounds,
+      history: rounds.history.map((entry) => ({
+        round: entry.round, hinted: entry.hint !== null, passed: entry.passed, code: entry.code,
+      })),
+    },
+    m2: {
+      edit: editResult.applied, rate: rateResult.applied,
+      clarify: clarifyResult.applied, abstain: abstainResult.applied,
+    },
+    m3: {
+      score: candidateScore.score, criterion: candidateScore.criterion,
+      compare: comparison,
+      preferences: evolutionStats,
+      review: [approved.applied, rejected.applied],
+      recallReason: refineHints.reason,
+    },
+    m4: { applied: nodeResult.applied },
+  };
 } catch (error) {
   console.error('microglia learning evidence failed:', error);
   process.exitCode = 1;

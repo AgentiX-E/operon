@@ -47,3 +47,21 @@ export type {
   MicrogliaLike, MicrogliaLearningPort, MicrogliaLearningPortOptions, MicrogliaRecallQueryLike,
   MicrogliaRunStartLike,
 } from './adapters/microglia-learning.js';
+export {
+  createRepairLearning, runRepairRounds, deriveRepairOutcome, createFeedbackLearning,
+  createNodeEditLearning, createSkillEvolutionLearning, diffJson,
+  LEARNING_SCENARIO_CONTRACT, LEARNING_SCENARIO_NAMES, LEARNING_SCENARIO_KEYS, LEARNING_SCENARIO_LIMITS,
+  FEEDBACK_SOURCES,
+} from './learning-scenarios.js';
+export type {
+  LearningRuntimeLike, ScenarioWriteResult, ScenarioHintResult, RepairOutcome, RepairLearning,
+  RepairLearningOptions, RepairOutcomeWriteResult, RepairRoundInput, RepairRoundRecord, RepairLoopResult,
+  RepairLoopOptions, FeedbackLearning, FeedbackLearningOptions, FeedbackSource, JsonDiff,
+  NodeEditLearning, NodeEditLearningOptions, SkillEvolutionLearning, SkillEvolutionLearningOptions,
+  SkillEvolutionStats, SkillScoreDetail,
+} from './learning-scenarios.js';
+export { createMicrogliaEvaluator, MICROGLIA_EVALUATOR_ADAPTER } from './adapters/microglia-evaluator.js';
+export type {
+  MicrogliaEvaluator, MicrogliaEvaluatorOptions, MicrogliaSkillScore, MicrogliaComparison,
+  EvaluatorCandidateLike,
+} from './adapters/microglia-evaluator.js';
