@@ -90,6 +90,20 @@ for (const dir of dirs) {
   if (!Array.isArray(pkg.files) || !pkg.files.includes('dist')) {
     fail(name, 'files must whitelist dist');
   }
+  for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    for (const [dep, range] of Object.entries(pkg[field] ?? {})) {
+      if (typeof range !== 'string') {
+        fail(name, `${field}.${dep} must be a string`);
+        continue;
+      }
+      if (/^(workspace|file|link|portal):/.test(range)) {
+        fail(name, `${field}.${dep} uses a local protocol (${range}) that cannot publish`);
+      }
+      if (dep.startsWith('@agentix-e/operon-') && expectedVersion !== null && range !== expectedVersion) {
+        fail(name, `${field}.${dep} must pin ${expectedVersion}`);
+      }
+    }
+  }
   const exportsMap = pkg.exports;
   if (exportsMap === null || typeof exportsMap !== 'object') {
     fail(name, 'exports map is required');
@@ -125,6 +139,9 @@ for (const dir of dirs) {
       }
       const mode = fs.statSync(binPath).mode;
       if ((mode & 0o111) === 0) fail(name, `bin ${binName} target ${rel} is not executable`);
+      if (!fs.readFileSync(binPath, 'utf8').startsWith('#!/usr/bin/env node')) {
+        fail(name, `bin ${binName} target ${rel} lacks a node shebang`);
+      }
     }
   }
   let packed;
