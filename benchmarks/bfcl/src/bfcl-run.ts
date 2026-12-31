@@ -32,6 +32,12 @@ export const BFCL_RUN_SCHEMA = 'operon.apiskill.bfcl-run/v1';
 // `systemPrompt`; a null system prompt keeps the official no-message protocol.
 export const BFCL_TOOL_DISCIPLINE_PROMPT = 'You are a precise function-calling assistant. Call a tool only when the user request requires it and an available tool can fulfil it. If no tool is needed or no available tool can satisfy the request, respond without calling any tool.';
 
+// Value-fidelity prompt preset (`@value_fidelity` ablation arm): the measured
+// tool-discipline rule plus one clause for live categories where the remaining
+// failures are dominated by string argument values (paraphrased, shortened or
+// padded with extra words) rather than by call shape. It is never a default.
+export const BFCL_VALUE_FIDELITY_PROMPT = `${BFCL_TOOL_DISCIPLINE_PROMPT} Copy string argument values from the user's message verbatim: keep quoted or explicitly provided text exactly as written, including punctuation, casing and numeric details such as postal codes, and for names, labels, categories, colors and sizes use the user's own words without adding descriptors, quantities or courtesy text.`;
+
 // Stricter tool-discipline prompt for multi-turn function calling. It keeps
 // the conservative no-call rule and adds the three turn-level rules the
 // official miss_param / miss_func protocols rely on: ask instead of guessing a

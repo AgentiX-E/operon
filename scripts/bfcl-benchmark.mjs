@@ -140,7 +140,9 @@ const maxTotalTokens = positiveInt('maxTotalTokens', option('--max-total-tokens'
 const rawSystemPrompt = option('--system-prompt', process.env.OPERON_BFCL_SYSTEM_PROMPT ?? '');
 const systemPrompt = rawSystemPrompt === '@tool_discipline'
   ? bfcl.BFCL_TOOL_DISCIPLINE_PROMPT
-  : rawSystemPrompt.trim() === '' ? null : rawSystemPrompt;
+  : rawSystemPrompt === '@value_fidelity'
+    ? bfcl.BFCL_VALUE_FIDELITY_PROMPT
+    : rawSystemPrompt.trim() === '' ? null : rawSystemPrompt;
 const rawToolChoice = option('--tool-choice', process.env.OPERON_BFCL_TOOL_CHOICE ?? '').trim();
 if (rawToolChoice !== '' && !['auto', 'none', 'required'].includes(rawToolChoice)) {
   console.error('--tool-choice must be auto, none or required');
