@@ -47,10 +47,25 @@ export const ASK_FIELDS = Object.freeze([
   'timeoutTicks', 'dedupeKey', 'generation', 'irreversible', 'actorScope', 'source',
 ] as const);
 
+// The one AskUser vocabulary: every refusal code is spelled once here, and
+// the closed list is derived from the named map so a package that branches on
+// a code references the constant instead of retyping the string.
+export const ASK_ERROR_CODES = Object.freeze({
+  UNKNOWN_FIELD: 'E_ASK_UNKNOWN_FIELD',
+  MISSING_REQUIRED: 'E_ASK_MISSING_REQUIRED',
+  GENERATION_MISMATCH: 'E_ASK_GENERATION_MISMATCH',
+  DUPLICATE_ANSWER: 'E_ASK_DUPLICATE_ANSWER',
+  EXPIRED: 'E_ASK_EXPIRED',
+  CLOSED: 'E_ASK_CLOSED',
+  UNAUTHORIZED_ACTOR: 'E_ASK_UNAUTHORIZED_ACTOR',
+  FREE_TEXT_INVALID: 'E_ASK_FREE_TEXT_INVALID',
+  METADATA_INVALID: 'E_ASK_METADATA_INVALID',
+} as const);
+
 export const ASK_ERRORS = Object.freeze([
-  'E_ASK_UNKNOWN_FIELD', 'E_ASK_MISSING_REQUIRED', 'E_ASK_GENERATION_MISMATCH',
-  'E_ASK_DUPLICATE_ANSWER', 'E_ASK_EXPIRED', 'E_ASK_CLOSED', 'E_ASK_UNAUTHORIZED_ACTOR',
-  'E_ASK_FREE_TEXT_INVALID', 'E_ASK_METADATA_INVALID',
+  ASK_ERROR_CODES.UNKNOWN_FIELD, ASK_ERROR_CODES.MISSING_REQUIRED, ASK_ERROR_CODES.GENERATION_MISMATCH,
+  ASK_ERROR_CODES.DUPLICATE_ANSWER, ASK_ERROR_CODES.EXPIRED, ASK_ERROR_CODES.CLOSED,
+  ASK_ERROR_CODES.UNAUTHORIZED_ACTOR, ASK_ERROR_CODES.FREE_TEXT_INVALID, ASK_ERROR_CODES.METADATA_INVALID,
 ] as const);
 
 // AskUser metadata: one optional, opaque, bounded JSON object that the host or

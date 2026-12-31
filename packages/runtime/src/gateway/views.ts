@@ -14,11 +14,11 @@
 import { digestOf } from './hash.js';
 import { gatewayError as fail } from './errors.js';
 
-export const VIEW_ERRORS = {
+export const VIEW_ERRORS = Object.freeze({
   DESCRIPTOR: 'E_GATEWAY_DESCRIPTOR_INVALID',
   UNKNOWN: 'E_GATEWAY_VIEW_UNKNOWN',
   REDACTION: 'E_GATEWAY_REDACTION_INVALID',
-} as const;
+} as const);
 
 export interface ProjectInput {
   state: unknown;

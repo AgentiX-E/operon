@@ -19,6 +19,7 @@ import {
   ASK_USER_TOOL, ASK_USER_TOOL_NAME, askUserRequestFromCall, isAskUserCall,
 } from './ask-tool.js';
 import type { AskUserRequest, AskUserToolContext } from './ask-tool.js';
+import { ASK_ERROR_CODES } from '@agentix-e/operon-specs';
 import { AskError } from './askuser.js';
 
 /** Names of every tool descriptor the product itself defines, in catalog order. */
@@ -53,17 +54,17 @@ export function createAskUserToolExecutor(
   options: AskUserToolExecutorOptions,
 ): (call: BuiltinToolCall, context?: unknown) => Promise<Record<string, unknown>> {
   if (options === null || typeof options !== 'object' || typeof options.ask !== 'function') {
-    throw new AskError('E_ASK_MISSING_REQUIRED', 'askUserToolExecutor needs an ask port function');
+    throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'askUserToolExecutor needs an ask port function');
   }
   const { ask, context } = options;
   return async function executeAskUserTool(call: BuiltinToolCall): Promise<Record<string, unknown>> {
     if (!isAskUserCall(call)) {
-      throw new AskError('E_ASK_MISSING_REQUIRED', `not an ${ASK_USER_TOOL_NAME} tool call`);
+      throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, `not an ${ASK_USER_TOOL_NAME} tool call`);
     }
     const request = askUserRequestFromCall(call, context ?? {});
     const answer = await ask(request, call);
     if (answer === undefined) {
-      throw new AskError('E_ASK_MISSING_REQUIRED', 'ask port resolved without an answer');
+      throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'ask port resolved without an answer');
     }
     return Object.freeze({ asked: true, questionId: request.envelope.questionId, answer });
   };

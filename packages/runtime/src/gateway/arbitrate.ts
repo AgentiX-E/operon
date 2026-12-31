@@ -14,11 +14,11 @@
 
 import { gatewayError as fail } from './errors.js';
 
-export const ARBITER_ERRORS = {
+export const ARBITER_ERRORS = Object.freeze({
   CONFLICT: 'E_GATEWAY_RENDERER_CONFLICT',
   CAPABILITY: 'E_GATEWAY_RENDERER_CAPABILITY',
   INPUT: 'E_GATEWAY_ARBITER_INPUT',
-} as const;
+} as const);
 
 /** The three ways a client can be driven. Anything else is a typo, not an extension. */
 export const RENDER_CAPABILITIES = Object.freeze(['patch', 'custom', 'trace'] as const);

@@ -17,6 +17,18 @@ test('specs exports frozen closed vocabularies with exact sizes', () => {
   assert.equal(specs.ASK_ERRORS.length, 9);
   assert.equal(specs.ASK_ERRORS[7], 'E_ASK_FREE_TEXT_INVALID');
   assert.equal(specs.ASK_ERRORS[8], 'E_ASK_METADATA_INVALID');
+  assert.deepEqual(specs.ASK_ERROR_CODES, {
+    UNKNOWN_FIELD: 'E_ASK_UNKNOWN_FIELD',
+    MISSING_REQUIRED: 'E_ASK_MISSING_REQUIRED',
+    GENERATION_MISMATCH: 'E_ASK_GENERATION_MISMATCH',
+    DUPLICATE_ANSWER: 'E_ASK_DUPLICATE_ANSWER',
+    EXPIRED: 'E_ASK_EXPIRED',
+    CLOSED: 'E_ASK_CLOSED',
+    UNAUTHORIZED_ACTOR: 'E_ASK_UNAUTHORIZED_ACTOR',
+    FREE_TEXT_INVALID: 'E_ASK_FREE_TEXT_INVALID',
+    METADATA_INVALID: 'E_ASK_METADATA_INVALID',
+  });
+  assert.deepEqual([...specs.ASK_ERRORS], Object.values(specs.ASK_ERROR_CODES));
   assert.deepEqual([...specs.ASK_OPTIONAL_FIELDS], ['metadata']);
   assert.deepEqual({ ...specs.ASK_METADATA }, { maxBytes: 2048, maxDepth: 4, maxKeys: 32 });
   assert.equal(specs.ASK_ANSWER_FIELDS.length, 8);
@@ -51,7 +63,7 @@ test('specs exports frozen closed vocabularies with exact sizes', () => {
   assert.equal(specs.SKILL_ERRORS.E_SKILL_NO_LIFT, 'E_SKILL_NO_LIFT');
   assert.equal(specs.REVIEW_ERRORS.SELF_REVIEW, 'E_REVIEW_SELF_REVIEW');
   for (const key of ['CAPABILITIES', 'TASK_KINDS', 'STORAGE_METHODS', 'STORAGE_ERRORS', 'ASK_FIELDS',
-    'ASK_ERRORS', 'ASK_FREE_TEXT', 'ASK_OPTIONAL_FIELDS', 'ASK_METADATA', 'OTHER_ROW', 'BEHAVIOR_FORBIDDEN_FIELDS', 'SKILL_GATE_ORDER',
+    'ASK_ERRORS', 'ASK_ERROR_CODES', 'ASK_FREE_TEXT', 'ASK_OPTIONAL_FIELDS', 'ASK_METADATA', 'OTHER_ROW', 'BEHAVIOR_FORBIDDEN_FIELDS', 'SKILL_GATE_ORDER',
     'SKILL_RELEASE_GATE_ORDER', 'JUDGE_ERRORS', 'VERDICT_STATUSES', 'DECISIONS']) {
     assert.equal(Object.isFrozen((specs as Record<string, unknown>)[key]), true, `${key} must be frozen`);
   }

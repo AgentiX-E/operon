@@ -6279,6 +6279,212 @@ paths:
             text/html:
               schema: { type: string }
         '404': { $ref: '#/components/responses/NotFound' }
+  /.well-known/oauth-protected-resource:
+    get:
+      tags: [gateway]
+      operationId: getOAuthProtectedResourceMetadata
+      summary: Protected resource metadata a bearer-token client reads (RFC 9728)
+      description: |
+        Served by the gateway when the host configured a protected resource
+        metadata document. The body is that document itself rather than the
+        five-key envelope; the gateway takes a session handle for its own
+        routes and never a bearer token. A gateway without a configured
+        document answers 404 `E_GATEWAY_ROUTE_UNKNOWN`.
+      responses:
+        '200':
+          description: The protected resource metadata document.
+          content:
+            application/json:
+              schema: { type: object }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /gateway/observability/stream:
+    get:
+      tags: [gateway]
+      operationId: streamGatewayObservability
+      summary: Server-sent stream of live credential and audit updates for a session
+      description: |
+        Session-addressed stream fed by the host observability port's `watch`
+        hook. A host without that hook answers 501
+        `E_GATEWAY_OBSERVABILITY_STREAM_UNWIRED`; a malformed query answers
+        400 `E_GATEWAY_OBSERVABILITY_QUERY`; a missing session handle answers
+        400 `E_GATEWAY_SESSION_REQUIRED`.
+      parameters:
+        - name: x-operon-session
+          in: header
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: A text/event-stream of observability updates.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '501':
+          description: The host did not wire an observability watch port.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /node/position:
+    get:
+      tags: [host]
+      operationId: getNodePosition
+      summary: The node storage position (LSN) a client fences its writes against
+      description: |
+        Answers `{ ok: true, storage }` with the storage port's current
+        position. The node adapter accepts no body on this route.
+      responses:
+        '200':
+          description: The current storage position.
+          content:
+            application/json:
+              schema: { type: object }
+        '405': { $ref: '#/components/responses/Conflict' }
+  /node/append:
+    post:
+      tags: [host]
+      operationId: postNodeAppend
+      summary: Append one entry to the node storage with an expected position fence
+      description: |
+        The request body is a JSON object naming the entry and the expected
+        position. A stale expectation is refused with the storage port's
+        conflict code; a malformed or non-object body is refused as
+        `E_NODE_REQUEST_INVALID`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: The appended entry and the new position.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /node/agent/delegate:
+    post:
+      tags: [host]
+      operationId: postNodeAgentDelegate
+      summary: Run one delegated agent effect on the node host
+      description: |
+        The request is a node delegate request with the `x-operon-session`
+        header. A node without a delegate port answers 501
+        `E_NODE_DELEGATE_UNWIRED`; a body that fails the request check or a
+        missing session header answers 400; a raising or malformed port answer
+        is refused as 502 `E_NODE_DELEGATE_FAILED`.
+      parameters:
+        - name: x-operon-session
+          in: header
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: The delegate result with its receipt.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '501':
+          description: The node has no delegate port wired.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/memory/recall:
+    post:
+      tags: [host]
+      operationId: postNodeMemoryRecall
+      summary: Recall memory entries from the node memory host
+      description: |
+        The request is a memory recall request with the `x-operon-session`
+        header. A node without a memory host answers 501; a malformed request
+        or missing header answers 400 `E_NODE_MEMORY_INPUT`; a raising or
+        malformed host answer is refused as 502 `E_NODE_MEMORY_FAILED`.
+      parameters:
+        - name: x-operon-session
+          in: header
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: The recalled entries.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '501':
+          description: The node has no memory host wired.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/memory/propose:
+    post:
+      tags: [host]
+      operationId: postNodeMemoryPropose
+      summary: Propose a memory entry to the node memory host
+      description: |
+        The request is a memory proposal with the `x-operon-session` header;
+        admission and refusal follow the memory port contract and are surfaced
+        with the same `E_NODE_MEMORY_INPUT` (400) and `E_NODE_MEMORY_FAILED`
+        (502) codes as recall.
+      parameters:
+        - name: x-operon-session
+          in: header
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: The admitted proposal.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/memory/tickets:
+    post:
+      tags: [host]
+      operationId: postNodeMemoryTicket
+      summary: Issue a single-use memory recall ticket from the node memory host
+      description: |
+        Issues one single-use ticket for a later recall. A failed ticket
+        shape from the host is refused as 502; a malformed request is 400
+        `E_NODE_MEMORY_INPUT`.
+      parameters:
+        - name: x-operon-session
+          in: header
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: The issued single-use ticket.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
 components:
   securitySchemes:
     bearerAuth:

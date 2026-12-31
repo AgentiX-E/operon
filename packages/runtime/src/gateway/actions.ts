@@ -13,7 +13,7 @@ import { subjectFromSession } from './subject.js';
 import type { Subject } from './subject.js';
 import { gatewayError as fail } from './errors.js';
 
-export const ACTION_ERRORS = {
+export const ACTION_ERRORS = Object.freeze({
   SESSION: 'E_GATEWAY_SESSION_REQUIRED',
   SESSION_UNKNOWN: 'E_GATEWAY_SESSION_UNKNOWN',
   TOKEN: 'E_GATEWAY_TOKEN_IN_BROWSER',
@@ -22,7 +22,7 @@ export const ACTION_ERRORS = {
   INPUT: 'E_GATEWAY_ACTION_INPUT',
   DENIED: 'E_PERMISSION_DENIED',
   UNATTRIBUTED: 'E_ACTION_UNATTRIBUTED',
-} as const;
+} as const);
 
 export interface Frame {
   hop: string;

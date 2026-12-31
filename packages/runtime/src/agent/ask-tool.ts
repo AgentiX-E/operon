@@ -15,7 +15,7 @@
 // identifier. Operon never interprets the object, and it never enters the
 // question hash, so answer matching is unaffected by it.
 
-import { askMetadataProblem } from '@agentix-e/operon-specs';
+import { ASK_ERROR_CODES, askMetadataProblem } from '@agentix-e/operon-specs';
 import { AskError, createAskEnvelope } from './askuser.js';
 import type { AskEnvelope } from './types.js';
 
@@ -132,7 +132,7 @@ export interface AskUserRequest {
 }
 
 function metadataObject(value: unknown, label: string): Record<string, unknown> {
-  if (!isObject(value)) throw new AskError('E_ASK_METADATA_INVALID', `${label} must be an object`);
+  if (!isObject(value)) throw new AskError(ASK_ERROR_CODES.METADATA_INVALID, `${label} must be an object`);
   return value;
 }
 
@@ -146,12 +146,12 @@ function metadataObject(value: unknown, label: string): Record<string, unknown> 
  */
 export function askUserRequestFromCall(call: unknown, context: AskUserToolContext = {}): AskUserRequest {
   if (!isAskUserCall(call)) {
-    throw new AskError('E_ASK_MISSING_REQUIRED', `not an ${ASK_USER_TOOL_NAME} call`);
+    throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, `not an ${ASK_USER_TOOL_NAME} call`);
   }
   const args = askUserToolArguments(call);
-  if (args === null) throw new AskError('E_ASK_MISSING_REQUIRED', 'ask tool arguments must be a JSON object');
+  if (args === null) throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'ask tool arguments must be a JSON object');
   const title = askUserQuestion(call);
-  if (title === null) throw new AskError('E_ASK_MISSING_REQUIRED', 'ask tool needs a non-empty question');
+  if (title === null) throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'ask tool needs a non-empty question');
 
   const modelMetadata = args.metadata;
   const hostMetadata = context.metadata;
@@ -163,7 +163,7 @@ export function askUserRequestFromCall(call: unknown, context: AskUserToolContex
     if (modelMetadata !== undefined) Object.assign(merged, metadataObject(modelMetadata, 'ask tool metadata'));
     if (hostMetadata !== undefined) Object.assign(merged, metadataObject(hostMetadata, 'context metadata'));
     const problem = askMetadataProblem(merged);
-    if (problem !== null) throw new AskError('E_ASK_METADATA_INVALID', `metadata is not a valid carrier (${problem})`);
+    if (problem !== null) throw new AskError(ASK_ERROR_CODES.METADATA_INVALID, `metadata is not a valid carrier (${problem})`);
     metadata = merged;
   }
 

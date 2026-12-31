@@ -8,6 +8,7 @@
 // occupy zero slots, not one.
 
 import {
+  ASK_ERROR_CODES,
   ASK_ANSWER_FIELDS,
   ASK_FIELDS,
   ASK_FREE_TEXT,
@@ -128,25 +129,25 @@ export class AskError extends Error {
 
 const normalizeOptions = (options: unknown): AskOption[] => {
   if (!isUnknownArray(options) || options.length < 2 || options.length > 4) {
-    throw new AskError('E_ASK_MISSING_REQUIRED', 'options must contain 2..4 entries');
+    throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'options must contain 2..4 entries');
   }
   const normalized = options.map((option, index): AskOption => {
     if (!isPlainObject(option)) {
-      throw new AskError('E_ASK_MISSING_REQUIRED', `option ${index} must be an object`);
+      throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, `option ${index} must be an object`);
     }
     const allowed = ['label', 'value', 'description', 'recommended', 'header'];
     const unknown = Object.keys(option).filter((k) => !allowed.includes(k));
-    if (unknown.length > 0) throw new AskError('E_ASK_UNKNOWN_FIELD', `option has unknown fields: ${unknown.join(', ')}`);
+    if (unknown.length > 0) throw new AskError(ASK_ERROR_CODES.UNKNOWN_FIELD, `option has unknown fields: ${unknown.join(', ')}`);
     const { label, value, header } = option;
     if (typeof label !== 'string' || label.length === 0
       || typeof value !== 'string' || value.length === 0) {
-      throw new AskError('E_ASK_MISSING_REQUIRED', `option ${index} needs string label and value`);
+      throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, `option ${index} needs string label and value`);
     }
     if (value === OTHER_VALUE) {
-      throw new AskError('E_ASK_MISSING_REQUIRED', `option ${index} uses the reserved Other value`);
+      throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, `option ${index} uses the reserved Other value`);
     }
     if (header !== undefined && (typeof header !== 'string' || header.length > 12)) {
-      throw new AskError('E_ASK_MISSING_REQUIRED', `option ${index} header exceeds 12 characters`);
+      throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, `option ${index} header exceeds 12 characters`);
     }
     const description = option.description;
     return {
@@ -169,67 +170,67 @@ const normalizeOptions = (options: unknown): AskOption[] => {
  * never by a flag a caller can set to true and forget.
  */
 export function createAskEnvelope(input: unknown): Readonly<AskEnvelope> {
-  if (!isPlainObject(input)) throw new AskError('E_ASK_MISSING_REQUIRED', 'ask input must be an object');
+  if (!isPlainObject(input)) throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'ask input must be an object');
   const inputKeys = ['questionId', 'slots', 'options', 'generation', 'irreversible', 'actorScope', 'source', 'timeoutTicks', 'defaultPolicy', 'recommended', 'metadata'];
   const unknown = Object.keys(input).filter((k) => !inputKeys.includes(k));
-  if (unknown.length > 0) throw new AskError('E_ASK_UNKNOWN_FIELD', `unknown input fields: ${unknown.join(', ')}`);
+  if (unknown.length > 0) throw new AskError(ASK_ERROR_CODES.UNKNOWN_FIELD, `unknown input fields: ${unknown.join(', ')}`);
 
   const rawSlots = input.slots;
   if (!isUnknownArray(rawSlots) || rawSlots.length < 1 || rawSlots.length > 4) {
-    throw new AskError('E_ASK_MISSING_REQUIRED', 'slots must contain 1..4 non-empty names');
+    throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'slots must contain 1..4 non-empty names');
   }
   const slots: string[] = [];
   for (const s of rawSlots) {
     if (typeof s !== 'string' || s.length === 0) {
-      throw new AskError('E_ASK_MISSING_REQUIRED', 'slots must contain 1..4 non-empty names');
+      throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'slots must contain 1..4 non-empty names');
     }
     slots.push(s);
   }
   const options = normalizeOptions(input.options);
   const rawGeneration: unknown = input.generation ?? 0;
   if (typeof rawGeneration !== 'number' || !Number.isInteger(rawGeneration) || rawGeneration < 0) {
-    throw new AskError('E_ASK_MISSING_REQUIRED', 'generation must be a non-negative integer');
+    throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'generation must be a non-negative integer');
   }
   const generation = rawGeneration;
   const irreversible = Boolean(input.irreversible);
   const rawDefaultPolicy: unknown = input.defaultPolicy
     ?? (irreversible ? 'suspend-for-human' : 'safe-guess-with-assumption');
   if (typeof rawDefaultPolicy !== 'string' || !isAskPolicy(rawDefaultPolicy)) {
-    throw new AskError('E_ASK_MISSING_REQUIRED', `defaultPolicy must be one of ${ASK_POLICIES.join(', ')}`);
+    throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, `defaultPolicy must be one of ${ASK_POLICIES.join(', ')}`);
   }
   const defaultPolicy: AskPolicy = rawDefaultPolicy;
   const rawTimeoutTicks: unknown = input.timeoutTicks ?? 12;
   if (typeof rawTimeoutTicks !== 'number' || !Number.isInteger(rawTimeoutTicks) || rawTimeoutTicks < 1) {
-    throw new AskError('E_ASK_MISSING_REQUIRED', 'timeoutTicks must be a positive integer');
+    throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'timeoutTicks must be a positive integer');
   }
   const timeoutTicks = rawTimeoutTicks;
   const rawActorScope: unknown = input.actorScope ?? ['session:owner'];
   if (!isUnknownArray(rawActorScope)) {
-    throw new AskError('E_ASK_MISSING_REQUIRED', 'actorScope must be an array of non-empty strings');
+    throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'actorScope must be an array of non-empty strings');
   }
   const actorScope: string[] = [];
   for (const a of rawActorScope) {
     if (typeof a !== 'string' || a.length === 0) {
-      throw new AskError('E_ASK_MISSING_REQUIRED', 'actorScope must be an array of non-empty strings');
+      throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'actorScope must be an array of non-empty strings');
     }
     actorScope.push(a);
   }
   const questionIdValue: unknown = input.questionId
     ?? `q-${hash({ slots, options, generation, irreversible }).slice(0, 12)}`;
   if (typeof questionIdValue !== 'string' || questionIdValue.length === 0) {
-    throw new AskError('E_ASK_MISSING_REQUIRED', 'questionId must be a non-empty string');
+    throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'questionId must be a non-empty string');
   }
   const questionId = questionIdValue;
   const sourceValue: unknown = input.source ?? 'operon://agent';
   if (typeof sourceValue !== 'string' || !sourceValue.includes('://')) {
-    throw new AskError('E_ASK_MISSING_REQUIRED', 'source must be a URI');
+    throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'source must be a URI');
   }
   const source = sourceValue;
   let metadata: Readonly<Record<string, unknown>> | undefined;
   if (input.metadata !== undefined) {
     const problem = askMetadataProblem(input.metadata);
     if (problem !== null) {
-      throw new AskError('E_ASK_METADATA_INVALID', `metadata is not a valid carrier (${problem})`);
+      throw new AskError(ASK_ERROR_CODES.METADATA_INVALID, `metadata is not a valid carrier (${problem})`);
     }
     metadata = ownMetadata(input.metadata as Record<string, unknown>);
   }
@@ -331,7 +332,7 @@ export function answerAsk(envelope: unknown, answer: unknown, ctx: AskAnswerCont
     maxFreeTextChars = ASK_FREE_TEXT.maxChars,
   } = ctx;
   if (!Number.isInteger(maxFreeTextChars) || maxFreeTextChars < 1) {
-    throw new AskError('E_ASK_MISSING_REQUIRED', 'maxFreeTextChars must be a positive integer');
+    throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'maxFreeTextChars must be a positive integer');
   }
   const envelopeErrors = validateAskEnvelope(envelope);
   if (!envelopeErrors.ok) {
@@ -339,8 +340,8 @@ export function answerAsk(envelope: unknown, answer: unknown, ctx: AskAnswerCont
     return {
       ok: false,
       code: first.path === '$' || first.message === 'required field is missing' || first.message.includes('closed enum')
-        ? 'E_ASK_MISSING_REQUIRED'
-        : 'E_ASK_UNKNOWN_FIELD',
+        ? ASK_ERROR_CODES.MISSING_REQUIRED
+        : ASK_ERROR_CODES.UNKNOWN_FIELD,
       path: first.path,
       message: first.message,
     };
@@ -354,61 +355,61 @@ export function answerAsk(envelope: unknown, answer: unknown, ctx: AskAnswerCont
       if (prior === answerDigest(env, answer)) {
         return { ok: true, duplicate: true, folded: true, values: null };
       }
-      return { ok: false, code: 'E_ASK_DUPLICATE_ANSWER', details: { answerId: answer.answerId } };
+      return { ok: false, code: ASK_ERROR_CODES.DUPLICATE_ANSWER, details: { answerId: answer.answerId } };
     }
   }
 
   // 2. Closed before reading the payload: a closed question must not parse it.
   if (status === 'resolved' || status === 'cancelled' || status === 'timeout') {
-    return { ok: false, code: 'E_ASK_CLOSED', details: { status } };
+    return { ok: false, code: ASK_ERROR_CODES.CLOSED, details: { status } };
   }
 
   // 3. Generation fence: a stale answer answers a different question.
   if ((generation !== undefined && generation !== env.generation)
     || (isPlainObject(answer) && answer.generation !== undefined && answer.generation !== env.generation)
     || (isPlainObject(answer) && answer.questionHash !== undefined && answer.questionHash !== env.questionHash)) {
-    return { ok: false, code: 'E_ASK_GENERATION_MISMATCH', details: { expected: env.generation } };
+    return { ok: false, code: ASK_ERROR_CODES.GENERATION_MISMATCH, details: { expected: env.generation } };
   }
 
   // 4. Deadline before actor scope: nobody changes the outcome after expiry.
   if (nowTick > env.timeoutTicks) {
-    return { ok: false, code: 'E_ASK_EXPIRED', details: { nowTick, timeoutTicks: env.timeoutTicks } };
+    return { ok: false, code: ASK_ERROR_CODES.EXPIRED, details: { nowTick, timeoutTicks: env.timeoutTicks } };
   }
 
   // 5. Actor scope before field validation: an unauthorised actor must not
   //    learn that its field names were wrong.
   if (env.actorScope.length > 0 && !env.actorScope.includes(actor)) {
-    return { ok: false, code: 'E_ASK_UNAUTHORIZED_ACTOR', details: { actor } };
+    return { ok: false, code: ASK_ERROR_CODES.UNAUTHORIZED_ACTOR, details: { actor } };
   }
 
   if (!isPlainObject(answer)) {
-    return { ok: false, code: 'E_ASK_MISSING_REQUIRED', details: { field: 'answer' } };
+    return { ok: false, code: ASK_ERROR_CODES.MISSING_REQUIRED, details: { field: 'answer' } };
   }
 
   // 6. Closed field set.
   const unknown = Object.keys(answer).filter((k) => !ASK_ANSWER_FIELD_LIST.includes(k));
   if (unknown.length > 0) {
-    return { ok: false, code: 'E_ASK_UNKNOWN_FIELD', details: { unknown } };
+    return { ok: false, code: ASK_ERROR_CODES.UNKNOWN_FIELD, details: { unknown } };
   }
 
   // 7. Required values. A free-text answer is admitted to check 8 rather than
   //    rejected here, so its own code can name the exact problem.
   if (answer.optionValue !== undefined
     && !env.options.some((o) => o.value === answer.optionValue)) {
-    return { ok: false, code: 'E_ASK_MISSING_REQUIRED', details: { field: 'optionValue' } };
+    return { ok: false, code: ASK_ERROR_CODES.MISSING_REQUIRED, details: { field: 'optionValue' } };
   }
   if (answer.optionValue === undefined && answer.value === undefined && answer.freeText === undefined) {
-    return { ok: false, code: 'E_ASK_MISSING_REQUIRED', details: { field: 'optionValue' } };
+    return { ok: false, code: ASK_ERROR_CODES.MISSING_REQUIRED, details: { field: 'optionValue' } };
   }
 
   // 8. Free text is bounded, standalone and validated only after checks 1..7.
   if (answer.freeText !== undefined) {
     const problem = freeTextProblem(answer.freeText, maxFreeTextChars);
     if (problem !== null) {
-      return { ok: false, code: 'E_ASK_FREE_TEXT_INVALID', details: { reason: problem } };
+      return { ok: false, code: ASK_ERROR_CODES.FREE_TEXT_INVALID, details: { reason: problem } };
     }
     if (answer.optionValue !== undefined || answer.value !== undefined) {
-      return { ok: false, code: 'E_ASK_FREE_TEXT_INVALID', details: { reason: 'stand-alone' } };
+      return { ok: false, code: ASK_ERROR_CODES.FREE_TEXT_INVALID, details: { reason: 'stand-alone' } };
     }
   }
 
@@ -447,7 +448,7 @@ export class AskSession {
     const check = validateAskEnvelope(envelope);
     if (!check.ok) {
       const first = check.errors[0]!;
-      throw new AskError('E_ASK_MISSING_REQUIRED', first.message, first);
+      throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, first.message, first);
     }
     this.envelope = envelope as AskEnvelope;
     this.status = 'idle';
@@ -462,7 +463,7 @@ export class AskSession {
 
   start(): AskStartResult {
     if (this.status !== 'idle') {
-      return { ok: false, code: 'E_ASK_CLOSED', details: { status: this.status } };
+      return { ok: false, code: ASK_ERROR_CODES.CLOSED, details: { status: this.status } };
     }
     this.status = 'suspended';
     return { ok: true, status: 'suspended', executionSlotsUsed: 0 };
@@ -485,7 +486,7 @@ export class AskSession {
 
   timeout(nowTick: number): AskTimeoutResult {
     if (this.status !== 'suspended') {
-      return { ok: false, code: 'E_ASK_CLOSED', details: { status: this.status } };
+      return { ok: false, code: ASK_ERROR_CODES.CLOSED, details: { status: this.status } };
     }
     if (nowTick <= this.envelope.timeoutTicks) {
       return { ok: true, transitioned: false, status: 'suspended' };
@@ -505,7 +506,7 @@ export class AskSession {
 
   cancel(): AskCancelResult {
     if (this.status === 'resolved' || this.status === 'cancelled' || this.status === 'timeout') {
-      return { ok: false, code: 'E_ASK_CLOSED', details: { status: this.status } };
+      return { ok: false, code: ASK_ERROR_CODES.CLOSED, details: { status: this.status } };
     }
     this.status = 'cancelled';
     return { ok: true, status: 'cancelled' };

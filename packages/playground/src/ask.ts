@@ -9,6 +9,7 @@
 // attribute is on the `render.ts` allowlist.
 
 import {
+  ASK_ERROR_CODES,
   ASK_FREE_TEXT, ASK_POLICIES, OTHER_ROW, OTHER_VALUE, freeTextProblem, presentationRows,
 } from '@agentix-e/operon-specs';
 import { applyAguiEvent, createAguiModel, createAnswer } from './agui/model.js';
@@ -48,7 +49,7 @@ export interface AskPanel {
 
 export type AskAnswerCheck =
   | { ok: true; body: { optionValue: string } | { freeText: string } }
-  | { ok: false; code: 'E_ASK_MISSING_REQUIRED' | 'E_ASK_FREE_TEXT_INVALID'; reason: string };
+  | { ok: false; code: typeof ASK_ERROR_CODES.MISSING_REQUIRED | typeof ASK_ERROR_CODES.FREE_TEXT_INVALID; reason: string };
 
 export interface AskTreeOptions {
   heading?: string;
@@ -146,30 +147,30 @@ export function validateAskAnswer(panel: AskPanel, input: unknown): AskAnswerChe
     fail(PLAYGROUND_ERRORS.ANSWER, 'validateAskAnswer needs a panel from buildAskPanel');
   }
   if (!isPlainObject(input)) {
-    return { ok: false, code: 'E_ASK_MISSING_REQUIRED', reason: 'answer-not-object' };
+    return { ok: false, code: ASK_ERROR_CODES.MISSING_REQUIRED, reason: 'answer-not-object' };
   }
   const hasOption = input.optionValue !== undefined;
   const hasFreeText = input.freeText !== undefined;
   if (hasOption && hasFreeText) {
-    return { ok: false, code: 'E_ASK_FREE_TEXT_INVALID', reason: 'stand-alone' };
+    return { ok: false, code: ASK_ERROR_CODES.FREE_TEXT_INVALID, reason: 'stand-alone' };
   }
   if (!hasOption && !hasFreeText) {
-    return { ok: false, code: 'E_ASK_MISSING_REQUIRED', reason: 'no-answer' };
+    return { ok: false, code: ASK_ERROR_CODES.MISSING_REQUIRED, reason: 'no-answer' };
   }
   if (hasOption) {
     if (typeof input.optionValue !== 'string') {
-      return { ok: false, code: 'E_ASK_MISSING_REQUIRED', reason: 'option-not-string' };
+      return { ok: false, code: ASK_ERROR_CODES.MISSING_REQUIRED, reason: 'option-not-string' };
     }
     if (input.optionValue === OTHER_VALUE) {
-      return { ok: false, code: 'E_ASK_MISSING_REQUIRED', reason: 'other-needs-free-text' };
+      return { ok: false, code: ASK_ERROR_CODES.MISSING_REQUIRED, reason: 'other-needs-free-text' };
     }
     const known = panel.rows.some((row) => row.kind === 'option' && row.value === input.optionValue);
-    if (!known) return { ok: false, code: 'E_ASK_MISSING_REQUIRED', reason: 'unknown-option' };
+    if (!known) return { ok: false, code: ASK_ERROR_CODES.MISSING_REQUIRED, reason: 'unknown-option' };
     return { ok: true, body: { optionValue: input.optionValue } };
   }
   const problem = freeTextProblem(input.freeText, panel.maxFreeTextChars);
   if (problem !== null) {
-    return { ok: false, code: 'E_ASK_FREE_TEXT_INVALID', reason: problem };
+    return { ok: false, code: ASK_ERROR_CODES.FREE_TEXT_INVALID, reason: problem };
   }
   return { ok: true, body: { freeText: input.freeText as string } };
 }

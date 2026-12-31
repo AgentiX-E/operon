@@ -15,6 +15,7 @@
 
 import { agent as __agent } from '@agentix-e/operon-runtime';
 const { AskError, AskSession } = __agent;
+import { ASK_ERROR_CODES } from '@agentix-e/operon-specs';
 import { HOST_ERRORS, fail } from './errors.js';
 
 const isObject = (value: unknown): value is Record<string, unknown> => (
@@ -99,7 +100,7 @@ export function createHostAskPort(options: HostAskPortOptions = {}): HostAskPort
   return Object.freeze({
     ask(request: unknown): Promise<unknown> {
       if (!isObject(request) || typeof request.title !== 'string' || !isObject(request.envelope)) {
-        throw new AskError('E_ASK_MISSING_REQUIRED', 'ask port needs a { title, envelope } request');
+        throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, 'ask port needs a { title, envelope } request');
       }
       const session = new AskSession(request.envelope);
       const { promise, waiter: next } = waiter();
@@ -144,7 +145,7 @@ export function createHostAskPort(options: HostAskPortOptions = {}): HostAskPort
       if (!result.ok) return { ok: false, code: result.code };
       entries.delete(questionId);
       for (const pending of entry.waiters) {
-        pending.refuse(new AskError('E_ASK_CLOSED', 'the question was cancelled', { questionId }));
+        pending.refuse(new AskError(ASK_ERROR_CODES.CLOSED, 'the question was cancelled', { questionId }));
       }
       return { ok: true };
     },
@@ -155,7 +156,7 @@ export function createHostAskPort(options: HostAskPortOptions = {}): HostAskPort
         const entry = entries.get(questionId)!;
         entry.session.cancel();
         for (const pending of entry.waiters) {
-          pending.refuse(new AskError('E_ASK_CLOSED', 'the host closed while the question was pending',
+          pending.refuse(new AskError(ASK_ERROR_CODES.CLOSED, 'the host closed while the question was pending',
             { questionId }));
         }
       }

@@ -88,7 +88,7 @@ produced by `node scripts/audit-capabilities.mjs`.
 | P1-1 | High | **32 exported functions are never called by any producer** (list in `scripts/capability-baseline.json`). Notable: `runOpenWorkflowDocument` / `validateOpenWorkflowDocument` (OWS document entry point, tests only), `createAsyncWorkflowClient`, `createEgressFetch`, `createClusterBudgetPorts`, `printDefinition`, `createToolCallCompleter` (only tests use it — see P0-2), four oak kernel ports. Each is either an unwired capability or should stop being exported. | baseline `unwired` |
 | P1-2 | High | **Seven source modules are unreachable from every shipped entry**: `packages/browser/src/{agent,memory,memory-cortex,oak-cortex,transport}.ts`, `packages/browser/src/index.ts`, `packages/runtime/src/browser.ts`. `operon-browser` only probes the contract; the browser agent/memory capabilities have no product entry. | baseline `unreachable` |
 | P1-3 | High | **The example host never wires the agent engine.** `examples/host/src/assemble.ts` builds gateway, storage, sessions, decisions, drafts, review — no `createToolLoop`, no `createAgentHost`, no ask session. The only assembly users can copy is partial by construction. | `grep -n "agent" examples/host/src/assemble.ts` |
-| P1-4 | Medium | **Two AskUser error vocabularies.** `ASK_ERRORS` lives in `packages/specs` (closed, 9 codes) while `AskError` and its codes live in `runtime`; the skills bridge maps between them. The same pattern repeats for http/cluster/federation/node errors defined locally (457 codes outside specs vs 103 inside). Drift is currently prevented by review only. | `grep -c "'E_'" packages/specs/src/index.ts` |
+| P1-4 | Medium (AskUser half closed, 297) | **Two AskUser error vocabularies.** `ASK_ERRORS` lives in `packages/specs` (closed, 9 codes) while `AskError` and its codes live in `runtime`; the skills bridge maps between them. The same pattern repeats for http/cluster/federation/node errors defined locally (457 codes outside specs vs 103 inside). Drift is currently prevented by review only. | `grep -c "'E_'" packages/specs/src/index.ts` |
 | P2-1 | Medium | **`gateway` intentionally carries no host wiring** (correct fail-closed design), but the repository then has no "reference assembly" that is complete enough to be the default. Assembly lives in `examples/host`, which is not part of any installed package. | `examples/host/src/assembly.ts` header |
 | P2-2 | Low | `check-imports` and `audit-wiring` enforce layer edges; nothing enforced **capability reachability** until this round's `audit-capabilities.mjs`. | `scripts/audit-wiring.mjs` |
 
@@ -336,3 +336,44 @@ dimension (`examples/host/src/egress.ts` 100.00% on all four). The coverage
 run caught that file first at 71.43% branches; the cases added for the
 optional bounds, the service pass-through and the two shape refusals bring it
 to 100%.
+
+## 10. Round 297: contract surface gate — the documents, vocabularies and routes line up
+
+Round 296 emptied the capability baseline. The next debt in the audit is the
+contract surface: the error vocabularies a caller branches on, the schema ids
+the documents name and the routes the listeners serve. New
+`scripts/audit-contracts.mjs` (in `npm run check` and CI) checks four things
+and keeps reviewed exceptions in `scripts/contract-baseline.json` with the
+same ratchet rule as the capability gate.
+
+**What the gate found on first run.** Five exported error tables were not
+frozen (`ACTION_ERRORS`, `ARBITER_ERRORS`, `BUS_ERRORS`, `STREAM_ERRORS`,
+`VIEW_ERRORS`); `docs/contracts.md §29` named an
+`operon.agent.ask-tool/v1` id that no code declared; eight routes were served
+by the gateway and node adapters but missing from `docs/operon.openapi.yaml`
+(the RFC 9728 protected-resource metadata route, the observability SSE stream
+and all six `/node/*` routes); and the AskUser codes were retyped as literals
+in six product files instead of coming from one table. All five findings are
+fixed in this round rather than baselined.
+
+**What is baselined, deliberately.** The gate's baseline lists 17 codes owned
+by two vocabularies (the MEMORY/MEMORY_TICKET overlap, the gateway tables
+sharing session codes, the transparency tables sharing log codes, OAuth
+challenge strings), 6 non-standard codes (`SB_DISABLED` and five OAuth
+`error` tokens), 33 `E_*` literals in source that no vocabulary declares, and
+0 undocumented routes. Every list is exact-membership: new entries fail and
+stale entries fail.
+
+**P1-4 status.** The AskUser half is closed: `ASK_ERROR_CODES` is the single
+named table, `ASK_ERRORS` is derived from its values, and the gate rejects
+`E_ASK_*` literals outside `packages/specs`. The wider vocabulary debt (33
+undeclared literals, 17 shared codes) is now visible and ratcheted instead of
+being prevented by review alone; it is deliberately not claimed closed.
+
+**Verification.** `npm run check`: 4,832 tests / 4,829 pass / 0 fail / 3
+skipped; `typecheck`, `check-language`, `check-imports`, `check-runner-config`,
+`audit-wiring`, `audit-capabilities`, `audit-contracts` green (`50 schema ids,
+64 error vocabularies, 14 routes, 0 undocumented, 33 undeclared codes in the
+reviewed baseline`). `npm run coverage`: 394 source files at ≥95% on every
+dimension. Zero LLM cost; no benchmark run; not published to npm; no SOTA
+claim.

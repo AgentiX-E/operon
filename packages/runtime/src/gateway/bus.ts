@@ -12,12 +12,12 @@
 
 import { gatewayError as fail } from './errors.js';
 
-export const BUS_ERRORS = {
+export const BUS_ERRORS = Object.freeze({
   CLOSED: 'E_GATEWAY_BUS_CLOSED',
   SESSION: 'E_GATEWAY_SESSION_UNKNOWN',
   SUBSCRIBER: 'E_GATEWAY_SUBSCRIBER_UNKNOWN',
   CONFIG: 'E_GATEWAY_CONFIG_INVALID',
-} as const;
+} as const);
 
 export interface BusEvent {
   seq: number;

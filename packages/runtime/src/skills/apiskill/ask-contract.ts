@@ -8,6 +8,7 @@
 // tasks without an envelope stay accepted.
 
 import {
+  ASK_ERROR_CODES,
   ASK_ANSWER_FIELDS,
   ASK_FIELDS,
   ASK_FREE_TEXT,
@@ -265,35 +266,35 @@ export function askDecisionValidator(task: unknown, answer: unknown): AskValidat
 
   const actor = typeof answer.by === 'string' ? answer.by : '';
   if (answer.generation !== undefined && answer.generation !== envelope.generation) {
-    return askRefusal('E_ASK_GENERATION_MISMATCH', 'answer generation does not match the question', { expected: envelope.generation });
+    return askRefusal(ASK_ERROR_CODES.GENERATION_MISMATCH, 'answer generation does not match the question', { expected: envelope.generation });
   }
   if (answer.questionHash !== undefined && answer.questionHash !== envelope.questionHash) {
-    return askRefusal('E_ASK_GENERATION_MISMATCH', 'answer questionHash does not match the question', { expected: envelope.questionHash });
+    return askRefusal(ASK_ERROR_CODES.GENERATION_MISMATCH, 'answer questionHash does not match the question', { expected: envelope.questionHash });
   }
   if (answer.actor !== undefined && answer.actor !== actor) {
-    return askRefusal('E_ASK_UNAUTHORIZED_ACTOR', 'answer actor does not match the answering human', { actor });
+    return askRefusal(ASK_ERROR_CODES.UNAUTHORIZED_ACTOR, 'answer actor does not match the answering human', { actor });
   }
   if (envelope.actorScope.length > 0 && !envelope.actorScope.includes(actor)) {
-    return askRefusal('E_ASK_UNAUTHORIZED_ACTOR', 'actor is not in actorScope', { actor });
+    return askRefusal(ASK_ERROR_CODES.UNAUTHORIZED_ACTOR, 'actor is not in actorScope', { actor });
   }
   const unknown = Object.keys(answer).filter((key) => !ANSWER_FIELDS.includes(key));
   if (unknown.length > 0) {
-    return askRefusal('E_ASK_UNKNOWN_FIELD', 'answer has unknown fields', { unknown });
+    return askRefusal(ASK_ERROR_CODES.UNKNOWN_FIELD, 'answer has unknown fields', { unknown });
   }
   if (answer.optionValue !== undefined
     && !envelope.options.some((option) => option.value === answer.optionValue)) {
-    return askRefusal('E_ASK_MISSING_REQUIRED', 'optionValue is not one of the question options', { field: 'optionValue' });
+    return askRefusal(ASK_ERROR_CODES.MISSING_REQUIRED, 'optionValue is not one of the question options', { field: 'optionValue' });
   }
   if (answer.optionValue === undefined && answer.value === undefined && answer.freeText === undefined) {
-    return askRefusal('E_ASK_MISSING_REQUIRED', 'an answer needs optionValue, value or freeText', { field: 'optionValue' });
+    return askRefusal(ASK_ERROR_CODES.MISSING_REQUIRED, 'an answer needs optionValue, value or freeText', { field: 'optionValue' });
   }
   if (answer.freeText !== undefined) {
     const problem = freeTextProblem(answer.freeText, ASK_FREE_TEXT.maxChars);
     if (problem !== null) {
-      return askRefusal('E_ASK_FREE_TEXT_INVALID', 'freeText is not a valid stand-alone answer', { reason: problem });
+      return askRefusal(ASK_ERROR_CODES.FREE_TEXT_INVALID, 'freeText is not a valid stand-alone answer', { reason: problem });
     }
     if (answer.optionValue !== undefined || answer.value !== undefined) {
-      return askRefusal('E_ASK_FREE_TEXT_INVALID', 'freeText must stand alone', { reason: 'stand-alone' });
+      return askRefusal(ASK_ERROR_CODES.FREE_TEXT_INVALID, 'freeText must stand alone', { reason: 'stand-alone' });
     }
   }
   const slot = envelope.slots[0]!;

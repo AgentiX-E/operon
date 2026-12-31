@@ -357,7 +357,7 @@ The task id is fixed per instance, because one trace is one task for distinct-ta
 
 **Verification.** `packages/runtime/test/agent/tool-loop.test.ts` (option/input/completion validation, guidance insertion once, turn policy, ordered calls with context, invalid arguments, guard repeats and repeatable tools, failure shapes, recursive ledger repair, finalization and refusal, empty answer, observability veto/metrics/events, stats and per-run tools, frozen input, completer failure), `packages/runtime/test/compose/tool-loop.test.ts` (adapter validation and mapping) and `examples/host/test/tool-loop-e2e.test.ts` (real HTTP `/chat/completions`, product client, hook events, tool metrics and API-key canary absence).
 
-## 29. Model-facing AskUser tool and metadata carrier (`operon.agent.ask-tool/v1`)
+## 29. Model-facing AskUser tool and metadata carrier (`ASK_USER_TOOL`, `AskError`)
 
 AskUser has two faces. The durable contract (`createAskEnvelope`, `validateAskEnvelope`, `answerAsk`, `AskSession`) is what a host manipulates; the tool (`ASK_USER_TOOL`) is what a model calls while a tool loop runs. Both live in `packages/runtime/src/agent/` and share one envelope: the product owns the descriptor (`ASK_USER_TOOL_NAME = 'operon_ask_user'`), so every host and every measurement offers the same tool instead of re-declaring one.
 
@@ -508,3 +508,53 @@ described above.
 all four host ports with a real `createOntologyGate` document and the cluster
 budget routes with a real `createSpendLedger`; `examples/host/test/egress.test.ts`
 runs a real loopback HTTP server through the guarded fetcher and the toolkit.
+
+## 36. Contract surface gate: one vocabulary, one route list (`contract-baseline.json`)
+
+Round 297 adds `scripts/audit-contracts.mjs` to `npm run check` and to the CI
+`packages` job (together with `audit-capabilities`), and records the reviewed
+exceptions in `scripts/contract-baseline.json`.
+
+**Error vocabularies.** Every exported frozen `*_ERRORS` table and named map
+(`*_ERROR_CODES`) is a vocabulary. Codes are unique inside a table; a code
+owned by two tables must be listed in the baseline (`sharedCodes`: 17 entries,
+including the four shared by `MEMORY_ERRORS`/`MEMORY_TICKET_ERRORS` and the two
+RFC 6750 OAuth challenge codes shared by the auth-challenge tables). Codes that
+do not have the shape `E_*` must be listed too (`nonStandardCodes`: `SB_DISABLED`
+and five OAuth `error` tokens). Tables built from other tables (for example
+`DPOP_ERRORS`, whose values are `SANDBOX_ERRORS` members) are derived and are
+not counted twice. `ACTION_ERRORS`, `ARBITER_ERRORS`, `BUS_ERRORS`,
+`STREAM_ERRORS` and `VIEW_ERRORS` are now frozen like every other table.
+
+**AskUser vocabulary.** `@agentix-e/operon-specs` exports one named table,
+`ASK_ERROR_CODES` (nine frozen names mapped to the nine codes), and derives the
+closed list `ASK_ERRORS` from its values in declared order. Packages reference
+`ASK_ERROR_CODES.<NAME>` instead of repeating the string: `agent/askuser.ts`,
+`agent/ask-tool.ts`, `agent/toolbox.ts`, `skills/apiskill/ask-contract.ts`,
+`packages/playground/src/ask.ts` and `examples/host/src/host-ask.ts` now import
+it, and the gate rejects any `E_ASK_*` string literal outside
+`packages/specs`. The audit also loads the built specs module and asserts
+`ASK_ERRORS` equals the values of `ASK_ERROR_CODES`.
+
+**Code literals.** Every `E_*` literal in product source must be declared by
+some vocabulary; the 33 existing declarations that are not are listed in the
+baseline and a new one fails the gate.
+
+**Schema identifiers.** Every exported `*_SCHEMA` string is unique. Every
+`operon.*` id written as a code span in this document must appear as a string
+literal in product source (the §29 title no longer claims an
+`operon.agent.ask-tool/v1` id the code never declared). Schema ids outside the
+`operon.*` shape must be the pinned external formats `logs/v0` and
+`c2sp.org/tlog-proof@v1`.
+
+**Routes.** Every route in `GATEWAY_ROUTES` and `NODE_HTTP_ROUTES` must be
+documented in `docs/operon.openapi.yaml` with the same method, every `$ref`
+must resolve to a defined component, every `operationId` must be unique and
+the document must stay OpenAPI 3.1.0. The eight routes that were served but
+undocumented are now in the document: the RFC 9728 protected-resource metadata
+route, `GET /gateway/observability/stream`, and the six `/node/*` routes
+(position, append, agent delegate and the three memory routes).
+
+**Baseline ratchet.** `sharedCodes`, `nonStandardCodes`, `undeclared` and
+`undocumentedRoutes` are compared for exact membership: a new entry fails and
+a stale entry fails until the baseline is rewritten with `--write-baseline`.

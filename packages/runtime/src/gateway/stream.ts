@@ -40,7 +40,7 @@ import type { ObservabilityPort, ObservabilityStreamUpdate, ObservabilityWatch }
 
 export { ACTION_ERRORS };
 
-export const STREAM_ERRORS = {
+export const STREAM_ERRORS = Object.freeze({
   DISABLED: 'E_GATEWAY_DISABLED',
   CONFIG: 'E_GATEWAY_CONFIG_INVALID',
   SESSION: 'E_GATEWAY_SESSION_REQUIRED',
@@ -50,7 +50,7 @@ export const STREAM_ERRORS = {
   NOT_AUTHORITY: 'E_GATEWAY_NOT_AUTHORITY',
   CURSOR: 'E_GATEWAY_CURSOR_UNKNOWN',
   INTERNAL: 'E_GATEWAY_INTERNAL',
-} as const;
+} as const);
 
 export const GATEWAY_AUTH_REALM = 'operon-gateway' as const;
 
