@@ -20,9 +20,18 @@ export * as learning from './learning/index.js';
 export {
   createOperonRuntime, planToWorkflowDefinition, planToOpenWorkflowDocument,
   createSandboxPort, createSkillIndexPort, createIsolatedExecutor, createToolCallCompleter,
+  createAgentRunner, AGENT_RUNNER_SCHEMA,
   COMPOSE_ERRORS, ComposeError,
 } from './compose/index.js';
 export type {
   OperonEnvironment, OperonRuntime, PlanSubmission, SubmitPlanOptions, WorkflowFacade,
-  SandboxEnvironment,
+  SandboxEnvironment, AgentHostTool, AgentRunner, AgentRunnerOptions, AgentRunInput,
 } from './compose/index.js';
+
+// The agent turn's neutral transcript types: a host that drives an agent turn
+// composes the call and reads the result through these without reaching into
+// the engine namespace.
+export type {
+  ToolLoopCall, ToolLoopCallContext, ToolLoopComplete, ToolLoopMessage, ToolLoopRequest,
+  ToolLoopRunResult, ToolLoopStats,
+} from './agent/tool-loop.js';

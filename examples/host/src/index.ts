@@ -28,6 +28,12 @@ export type {
 } from './review.js';
 export { createSkillReviewHost } from './skill-review.js';
 export type { SkillReviewHost, SkillReviewHostOptions } from './skill-review.js';
+export { createHostAskPort } from './host-ask.js';
+export type {
+  HostAskPort, HostAskPortOptions, HostAskOutcome, HostAskAnswerOptions, PendingQuestion,
+} from './host-ask.js';
+export { createHostAgent } from './agent-run.js';
+export type { HostAgent, HostAgentOptions } from './agent-run.js';
 export { createRuntimeHost } from './runtime-host.js';
 export type {
   RuntimeHost, RuntimeHostOptions, RuntimeHostSandboxProvider, RuntimeHostSandboxTier,
