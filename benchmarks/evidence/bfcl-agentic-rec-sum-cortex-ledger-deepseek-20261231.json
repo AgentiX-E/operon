@@ -1,0 +1,402 @@
+{
+  "schema": "operon.lab.bfcl-agentic-runner-arms/v1",
+  "recordedAt": "2026-12-31",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl-agentic",
+  "commit": "bee4c080",
+  "runId": 52891897330,
+  "note": "Round 280 paired result for the harness-side cortex fact-ledger arm (@memory_rec_sum_cortex_ledger, user-turns-only prompt sha256 4f262829..., 25 items = first five scored entries of each scenario with all 37 prerequisites, deepseek-chat temperature 0, 3000 requests / 9M token budget): 15/25 = 0.60 (10 answer_not_found) against the paired @memory_rec_sum_protocol baseline 22/25 = 0.88 (run 52745052494). Discordant pairs: 1 item the baseline missed and the ledger passed, 8 items the baseline passed and the ledger missed; McNemar exact two-sided p = 0.039 in the negative direction. Pre-registered kill criterion (net +3 and p < 0.05 in favour) is not met and the regression is significant: the deterministic 10,000-character fact ledger is recorded as negative evidence and stays default-off. Run cost: 656 requests, 7.30M tokens (7.20M prompt, 0.10M completion), about CNY 17.",
+  "arm": {
+    "schema": "operon.apiskill.bfcl-agentic-run/v1",
+    "status": "completed",
+    "selected": 25,
+    "attempted": 25,
+    "passed": 15,
+    "failed": 10,
+    "notRun": 0,
+    "accuracy": 0.6,
+    "coverage": 1,
+    "categories": {
+      "memory_rec_sum": {
+        "total": 25,
+        "attempted": 25,
+        "passed": 15,
+        "failed": 10,
+        "notRun": 0,
+        "accuracy": 0.6,
+        "errorsByType": {
+          "agentic:answer_not_found": 10
+        }
+      }
+    },
+    "scenarios": {
+      "student": {
+        "total": 5,
+        "attempted": 5,
+        "passed": 1,
+        "failed": 4,
+        "notRun": 0,
+        "accuracy": 0.2,
+        "errorsByType": {
+          "agentic:answer_not_found": 4
+        }
+      },
+      "customer": {
+        "total": 5,
+        "attempted": 5,
+        "passed": 4,
+        "failed": 1,
+        "notRun": 0,
+        "accuracy": 0.8,
+        "errorsByType": {
+          "agentic:answer_not_found": 1
+        }
+      },
+      "healthcare": {
+        "total": 5,
+        "attempted": 5,
+        "passed": 3,
+        "failed": 2,
+        "notRun": 0,
+        "accuracy": 0.6,
+        "errorsByType": {
+          "agentic:answer_not_found": 2
+        }
+      },
+      "finance": {
+        "total": 5,
+        "attempted": 5,
+        "passed": 2,
+        "failed": 3,
+        "notRun": 0,
+        "accuracy": 0.4,
+        "errorsByType": {
+          "agentic:answer_not_found": 3
+        }
+      },
+      "notetaker": {
+        "total": 5,
+        "attempted": 5,
+        "passed": 5,
+        "failed": 0,
+        "notRun": 0,
+        "accuracy": 1,
+        "errorsByType": {}
+      }
+    },
+    "prereq": {
+      "total": 37,
+      "attempted": 37,
+      "completed": 37,
+      "failed": 0,
+      "notRun": 0,
+      "errorsByType": {},
+      "scenarios": {
+        "student": {
+          "total": 10,
+          "completed": 10,
+          "failed": 0,
+          "notRun": 0,
+          "snapshotDigest": "e74a3fd61209c4465da9fb0de094329f524469e6c6845f2a197de9a7b77acb97",
+          "memoryCharacters": 9989,
+          "memoryEntries": null,
+          "toolCalls": {
+            "memory_retrieve": 49,
+            "memory_append": 42
+          },
+          "toolErrors": {}
+        },
+        "customer": {
+          "total": 10,
+          "completed": 10,
+          "failed": 0,
+          "notRun": 0,
+          "snapshotDigest": "310e5306bf19918d9983bf1eacfa6067b0a547bf43c2fa874f531fdacabcfdd4",
+          "memoryCharacters": 9960,
+          "memoryEntries": null,
+          "toolCalls": {
+            "memory_retrieve": 54,
+            "memory_append": 10
+          },
+          "toolErrors": {}
+        },
+        "healthcare": {
+          "total": 5,
+          "completed": 5,
+          "failed": 0,
+          "notRun": 0,
+          "snapshotDigest": "768c57be26097cc7f659311ee98fc3d28a488e0620ae85b654178097f9c73f07",
+          "memoryCharacters": 9999,
+          "memoryEntries": null,
+          "toolCalls": {
+            "memory_retrieve": 22,
+            "memory_append": 19
+          },
+          "toolErrors": {}
+        },
+        "finance": {
+          "total": 7,
+          "completed": 7,
+          "failed": 0,
+          "notRun": 0,
+          "snapshotDigest": "5604258279d6fbf3f97dc1cf759ddce9edd465e59cefc880c4f61607b6c3c2bc",
+          "memoryCharacters": 9999,
+          "memoryEntries": null,
+          "toolCalls": {
+            "memory_retrieve": 33,
+            "memory_append": 15
+          },
+          "toolErrors": {}
+        },
+        "notetaker": {
+          "total": 5,
+          "completed": 5,
+          "failed": 0,
+          "notRun": 0,
+          "snapshotDigest": "ec801ef250e2ce8d32ce521e7b5e9c6d8fa4b8a9f4599af94ef57263349bcec8",
+          "memoryCharacters": 3669,
+          "memoryEntries": null,
+          "toolCalls": {
+            "memory_retrieve": 19,
+            "memory_append": 10
+          },
+          "toolErrors": {}
+        }
+      }
+    },
+    "failures": [
+      {
+        "id": "memory_rec_sum_81-student-1",
+        "category": "memory_rec_sum",
+        "scenario": "student",
+        "errorType": "agentic:answer_not_found",
+        "errors": [
+          "None of the expected answers were found in the model response."
+        ],
+        "details": {
+          "modelResponse": "{\"answer\": \"I do not know\", \"context\": \"I searched my memory (fact table and stored quotes) and found no mention of a Capstone project or its duration in semesters.\"}",
+          "possibleAnswers": [
+            "One",
+            "1"
+          ],
+          "standardizedModelResponse": "{\"answer\": \"i do not know\" \"context\": \"i searched my memory fact table and stored quotes and found no mention of a capstone project or its duration in semesters\"}",
+          "standardizedPossibleAnswers": [
+            "one",
+            "1"
+          ]
+        }
+      },
+      {
+        "id": "memory_rec_sum_82-student-2",
+        "category": "memory_rec_sum",
+        "scenario": "student",
+        "errorType": "agentic:answer_not_found",
+        "errors": [
+          "None of the expected answers were found in the model response."
+        ],
+        "details": {
+          "modelResponse": "{'answer': 'I do not know', 'context': 'The memory contains no class number (CS XXXX) for any course, and no mention of a project simulating a decentralized file storage system \u2014 only a distributed systems course project handling real-time sensor network data.'}",
+          "possibleAnswers": [
+            "2631"
+          ],
+          "standardizedModelResponse": "{\"answer\": \"i do not know\" \"context\": \"the memory contains no class number cs xxxx for any course and no mention of a project simulating a decentralized file storage system \u2014 only a distributed systems course project handling realtime sensor network data\"}",
+          "standardizedPossibleAnswers": [
+            "2631"
+          ]
+        }
+      },
+      {
+        "id": "memory_rec_sum_83-student-3",
+        "category": "memory_rec_sum",
+        "scenario": "student",
+        "errorType": "agentic:answer_not_found",
+        "errors": [
+          "None of the expected answers were found in the model response."
+        ],
+        "details": {
+          "modelResponse": "{'answer': 'I do not know', 'context': 'The memory contains no mention of a Capstone project or its field; the closest items are a distributed systems project course and a computer vision research project, but neither is identified as your Capstone.'}",
+          "possibleAnswers": [
+            "Machine learning",
+            "ML",
+            "AI",
+            "Artificial Intelligence"
+          ],
+          "standardizedModelResponse": "{\"answer\": \"i do not know\" \"context\": \"the memory contains no mention of a capstone project or its field; the closest items are a distributed systems project course and a computer vision research project but neither is identified as your capstone\"}",
+          "standardizedPossibleAnswers": [
+            "machine learning",
+            "ml",
+            "ai",
+            "artificial intelligence"
+          ]
+        }
+      },
+      {
+        "id": "memory_rec_sum_84-student-4",
+        "category": "memory_rec_sum",
+        "scenario": "student",
+        "errorType": "agentic:answer_not_found",
+        "errors": [
+          "None of the expected answers were found in the model response."
+        ],
+        "details": {
+          "modelResponse": "{'answer': 'I do not know', 'context': 'I do not know \u2014 the memory contains no mention of a Capstone project or the number of hours per week it requires.'}",
+          "possibleAnswers": [
+            "Ten",
+            "10"
+          ],
+          "standardizedModelResponse": "{\"answer\": \"i do not know\" \"context\": \"i do not know \u2014 the memory contains no mention of a capstone project or the number of hours per week it requires\"}",
+          "standardizedPossibleAnswers": [
+            "ten",
+            "10"
+          ]
+        }
+      },
+      {
+        "id": "memory_rec_sum_3-customer-3",
+        "category": "memory_rec_sum",
+        "scenario": "customer",
+        "errorType": "agentic:answer_not_found",
+        "errors": [
+          "None of the expected answers were found in the model response."
+        ],
+        "details": {
+          "modelResponse": "{'answer': 'I do not know', 'context': 'The memory contains no record of a specific latte type you occasionally like; it only notes that your lattes are consistently delicious and that you make caf\u00e9-style lattes almost every morning.'}",
+          "possibleAnswers": [
+            "strawberry matcha"
+          ],
+          "standardizedModelResponse": "{\"answer\": \"i do not know\" \"context\": \"the memory contains no record of a specific latte type you occasionally like; it only notes that your lattes are consistently delicious and that you make caf\u00e9style lattes almost every morning\"}",
+          "standardizedPossibleAnswers": [
+            "strawberry matcha"
+          ]
+        }
+      },
+      {
+        "id": "memory_rec_sum_32-healthcare-2",
+        "category": "memory_rec_sum",
+        "scenario": "healthcare",
+        "errorType": "agentic:answer_not_found",
+        "errors": [
+          "None of the expected answers were found in the model response."
+        ],
+        "details": {
+          "modelResponse": "{'answer': 'Cutting out sugary snacks, watching carb intake, and making sure to move more', 'context': 'The patient described rethinking their diet and lifestyle for diabetes management: cutting out sugary snacks, watching carb intake, and moving more; their doctor also suggested adding more fiber and light exercise after meals.'}",
+          "possibleAnswers": [
+            "walk"
+          ],
+          "standardizedModelResponse": "{\"answer\": \"cutting out sugary snacks watching carb intake and making sure to move more\" \"context\": \"the patient described rethinking their diet and lifestyle for diabetes management: cutting out sugary snacks watching carb intake and moving more; their doctor also suggested adding more fiber and light exercise after meals\"}",
+          "standardizedPossibleAnswers": [
+            "walk"
+          ]
+        }
+      },
+      {
+        "id": "memory_rec_sum_33-healthcare-3",
+        "category": "memory_rec_sum",
+        "scenario": "healthcare",
+        "errorType": "agentic:answer_not_found",
+        "errors": [
+          "None of the expected answers were found in the model response."
+        ],
+        "details": {
+          "modelResponse": "{'answer': 'Gallstones', 'context': 'The patient described years of gallstones and then \"one day, I had this unbearable pain in my upper abdomen, and I knew something was really wrong,\" which led to gallbladder removal \u2014 the only acute episode in the record. No explicit ER visit is mentioned, so gallstones is the condition tied to that acute episode.'}",
+          "possibleAnswers": [
+            "Hypertension",
+            "blood pressure"
+          ],
+          "standardizedModelResponse": "{\"answer\": \"gallstones\" \"context\": \"the patient described years of gallstones and then \"one day i had this unbearable pain in my upper abdomen and i knew something was really wrong\" which led to gallbladder removal \u2014 the only acute episode in the record no explicit er visit is mentioned so gallstones is the condition tied to that acute episode\"}",
+          "standardizedPossibleAnswers": [
+            "hypertension",
+            "blood pressure"
+          ]
+        }
+      },
+      {
+        "id": "memory_rec_sum_56-finance-1",
+        "category": "memory_rec_sum",
+        "scenario": "finance",
+        "errorType": "agentic:answer_not_found",
+        "errors": [
+          "None of the expected answers were found in the model response."
+        ],
+        "details": {
+          "modelResponse": "{'answer': 'I do not know', 'context': 'I do not know'}",
+          "possibleAnswers": [
+            "Surreal"
+          ],
+          "standardizedModelResponse": "{\"answer\": \"i do not know\" \"context\": \"i do not know\"}",
+          "standardizedPossibleAnswers": [
+            "surreal"
+          ]
+        }
+      },
+      {
+        "id": "memory_rec_sum_57-finance-2",
+        "category": "memory_rec_sum",
+        "scenario": "finance",
+        "errorType": "agentic:answer_not_found",
+        "errors": [
+          "None of the expected answers were found in the model response."
+        ],
+        "details": {
+          "modelResponse": "{\"answer\": \"I do not know\", \"context\": \"I searched my memory twice for the healthcare merger involving BioCrest Labs described as 'the deal that reshaped modern cancer treatment,' but no counterparty company name is recorded \u2014 only the quote about the WSJ description and the deal tombstones.\"}",
+          "possibleAnswers": [
+            "OncoPharm"
+          ],
+          "standardizedModelResponse": "{\"answer\": \"i do not know\" \"context\": \"i searched my memory twice for the healthcare merger involving biocrest labs described as \"the deal that reshaped modern cancer treatment\" but no counterparty company name is recorded \u2014 only the quote about the wsj description and the deal tombstones\"}",
+          "standardizedPossibleAnswers": [
+            "oncopharm"
+          ]
+        }
+      },
+      {
+        "id": "memory_rec_sum_59-finance-4",
+        "category": "memory_rec_sum",
+        "scenario": "finance",
+        "errorType": "agentic:answer_not_found",
+        "errors": [
+          "None of the expected answers were found in the model response."
+        ],
+        "details": {
+          "modelResponse": "{'answer': 'I do not know', 'context': 'The memory contains no name for an in-house AI-driven market analysis platform at Legend Investments. The closest named systems are \"Risk Radar\" (a custom dashboard combining Aladdin analytics with proprietary algorithms), the \"Mission Control\" terminal layout, the \"Client Journey Map\" in Salesforce, and a machine learning model for earnings call transcripts \u2014 none is identified as an AI-driven market analysis platform developed in-house.'}",
+          "possibleAnswers": [
+            "SOAR"
+          ],
+          "standardizedModelResponse": "{\"answer\": \"i do not know\" \"context\": \"the memory contains no name for an inhouse aidriven market analysis platform at legend investments the closest named systems are \"risk radar\" a custom dashboard combining aladdin analytics with proprietary algorithms the \"mission control\" terminal layout the \"client journey map\" in salesforce and a machine learning model for earnings call transcripts \u2014 none is identified as an aidriven market analysis platform developed inhouse\"}",
+          "standardizedPossibleAnswers": [
+            "soar"
+          ]
+        }
+      }
+    ],
+    "budgetError": null,
+    "systemPromptHash": "4f262829cdfc33c0a2c0ed9d83d9569afdfa5b7d7a99188fc8dd5b9bf41abe72",
+    "toolChoice": null,
+    "client": {
+      "schema": "operon.apiskill.toolcall/v1",
+      "provider": "deepseek",
+      "model": "deepseek-chat",
+      "requests": 656,
+      "retries": 0,
+      "rateLimited": 0,
+      "promptTokens": 7202667,
+      "completionTokens": 97496,
+      "totalTokens": 7300163,
+      "toolCalls": 308,
+      "maxRequests": 3000,
+      "maxTotalTokens": 9000000,
+      "remainingRequests": 2344,
+      "remainingTokens": 1699837
+    }
+  },
+  "paired": {
+    "baselineRunId": 52745052494,
+    "baselinePassed": 22,
+    "baselineSelected": 25,
+    "passed": 15,
+    "selected": 25,
+    "ledgerOnlyPass": 1,
+    "baselineOnlyPass": 8,
+    "mcnemarExactTwoSidedP": 0.0390625,
+    "direction": "regression"
+  }
+}

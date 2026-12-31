@@ -1,0 +1,890 @@
+{
+  "schema": "operon.lab.bfcl-runner-reading/v1",
+  "recordedAt": "2026-12-31T03:20:00Z",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl.yml",
+  "runId": 52893084931,
+  "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/52893084931",
+  "commit": "c8d4fc9cc8f4ab2dc6a7e4be4612a443e9d6d7af",
+  "conclusion": "success",
+  "artifact": "bfcl-report",
+  "dispatchInputs": {
+    "categories": "simple_java,simple_javascript",
+    "limit": "100",
+    "max_requests": "250",
+    "max_total_tokens": "400000",
+    "model": "deepseek-chat",
+    "temperature": "0",
+    "max_tokens_per_call": "512",
+    "system_prompt": "You are a precise function-calling assistant. Call a tool only when the user request requires it and an available tool can fulfil it. If no tool is needed or no available tool can satisfy the request, respond without calling any tool.",
+    "tool_choice": ""
+  },
+  "reportSha256": "e46e2390900067061d5e77aaf0275119bc7eb48b0e4f388925c67332a7e240e6",
+  "report": {
+    "schema": "operon.benchmark.bfcl/v1",
+    "status": "completed",
+    "config": {
+      "dataset": "/home/runner/work/_temp/bfcl",
+      "categories": [
+        "simple_java",
+        "simple_javascript"
+      ],
+      "limitPerCategory": 100,
+      "model": "deepseek-chat",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "timeoutMs": 30000,
+      "maxTokensPerCall": 512,
+      "temperature": 0,
+      "maxRequests": 250,
+      "maxTotalTokens": 400000,
+      "maxRetries": 4,
+      "baseDelayMs": 250,
+      "maxDelayMs": 8000,
+      "systemPrompt": "You are a precise function-calling assistant. Call a tool only when the user request requires it and an available tool can fulfil it. If no tool is needed or no available tool can satisfy the request, respond without calling any tool.",
+      "systemPromptHash": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
+      "toolChoice": null,
+      "protocol": "tool_calls",
+      "formatSensitivity": null,
+      "counts": {
+        "simple_java": 100,
+        "simple_javascript": 50
+      }
+    },
+    "arm": {
+      "schema": "operon.apiskill.bfcl-run/v1",
+      "status": "completed",
+      "selected": 150,
+      "attempted": 150,
+      "passed": 53,
+      "failed": 97,
+      "notRun": 0,
+      "accuracy": 0.35333333333333333,
+      "coverage": 1,
+      "categories": {
+        "simple_java": {
+          "total": 100,
+          "attempted": 100,
+          "passed": 37,
+          "failed": 63,
+          "notRun": 0,
+          "accuracy": 0.37,
+          "errorsByType": {
+            "type_error:java": 51,
+            "value_error:string": 10,
+            "simple_function_checker:wrong_count": 2
+          }
+        },
+        "simple_javascript": {
+          "total": 50,
+          "attempted": 50,
+          "passed": 16,
+          "failed": 34,
+          "notRun": 0,
+          "accuracy": 0.32,
+          "errorsByType": {
+            "type_error:js": 28,
+            "simple_function_checker:wrong_count": 5,
+            "value_error:string": 1
+          }
+        }
+      },
+      "failures": [
+        {
+          "id": "simple_java_1",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'useShortName'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_4",
+          "category": "simple_java",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'db2ViewBase'."
+          ]
+        },
+        {
+          "id": "simple_java_6",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'refreshMetadata'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_7",
+          "category": "simple_java",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'destination'."
+          ]
+        },
+        {
+          "id": "simple_java_8",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'force'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_9",
+          "category": "simple_java",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'multiPoint'."
+          ]
+        },
+        {
+          "id": "simple_java_11",
+          "category": "simple_java",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'root'."
+          ]
+        },
+        {
+          "id": "simple_java_14",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'success'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_16",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'isRange'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_18",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'pageNo'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_22",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'ids'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_23",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'recommendStatus'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_24",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'ids'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_25",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'id'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_26",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'resultSetType'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_27",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'nums'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_28",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'credentialsRefreshInterval'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_29",
+          "category": "simple_java",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'builderExtractor'."
+          ]
+        },
+        {
+          "id": "simple_java_32",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'waitTime'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_34",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'delay'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_35",
+          "category": "simple_java",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'op'."
+          ]
+        },
+        {
+          "id": "simple_java_36",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'parts'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_38",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'filteredSource'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_42",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'caseInsensitive'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_45",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'environ'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_47",
+          "category": "simple_java",
+          "errorType": "simple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "simple_java_48",
+          "category": "simple_java",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'sa'."
+          ]
+        },
+        {
+          "id": "simple_java_49",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'rCode'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_51",
+          "category": "simple_java",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'task'."
+          ]
+        },
+        {
+          "id": "simple_java_53",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'localAcceptedTerm'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_57",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'defaultValue'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_58",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'values'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_59",
+          "category": "simple_java",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'terminal'."
+          ]
+        },
+        {
+          "id": "simple_java_61",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'decay'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_62",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'includeFrom'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_63",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'from'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_64",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'meta'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_65",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'params'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_66",
+          "category": "simple_java",
+          "errorType": "simple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "simple_java_67",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'params'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_68",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'params'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_69",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'buf'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_70",
+          "category": "simple_java",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'element'."
+          ]
+        },
+        {
+          "id": "simple_java_71",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'thisCoroutine'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_72",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'ch'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_73",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'allowJavaNames'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_74",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'high'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_76",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'w'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_78",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'otherDependents'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_80",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'ruleIdx'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_81",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'shouldContain'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_82",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'args'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_83",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'argv'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_84",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'expValue'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_85",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'argv'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_86",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'argv'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_87",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'suspendPolicy'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_88",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'suspendPolicy'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_89",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'argv'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_90",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'args'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_91",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'args'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_97",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'inlined'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_java_98",
+          "category": "simple_java",
+          "errorType": "type_error:java",
+          "errors": [
+            "Incorrect type for parameter 'trueCountLocal'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_2",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'status'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_3",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'coordinates'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_5",
+          "category": "simple_javascript",
+          "errorType": "simple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "simple_javascript_6",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'limit'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_7",
+          "category": "simple_javascript",
+          "errorType": "simple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "simple_javascript_9",
+          "category": "simple_javascript",
+          "errorType": "simple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "simple_javascript_10",
+          "category": "simple_javascript",
+          "errorType": "value_error:string",
+          "errors": [
+            "Invalid value for parameter 'queryFunction'."
+          ]
+        },
+        {
+          "id": "simple_javascript_11",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'items'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_12",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'requestConfig'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_13",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'userData'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_14",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'chart'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_15",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'labels'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_16",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'vertices'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_17",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'priorityLevel'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_18",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'time'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_19",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'property'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_20",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'options'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_21",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'products'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_23",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'validity'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_24",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'array'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_25",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'validationFlags'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_28",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'library'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_29",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'events'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_30",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'start'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_32",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'queue'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_33",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'node'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_35",
+          "category": "simple_javascript",
+          "errorType": "simple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "simple_javascript_36",
+          "category": "simple_javascript",
+          "errorType": "simple_function_checker:wrong_count",
+          "errors": [
+            "Wrong number of functions."
+          ]
+        },
+        {
+          "id": "simple_javascript_37",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'statements'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_39",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'parameters'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_40",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'objectValue'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_41",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'concurrency'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_42",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 't'. Expected type String."
+          ]
+        },
+        {
+          "id": "simple_javascript_45",
+          "category": "simple_javascript",
+          "errorType": "type_error:js",
+          "errors": [
+            "Incorrect type for parameter 'e'. Expected type String."
+          ]
+        }
+      ],
+      "budgetError": null,
+      "systemPromptHash": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
+      "toolChoice": null,
+      "client": {
+        "schema": "operon.apiskill.toolcall/v1",
+        "provider": "deepseek",
+        "model": "deepseek-chat",
+        "requests": 150,
+        "retries": 0,
+        "rateLimited": 0,
+        "promptTokens": 67519,
+        "completionTokens": 11907,
+        "totalTokens": 79426,
+        "toolCalls": 143,
+        "maxRequests": 250,
+        "maxTotalTokens": 400000,
+        "remainingRequests": 100,
+        "remainingTokens": 320574
+      }
+    }
+  }
+}

@@ -53,6 +53,8 @@ test('javaTypeConverter matches the upstream converter test vectors', () => {
   assert.deepEqual(javaTypeConverter('new ArrayList<>()', 'ArrayList'), []);
   assert.deepEqual(javaTypeConverter('new HashMap<>()', 'HashMap'), {});
   assert.deepEqual(javaTypeConverter('new Object[]{1, "abc", true}', 'Array'), [1, 'abc', true]);
+  assert.deepEqual(javaTypeConverter('new Object[]{false, 2L, 2.5f, 3.25, "q"}', 'Array'), [false, 2, 2.5, 3.25, 'q']);
+  assert.deepEqual(javaTypeConverter('new ArrayList<String>(Arrays.asList("a", "b"))', 'ArrayList', 'String'), ['a', 'b']);
   assert.deepEqual(
     javaTypeConverter('new ArrayList<>(Arrays.asList(1, "abc", true))', 'ArrayList'),
     [1, 'abc', true],
@@ -135,6 +137,7 @@ test('jsTypeConverter matches the upstream converter test vectors', () => {
   assert.deepEqual(jsTypeConverter("{'key': 123}", 'dict'), { key: 123 });
   assert.deepEqual(jsTypeConverter("{'key': true}", 'dict'), { key: true });
   assert.deepEqual(jsTypeConverter('[]', 'array'), []);
+  assert.deepEqual(jsTypeConverter('new Array()', 'array'), []);
   assert.deepEqual(jsTypeConverter('{}', 'dict'), {});
   assert.deepEqual(jsTypeConverter("[1, 'two', true]", 'array'), [1, 'two', true]);
   assert.deepEqual(

@@ -1,0 +1,260 @@
+{
+  "schema": "operon.benchmark.bfcl-v4-composite/v1",
+  "recordedAt": "2026-12-31",
+  "repository": "AgentiX-E/operon",
+  "formula": {
+    "source": "berkeley-function-call-leaderboard/bfcl_eval/eval_checker/eval_runner_helper.py @ 6ea57973c7a6097fd7c5915698c54c17c5b1b6c8",
+    "weights": {
+      "agentic": 0.4,
+      "multiTurn": 0.3,
+      "live": 0.1,
+      "nonLive": 0.1,
+      "irrelevance": 0.1
+    },
+    "aggregation": "non-live = unweighted mean of 4 categories (simple language slot, multiple, parallel, parallel_multiple); live = count-weighted accuracy over 4 categories; irrelevance = unweighted mean of irrelevance and live_irrelevance; multi-turn = unweighted mean of 4 categories; agentic = unweighted mean of web-search summary (unweighted mean of base, no_snippet) and memory summary (unweighted mean of kv, vector, rec_sum); overall = 0.4*agentic + 0.3*multiTurn + 0.1*live + 0.1*nonLive + 0.1*irrelevance",
+    "implementation": "computeBfclV4Composite (benchmarks/bfcl/src/bfcl-composite.ts)"
+  },
+  "note": "Round 280: the non-live simple slot is now the official three-language unweighted mean over simple_python, simple_java and simple_javascript (runs 52423652962 and 52893084931). Adding the two non-Python categories lowers nonLive from 0.916875 to the value below and overall by about 1.0 pp; this is the honest full-subitem reading.",
+  "buckets": {
+    "nonLive": {
+      "categories": [
+        {
+          "name": "simple_python",
+          "passed": 379,
+          "total": 400
+        },
+        {
+          "name": "simple_java",
+          "passed": 37,
+          "total": 100
+        },
+        {
+          "name": "simple_javascript",
+          "passed": 16,
+          "total": 50
+        },
+        {
+          "name": "multiple",
+          "passed": 186,
+          "total": 200
+        },
+        {
+          "name": "parallel",
+          "passed": 186,
+          "total": 200
+        },
+        {
+          "name": "parallel_multiple",
+          "passed": 172,
+          "total": 200
+        }
+      ],
+      "accuracy": 0.8164583333333333,
+      "runs": [
+        {
+          "runId": 52423652962,
+          "note": "full non-live, @tool_discipline, deepseek-chat, temperature 0; simple slot = simple_python (simple_java/simple_javascript not run by this harness)",
+          "categoriesFrom": "artifacts 18104921749"
+        },
+        {
+          "runId": 52893084931,
+          "note": "simple_java 37/100 and simple_javascript 16/50, @tool_discipline, deepseek-chat, temperature 0, harness rows simple_java and simple_javascript",
+          "categoriesFrom": "artifacts 18299972229"
+        }
+      ],
+      "simpleSlot": {
+        "formula": "unweighted mean of simple_python, simple_java, simple_javascript",
+        "accuracy": 0.5458333333333333
+      }
+    },
+    "live": {
+      "categories": [
+        {
+          "name": "live_simple",
+          "passed": 208,
+          "total": 258
+        },
+        {
+          "name": "live_multiple",
+          "passed": 803,
+          "total": 1053
+        },
+        {
+          "name": "live_parallel",
+          "passed": 13,
+          "total": 16
+        },
+        {
+          "name": "live_parallel_multiple",
+          "passed": 19,
+          "total": 24
+        }
+      ],
+      "accuracy": 0.77202073,
+      "runs": [
+        {
+          "runId": 52416981973,
+          "note": "full live, @tool_discipline, deepseek-chat, temperature 0",
+          "categoriesFrom": "artifacts 18103390421"
+        }
+      ]
+    },
+    "irrelevance": {
+      "categories": [
+        {
+          "name": "irrelevance",
+          "passed": 208,
+          "total": 240
+        },
+        {
+          "name": "live_irrelevance",
+          "passed": 736,
+          "total": 884
+        }
+      ],
+      "accuracy": 0.84962293,
+      "runs": [
+        {
+          "runId": 52423652962,
+          "category": "irrelevance"
+        },
+        {
+          "runId": 52416981973,
+          "category": "live_irrelevance"
+        }
+      ]
+    },
+    "multiTurn": {
+      "categories": [
+        {
+          "name": "multi_turn_base",
+          "passed": 153,
+          "total": 200
+        },
+        {
+          "name": "multi_turn_long_context",
+          "passed": 135,
+          "total": 200
+        },
+        {
+          "name": "multi_turn_miss_func",
+          "passed": 135,
+          "total": 200
+        },
+        {
+          "name": "multi_turn_miss_param",
+          "passed": 127,
+          "total": 200
+        }
+      ],
+      "accuracy": 0.6875,
+      "runs": [
+        {
+          "runId": 52715030199,
+          "note": "800-item full multi-turn, @multi_turn_discipline + first_step_required, deepseek-chat, temperature 0"
+        }
+      ]
+    },
+    "webSearch": {
+      "categories": [
+        {
+          "name": "web_search_base",
+          "passed": 84,
+          "total": 100
+        },
+        {
+          "name": "web_search_no_snippet",
+          "passed": 80,
+          "total": 100
+        }
+      ],
+      "accuracy": 0.82,
+      "runs": [
+        {
+          "runId": 52701555843,
+          "note": "200-item full web_search, deepseek-reasoner, temperature 0, three-engine RRF, budgetFinalize"
+        }
+      ]
+    },
+    "memory": {
+      "categories": [
+        {
+          "name": "memory_kv",
+          "passed": 145,
+          "total": 155
+        },
+        {
+          "name": "memory_vector",
+          "passed": 149,
+          "total": 155
+        },
+        {
+          "name": "memory_rec_sum",
+          "passed": 95,
+          "total": 155
+        }
+      ],
+      "accuracy": 0.83655914,
+      "runs": [
+        {
+          "runId": 51548180583,
+          "backend": "memory_kv",
+          "note": "v16 @memory_kv_managed_search + kv_packing + kv_search_values + kv_search_rank=value"
+        },
+        {
+          "runId": 51499899328,
+          "backend": "memory_vector",
+          "note": "v11 @memory_vector_managed_exact + vector_packing"
+        },
+        {
+          "runId": 52647289112,
+          "backend": "memory_rec_sum",
+          "note": "@memory_rec_sum_protocol"
+        }
+      ]
+    }
+  },
+  "result": {
+    "nonLive": 0.8164583333333333,
+    "live": 0.77202073,
+    "irrelevance": 0.84962293,
+    "multiTurn": 0.6875,
+    "webSearch": 0.82,
+    "memory": 0.83655914,
+    "agentic": 0.82827957,
+    "overall": 0.7813720273333334
+  },
+  "comparison": {
+    "leaderboardTop": {
+      "model": "Claude-Opus-4-5-20251101 (FC)",
+      "overall": 0.7747,
+      "source": "recorded BFCL v4 public board snapshot"
+    },
+    "deltaVsTopPp": 0.67,
+    "previousRecorded": {
+      "overall": 0.7761,
+      "buckets": {
+        "nonLive": 0.912,
+        "live": 0.7601,
+        "irrelevance": 0.713,
+        "multiTurn": 0.6875,
+        "webSearch": 0.82,
+        "memory": 0.8366
+      }
+    },
+    "caveats": [
+      "Harness-level reconstruction on deepseek-chat, not an official BFCL leaderboard submission",
+      "Per-bucket best recorded arm (same convention as earlier rounds); the arms differ in prompt preset and reasoning model between buckets",
+      "simple slot is the official three-language mean; simple_java and simple_javascript are low for native tool-calling because the upstream Java/JS AST checker requires language-literal strings while JSON tool arguments arrive as native JSON values",
+      "The edge over the recorded board top is a single-arm-per-bucket reading, not a repeated measurement"
+    ]
+  },
+  "evidenceFiles": [
+    "benchmarks/evidence/bfcl-runner-full-live-tool-discipline-deepseek-20261223.json (older live arm 51271201277; superseded by run 52416981973)",
+    "benchmarks/evidence/bfcl-multi-turn-800-deepseek-20261230.json",
+    "benchmarks/evidence/bfcl-agentic-rec-sum-protocol-deepseek-20261230.json",
+    "benchmarks/evidence/bfcl-agentic-kv-search-exact-v17-deepseek-20261224.json",
+    "benchmarks/evidence/bfcl-agentic-vector-managed-exact-v11-deepseek-20261224.json",
+    "benchmarks/evidence/bfcl-simple-java-javascript-tool-discipline-deepseek-20261231.json"
+  ]
+}

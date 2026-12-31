@@ -135,9 +135,8 @@ function parseHashMap(input: string): unknown {
 
 function parseJavaCollection(input: string, typeStr: string, nestedType: string | null = null): unknown {
   if (typeStr === 'ArrayList') return parseArrayList(input, nestedType);
-  if (typeStr === 'Array') return parseJavaArray(input, nestedType);
   if (typeStr === 'HashMap') return parseHashMap(input);
-  throw new Error(`Unsupported type: ${typeStr}`);
+  return parseJavaArray(input, nestedType);
 }
 
 /** Convert one Java tool-argument string into the upstream AST value. */
@@ -219,37 +218,23 @@ function parseJsDict(code: string): unknown {
   if (code === '{}') return {};
   const match = /^\{(.*?)\}/.exec(code);
   if (match === null) return code;
-  try {
-    const content = match[1]!;
-    const dictionary: Record<string, unknown> = {};
-    for (const found of content.matchAll(/([^:]+):\s*(.*?)(?:,\s*(?=[^,]+:)|$)/g)) {
-      const key = stripQuotes(found[1]!.trim());
-      const rawValue = found[2]!.trim();
-      if (rawValue.startsWith('[') && rawValue.endsWith(']')) {
-        dictionary[key] = parseJsCollection(rawValue, 'array', null);
-      } else if (rawValue.startsWith('{') && rawValue.endsWith('}')) {
-        dictionary[key] = parseJsCollection(rawValue, 'dict', null);
-      } else {
-        dictionary[key] = parseJsValue(stripQuotes(rawValue));
-      }
+  const content = match[1]!;
+  const dictionary: Record<string, unknown> = {};
+  for (const found of content.matchAll(/([^:]+):\s*(.*?)(?:,\s*(?=[^,]+:)|$)/g)) {
+    const key = stripQuotes(found[1]!.trim());
+    const rawValue = found[2]!.trim();
+    if (rawValue.startsWith('[') && rawValue.endsWith(']')) {
+      dictionary[key] = parseJsCollection(rawValue, 'array', null);
+    } else {
+      dictionary[key] = parseJsValue(stripQuotes(rawValue));
     }
-    return dictionary;
-  } catch {
-    return code;
   }
+  return dictionary;
 }
 
 function parseJsCollection(code: string, typeStr: string, nestedType: string | null): unknown {
   const trimmed = code.trim();
-  if (typeStr === 'array') {
-    try {
-      return parseJsArray(trimmed, nestedType);
-    } catch {
-      return trimmed;
-    }
-  }
-  if (typeStr === 'dict') return parseJsDict(trimmed);
-  throw new Error(`Unsupported type: ${typeStr}`);
+  return typeStr === 'array' ? parseJsArray(trimmed, nestedType) : parseJsDict(trimmed);
 }
 
 /** Convert one JavaScript tool-argument string into the upstream AST value. */
