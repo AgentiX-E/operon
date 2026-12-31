@@ -734,6 +734,8 @@ agenda reminder is scheduled with `AddAgenda` plus `AddAlarm` rather than
 `AddReminder`. A follow-up variant that also forbade `00:00:00` and required
 dropping articles inside the phrase was measured at the same 24/31 dialogues
 and reverted; the Round 304 additions above stay as the harness baseline. The
-browser WebDriver E2E harness widens its runtime action budget to 60 s and its
-journey test budget to 180 s so a cold driver session open on a shared runner
-is not mistaken for a browser regression.
+browser WebDriver E2E harness gives each runtime action a 45 s budget, retries
+a timed-out session open up to three times on a fresh driver, disables Edge
+first-run and update jobs, and runs each journey inside a 240 s test so a cold
+driver session open on a shared runner is not mistaken for a browser
+regression.

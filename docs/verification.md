@@ -916,7 +916,10 @@ CI run `52998081418` on that commit (`e9f95a60`) is green, and the follow-up
 commit (`82c47b00`) is green as well. A later run (`52998685562`, commit
 `0072c5a6`) hit the same Edge open again at the 60-second budget, so the Edge
 session now also disables first-run, background networking, component update,
-sync and extensions (`2a56708`); CI `53001820972` is green.
+sync and extensions (`2a56708`); CI `53001820972` is green. The stall still
+recurred intermittently on a later docs-only commit (`53002957115`), so the
+journey harness retries a timed-out session open up to three times on a fresh
+driver inside a 240-second test and a 45-second runtime action budget.
 
 **APIBank prompt grounding (kept and reverted).** Adding two rules — a delete
 time comes from the user's stated time rather than a query result, and an agenda

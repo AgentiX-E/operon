@@ -101,33 +101,64 @@ interface DriverJourney {
 }
 
 // A cold driver start and its first /session call can exceed 20 seconds on a
-// loaded shared CI runner (observed on run 52902925533), and the Edge session
-// open exceeded a 25-second runtime budget on run 52995197308, so each
-// WebDriver command and the driver launch get a 45-second budget, each runtime
-// action gets a 60-second budget, and each journey runs inside a 180-second test.
+// loaded shared CI runner (observed on run 52902925533), and a brand-new Edge
+// build can stall its first headless session open entirely (runs 52995197308,
+// 52998685562 and 53002957115), so each WebDriver command and the driver launch
+// get a 45-second budget, each runtime action gets a 45-second budget, and an
+// open timeout is retried once on a fresh driver before a 240-second test fails.
 const DRIVER_COMMAND_TIMEOUT_MS = 45000;
-const RUNTIME_ACTION_TIMEOUT_MS = 60000;
-const JOURNEY_TEST_TIMEOUT_MS = 180000;
+const RUNTIME_ACTION_TIMEOUT_MS = 45000;
+const JOURNEY_TEST_TIMEOUT_MS = 240000;
+const OPEN_ATTEMPTS = 3;
+
+interface JourneySession {
+  readonly provider: ReturnType<typeof createWebDriverBrowserProvider>;
+  readonly launched: Awaited<ReturnType<typeof launchWebDriverProcess>>;
+  readonly runner: Awaited<ReturnType<ReturnType<typeof createBrowserRuntime>['open']>>;
+}
+
+async function openJourney(target: DriverJourney, fixture: Fixture): Promise<JourneySession> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= OPEN_ATTEMPTS; attempt += 1) {
+    const launched = await launchWebDriverProcess({
+      executable: target.driverPath,
+      timeoutMs: DRIVER_COMMAND_TIMEOUT_MS,
+    });
+    const provider = createWebDriverBrowserProvider({
+      endpoint: launched.endpoint,
+      browserName: target.browserName,
+      capabilities: target.capabilities,
+      timeoutMs: DRIVER_COMMAND_TIMEOUT_MS,
+    });
+    const runtime = createBrowserRuntime({
+      provider,
+      allowedOrigins: [fixture.origin, fixture.secondOrigin],
+      actionTimeoutMs: RUNTIME_ACTION_TIMEOUT_MS,
+    });
+    try {
+      const runner = await runtime.open();
+      return { provider, launched, runner };
+    } catch (error) {
+      lastError = error;
+      await provider.dispose();
+      await launched.close();
+      if (!(error instanceof Error) || !/timed out/.test(error.message)) throw error;
+    }
+  }
+  throw lastError;
+}
 
 async function runDriverJourney(target: DriverJourney): Promise<void> {
   const fixture = await startFixture();
-  const launched = await launchWebDriverProcess({
-    executable: target.driverPath,
-    timeoutMs: DRIVER_COMMAND_TIMEOUT_MS,
-  });
-  const provider = createWebDriverBrowserProvider({
-    endpoint: launched.endpoint,
-    browserName: target.browserName,
-    capabilities: target.capabilities,
-    timeoutMs: DRIVER_COMMAND_TIMEOUT_MS,
-  });
-  const runtime = createBrowserRuntime({
-    provider,
-    allowedOrigins: [fixture.origin, fixture.secondOrigin],
-    actionTimeoutMs: RUNTIME_ACTION_TIMEOUT_MS,
-  });
+  let session: JourneySession;
   try {
-    const runner = await runtime.open();
+    session = await openJourney(target, fixture);
+  } catch (error) {
+    await fixture.close();
+    throw error;
+  }
+  const { provider, launched, runner } = session;
+  try {
     const opened = await runner.observe();
     assert.equal(opened.observation.url, 'about:blank');
     const initial = await runner.act({ kind: 'navigate', url: `${fixture.origin}/` });
