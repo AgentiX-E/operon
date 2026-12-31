@@ -13,6 +13,7 @@
 //               replyDraftKey, threadDraftKey, pendingDraftKey, noteDraftKey, createSyncedReviewDrafts,
 //               REVIEW_DECISIONS, REVIEW_PENDING_MAX
 //   Bus:        createSelectionClient, SELECTION_ACTION
+//   Ask:        buildAskPanel, validateAskAnswer, buildAskTree, buildAskView, createAskAnswer, buildAskViewTree
 //   Entries:    createBuildEntry, createLearnEntry, createImportEntry, createImproveEntry
 //   Observability: normalizeObservability, buildObservabilityModel, buildObservabilityPanel,
 //               createObservabilityClient, normalizeObservabilityAuditPage, normalizeObservabilityAuditExport
@@ -44,8 +45,9 @@ export {
   PANEL_LIMIT, PANEL_KEYS, PANEL_ORDER, buildPanels, movePanelFocus, buildPanelBar,
 } from './panels.js';
 export {
-  buildAskPanel, validateAskAnswer, buildAskTree,
+  buildAskPanel, validateAskAnswer, buildAskTree, buildAskView, createAskAnswer, buildAskViewTree,
 } from './ask.js';
+export type { AskPanel, AskPanelRow, AskAnswerCheck, AskTreeOptions, AskAnswerSubmission } from './ask.js';
 
 export {
   REVIEW_STATUSES, REVIEW_THREAD_STATUSES, REVIEW_FILE_STATUSES, REVIEW_DRAFT_MAX, REVIEW_PENDING_MAX,

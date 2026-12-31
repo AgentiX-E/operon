@@ -9,6 +9,7 @@ import {
   buildPlanTree,
   buildCandidateLines,
   buildViewModel,
+  buildRenderTree,
   nextFocus,
   relativeLuminance,
   contrastRatio,
@@ -26,8 +27,8 @@ const v = (fn: () => unknown) => assert.throws(fn, code(PLAYGROUND_ERRORS.VIEW))
 
 const run = { kind: 'agent.run', lsn: 3, data: { runId: 'r1' } };
 
-test('view kinds are the six documented ones and payloads validate strictly', () => {
-  assert.deepEqual([...VIEW_KINDS], ['agent.run', 'agent.plan', 'agent.lineage', 'agent.diagnostics', 'skill.wiki', 'skill.candidate']);
+test('view kinds are the seven documented ones and payloads validate strictly', () => {
+  assert.deepEqual([...VIEW_KINDS], ['agent.run', 'agent.plan', 'agent.lineage', 'agent.diagnostics', 'skill.wiki', 'skill.candidate', 'agent.ask']);
   assert.deepEqual([...ACTION_FIELDS], ['id', 'labelKey', 'requires']);
   const view = validateView('v-1', {
     ...run,
@@ -222,4 +223,84 @@ test('WCAG contrast: the two thresholds and the ratio itself', () => {
   v(() => contrastRatio('#12', '#ffffff'));
   v(() => contrastRatio(bad(undefined), '#ffffff'));
   v(() => contrastRatio(bad(null), '#ffffff'));
+});
+
+
+test('agent.ask views carry an ask model and the render tree embeds the question form', () => {
+  const question = {
+    questionId: 'q-1',
+    questionHash: 'h-1',
+    options: [
+      { label: 'Staging', value: 'staging', description: 'deploy to staging' },
+      { label: 'Production', value: 'prod', recommended: true },
+    ],
+  };
+  const model = buildViewModel('ask-1', {
+    kind: 'agent.ask',
+    lsn: 7,
+    data: { runId: 'run.7', interruptId: 'int-1', question },
+  });
+  assert.equal(model.kind, 'agent.ask');
+  assert.equal(model.ask!.runId, 'run.7');
+  assert.equal(model.ask!.interruptId, 'int-1');
+  assert.equal(model.ask!.panel.questionId, 'q-1');
+  assert.equal(model.ask!.answer, null);
+  assert.equal(model.tree, null);
+
+  const flat = (node: { kind: string; tag?: string; attrs?: Record<string, string>; children?: readonly unknown[] }): any[] => {
+    const out: any[] = [];
+    const visit = (item: any): void => {
+      out.push(item);
+      for (const child of item.children ?? []) visit(child);
+    };
+    visit(node);
+    return out;
+  };
+  const tree = buildRenderTree(model, { 'view.agent.ask.title': 'Question' }, {
+    ask: { heading: 'Deployment target', selected: 'prod' },
+  });
+  assert.equal(tree.attrs['data-view-kind'], 'agent.ask');
+  assert.equal(tree.attrs['data-lsn'], '7');
+  const nodes = flat(tree);
+  const heading = nodes.find((node) => node.tag === 'h1');
+  assert.deepEqual(heading.children, [{ kind: 'text', text: 'Question' }]);
+  const ask = nodes.find((node) => node.attrs?.['data-ask-question'] === 'q-1');
+  assert.equal(ask.attrs.role, 'region');
+  assert.equal(ask.attrs['aria-label'], 'Deployment target');
+  const rows = nodes.filter((node) => node.attrs?.['data-ask-row'] !== undefined);
+  assert.deepEqual(rows.map((row) => [row.attrs['data-ask-row'], row.attrs['aria-selected'], row.attrs.tabindex]), [
+    ['staging', 'false', '-1'],
+    ['prod', 'true', '0'],
+    ['__other__', 'false', '-1'],
+  ]);
+  assert.equal(nodes.some((node) => node.tag === 'textarea' && node.attrs['data-ask-free-text'] === 'q-1'), true);
+  assert.equal(nodes.some((node) => node.tag === 'button' && node.attrs['data-ask-submit'] === 'q-1'), true);
+
+  // Without explicit ask options the heading defaults and nothing is selected.
+  const bare = flat(buildRenderTree(model, {}));
+  assert.equal(bare.find((node) => node.attrs?.['data-ask-question'] === 'q-1').attrs['aria-label'], 'Question');
+  assert.deepEqual(bare.filter((node) => node.attrs?.['data-ask-row'] !== undefined).map((row) => row.attrs.tabindex), [
+    '0', '-1', '-1',
+  ]);
+
+  const resolved = buildViewModel('ask-2', {
+    kind: 'agent.ask',
+    lsn: 8,
+    data: {
+      runId: 'run.7',
+      interruptId: 'int-1',
+      question,
+      answer: { answerId: 'ans-x', optionValue: 'prod' },
+    },
+  });
+  const resolvedNodes = flat(buildRenderTree(resolved, {}));
+  const answered = resolvedNodes.find((node) => node.attrs?.['data-ask-answer'] === 'ans-x');
+  assert.equal(answered.attrs['data-ask-question'], 'q-1');
+  assert.equal(resolvedNodes.some((node) => node.tag === 'textarea'), false);
+  assert.deepEqual(resolvedNodes.find((node) => node.tag === 'p').children, [{ kind: 'text', text: 'Production' }]);
+
+  assert.throws(
+    () => buildViewModel('ask-3', { kind: 'agent.ask', lsn: 1, data: { runId: 'r', interruptId: 'i' } }),
+    code(PLAYGROUND_ERRORS.ANSWER),
+  );
 });

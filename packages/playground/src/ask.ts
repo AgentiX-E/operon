@@ -11,10 +11,13 @@
 import {
   ASK_FREE_TEXT, ASK_POLICIES, OTHER_ROW, OTHER_VALUE, freeTextProblem, presentationRows,
 } from '@agentix-e/operon-specs';
+import { applyAguiEvent, createAguiModel, createAnswer } from './agui/model.js';
 import { PLAYGROUND_ERRORS, fail } from './errors.js';
 import { isNonEmptyString, isPlainObject, isUnknownArray } from './guards.js';
 import { digest } from './hash.js';
-import type { RenderElement, RenderNode, RenderText } from './types.js';
+import type {
+  AguiEvent, AnswerBody, AskAnswerRecord, AskViewModel, RenderElement, RenderNode, RenderText,
+} from './types.js';
 
 export const ASK_OPTION_MIN = 2;
 export const ASK_OPTION_MAX = 4;
@@ -22,6 +25,8 @@ export const ASK_OPTION_MAX = 4;
 export interface AskPanelRow {
   kind: 'option' | 'other';
   label: string;
+  /** The label as shown: a recommended option is decorated by `presentationRows`. */
+  displayLabel: string;
   value: string;
   recommended: boolean;
   freeText: boolean;
@@ -97,6 +102,7 @@ export function buildAskPanel(question: unknown): AskPanel {
         const base: AskPanelRow = {
           kind: row.kind,
           label: row.label,
+          displayLabel: row.displayLabel,
           value: row.value,
           recommended: row.recommended,
           freeText: row.kind === 'other',
@@ -176,22 +182,31 @@ export function buildAskTree(panel: AskPanel, options: AskTreeOptions = {}): Ren
   const heading = isNonEmptyString(options.heading) ? options.heading : 'Question';
   const selected = typeof options.selected === 'string' ? options.selected : null;
   const focus = options.focus ?? null;
-  const rows: RenderNode[] = panel.rows.map((row) => element(
-    'li',
-    {
+  // Roving tabindex over the rows: exactly one option is in the tab order --
+  // the selected one, or the first when nothing is selected yet.
+  const tabbable = selected !== null && panel.rows.some((row) => row.value === selected)
+    ? selected
+    : panel.rows[0]?.value;
+  const rows: RenderNode[] = panel.rows.map((row, index) => {
+    const shown = row.kind === 'other' ? OTHER_ROW.displayLabel : row.displayLabel;
+    const descriptionId = row.description === undefined ? null : `ask-${panel.questionId}-desc-${index}`;
+    const attrs: Record<string, string> = {
       role: 'option',
+      'aria-label': shown,
       'aria-selected': selected === row.value ? 'true' : 'false',
+      tabindex: row.value === tabbable ? '0' : '-1',
       'data-ask-row': row.value,
       'data-ask-kind': row.kind,
       'data-ask-recommended': row.recommended ? 'true' : 'false',
-    },
-    [
-      element('span', {}, [textNode(row.kind === 'other' ? OTHER_ROW.displayLabel : row.label)]),
-      ...(row.description === undefined
+    };
+    if (descriptionId !== null) attrs['aria-describedby'] = descriptionId;
+    return element('li', attrs, [
+      element('span', {}, [textNode(shown)]),
+      ...(descriptionId === null
         ? []
-        : [element('span', { 'data-ask-description': 'true' }, [textNode(row.description)])]),
-    ],
-  ));
+        : [element('span', { id: descriptionId, 'data-ask-description': 'true' }, [textNode(row.description ?? '')])]),
+    ]);
+  });
   const list = element(
     'ul',
     {
@@ -232,5 +247,100 @@ export function buildAskTree(panel: AskPanel, options: AskTreeOptions = {}): Ren
       'data-ask-blocking': panel.blocking ? 'true' : 'false',
     },
     [element('h2', {}, [textNode(heading)]), list, freeText, submit],
+  );
+}
+
+
+/** Validate one `agent.ask` view's data into the model the renderer consumes. */
+export function buildAskView(data: unknown): AskViewModel {
+  if (!isPlainObject(data)) fail(PLAYGROUND_ERRORS.ANSWER, 'an ask view carries a data object');
+  if (!isNonEmptyString(data.runId)) fail(PLAYGROUND_ERRORS.ANSWER, 'an ask view names the run it belongs to');
+  if (!isNonEmptyString(data.interruptId)) fail(PLAYGROUND_ERRORS.ANSWER, 'an ask view names the interrupt');
+  const question = data.question;
+  if (!isPlainObject(question)) fail(PLAYGROUND_ERRORS.ANSWER, 'an ask view carries the question object');
+  const panel = buildAskPanel(question);
+  let answer: AskAnswerRecord | null = null;
+  if (data.answer !== undefined) {
+    if (!isPlainObject(data.answer)) fail(PLAYGROUND_ERRORS.ANSWER, 'a recorded answer is an object');
+    if (!isNonEmptyString(data.answer.answerId)) fail(PLAYGROUND_ERRORS.ANSWER, 'a recorded answer carries its answerId');
+    const check = validateAskAnswer(panel, data.answer);
+    if (!check.ok) fail(PLAYGROUND_ERRORS.ANSWER, `a recorded answer is refused: ${check.reason}`);
+    answer = Object.freeze({ answerId: data.answer.answerId, ...check.body });
+  }
+  return Object.freeze({
+    runId: data.runId,
+    interruptId: data.interruptId,
+    question: Object.freeze({ ...question }),
+    panel,
+    answer,
+  });
+}
+
+export interface AskAnswerSubmission {
+  readonly answerId: string;
+  readonly body: Readonly<Record<string, unknown>>;
+  readonly event: AguiEvent;
+}
+
+/**
+ * Turn one user answer into the `on_answer` event and its idempotent body.
+ *
+ * The answer is checked against the panel first (`validateAskAnswer`, so the
+ * named free-text refusal codes come first), then produced by the same
+ * `createAnswer` the AG-UI model uses, so a retry of the same content carries
+ * the same `answerId` and a different answer for an answered interrupt is
+ * refused.
+ */
+export function createAskAnswer(view: AskViewModel, input: unknown): AskAnswerSubmission {
+  if (!isPlainObject(view) || !isPlainObject(view.panel) || !isPlainObject(view.question)
+    || !isNonEmptyString(view.interruptId) || !isNonEmptyString(view.question.questionId)) {
+    fail(PLAYGROUND_ERRORS.ANSWER, 'createAskAnswer needs an ask view from buildAskView');
+  }
+  if (view.answer !== null) fail(PLAYGROUND_ERRORS.ANSWER, 'this interrupt already carries an answer');
+  const check = validateAskAnswer(view.panel, input);
+  if (!check.ok) fail(check.code, `the answer is refused: ${check.reason}`);
+  const opened = applyAguiEvent(createAguiModel(), {
+    type: 'CUSTOM', name: 'on_interrupt', value: { ...view.question, interruptId: view.interruptId },
+  });
+  // The interrupt was opened on a fresh model one line above, so the answer is
+  // never a duplicate fold: createAnswer always returns its body and event here.
+  const created = createAnswer(opened.model, {
+    interruptId: view.interruptId,
+    ...('optionValue' in check.body ? { optionValue: check.body.optionValue } : { freeText: check.body.freeText }),
+  });
+  const body = created.body as AnswerBody;
+  return Object.freeze({
+    answerId: created.answerId,
+    body: Object.freeze({ ...body }),
+    event: created.event as AguiEvent,
+  });
+}
+
+/** The answer as a human reads it back: the option label, or the free text. */
+function answerText(view: AskViewModel): string {
+  const answer = view.answer;
+  if (answer === null) return '';
+  if (answer.freeText !== undefined) return answer.freeText;
+  const value = answer.optionValue;
+  const row = view.panel.rows.find((candidate) => candidate.kind === 'option' && candidate.value === value);
+  return row === undefined ? String(value ?? '') : row.label;
+}
+
+/** Render one ask view: the open question form, or the recorded answer. */
+export function buildAskViewTree(view: AskViewModel, options: AskTreeOptions = {}): RenderElement {
+  if (!isPlainObject(view) || !isPlainObject(view.panel) || !Array.isArray(view.panel.rows)) {
+    fail(PLAYGROUND_ERRORS.ANSWER, 'buildAskViewTree needs an ask view from buildAskView');
+  }
+  if (view.answer === null) return buildAskTree(view.panel, options);
+  const heading = isNonEmptyString(options.heading) ? options.heading : 'Question';
+  return element(
+    'section',
+    {
+      role: 'region',
+      'aria-label': heading,
+      'data-ask-question': view.panel.questionId,
+      'data-ask-answer': view.answer.answerId,
+    },
+    [element('h2', {}, [textNode(heading)]), element('p', {}, [textNode(answerText(view))])],
   );
 }

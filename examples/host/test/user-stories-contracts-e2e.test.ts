@@ -1393,7 +1393,7 @@ test('decodeSseStream counts frames across chunks and reports the cursor', async
 // ── 14. Views, plan tree, adversary model and contrast ───────────────────
 
 test('view vocabularies and validation accept a closed view payload', () => {
-  assert.deepEqual([...VIEW_KINDS], ['agent.run', 'agent.plan', 'agent.lineage', 'agent.diagnostics', 'skill.wiki', 'skill.candidate']);
+  assert.deepEqual([...VIEW_KINDS], ['agent.run', 'agent.plan', 'agent.lineage', 'agent.diagnostics', 'skill.wiki', 'skill.candidate', 'agent.ask']);
   assert.deepEqual([...ACTION_FIELDS], ['id', 'labelKey', 'requires']);
   assert.equal(WCAG_CONTRAST.body, 4.5);
   assert.equal(WCAG_CONTRAST.large, 3);
@@ -1498,7 +1498,7 @@ test('contrast helpers implement WCAG luminance and thresholds', () => {
 test('buildPanels orders by the closed precedence, bounds the bar and reports overflow', () => {
   assert.equal(PANEL_LIMIT, 4);
   assert.deepEqual([...PANEL_KEYS], ['ArrowRight', 'ArrowLeft', 'Home', 'End']);
-  assert.deepEqual(PANEL_ORDER, ['agent.plan', 'agent.run', 'agent.diagnostics', 'agent.lineage', 'skill.wiki', 'skill.candidate']);
+  assert.deepEqual(PANEL_ORDER, ['agent.ask', 'agent.plan', 'agent.run', 'agent.diagnostics', 'agent.lineage', 'skill.wiki', 'skill.candidate']);
   const layout = buildPanels([
     { viewId: 'b', kind: 'skill.wiki', lsn: 1 },
     { viewId: 'a', kind: 'agent.plan', lsn: 2 },

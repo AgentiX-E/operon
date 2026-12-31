@@ -38,6 +38,7 @@ test('specs exports frozen closed vocabularies with exact sizes', () => {
   assert.deepEqual([...specs.PLAYGROUND_ENTRIES], ['build', 'learn', 'import', 'improve']);
   assert.deepEqual([...specs.PLAYGROUND_VIEW_KINDS], [
     'agent.run', 'agent.plan', 'agent.lineage', 'agent.diagnostics', 'skill.wiki', 'skill.candidate',
+    'agent.ask',
   ]);
   assert.deepEqual([...specs.AGUI_CLIENT_EVENTS], [
     'STATE_SNAPSHOT', 'STATE_DELTA', 'MESSAGES_SNAPSHOT', 'MESSAGES_DELTA', 'CUSTOM',

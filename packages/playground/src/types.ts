@@ -8,6 +8,7 @@
 import type {
   PLAYGROUND_VIEW_KINDS, REVIEW_DECISIONS, OBSERVABILITY_EXPORT_FORMATS, OBSERVABILITY_STREAM_RESET_REASONS,
 } from '@agentix-e/operon-specs';
+import type { AskPanel, AskTreeOptions } from './ask.js';
 
 export type PlaygroundViewKind = (typeof PLAYGROUND_VIEW_KINDS)[number];
 export type ReviewDecision = (typeof REVIEW_DECISIONS)[number];
@@ -245,6 +246,26 @@ export interface CandidateModel {
   readonly lines: readonly CandidateLine[];
 }
 
+export interface AskAnswerRecord {
+  readonly answerId: string;
+  readonly optionValue?: string;
+  readonly freeText?: string;
+}
+
+/**
+ * The model for an `agent.ask` view: one open question from an `on_interrupt`
+ * event plus, once the human has answered and the host has projected it back,
+ * the recorded answer. The question envelope is kept whole because building an
+ * answer needs its `questionId`, `questionHash` and `generation`.
+ */
+export interface AskViewModel {
+  readonly runId: string;
+  readonly interruptId: string;
+  readonly question: Readonly<Record<string, unknown>>;
+  readonly panel: AskPanel;
+  readonly answer: AskAnswerRecord | null;
+}
+
 export interface ViewModel {
   readonly viewId: string;
   readonly kind: PlaygroundViewKind;
@@ -257,6 +278,7 @@ export interface ViewModel {
   readonly tree: PlanTree | null;
   readonly candidate: CandidateModel | null;
   readonly review: ReviewDocument | null;
+  readonly ask: AskViewModel | null;
 }
 
 // ── Render tree ────────────────────────────────────────────────────────────
@@ -286,6 +308,7 @@ export interface TypeAheadOptions extends TreeOptions {
 export interface RenderOptions extends TreeOptions {
   focusId?: string | null;
   review?: ReviewLayoutOptions;
+  ask?: AskTreeOptions;
 }
 
 // ── Panels ─────────────────────────────────────────────────────────────────

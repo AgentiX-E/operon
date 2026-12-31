@@ -24,7 +24,7 @@ import type { Panel, PanelLayout, PanelView, RenderElement } from './types.js';
 export const PANEL_LIMIT = 4;
 export const PANEL_KEYS = Object.freeze(['ArrowRight', 'ArrowLeft', 'Home', 'End'] as const);
 export const PANEL_ORDER: readonly string[] = Object.freeze([
-  'agent.plan', 'agent.run', 'agent.diagnostics', 'agent.lineage', 'skill.wiki', 'skill.candidate',
+  'agent.ask', 'agent.plan', 'agent.run', 'agent.diagnostics', 'agent.lineage', 'skill.wiki', 'skill.candidate',
 ]);
 
 const kindRank = (kind: string): number => PANEL_ORDER.indexOf(kind);

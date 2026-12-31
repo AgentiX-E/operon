@@ -28,6 +28,7 @@ import { PLAYGROUND_ERRORS, fail } from './errors.js';
 import { isInteger, isNonEmptyString, isPlainObject, isUnknownArray } from './guards.js';
 import type { Dict } from './guards.js';
 import { buildReviewLayout, buildReviewTree, candidateModelFrom } from './review.js';
+import { buildAskViewTree } from './ask.js';
 import type {
   PlanTree, PlanTreeNode, RenderElement, RenderNode, RenderOptions, RenderText, ReviewLayoutOptions,
   TreeOptions, TypeAheadOptions, ViewAction, ViewModel, ViewRegion,
@@ -40,11 +41,11 @@ export const RENDER_TAGS = Object.freeze([
   'textarea', 'button', 'span',
 ] as const);
 export const RENDER_ATTRS = Object.freeze([
-  'data-ask-blocking', 'data-ask-description', 'data-ask-free-text', 'data-ask-kind',
+  'data-ask-answer', 'data-ask-blocking', 'data-ask-description', 'data-ask-free-text', 'data-ask-kind',
   'data-ask-options', 'data-ask-policy', 'data-ask-question', 'data-ask-recommended',
   'data-ask-row', 'data-ask-submit',
-  'aria-controls', 'aria-current', 'aria-expanded', 'aria-label', 'aria-level', 'aria-posinset',
-  'aria-selected', 'aria-setsize', 'colspan', 'data-action-id', 'data-audit-seq',
+  'aria-controls', 'aria-current', 'aria-describedby', 'aria-expanded', 'aria-label', 'aria-level',
+  'aria-posinset', 'aria-selected', 'aria-setsize', 'colspan', 'data-action-id', 'data-audit-seq',
   'data-candidate-line', 'data-candidate-step', 'data-candidate-threads', 'data-credential-id',
   'data-lsn', 'data-observability-section', 'data-observability-version',
   'data-panel-tab', 'data-region-id',
@@ -424,6 +425,9 @@ export function buildRenderTree(
   if (rawModel.review) {
     const reviewOptions: ReviewLayoutOptions = options?.review === undefined ? {} : options.review;
     children.push(buildReviewTree(buildReviewLayout(rawModel.review, reviewOptions, rawModel.candidate), labels));
+  }
+  if (rawModel.ask) {
+    children.push(buildAskViewTree(rawModel.ask, options?.ask ?? {}));
   }
 
   return element(

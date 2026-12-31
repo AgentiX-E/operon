@@ -8766,6 +8766,7 @@ test('cluster: problemOf maps sandbox-domain refusal codes across the port bound
 test('playground: view kinds and action fields are closed vocabularies', () => {
   assert.deepEqual([...VIEW_KINDS], [
     'agent.run', 'agent.plan', 'agent.lineage', 'agent.diagnostics', 'skill.wiki', 'skill.candidate',
+    'agent.ask',
   ]);
   assert.deepEqual([...ACTION_FIELDS], ['id', 'labelKey', 'requires']);
 });

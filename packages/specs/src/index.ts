@@ -215,7 +215,7 @@ export const AGUI_EVENT_TYPES = Object.freeze([
 ] as const);
 
 // ── Playground client vocabulary ──────────────────────────────────────────
-// Four product entries, six view kinds and the client side of AG-UI. The
+// Four product entries, seven view kinds and the client side of AG-UI. The
 // vocabulary lives here so the client, the gateway and the documents name the
 // same closed sets.
 
@@ -223,6 +223,7 @@ export const PLAYGROUND_ENTRIES = Object.freeze(['build', 'learn', 'import', 'im
 
 export const PLAYGROUND_VIEW_KINDS = Object.freeze([
   'agent.run', 'agent.plan', 'agent.lineage', 'agent.diagnostics', 'skill.wiki', 'skill.candidate',
+  'agent.ask',
 ] as const);
 
 export const AGUI_CLIENT_EVENTS = Object.freeze([

@@ -11,6 +11,7 @@ import { PLAYGROUND_ERRORS, fail } from './errors.js';
 import { isInteger, isNonEmptyString, isPlainObject, isUnknownArray } from './guards.js';
 import { canonical } from './hash.js';
 import { normalizeReview } from './review.js';
+import { buildAskView } from './ask.js';
 import type {
   CandidateModel, PlanTree, PlanTreeNode, PlaygroundViewKind, ValidatedView, ViewAction, ViewModel, ViewRegion,
 } from './types.js';
@@ -188,6 +189,7 @@ export function buildViewModel(
     ? normalizeReview(view.data.review)
     : null;
   const candidate = view.kind === 'skill.candidate' ? buildCandidateLines(view.data) : null;
+  const ask = view.kind === 'agent.ask' ? buildAskView(view.data) : null;
   return Object.freeze({
     viewId: view.viewId,
     kind: view.kind,
@@ -200,6 +202,7 @@ export function buildViewModel(
     tree: view.kind === 'agent.plan' ? buildPlanTree(view.data) : null,
     candidate,
     review,
+    ask,
   });
 }
 

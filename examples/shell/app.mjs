@@ -25,6 +25,7 @@ import {
   createSyncedReviewDrafts,
   createObservabilityClient,
   buildObservabilityPanel,
+  createAskAnswer,
 } from '../../packages/playground/dist/index.js';
 import { mountTree } from './mount.mjs';
 import { LABELS } from './labels.mjs';
@@ -127,6 +128,7 @@ async function start() {
   const collapsedByView = new Map();
   const typeAheadByView = new Map();
   const reviewByView = new Map();
+  const askByView = new Map();
   let activeViewId = null;
   let layout = null;
   let barSignature = null;
@@ -228,6 +230,7 @@ async function start() {
     'data-review-pending-file', 'data-review-pending-submit', 'data-review-pending-add',
     'data-review-draft', 'data-review-note', 'data-review-send', 'data-review-thread-draft',
     'data-review-thread-send', 'data-review-thread-cancel',
+    'data-ask-row', 'data-ask-free-text', 'data-ask-submit',
   ];
 
   function captureFocus(container) {
@@ -242,6 +245,96 @@ async function start() {
     const match = [...container.querySelectorAll('*')]
       .find((node) => entries.every(([name, value]) => node.getAttribute(name) === value));
     if (match) match.focus();
+  }
+
+  // Per-view ask state: which option is selected, the free-text draft, and
+  // whether an answer is already on the action path. State is keyed by the
+  // question and whether it is answered, so a fresher projection of the same
+  // question keeps the selection while a resolved one starts clean.
+  function askKeyOf(ask) {
+    return `${ask.runId}|${ask.interruptId}|${ask.panel.digest}|${ask.answer === null ? 'open' : 'answered'}`;
+  }
+
+  function askState(viewId, ask) {
+    const key = askKeyOf(ask);
+    const existing = askByView.get(viewId);
+    if (existing && existing.key === key) return existing;
+    const state = { key, selected: null, freeText: '', pending: false };
+    askByView.set(viewId, state);
+    return state;
+  }
+
+  function syncAskSelection(viewId) {
+    const entry = views.get(viewId);
+    const ask = entry?.model.ask;
+    const container = containers.get(viewId);
+    if (!ask || !container) return;
+    const state = askState(viewId, ask);
+    for (const row of container.querySelectorAll('[data-ask-row]')) {
+      row.setAttribute('aria-selected', row.getAttribute('data-ask-row') === state.selected ? 'true' : 'false');
+      row.setAttribute('tabindex', row.getAttribute('data-ask-row') === state.selected ? '0' : '-1');
+    }
+  }
+
+  function selectAskRow(viewId, value, kind) {
+    const entry = views.get(viewId);
+    const ask = entry?.model.ask;
+    if (!ask || ask.answer !== null) return;
+    const state = askState(viewId, ask);
+    if (state.pending) return;
+    if (kind === 'other') {
+      const container = containers.get(viewId);
+      const area = container?.querySelector('[data-ask-free-text]');
+      if (area) area.focus();
+      return;
+    }
+    state.selected = value;
+    state.freeText = '';
+    const container = containers.get(viewId);
+    const area = container?.querySelector('[data-ask-free-text]');
+    if (area) area.value = '';
+    syncAskSelection(viewId);
+  }
+
+  // Submitting an answer is one action on the action path (`ask.answer`): the
+  // answer body and its idempotent answerId come from the same AG-UI answer
+  // builder the model uses, and the host's dispatcher performs the side effect.
+  async function submitAsk(viewId) {
+    const entry = views.get(viewId);
+    const ask = entry?.model.ask;
+    if (!ask || ask.answer !== null) return;
+    const state = askState(viewId, ask);
+    if (state.pending) return;
+    let submission;
+    try {
+      const input = state.selected !== null ? { optionValue: state.selected } : { freeText: state.freeText };
+      submission = createAskAnswer(ask, input);
+    } catch (error) {
+      renderAlert(error?.code ?? 'E_PLAYGROUND_ANSWER', error?.message ?? 'the answer is refused');
+      return;
+    }
+    try {
+      await stream.postAction({
+        actionId: 'ask.answer',
+        runId: ask.runId,
+        resource: { type: 'ask', id: ask.interruptId },
+        args: {
+          viewId,
+          interruptId: ask.interruptId,
+          answerId: submission.answerId,
+          body: submission.body,
+        },
+      });
+    } catch (error) {
+      renderAlert(error?.code ?? 'E_PLAYGROUND_BUS', error?.message ?? 'answer could not be sent');
+      return;
+    }
+    state.pending = true;
+    clearAlert();
+    renderView(viewId);
+    const container = containers.get(viewId);
+    const submit = container?.querySelector('[data-ask-submit]');
+    if (submit) submit.focus();
   }
 
   function renderView(viewId, focusId = null) {
@@ -264,12 +357,28 @@ async function start() {
         pending: state.pending,
       };
     }
+    let askOptions;
+    if (entry.model.ask) {
+      const askStateNow = askState(viewId, entry.model.ask);
+      askOptions = { heading: LABELS['view.agent.ask.title'], selected: askStateNow.selected };
+    }
     const tree = buildRenderTree(entry.model, LABELS, {
       focusId: targetFocus,
       collapsed: [...collapsedFor(viewId)],
       review: reviewOptions,
+      ask: askOptions,
     });
     mountTree(document, container, tree);
+    if (entry.model.ask) {
+      // The textarea value and the pending flag are DOM state the data-only
+      // tree cannot carry; they are restored from the per-view ask state.
+      const ask = entry.model.ask;
+      const state = askState(viewId, ask);
+      const area = container.querySelector('[data-ask-free-text]');
+      if (area && ask.answer === null && state.freeText.length > 0) area.value = state.freeText;
+      const submit = container.querySelector('[data-ask-submit]');
+      if (submit && state.pending) submit.disabled = true;
+    }
     if (carried !== null) {
       restoreFocus(container, carried);
     } else if (targetFocus !== null) {
@@ -509,6 +618,7 @@ async function start() {
         collapsedByView.delete(viewId);
         resetTypeAhead(viewId);
         reviewByView.delete(viewId);
+        askByView.delete(viewId);
       }
     }
     syncPanels();
@@ -678,6 +788,22 @@ async function start() {
   root.addEventListener('input', (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
+    const askArea = target.closest('[data-ask-free-text]');
+    if (askArea) {
+      const mount = askArea.closest('[data-view-mount]');
+      const viewId = mount ? mount.getAttribute('data-view-mount') : null;
+      const entry = viewId ? views.get(viewId) : null;
+      const ask = entry?.model.ask;
+      if (!ask || ask.answer !== null) return;
+      const state = askState(viewId, ask);
+      if (state.pending) return;
+      state.freeText = askArea.value;
+      if (askArea.value.length > 0 && state.selected !== null) {
+        state.selected = null;
+        syncAskSelection(viewId);
+      }
+      return;
+    }
     const noteArea = target.closest('[data-review-note]');
     if (noteArea) {
       const mount = noteArea.closest('[data-view-mount]');
@@ -786,6 +912,30 @@ async function start() {
       activatePanel(next);
       return;
     }
+    const askRow = event.target instanceof Element ? event.target.closest('[data-ask-row]') : null;
+    if (askRow) {
+      const mount = askRow.closest('[data-view-mount]');
+      const viewId = mount ? mount.getAttribute('data-view-mount') : null;
+      if (!viewId) return;
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        selectAskRow(viewId, askRow.getAttribute('data-ask-row'), askRow.getAttribute('data-ask-kind'));
+        return;
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+        const list = askRow.closest('[data-ask-options]');
+        if (!list) return;
+        const rows = [...list.querySelectorAll('[data-ask-row]')];
+        const at = rows.indexOf(askRow);
+        const next = event.key === 'ArrowDown' ? Math.min(rows.length - 1, at + 1)
+          : event.key === 'ArrowUp' ? Math.max(0, at - 1)
+            : event.key === 'Home' ? 0 : rows.length - 1;
+        event.preventDefault();
+        if (rows[next]) rows[next].focus();
+        return;
+      }
+      return;
+    }
     const item = event.target instanceof Element ? event.target.closest('[data-step-id]') : null;
     if (!item) return;
     const mount = item.closest('[data-view-mount]');
@@ -845,6 +995,16 @@ async function start() {
     const mount = target.closest('[data-view-mount]');
     const viewId = mount ? mount.getAttribute('data-view-mount') : null;
     if (!viewId) return;
+    const askRow = target.closest('[data-ask-row]');
+    if (askRow) {
+      selectAskRow(viewId, askRow.getAttribute('data-ask-row'), askRow.getAttribute('data-ask-kind'));
+      return;
+    }
+    const askSubmit = target.closest('[data-ask-submit]');
+    if (askSubmit) {
+      submitAsk(viewId);
+      return;
+    }
     const reviewFile = target.closest('[data-review-file]');
     if (reviewFile) {
       const entry = views.get(viewId);
