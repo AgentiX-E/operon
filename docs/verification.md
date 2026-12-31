@@ -1001,7 +1001,7 @@ cabin-only change — was tested on the four failed tasks `32,14,20,7`
 (run `53014343569`): 0/4 solved, identical to the baseline failure set, so the
 clause was reverted (`dfc17f6`) and the report archived as
 `benchmarks/evidence/tau2-airline-4-clause-rule-reverted-deepseek-20270101.json`
-(SHA-256 `0ad9ab14…`). Round 305's prompt grounding and 0.775 reading stay the
+(SHA-256 `2f42aaa0…`). Round 305's prompt grounding and 0.775 reading stay the
 baseline.
 
 **Verification.** `npm run build`, the tau2 48-test suite and the package gate
