@@ -106,9 +106,11 @@ test('the agent prompt lists every operation with its parameters', () => {
   assert.match(prompt, /- GetToday\(\): This API gets the current date\./);
   assert.match(prompt, /- DeleteReminder\(token, content, time\):/);
   assert.match(prompt, /YYYY-MM-DD HH:MM:SS/);
-  assert.match(prompt, /that date wins over GetToday/);
+  assert.match(prompt, /the user's date wins/);
   assert.match(prompt, /Never guess or invent a username or password/);
-  assert.match(prompt, /wording and capitalization/);
+  assert.match(prompt, /use the year of the most recent date the user stated/);
+  assert.match(prompt, /latest stated value replaces the earlier one/);
+  assert.match(prompt, /short sentence-case title phrase in base form/);
 });
 
 test('budget helpers and error classification', () => {
