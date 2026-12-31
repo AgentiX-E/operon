@@ -163,6 +163,12 @@ if (!['0', '1', 'true', 'false'].includes(rawAbstentionReview)) {
   process.exit(2);
 }
 const abstentionReview = rawAbstentionReview === '1' || rawAbstentionReview === 'true';
+const rawLiteralArgs = option('--literal-args', process.env.OPERON_BFCL_LITERAL_ARGS ?? 'off').trim().toLowerCase();
+if (!['off', 'string'].includes(rawLiteralArgs)) {
+  console.error('--literal-args must be off or string');
+  process.exit(2);
+}
+const literalArgs = rawLiteralArgs;
 const rawProtocol = option('--protocol', process.env.OPERON_BFCL_PROTOCOL ?? 'tool_calls').trim();
 if (!['tool_calls', 'prompt_json', 'both'].includes(rawProtocol)) {
   console.error('--protocol must be tool_calls, prompt_json or both');
@@ -251,6 +257,7 @@ const config = {
   toolChoice,
   schemaRepair,
   abstentionReview,
+  literalArgs,
   abstentionReviewPromptSha256: createHash('sha256').update(bfcl.BFCL_ABSTENTION_REVIEW_MESSAGE).digest('hex'),
   schemaRepairPromptSha256: createHash('sha256').update(bfcl.BFCL_SCHEMA_REPAIR_PROMPT).digest('hex'),
   protocol,
@@ -278,7 +285,7 @@ if (apiKey.trim() === '') {
       ...(toolChoice === null ? {} : { toolChoice }),
     });
     return bfcl.runBfclArm({
-      client, items, categories: uniqueCategories, limitPerCategory: limit, systemPrompt, toolChoice, schemaRepair, abstentionReview,
+      client, items, categories: uniqueCategories, limitPerCategory: limit, systemPrompt, toolChoice, schemaRepair, abstentionReview, literalArgs,
     });
   };
   const promptArm = async () => {

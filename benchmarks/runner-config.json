@@ -158,6 +158,7 @@
       "tool_choice": "",
       "schema_repair": "false",
       "abstention_review": "false",
+      "literal_args": "off",
       "timeout_ms": "30000",
       "protocol": "tool_calls",
       "format_sensitivity": "false"

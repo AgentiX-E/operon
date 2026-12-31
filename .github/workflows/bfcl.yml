@@ -71,6 +71,11 @@ on:
         required: false
         default: 'false'
         type: string
+      literal_args:
+        description: 'Ablation switch for simple_java/simple_javascript: off (dataset schema) or string (declare every parameter as a string carrying the source literal the official checker requires)'
+        required: false
+        default: 'off'
+        type: string
       protocol:
         description: 'Call protocol: tool_calls (native), prompt_json (chat text protocol) or both'
         required: false
@@ -162,6 +167,7 @@ jobs:
           OPERON_BFCL_TOOL_CHOICE: ${{ inputs.tool_choice }}
           OPERON_BFCL_SCHEMA_REPAIR: ${{ inputs.schema_repair }}
           OPERON_BFCL_ABSTENTION_REVIEW: ${{ inputs.abstention_review }}
+          OPERON_BFCL_LITERAL_ARGS: ${{ inputs.literal_args }}
           OPERON_BFCL_PROTOCOL: ${{ inputs.protocol }}
           OPERON_BFCL_FORMAT_SENSITIVITY: ${{ inputs.format_sensitivity == 'true' && format('{0}/bfcl/BFCL_v4_format_sensitivity.json', runner.temp) || '' }}
         run: node scripts/bfcl-benchmark.mjs --out bfcl-report.json
@@ -178,7 +184,7 @@ jobs:
             const report = JSON.parse(fs.readFileSync('bfcl-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}; schema_repair ${cfg.schemaRepair ? 'on' : 'off'}; abstention_review ${cfg.abstentionReview ? 'on' : 'off'}; protocol ${cfg.protocol ?? 'tool_calls'}${cfg.formatSensitivity ? `; format sensitivity ${cfg.formatSensitivity.selected}/${cfg.formatSensitivity.available} ids` : ''}`, '');
+              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}; schema_repair ${cfg.schemaRepair ? 'on' : 'off'}; abstention_review ${cfg.abstentionReview ? 'on' : 'off'}; literal_args ${cfg.literalArgs ?? 'off'}; protocol ${cfg.protocol ?? 'tool_calls'}${cfg.formatSensitivity ? `; format sensitivity ${cfg.formatSensitivity.selected}/${cfg.formatSensitivity.available} ids` : ''}`, '');
             const arms = report.arms ?? (report.arm ? { arm: report.arm } : {});
             for (const [label, arm] of Object.entries(arms)) {
               const s = arm.client;

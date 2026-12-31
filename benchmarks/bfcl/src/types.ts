@@ -9,6 +9,8 @@ type ChatStats = __skills.ChatStats;
 type ToolCallMessage = __skills.ToolCallMessage;
 type ToolCallStats = __skills.ToolCallStats;
 
+import type { BfclLiteralArgsMode } from './bfcl-literal-args.js';
+
 export type BfclCategory =
   | 'simple_python' | 'simple_java' | 'simple_javascript' | 'multiple' | 'parallel' | 'parallel_multiple' | 'irrelevance'
   | 'live_simple' | 'live_multiple' | 'live_parallel' | 'live_parallel_multiple'
@@ -64,6 +66,8 @@ export interface BfclArmReport {
   abstentionReview: boolean;
   /** Items that received one abstention review turn. */
   reviewed: number;
+  /** Literal-argument mode: `off` keeps the dataset schema, `string` asks for source-literal strings. */
+  literalArgs: BfclLiteralArgsMode;
   client: ToolCallStats;
 }
 

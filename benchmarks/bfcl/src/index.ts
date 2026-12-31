@@ -16,6 +16,10 @@ export type { BfclSchemaViolation, BfclSchemaViolationKind } from './bfcl-call-s
 export {
   BFCL_NESTED_CONVERSION_TYPES, JAVA_TYPE_CONVERSION, JS_TYPE_CONVERSION, javaTypeConverter, jsTypeConverter,
 } from './bfcl-type-converters.js';
+export {
+  BFCL_LITERAL_ARGS_MODES, BFCL_LITERAL_ARG_LANGUAGES, BFCL_LITERAL_ARG_HINTS, applyBfclLiteralArgs,
+} from './bfcl-literal-args.js';
+export type { BfclLiteralArgsMode } from './bfcl-literal-args.js';
 export { BFCL_RUN_SCHEMA, BFCL_PROMPT_MODE_SCHEMA, BFCL_PROMPT_MODE_PROTOCOL, renderBfclPromptModeSystem, parseBfclPromptModeCalls, runBfclPromptArm, BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_TOOL_DISCIPLINE_STRICT_PROMPT, BFCL_TOOL_COMMITMENT_PROMPT, BFCL_VALUE_FIDELITY_PROMPT, BFCL_SCHEMA_REPAIR_PROMPT, BFCL_ABSTENTION_REVIEW_MESSAGE, buildBfclSchemaRepairMessage, runBfclArm } from './bfcl-run.js';
 export {
   BFCL_MULTI_TURN_SCHEMA, BFCL_MULTI_TURN_CATEGORIES, pyValueEquals, isEmptyExecuteResponse,

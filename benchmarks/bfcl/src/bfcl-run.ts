@@ -20,6 +20,8 @@ import { deepFreeze, inputError, isObject } from './support.js';
 import { createHash } from 'node:crypto';
 import { BFCL_CATEGORIES, evaluateBfclResponse } from './bfcl.js';
 import { checkBfclCallSchema } from './bfcl-call-schema.js';
+import { applyBfclLiteralArgs, BFCL_LITERAL_ARGS_MODES } from './bfcl-literal-args.js';
+import type { BfclLiteralArgsMode } from './bfcl-literal-args.js';
 
 import type {
   BfclArmReport, BfclCategory, BfclCategoryRunStats, BfclPromptArmReport, BfclPromptModeCall,
@@ -120,6 +122,7 @@ interface BfclRunConfig {
   convertDots: boolean;
   schemaRepair: boolean;
   abstentionReview: boolean;
+  literalArgs: BfclLiteralArgsMode;
 }
 
 interface BfclItemResult {
@@ -273,8 +276,14 @@ function validateOptions(options: Record<string, unknown>): BfclRunConfig {
   if (typeof rawReview !== 'boolean') {
     throw inputError('abstentionReview must be a boolean');
   }
+  const rawLiteralArgs = options.literalArgs === undefined ? 'off' : options.literalArgs;
+  if (typeof rawLiteralArgs !== 'string' || !BFCL_LITERAL_ARGS_MODES.some((mode) => mode === rawLiteralArgs)) {
+    throw inputError(`literalArgs must be one of ${BFCL_LITERAL_ARGS_MODES.join(', ')}`);
+  }
+  const literalArgs = rawLiteralArgs as BfclLiteralArgsMode;
   return {
-    client: rawClient, toolChoice, schemaRepair: rawRepair, abstentionReview: rawReview, ...validateSelection(options),
+    client: rawClient, toolChoice, schemaRepair: rawRepair, abstentionReview: rawReview, literalArgs,
+    ...validateSelection(options),
   };
 }
 
@@ -363,14 +372,15 @@ export async function runBfclArm(options: unknown): Promise<BfclArmReport> {
       : [{ role: 'system', content: config.systemPrompt }, ...item.messages];
     let result: BfclItemResult;
     try {
-      const response: unknown = await config.client.call({ ...requestBase, messages, tools: item.functions });
+      const tools = applyBfclLiteralArgs(item.functions, item.category, config.literalArgs) as Array<Record<string, unknown>>;
+      const response: unknown = await config.client.call({ ...requestBase, messages, tools });
       let calls: unknown[] = isObject(response) && Array.isArray(response.calls) ? response.calls : [];
       if (config.abstentionReview && calls.length === 0) {
         reviewed += 1;
         const reviewResponse: unknown = await config.client.call({
           ...requestBase,
           messages: [...messages, { role: 'user', content: BFCL_ABSTENTION_REVIEW_MESSAGE }],
-          tools: item.functions,
+          tools,
         });
         calls = isObject(reviewResponse) && Array.isArray(reviewResponse.calls) ? reviewResponse.calls : [];
       }
@@ -383,7 +393,7 @@ export async function runBfclArm(options: unknown): Promise<BfclArmReport> {
             { role: 'user', content: buildBfclSchemaRepairMessage(violations, calls) },
           ];
           const repairedResponse: unknown = await config.client.call({
-            ...requestBase, messages: repairMessages, tools: item.functions,
+            ...requestBase, messages: repairMessages, tools,
           });
           calls = isObject(repairedResponse) && Array.isArray(repairedResponse.calls)
             ? repairedResponse.calls : [];
@@ -447,6 +457,7 @@ export async function runBfclArm(options: unknown): Promise<BfclArmReport> {
     repaired,
     abstentionReview: config.abstentionReview,
     reviewed,
+    literalArgs: config.literalArgs,
     client: config.client.stats(),
   });
 }
