@@ -38,6 +38,14 @@ export const BFCL_TOOL_DISCIPLINE_PROMPT = 'You are a precise function-calling a
 // padded with extra words) rather than by call shape. It is never a default.
 export const BFCL_VALUE_FIDELITY_PROMPT = `${BFCL_TOOL_DISCIPLINE_PROMPT} Copy string argument values from the user's message verbatim: keep quoted or explicitly provided text exactly as written, including punctuation, casing and numeric details such as postal codes, and for names, labels, categories, colors and sizes use the user's own words without adding descriptors, quantities or courtesy text.`;
 
+// Tool-commitment prompt preset (`@tool_commitment` ablation arm): the live
+// single-turn failures are dominated by abstentions, where the model answers
+// a lookup from memory instead of calling an available search/query function.
+// This preset asks for a call whenever any available function can plausibly
+// serve the request and keeps a single no-call exception for clearly unrelated
+// requests. It is an ablation preset and never a default.
+export const BFCL_TOOL_COMMITMENT_PROMPT = 'You are a precise function-calling assistant. Whenever one of the available functions can plausibly answer the user request or carry out the action the user asked for — including factual lookups, searches, memories, arithmetic and data operations — call the most appropriate function instead of answering from memory. Call every function the request needs in the same response. Respond without calling a tool only when the request is clearly unrelated to every available function.';
+
 // Stricter tool-discipline prompt for multi-turn function calling. It keeps
 // the conservative no-call rule and adds the three turn-level rules the
 // official miss_param / miss_func protocols rely on: ask instead of guessing a

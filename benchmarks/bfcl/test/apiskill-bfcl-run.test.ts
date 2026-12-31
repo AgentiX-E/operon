@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import type { IncomingHttpHeaders, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
-  API_SKILL_ERRORS, BFCL_RUN_SCHEMA, BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_VALUE_FIDELITY_PROMPT, runBfclArm,
+  API_SKILL_ERRORS, BFCL_RUN_SCHEMA, BFCL_TOOL_COMMITMENT_PROMPT, BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_VALUE_FIDELITY_PROMPT, runBfclArm,
 } from '../dist/index.js';
 import { skills as __skills } from '@agentix-e/operon-runtime';
 const { PlannerError, createToolCallClient } = __skills;
@@ -399,4 +399,10 @@ test('value fidelity preset extends the tool-discipline prompt with a verbatim-c
   assert.equal(BFCL_VALUE_FIDELITY_PROMPT.startsWith(BFCL_TOOL_DISCIPLINE_PROMPT), true);
   assert.match(BFCL_VALUE_FIDELITY_PROMPT, /Copy string argument values from the user's message verbatim/);
   assert.notEqual(BFCL_VALUE_FIDELITY_PROMPT, BFCL_TOOL_DISCIPLINE_PROMPT);
+});
+
+test('tool commitment preset asks for a call whenever a function can plausibly serve the request', () => {
+  assert.match(BFCL_TOOL_COMMITMENT_PROMPT, /instead of answering from memory/);
+  assert.match(BFCL_TOOL_COMMITMENT_PROMPT, /clearly unrelated to every available function/);
+  assert.notEqual(BFCL_TOOL_COMMITMENT_PROMPT, BFCL_TOOL_DISCIPLINE_PROMPT);
 });

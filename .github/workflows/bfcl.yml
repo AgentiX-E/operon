@@ -47,7 +47,7 @@ on:
         default: '512'
         type: string
       system_prompt:
-        description: 'Optional system prompt text, @tool_discipline or @value_fidelity (empty = no system message)'
+        description: 'Optional system prompt text, @tool_discipline, @value_fidelity or @tool_commitment (empty = no system message)'
         required: false
         default: ''
         type: string
