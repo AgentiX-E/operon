@@ -1,0 +1,153 @@
+name: tau2-bench
+
+# tau2-bench airline slice on a GitHub-hosted runner.
+#
+# Downloads the pinned sierra-research/tau2-bench airline files at the exact
+# commit, verifies their SHA-256 inside `benchmarks/tau2/run.mjs`, replays
+# every selected task's golden actions on the slice environment, then drives
+# dual-control episodes through the product agent runner against an LLM user
+# simulator with one combined request/token budget. Dispatch-only because the
+# model arms spend tokens; the defaults are a small six-task calibration run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Tasks sampled round-robin across action/communicate strata'
+        required: false
+        default: '6'
+        type: string
+      max_requests:
+        description: 'Hard combined chat/tool request budget (agent + user simulator)'
+        required: false
+        default: '240'
+        type: string
+      max_total_tokens:
+        description: 'Hard combined chat/tool token budget (agent + user simulator)'
+        required: false
+        default: '600000'
+        type: string
+      model:
+        description: 'Agent model id'
+        required: false
+        default: 'deepseek-chat'
+        type: string
+      user_model:
+        description: 'User simulator model id'
+        required: false
+        default: 'deepseek-chat'
+        type: string
+      temperature:
+        description: 'Chat temperature'
+        required: false
+        default: '0'
+        type: string
+      max_agent_tokens:
+        description: 'Per-call max_tokens for an agent completion'
+        required: false
+        default: '512'
+        type: string
+      max_user_tokens:
+        description: 'Per-call max_tokens for a user simulator reply'
+        required: false
+        default: '200'
+        type: string
+      max_user_turns:
+        description: 'Maximum agent replies (user turns) per episode'
+        required: false
+        default: '10'
+        type: string
+      max_steps:
+        description: 'Maximum tool rounds per agent turn'
+        required: false
+        default: '8'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tau2-bench
+  cancel-in-progress: false
+
+jobs:
+  tau2-bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # Rate-limit retry policy is pinned in benchmarks/runner-config.json.
+      OPERON_LLM_MAX_RETRIES: '4'
+      OPERON_LLM_BASE_DELAY_MS: '250'
+      OPERON_LLM_MAX_DELAY_MS: '8000'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build packages and benchmark
+        run: npm run build
+
+      - name: Download pinned tau2-bench airline files
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/tau2-data
+          for file in tasks.json policy.md db.json; do
+            curl -fsSL --retry 4 --retry-delay 2 \
+              "https://raw.githubusercontent.com/sierra-research/tau2-bench/9826b62bc1ef4d00e70339c0d84a083d7e35ec79/data/tau2/domains/airline/${file}" \
+              -o "/tmp/tau2-data/${file}"
+          done
+
+      - name: Verify pinned digests and golden replay
+        run: |
+          node benchmarks/tau2/run.mjs \
+            --tasks /tmp/tau2-data/tasks.json \
+            --policy /tmp/tau2-data/policy.md \
+            --db /tmp/tau2-data/db.json \
+            --limit '${{ inputs.limit }}' \
+            --verify-golden \
+            --out tau2-verify.json
+
+      - name: Require org DeepSeek secret
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          if [ -z "$DEEPSEEK_API_KEY" ]; then
+            echo "DEEPSEEK_API_KEY secret is not available to this runner" >&2
+            exit 1
+          fi
+
+      - name: Run budgeted tau2-bench slice
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          node benchmarks/tau2/run.mjs \
+            --tasks /tmp/tau2-data/tasks.json \
+            --policy /tmp/tau2-data/policy.md \
+            --db /tmp/tau2-data/db.json \
+            --limit '${{ inputs.limit }}' \
+            --max-requests '${{ inputs.max_requests }}' \
+            --max-total-tokens '${{ inputs.max_total_tokens }}' \
+            --model '${{ inputs.model }}' \
+            --user-model '${{ inputs.user_model }}' \
+            --temperature '${{ inputs.temperature }}' \
+            --max-agent-tokens '${{ inputs.max_agent_tokens }}' \
+            --max-user-tokens '${{ inputs.max_user_tokens }}' \
+            --max-user-turns '${{ inputs.max_user_turns }}' \
+            --max-steps '${{ inputs.max_steps }}' \
+            --out tau2-report.json
+
+      - name: Upload tau2-bench reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tau2-bench-reports
+          path: |
+            tau2-report.json
+            tau2-verify.json
+          if-no-files-found: ignore

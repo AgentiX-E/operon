@@ -117,6 +117,9 @@
     ],
     "spreadsheetbench-candidates.yml": [
       "llm"
+    ],
+    "tau2-bench.yml": [
+      "llm"
     ]
   },
   "workflows": {
@@ -308,6 +311,18 @@
       "timeout_ms": "45000",
       "price_per_million_tokens": "2",
       "preview_rows": "5"
+    },
+    "tau2-bench.yml": {
+      "limit": "6",
+      "max_requests": "240",
+      "max_total_tokens": "600000",
+      "model": "deepseek-chat",
+      "user_model": "deepseek-chat",
+      "temperature": "0",
+      "max_agent_tokens": "512",
+      "max_user_tokens": "200",
+      "max_user_turns": "10",
+      "max_steps": "8"
     }
   },
   "floors": {

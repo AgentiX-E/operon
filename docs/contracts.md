@@ -612,3 +612,38 @@ read `.has` from an undefined step table in `resolveGoto`
 (`packages/runtime/src/workflow/arazzo.ts`). A goto without a workflow id now
 reports `goto needs a known current workflow` at its own path instead of
 throwing; `arazzo-conformance.test.ts` pins the case.
+
+
+## 39. tau2-bench airline slice harness (`benchmarks/tau2`)
+
+Round 300 adds `benchmarks/tau2`, a benchmark-side slice of
+`sierra-research/tau2-bench` (airline domain, commit
+`9826b62bc1ef4d00e70339c0d84a083d7e35ec79`). The harness never enters a
+product package; `docs/contracts.md` names its report schema family
+`operon.benchmark.tau2` (declared as `TAU2_REPORT_SCHEMA` in
+`benchmarks/tau2/src/types.ts`) and its tools snapshot schema
+`operon.benchmark.tau2-tools`, both benchmark-only identifiers like the other
+benchmark report schemas.
+
+- **Pins.** `tasks.json`, `policy.md` and `db.json` are read from the pinned
+  commit and verified against pinned SHA-256 digests before parsing; the
+  committed `fixtures/airline-tools.json` snapshot (generated from that
+  commit's `src/tau2/domains/airline/tools.py`, whose source digest is
+  recorded inside it) is verified the same way. Parsers refuse malformed
+  shapes with `E_TAU2_DATASET`.
+- **Environment.** `createTau2AirlineEnv` executes the 14 airline tools on a
+  deep clone of the database with the upstream folded lookups, payment rules,
+  seat accounting and error text; failed calls change nothing and are logged.
+  The state digest is the harness's canonical sorted-key JSON SHA-256; golden
+  actions are replayed on a fresh environment to derive the target digest.
+- **Scoring.** `scoreTau2Episode` mirrors the airline reward basis: `DB`
+  (digest equality), `COMMUNICATE` (upstream substring rule, commas removed
+  from the agent message, reported as the `substring` scorer), `ACTION`
+  (`compare_args` subset equality); a task whose basis includes
+  `NL_ASSERTION` or `ENV_ASSERTION` is reported as `reward: null` (unjudged).
+- **Runner.** `benchmarks/tau2/run.mjs` drives `createAgentRunner` with the
+  built-in `operon_ask_user` tool plus the 14 airline tools, an LLM user
+  simulator over the chat client, and one combined request/token budget;
+  `--verify-golden` checks pins and golden replay without a provider key.
+  `.github/workflows/tau2-bench.yml` is dispatch-only (ten pinned inputs,
+  pinned retry env) and registered in `benchmarks/runner-config.json`.

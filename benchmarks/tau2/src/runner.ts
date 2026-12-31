@@ -1,0 +1,226 @@
+// Episode runner for the tau2-bench slice (benchmark side only).
+//
+// The runner owns the dual-control loop and nothing else: it builds one
+// environment and one user simulator per task, hands both to the agent port
+// the caller supplies (the runner script wires the product's agent runner
+// here), alternates agent turns with user turns until the user simulator
+// reports done or the turn limit is reached, and scores the final environment
+// against the golden-action replay with `scoreTau2Episode`.
+
+import { createTau2AirlineEnv, replayTau2Actions } from './env.js';
+import { scoreTau2Episode } from './scoring.js';
+import { TAU2_ERRORS, Tau2Error } from './types.js';
+import type {
+  Tau2AgentContext, Tau2AgentPort, Tau2Budget, Tau2Db, Tau2EpisodeRecord, Tau2EpisodeTurn,
+  Tau2Message, Tau2RunResult, Tau2Summary, Tau2Task, Tau2ToolCatalog, Tau2UserSimulator,
+} from './types.js';
+
+
+export interface Tau2RunOptions {
+  readonly tasks: readonly Tau2Task[];
+  readonly db: Tau2Db;
+  readonly policy: string;
+  readonly catalog: Tau2ToolCatalog;
+  readonly createAgent: (context: Tau2AgentContext) => Tau2AgentPort;
+  readonly createUser: (task: Tau2Task) => Tau2UserSimulator;
+  /** Maximum agent replies (user turns) per episode. */
+  readonly maxUserTurns: number;
+  /** Passed to the agent context; the host enforces its own per-turn step limit. */
+  readonly maxAgentSteps: number;
+  readonly budget: Tau2Budget;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => (
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+);
+
+function fail(message: string, details: Record<string, unknown> = {}): never {
+  throw new Tau2Error(TAU2_ERRORS.INPUT, message, details);
+}
+
+/** True when the combined budget has been reached before the next call. */
+export function budgetExhausted(budget: Tau2Budget): boolean {
+  const used = budget.used();
+  return used.requests >= budget.maxRequests || used.tokens >= budget.maxTotalTokens;
+}
+
+/** Recognize a product or slice budget failure by its error code. */
+export function isBudgetError(error: unknown): boolean {
+  if (!isRecord(error)) return false;
+  return error.code === TAU2_ERRORS.BUDGET || error.code === 'E_APISKILL_BUDGET';
+}
+
+/** The agent-facing system prompt: policy text verbatim plus tool summary. */
+export function buildTau2AgentSystemPrompt(policy: string, catalog: Tau2ToolCatalog): string {
+  const toolLines = catalog.tools
+    .map((tool) => `- ${tool.name}: ${tool.description.split('\n')[0] ?? ''}`)
+    .join('\n');
+  return `You are a customer service agent that helps the user according to the <policy> provided below.
+
+In each turn you can either:
+- Send a message to the user. The user then replies before you act again.
+- Call tools. Tool results come back to you and you may keep calling tools until you send a message to the user.
+
+Asking the user a question through the ask tool is allowed whenever the policy needs information only the user can provide.
+Try to be helpful and always follow the policy. Do not invent facts, prices, availability or rules.
+
+## Tools
+${toolLines}
+
+<policy>
+${policy}
+</policy>`;
+}
+
+function validateOptions(options: Tau2RunOptions): void {
+  if (!isRecord(options)) fail('run options must be an object');
+  if (!Number.isInteger(options.maxUserTurns) || options.maxUserTurns < 1) {
+    fail('maxUserTurns must be a positive integer');
+  }
+  if (!Number.isInteger(options.maxAgentSteps) || options.maxAgentSteps < 1) {
+    fail('maxAgentSteps must be a positive integer');
+  }
+  if (!isRecord(options.budget)) fail('budget must be an object');
+  if (!Number.isInteger(options.budget.maxRequests) || options.budget.maxRequests < 1) {
+    fail('budget.maxRequests must be a positive integer');
+  }
+  if (!Number.isInteger(options.budget.maxTotalTokens) || options.budget.maxTotalTokens < 1) {
+    fail('budget.maxTotalTokens must be a positive integer');
+  }
+  if (typeof options.budget.used !== 'function') fail('budget.used must be a function');
+}
+
+/** Aggregate the per-episode records into the report summary. */
+export function summarizeTau2Episodes(episodes: readonly Tau2EpisodeRecord[]): Tau2Summary {
+  const scored = episodes.filter((episode) => episode.status === 'scored' && episode.score !== null);
+  const judged = scored.filter((episode) => episode.reward !== null);
+  let dbMatches = 0;
+  let actionChecksMatched = 0;
+  let actionChecksTotal = 0;
+  let communicateChecksMet = 0;
+  let communicateChecksTotal = 0;
+  for (const episode of scored) {
+    const score = episode.score!;
+    if (score.dbMatch) dbMatches += 1;
+    actionChecksTotal += score.actionChecks.length;
+    actionChecksMatched += score.actionChecks.filter((check) => check.matched).length;
+    communicateChecksTotal += score.communicateChecks.length;
+    communicateChecksMet += score.communicateChecks.filter((check) => check.met).length;
+  }
+  const meanReward = judged.length === 0
+    ? null
+    : judged.reduce((sum, episode) => sum + Number(episode.reward), 0) / judged.length;
+  return {
+    tasks: episodes.length,
+    scored: scored.length,
+    solved: judged.filter((episode) => Number(episode.reward) === 1).length,
+    judged: judged.length,
+    unjudged: scored.length - judged.length,
+    meanReward,
+    dbMatches,
+    actionChecksMatched,
+    actionChecksTotal,
+    communicateChecksMet,
+    communicateChecksTotal,
+  };
+}
+
+/** Run the selected tasks and return per-episode records plus the summary. */
+export async function runTau2Bench(options: Tau2RunOptions): Promise<Tau2RunResult> {
+  validateOptions(options);
+  const systemPrompt = buildTau2AgentSystemPrompt(options.policy, options.catalog);
+  const episodes: Tau2EpisodeRecord[] = [];
+  let status: Tau2RunResult['status'] = 'completed';
+  for (const task of options.tasks) {
+    if (budgetExhausted(options.budget)) {
+      status = 'budget-exhausted';
+      break;
+    }
+    const env = createTau2AirlineEnv(options.db);
+    const user = options.createUser(task);
+    const agent = options.createAgent({
+      task,
+      env,
+      catalog: options.catalog,
+      user,
+      systemPrompt,
+      maxAgentSteps: options.maxAgentSteps,
+    });
+    const targetDigest = replayTau2Actions(options.db, task.criteria.actions).digest;
+    const greeting = await user.greet();
+    const messages: Tau2Message[] = [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: greeting.message },
+    ];
+    const turnsLog: Tau2EpisodeTurn[] = [];
+    const agentTexts: string[] = [];
+    let turns = 0;
+    let agentSteps = 0;
+    let abortedReason: string | null = null;
+    let currentUser = greeting.message;
+    while (turns < options.maxUserTurns) {
+      if (budgetExhausted(options.budget)) {
+        abortedReason = 'budget';
+        break;
+      }
+      try {
+        const result = await agent.run({ messages });
+        turns += 1;
+        agentSteps += result.steps;
+        agentTexts.push(result.answer);
+        turnsLog.push({ user: currentUser, assistant: result.answer });
+        messages.splice(0, messages.length, ...result.messages);
+        const reply = await user.respond(result.answer);
+        if (reply.done) break;
+        messages.push({ role: 'user', content: reply.message });
+        currentUser = reply.message;
+      } catch (error) {
+        if (isBudgetError(error)) abortedReason = 'budget';
+        else abortedReason = `error: ${error instanceof Error ? error.message : String(error)}`;
+        break;
+      }
+    }
+    if (abortedReason !== null) {
+      episodes.push({
+        taskId: task.id,
+        status: 'aborted',
+        abortedReason,
+        reward: null,
+        score: null,
+        turns,
+        agentSteps,
+        toolCalls: env.calls(),
+        turnsLog,
+        targetDigest,
+        finalDigest: null,
+      });
+      if (abortedReason === 'budget') {
+        status = 'budget-exhausted';
+        break;
+      }
+      continue;
+    }
+    const finalDigest = env.digest();
+    const score = scoreTau2Episode({
+      task,
+      calls: env.calls(),
+      agentMessages: agentTexts,
+      targetDigest,
+      finalDigest,
+    });
+    episodes.push({
+      taskId: task.id,
+      status: 'scored',
+      abortedReason: null,
+      reward: score.reward,
+      score,
+      turns,
+      agentSteps,
+      toolCalls: env.calls(),
+      turnsLog,
+      targetDigest,
+      finalDigest,
+    });
+  }
+  return { status, episodes, summary: summarizeTau2Episodes(episodes) };
+}

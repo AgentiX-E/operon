@@ -45,6 +45,9 @@
     },
     {
       "path": "./benchmarks/memory-qa"
+    },
+    {
+      "path": "./benchmarks/tau2"
     }
   ]
 }

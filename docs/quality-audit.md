@@ -431,3 +431,41 @@ skipped; static gates, contract gate and fuzz all green. `npm run coverage`:
 394 source files at ≥95% on every dimension (`workflow/arazzo.ts`
 100.00/100.00/100.00/100.00). Zero LLM cost; no benchmark run; not published to
 npm; no SOTA claim.
+
+
+## 13. Round 300: tau2-bench airline slice — dual-control episodes with pinned fixtures and a cost guard
+
+S10.6 is now a harness (`benchmarks/tau2`, benchmark side) rather than a
+scheduled run: the airline files of `sierra-research/tau2-bench` at commit
+`9826b62bc1ef4d00e70339c0d84a083d7e35ec79` are verified against pinned
+SHA-256 digests before parsing, the 14 airline tools are reimplemented over a
+deep clone of the 7 MB `db.json` with the upstream lookup folding, payment,
+seat and error semantics, and the tools schema is a committed snapshot
+generated from the same commit's `tools.py` (pinned digest). Scoring mirrors
+the airline reward basis: the final state digest must equal the digest of
+replaying the task's golden actions, every `communicate_info` string must be
+communicated under the upstream substring rule, and `ACTION` uses
+`compare_with_tool_call` with `compare_args`; tasks whose basis includes
+`NL_ASSERTION` or `ENV_ASSERTION` are reported unjudged instead of guessed.
+
+**User simulator.** One scenario prompt and a strict `{"message","done"}`
+reply protocol with two implementations: a zero-cost scripted simulator for
+offline tests and an LLM simulator over a chat port for the runner. The agent
+is the product's `createAgentRunner` with the built-in `operon_ask_user`
+offered beside the domain tools, so a question the model raises and a message
+it sends both reach the same simulated customer.
+
+**Cost guard.** `run.mjs` verifies pins and replays every selected task's
+golden action list before any model call (`--verify-golden` runs without a
+key); the paid step requires `DEEPSEEK_API_KEY` and runs both clients
+(agent tool-call client and user chat client) under one combined request/token
+budget enforced before each turn and by both clients' own hard caps. The
+workflow has ten pinned inputs, pinned retry env and is registered in
+`benchmarks/runner-config.json`.
+
+**Verification.** Golden replay of all 50 airline tasks on the real database:
+0 errors. A local OpenAI-compatible stub exercised the whole wiring (ask tool,
+user answer, airline tool, finalize, report) with no live model. `npm run
+check`: 4,877 tests / 4,874 pass / 0 fail / 3 skipped; `npm run coverage`: 401
+source files at ≥95% on every dimension. Zero LLM cost spent in this round; no
+npm publish; no SOTA claim.

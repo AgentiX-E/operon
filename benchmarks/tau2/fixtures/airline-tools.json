@@ -1,0 +1,458 @@
+{
+  "schema": "operon.benchmark.tau2-tools/v1",
+  "domain": "airline",
+  "source": {
+    "repository": "sierra-research/tau2-bench",
+    "commit": "9826b62bc1ef4d00e70339c0d84a083d7e35ec79",
+    "path": "src/tau2/domains/airline/tools.py",
+    "sha256": "6ec01c8c362ab0242eff658fc79547cf9519b93422ab113b6930cb627d202779"
+  },
+  "tools": [
+    {
+      "name": "book_reservation",
+      "toolType": "WRITE",
+      "description": "Book a reservation.\n\nArgs:\n    user_id: The ID of the user to book the reservation such as 'sara_doe_496'`.\n    origin: The IATA code for the origin city such as 'SFO'.\n    destination: The IATA code for the destination city such as 'JFK'.\n    flight_type: The type of flight such as 'one_way' or 'round_trip'.\n    cabin: The cabin class such as 'basic_economy', 'economy', or 'business'.\n    flights: An array of objects containing details about each piece of flight.\n    passengers: An array of objects containing details about each passenger.\n    payment_methods: An array of objects containing details about each payment method.\n    total_baggages: The total number of baggage items to book the reservation.\n    nonfree_baggages: The number of non-free baggage items to book the reservation.\n    insurance: Whether the reservation has insurance.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "The ID of the user to book the reservation such as 'sara_doe_496'`."
+          },
+          "origin": {
+            "type": "string",
+            "description": "The IATA code for the origin city such as 'SFO'."
+          },
+          "destination": {
+            "type": "string",
+            "description": "The IATA code for the destination city such as 'JFK'."
+          },
+          "flight_type": {
+            "type": "string",
+            "enum": [
+              "round_trip",
+              "one_way"
+            ],
+            "description": "The type of flight such as 'one_way' or 'round_trip'."
+          },
+          "cabin": {
+            "type": "string",
+            "enum": [
+              "business",
+              "economy",
+              "basic_economy"
+            ],
+            "description": "The cabin class such as 'basic_economy', 'economy', or 'business'."
+          },
+          "flights": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "flight_number": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "flight_number",
+                "date"
+              ]
+            },
+            "description": "An array of objects containing details about each piece of flight."
+          },
+          "passengers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "first_name": {
+                  "type": "string"
+                },
+                "last_name": {
+                  "type": "string"
+                },
+                "dob": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "first_name",
+                "last_name",
+                "dob"
+              ]
+            },
+            "description": "An array of objects containing details about each passenger."
+          },
+          "payment_methods": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "payment_id": {
+                  "type": "string"
+                },
+                "amount": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "payment_id",
+                "amount"
+              ]
+            },
+            "description": "An array of objects containing details about each payment method."
+          },
+          "total_baggages": {
+            "type": "integer",
+            "description": "The total number of baggage items to book the reservation."
+          },
+          "nonfree_baggages": {
+            "type": "integer",
+            "description": "The number of non-free baggage items to book the reservation."
+          },
+          "insurance": {
+            "type": "string",
+            "enum": [
+              "yes",
+              "no"
+            ],
+            "description": "Whether the reservation has insurance."
+          }
+        },
+        "required": [
+          "user_id",
+          "origin",
+          "destination",
+          "flight_type",
+          "cabin",
+          "flights",
+          "passengers",
+          "payment_methods",
+          "total_baggages",
+          "nonfree_baggages",
+          "insurance"
+        ]
+      }
+    },
+    {
+      "name": "calculate",
+      "toolType": "GENERIC",
+      "description": "Calculate the result of a mathematical expression.\n\nArgs:\n    expression: The mathematical expression to calculate, such as '2 + 2'. The expression can contain numbers, operators (+, -, *, /), parentheses, and spaces.\n\nReturns:\n    The result of the mathematical expression.\n\nRaises:\n    ValueError: If the expression is invalid.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "expression": {
+            "type": "string",
+            "description": "The mathematical expression to calculate, such as '2 + 2'. The expression can contain numbers, operators (+, -, *, /), parentheses, and spaces."
+          }
+        },
+        "required": [
+          "expression"
+        ]
+      }
+    },
+    {
+      "name": "cancel_reservation",
+      "toolType": "WRITE",
+      "description": "Cancel the whole reservation.\n\nArgs:\n    reservation_id: The reservation ID, such as 'ZFA04Y'.\n\nReturns:\n    The updated reservation.\n\nRaises:\n    ValueError: If the reservation is not found.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "The reservation ID, such as 'ZFA04Y'."
+          }
+        },
+        "required": [
+          "reservation_id"
+        ]
+      }
+    },
+    {
+      "name": "get_reservation_details",
+      "toolType": "READ",
+      "description": "Get the details of a reservation.\n\nArgs:\n    reservation_id: The reservation ID, such as '8JX2WO'.\n\nReturns:\n    The reservation details.\n\nRaises:\n    ValueError: If the reservation is not found.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "The reservation ID, such as '8JX2WO'."
+          }
+        },
+        "required": [
+          "reservation_id"
+        ]
+      }
+    },
+    {
+      "name": "get_user_details",
+      "toolType": "READ",
+      "description": "Get the details of a user, including their reservations.\n\nArgs:\n    user_id: The user ID, such as 'sara_doe_496'.\n\nReturns:\n    The user details.\n\nRaises:\n    ValueError: If the user is not found.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "The user ID, such as 'sara_doe_496'."
+          }
+        },
+        "required": [
+          "user_id"
+        ]
+      }
+    },
+    {
+      "name": "list_all_airports",
+      "toolType": "READ",
+      "description": "Returns a list of all available airports.\n\nReturns:\n    A dictionary mapping IATA codes to AirportInfo objects.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "search_direct_flight",
+      "toolType": "READ",
+      "description": "Search for direct flights between two cities on a specific date.\n\nArgs:\n    origin: The origin city airport in three letters, such as 'JFK'.\n    destination: The destination city airport in three letters, such as 'LAX'.\n    date: The date of the flight in the format 'YYYY-MM-DD', such as '2024-01-01'.\n\nReturns:\n    The direct flights between the two cities on the specific date.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "origin": {
+            "type": "string",
+            "description": "The origin city airport in three letters, such as 'JFK'."
+          },
+          "destination": {
+            "type": "string",
+            "description": "The destination city airport in three letters, such as 'LAX'."
+          },
+          "date": {
+            "type": "string",
+            "description": "The date of the flight in the format 'YYYY-MM-DD', such as '2024-01-01'."
+          }
+        },
+        "required": [
+          "origin",
+          "destination",
+          "date"
+        ]
+      }
+    },
+    {
+      "name": "search_onestop_flight",
+      "toolType": "READ",
+      "description": "Search for one-stop flights between two cities on a specific date.\n\nArgs:\n    origin: The origin city airport in three letters, such as 'JFK'.\n    destination: The destination city airport in three letters, such as 'LAX'.\n    date: The date of the flight in the format 'YYYY-MM-DD', such as '2024-05-01'.\n\nReturns:\n    A list of pairs of DirectFlight objects.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "origin": {
+            "type": "string",
+            "description": "The origin city airport in three letters, such as 'JFK'."
+          },
+          "destination": {
+            "type": "string",
+            "description": "The destination city airport in three letters, such as 'LAX'."
+          },
+          "date": {
+            "type": "string",
+            "description": "The date of the flight in the format 'YYYY-MM-DD', such as '2024-05-01'."
+          }
+        },
+        "required": [
+          "origin",
+          "destination",
+          "date"
+        ]
+      }
+    },
+    {
+      "name": "send_certificate",
+      "toolType": "WRITE",
+      "description": "Send a certificate to a user. Be careful!\n\nArgs:\n    user_id: The ID of the user to book the reservation, such as 'sara_doe_496'.\n    amount: The amount of the certificate to send.\n\nReturns:\n    A message indicating the certificate was sent.\n\nRaises:\n    ValueError: If the user is not found.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "The ID of the user to book the reservation, such as 'sara_doe_496'."
+          },
+          "amount": {
+            "type": "integer",
+            "description": "The amount of the certificate to send."
+          }
+        },
+        "required": [
+          "user_id",
+          "amount"
+        ]
+      }
+    },
+    {
+      "name": "transfer_to_human_agents",
+      "toolType": "GENERIC",
+      "description": "Transfer the user to a human agent, with a summary of the user's issue.\nOnly transfer if\n -  the user explicitly asks for a human agent\n -  given the policy and the available tools, you cannot solve the user's issue.\n\nArgs:\n    summary: A summary of the user's issue.\n\nReturns:\n    A message indicating the user has been transferred to a human agent.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string",
+            "description": "A summary of the user's issue."
+          }
+        },
+        "required": [
+          "summary"
+        ]
+      }
+    },
+    {
+      "name": "update_reservation_baggages",
+      "toolType": "WRITE",
+      "description": "Update the baggage information of a reservation.\n\nArgs:\n    reservation_id: The reservation ID, such as 'ZFA04Y'\n    total_baggages: The updated total number of baggage items included in the reservation.\n    nonfree_baggages: The updated number of non-free baggage items included in the reservation.\n    payment_id: The payment id stored in user profile, such as 'credit_card_7815826', 'gift_card_7815826', 'certificate_7815826'.\n\nReturns:\n    The updated reservation.\n\nRaises:\n    ValueError: If the reservation is not found.\n    ValueError: If the user is not found.\n    ValueError: If the payment method is not found.\n    ValueError: If the certificate cannot be used to update reservation.\n    ValueError: If the gift card balance is not enough.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "The reservation ID, such as 'ZFA04Y'"
+          },
+          "total_baggages": {
+            "type": "integer",
+            "description": "The updated total number of baggage items included in the reservation."
+          },
+          "nonfree_baggages": {
+            "type": "integer",
+            "description": "The updated number of non-free baggage items included in the reservation."
+          },
+          "payment_id": {
+            "type": "string",
+            "description": "The payment id stored in user profile, such as 'credit_card_7815826', 'gift_card_7815826', 'certificate_7815826'."
+          }
+        },
+        "required": [
+          "reservation_id",
+          "total_baggages",
+          "nonfree_baggages",
+          "payment_id"
+        ]
+      }
+    },
+    {
+      "name": "update_reservation_flights",
+      "toolType": "WRITE",
+      "description": "Update the flight information of a reservation.\n\n\nArgs:\n    reservation_id: The reservation ID, such as 'ZFA04Y'.\n    cabin: The cabin class of the reservation\n    flights: An array of objects containing details about each piece of flight in the ENTIRE new reservation. Even if the a flight segment is not changed, it should still be included in the array.\n    payment_id: The payment id stored in user profile, such as 'credit_card_7815826', 'gift_card_7815826', 'certificate_7815826'.\n\nReturns:\n    The updated reservation.\n\nRaises:\n    ValueError: If the reservation is not found.\n    ValueError: If the user is not found.\n    ValueError: If the payment method is not found.\n    ValueError: If the certificate cannot be used to update reservation.\n    ValueError: If the gift card balance is not enough.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "The reservation ID, such as 'ZFA04Y'."
+          },
+          "cabin": {
+            "type": "string",
+            "enum": [
+              "business",
+              "economy",
+              "basic_economy"
+            ],
+            "description": "The cabin class of the reservation"
+          },
+          "flights": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "flight_number": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "flight_number",
+                "date"
+              ]
+            },
+            "description": "An array of objects containing details about each piece of flight in the ENTIRE new reservation. Even if the a flight segment is not changed, it should still be included in the array."
+          },
+          "payment_id": {
+            "type": "string",
+            "description": "The payment id stored in user profile, such as 'credit_card_7815826', 'gift_card_7815826', 'certificate_7815826'."
+          }
+        },
+        "required": [
+          "reservation_id",
+          "cabin",
+          "flights",
+          "payment_id"
+        ]
+      }
+    },
+    {
+      "name": "update_reservation_passengers",
+      "toolType": "WRITE",
+      "description": "Update the passenger information of a reservation.\n\nArgs:\n    reservation_id: The reservation ID, such as 'ZFA04Y'.\n    passengers: An array of objects containing details about each passenger.\n\nReturns:\n    The updated reservation.\n\nRaises:\n    ValueError: If the reservation is not found.\n    ValueError: If the number of passengers does not match.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "The reservation ID, such as 'ZFA04Y'."
+          },
+          "passengers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "first_name": {
+                  "type": "string"
+                },
+                "last_name": {
+                  "type": "string"
+                },
+                "dob": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "first_name",
+                "last_name",
+                "dob"
+              ]
+            },
+            "description": "An array of objects containing details about each passenger."
+          }
+        },
+        "required": [
+          "reservation_id",
+          "passengers"
+        ]
+      }
+    },
+    {
+      "name": "get_flight_status",
+      "toolType": "READ",
+      "description": "Get the status of a flight.\n\nArgs:\n    flight_number: The flight number.\n    date: The date of the flight.\n\nReturns:\n    The status of the flight.\n\nRaises:\n    ValueError: If the flight is not found.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "flight_number": {
+            "type": "string",
+            "description": "The flight number."
+          },
+          "date": {
+            "type": "string",
+            "description": "The date of the flight."
+          }
+        },
+        "required": [
+          "flight_number",
+          "date"
+        ]
+      }
+    }
+  ]
+}
