@@ -96,12 +96,18 @@ async function startPageServer(input: {
         if (typeof value === 'string') headers[name] = value;
       }
       headers['content-length'] = String(body.length);
-      const nodeBase = new URL(input.nodeUrl);
-      const target = new URL(req.url ?? '/', nodeBase);
-      if (target.origin !== nodeBase.origin || !target.pathname.startsWith('/node/')) {
+      const forwarded = pathname === '/node/memory/propose'
+        ? '/node/memory/propose'
+        : pathname === '/node/memory/recall'
+          ? '/node/memory/recall'
+          : pathname === '/node/memory/tickets'
+            ? '/node/memory/tickets'
+            : null;
+      if (forwarded === null) {
         sendJson(res, 400, { code: 'E_PAGE_HARNESS_PROXY_TARGET' });
         return;
       }
+      const target = new URL(`${input.nodeUrl.replace(/\/$/, '')}${forwarded}`);
       const answer = await new Promise<{ status: number; text: string }>((settle, reject) => {
         const forward = http.request(target, { method: req.method, headers }, (reply) => {
           const chunks: Buffer[] = [];

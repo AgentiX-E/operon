@@ -796,8 +796,8 @@ transfer; `benchmarks/tau2` tests 47 → 48.
 
 **Security.** Two CodeQL findings fixed: `scripts/audit-capabilities.mjs`
 regExp-escapes dynamic capability names (`js/incomplete-sanitization`) and
-`packages/browser/test/browser-host-page-e2e.test.ts` binds its `/node/` proxy
-to the target origin and path prefix (`js/request-forgery`).
+`packages/browser/test/browser-host-page-e2e.test.ts` forwards only the three
+allowlisted `/node/memory/*` routes from a literal table (`js/request-forgery`).
 
 **Verification.** `--verify-golden` on the pinned sparse checkout: `status:
 verified`, golden replay 31 dialogues / 58 calls / 0 errors (0.18 s). A local

@@ -509,8 +509,8 @@ the episode instead of asking the simulated customer for more turns. New runner
 case: transfer ends the episode with zero user replies.
 
 **Security.** Two CodeQL findings fixed: regex escaping of dynamic capability
-names in `scripts/audit-capabilities.mjs`, and origin plus path-prefix
-binding on the `/node/` proxy in the browser host page test.
+names in `scripts/audit-capabilities.mjs`, and a literal three-route
+allowlist on the `/node/` proxy in the browser host page test.
 
 **Verification.** `--verify-golden`: 31 dialogues, 58 gold calls, 0 errors;
 local stub ran the whole wiring without a live model. `npm run check`: 4,914
