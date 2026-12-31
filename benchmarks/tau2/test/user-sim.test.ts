@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   TAU2_SCRIPTED_CLOSING, TAU2_SCRIPTED_FOLLOW_UP, TAU2_SCRIPTED_UNSURE, TAU2_USER_KICKOFF,
-  buildTau2UserSystemPrompt, createLlmTau2User, createScriptedTau2User, extractKnownUserId,
-  parseTau2UserReply,
+  TAU2_USER_REPAIR, buildTau2UserSystemPrompt, createLlmTau2User, createScriptedTau2User,
+  extractKnownUserId, parseTau2UserReply,
 } from '../dist/index.js';
 import type { Tau2Task, Tau2UserChat, Tau2UserChatMessage } from '../dist/index.js';
 
@@ -49,6 +49,10 @@ test('parseTau2UserReply accepts strings, objects and wrapped JSON', () => {
   assert.deepEqual(
     parseTau2UserReply('Sure: {"message":"done here","done":true} thanks'),
     { message: 'done here', done: true },
+  );
+  assert.deepEqual(
+    parseTau2UserReply('```json\n{"message":"fenced","done":false}\n```'),
+    { message: 'fenced', done: false },
   );
   assert.equal(codeOf(() => parseTau2UserReply('not json')), 'E_TAU2_INPUT');
   assert.equal(codeOf(() => parseTau2UserReply('{bad json}')), 'E_TAU2_INPUT');
@@ -125,5 +129,75 @@ test('the LLM simulator keeps the scenario transcript and honours the protocol',
   });
   assert.equal(await noOptions.answer('Anything?', []), 'No idea.');
   const failing = createLlmTau2User(task(null), { chat: async () => ({ content: 'garbage' }) });
-  await assert.rejects(() => failing.greet(), /not a JSON object/);
+  assert.deepEqual(await failing.greet(), { message: 'garbage', done: false });
+});
+
+test('a malformed LLM reply gets one repair round before the protocol holds', async () => {
+  const calls: Array<readonly Tau2UserChatMessage[]> = [];
+  const chat: Tau2UserChat = {
+    chat: async (messages) => {
+      calls.push(messages.map((message) => ({ ...message })));
+      return calls.length === 1
+        ? { content: 'Sorry, I jumped out of character.' }
+        : { content: '{"message":"repaired reply","done":false}' };
+    },
+  };
+  const simulator = createLlmTau2User(task('You are Alice.'), chat);
+  assert.deepEqual(await simulator.greet(), { message: 'repaired reply', done: false });
+  assert.equal(calls.length, 2);
+  const repairMessages = calls[1]!;
+  assert.equal(repairMessages.at(-1)!.content, TAU2_USER_REPAIR);
+  assert.equal(repairMessages.at(-1)!.role, 'user');
+  assert.equal(repairMessages.at(-2)!.role, 'assistant');
+  assert.equal(repairMessages.at(-2)!.content, 'Sorry, I jumped out of character.');
+  const followUp = await simulator.respond('How can I help?');
+  assert.equal(followUp.message, 'repaired reply');
+  assert.equal(calls[2]!.length, 4);
+});
+
+test('a repair that also fails falls back to the raw prose and keeps the episode alive', async () => {
+  const prose = createLlmTau2User(task('You are Alice.'), {
+    chat: async (messages) => {
+      const last = messages.at(-1)!.content;
+      return { content: last === TAU2_USER_REPAIR ? 'I still talk like a person.' : 'plain prose reply' };
+    },
+  });
+  assert.deepEqual(await prose.greet(), { message: 'plain prose reply', done: false });
+
+  let calls = 0;
+  const fenced = createLlmTau2User(task('You are Alice.'), {
+    chat: async () => {
+      calls += 1;
+      return { content: calls === 1 ? '```json\nnot-json\n```' : 'also prose' };
+    },
+  });
+  assert.deepEqual(await fenced.greet(), { message: 'not-json', done: false });
+
+  const nonText = createLlmTau2User(task(null), {
+    chat: async (messages) => {
+      const last = messages.at(-1)!.content;
+      return { content: last === TAU2_USER_REPAIR ? 42 : { message: '' } };
+    },
+  });
+  await assert.rejects(() => nonText.greet(), /not a JSON object/);
+
+  const nonTextFallback = createLlmTau2User(task(null), {
+    chat: async (messages) => {
+      const last = messages.at(-1)!.content;
+      return { content: last === TAU2_USER_REPAIR ? 'fallback prose' : 42 };
+    },
+  });
+  assert.deepEqual(await nonTextFallback.greet(), { message: 'fallback prose', done: false });
+});
+
+test('a repair call that hits the request budget surfaces the budget error', async () => {
+  let calls = 0;
+  const budgeted = createLlmTau2User(task(null), {
+    chat: async () => {
+      calls += 1;
+      if (calls === 1) return { content: 'garbage' };
+      throw Object.assign(new Error('budget exhausted'), { code: 'E_APISKILL_BUDGET' });
+    },
+  });
+  await assert.rejects(() => budgeted.greet(), (error: { code?: string }) => error.code === 'E_APISKILL_BUDGET');
 });

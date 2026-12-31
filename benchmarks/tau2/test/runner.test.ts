@@ -384,3 +384,52 @@ test('the scripted user simulator drives the runner through two turns', async ()
   }));
   assert.equal(users.length, 1);
 });
+
+test('a failing greeting aborts only its episode, a budgeted greeting stops the run', async () => {
+  const scoredAgent = (context: Tau2AgentContext): Tau2AgentPort => ({
+    run: async (input) => {
+      if (context.env.db().reservations.R1!.status !== 'cancelled') {
+        context.env.call('cancel_reservation', { reservation_id: 'R1' });
+      }
+      return {
+        messages: [...input.messages, { role: 'assistant', content: 'Your reservation is cancelled.' }],
+        answer: 'Your reservation is cancelled.',
+        endedBy: 'answer',
+        steps: 1,
+      };
+    },
+  });
+  const skip = await runTau2Bench(baseOptions({
+    tasks: [makeTask('t1'), makeTask('t2')],
+    createUser: (task) => ({
+      greet: async () => {
+        if (task.id === 't1') throw new Error('greeting exploded');
+        return { message: task.reasonForCall, done: false };
+      },
+      respond: async () => ({ message: 'done', done: true }),
+      answer: async () => 'ok',
+    }),
+    agent: scoredAgent,
+  }));
+  assert.equal(skip.status, 'completed');
+  assert.deepEqual(skip.episodes.map((episode) => episode.status), ['aborted', 'scored']);
+  assert.equal(skip.episodes[0]!.abortedReason, 'error: greeting exploded');
+  assert.equal(skip.episodes[0]!.turns, 0);
+  assert.equal(skip.episodes[0]!.finalDigest, null);
+  assert.equal(skip.episodes[1]!.reward, 1);
+
+  const stopped = await runTau2Bench(baseOptions({
+    tasks: [makeTask('t1'), makeTask('t2')],
+    createUser: () => ({
+      greet: async () => {
+        throw Object.assign(new Error('budget exhausted'), { code: 'E_APISKILL_BUDGET' });
+      },
+      respond: async () => ({ message: 'done', done: true }),
+      answer: async () => 'ok',
+    }),
+    agent: scoredAgent,
+  }));
+  assert.equal(stopped.status, 'budget-exhausted');
+  assert.equal(stopped.episodes.length, 1);
+  assert.equal(stopped.episodes[0]!.abortedReason, 'budget');
+});

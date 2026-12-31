@@ -25,6 +25,7 @@ export const TAU2_USER_KICKOFF = 'The conversation has not started. Open the cal
 export const TAU2_SCRIPTED_FOLLOW_UP = 'Please go ahead and help me with that.';
 export const TAU2_SCRIPTED_CLOSING = 'That is everything I needed, thank you.';
 export const TAU2_SCRIPTED_UNSURE = "I'm not sure.";
+export const TAU2_USER_REPAIR = 'Your previous reply was not a single JSON object with a string "message" and a boolean "done". Reply again with only that JSON object and nothing else.';
 
 export interface Tau2UserChatMessage {
   readonly role: 'system' | 'user' | 'assistant';
@@ -62,13 +63,19 @@ export function buildTau2UserSystemPrompt(task: Tau2Task): string {
   return `${TAU2_USER_SYSTEM_PROMPT}\n\n<scenario>\n${JSON.stringify(scenario, null, 2)}\n</scenario>`;
 }
 
+function stripCodeFence(text: string): string {
+  return text.replace(/^```[a-zA-Z]*\s*/, '').replace(/\s*```$/, '').trim();
+}
+
 function parseObjectText(text: string): Record<string, unknown> {
   const trimmed = text.trim();
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (isRecord(parsed)) return parsed;
-  } catch {
-    // fall through to the substring attempt below
+  for (const candidate of [trimmed, stripCodeFence(trimmed)]) {
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (isRecord(parsed)) return parsed;
+    } catch {
+      // fall through to the next attempt
+    }
   }
   const start = trimmed.indexOf('{');
   const end = trimmed.lastIndexOf('}');
@@ -146,14 +153,44 @@ export function createLlmTau2User(
   const maxTokens = options.maxTokens ?? 200;
   const history: Tau2UserChatMessage[] = [];
 
+  async function ask(messages: readonly Tau2UserChatMessage[]): Promise<unknown> {
+    const response = await chat.chat(messages, { maxTokens });
+    return response.content;
+  }
+
+  // One repair round for a malformed reply, then a last-resort fallback to the
+  // raw prose so a chatty model cannot abort an episode. Budget and transport
+  // failures from the repair call propagate untouched.
+  async function repair(content: unknown, messages: readonly Tau2UserChatMessage[]): Promise<Tau2UserReply> {
+    const raw = typeof content === 'string' ? content.trim() : '';
+    const retried = await ask([
+      ...messages,
+      { role: 'assistant', content: raw.length > 0 ? raw : '(invalid reply)' },
+      { role: 'user', content: TAU2_USER_REPAIR },
+    ]);
+    try {
+      return parseTau2UserReply(retried);
+    } catch {
+      const retriedText = typeof retried === 'string' ? retried.trim() : '';
+      const fallback = stripCodeFence(raw.length > 0 ? raw : retriedText);
+      if (fallback.length === 0) fail('user simulator reply is not a JSON object');
+      return Object.freeze({ message: fallback, done: false });
+    }
+  }
+
   async function reply(agentContent: string): Promise<Tau2UserReply> {
     const messages: Tau2UserChatMessage[] = [
       { role: 'system', content: system },
       ...history,
       { role: 'user', content: agentContent },
     ];
-    const response = await chat.chat(messages, { maxTokens });
-    const parsed = parseTau2UserReply(response.content);
+    const content = await ask(messages);
+    let parsed: Tau2UserReply;
+    try {
+      parsed = parseTau2UserReply(content);
+    } catch {
+      parsed = await repair(content, messages);
+    }
     history.push(
       { role: 'user', content: agentContent },
       { role: 'assistant', content: JSON.stringify({ message: parsed.message, done: parsed.done }) },

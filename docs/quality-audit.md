@@ -450,7 +450,11 @@ communicated under the upstream substring rule, and `ACTION` uses
 
 **User simulator.** One scenario prompt and a strict `{"message","done"}`
 reply protocol with two implementations: a zero-cost scripted simulator for
-offline tests and an LLM simulator over a chat port for the runner. The agent
+offline tests and an LLM simulator over a chat port for the runner. The LLM
+simulator requests JSON mode; a malformed reply gets one repair round and
+then a raw-prose fallback (`done: false`) so a chatty model degrades the
+dialogue instead of aborting the episode, and every episode failure
+(including a failing welcome turn) is captured on the episode record. The agent
 is the product's `createAgentRunner` with the built-in `operon_ask_user`
 offered beside the domain tools, so a question the model raises and a message
 it sends both reach the same simulated customer.

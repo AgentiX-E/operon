@@ -645,5 +645,12 @@ benchmark report schemas.
   built-in `operon_ask_user` tool plus the 14 airline tools, an LLM user
   simulator over the chat client, and one combined request/token budget;
   `--verify-golden` checks pins and golden replay without a provider key.
+  The user chat client asks for `response_format: json_object`; a reply that
+  still fails the `{"message","done"}` parse gets one repair round on the
+  same port (a `TAU2_USER_REPAIR` turn), then falls back to the raw prose
+  with `done: false` so a chatty model cannot abort an episode. A repair
+  call's budget or transport error propagates unchanged. Every episode failure
+  — including a failing welcome turn — is captured on its episode record;
+  only a budget stop ends the run.
   `.github/workflows/tau2-bench.yml` is dispatch-only (ten pinned inputs,
   pinned retry env) and registered in `benchmarks/runner-config.json`.

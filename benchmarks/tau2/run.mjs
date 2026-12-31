@@ -196,7 +196,7 @@ const userClient = skills.createChatClient({
   baseUrl,
   apiKey,
   temperature,
-  responseFormat: false,
+  responseFormat: true,
   timeoutMs: 60000,
   maxTokens: maxUserTokens,
   maxRequests,

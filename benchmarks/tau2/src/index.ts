@@ -32,7 +32,7 @@ export {
 } from './env.js';
 export {
   TAU2_USER_SYSTEM_PROMPT, TAU2_USER_KICKOFF, TAU2_SCRIPTED_FOLLOW_UP,
-  TAU2_SCRIPTED_CLOSING, TAU2_SCRIPTED_UNSURE, buildTau2UserSystemPrompt,
+  TAU2_SCRIPTED_CLOSING, TAU2_SCRIPTED_UNSURE, TAU2_USER_REPAIR, buildTau2UserSystemPrompt,
   parseTau2UserReply, extractKnownUserId, createScriptedTau2User, createLlmTau2User,
 } from './user-sim.js';
 export type { LlmTau2UserOptions, Tau2UserChat, Tau2UserChatMessage } from './user-sim.js';
