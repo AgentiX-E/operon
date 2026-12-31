@@ -40,6 +40,9 @@ export const RENDER_TAGS = Object.freeze([
   'textarea', 'button', 'span',
 ] as const);
 export const RENDER_ATTRS = Object.freeze([
+  'data-ask-blocking', 'data-ask-description', 'data-ask-free-text', 'data-ask-kind',
+  'data-ask-options', 'data-ask-policy', 'data-ask-question', 'data-ask-recommended',
+  'data-ask-row', 'data-ask-submit',
   'aria-controls', 'aria-current', 'aria-expanded', 'aria-label', 'aria-level', 'aria-posinset',
   'aria-selected', 'aria-setsize', 'colspan', 'data-action-id', 'data-audit-seq',
   'data-candidate-line', 'data-candidate-step', 'data-candidate-threads', 'data-credential-id',

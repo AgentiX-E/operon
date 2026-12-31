@@ -107,8 +107,15 @@ test('cortex rec-sum ledger uses an injected algorithm for every decision point'
       calls.push('currentFacts');
       return BFCL_CORTEX_LEDGER_BUILTIN_ALGORITHM.currentFacts(facts, at);
     },
-    decideRetrieval: (candidates: Parameters<typeof BFCL_CORTEX_LEDGER_BUILTIN_ALGORITHM.decideRetrieval>[0]) => {
+    decideRetrieval: (
+      candidates: Parameters<typeof BFCL_CORTEX_LEDGER_BUILTIN_ALGORITHM.decideRetrieval>[0],
+      valueFn: Parameters<typeof BFCL_CORTEX_LEDGER_BUILTIN_ALGORITHM.decideRetrieval>[1],
+    ) => {
       calls.push('decideRetrieval');
+      if (candidates[0]) {
+        valueFn(candidates[0]);
+        valueFn(candidates[0], 'context');
+      }
       return BFCL_CORTEX_LEDGER_BUILTIN_ALGORITHM.decideRetrieval(candidates, () => 1, 0, 'q');
     },
   };
@@ -126,6 +133,7 @@ test('cortex rec-sum ledger uses an injected algorithm for every decision point'
 });
 
 test('cortexLedgerAlgorithmFrom maps a linked cortex-core module', () => {
+  assert.deepEqual(cortexLedgerAlgorithmFrom({}), {});
   const mapped = cortexLedgerAlgorithmFrom({
     projectAtoms: (source: string, texts: readonly string[]) => BFCL_CORTEX_LEDGER_BUILTIN_ALGORITHM.projectAtoms(source, texts),
     decideWrite: (memory: never, valueFn: never, threshold: number) =>
@@ -142,4 +150,160 @@ test('cortexLedgerAlgorithmFrom maps a linked cortex-core module', () => {
   const ledger = createBfclCortexRecSumLedger({ store, now: () => 1, algorithm: mapped });
   ledger.absorb('I live in Lisbon.');
   assert.match(store.memory, /- location: Lisbon/);
+  const retrieved = ledger.handle('memory_retrieve()');
+  assert.match(retrieved as string, /Lisbon/);
+});
+
+test('builtin cortex algorithm enforces its refusals, temporal window and thresholds', () => {
+  const builtin = BFCL_CORTEX_LEDGER_BUILTIN_ALGORITHM;
+  const projection = builtin.projectAtoms('Hello world', ['missing phrase', 42 as never, 'Hello world']);
+  assert.equal(projection.atoms.length, 1);
+  assert.deepEqual(projection.refused, ['unattested', 'empty']);
+  assert.throws(() => builtin.resolveContradiction([]), /at least one fact/);
+  const base = {
+    id: 'f1', subject: 'user', predicate: 'name', object: 'Alice',
+    validFrom: 10, validUntil: 50, systemFrom: 10, systemUntil: 50,
+    source: 'user', sourceTrust: 0.9, confidence: 0.9,
+  };
+  assert.equal(builtin.currentFacts([base], 100, Infinity).length, 0);
+  assert.equal(builtin.currentFacts([base], 20, Infinity).length, 0);
+  assert.equal(builtin.currentFacts([base], 20, 100).length, 0);
+  const open = { ...base, validUntil: Infinity, systemUntil: Infinity };
+  assert.equal(builtin.currentFacts([open], 20, Infinity).length, 1);
+  assert.equal(builtin.currentFacts([open], 5, Infinity).length, 0);
+  const memory = {
+    id: 'm1', content: 'c', value: 0.5, confidence: 0.9, source: 'user',
+    sourceTrust: 0.9, type: 'semantic' as const, tags: [], createdAt: 1,
+    lastAccessedAt: 1, stability: 1, difficulty: 5, reads: 0,
+  };
+  assert.equal(builtin.decideWrite(memory, () => 0.9, 0.5).write, true);
+  assert.equal(builtin.decideWrite(memory, () => 0.1, 0.5).write, false);
+  assert.equal(builtin.decideRetrieval([memory], () => 0.9, 0.5).retrieve, true);
+  assert.equal(builtin.decideRetrieval([memory], () => 0.1, 0.5).retrieve, false);
+  assert.throws(() => createBfclCortexRecSumLedger({
+    store: emptyStore(), algorithm: 5 as never,
+  }), /algorithm must be an object/);
+});
+
+test('cortex rec-sum ledger covers blank lines, duplicate facts and a rewinding clock', () => {
+  const store = emptyStore();
+  const ledger = createBfclCortexRecSumLedger({ store });
+  ledger.absorb('First line.\n\nSecond line.\n');
+  assert.match(store.memory, /First line\./);
+  ledger.absorb('My name is Alice and I am called Alice.');
+  assert.equal(ledger.stats().facts, 1);
+  ledger.absorb('My name is  .');
+  ledger.absorb('Please note my name is  .');
+  assert.equal(ledger.stats().facts, 1);
+  ledger.absorb('my car is red');
+  assert.match(store.memory, /- car: red/);
+
+  const rewinding: number[] = [100, 100, 100, 50, 50, 100, 100];
+  let index = 0;
+  const rewoundStore = emptyStore();
+  const rewound = createBfclCortexRecSumLedger({
+    store: rewoundStore, now: () => rewinding[Math.min(index++, rewinding.length - 1)]!,
+  });
+  rewound.absorb('My name is Alice.');
+  rewound.absorb('My name is Bob.');
+  assert.ok(rewound.stats().contradictions >= 1);
+  assert.match(rewoundStore.memory, /CURRENT FACTS:/);
+  assert.match(rewoundStore.memory, /- name: Alice/);
+});
+
+test('cortex rec-sum ledger clips oversized facts, handles empty queries and ties', () => {
+  const store = emptyStore();
+  const ledger = createBfclCortexRecSumLedger({ store, limit: 64 });
+  ledger.absorb(`My name is ${'Z'.repeat(80)}.`);
+  assert.ok(store.memory.length <= 64);
+  assert.match(store.memory, /CURRENT FACTS:/);
+  ledger.query('');
+  ledger.query('   ');
+  ledger.query(null);
+  ledger.query('the and of');
+  assert.ok(store.memory.length <= 64);
+
+  let clock = 5;
+  const tieStore = emptyStore();
+  const tied = createBfclCortexRecSumLedger({ store: tieStore, now: () => (clock += 1) });
+  tied.absorb('I like tea');
+  tied.absorb('I prefer tea');
+  tied.absorb('I enjoy tea');
+  tied.query('tea');
+  assert.match(tieStore.memory, /- I like tea/);
+
+  const sameClockStore = emptyStore();
+  const sameClock = createBfclCortexRecSumLedger({ store: sameClockStore, now: () => 5 });
+  sameClock.absorb('I like tea');
+  sameClock.absorb('I prefer tea');
+  sameClock.absorb('I enjoy tea');
+  sameClock.query('tea');
+  assert.ok(sameClock.memory().includes('QUOTES:'));
+});
+
+test('cortex rec-sum ledger tolerates empty algorithms and malformed injected atoms', () => {
+  const store = emptyStore();
+  const defaults = createBfclCortexRecSumLedger({ store, algorithm: {}, retrievalThreshold: 2 });
+  defaults.absorb('My name is Alice.');
+  defaults.query('Alice');
+  assert.match(store.memory, /- name: Alice/);
+
+  const malformedStore = emptyStore();
+  const malformed = createBfclCortexRecSumLedger({
+    store: malformedStore,
+    now: () => 1,
+    algorithm: {
+      projectAtoms: () => ({
+        atoms: [{ text: 5 as never }, { text: '   ' }, { text: 'My name is Dana.' }],
+        refused: [],
+      }),
+      decideWrite: () => ({ write: true, value: 1, reason: 'forced' }),
+    },
+  });
+  malformed.absorb('My name is Dana.');
+  assert.match(malformedStore.memory, /- name: Dana/);
+});
+
+test('cortex rec-sum ledger hydrates facts and quotes from a scenario snapshot', () => {
+  const store = emptyStore();
+  const first = createBfclCortexRecSumLedger({ store, now: () => 1000 });
+  first.absorb('My name is Alice.');
+  first.absorb('I will travel to Kyoto in October.');
+  const snapshot = first.memory();
+  const seeded = { memory: snapshot };
+  const second = createBfclCortexRecSumLedger({ store: seeded, now: () => 5000 });
+  assert.equal(second.stats().entries, 2);
+  assert.equal(second.stats().facts, 2);
+  const view = second.handle('memory_retrieve()') as string;
+  assert.match(view, /- name: Alice/);
+  assert.match(view, /Kyoto/);
+  second.absorb('My name is Alice.');
+  assert.equal(second.stats().duplicates, 1);
+  second.absorb('I live in Lisbon.');
+  assert.match(seeded.memory, /Lisbon/);
+  assert.match(seeded.memory, /Alice/);
+});
+
+test('cortex rec-sum ledger ignores malformed snapshot lines while hydrating', () => {
+  const seeded = {
+    memory: [
+      'preamble',
+      'CURRENT FACTS:',
+      '- name: Alice',
+      '- name: Alice',
+      '- bad line',
+      '- : nope',
+      '- age:',
+      'QUOTES:',
+      '- My name is Alice.',
+      '- ',
+      '- My name is Alice.',
+      '- ',
+      'trailing',
+    ].join('\n'),
+  };
+  const ledger = createBfclCortexRecSumLedger({ store: seeded, now: () => 10 });
+  assert.equal(ledger.stats().entries, 1);
+  assert.equal(ledger.stats().facts, 1);
+  assert.match(ledger.memory(), /- name: Alice/);
 });

@@ -181,7 +181,6 @@ function pointsLength(text: string): number {
 }
 
 function clipPoints(text: string, max: number): string {
-  if (max <= 0) return '';
   const points = [...text];
   return points.length <= max ? text : points.slice(0, max).join('');
 }
@@ -300,8 +299,7 @@ function extractFacts(sentence: string, id: string, at: number): BfclCortexFact[
   for (const { predicate, pattern } of FACT_PATTERNS) {
     const match = pattern.exec(sentence);
     if (match === null) continue;
-    const raw = match[1];
-    if (typeof raw !== 'string') continue;
+    const raw = match[1]!;
     const object = raw.trim().replace(/\s+/g, ' ');
     if (object === '') continue;
     const key = `${predicate}\u0000${object.toLowerCase()}`;
@@ -515,12 +513,9 @@ export function createBfclCortexRecSumLedger(
     return clipPoints(out.join('\n'), maxChars);
   };
 
-  const renderAll = (): string => render(
-    candidates.map((candidate) => ({
-      id: candidate.id, sentence: candidate.sentence, tokens: candidate.tokens, at: candidate.at,
-    })),
-    limit,
-  );
+  // Snapshots keep the newest verbatim quotes when the budget is full; the
+  // fact table is rendered first and therefore never clipped away.
+  const renderAll = (): string => render([...candidates].reverse(), limit);
 
   const idf = (): Map<string, number> => {
     const documentFrequency = new Map<string, number>();
@@ -548,7 +543,7 @@ export function createBfclCortexRecSumLedger(
       total += weight;
       if (sentenceTokensSet.has(token)) matched += weight;
     }
-    return total === 0 ? 0 : matched / total;
+    return matched / total;
   };
 
   const query = (text: unknown): string => {
@@ -571,12 +566,72 @@ export function createBfclCortexRecSumLedger(
     scored.sort((left, right) => {
       if (right.score !== left.score) return right.score - left.score;
       if (right.recency !== left.recency) return right.recency - left.recency;
-      return left.candidate.id < right.candidate.id ? -1 : left.candidate.id > right.candidate.id ? 1 : 0;
+      return left.candidate.id.localeCompare(right.candidate.id);
     });
     const ordered = scored.map((entry) => entry.candidate);
     store.memory = render(ordered, limit);
     return store.memory;
   };
+
+  // A BFCL episode is a fresh world seeded from the scenario snapshot, which
+  // is only the 10,000-character memory string. Parse our own rendered view
+  // back into facts and verbatim quotes so knowledge carries across episodes.
+  const hydrate = (): void => {
+    const source = store.memory;
+    if (source.trim() === '') return;
+    const base = now() - 1_000_000;
+    let offset = 0;
+    let section: 'facts' | 'quotes' | null = null;
+    for (const rawLine of source.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (line === 'CURRENT FACTS:') {
+        section = 'facts';
+        continue;
+      }
+      if (line === 'QUOTES:') {
+        section = 'quotes';
+        continue;
+      }
+      if (section === null || !line.startsWith('- ')) continue;
+      const body = line.slice(2);
+      if (section === 'facts') {
+        const sep = body.indexOf(': ');
+        if (sep <= 0) continue;
+        const predicate = body.slice(0, sep);
+        const object = body.slice(sep + 2).trim();
+        if (facts.some((fact) => fact.predicate === predicate && fact.object === object)) continue;
+        const at = base + offset;
+        offset += 1;
+        facts.push({
+          id: hashText(`hydrated:${predicate}:${object}`).slice(0, 16),
+          subject: 'user',
+          predicate,
+          object,
+          validFrom: at,
+          validUntil: Infinity,
+          systemFrom: at,
+          systemUntil: Infinity,
+          source: 'user',
+          sourceTrust: 0.9,
+          confidence: 0.9,
+        });
+        counters.facts += 1;
+        continue;
+      }
+      const id = hashText(body);
+      if (seenHashes.has(id)) continue;
+      const at = base + offset;
+      offset += 1;
+      seenHashes.add(id);
+      entries.push({ id, text: body, role: 'user', at });
+      candidates.push({ id, sentence: body, tokens: sentenceTokens(body), at });
+      counters.entries += 1;
+      counters.atoms += 1;
+    }
+    rebuildFacts();
+  };
+
+  hydrate();
 
   return {
     absorb(text: unknown, role: unknown = 'user'): void {

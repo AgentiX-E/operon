@@ -44,6 +44,10 @@ export {
   PANEL_LIMIT, PANEL_KEYS, PANEL_ORDER, buildPanels, movePanelFocus, buildPanelBar,
 } from './panels.js';
 export {
+  buildAskPanel, validateAskAnswer, buildAskTree,
+} from './ask.js';
+
+export {
   REVIEW_STATUSES, REVIEW_THREAD_STATUSES, REVIEW_FILE_STATUSES, REVIEW_DRAFT_MAX, REVIEW_PENDING_MAX,
   DRAFT_VERSION, REVIEW_DECISIONS, normalizeReview, buildReviewLayout, buildReviewTree, draftKey,
   replyDraftKey, threadDraftKey, pendingDraftKey, noteDraftKey, createReviewDrafts,
