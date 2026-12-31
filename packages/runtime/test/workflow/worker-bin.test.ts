@@ -226,3 +226,37 @@ test('skill-worker exports a validated API skill as an Arazzo description', () =
   assert.equal(refused.json.ok, false);
   assert.match(refused.json.code, /^E_/);
 });
+
+
+test('skill-worker groups induced variants by context and projects a resource candidate', () => {
+  const variants = runJson<{ ok: boolean; op: string; result: Array<{ context: string; steps: Array<{ op: string }> }> }>(
+    'runtime/bin/skill-worker',
+    {
+      op: 'variants',
+      minPerContext: 1,
+      traces: [
+        { context: 'web', satisfied: true, steps: [{ tool: 'search' }, { tool: 'read' }] },
+        { context: 'shell', satisfied: true, steps: [{ tool: 'exec' }] },
+      ],
+    },
+  );
+  assert.equal(variants.status, 0);
+  assert.equal(variants.json.ok, true);
+  assert.equal(variants.json.op, 'variants');
+  assert.deepEqual(variants.json.result.map((entry) => entry.context), ['shell', 'web']);
+  assert.deepEqual(variants.json.result[1]!.steps.map((step) => step.op), ['search', 'read']);
+
+  const ingested = runJson<{ ok: boolean; result: Record<string, unknown> }>('runtime/bin/skill-worker', {
+    op: 'ingest', kind: 'document', source: 'https://example.test/doc', text: '1. Open the form\n2. Submit it',
+  });
+  assert.equal(ingested.status, 0);
+  const candidate = runJson<{ ok: boolean; op: string; result: { path: string[]; steps: Array<{ op: string }>; resources: string[] } }>(
+    'runtime/bin/skill-worker',
+    { op: 'candidate', resource: ingested.json.result, path: ['ops', 'form'] },
+  );
+  assert.equal(candidate.status, 0);
+  assert.equal(candidate.json.op, 'candidate');
+  assert.deepEqual(candidate.json.result.path, ['ops', 'form']);
+  assert.equal(candidate.json.result.resources.length, 1);
+  assert.ok(candidate.json.result.steps.length > 0);
+});

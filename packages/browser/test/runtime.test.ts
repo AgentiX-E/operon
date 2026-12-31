@@ -955,3 +955,22 @@ test('screenshot respects the action budget, staleness and a closed session', as
     return true;
   });
 });
+
+
+test('the browser runner searches the last observation and rejects malformed queries', async () => {
+  const fixture = createFixture();
+  const runtime = createBrowserRuntime({ provider: fixture.provider });
+  const runner = await runtime.open();
+  assert.deepEqual(runner.find('next'), []);
+  const observed = await runner.observe();
+  assert.equal(observed.observation.nodes.length, 2);
+  const matches = runner.find('search');
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0]!.node.ref, 'e2');
+  assert.equal(Object.isFrozen(matches), true);
+  assert.equal(Object.isFrozen(matches[0]), true);
+  assert.equal(runner.find('next', 1).length, 1);
+  assert.throws(() => runner.find(''), TypeError);
+  assert.throws(() => runner.find('next', 0), TypeError);
+  await runner.close();
+});

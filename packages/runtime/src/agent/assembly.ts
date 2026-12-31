@@ -8,7 +8,7 @@ import { interpretStep, runGates, commitBatch } from './loop.js';
 import { executeEffect } from './execute.js';
 import type { EffectExecutionOptions } from './execute.js';
 import { createAskEnvelope, validateAskEnvelope, AskSession } from './askuser.js';
-import { toEvents, foldAgUiEvents, applyJsonPatch } from './agui.js';
+import { toEvents, foldAgUiEvents, applyJsonPatch, forkViews } from './agui.js';
 import { ReviewStore } from './review.js';
 import { isOakKernelPort, projectOakTools } from './oak.js';
 import type { AgentConfig, BehaviorRecord, OakKernelPort } from '@agentix-e/operon-specs';
@@ -162,7 +162,7 @@ export function createAgent(config: unknown): FrozenAgent {
       validate: validateAskEnvelope,
       open: (envelope: AskEnvelope) => new AskSession(envelope),
     }),
-    agui: Object.freeze({ toEvents, fold: foldAgUiEvents, applyPatch: applyJsonPatch }),
+    agui: Object.freeze({ toEvents, fold: foldAgUiEvents, applyPatch: applyJsonPatch, forks: forkViews }),
     review: () => new ReviewStore(),
   };
   return Object.freeze(agent);

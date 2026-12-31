@@ -316,6 +316,23 @@ test('query validation names each bad field with a path', () => {
   assert.equal(good.ok, true);
   const satisfied = validateQuery(STAY_SCHEMA, stayQuery({ params: { budget: 500 }, required: { budget: { required: true } } }));
   assert.equal(satisfied.ok, true);
+
+  // Boolean properties accept only boolean match and equality filter values.
+  const flagSchema = schemaWith({
+    properties: [{ id: 'flag', kind: 'datatype', domain: 'A', range: `${XSD}boolean` }],
+  });
+  assert.equal(validateQuery(flagSchema, { target: 'A', match: { flag: true } }).ok, true);
+  assert.equal(validateQuery(flagSchema, { target: 'A', filters: [{ property: 'flag', kind: 'eq', value: false }] }).ok, true);
+  assert.equal(validateQuery(flagSchema, { target: 'A', filters: [{ property: 'flag', kind: 'neq', value: true }] }).ok, true);
+  for (const bad of [
+    { target: 'A', match: { flag: 'true' } },
+    { target: 'A', filters: [{ property: 'flag', kind: 'eq', value: 'yes' }] },
+    { target: 'A', filters: [{ property: 'flag', kind: 'neq', value: 1 }] },
+  ] as unknown as OakQuery[]) {
+    const result = validateQuery(flagSchema, bad);
+    assert.equal(result.ok, false);
+    assert.ok(result.diagnostics.some((d) => d.message.includes('is boolean')));
+  }
 });
 
 test('narrow repair fixes only the four documented shapes', () => {

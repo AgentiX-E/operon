@@ -192,8 +192,8 @@ time budget or it becomes the slowest job in CI: run weekly, not per push.
 | P0-3 | **Closed (291)** | frozen catalog asserted by `audit-capabilities.mjs` |
 | P0-2 | **Closed (292)** | `createAgentRunner` in `compose/agent-run.ts`; `createToolLoop` has a product call site; 32 → 29 unwired |
 | P1-2 | **Closed (293)** | `examples/browser-host/` page imports the browser main entry; `unreachable` 7 → 0; Chromium E2E `browser-host-page-e2e.test.ts` |
-| P1-1 | Open (17) | baseline `unwired`: 29 → **17** in 295 (3 false positives from the barrel rule, 3 removed aliases, 6 wired into the worker) |
-| P1-3 | Partially closed | `examples/host/src/agent-run.ts` wires the agent engine, but `assemble.ts` still assembles gateway/storage/sessions/decisions/review only: two entry points, one of them still partial |
+| P1-1 | **Closed (296)** | baseline `unwired`: 29 → 17 in 295, **17 → 0** in 296 (four host OaK ports and the cluster budget ports wired into host assemblies; six OaK helpers used by the kernel itself; skills, sandbox, agent and browser leftovers wired into the worker, the host egress composition, the agent assembly, the behavior log gate and the browser runner) |
+| P1-3 | **Closed (296)** | `examples/host/src/assemble.ts` accepts `agent` and returns `agent: HostAgent | null` (`createHostAgent`, offered tools `['operon_ask_user']`, `close()` drains pending asks); `createRuntimeHost` accepts `oakCortex` and compiles through `createNodeOakKernelPort` |
 | P1-5 | **Closed (294)** | opt-in CORS policy (`operon.http.cors/1`) on both HTTP adapters, fail-closed when unset; split-origin Chromium E2E `browser-host-cross-origin-e2e.test.ts` |
 
 The suite that missed P0-1 missed P1-2 for the same reason and in the same
@@ -283,3 +283,56 @@ assemblies, P1-3); OaK internal helpers (`assertGraphGate`,
 `projectOntologyDocument`, `stableSortBy`); skills (`candidateFromResource`,
 `induceVariants`); sandbox (`createEgressFetch`); agent (`forkViews`,
 `redactionComplete`); browser (`findBrowserNodes`).
+
+## 9. Round 296: the capability baseline reaches zero and the example host assembles the agent
+
+The baseline is a ratchet, so the only honest way to empty it is to give every
+remaining export a production caller. The 17 that were left after round 295
+fell into four groups, and the first group is also P1-3.
+
+**Host OaK ports (5) and P1-3.** `examples/host/src/runtime-host.ts` accepts
+`oakCortex` and compiles it through `createNodeOakKernelPort`, refusing
+`oak` and `oakCortex` together with `HOST_ERRORS.INPUT`.
+`examples/host/src/assemble.ts` accepts `agent` and returns `agent:
+HostAgent | null`: a host that passes options gets the full runner with the
+built-in ask port and `offeredTools` `['operon_ask_user']`, and `close()`
+drains pending questions. `createClusterBudgetPorts` is a closure over a
+`ClusterBudgetLedger`, and the only ledger in the repository that speaks the
+nine-method contract was missing `state()`; `SpendLedger` now returns a deep
+copy of its state, so the cluster budget ports run over a single-node ledger.
+`createBrowserOakKernelPort` and `createFederationOakKernelPort` are covered
+by the real-cortex evidence script: all four host ports are driven by a real
+`createOntologyGate` document, share one kernel id when they share an
+evaluator id, produce four distinct ids with four default evaluator ids,
+execute functions, expose traces, refuse unknown tools and refuse a malformed
+ontology.
+
+**OaK internals (6).** These were helpers the kernel should have called and
+did not: `assertKnownOperator` now guards `runOperator` and `composeFunction`
+steps; `isBooleanProperty` makes `validateQuery` reject a non-boolean for a
+boolean property in match and in `eq`/`neq` filters; `projectOntologyDocument`
+runs before `projectToOws` sorts classes with `stableSortBy`, and the kernel
+sorts functions with the same helper; `compileKernel` asserts the graph gate
+unless `policy.gate === false`; `filterRowsByGate` replaces the all-or-nothing
+gate check in `executeKernel`, keeping the rows a gate accepts and rewriting
+diagnostic instance paths from row-local `$[i]` to `$[at]`.
+
+**The rest (6).** `skill-worker` gains `op: 'variants'` (`induceVariants`)
+and `op: 'candidate'` (`candidateFromResource`); `BrowserRunner.find` filters
+the last observation's nodes through `findBrowserNodes`; the frozen agent's
+`agui` carries `forks: forkViews`; `BehaviorLog.append` refuses an entry
+whose `args_digest` is not a completed redaction (64 hex characters) with
+`E_AGENT_REDACTION_INCOMPLETE`; and `examples/host/src/egress.ts` composes
+`createEgressFetch` and `createSandboxToolkit` into one host call
+(`createHostEgressFetch`, `createHostSandboxToolkit`).
+
+**Gate result.** `scripts/capability-baseline.json` is
+`{"unreachable":[],"unwired":[],"catalog":["operon_ask_user"]}` and
+`audit-capabilities` reports 0 unreachable modules, 0 unwired exports, one
+built-in tool. `npm run check`: 4,831 tests / 4,828 pass / 0 fail / 3 skipped;
+`typecheck`, `check-language`, `check-imports`, `check-runner-config`,
+`audit-wiring` green. `npm run coverage`: 394 source files at ≥95% on every
+dimension (`examples/host/src/egress.ts` 100.00% on all four). The coverage
+run caught that file first at 71.43% branches; the cases added for the
+optional bounds, the service pass-through and the two shape refusals bring it
+to 100%.

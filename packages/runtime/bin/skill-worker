@@ -2,13 +2,16 @@
 // bin/skill-worker -- run one skill operation from a JSON job on stdin.
 //
 // Ops: gates { skill, registry, holdout }, search { docs, query, topK },
-// induce { traces, minTraces }, ingest { kind, source, text },
+// induce { traces, minTraces }, variants { traces, minPerContext },
+// ingest { kind, source, text }, candidate { resource, path },
 // arazzo { skill, catalog } (export one validated API skill as Arazzo 1.0.1).
 // Gates, search, induction and ingestion are pure; the worker only shapes the
 // result and maps a refusal to a non-zero exit code.
 
 import { readFileSync } from 'node:fs';
-import { evaluateGates, buildIndex, search, induceSkill, ingest, toArazzo } from '../dist/skills/index.js';
+import {
+  evaluateGates, buildIndex, search, induceSkill, induceVariants, ingest, candidateFromResource, toArazzo,
+} from '../dist/skills/index.js';
 
 const output = (value, code) => {
   process.stdout.write(`${JSON.stringify(value)}\n`);
@@ -46,9 +49,20 @@ function run(input) {
         output({ ok: true, op: 'induce', result }, 0);
         return;
       }
+      case 'variants': {
+        const result = induceVariants(input.traces, { minPerContext: input.minPerContext ?? 1 });
+        output({ ok: true, op: 'variants', result }, 0);
+        return;
+      }
       case 'ingest': {
         const resource = ingest({ kind: input.kind, source: input.source, text: input.text });
         output({ ok: true, op: 'ingest', result: resource }, 0);
+        return;
+      }
+      case 'candidate': {
+        const path = input.path === undefined ? {} : { path: input.path };
+        const skill = candidateFromResource(input.resource, path);
+        output({ ok: true, op: 'candidate', result: skill }, 0);
         return;
       }
       case 'arazzo': {

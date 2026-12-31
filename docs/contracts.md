@@ -450,3 +450,61 @@ Round 230 promised hosts that schedule workflow instances call `nextScheduledRun
 **Removed aliases.** Three exports were one-line aliases of another export and no product path called them: `createAsyncWorkflowClient(options)` (equal to `toAsyncWorkflowClient(createWorkflowClient(options))`), `encodeCounterSeries(series, time)` and `encodeHistogramSeries(series, time)` (equal to the `…Metric([series], time)` encoders the exporter uses for every group). They are removed rather than kept as a second way to say the same thing; callers use the primary function.
 
 **Verification.** `packages/runtime/test/workflow/worker-bin.test.ts` (7 cases, real child processes: OWS run with `every` and `after` schedules and their next fire time, event-schedule input projection for `data` and `envelope` reads, a failed run with its fault and a compile refusal, `--check` for both document kinds including an invalid one and a job with neither, `--print` byte output and refusal, unreadable/unknown/ill-typed jobs and `--help`, and `skill-worker op: 'arazzo'` on a composed skill plus its refusal).
+
+## 35. OaK host ports, kernel gates and the host egress composition (`operon.oak.port/1`, `example-host.egress`)
+
+Round 232 named four cortex-backed OaK host ports (`createBrowserOakKernelPort`,
+`createNodeOakKernelPort`, `createClusterOakKernelPort`,
+`createFederationOakKernelPort`) and `createClusterBudgetPorts` as the way a
+host composes the semantic kernel, but no host assembly called any of them:
+the capability baseline carried all five as unwired exports. This section
+records where they are wired and the kernel behaviour that changed with them.
+
+**Host ports.** All four take `{ cortex: { compileOntology }, ontology,
+records, functions?, evaluatorId? }`, compile a frozen kernel through
+`ontologyKernel` with the cortex fingerprint as the evaluator digest and wrap
+it with `createOakPort` into an `operon.oak.port/1` port. They differ only in
+their default evaluator id (`browser`, `node`, `cluster`, `federation`), so
+two hosts that pass the same explicit id produce the same kernel id.
+`createRuntimeHost({ oakCortex })` in `examples/host` builds the node port;
+passing both `oak` and `oakCortex` is `HOST_ERRORS.INPUT`.
+`createClusterBudgetPorts({ ledger })` is a closure over a ledger with nine
+methods; `SpendLedger.state()` now exists (a JSON deep copy), so a single-node
+ledger drives the cluster budget routes without a consensus log.
+
+**Kernel behaviour.** `runOperator` and `composeFunction` validate operator
+names through `assertKnownOperator` (unknown names are refused before any
+evaluation). `validateQuery` refuses a non-boolean value for a boolean
+property in `match`, `eq` and `neq` filters. `projectToOws` projects the
+ontology document first and sorts classes with `stableSortBy` (the kernel
+sorts functions with the same helper). `compileKernel` asserts the graph gate
+unless `policy.gate === false`, and `executeKernel` filters rows through
+`filterRowsByGate`: accepted rows run, rejected rows report their diagnostics
+with `instancePath` rewritten to the row's global index (`$[at]`).
+
+**Remaining wiring.** `skill-worker` adds `op: 'variants'`
+(`{ traces, minPerContext }`) and `op: 'candidate'` (`{ resource, path? }`).
+`BrowserRunner.find(query, limit?)` returns the matches of the last
+observation as a frozen array (empty before the first observation).
+`FrozenAgent.agui` carries `forks: forkViews`. `BehaviorLog.append` refuses
+an entry whose `args_digest` is not a completed redaction (64 hex characters)
+with `BEHAVIOR_ERRORS.REDACTION` (`E_AGENT_REDACTION_INCOMPLETE`) on field
+`args_digest`. `examples/host/src/egress.ts` adds `createHostEgressFetch({
+guard, hop, maxRedirects?, maxBytes? })` and `createHostSandboxToolkit({
+egress, webSearch?, apiClient?, services? })`, which build the guarded
+fetcher with `createEgressFetch` and hand it to `createSandboxToolkit` so
+every sandbox network tool shares one guard and one hop transport. Malformed
+options (non-object, array, null, non-function guard or hop, bad bounds) throw
+`TypeError`.
+
+**Reference host assembly.** `examples/host/src/assemble.ts` accepts an
+optional `agent` (`HostAgentOptions | null`) and returns `agent:
+HostAgent | null` built by `createHostAgent`; a host that passes options gets
+the runner with the built-in ask port and `offeredTools`
+`['operon_ask_user']`, and `close()` drains pending asks. `createRuntimeHost` takes `oakCortex` as
+described above.
+
+**Evidence.** `scripts/cortex-oak-evidence.mjs` (CI job `cortex-memory`) drives
+all four host ports with a real `createOntologyGate` document and the cluster
+budget routes with a real `createSpendLedger`; `examples/host/test/egress.test.ts`
+runs a real loopback HTTP server through the guarded fetcher and the toolkit.

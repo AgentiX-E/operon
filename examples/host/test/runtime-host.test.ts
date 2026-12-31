@@ -166,3 +166,33 @@ test('createRuntimeHost refuses missing or malformed provider options', () => {
     );
   }
 });
+
+
+test('createRuntimeHost builds the oak port from injected cortex options', () => {
+  const ontology = {
+    id: 'urn:test:host',
+    classes: [{ id: 'Item' }],
+    properties: [{ id: 'name', kind: 'datatype', domain: 'Item', range: 'http://www.w3.org/2001/XMLSchema#string' }],
+  };
+  const seen: unknown[] = [];
+  const host = createRuntimeHost({
+    providerId: 'echo',
+    provider: { run: async () => ({ exitCode: 0 }) },
+    oakCortex: {
+      cortex: { compileOntology: (doc: unknown) => { seen.push(doc); return { fingerprint: 'cortex-fp' }; } },
+      ontology,
+      records: [{ __type: 'Item', name: 'x' }],
+    },
+  });
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0], ontology);
+  assert.equal(host.runtime.agent.oak?.contract, OAK_KERNEL_PORT);
+  assert.deepEqual(host.runtime.agent.oak?.list(), []);
+  assert.throws(
+    () => createRuntimeHost({
+      providerId: 'echo', provider: { run: async () => ({ exitCode: 0 }) },
+      oak: host.runtime.agent.oak ?? undefined, oakCortex: {},
+    }),
+    (error: unknown) => error instanceof HostError && error.code === HOST_ERRORS.INPUT,
+  );
+});

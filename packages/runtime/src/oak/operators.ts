@@ -358,10 +358,11 @@ const OPERATOR_IMPL: Record<OakOperatorName, (ctx: OakOperatorContext, args: Arg
 
 /** Run one operator. The table is the whitelist; a name outside it is a named refusal. */
 export function runOperator(name: string, opContext: OakOperatorContext, args: Args): OakOperatorResult {
-  const impl = (OPERATOR_IMPL as Record<string, ((ctx: OakOperatorContext, a: Args) => OperatorOutput) | undefined>)[name];
-  if (!impl) throw new OakError(OAK_ERRORS.UNKNOWN_OPERATOR, `unknown operator ${name}`, { operator: name });
+  const operator = assertKnownOperator(name);
+  const impl = (OPERATOR_IMPL as Record<string, ((ctx: OakOperatorContext, a: Args) => OperatorOutput) | undefined>)[operator];
+  if (!impl) throw new OakError(OAK_ERRORS.UNKNOWN_OPERATOR, `unknown operator ${operator}`, { operator });
   const result = impl(opContext, args);
-  return { operator: name, kind: result.kind, value: result.value };
+  return { operator, kind: result.kind, value: result.value };
 }
 
 export function operatorContext(
@@ -372,9 +373,12 @@ export function operatorContext(
   return contextOf(snapshot, schema, index);
 }
 
-export function assertKnownOperator(name: string): string {
+export function assertKnownOperator(
+  name: string,
+  details: Readonly<Record<string, unknown>> = {},
+): OakOperatorName {
   if (!(OAK_OPERATORS as readonly string[]).includes(name)) {
-    throw new OakError(OAK_ERRORS.UNKNOWN_OPERATOR, `unknown operator ${name}`, { operator: name });
+    throw new OakError(OAK_ERRORS.UNKNOWN_OPERATOR, `unknown operator ${name}`, { operator: name, ...details });
   }
-  return name;
+  return name as OakOperatorName;
 }

@@ -87,4 +87,9 @@ test('redaction hashes fields and reports completeness', () => {
   const custom = redact({ a: 1, b: 2 }, { fields: ['a', 'b'] });
   assert.equal(custom.redacted, 2);
   assert.equal(redactionComplete(custom, { fields: ['a', 'b'] }), true);
+  const log = new BehaviorLog();
+  const refused = log.append({ runId: 'r', kind: 'tool', args_digest: 'plain-secret' });
+  assert.deepEqual(refused, { ok: false, error: 'E_AGENT_REDACTION_INCOMPLETE', field: 'args_digest' });
+  assert.equal(log.length, 0);
+  assert.equal(log.append({ runId: 'r', kind: 'tool', args_digest: 'a'.repeat(64) }).ok, true);
 });

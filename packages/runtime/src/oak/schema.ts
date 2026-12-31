@@ -13,7 +13,7 @@
 // Anything else stays a named refusal rather than a guess.
 
 import { OAK_ERRORS, OakError } from './errors.js';
-import { codePointCompare, digestOf } from './canonical.js';
+import { codePointCompare, digestOf, stableSortBy } from './canonical.js';
 
 export const XSD = 'http://www.w3.org/2001/XMLSchema#';
 export const NUMERIC_XSD: ReadonlySet<string> = new Set([
@@ -452,7 +452,12 @@ export function validateQuery(schema: OakSchema, query: OakQuery): OakQueryCheck
     }
     return prop;
   };
-  for (const name of Object.keys(query.match ?? {})) checkProp(name, `$.match.${name}`);
+  for (const [name, value] of Object.entries(query.match ?? {})) {
+    const prop = checkProp(name, `$.match.${name}`);
+    if (prop && isBooleanProperty(prop) && typeof value !== 'boolean') {
+      add(OAK_ERRORS.QUERY_INVALID, `$.match.${name}`, `${name} is boolean and its match value must be a boolean`);
+    }
+  }
   for (const [idx, filter] of (query.filters ?? []).entries()) {
     if (!filter || typeof filter !== 'object') {
       add(OAK_ERRORS.QUERY_INVALID, `$.filters[${idx}]`, 'filter must be an object');
@@ -465,6 +470,10 @@ export function validateQuery(schema: OakSchema, query: OakQuery): OakQueryCheck
       } else if (typeof filter.value !== 'number' || !Number.isFinite(filter.value)) {
         add(OAK_ERRORS.QUERY_INVALID, `$.filters[${idx}].value`, 'numeric filter value must be a finite number');
       }
+    }
+    if (prop && (filter.kind === 'eq' || filter.kind === 'neq') && isBooleanProperty(prop)
+      && typeof filter.value !== 'boolean') {
+      add(OAK_ERRORS.QUERY_INVALID, `$.filters[${idx}].value`, `${filter.property} is boolean and its filter value must be a boolean`);
     }
     if (!['eq', 'neq', 'numeric', 'inSet'].includes(filter.kind)) {
       add(OAK_ERRORS.QUERY_INVALID, `$.filters[${idx}].kind`, `unknown filter kind ${String(filter.kind)}`);
@@ -595,8 +604,9 @@ export function projectOntologyDocument(schema: OakSchema): OakOntologyDocument 
 
 /** The workflow-definition projection: deterministic in the schema. */
 export function projectToOws(schema: OakSchema, workflowName = 'oak-task'): OakOwsProjection {
-  const classes = [...(schema.classes ?? [])].sort((a, b) => codePointCompare(a.id, b.id));
-  const properties = [...(schema.properties ?? [])].sort((a, b) => codePointCompare(a.id, b.id));
+  const document = projectOntologyDocument(schema);
+  const classes = stableSortBy(document.classes, (c) => c.id);
+  const properties = stableSortBy(document.properties, (p) => p.id);
   return {
     document: { dsl: '1.1.0', namespace: 'oak', name: workflowName, version: '1.0.0' },
     input: {

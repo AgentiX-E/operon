@@ -26,6 +26,8 @@ import { createFileDraftStore } from './drafts.js';
 import type { DraftListState, FileDraftStore } from './drafts.js';
 import { createHostStoragePorts } from './storage-port.js';
 import type { HostStoragePorts } from './storage-port.js';
+import { createHostAgent } from './agent-run.js';
+import type { HostAgent, HostAgentOptions } from './agent-run.js';
 
 export interface DispatchSummary {
   evaluationId: string;
@@ -55,6 +57,8 @@ export interface HostOptions {
   agentDelegate?: unknown;
   /** A gateway observability port (`snapshot(sessionId)`) for the read-only panel route. */
   observability?: unknown;
+  /** Host agent options; when given the assembly builds the agent runner and its ask port. */
+  agent?: HostAgentOptions | null;
 }
 
 export interface HostDraftsPort {
@@ -73,6 +77,8 @@ export interface HostAssembly {
   actions: ActionPath;
   frames: Frame[];
   storage: HostStoragePorts | null;
+  /** The host agent runner and ask port, or null when no agent options were given. */
+  agent: HostAgent | null;
   ready: Promise<void>;
   flush(): Promise<void>;
   openSession(subject: unknown, options?: { ttlMs?: unknown }): IssuedSession;
@@ -98,6 +104,7 @@ export function createHost(input: HostOptions = {}): HostAssembly {
     observability = null,
     decisions: providedDecisions = null,
     storage: providedStorage = null,
+    agent: agentOptions = null,
   } = input;
   // A port may be injected by a host that keeps its state in a cluster rather
   // than on local disk; the remaining ports still need a directory. Requiring
@@ -175,12 +182,13 @@ export function createHost(input: HostOptions = {}): HostAssembly {
     return issued;
   }
 
+  const agent = agentOptions === null ? null : createHostAgent(agentOptions);
   const ready = portStores === null ? Promise.resolve() : portStores.ready;
   const flush = (): Promise<void> => (portStores === null ? Promise.resolve() : portStores.flush());
 
   return Object.freeze({
     gateway, sessions, pdp, decisions, drafts: draftStore, dispatcher, actions, frames,
-    storage: portStores, ready, flush, openSession,
+    storage: portStores, agent, ready, flush, openSession,
   });
 }
 

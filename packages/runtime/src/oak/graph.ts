@@ -435,10 +435,20 @@ export function filterRowsByGate(
 ): { accepted: OakRow[]; rejected: Array<{ row: OakRow; diagnostics: OakDiagnostic[] }>; index: OakGraphIndex } {
   const accepted: OakRow[] = [];
   const rejected: Array<{ row: OakRow; diagnostics: OakDiagnostic[] }> = [];
-  for (const row of rows) {
+  for (const [at, row] of rows.entries()) {
     const verdict = gateRows(snapshot, schema, [row], options);
     if (verdict.ok) accepted.push(row);
-    else rejected.push({ row, diagnostics: verdict.diagnostics });
+    else {
+      // The gate numbers diagnostics from the start of the slice it saw; a
+      // per-row pass restores the row's position in the caller's row set so a
+      // caller that flattens the rejected diagnostics sees the same paths as a
+      // single batch gate.
+      const diagnostics = verdict.diagnostics.map((d) => ({
+        ...d,
+        instancePath: d.instancePath.replace(/^\$\[0\]/, `$[${at}]`),
+      }));
+      rejected.push({ row, diagnostics });
+    }
   }
   return { accepted, rejected, index: graphIndex(snapshot) };
 }

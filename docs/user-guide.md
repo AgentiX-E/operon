@@ -606,3 +606,26 @@ Then point the page at the API origins with two optional meta tags beside `opero
 ```
 
 The policy admits an exact origin only, answers the `content-type` and `x-operon-session` preflight, and refuses any other preflight before a route runs. It is a read control for browsers, not authentication; the session handle remains the credential. `docs/contracts.md §33` is the contract.
+
+## 24. A host that asks, compiles its ontology and dials the network
+
+Three host obligations now have one-call compositions in `examples/host`:
+
+```ts
+import { createHost, createHostSandboxToolkit, createRuntimeHost } from '@agentix-e/operon-example-host';
+
+// A host that runs the agent engine with the built-in AskUser tool.
+const host = createHost({ agent: { /* HostAgentOptions */ } });
+const offered = host.agent?.offeredTools; // ['operon_ask_user']
+
+// A host whose semantic kernel is compiled by its own cortex package.
+const runtime = createRuntimeHost({ oakCortex: cortex });
+
+// A host whose sandbox network tools share one egress guard and hop transport.
+const toolkit = createHostSandboxToolkit({ egress: { guard, hop, maxBytes: 1024 } });
+```
+
+`host.agent` is `null` when `agent: null`, and `host.close()` drains pending
+questions. `oak` and `oakCortex` are mutually exclusive. The toolkit refuses a
+malformed egress option with a `TypeError` rather than opening an unguarded
+socket. Contract: `docs/contracts.md §35`.

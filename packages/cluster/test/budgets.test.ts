@@ -8,7 +8,7 @@ import {
 import type { Cluster, ClusterBudgetPorts, ClusterResponse } from '../dist/index.js';
 import type { PortContext } from '../dist/index.js';
 import { sandbox as __sandbox } from '@agentix-e/operon-runtime';
-const { createConsensusSpendLedger } = __sandbox;
+const { createConsensusSpendLedger, createSpendLedger } = __sandbox;
 
 interface EnvelopeBody {
   readonly results: readonly unknown[];
@@ -500,4 +500,39 @@ test('budget ports accept a ledger that answers synchronously', () => {
     'register', 'revoke', 'reserve', 'commit', 'reconcile',
     'capability:c', 'operation:c/o', 'state', 'digest',
   ]);
+});
+
+
+test('the budget port group runs over the runtime spend ledger without a consensus log', async () => {
+  const ledger = createSpendLedger();
+  const cluster = createCluster({
+    verify: (token) => {
+      if (token === 'admin-token') return { sub: 'admin', scopes: ['admin'] };
+      if (token === 'read-token') return { sub: 'reader', scopes: ['read'] };
+      return null;
+    },
+    ports: createClusterBudgetPorts({ ledger: ledger as never }),
+  });
+  const registered = await call(cluster, 'POST', '/control/budgets/capabilities', {
+    body: { capabilityId: 'local', total: 9 },
+  });
+  assert.equal(registered.status, 200);
+  assert.deepEqual(envelopeOf(registered).results[0], {
+    capabilityId: 'local', total: 9, consumed: 0, reserved: 0, allocated: 0, remaining: 9,
+    parentId: null, revocationMode: 'direct', revoked: null,
+  });
+  const reserved = await call(cluster, 'POST', '/control/budgets/capabilities/local/reserve', {
+    body: { operationKey: 'op', amount: 4 },
+  });
+  const reservation = envelopeOf(reserved).results[0] as { token: string; remaining: number };
+  assert.equal(reservation.remaining, 5);
+  const committed = await call(cluster, 'POST', '/control/budgets/capabilities/local/operations/op/commit', {
+    body: { token: reservation.token, outcome: 'executed' },
+  });
+  assert.equal((envelopeOf(committed).results[0] as { state: string }).state, 'executed');
+  const state = await call(cluster, 'GET', '/control/budgets/state');
+  assert.equal((envelopeOf(state).results[0] as { capabilities: { local: { consumed: number } } })
+    .capabilities.local.consumed, 4);
+  const digest = await call(cluster, 'GET', '/control/budgets/digest');
+  assert.match(String(envelopeOf(digest).results[0]), /^[0-9a-f]{64}$/);
 });

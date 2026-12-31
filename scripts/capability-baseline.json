@@ -1,24 +1,6 @@
 {
   "unreachable": [],
-  "unwired": [
-    "assertGraphGate",
-    "assertKnownOperator",
-    "candidateFromResource",
-    "createBrowserOakKernelPort",
-    "createClusterBudgetPorts",
-    "createClusterOakKernelPort",
-    "createEgressFetch",
-    "createFederationOakKernelPort",
-    "createNodeOakKernelPort",
-    "filterRowsByGate",
-    "findBrowserNodes",
-    "forkViews",
-    "induceVariants",
-    "isBooleanProperty",
-    "projectOntologyDocument",
-    "redactionComplete",
-    "stableSortBy"
-  ],
+  "unwired": [],
   "catalog": [
     "operon_ask_user"
   ]

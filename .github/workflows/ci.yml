@@ -99,3 +99,7 @@ jobs:
         run: |
           ln -sfn "$PWD/cortex-src/packages/cortex-memory" node_modules/@agentix-e/cortex-memory
           node scripts/cortex-memory-evidence.mjs
+      - name: Run real-cortex oak host evidence
+        run: |
+          ln -sfn "$PWD/cortex-src/packages/cortex-memory" node_modules/@agentix-e/cortex-memory
+          node scripts/cortex-oak-evidence.mjs

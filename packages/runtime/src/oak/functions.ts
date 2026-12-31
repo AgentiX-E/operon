@@ -15,7 +15,7 @@
 // refused before anything runs.
 
 import { OAK_ERRORS, OakError } from './errors.js';
-import { OAK_OPERATORS, operatorContext, runOperator } from './operators.js';
+import { assertKnownOperator, operatorContext, runOperator } from './operators.js';
 import type { OakOperatorContext, OakOperatorName } from './operators.js';
 import type { OakGraphIndex, OakGraphSnapshot } from './graph.js';
 import type { OakSchema } from './schema.js';
@@ -167,8 +167,6 @@ function assertTypes(accepts: unknown, returns: unknown, name: string): void {
   }
 }
 
-const isOperatorName = (op: string): op is OakOperatorName => (OAK_OPERATORS as readonly string[]).includes(op);
-
 /**
  * Compose a function from operator steps. This is the only constructor: every
  * step names a whitelisted operator, the step graph is a linear chain, and each
@@ -190,10 +188,7 @@ export function composeFunction(input: OakComposeInput): OakFunctionSpec {
     if (!isPlainObject(rawStep) || typeof rawStep.op !== 'string') {
       throw new OakError(OAK_ERRORS.DSL_FORBIDDEN_NODE, `step ${i} has no operator`, { path: `$.steps[${i}]` });
     }
-    const op = rawStep.op;
-    if (!isOperatorName(op)) {
-      throw new OakError(OAK_ERRORS.UNKNOWN_OPERATOR, `unknown operator ${op}`, { operator: op, path: `$.steps[${i}].op` });
-    }
+    const op = assertKnownOperator(rawStep.op, { path: `$.steps[${i}].op` });
     const args = isPlainObject(rawStep.args) ? rawStep.args : {};
     checkDsl(args);
     const sig = OPERATOR_SIGNATURES[op];

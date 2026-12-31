@@ -594,6 +594,8 @@ test('executeKernel returns structured verdicts for success, refusal and gate fa
   assert.equal(gated.refused, true);
   assert.equal(gated.code, OAK_ERRORS.GRAPH_DISCONNECTED);
   assert.ok(gated.trace.length > 0);
+  assert.deepEqual(gated.diagnostics.map((d) => d.instancePath), ['$[0].house', '$[1].house', '$[2].house']);
+  assert.ok(gated.diagnostics.every((d) => d.code === OAK_ERRORS.GRAPH_DISCONNECTED));
 
   // Gate disabled leaves no gate diagnostics.
   const gateOff = baseKernel({ gate: false });

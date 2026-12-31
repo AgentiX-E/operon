@@ -144,6 +144,8 @@ export interface SpendLedger {
   reconcile(input: SpendReconcileInput): SpendOperationView;
   capability(capabilityId: string): SpendCapabilityView | null;
   operation(capabilityId: string, operationKey: string): SpendOperationView | null;
+  /** A detached copy of the whole ledger state; the cluster budget port group reads it. */
+  state(): SpendLedgerState;
   digest(): string;
 }
 
@@ -663,6 +665,10 @@ export function createSpendLedger(options: SpendLedgerOptions = {}): SpendLedger
       const bucket = ownOf(store.read().operations, id);
       const op = bucket === undefined ? undefined : ownOf(bucket, key);
       return op === undefined ? null : operationView(id, key, op);
+    },
+
+    state(): SpendLedgerState {
+      return JSON.parse(JSON.stringify(store.read())) as SpendLedgerState;
     },
 
     digest(): string {

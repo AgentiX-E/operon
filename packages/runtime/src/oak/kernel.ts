@@ -18,11 +18,11 @@
 
 import { OAK_ERRORS, OakError } from './errors.js';
 import { OAK_CONTRACT_VERSION } from './errors.js';
-import { canonicalJson, sha256Hex, digestOf, deepFreeze } from './canonical.js';
+import { canonicalJson, sha256Hex, digestOf, deepFreeze, stableSortBy } from './canonical.js';
 import { OAK_OPERATORS } from './operators.js';
 import { checkDL, assertSemantic, validateQuery, repairQuery, projectToOws, schemaDigest } from './schema.js';
 import type { OakDiagnostic, OakQuery, OakRepairChange, OakSchema } from './schema.js';
-import { buildGraphSnapshot, graphIndex, gateRows, gateGraph } from './graph.js';
+import { buildGraphSnapshot, graphIndex, assertGraphGate, filterRowsByGate } from './graph.js';
 import type { OakGraphIndex, OakGraphSnapshot, OakRow } from './graph.js';
 import { checkDsl, composeFunction, executeFunction, trialFunction, FunctionCatalog } from './functions.js';
 import type { OakComposeInput, OakFunctionSpec, OakTraceStep, OakTrialOptions } from './functions.js';
@@ -190,7 +190,7 @@ function computeId(parts: Omit<OakKernel, 'contract' | 'frozen' | 'id'>): string
 
 const normalizeFunctions = (functions: OakCompileInput['functions']): OakFunctionSpec[] => {
   const list = functions instanceof FunctionCatalog ? functions.toJSON() : functions ?? [];
-  return [...list].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return stableSortBy(list, (spec) => spec.name);
 };
 
 const evaluatedRecord = (evaluator: OakCompileInput['evaluator']): OakEvaluatorRecord => {
@@ -219,11 +219,7 @@ export function compileKernel(input: OakCompileInput): OakKernel {
   if (!graph || typeof graph.fingerprint !== 'string') {
     throw new OakError(OAK_ERRORS.GRAPH_MISSING_FIELD, 'a kernel needs a graph snapshot with a fingerprint', {});
   }
-  const gate = gateGraph(graph, schema);
-  if (!gate.ok && policy.gate !== false) {
-    const first = gate.diagnostics[0]!;
-    throw new OakError(first.code, first.message, { diagnostics: gate.diagnostics, instancePath: first.instancePath });
-  }
+  if (policy.gate !== false) assertGraphGate(graph, schema);
   return frozenKernel({
     schema,
     functions: normalizeFunctions(functions),
@@ -729,13 +725,16 @@ export function executeKernel(
   }
   const plan = { skippedPredicates: 0 };
   let rows: OakRow[] = exec.value as OakRow[];
-  let gateVerdict = null;
+  let gateDiagnostics: OakDiagnostic[] = [];
   if (kernel.policy.gate) {
     const required = working.select ?? [];
-    gateVerdict = gateRows(kernel.graph, kernel.schema, rows, { required, relation: kernel.policy.requireRelation });
-    if (!gateVerdict.ok) {
+    const filtered = filterRowsByGate(kernel.graph, kernel.schema, rows, {
+      required, relation: kernel.policy.requireRelation,
+    });
+    if (filtered.rejected.length > 0) {
+      gateDiagnostics = filtered.rejected.flatMap((entry) => entry.diagnostics);
       return {
-        ok: false, refused: true, code: gateVerdict.diagnostics[0]!.code, diagnostics: gateVerdict.diagnostics,
+        ok: false, refused: true, code: gateDiagnostics[0]!.code, diagnostics: gateDiagnostics,
         repairs, trace: exec.trace, kernelId, generation: kernel.generation, rows: [],
       };
     }
@@ -755,7 +754,7 @@ export function executeKernel(
     repairs,
     trace: exec.trace,
     skippedPredicates: plan.skippedPredicates,
-    diagnostics: gateVerdict ? gateVerdict.diagnostics : [],
+    diagnostics: gateDiagnostics,
     finalizer,
     abstained: finalizer.abstained,
     contract: kernel.contract,

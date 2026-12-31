@@ -71,3 +71,5 @@ export type {
   MicrogliaEvaluator, MicrogliaEvaluatorOptions, MicrogliaSkillScore, MicrogliaComparison,
   EvaluatorCandidateLike,
 } from './adapters/microglia-evaluator.js';
+export { createHostEgressFetch, createHostSandboxToolkit } from './egress.js';
+export type { HostEgressOptions, HostSandboxToolkitOptions } from './egress.js';

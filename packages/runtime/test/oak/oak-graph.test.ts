@@ -331,5 +331,6 @@ test('gateRows validates row identity, required fields and relation connectivity
   assert.equal(filtered.accepted.length, 1);
   assert.equal(filtered.rejected.length, 1);
   assert.equal(filtered.rejected[0]!.diagnostics[0]!.code, OAK_ERRORS.GRAPH_DANGLING);
+  assert.equal(filtered.rejected[0]!.diagnostics[0]!.instancePath, '$[1]');
   assert.equal(filtered.index.byKey.size, 7);
 });

@@ -70,6 +70,11 @@ test('spend ledger validates options, registers capabilities idempotently and en
 
   const view = ledger.register({ capabilityId: 'cap_root', total: 100 });
   assert.equal(Object.isFrozen(view), true);
+  const state = ledger.state();
+  assert.equal(state.schemaVersion, 2);
+  assert.equal(state.capabilities.cap_root?.total, 100);
+  state.capabilities.cap_root!.total = 1;
+  assert.equal(ledger.state().capabilities.cap_root?.total, 100);
   assert.deepEqual(view, {
     capabilityId: 'cap_root', total: 100, consumed: 0, reserved: 0, allocated: 0,
     remaining: 100, parentId: null, revocationMode: 'direct', revoked: null,

@@ -77,6 +77,12 @@ test('agent surface composes planner, loop, verdict, ask, agui, and review', () 
   const events = agent.agui.toEvents({ runId: 'r', state: { x: 1 }, patches: [[{ op: 'replace', path: '/x', value: 2 }]] });
   assert.equal((agent.agui.fold(events).snapshot as { x: number }).x, 2);
   assert.equal(agent.agui.applyPatch({ x: 1 }, [{ op: 'replace', path: '/x', value: 3 }]).x, 3);
+  assert.deepEqual(agent.agui.forks({ trace: [] }), []);
+  const forkViews = agent.agui.forks({
+    trace: [{ route: 'fork', value: { branches: [{ id: 'b1', side: 'local', value: { values: {} } }] } }],
+  });
+  assert.equal(forkViews.length, 1);
+  assert.deepEqual(forkViews[0]!.namespace, ['b1']);
 
   const review = agent.review();
   const rev = review.open({ revision: 1, files: [{ path: 'a', content: 'x' }], author: 'a' });

@@ -13,7 +13,7 @@
 // and the delegate is the node host's own port over that storage.
 
 import {
-  createAssembly, createNodeAgentDelegate, createNodeServer, createNodeStorage,
+  createAssembly, createNodeAgentDelegate, createNodeOakKernelPort, createNodeServer, createNodeStorage,
 } from '@agentix-e/operon-node';
 import type {
   NodeAgentDelegate, NodeHttpServer, NodeStorage, OperonAssembly,
@@ -63,6 +63,8 @@ export interface RuntimeHostOptions {
   readonly functions?: OperonEnvironment['functions'];
   readonly memory?: OperonEnvironment['memory'];
   readonly oak?: OperonEnvironment['oak'];
+  /** Options for the node host's cortex-backed kernel port; builds `oak` when given. */
+  readonly oakCortex?: unknown;
   readonly skills?: OperonEnvironment['skills'];
   readonly limits?: OperonEnvironment['limits'];
   /** Host pipeline hook registry handed to the composed runtime; omitted means no hooks. */
@@ -101,6 +103,10 @@ export function createRuntimeHost(options: RuntimeHostOptions): RuntimeHost {
   if (!isObject(provider) || typeof provider.run !== 'function') {
     fail(HOST_ERRORS.INPUT, 'runtime host options need a provider with run()');
   }
+  if (options.oak !== undefined && options.oakCortex !== undefined) {
+    fail(HOST_ERRORS.INPUT, 'runtime host takes either an oak port or oakCortex options, not both');
+  }
+  const oak = options.oakCortex === undefined ? options.oak : createNodeOakKernelPort(options.oakCortex);
   const sandboxTier = options.sandboxTier ?? 'S2';
   const available = [...(options.available ?? ['J+D'])];
   const profile = options.profile ?? 'production';
@@ -126,7 +132,7 @@ export function createRuntimeHost(options: RuntimeHostOptions): RuntimeHost {
     journal: createJournal({ file: options.journalFile ?? null }),
     ...(options.functions === undefined ? {} : { functions: options.functions }),
     ...(options.memory === undefined ? {} : { memory: options.memory }),
-    ...(options.oak === undefined ? {} : { oak: options.oak }),
+    ...(oak === undefined ? {} : { oak }),
     ...(options.skills === undefined ? {} : { skills: options.skills }),
     ...(options.limits === undefined ? {} : { limits: options.limits }),
     ...(options.hooks === undefined ? {} : { hooks: options.hooks }),

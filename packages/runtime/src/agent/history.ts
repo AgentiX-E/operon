@@ -93,6 +93,10 @@ export class BehaviorLog {
         return { ok: false, error: BEHAVIOR_ERRORS.FORBIDDEN, field };
       }
     }
+    if (!redactionComplete(entry)) {
+      this.rejections.push({ field: 'args_digest', error: BEHAVIOR_ERRORS.REDACTION });
+      return { ok: false, error: BEHAVIOR_ERRORS.REDACTION, field: 'args_digest' };
+    }
     const prev = this.head().digest;
     const lsn = this._records.length + 1;
     const body = { lsn, ...entry };

@@ -13,7 +13,7 @@ import type { interpretStep, runGates, commitBatch } from './loop.js';
 import type { EffectExecution, EffectExecutionOptions } from './execute.js';
 import type { parseVerdict } from './verdict.js';
 import type { createAskEnvelope, validateAskEnvelope, AskSession } from './askuser.js';
-import type { toEvents, foldAgUiEvents, applyJsonPatch } from './agui.js';
+import type { toEvents, foldAgUiEvents, applyJsonPatch, forkViews } from './agui.js';
 import type { ReviewStore } from './review.js';
 
 export interface CompiledProgram {
@@ -85,7 +85,10 @@ export interface FrozenAgent {
   parseVerdict: typeof parseVerdict;
   judge(text: string, options?: Record<string, unknown>): Record<string, unknown>;
   ask: { create: typeof createAskEnvelope; validate: typeof validateAskEnvelope; open(envelope: AskEnvelope): AskSession };
-  agui: { toEvents: typeof toEvents; fold: typeof foldAgUiEvents; applyPatch: typeof applyJsonPatch };
+  agui: {
+    toEvents: typeof toEvents; fold: typeof foldAgUiEvents; applyPatch: typeof applyJsonPatch;
+    forks: typeof forkViews;
+  };
   review(): ReviewStore;
 }
 

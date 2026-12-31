@@ -16,8 +16,10 @@ import {
   browserOrigin,
   browserScreenshotProblem,
   clipBrowserText,
+  findBrowserNodes,
   type BrowserAction,
   type BrowserNode,
+  type BrowserNodeMatch,
   type BrowserObservation,
   type BrowserOpenOptions,
   type BrowserProvider,
@@ -96,6 +98,8 @@ interface RefDescriptor {
 
 export interface BrowserRunner {
   observe(): Promise<BrowserObserved>;
+  /** Search the last observation's nodes for a case-insensitive substring. */
+  find(query: string, limit?: number): readonly BrowserNodeMatch[];
   act(action: unknown): Promise<BrowserActed>;
   trace(): readonly BrowserTraceEntry[];
   verifyTrace(): BrowserTraceReport;
@@ -338,6 +342,7 @@ export function createBrowserRuntime(options: BrowserRuntimeOptions): BrowserRun
       let healedCount = 0;
       let lastRefs = new Set<string>();
       let lastDescriptors = new Map<string, RefDescriptor>();
+      let lastNodes: readonly BrowserNode[] = Object.freeze([]);
       const entries: BrowserTraceEntry[] = [];
       let head = BROWSER_TRACE_GENESIS;
 
@@ -389,6 +394,7 @@ export function createBrowserRuntime(options: BrowserRuntimeOptions): BrowserRun
         observations += 1;
         lastRefs = new Set(observation.nodes.map((node) => node.ref));
         lastDescriptors = new Map(observation.nodes.map((node) => [node.ref, { role: node.role, name: node.name }]));
+        lastNodes = observation.nodes;
         return { observation, digest: browserObservationDigest(observation) };
       };
 
@@ -422,6 +428,10 @@ export function createBrowserRuntime(options: BrowserRuntimeOptions): BrowserRun
       };
 
       return {
+        find(query: string, limit?: number): readonly BrowserNodeMatch[] {
+          return Object.freeze(findBrowserNodes(lastNodes, query, limit));
+        },
+
         async observe(): Promise<BrowserObserved> {
           ensureOpen();
           try {

@@ -1431,3 +1431,29 @@ test('the host forwards an observability port to the gateway read route', () => 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('createHost assembles the host agent runner and ask port when agent options are given', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-host-agent-'));
+  try {
+    const bare = createHost({ dir, policies: [], views: new ViewRegistry(), bus: new LinkageBus() });
+    assert.equal(bare.agent, null);
+    const host = createHost({
+      dir,
+      policies: [],
+      views: new ViewRegistry(),
+      bus: new LinkageBus(),
+      agent: { client: { model: 'stub', baseUrl: 'http://127.0.0.1:1' }, tools: [] },
+    });
+    assert.ok(host.agent !== null);
+    assert.equal(host.agent?.ask !== null, true);
+    assert.deepEqual(
+      host.agent?.offeredTools.map((tool) => (tool as { function: { name: string } }).function.name),
+      ['operon_ask_user'],
+    );
+    host.agent?.close();
+    assert.equal(host.agent?.ask?.pending().length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
