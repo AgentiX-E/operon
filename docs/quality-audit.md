@@ -470,6 +470,10 @@ workflow has ten pinned inputs, pinned retry env and is registered in
 **Verification.** Golden replay of all 50 airline tasks on the real database:
 0 errors. A local OpenAI-compatible stub exercised the whole wiring (ask tool,
 user answer, airline tool, finalize, report) with no live model. `npm run
-check`: 4,877 tests / 4,874 pass / 0 fail / 3 skipped; `npm run coverage`: 401
-source files at ≥95% on every dimension. Zero LLM cost spent in this round; no
-npm publish; no SOTA claim.
+check`: 4,881 tests / 4,878 pass / 0 fail / 3 skipped; `npm run coverage`: 401
+source files at ≥95% on every dimension. The first paid dispatch (run
+`52981934953`, commit `4e7ecdf`, six tasks, `deepseek-chat`) completed with
+mean reward 0.6667 (4/6 solved, DB 5/6, action 12/12, communicate 1/2) for 102
+requests / 498,180 tokens inside the 240 / 600,000 guard (about CNY 1.0);
+report `benchmarks/evidence/tau2-airline-6-deepseek-20261231.json`. Six-task
+calibration slice only; no npm publish; no SOTA claim.
