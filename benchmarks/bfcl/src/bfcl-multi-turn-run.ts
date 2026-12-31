@@ -60,6 +60,59 @@ export const BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT =
   + 'make them now. Otherwise reply with the final answer only.';
 
 /**
+ * Synthetic ask-the-user tool offered when the arm opts into the abstain
+ * affordance. A forced `tool_choice: 'required'` turn leaves the model no way
+ * to say "a required value or function is missing"; this extra function is a
+ * pure signal: the harness never executes it, answers no tool message for it,
+ * and records the model's question as plain assistant text so the episode
+ * state is untouched. The tool description alone carries the instruction, so
+ * the ablation changes nothing else in the request.
+ */
+export const BFCL_MULTI_TURN_ABSTAIN_TOOL_NAME = 'operon_ask_user';
+export const BFCL_MULTI_TURN_ABSTAIN_TOOL: Readonly<Record<string, unknown>> = Object.freeze({
+  type: 'function',
+  function: Object.freeze({
+    name: BFCL_MULTI_TURN_ABSTAIN_TOOL_NAME,
+    description: 'Ask the user for information the request still needs. Call this instead of '
+      + 'guessing ONLY when the request cannot be carried out because a required parameter value '
+      + 'was not given and cannot be derived, or because no available function can perform the '
+      + 'requested action. This call changes no state and is not executed. Do not call it when '
+      + 'the request can already be carried out with the available functions.',
+    parameters: Object.freeze({
+      type: 'object',
+      properties: Object.freeze({
+        question: Object.freeze({
+          type: 'string',
+          description: 'The single question to ask the user for the missing information.',
+        }),
+      }),
+      required: Object.freeze(['question']),
+    }),
+  }),
+});
+
+/** True when a normalized model call is the synthetic ask-the-user signal. */
+export function isBfclAbstainCall(call: unknown): boolean {
+  return isObject(call) && call.name === BFCL_MULTI_TURN_ABSTAIN_TOOL_NAME;
+}
+
+/** Question text carried by an ask-the-user call, or null when malformed. */
+export function bfclAbstainQuestion(call: unknown): string | null {
+  const raw = toolCallArgumentText(call)
+    ?? (isObject(call) && typeof call.arguments === 'string' ? call.arguments : null);
+  if (typeof raw !== 'string') return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isObject(parsed) || typeof parsed.question !== 'string') return null;
+  const question = parsed.question.trim();
+  return question === '' ? null : question;
+}
+
+/**
  * Deterministic clarification detector for the `clarify` completion guard: a
  * no-call reply is accepted as a clarifying question when its text contains a
  * question mark. The rule is content-only (never sees the ground truth), so
@@ -144,6 +197,7 @@ interface BfclMultiTurnRunConfig {
   toolTurnGuard: BfclToolTurnGuardMode;
   toolFidelity: BfclToolFidelityMode;
   toolChoicePolicy: BfclToolChoicePolicy;
+  abstainTool: boolean;
 }
 
 interface MultiTurnItemResult {
@@ -425,6 +479,13 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     }
     toolChoicePolicy = value;
   }
+  let abstainTool = false;
+  if (options.abstainTool !== undefined) {
+    if (typeof options.abstainTool !== 'boolean') {
+      throw inputError('abstainTool must be a boolean');
+    }
+    abstainTool = options.abstainTool;
+  }
   return {
     client: rawClient,
     categories,
@@ -439,6 +500,7 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     toolTurnGuard,
     toolFidelity,
     toolChoicePolicy,
+    abstainTool,
   };
 }
 
@@ -580,6 +642,7 @@ interface ScoredItem {
   clarifyAccepted: number;
   guardBlocked: number;
   fidelityRepairs: number;
+  abstainCalls: number;
 }
 
 /** Tool name prefix of one decoded Python call string (`name(args)`). */
@@ -595,9 +658,13 @@ async function scoreItem(
   let nudges = 0;
   let clarifyAccepted = 0;
   let guardBlocked = 0;
+  let abstainCalls = 0;
   const turnGuard = config.toolTurnGuard === 'off' ? null : createToolTurnGuard();
   const ledger = config.toolFidelity === 'off' ? null : createToolValueLedger();
   const functions: Array<Record<string, unknown>> = [...item.functions];
+  const withAbstain = (tools: Array<Record<string, unknown>>): Array<Record<string, unknown>> => (
+    config.abstainTool ? [...tools, BFCL_MULTI_TURN_ABSTAIN_TOOL] : tools
+  );
   const world = createBfclWorld({
     involvedClasses: item.involvedClasses,
     initialConfig: item.initialConfig ?? {},
@@ -635,7 +702,7 @@ async function scoreItem(
       );
       const stepBase = forced === null ? requestBase : { ...requestBase, toolChoice: forced };
       let response = normalizeResponse(
-        await config.client.call({ ...stepBase, messages: [...messages], tools: functions }),
+        await config.client.call({ ...stepBase, messages: [...messages], tools: withAbstain(functions) }),
       );
       if (response.calls.length === 0 && config.completionGuard === 'clarify'
         && isBfclClarifyingQuestion(response.content)) {
@@ -646,11 +713,27 @@ async function scoreItem(
         const retry = normalizeResponse(await config.client.call({
           ...requestBase,
           messages: [...messages, { role: 'user', content: BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT }],
-          tools: functions,
+          tools: withAbstain(functions),
         }));
         if (retry.calls.length > 0) response = retry;
       }
-      const { calls, content, reasoningContent } = response;
+      const { content, reasoningContent } = response;
+      let calls = response.calls;
+      if (config.abstainTool && calls.some(isBfclAbstainCall)) {
+        abstainCalls += 1;
+        const synthetic = calls.filter(isBfclAbstainCall);
+        calls = calls.filter((call) => !isBfclAbstainCall(call));
+        if (calls.length === 0) {
+          // The model chose to ask the user instead of guessing. The synthetic
+          // call is a signal only: drop it from the executed calls and record
+          // the question as a plain assistant message, so no state is touched
+          // and the evaluator sees an empty-call turn.
+          const question = bfclAbstainQuestion(synthetic[0]) ?? content ?? '';
+          steps.push(question);
+          messages.push(assistantMessage([], question, reasoningContent));
+          break;
+        }
+      }
       const step = recordedStep(calls, content, ledger);
       steps.push(step);
       messages.push(assistantMessage(calls, content, reasoningContent));
@@ -712,6 +795,7 @@ async function scoreItem(
     clarifyAccepted,
     guardBlocked,
     fidelityRepairs: ledger === null ? 0 : ledger.stats().matched,
+    abstainCalls,
   };
 }
 
@@ -756,6 +840,7 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
   let clarifyAccepted = 0;
   let guardBlocked = 0;
   let fidelityRepairs = 0;
+  let abstainCalls = 0;
   const failures: BfclMultiTurnArmReport['failures'] = [];
   const itemOutcomes: BfclMultiTurnItemOutcome[] = [];
 
@@ -775,6 +860,7 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
       clarifyAccepted += scored.clarifyAccepted;
       guardBlocked += scored.guardBlocked;
       fidelityRepairs += scored.fidelityRepairs;
+      abstainCalls += scored.abstainCalls;
       result = scored.evaluation;
     } catch (error) {
       if (isBudgetError(error)) {
@@ -837,6 +923,8 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
     toolFidelity: config.toolFidelity,
     fidelityRepairs,
     toolChoicePolicy: config.toolChoicePolicy,
+    abstainTool: config.abstainTool,
+    abstainCalls,
     budgetError,
     systemPromptHash: config.systemPrompt === null
       ? null : createHash('sha256').update(config.systemPrompt, 'utf8').digest('hex'),

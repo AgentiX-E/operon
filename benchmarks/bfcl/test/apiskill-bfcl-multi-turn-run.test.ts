@@ -14,6 +14,8 @@ import {
   BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_TOOL_DISCIPLINE_STRICT_PROMPT,
   createBfclWorld, decodeBfclModelStep, pyRepr,
   resolveBfclMultiTurnSystemPrompt, runBfclMultiTurnArm, isBfclClarifyingQuestion,
+  BFCL_MULTI_TURN_ABSTAIN_TOOL_NAME, BFCL_MULTI_TURN_ABSTAIN_TOOL,
+  isBfclAbstainCall, bfclAbstainQuestion,
 } from '../dist/index.js';
 import { skills as __skills } from '@agentix-e/operon-runtime';
 const { createToolCallClient, toolCallArgumentText } = __skills;
@@ -1161,4 +1163,132 @@ test('resolveBfclMultiTurnSystemPrompt maps preset tokens and passes text verbat
   assert.equal(resolveBfclMultiTurnSystemPrompt(' @tool_discipline'), ' @tool_discipline');
   assert.equal(resolveBfclMultiTurnSystemPrompt('be precise'), 'be precise');
   assert.throws(() => resolveBfclMultiTurnSystemPrompt(5), isInput);
+});
+
+test('runBfclMultiTurnArm abstain tool lets a forced first step ask instead of guessing', async () => {
+  assert.equal(BFCL_MULTI_TURN_ABSTAIN_TOOL_NAME, 'operon_ask_user');
+  assert.equal(Object.isFrozen(BFCL_MULTI_TURN_ABSTAIN_TOOL), true);
+  assert.equal(isBfclAbstainCall({ name: 'operon_ask_user' }), true);
+  assert.equal(isBfclAbstainCall({ name: 'pwd' }), false);
+  assert.equal(isBfclAbstainCall(null), false);
+  assert.equal(bfclAbstainQuestion({ name: 'operon_ask_user', arguments: '{"question":"  which file?  "}' }), 'which file?');
+  for (const bad of [null, { name: 'operon_ask_user' }, { name: 'operon_ask_user', arguments: 'not json' },
+    { name: 'operon_ask_user', arguments: '{}' }, { name: 'operon_ask_user', arguments: '{"question":"   "}' }]) {
+    assert.equal(bfclAbstainQuestion(bad), null);
+  }
+
+  const item = filesItem({
+    id: 'multi_turn_miss_param_abstain',
+    category: 'multi_turn_miss_param',
+    question: [
+      [{ role: 'user', content: 'move one of the files to temp' }],
+      [{ role: 'user', content: 'the specific file is note.txt' }],
+    ],
+    groundTruth: [[], ['pwd()']],
+  });
+
+  const run = (abstainTool: boolean) => withServer((request, res, index) => {
+    if (index === 0) reply(res, { tool_calls: [toolCall('c1', 'operon_ask_user', '{"question":"Which file should I move?"}')] });
+    else if (index === 1) reply(res, { tool_calls: [toolCall('c2', 'pwd', '{}')] });
+    else reply(res, { content: 'done' });
+    void request;
+  }, async ({ baseUrl, requests }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: `sk-abstain-${abstainTool}`, timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    return {
+      report: await runBfclMultiTurnArm({
+        client, items: [item], toolChoicePolicy: 'first_step_required', abstainTool,
+      }),
+      requests,
+    };
+  });
+
+  const off = await run(false);
+  assert.equal(off.report.abstainTool, false);
+  assert.equal(off.report.abstainCalls, 0);
+  assert.equal(off.requests[0]!.tools.some((tool) => tool.function.name === 'operon_ask_user'), false);
+
+  const on = await run(true);
+  assert.equal(on.report.abstainTool, true);
+  assert.equal(on.report.abstainCalls, 1);
+  assert.equal(on.report.passed, 1);
+  assert.equal(on.report.accuracy, 1);
+  assert.equal(on.requests[0]!.tools.some((tool) => tool.function.name === 'operon_ask_user'), true);
+  assert.equal(on.requests[0]!.tool_choice, 'required');
+  assert.equal(on.requests[1]!.tool_choice, 'required');
+  const assistant = on.requests[1]!.messages.at(-2)!;
+  assert.equal(assistant.role, 'assistant');
+  assert.equal(assistant.content, 'Which file should I move?');
+  assert.equal(assistant.tool_calls, undefined);
+  const last = on.requests[0]!.messages.at(-1)!;
+  assert.deepEqual(last, { role: 'user', content: 'move one of the files to temp' });
+
+  const mixed = filesItem({
+    id: 'multi_turn_base_mixed_abstain',
+    question: [[{ role: 'user', content: 'show the current working directory' }]],
+    groundTruth: [['pwd()']],
+  });
+  const mixedRequestTools: string[][] = [];
+  const mixedReport = await withServer((request, res, index) => {
+    mixedRequestTools.push(request.tools.map((tool) => tool.function.name));
+    if (index === 0) {
+      reply(res, {
+        tool_calls: [
+          toolCall('c1', 'operon_ask_user', '{"question":"are you sure?"}'),
+          toolCall('c2', 'pwd', '{}'),
+        ],
+      });
+    } else reply(res, { content: 'done' });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-abstain-mixed', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    return runBfclMultiTurnArm({ client, items: [mixed], abstainTool: true });
+  });
+  assert.equal(mixedReport.passed, 1);
+  assert.equal(mixedReport.abstainCalls, 1);
+  assert.equal(mixedRequestTools.length, 2);
+
+  const fallback = (content: string | null) => withServer((request, res, index) => {
+    if (index === 0) {
+      reply(res, content === null
+        ? { tool_calls: [toolCall('c1', 'operon_ask_user', '{}')] }
+        : { content, tool_calls: [toolCall('c1', 'operon_ask_user', '{}')] });
+    } else reply(res, { content: 'done' });
+    void request;
+  }, async ({ baseUrl, requests }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-abstain-fallback', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    const report = await runBfclMultiTurnArm({
+      client,
+      items: [filesItem({
+        id: 'abstain_fallback',
+        question: [
+          [{ role: 'user', content: 'which file?' }],
+          [{ role: 'user', content: 'never mind' }],
+        ],
+        groundTruth: [[], []],
+      })],
+      abstainTool: true,
+    });
+    return { report, requests };
+  });
+  const withText = await fallback('Which file should I move?');
+  assert.equal(withText.report.passed, 1);
+  assert.equal(withText.requests[1]!.messages.at(-2)!.content, 'Which file should I move?');
+  const withoutText = await fallback(null);
+  assert.equal(withoutText.report.passed, 1);
+  assert.equal(withoutText.requests[1]!.messages.at(-2)!.content, '');
+
+  for (const abstainTool of ['true', 1, null]) {
+    await assert.rejects(
+      () => runBfclMultiTurnArm({ client: stubClient, items: [item], abstainTool }),
+      isInput,
+    );
+  }
 });

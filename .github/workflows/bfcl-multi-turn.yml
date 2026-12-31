@@ -79,6 +79,11 @@ on:
         required: false
         default: 'off'
         type: string
+      abstain_tool:
+        description: 'Synthetic ask-the-user tool offered to the model (true adds operon_ask_user to the schema; a call is converted into plain assistant text and changes no state)'
+        required: false
+        default: 'false'
+        type: string
       timeout_ms:
         description: 'Per-request timeout in milliseconds'
         required: false
@@ -160,6 +165,7 @@ jobs:
           OPERON_BFCL_TOOL_TURN_GUARD: ${{ inputs.tool_turn_guard }}
           OPERON_BFCL_TOOL_FIDELITY: ${{ inputs.tool_fidelity }}
           OPERON_BFCL_TOOL_CHOICE_POLICY: ${{ inputs.tool_choice_policy }}
+          OPERON_BFCL_ABSTAIN_TOOL: ${{ inputs.abstain_tool }}
         run: node scripts/bfcl-multi-turn-benchmark.mjs --out bfcl-multi-turn-report.json
 
       - name: Publish benchmark summary

@@ -191,6 +191,10 @@ export interface BfclMultiTurnArmReport {
   toolFidelity: BfclToolFidelityMode;
   fidelityRepairs: number;
   toolChoicePolicy: BfclToolChoicePolicy;
+  /** Whether the synthetic ask-the-user tool was offered to the model. */
+  abstainTool: boolean;
+  /** Synthetic ask-the-user calls converted into plain assistant text. */
+  abstainCalls: number;
   budgetError: string | null;
   systemPromptHash: string | null;
   toolChoice: BfclToolChoice | null;

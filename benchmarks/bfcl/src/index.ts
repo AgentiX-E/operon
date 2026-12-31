@@ -34,6 +34,7 @@ export {
   BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT, BFCL_MULTI_TURN_DISCIPLINE_PROMPT,
   BFCL_MULTI_TURN_PROMPT_PRESETS, resolveBfclMultiTurnSystemPrompt, decodeBfclModelStep, runBfclMultiTurnArm,
   isBfclClarifyingQuestion,
+  BFCL_MULTI_TURN_ABSTAIN_TOOL_NAME, BFCL_MULTI_TURN_ABSTAIN_TOOL, isBfclAbstainCall, bfclAbstainQuestion,
 } from './bfcl-multi-turn-run.js';
 export {
   BFCL_MULTI_TURN_DATASET_FILES, BFCL_MULTI_TURN_FUNCTION_DOCS, loadBfclMultiTurnDataset,
