@@ -39,3 +39,11 @@ export type {
 } from './runtime-effect.js';
 export { createHostTelemetry, createHostOtlpTelemetry, createHostSdkTelemetry } from './telemetry.js';
 export type { HostTelemetry, HostTelemetryCounters, HostTelemetryMode } from './telemetry.js';
+export {
+  createMicrogliaLearningPort, MICROGLIA_LEARNING_ADAPTER, MICROGLIA_LEARNING_KEYS,
+  MICROGLIA_LEARNING_DEFAULT_TASK, MICROGLIA_LEARNING_MAX_TASK,
+} from './adapters/microglia-learning.js';
+export type {
+  MicrogliaLike, MicrogliaLearningPort, MicrogliaLearningPortOptions, MicrogliaRecallQueryLike,
+  MicrogliaRunStartLike,
+} from './adapters/microglia-learning.js';

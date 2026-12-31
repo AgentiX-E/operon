@@ -55,6 +55,9 @@ for (const pkg of PACKAGES) {
       if (pkg !== 'otel' && (spec === '@agentix-e/operon-otel' || spec.startsWith('@agentix-e/operon-otel/'))) {
         failures.push(`${rel}: only host applications may import the OTel adapter (${spec})`);
       }
+      if (spec === '@agentix-e/microglia' || spec.startsWith('@agentix-e/microglia/')) {
+        failures.push(`${rel}: product source must not import microglia; hosts adapt it behind operon.learning.port/1 (${spec})`);
+      }
       if (spec.includes('benchmarks/')) {
         failures.push(`${rel}: package source must not import benchmark tooling (${spec})`);
       } else if (spec.includes('operon-example-host') || spec.includes('examples/')) {
@@ -244,6 +247,10 @@ for (const entry of readdirSync(benchmarkRoot, { withFileTypes: true })) {
     for (const match of source.matchAll(importRe)) {
       const spec = match[1];
       if (spec.startsWith('node:') || spec.startsWith('./')) continue;
+      if (spec === '@agentix-e/microglia' || spec.startsWith('@agentix-e/microglia/')) {
+        failures.push(`${rel}: benchmark must not import microglia (${spec})`);
+        continue;
+      }
       if (spec.startsWith('@agentix-e/')) {
         if (!BENCHMARK_ALLOWED_PRODUCT.has(spec)) {
           failures.push(`${rel}: benchmark may not import product package ${spec} outside the public allow-list`);

@@ -65,6 +65,10 @@ export interface RuntimeHostOptions {
   readonly oak?: OperonEnvironment['oak'];
   readonly skills?: OperonEnvironment['skills'];
   readonly limits?: OperonEnvironment['limits'];
+  /** Host pipeline hook registry handed to the composed runtime; omitted means no hooks. */
+  readonly hooks?: OperonEnvironment['hooks'];
+  /** Host telemetry port or sink handed to the composed runtime; omitted means no export. */
+  readonly telemetry?: OperonEnvironment['telemetry'];
   /** Listener override for the node HTTP server. */
   readonly server?: RuntimeHostServerOptions;
 }
@@ -125,6 +129,8 @@ export function createRuntimeHost(options: RuntimeHostOptions): RuntimeHost {
     ...(options.oak === undefined ? {} : { oak: options.oak }),
     ...(options.skills === undefined ? {} : { skills: options.skills }),
     ...(options.limits === undefined ? {} : { limits: options.limits }),
+    ...(options.hooks === undefined ? {} : { hooks: options.hooks }),
+    ...(options.telemetry === undefined ? {} : { telemetry: options.telemetry }),
   });
   const agentDelegate = createNodeAgentDelegate({
     storage,
