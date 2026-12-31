@@ -722,3 +722,7 @@ short place name without a leading preposition or article, a month-and-day date
 takes the year of the most recent date the user stated or else the year of
 `GetToday`, and a later stated value replaces an earlier one. The harness never
 rewrites recorded calls; the rules only describe how a dialogue should be read.
+
+**Round 303 ablation note.** A rule forcing full datetimes for query/delete
+arguments was measured on the same 31 dialogues (23/31 vs 24/31) and reverted;
+the Round 303 note above is the harness baseline.

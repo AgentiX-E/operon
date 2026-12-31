@@ -559,3 +559,7 @@ protocol. Our tau2 slice (0.75 at 20 tasks) trails the overall leaderboard by
 sample; APIBank is not directly comparable but sits above the paper's GPT-4
 call-correctness figure on our 31-dialogue slice with a different protocol. No
 SOTA claim; no product code changed this round; no npm publish.
+
+**第 303 轮消融（被否）：查询/删除必须传完整 datetime。** 第三版提示要求时间参数一律使用完整 `YYYY-MM-DD HH:MM:SS` 且不得沿用工具读回的 date-only 值：同 31 对话 `solved` **23/31 = 0.7419**（低于 v2 的 24/31）、命中 45/58、163 请求 / 439,135 tokens。Agent 把用户时间替换为午夜规范化值（`2023-03-21 00:00:00`），两处删除仍未命中，且 `AddReminder-level-1-1` 回落。按证据否决并回滚（`fb3164e`），v2 提示为基准基线。报告 `benchmarks/evidence/apibank-31-r3-rejected-deepseek-20261231.json`（SHA-256 `380e8cfb…`）。
+
+**第 303 轮补记（τ² 20 任务与公开榜单核对）**：τ² 20 任务 `meanReward` 0.75（15/20）、DB 16/20、动作 32/37、沟通 8/10，288 请求 / 1,582,472 tokens；5 处失败（任务 1/10/14/23/7）为政策-状态复杂度（支付拆分、升级重定价、转人工）与沟通口径，非 harness 缺陷。公开榜单（2026-12-31 核对，非自测）：τ²-bench 总榜 87.9%（Qwen3.5-397B-A17B）、airline 专榜 88%（ARTrinity）、DeepSeek 最佳 airline 83.5%（DeepSeek V4 Flash 0731）；BFCL v4 榜首 77.5%（Claude Opus 4.5）；API-Bank 论文 GPT-4 call correctness 63.66%。本轮两次付费 APIBank（v2 0.7742 保留 / v3 0.7419 回滚）与一次 τ² 20 任务，合计约 ¥3.0。

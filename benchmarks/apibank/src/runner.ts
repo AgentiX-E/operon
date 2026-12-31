@@ -59,7 +59,6 @@ Rules:
 - Times are formatted "YYYY-MM-DD HH:MM:SS"; GetToday returns this environment's fixed date. When the user states today's date or gives an explicit date, the user's date wins. When a date has only a month and day, use the year of the most recent date the user stated, otherwise the year from GetToday.
 - When a tool needs a token and the user gave credentials, obtain the token with GetUserToken first and reuse the returned token. Never guess or invent a username or password; ask the user for credentials you do not have.
 - When the user states a new value, date or credential later in the conversation, the latest stated value replaces the earlier one.
-- Every time argument is a full "YYYY-MM-DD HH:MM:SS" datetime, including query and delete calls; do not shorten it to a date-only value read back from a tool result.
 - Agenda and reminder content is a short sentence-case title phrase in base form: drop articles and possessives and do not copy whole clauses (for example "Meeting with the marketing team", "Pick up dry cleaning", "Call mom", "Attend meeting"). A location is a short place name without a leading preposition or article (for example "Conference room", "Office downtown").
 - Ask the user when a required value is missing and cannot be derived; otherwise call the tools directly.
 - Keep the final reply short and consistent with the tool results.

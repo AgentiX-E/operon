@@ -886,3 +886,15 @@ the numbers are not directly comparable.
 
 **Next.** One prompt pass for the delete-by-user-time miss and a small ablation;
 tau2 20-task failure audit for tasks 1/10/14/23; then the product and E2E track.
+
+**Round 303 ablation (rejected): full-datetime rule for query/delete.** A third
+prompt variant required every time argument to be a full `YYYY-MM-DD HH:MM:SS`
+datetime and forbade passing a date-only value read back from a tool result.
+Same 31 dialogues, run `52995201609`, commit `0c1b894a`: solved **23/31 = 0.7419**
+(vs 24/31 with v2), matched calls 45/58, extra calls 28, 163 requests / 439,135
+tokens. The agent replaced the user's time with a midnight-normalized datetime
+(`2023-03-21 00:00:00`) on both delete misses, and `AddReminder-level-1-1`
+regressed to a `GetToday`-derived date. The rule is rejected on evidence and the
+commit is reverted (`fb3164e`); the v2 prompt remains the harness baseline.
+Report `benchmarks/evidence/apibank-31-r3-rejected-deepseek-20261231.json`
+(SHA-256 `380e8cfb7eafa38dd98fa0d02b978a5f076eb3265f269821ba038d36da20d654`).
