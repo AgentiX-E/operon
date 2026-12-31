@@ -2,6 +2,9 @@
   "name": "@agentix-e/operon-browser",
   "version": "0.1.0",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AgentiX-E/operon.git",
@@ -16,6 +19,14 @@
     "node": ">=20"
   },
   "description": "Operon browser axis: the browser-side agent runtime that runs an Operon agent host in a normal browser tab or worker without CDP, with a near/far memory provider and a gateway delegate transport; the optional page-control capability (CDP and W3C WebDriver providers plus launchers) is exported from ./page-control.",
+  "keywords": [
+    "operon",
+    "agent-runtime",
+    "browser",
+    "webdriver",
+    "cdp",
+    "agent"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {

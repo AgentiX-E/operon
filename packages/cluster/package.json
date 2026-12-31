@@ -2,6 +2,9 @@
   "name": "@agentix-e/operon-cluster",
   "version": "0.1.0",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AgentiX-E/operon.git",
@@ -16,6 +19,13 @@
     "node": ">=20"
   },
   "description": "Operon cluster control plane: route table, RFC 9457 problems, five-key envelopes, PEP authorization, Idempotency-Key window, SSE resumption and injected port dispatch.",
+  "keywords": [
+    "operon",
+    "agent-runtime",
+    "cluster",
+    "mtls",
+    "distributed"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

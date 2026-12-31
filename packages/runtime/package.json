@@ -2,11 +2,22 @@
   "name": "@agentix-e/operon-runtime",
   "version": "0.1.0",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "engines": {
     "node": ">=20"
   },
   "description": "The Operon runtime: host-neutral composition root and the six internal engines (semantic kernel, agent kernel, skills, workflow, sandbox, gateway) behind one server entry and one browser-safe entry.",
+  "keywords": [
+    "operon",
+    "agent-runtime",
+    "agent",
+    "workflow",
+    "skills",
+    "sandbox"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

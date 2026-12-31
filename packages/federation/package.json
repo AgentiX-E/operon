@@ -2,6 +2,9 @@
   "name": "@agentix-e/operon-federation",
   "version": "0.1.0",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AgentiX-E/operon.git",
@@ -16,6 +19,13 @@
     "node": ">=20"
   },
   "description": "Operon federation assembly: home and mirror sites, immutable content references, read-only mirror replication, epoch-fenced promotion and cross-DC decision parity.",
+  "keywords": [
+    "operon",
+    "agent-runtime",
+    "federation",
+    "multi-cluster",
+    "agent"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {

@@ -2,6 +2,9 @@
   "name": "@agentix-e/operon-specs",
   "version": "0.1.0",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AgentiX-E/operon.git",
@@ -16,6 +19,13 @@
     "node": ">=20"
   },
   "description": "Shared contracts, closed vocabularies and pure deterministic validators for Operon. No I/O, no environment access.",
+  "keywords": [
+    "operon",
+    "contracts",
+    "specs",
+    "schema",
+    "agent-runtime"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

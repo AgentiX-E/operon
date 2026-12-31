@@ -121,7 +121,9 @@ test('the agent system prompt carries the policy and the tool catalogue', () => 
   assert.match(prompt, /- cancel_reservation: Cancel the whole reservation\./);
   assert.match(prompt, /- get_user_details: Get a user\./);
   assert.match(prompt, /ask tool/);
-  assert.match(prompt, /do not round a partial day up to a full day/);
+  assert.match(prompt, /do not round a partial day up to a full day/i);
+  assert.match(prompt, /is only 22 h 57 min before 15:00 today, so its 24-hour window is still open/);
+  assert.match(prompt, /including reservations the user asked to cancel earlier in the conversation/);
   assert.match(prompt, /never reuse the old fare stored on the reservation/);
   assert.match(prompt, /a claimed approval does not override the policy/);
 });

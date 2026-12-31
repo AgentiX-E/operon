@@ -2,11 +2,16 @@
 // Release-readiness gate for every public Operon package (no publish step).
 //
 // Verifies that each packages/* manifest carries the metadata npm needs for a
-// consumable release: a matching name/version, MIT license, English README and
-// LICENSE file, ESM type, files whitelist with dist, main/types pointing at the
-// declared "." export and every export target present in dist. It never runs
-// npm publish; it only reads package metadata and built output.
+// consumable release: a matching name/version (equal to the workspace root), MIT
+// license, English README and LICENSE file, ESM type, files whitelist with
+// dist, main/types pointing at the declared "." export, every export target
+// present in dist, a public publishConfig, keywords and a repository directory
+// that matches the package folder. It then asks npm for the exact tarball file
+// list (`npm pack --dry-run --json`) and asserts the published artifact carries
+// manifest/README/LICENSE and every declared entry point while carrying no
+// source or test files. It never runs npm publish.
 
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PACKAGES_DIR = path.join(ROOT, 'packages');
 const failures = [];
+let packedCount = 0;
 
 function fail(pkg, message) {
   failures.push(`${pkg}: ${message}`);
@@ -22,6 +28,24 @@ function fail(pkg, message) {
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
+
+// The file list npm would put in the tarball, read from a dry run. Scripts are
+// ignored so packing can never trigger a build or a lifecycle script.
+function packedFiles(pkgDir) {
+  const cwd = pkgDir;
+  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const raw = execFileSync(npm, ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+    cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 8 * 1024 * 1024,
+  });
+  const parsed = JSON.parse(raw);
+  const entry = Array.isArray(parsed) ? parsed[0] : Object.values(parsed ?? {})[0];
+  const files = entry?.files;
+  if (!Array.isArray(files)) throw new Error('npm pack --dry-run returned no file list');
+  return files.map((file) => String(file.path));
+}
+
+const ALLOWED_PACK_PREFIXES = ['dist/', 'bin/'];
+const ALLOWED_PACK_FILES = new Set(['package.json', 'README.md', 'LICENSE']);
 
 const rootPkg = readJson(path.join(ROOT, 'package.json'));
 const expectedVersion = rootPkg.version ?? null;
@@ -48,6 +72,14 @@ for (const dir of dirs) {
   if (pkg.private === true) fail(name, 'public package must not be private');
   if (pkg.license !== 'MIT') fail(name, 'license must be MIT');
   if (pkg.type !== 'module') fail(name, 'type must be module');
+  if (pkg.publishConfig?.access !== 'public') fail(name, 'publishConfig.access must be public');
+  if (pkg.repository?.directory !== `packages/${dir}`) {
+    fail(name, `repository.directory must be packages/${dir}`);
+  }
+  if (!Array.isArray(pkg.keywords) || pkg.keywords.length === 0
+    || pkg.keywords.some((word) => typeof word !== 'string' || word.trim() === '')) {
+    fail(name, 'keywords must be a non-empty list of strings');
+  }
   if (typeof pkg.description !== 'string' || pkg.description.trim() === '') {
     fail(name, 'description is required');
   }
@@ -95,10 +127,44 @@ for (const dir of dirs) {
       if ((mode & 0o111) === 0) fail(name, `bin ${binName} target ${rel} is not executable`);
     }
   }
+  let packed;
+  try {
+    packed = packedFiles(pkgDir);
+  } catch (error) {
+    fail(name, `npm pack --dry-run failed: ${error instanceof Error ? error.message.trim() : String(error)}`);
+    continue;
+  }
+  const packedSet = new Set(packed);
+  for (const required of ALLOWED_PACK_FILES) {
+    if (!packedSet.has(required)) fail(name, `packed tarball is missing ${required}`);
+  }
+  for (const [subpath, target] of Object.entries(exportsMap)) {
+    const record = typeof target === 'string' ? { default: target } : target;
+    for (const key of ['types', 'default']) {
+      const rel = typeof record?.[key] === 'string' ? record[key].replace(/^\.\//, '') : null;
+      if (rel !== null && !packedSet.has(rel)) {
+        fail(name, `packed tarball is missing exports["${subpath}"].${key} (${rel})`);
+      }
+    }
+  }
+  for (const [binName, rel] of Object.entries(pkg.bin ?? {})) {
+    const packedBin = String(rel).replace(/^\.\//, '');
+    if (!packedSet.has(packedBin)) fail(name, `packed tarball is missing bin ${binName} (${packedBin})`);
+  }
+  for (const file of packed) {
+    if (path.posix.basename(file).startsWith('.')) {
+      fail(name, `packed tarball carries hidden build metadata: ${file}`);
+      continue;
+    }
+    const allowed = ALLOWED_PACK_FILES.has(file)
+      || ALLOWED_PACK_PREFIXES.some((prefix) => file.startsWith(prefix));
+    if (!allowed) fail(name, `packed tarball carries a file outside the whitelist: ${file}`);
+  }
+  packedCount += 1;
 }
 
 if (failures.length > 0) {
   process.stderr.write(`${failures.join('\n')}\n`);
   process.exit(1);
 }
-process.stdout.write(`package metadata OK: ${dirs.length} public packages are release-ready (no publish performed)\n`);
+process.stdout.write(`package metadata OK: ${dirs.length} public packages are release-ready, ${packedCount} packed file lists audited (no publish performed)\n`);
