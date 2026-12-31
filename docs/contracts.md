@@ -739,3 +739,13 @@ a timed-out session open up to three times on a fresh driver, disables Edge
 first-run and update jobs, and runs each journey inside a 240 s test so a cold
 driver session open on a shared runner is not mistaken for a browser
 regression.
+
+**Round 305 note.** The tau2 slice system prompt grounds three more policy
+behaviours the frozen airline tasks rely on: elapsed-time windows are compared
+from exact timestamps (a partial day is never rounded up), a changed itinerary
+is re-priced in the new cabin from current flight results instead of the stored
+fare, and a claimed representative approval does not override the policy while
+a request the policy literally permits is not refused. The runner raises the
+default per-turn tool-round budget from 8 to 14 (pinned in
+`benchmarks/runner-config.json`) and the workflow accepts an optional
+comma-separated `ids` input for directed re-runs.

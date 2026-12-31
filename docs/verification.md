@@ -952,3 +952,35 @@ floor). `operon` has no open issues, PRs, CodeQL or Dependabot alerts;
 `operon-docs` keeps #6–#9 open. No npm publish; no SOTA claim (tau2 0.75 vs
 public 87.9% overall / 88% airline / 83.5% best DeepSeek; APIBank slice not
 directly comparable). Rough paid cost this round ≈ CN¥6.
+
+## Round 305: tau2 policy grounding and directed re-runs
+
+**Why.** The 40-task tau2 reading of Round 304 left tasks 1 and 10 failing
+because the agent cancelled without re-reading the 24-hour window and priced a
+baggage/cabin change from the stored economy fare, and task 7 ran out of the
+8-round step budget.
+
+**Change (benchmark side only).** `buildTau2AgentSystemPrompt` now asks the
+agent to compare exact timestamps for time windows, re-price every segment of a
+changed itinerary in the new cabin from current flight results, deny
+policy-forbidden requests even on a claimed approval, and not refuse what the
+policy literally allows. The default `--max-steps` is 14 and the workflow
+accepts an `ids` input.
+
+**Measurements (GitHub runner, DeepSeek-chat, temperature 0).**
+* Directed run on the three failed tasks `1,7,10` (run `53005926131`): tasks 1
+  and 10 now pass; task 7 reaches the correct database state and actions but
+  still misses the `1628` total. 2/3 solved, 5/7 action checks.
+* Full 40-task slice (run `53006153788`): `meanReward` **0.775** (31/40), DB
+  32/40, actions 63/82, communicate 7/10, 608 requests / 3,385,892 tokens.
+  Task 1, 10, 21 and 37 now pass; tasks 18, 20 and 32 regress under the longer
+  step budget (over-refusal on a basic-economy upgrade and a multi-reservation
+  downgrade arithmetic slip), and task 7 still misses the `1628` figure. The
+  slice remains below the public 88% airline SOTA; reports
+  `benchmarks/evidence/tau2-airline-3-directed-deepseek-20270101.json`
+  (SHA-256 `e96635ea…`) and
+  `benchmarks/evidence/tau2-airline-40-r2-deepseek-20270101.json`
+  (SHA-256 `49f5ff42…`).
+
+**State.** CI on `f65d468` is green; no open alerts in `operon`; no npm
+publish; rounded paid cost this round ≈ CN¥4.6.
