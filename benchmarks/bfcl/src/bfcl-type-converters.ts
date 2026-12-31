@@ -190,10 +190,51 @@ function parseJsValue(valueStr: string): unknown {
   return trimmed;
 }
 
+const JS_SPACE = /\s/;
+const JS_LINE_BREAK = /\r|\n|\u2028|\u2029/;
+
+function skipJsSpaces(code: string, start: number): number {
+  let index = start;
+  while (index < code.length && JS_SPACE.test(code[index]!)) index += 1;
+  return index;
+}
+
+// Upstream matches the two-dimensional shape with a lazy regex whose nested
+// repetition backtracks exponentially on hostile input. This scanner walks the
+// same `[[...], [...]]` and `new Array([...], [...])` grammar in one pass:
+// each inner array ends at its first `]` on the same line and elements are
+// comma separated. Well-formed inputs bind exactly like the upstream regex;
+// malformed inputs are rejected instead of being retried with backtracking.
+function matchJsTwoDimensional(code: string): string | null {
+  let index: number;
+  let closer: ']' | ')';
+  if (code.startsWith('[')) {
+    index = 1;
+    closer = ']';
+  } else {
+    const prefix = /^new\s+Array\(/.exec(code);
+    if (prefix === null) return null;
+    index = prefix[0].length;
+    closer = ')';
+  }
+  index = skipJsSpaces(code, index);
+  if (code[index] !== '[') return null;
+  for (;;) {
+    const innerClose = code.indexOf(']', index + 1);
+    if (innerClose === -1) return null;
+    if (JS_LINE_BREAK.test(code.slice(index + 1, innerClose))) return null;
+    index = skipJsSpaces(code, innerClose + 1);
+    if (code[index] === closer) return code.slice(0, index + 1);
+    if (code[index] !== ',') return null;
+    index = skipJsSpaces(code, index + 1);
+    if (code[index] !== '[') return null;
+  }
+}
+
 function parseJsArray(code: string, nestedType: string | null): unknown {
-  const twoDimensional = /^(?:\[\s*\[.*?\]\s*(?:,\s*\[.*?\]\s*)*\]|\bnew\s+Array\(\s*\[.*?\]\s*(?:,\s*\[.*?\]\s*)*\))/.exec(code);
+  const twoDimensional = matchJsTwoDimensional(code);
   if (twoDimensional !== null) {
-    const elementsStr = twoDimensional[0];
+    const elementsStr = twoDimensional;
     const innerArrays = [...elementsStr.matchAll(/\[(.*?)\]/g)].map((found) => found[1]!);
     return innerArrays.map((rawInner, index) => {
       let innerArrayStr = rawInner.trim();

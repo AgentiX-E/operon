@@ -190,6 +190,26 @@ test('jsTypeConverter matches the upstream converter test vectors', () => {
   assert.equal(jsTypeConverter('not a dict', 'dict'), 'not a dict');
 });
 
+test('jsTypeConverter scans two-dimensional arrays linearly', () => {
+  assert.deepEqual(
+    jsTypeConverter(' [ [ 1, 2 ], [ 3,   4], [5, 6]]', 'array', 'array'),
+    [[1, 2], [3, 4], [5, 6]],
+  );
+  assert.deepEqual(
+    jsTypeConverter('new  Array([1], [2, 3])', 'array', 'array'),
+    [[1], [2, 3]],
+  );
+  // Malformed shapes fall through to the one-dimensional path or stay strings.
+  assert.equal(jsTypeConverter('[[1, 2', 'array'), '[[1, 2');
+  assert.equal(jsTypeConverter('[["a\nb"]]', 'array'), '[["a\nb"]]');
+  assert.deepEqual(jsTypeConverter('[[1] x]', 'array'), ['[1']);
+  assert.deepEqual(jsTypeConverter('[[1], 2]', 'array'), ['[1']);
+  // A hostile near-match with thousands of inner elements stays one pass and
+  // falls through to the one-dimensional prefix match.
+  const hostile = `[${'[1], '.repeat(5000)}x`;
+  assert.deepEqual(jsTypeConverter(hostile, 'array'), ['[1']);
+});
+
 test('BFCL_CATEGORIES carries the language single-turn categories', () => {
   assert.deepEqual(BFCL_CATEGORIES, [
     'simple_python', 'simple_java', 'simple_javascript', 'multiple', 'parallel', 'parallel_multiple', 'irrelevance',
