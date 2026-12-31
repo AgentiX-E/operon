@@ -66,6 +66,11 @@ on:
         required: false
         default: 'false'
         type: string
+      rec_sum_cortex_ledger:
+        description: 'Harness-side host controller ablation arm for memory_rec_sum (true requires system_prompt @memory_rec_sum_cortex_ledger and a linked cortex-core: verbatim ledger + atomic facts + contradiction resolution + conditional memory_retrieve)'
+        required: false
+        default: 'false'
+        type: string
       tool_choice:
         description: 'Per-request tool_choice: auto, none, required (empty = client default)'
         required: false
@@ -170,9 +175,26 @@ jobs:
           SUMS
           (cd "$dir" && sha256sum -c SHA256SUMS)
 
+      - name: Check out cortex at the pinned commit (cortex ledger arm only)
+        if: ${{ inputs.rec_sum_cortex_ledger == 'true' }}
+        uses: actions/checkout@v4
+        with:
+          repository: AgentiX-E/cortex
+          ref: af1db14372310f3320f14a4760cdbd08f29bfb1b
+          path: cortex-src
+
+      - name: Build cortex-core (cortex ledger arm only)
+        if: ${{ inputs.rec_sum_cortex_ledger == 'true' }}
+        working-directory: cortex-src
+        run: |
+          npm install -g pnpm@9.15.0
+          pnpm install --frozen-lockfile
+          pnpm --filter @agentix-e/cortex-core build
+
       - name: Run budgeted BFCL agentic memory arm
         env:
           BFCL_ROOT: ${{ runner.temp }}/bfcl-agentic
+          OPERON_BFCL_CORTEX_CORE: ${{ github.workspace }}/cortex-src
           BFCL_MEMORY_BACKEND: ${{ inputs.backend }}
           BFCL_SCENARIOS: ${{ inputs.scenarios }}
           BFCL_LIMIT_PER_SCENARIO: ${{ inputs.limit_per_scenario }}
@@ -194,6 +216,7 @@ jobs:
           OPERON_BFCL_LEXICAL_RERANK: ${{ inputs.lexical_rerank }}
           OPERON_BFCL_KV_PACKING: ${{ inputs.kv_packing }}
           OPERON_BFCL_REC_SUM_PACKING: ${{ inputs.rec_sum_packing }}
+          OPERON_BFCL_REC_SUM_CORTEX_LEDGER: ${{ inputs.rec_sum_cortex_ledger }}
           OPERON_BFCL_KV_SEARCH_VALUES: ${{ inputs.kv_search_values }}
           OPERON_BFCL_KV_SEARCH_RANK: ${{ inputs.kv_search_rank }}
         run: node scripts/bfcl-agentic-benchmark.mjs --out bfcl-agentic-report.json

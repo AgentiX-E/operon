@@ -7,7 +7,7 @@ import {
   BFCL_AGENTIC_RUN_SCHEMA, BFCL_MEMORY_AGENT_SETTINGS, BFCL_MEMORY_INSTRUCTION_CORE_ARCHIVAL, BFCL_MEMORY_INSTRUCTION_UNIFIED, BFCL_MEMORY_PROTOCOL_PROMPT,
   BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_EXACT_FORMAT_PROMPT, BFCL_MEMORY_VECTOR_MANAGED_SCOPED_FORMAT_PROMPT, BFCL_MEMORY_KV_MANAGED_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_PROMPT, BFCL_MEMORY_KV_MANAGED_SEARCH_EXACT_PROMPT, BFCL_MEMORY_NO_CONTENT_MESSAGE, BFCL_MEMORY_SCENARIOS, BFCL_TOOL_DISCIPLINE_PROMPT,
   buildBfclMemorySystemPrompt, buildBfclMemorySystemPromptFor, evaluateBfclAgenticEntry, resolveBfclSystemPrompt, runBfclAgenticArm,
-  BFCL_MEMORY_REC_SUM_PROTOCOL_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_V2_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_V3_PROMPT, BFCL_MEMORY_REC_SUM_MANAGED_PROMPT, looksLikeToolCallLeak,
+  BFCL_MEMORY_REC_SUM_PROTOCOL_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_V2_PROMPT, BFCL_MEMORY_REC_SUM_LEDGER_V3_PROMPT, BFCL_MEMORY_REC_SUM_MANAGED_PROMPT, BFCL_MEMORY_REC_SUM_CORTEX_LEDGER_PROMPT, looksLikeToolCallLeak,
 } from '../dist/index.js';
 
 const isInput = (error: unknown): boolean =>
@@ -950,6 +950,54 @@ test('runBfclAgenticArm compacts host-managed rec-sum memory through the chat cl
 test('runBfclAgenticArm rejects a non-boolean recSumPacking option', async () => {
   await assert.rejects(
     runBfclAgenticArm({ client: stubClient, items: [scored()], recSumPacking: 'yes' }),
+    isInput,
+  );
+});
+
+test('runBfclAgenticArm drives the host cortex ledger arm and resolves memory_retrieve from host state', async () => {
+  assert.equal(
+    resolveBfclSystemPrompt('@memory_rec_sum_cortex_ledger'),
+    BFCL_MEMORY_REC_SUM_CORTEX_LEDGER_PROMPT,
+  );
+  const { client, requests } = clientFrom([
+    toolCall('memory_retrieve', {}),
+    contentOnly('{"answer": "Michael", "context": "ledger"}'),
+    toolCall('memory_retrieve', {}),
+    contentOnly('{"answer": "Michael", "context": "ledger"}'),
+  ]);
+  const report = await runBfclAgenticArm({
+    client,
+    items: [
+      prereq({ id: 'memory_rec_sum_prereq_1-customer-0', question: userTurn('My name is Michael.') }),
+      scored(),
+    ],
+    limitPerScenario: 1,
+    systemPrompt: BFCL_MEMORY_REC_SUM_CORTEX_LEDGER_PROMPT,
+    recSumCortexLedger: true,
+  });
+  assert.equal(report.prereq.completed, 1);
+  assert.equal(report.passed, 1);
+  const retrieveResult = requests[1]!.messages.at(-1)!.content!;
+  assert.ok(retrieveResult.includes('CURRENT FACTS:'));
+  assert.ok(retrieveResult.includes('- name: Michael'));
+  const scoredPrompt = requests[2]!.messages[0]!.content!;
+  assert.ok(scoredPrompt.includes(BFCL_MEMORY_REC_SUM_CORTEX_LEDGER_PROMPT));
+  assert.ok(scoredPrompt.includes('- name: Michael'));
+});
+
+test('runBfclAgenticArm rejects malformed cortex ledger options', async () => {
+  await assert.rejects(
+    runBfclAgenticArm({ client: stubClient, items: [scored()], recSumCortexLedger: 'yes' }),
+    isInput,
+  );
+  await assert.rejects(
+    runBfclAgenticArm({
+      client: stubClient, items: [scored()], recSumPacking: true, recSumCortexLedger: true,
+    }),
+    isInput,
+  );
+  await assert.rejects(
+    runBfclAgenticArm({ client: stubClient, items: [scored()], cortexAlgorithm: 5 }),
     isInput,
   );
 });

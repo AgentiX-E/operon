@@ -259,6 +259,35 @@ if (recSumManagedPromptSelected && backendName !== 'memory_rec_sum') {
   console.error('system_prompt @memory_rec_sum_managed requires backend memory_rec_sum');
   process.exit(2);
 }
+const rawRecSumCortexLedger = option('--rec-sum-cortex-ledger', process.env.OPERON_BFCL_REC_SUM_CORTEX_LEDGER ?? 'false').trim();
+if (rawRecSumCortexLedger !== 'true' && rawRecSumCortexLedger !== 'false') {
+  console.error('--rec-sum-cortex-ledger must be true or false');
+  process.exit(2);
+}
+const recSumCortexLedger = rawRecSumCortexLedger === 'true';
+const recSumCortexLedgerPromptSelected = systemPrompt === bfcl.BFCL_MEMORY_REC_SUM_CORTEX_LEDGER_PROMPT;
+if (recSumCortexLedger !== recSumCortexLedgerPromptSelected) {
+  console.error('rec-sum cortex ledger must be enabled exactly when system_prompt is @memory_rec_sum_cortex_ledger');
+  process.exit(2);
+}
+if (recSumCortexLedger && recSumPacking) {
+  console.error('rec-sum cortex ledger and rec-sum packing are mutually exclusive');
+  process.exit(2);
+}
+if (recSumCortexLedgerPromptSelected && backendName !== 'memory_rec_sum') {
+  console.error('system_prompt @memory_rec_sum_cortex_ledger requires backend memory_rec_sum');
+  process.exit(2);
+}
+let cortexAlgorithm = null;
+let cortexAlgorithmSource = 'builtin';
+const cortexCoreRoot = (process.env.OPERON_BFCL_CORTEX_CORE ?? '').trim();
+if (recSumCortexLedger && cortexCoreRoot !== '') {
+  const cortexModule = await import(
+    pathToFileURL(path.join(cortexCoreRoot, 'packages', 'cortex-core', 'dist', 'index.js')).href,
+  );
+  cortexAlgorithm = bfcl.cortexLedgerAlgorithmFrom(cortexModule);
+  cortexAlgorithmSource = 'cortex-core';
+}
 const rawKvSearchValues = option('--kv-search-values', process.env.OPERON_BFCL_KV_SEARCH_VALUES ?? 'false').trim();
 if (rawKvSearchValues !== 'true' && rawKvSearchValues !== 'false') {
   console.error('--kv-search-values must be true or false');
@@ -381,6 +410,8 @@ const config = {
   vectorPacking,
   kvPacking,
   recSumPacking,
+  recSumCortexLedger,
+  cortexAlgorithmSource,
   kvSearchValues,
   kvSearchRank,
   lexicalRerank,
@@ -435,6 +466,8 @@ if (apiKey.trim() === '') {
     vectorPacking,
     kvPacking,
     recSumPacking,
+    recSumCortexLedger,
+    ...(cortexAlgorithm === null ? {} : { cortexAlgorithm }),
     kvSearchValues,
     kvSearchRank,
     lexicalRerank,

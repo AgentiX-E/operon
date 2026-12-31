@@ -37,6 +37,8 @@ import { createBfclWorld } from './bfcl-exec.js';
 import { createBfclManagedArchivalPacker } from './bfcl-vector-packing.js';
 import { createBfclManagedKvPacker } from './bfcl-kv-packing.js';
 import { createBfclManagedRecSumWriter, buildBfclRecSumCompactPrompt } from './bfcl-rec-sum-packing.js';
+import { createBfclCortexRecSumLedger } from './bfcl-rec-sum-cortex-ledger.js';
+import type { BfclCortexLedgerAlgorithm } from './bfcl-rec-sum-cortex-ledger.js';
 import { createBfclKvSearchValues } from './bfcl-kv-search.js';
 import { createBfclLexicalReranker } from './bfcl-vector-retrieval.js';
 import type { BfclManagedArchivalStore } from './bfcl-vector-packing.js';
@@ -258,6 +260,29 @@ export const BFCL_MEMORY_REC_SUM_MANAGED_PROMPT = 'Memory protocol for the recur
   + '3. Answer questions about the user with the exact recorded value (name, number, date, place or '
   + 'phrase) taken from the memory text. Follow any output format the question requires (for example '
   + 'HH:MM AM/PM). Say "I do not know" only when the memory does not contain the value.\n'
+  + '4. Your final message to the user must be the answer in the required '
+  + "{'answer': ..., 'context': ...} format; never send a raw tool call or a JSON object as your final message.\n";
+
+/**
+ * Protocol for the recursive-summarization backend with the host-side cortex
+ * fact ledger (`recSumCortexLedger`): the host records every message verbatim
+ * and answers `memory_retrieve` with a query-conditioned view (current fact
+ * table plus relevant verbatim quotes) built from a hard-budgeted ledger.
+ */
+export const BFCL_MEMORY_REC_SUM_CORTEX_LEDGER_PROMPT = 'Memory protocol for the recursive-summarization memory backend (host fact ledger; follow strictly):\n'
+  + '1. The host owns and maintains your one persistent memory (at most 10000 characters). It '
+  + 'records every message you receive verbatim, de-duplicates it and keeps a current fact table '
+  + 'plus the original sentences. memory_append, memory_update, memory_replace and memory_clear are '
+  + 'acknowledged without changing the memory; do not call them.\n'
+  + '2. Before answering a question about the user, call memory_retrieve() once. It returns the '
+  + 'current fact table first and then the verbatim quotes whose words match your latest message, '
+  + 'within the 10000-character limit. If the first retrieve does not contain the value, call '
+  + 'memory_retrieve() once more after restating the missing entity in a short message.\n'
+  + '3. Answer with the exact recorded value (name, number, date, time, amount, place, label or '
+  + 'phrase) taken from the retrieved text, keeping its spelling and number format; convert only '
+  + 'the output format the question asks for (for example HH:MM AM/PM). Prefer the newest corrected '
+  + 'value in the fact table over an older quote. Say "I do not know" only when neither retrieve '
+  + 'contains the value.\n'
   + '4. Your final message to the user must be the answer in the required '
   + "{'answer': ..., 'context': ...} format; never send a raw tool call or a JSON object as your final message.\n";
 
@@ -542,6 +567,7 @@ export function resolveBfclSystemPrompt(raw: string): string | null {
   if (raw === '@memory_rec_sum_ledger_v2') return BFCL_MEMORY_REC_SUM_LEDGER_V2_PROMPT;
   if (raw === '@memory_rec_sum_ledger_v3') return BFCL_MEMORY_REC_SUM_LEDGER_V3_PROMPT;
   if (raw === '@memory_rec_sum_managed') return BFCL_MEMORY_REC_SUM_MANAGED_PROMPT;
+  if (raw === '@memory_rec_sum_cortex_ledger') return BFCL_MEMORY_REC_SUM_CORTEX_LEDGER_PROMPT;
   return raw.trim() === '' ? null : raw;
 }
 
@@ -581,6 +607,8 @@ interface AgenticRunConfig {
   vectorPacking: boolean;
   kvPacking: boolean;
   recSumPacking: boolean;
+  recSumCortexLedger: boolean;
+  cortexAlgorithm: Partial<BfclCortexLedgerAlgorithm> | null;
   kvSearchValues: boolean;
   kvSearchRank: BfclKvSearchRank;
   lexicalRerank: BfclLexicalRerankMode | null;
@@ -1049,6 +1077,18 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
   if (typeof rawRecSumPacking !== 'boolean') {
     throw inputError('recSumPacking must be a boolean');
   }
+  const rawRecSumCortexLedger = options.recSumCortexLedger === undefined ? false : options.recSumCortexLedger;
+  if (typeof rawRecSumCortexLedger !== 'boolean') {
+    throw inputError('recSumCortexLedger must be a boolean');
+  }
+  if (rawRecSumCortexLedger && rawRecSumPacking) {
+    throw inputError('recSumCortexLedger and recSumPacking are mutually exclusive');
+  }
+  const rawCortexAlgorithm = options.cortexAlgorithm === undefined || options.cortexAlgorithm === null
+    ? null : options.cortexAlgorithm;
+  if (rawCortexAlgorithm !== null && !isObject(rawCortexAlgorithm)) {
+    throw inputError('cortexAlgorithm must be an object or null');
+  }
   const rawKvSearchValues = options.kvSearchValues === undefined ? false : options.kvSearchValues;
   if (typeof rawKvSearchValues !== 'boolean') {
     throw inputError('kvSearchValues must be a boolean');
@@ -1088,6 +1128,8 @@ function validateOptions(options: Record<string, unknown>): AgenticRunConfig {
     vectorPacking: rawVectorPacking,
     kvPacking: rawKvPacking,
     recSumPacking: rawRecSumPacking,
+    recSumCortexLedger: rawRecSumCortexLedger,
+    cortexAlgorithm: rawCortexAlgorithm as Partial<BfclCortexLedgerAlgorithm> | null,
     kvSearchValues: rawKvSearchValues,
     kvSearchRank: rawKvSearchRank,
     lexicalRerank,
@@ -1318,6 +1360,12 @@ async function runEpisode(
         compact: (text, targetChars) => compactRecSumMemory(config.client, text, targetChars),
       })
     : null;
+  const recSumLedger = config.recSumCortexLedger && category === 'memory_rec_sum'
+    ? createBfclCortexRecSumLedger({
+        store: world.instances['MemoryAPI_rec_sum'] as unknown as BfclManagedRecSumStore,
+        ...(config.cortexAlgorithm === null ? {} : { algorithm: config.cortexAlgorithm }),
+      })
+    : null;
   const kvSearch = config.kvSearchValues && category === 'memory_kv'
     ? createBfclKvSearchValues({
         store: world.instances['MemoryAPI_kv'] as unknown as BfclKvSearchStore,
@@ -1345,6 +1393,11 @@ async function runEpisode(
         if (message.role === 'user') await recSumWriter.absorb(message.content);
       }
     }
+    if (recSumLedger !== null) {
+      for (const message of turnMessages) {
+        if (message.role === 'user') recSumLedger.absorb(message.content, 'user');
+      }
+    }
     messages.push(...turnMessages as ToolCallMessage[]);
     const steps: RecordedStep[] = [];
     let count = 0;
@@ -1356,6 +1409,7 @@ async function runEpisode(
       const step = recordedStep(calls, content);
       steps.push(step);
       messages.push(assistantMessage(calls, content, reasoningContent, config.replayReasoning));
+      if (recSumLedger !== null && content !== null) recSumLedger.absorb(content, 'assistant');
       if (calls.length === 0 && leakRetries < 1 && content !== null && looksLikeToolCallLeak(content)) {
         leakRetries += 1;
         count += 1;
@@ -1386,6 +1440,7 @@ async function runEpisode(
       const results: string[] = [];
       for (const callString of callStrings) {
         let intercepted: string | null = recSumWriter === null ? null : recSumWriter.handle(callString);
+        if (intercepted === null && recSumLedger !== null) intercepted = recSumLedger.handle(callString);
         if (intercepted === null && packer !== null) {
           try {
             intercepted = await packer.handle(callString);
