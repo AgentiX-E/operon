@@ -111,6 +111,8 @@ test('the agent prompt lists every operation with its parameters', () => {
   assert.match(prompt, /use the year of the most recent date the user stated/);
   assert.match(prompt, /latest stated value replaces the earlier one/);
   assert.match(prompt, /short sentence-case title phrase in base form/);
+  assert.match(prompt, /do not pass a date-only string returned by a query tool/);
+  assert.match(prompt, /set the alarm with AddAlarm at that reminder time/);
 });
 
 test('budget helpers and error classification', () => {
