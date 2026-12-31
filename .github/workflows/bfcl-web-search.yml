@@ -131,6 +131,11 @@ on:
         required: false
         default: 'false'
         type: string
+      grounded_finalize:
+        description: 'Ablation switch: one tool-free grounded finalization request that writes the answer from a bounded evidence ledger of the retrieved search results and page excerpts (true/false)'
+        required: false
+        default: 'false'
+        type: string
       search_engines:
         description: 'Comma-separated SearXNG engines queried independently and fused by RRF (empty uses the preflight-selected single engine)'
         required: false
@@ -143,7 +148,7 @@ permissions:
 concurrency:
   # Identical configurations queue behind each other; different ablation
   # settings run in parallel because each runner owns its SearXNG container.
-  group: bfcl-web-search-${{ inputs.categories }}-${{ inputs.limit }}-${{ inputs.search_engines }}-${{ inputs.polite_fetch }}-${{ inputs.budget_finalize }}-${{ inputs.first_step_required }}
+  group: bfcl-web-search-${{ inputs.categories }}-${{ inputs.limit }}-${{ inputs.search_engines }}-${{ inputs.polite_fetch }}-${{ inputs.budget_finalize }}-${{ inputs.first_step_required }}-${{ inputs.grounded_finalize }}
   cancel-in-progress: false
 
 jobs:
@@ -291,6 +296,7 @@ jobs:
           OPERON_WEB_SEARCH_BUDGET_FINALIZE: ${{ inputs.budget_finalize }}
           OPERON_WEB_SEARCH_POLITE_FETCH: ${{ inputs.polite_fetch }}
           OPERON_WEB_SEARCH_FIRST_STEP_REQUIRED: ${{ inputs.first_step_required }}
+          OPERON_WEB_SEARCH_GROUNDED_FINALIZE: ${{ inputs.grounded_finalize }}
           OPERON_WEB_SEARCH_ENGINES: ${{ inputs.search_engines }}
           OPERON_SEARXNG_ENGINE: ${{ steps.preflight.outputs.engine }}
         run: node scripts/bfcl-web-search-benchmark.mjs --out bfcl-web-search-report.json
@@ -307,7 +313,7 @@ jobs:
             const report = JSON.parse(fs.readFileSync('bfcl-web-search-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; max_content_chars ${cfg.maxContentChars}; fetch_cache ${cfg.fetchCache}; fetch_url_normalization ${cfg.fetchUrlNormalization}; fetch_retries ${cfg.fetchRetries}; fetch_retry_delay_ms ${cfg.fetchRetryDelayMs}; trace_failures ${cfg.traceFailures}; fetch_discipline ${cfg.fetchDiscipline}; finalize_nudge ${cfg.finalizeNudge}; budget_finalize ${cfg.budgetFinalize}; polite_fetch ${cfg.politeFetch}; first_step_required ${cfg.firstStepRequired}; search_engines ${cfg.searchEngines === null ? 'preflight' : cfg.searchEngines.join('+')}; searxng ${cfg.searxngUrl} engine ${cfg.searchEngine}; response format prompt SHA-256 ${cfg.responseFormatPromptSha256}`, '');
+              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries}/${cfg.baseDelayMs}/${cfg.maxDelayMs}; steps ${cfg.maxSteps}; max_content_chars ${cfg.maxContentChars}; fetch_cache ${cfg.fetchCache}; fetch_url_normalization ${cfg.fetchUrlNormalization}; fetch_retries ${cfg.fetchRetries}; fetch_retry_delay_ms ${cfg.fetchRetryDelayMs}; trace_failures ${cfg.traceFailures}; fetch_discipline ${cfg.fetchDiscipline}; finalize_nudge ${cfg.finalizeNudge}; budget_finalize ${cfg.budgetFinalize}; polite_fetch ${cfg.politeFetch}; first_step_required ${cfg.firstStepRequired}; grounded_finalize ${cfg.groundedFinalize} (verified ${Object.values(report.arms ?? {}).reduce((total, c) => total + (c.verified ?? 0), 0)}); search_engines ${cfg.searchEngines === null ? 'preflight' : cfg.searchEngines.join('+')}; searxng ${cfg.searxngUrl} engine ${cfg.searchEngine}; response format prompt SHA-256 ${cfg.responseFormatPromptSha256}`, '');
             if (report.arms) {
               const fmt = (obj) => Object.entries(obj ?? {}).filter(([, v]) => v > 0).map(([k, v]) => `${k}×${v}`).join(', ') || '—';
               lines.push('| category | total | attempted | passed | failed | notRun | accuracy | steps | tool calls | searches | cache hits | fetches | fetch cache hits | normalized cache hits | tool errors | finalized | finalize refused | error types |',

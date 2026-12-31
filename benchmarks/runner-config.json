@@ -220,6 +220,7 @@
       "budget_finalize": "true",
       "polite_fetch": "true",
       "first_step_required": "false",
+      "grounded_finalize": "false",
       "search_engines": "startpage,mojeek,yahoo"
     },
     "browser-tasks.yml": {

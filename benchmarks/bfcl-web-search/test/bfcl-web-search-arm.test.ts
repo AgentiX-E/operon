@@ -5,9 +5,9 @@ const { API_SKILL_ERRORS } = __skills;
 import { resultString } from '../../bfcl/dist/index.js';
 import {
   BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT, BFCL_WEB_SEARCH_ARM_SCHEMA, BFCL_WEB_SEARCH_FETCH_DISCIPLINE_PROMPT,
-  BFCL_WEB_SEARCH_FINALIZE_NUDGE_PROMPT, BFCL_WEB_SEARCH_MAX_STEPS, BFCL_WEB_SEARCH_TOOL_ERROR_KINDS,
-  buildBfclWebSearchItems, checkAgenticAnswer, createBfclWebSearchPorts,
-  classifyToolError, runBfclWebSearchArm, standardizeAgenticAnswer,
+  BFCL_WEB_SEARCH_FINALIZE_NUDGE_PROMPT, BFCL_WEB_SEARCH_GROUNDED_FINALIZE_PROMPT, BFCL_WEB_SEARCH_MAX_STEPS,
+  BFCL_WEB_SEARCH_TOOL_ERROR_KINDS, buildBfclGroundedFinalizeMessage, buildBfclWebSearchItems,
+  checkAgenticAnswer, createBfclWebSearchPorts, classifyToolError, runBfclWebSearchArm, standardizeAgenticAnswer,
 } from '../dist/bfcl-web-search-arm.js';
 
 const zeroToolErrorKinds = {
@@ -744,4 +744,83 @@ test('budgetFinalize and firstStepRequired reject non-boolean options', async ()
       /firstStepRequired must be a boolean/,
     );
   }
+});
+
+
+test('groundedFinalize validates its boolean option and composes the finalization message', async () => {
+  for (const value of ['true', 1, null]) {
+    await assert.rejects(
+      runBfclWebSearchArm({
+        client: fakeClient([]), executor: fakeExecutor(), items: [item()], groundedFinalize: value,
+      }),
+      /groundedFinalize must be a boolean/,
+    );
+  }
+  const empty = buildBfclGroundedFinalizeMessage('', null);
+  assert.ok(empty.startsWith(BFCL_WEB_SEARCH_GROUNDED_FINALIZE_PROMPT));
+  assert.ok(empty.includes('EVIDENCE LEDGER\n(no evidence was collected)'));
+  assert.ok(empty.includes('DRAFT ANSWER\n(no draft answer yet)'));
+  const withDraft = buildBfclGroundedFinalizeMessage('[1] excerpt', "  {'answer': 'x'}  ");
+  assert.ok(withDraft.includes('EVIDENCE LEDGER\n[1] excerpt'));
+  assert.ok(withDraft.includes("DRAFT ANSWER\n{'answer': 'x'}"));
+  const report = await runBfclWebSearchArm({
+    client: fakeClient([{ calls: [], content: '42' }]), executor: fakeExecutor(), items: [item()],
+  });
+  assert.equal(report.groundedFinalize, false);
+  assert.equal(report.verified, 0);
+});
+
+test('groundedFinalize verifies the draft against the evidence ledger and scores the verified answer', async () => {
+  const client = fakeClient([
+    { content: null, calls: [{ id: 'c1', name: 'search_engine_query', arguments: { keywords: 'answer' } }] },
+    { content: "{'answer': 'wrong', 'context': 'draft'}" },
+    { content: "{'answer': 'Zhang Yiming', 'context': 'from ledger'}" },
+  ]);
+  const executor = fakeExecutor([
+    resultString([{ title: 'Ans', href: 'https://a.test', body: 'Zhang Yiming leads' }]),
+  ]);
+  const report = await runBfclWebSearchArm({
+    client, executor, items: [item({ groundTruth: ['Zhang Yiming'] })], groundedFinalize: true,
+  });
+  assert.equal(report.passed, 1);
+  assert.equal(report.failed, 0);
+  assert.equal(report.groundedFinalize, true);
+  assert.equal(report.verified, 1);
+  assert.equal(client.requests.length, 3);
+  assert.deepEqual(client.requests[2]!.tools, []);
+  const verify = client.requests[2]!.messages.at(-1) as Record<string, unknown>;
+  assert.equal(verify.role, 'user');
+  assert.match(String(verify.content), /EVIDENCE LEDGER\n\[1\] Ans — https:\/\/a\.test — Zhang Yiming leads/);
+  assert.match(String(verify.content), /DRAFT ANSWER\n\{'answer': 'wrong'/);
+});
+
+test('groundedFinalize keeps the draft when the verification request returns no content', async () => {
+  const client = fakeClient([
+    { content: null, calls: [{ id: 'c1', name: 'fetch_url_content', arguments: { url: 'https://x.test' } }] },
+    { content: "{'answer': '42', 'context': 'c'}" },
+    { content: '   ' },
+  ]);
+  const report = await runBfclWebSearchArm({
+    client, executor: fakeExecutor([resultString({ content: 'page' })]), items: [item()],
+    groundedFinalize: true,
+  });
+  assert.equal(report.passed, 1);
+  assert.equal(report.verified, 1);
+  assert.equal(client.requests.length, 3);
+});
+
+test('groundedFinalize replaces the budget finalize guidance with the evidence ledger message', async () => {
+  const call = { calls: [{ name: 'fetch_url_content', arguments: { url: 'https://x.test' } }] };
+  const client = fakeClient([call, { calls: [], content: "{'answer': '42', 'context': 'c'}" }]);
+  const report = await runBfclWebSearchArm({
+    client, executor: fakeExecutor([resultString({ content: 'page about 42' })]), items: [item()],
+    maxSteps: 1, budgetFinalize: true, groundedFinalize: true,
+  });
+  assert.equal(report.passed, 1);
+  assert.equal(report.finalized, 1);
+  assert.equal(report.verified, 1);
+  assert.equal(client.requests.length, 2);
+  const last = client.requests[1]!.messages.at(-1) as Record<string, unknown>;
+  assert.match(String(last.content), /EVIDENCE LEDGER\n\[1\] https:\/\/x\.test — page about 42/);
+  assert.match(String(last.content), /\(no draft answer yet\)/);
 });

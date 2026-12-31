@@ -155,6 +155,10 @@ const firstStepRequired = boolFlag(
   '--first-step-required',
   option('--first-step-required', process.env.OPERON_WEB_SEARCH_FIRST_STEP_REQUIRED ?? '0'),
 );
+const groundedFinalize = boolFlag(
+  '--grounded-finalize',
+  option('--grounded-finalize', process.env.OPERON_WEB_SEARCH_GROUNDED_FINALIZE ?? '0'),
+);
 const searchEngines = (option('--search-engines', process.env.OPERON_WEB_SEARCH_ENGINES ?? '') ?? '')
   .split(',').map((name) => name.trim()).filter((name) => name !== '');
 const apiKey = process.env.DEEPSEEK_API_KEY ?? '';
@@ -196,9 +200,11 @@ const config = {
   budgetFinalize,
   politeFetch,
   firstStepRequired,
+  groundedFinalize,
   searchEngines: searchEngines.length === 0 ? null : searchEngines,
   fetchUserAgent: politeFetch ? POLITE_USER_AGENT : null,
   responseFormatPromptSha256: createHash('sha256').update(arm.BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT).digest('hex'),
+  groundedFinalizePromptSha256: createHash('sha256').update(arm.BFCL_WEB_SEARCH_GROUNDED_FINALIZE_PROMPT).digest('hex'),
   tools: names,
 };
 
@@ -254,6 +260,7 @@ if (missing.length > 0) {
     });
     const armReport = await arm.runBfclWebSearchArm({
       client, items, executor, maxSteps, traceFailures, finalizeNudge, budgetFinalize, firstStepRequired,
+      groundedFinalize,
     });
     arms[category] = armReport;
     attempted += armReport.attempted;

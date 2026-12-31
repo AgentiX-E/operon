@@ -20,6 +20,7 @@ const { BehaviorLog, createAgent, createFinalizePolicy, FINALIZE_ANSWER_GUIDANCE
 type LoopState = __agent.LoopState;
 
 import { decodeBfclModelStep, evaluateBfclAgentic, resultString, standardizeAgenticText } from '../../bfcl/dist/index.js';
+import { createBfclEvidenceLedger } from './bfcl-web-search-ledger.js';
 
 const isObject = (value: unknown): value is Record<string, unknown> => (
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -61,6 +62,25 @@ export const BFCL_WEB_SEARCH_FETCH_DISCIPLINE_PROMPT = 'Tool guidance: when fetc
   + '(for example HTTP 403 or 429), that site is blocking automated reads; do not retry the same URL or other pages on the '
   + 'same site. Prefer sources that load successfully, do not repeat an identical search_engine_query, and answer as soon '
   + 'as you have enough evidence.';
+
+/**
+ * Harness-side grounded-finalization protocol (`grounded_finalize` ablation):
+ * one tool-free request is asked to write the final answer from the evidence
+ * ledger of everything the item already retrieved. It never sees ground truth.
+ */
+export const BFCL_WEB_SEARCH_GROUNDED_FINALIZE_PROMPT = 'Before you finalize, check your answer against the evidence '
+  + 'ledger below, which holds the most relevant excerpts from the search results and pages you retrieved for this '
+  + 'question. Write the final answer now in the required format and follow these rules for the answer field: give only '
+  + 'the direct value or the full name exactly as the evidence spells it; keep aliases, translations and explanations in '
+  + 'the context field instead of parentheses inside the answer field; trust the cited evidence over prior knowledge; '
+  + 'and if the evidence supports a reasonable answer, give that answer instead of "I do not know".';
+
+/** Compose the grounded-finalization user message from a ledger and a draft. */
+export function buildBfclGroundedFinalizeMessage(ledgerText: string, draft: string | null): string {
+  const evidence = ledgerText === '' ? '(no evidence was collected)' : ledgerText;
+  const answer = draft !== null && draft.trim() !== '' ? draft.trim() : '(no draft answer yet)';
+  return `${BFCL_WEB_SEARCH_GROUNDED_FINALIZE_PROMPT}\n\nEVIDENCE LEDGER\n${evidence}\n\nDRAFT ANSWER\n${answer}`;
+}
 
 /** Upstream `ADDITIONAL_SYSTEM_PROMPT_FOR_AGENTIC_RESPONSE_FORMAT` verbatim. */
 export const BFCL_AGENTIC_RESPONSE_FORMAT_PROMPT = 'For your final answer to the user, you must respond in this format: '
@@ -158,6 +178,10 @@ export interface BfclWebSearchArmReport {
   budgetFinalize: boolean;
   /** Whether the first request forced a tool call (`tool_choice: required`). */
   firstStepRequired: boolean;
+  /** Whether the evidence-ledger finalization protocol was enabled (ablation switch). */
+  groundedFinalize: boolean;
+  /** Items that received the grounded tool-free finalization request. */
+  verified: number;
   /** Items whose final answer came from the budget-finalization request. */
   finalized: number;
   /** Budget-finalization requests that returned no content. */
@@ -396,6 +420,8 @@ interface ItemOutcome {
   lastToolError: string | null;
   trace: BfclWebSearchTraceEntry[] | null;
   endedBy: BfclWebSearchEndReason;
+  /** Whether the item received the grounded tool-free finalization request. */
+  verified: boolean;
 }
 
 interface RunItemOptions {
@@ -404,6 +430,7 @@ interface RunItemOptions {
   finalizeNudge: boolean;
   budgetFinalize: boolean;
   firstStepRequired: boolean;
+  groundedFinalize: boolean;
 }
 
 /**
@@ -432,8 +459,11 @@ async function runItem(
   executor: BfclWebSearchToolExecutor,
   options: RunItemOptions,
 ): Promise<ItemOutcome> {
-  const { maxSteps, traceFailures, finalizeNudge, budgetFinalize, firstStepRequired } = options;
+  const { maxSteps, traceFailures, finalizeNudge, budgetFinalize, firstStepRequired, groundedFinalize } = options;
   const messages: BfclWebSearchMessage[] = item.question.map((entry) => ({ ...entry }));
+  const questionText = [...item.question].reverse().find((entry) => entry.role === 'user')?.content ?? '';
+  const ledger = groundedFinalize ? createBfclEvidenceLedger({ question: questionText }) : null;
+  let verified = false;
   let steps = 0;
   let toolCalls = 0;
   let executed = 0;
@@ -484,6 +514,7 @@ async function runItem(
       lastToolError,
       trace: traceFailures ? trace : null,
       endedBy,
+      verified,
     };
   };
   const makeAssistant = (calls: readonly unknown[], content: string | null, reasoning: string | null) => (
@@ -491,7 +522,13 @@ async function runItem(
   );
   for (;;) {
     if (finalizePolicy !== null && finalizePolicy.shouldFinalize(executed)) {
-      messages.push({ role: 'user', content: FINALIZE_ANSWER_GUIDANCE });
+      messages.push({
+        role: 'user',
+        content: ledger === null
+          ? FINALIZE_ANSWER_GUIDANCE
+          : buildBfclGroundedFinalizeMessage(ledger.render(), null),
+      });
+      if (ledger !== null) verified = true;
       const finalResponse = normalizeResponse(await client.call({
         messages: messages.map((entry) => ({ ...entry })), tools: [],
       }));
@@ -512,6 +549,7 @@ async function runItem(
           lastToolError,
           trace: traceFailures ? trace : null,
           endedBy: 'finalize_refused',
+          verified,
         };
       }
       return finishWithAnswer(finalContent, 'budget_finalize');
@@ -528,7 +566,20 @@ async function runItem(
     steps += 1;
     messages.push(assistantMessage(calls, content, reasoningContent));
     if (calls.length === 0) {
-      return finishWithAnswer(content ?? '', 'answer');
+      let finalContent = content ?? '';
+      if (ledger !== null) {
+        verified = true;
+        const verify = normalizeResponse(await client.call({
+          messages: [
+            ...messages,
+            { role: 'user', content: buildBfclGroundedFinalizeMessage(ledger.render(), content) },
+          ],
+          tools: [],
+        }));
+        steps += 1;
+        if (verify.content !== null && verify.content.trim() !== '') finalContent = verify.content;
+      }
+      return finishWithAnswer(finalContent, 'answer');
     }
     const roundTools = calls.map((call) => callName(call));
     const roundStep = {
@@ -559,6 +610,7 @@ async function runItem(
       } else {
         const errorText = toolErrorText(result);
         if (errorText !== null) recordToolError(errorText);
+        else ledger?.observe(name, argText, result);
         contentText = result;
       }
       messages.push({
@@ -589,6 +641,7 @@ async function runItem(
         lastToolError,
         trace: traceFailures ? trace : null,
         endedBy: 'step_limit',
+        verified,
       };
     }
   }
@@ -634,6 +687,10 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     throw new TypeError('firstStepRequired must be a boolean');
   }
   const firstStepRequired = options.firstStepRequired === true;
+  if (options.groundedFinalize !== undefined && typeof options.groundedFinalize !== 'boolean') {
+    throw new TypeError('groundedFinalize must be a boolean');
+  }
+  const groundedFinalize = options.groundedFinalize === true;
   const showSnippet = items[0]!.showSnippet;
 
   let status: 'completed' | 'budget-exhausted' = 'completed';
@@ -650,6 +707,7 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
   const failures: BfclWebSearchFailureEntry[] = [];
   let finalized = 0;
   let finalizeRefused = 0;
+  let verifiedCount = 0;
 
   for (const item of items) {
     if (aborted) {
@@ -659,7 +717,7 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     let outcome: ItemOutcome;
     try {
       outcome = await runItem(item, client, executor, {
-        maxSteps, traceFailures, finalizeNudge, budgetFinalize, firstStepRequired,
+        maxSteps, traceFailures, finalizeNudge, budgetFinalize, firstStepRequired, groundedFinalize,
       });
     } catch (error) {
       if (budgetExhausted(error)) {
@@ -682,6 +740,7 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
         lastToolError: null,
         trace: null,
         endedBy: 'request_error',
+        verified: false,
       };
     }
     attempted += 1;
@@ -693,6 +752,7 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     }
     if (outcome.endedBy === 'budget_finalize') finalized += 1;
     if (outcome.endedBy === 'finalize_refused') finalizeRefused += 1;
+    if (outcome.verified) verifiedCount += 1;
     if (outcome.valid) {
       passed += 1;
     } else {
@@ -733,6 +793,8 @@ export async function runBfclWebSearchArm(options: unknown): Promise<BfclWebSear
     finalizeNudge,
     budgetFinalize,
     firstStepRequired,
+    groundedFinalize,
+    verified: verifiedCount,
     finalized,
     finalizeRefused,
     loop: 'operon-agent',
