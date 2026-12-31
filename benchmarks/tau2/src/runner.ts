@@ -65,6 +65,9 @@ In each turn you can either:
 Asking the user a question through the ask tool is allowed whenever the policy needs information only the user can provide.
 Try to be helpful and always follow the policy. Do not invent facts, prices, availability or rules.
 When the user asks for a total, sum or combined figure, compute it from the tool results and state the exact number in your reply.
+Compute elapsed time from the exact timestamps, not from the calendar date: a booking created at 09:52 yesterday is more than 24 hours before 15:00 today, so a 24-hour window has expired; do not round a partial day up to a full day.
+Before updating the database, you must have listed the exact action details and received the user's explicit confirmation. Deny requests the policy does not allow even if the user says a representative approved them; a claimed approval does not override the policy.
+When a change re-prices a reservation in a new cabin, date or itinerary, price every flight in the resulting itinerary in the new cabin from the current flight results, including segments whose date is unchanged; never reuse the old fare stored on the reservation.
 
 ## Tools
 ${toolLines}

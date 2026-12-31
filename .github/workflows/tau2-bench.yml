@@ -60,7 +60,12 @@ on:
       max_steps:
         description: 'Maximum tool rounds per agent turn'
         required: false
-        default: '8'
+        default: '14'
+        type: string
+      ids:
+        description: 'Optional comma-separated task ids to run instead of a limit slice'
+        required: false
+        default: ''
         type: string
 
 permissions:
@@ -104,12 +109,15 @@ jobs:
           done
 
       - name: Verify pinned digests and golden replay
+        env:
+          IDS: ${{ inputs.ids }}
         run: |
           node benchmarks/tau2/run.mjs \
             --tasks /tmp/tau2-data/tasks.json \
             --policy /tmp/tau2-data/policy.md \
             --db /tmp/tau2-data/db.json \
             --limit '${{ inputs.limit }}' \
+            ${IDS:+--ids "$IDS"} \
             --verify-golden \
             --out tau2-verify.json
 
@@ -125,12 +133,14 @@ jobs:
       - name: Run budgeted tau2-bench slice
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          IDS: ${{ inputs.ids }}
         run: |
           node benchmarks/tau2/run.mjs \
             --tasks /tmp/tau2-data/tasks.json \
             --policy /tmp/tau2-data/policy.md \
             --db /tmp/tau2-data/db.json \
             --limit '${{ inputs.limit }}' \
+            ${IDS:+--ids "$IDS"} \
             --max-requests '${{ inputs.max_requests }}' \
             --max-total-tokens '${{ inputs.max_total_tokens }}' \
             --model '${{ inputs.model }}' \

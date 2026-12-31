@@ -68,7 +68,7 @@ const maxTotalTokens = intOption('--max-total-tokens', 600000, 1, 100000000);
 const maxAgentTokens = intOption('--max-agent-tokens', 512, 1, 8192);
 const maxUserTokens = intOption('--max-user-tokens', 200, 1, 2048);
 const maxUserTurns = intOption('--max-user-turns', 10, 1, 40);
-const maxAgentSteps = intOption('--max-steps', 8, 1, 40);
+const maxAgentSteps = intOption('--max-steps', 14, 1, 40);
 
 function readPinned(filePath) {
   return fs.readFileSync(path.resolve(filePath));
