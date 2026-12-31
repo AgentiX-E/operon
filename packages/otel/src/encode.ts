@@ -212,10 +212,6 @@ export function encodeCounterMetric(seriesList: readonly CounterSeries[], timeUn
   });
 }
 
-export function encodeCounterSeries(series: CounterSeries, timeUnixNano: string): OtlpSumMetric {
-  return encodeCounterMetric([series], timeUnixNano);
-}
-
 function histogramDataPoint(series: HistogramSeries, timeUnixNano: string): OtlpHistogramDataPoint {
   return Object.freeze({
     attributes: encodeOtlpAttributes(series.attributes),
@@ -241,8 +237,4 @@ export function encodeHistogramMetric(
       aggregationTemporality: 2 as const,
     }),
   });
-}
-
-export function encodeHistogramSeries(series: HistogramSeries, timeUnixNano: string): OtlpHistogramMetric {
-  return encodeHistogramMetric([series], timeUnixNano);
 }

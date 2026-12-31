@@ -2,12 +2,13 @@
 // bin/skill-worker -- run one skill operation from a JSON job on stdin.
 //
 // Ops: gates { skill, registry, holdout }, search { docs, query, topK },
-// induce { traces, minTraces }, ingest { kind, source, text }.
+// induce { traces, minTraces }, ingest { kind, source, text },
+// arazzo { skill, catalog } (export one validated API skill as Arazzo 1.0.1).
 // Gates, search, induction and ingestion are pure; the worker only shapes the
 // result and maps a refusal to a non-zero exit code.
 
 import { readFileSync } from 'node:fs';
-import { evaluateGates, buildIndex, search, induceSkill, ingest } from '../dist/skills/index.js';
+import { evaluateGates, buildIndex, search, induceSkill, ingest, toArazzo } from '../dist/skills/index.js';
 
 const output = (value, code) => {
   process.stdout.write(`${JSON.stringify(value)}\n`);
@@ -48,6 +49,11 @@ function run(input) {
       case 'ingest': {
         const resource = ingest({ kind: input.kind, source: input.source, text: input.text });
         output({ ok: true, op: 'ingest', result: resource }, 0);
+        return;
+      }
+      case 'arazzo': {
+        const document = toArazzo(input.skill, input.catalog);
+        output({ ok: true, op: 'arazzo', result: document }, 0);
         return;
       }
       default:

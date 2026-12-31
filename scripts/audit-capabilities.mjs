@@ -113,10 +113,18 @@ const stripComments = (source) => source
   .replace(/\/\*[\s\S]*?\*\//g, '')
   .replace(/(^|[^:])\/\/.*$/gm, '$1');
 
+// A file named `index.ts` is skipped as a call site only when it is a pure
+// re-export barrel. A module named `index.ts` that carries its own code (the
+// specs single-file contract, the learning engine) is an ordinary module: its
+// calls count, or a real call site disappears into the filename.
+const REEXPORT = /export\s+(?:type\s+)?(?:\*(?:\s+as\s+[A-Za-z0-9_$]+)?|\{[^}]*\})\s*from\s*['"][^'"]+['"]\s*;?/g;
+const isBarrel = (source) => source.trim().length > 0 && source.replace(REEXPORT, '').trim().length === 0;
+
 const selfPath = fileURLToPath(import.meta.url);
 const productionFiles = [...packageFiles, ...exampleFiles, ...scriptFiles]
   .filter((file) => !file.includes('/test/') && resolve(file) !== resolve(selfPath));
 const productionText = new Map(productionFiles.map((file) => [file, stripComments(read(file))]));
+const barrels = new Set([...productionText].filter(([, source]) => isBarrel(source)).map(([file]) => file));
 
 const definitions = [];
 for (const file of packageFiles) {
@@ -135,7 +143,7 @@ for (const { name, file, declaration } of definitions) {
   const pattern = new RegExp(`\\b${name.replace(/\$/g, '\\$')}\\b`, 'g');
   let callSites = 0;
   for (const [other, source] of productionText) {
-    if (other.endsWith('/index.ts') || other === file) continue;
+    if (barrels.has(other) || other === file) continue;
     if (pattern.test(source)) callSites += 1;
     pattern.lastIndex = 0;
   }

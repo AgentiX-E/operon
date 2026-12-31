@@ -192,7 +192,7 @@ time budget or it becomes the slowest job in CI: run weekly, not per push.
 | P0-3 | **Closed (291)** | frozen catalog asserted by `audit-capabilities.mjs` |
 | P0-2 | **Closed (292)** | `createAgentRunner` in `compose/agent-run.ts`; `createToolLoop` has a product call site; 32 → 29 unwired |
 | P1-2 | **Closed (293)** | `examples/browser-host/` page imports the browser main entry; `unreachable` 7 → 0; Chromium E2E `browser-host-page-e2e.test.ts` |
-| P1-1 | Open (29) | baseline `unwired`: 29 exports, no new entries since 292 |
+| P1-1 | Open (17) | baseline `unwired`: 29 → **17** in 295 (3 false positives from the barrel rule, 3 removed aliases, 6 wired into the worker) |
 | P1-3 | Partially closed | `examples/host/src/agent-run.ts` wires the agent engine, but `assemble.ts` still assembles gateway/storage/sessions/decisions/review only: two entry points, one of them still partial |
 | P1-5 | **Closed (294)** | opt-in CORS policy (`operon.http.cors/1`) on both HTTP adapters, fail-closed when unset; split-origin Chromium E2E `browser-host-cross-origin-e2e.test.ts` |
 
@@ -234,3 +234,52 @@ wanted: the negative case is a browser that blocks on its own.
 The general lesson to carry into every later round: a test that runs in the
 wrong runtime (Node instead of a browser, in-process instead of a socket)
 proves nothing about the runtime that ships.
+
+
+## 8. Round 295: P1-1 burn-down and a false-positive class in the gate
+
+The capability gate's call-site census skipped every file whose path ends in
+`/index.ts`, on the assumption that such a file is a re-export barrel. Two of
+the repository's are not: `packages/specs/src/index.ts` is the single-file
+contract (it is also the defining file, so the skip never mattered there) and
+`packages/runtime/src/learning/index.ts` is the learning engine, which calls
+`normalizeLearningRecallQuery`, `normalizeLearningRecordInput` and
+`normalizeLearningDistillInput` from `@agentix-e/operon-specs`. Three real
+call sites were reported as debt. The rule now skips a file only when every
+statement in it is a `export … from` re-export (`isBarrel`), so a module that
+happens to be named `index.ts` counts like any other module. The ratchet
+proves the fix: the three entries became "stale baseline" failures until they
+were removed from the file, and a regression of the rule would re-add them as
+"new unwired export" failures.
+
+The remaining 29 entries were reviewed one by one, and three were found to be
+one-line aliases of an export the product already calls —
+`createAsyncWorkflowClient(options)` is `toAsyncWorkflowClient(createWorkflowClient(options))`
+and `encodeCounterSeries` / `encodeHistogramSeries` are the
+`encodeCounterMetric([series], …)` / `encodeHistogramMetric([series], …)`
+calls the OTLP exporter already makes for every group. Keeping them as a
+second spelling of the same thing is surface without capability, so they are
+removed (`docs/contracts.md §34`).
+
+Six were real capabilities documented as host obligations but wired into no
+shipped entry. `docs/host-integration.md` (round 230) tells a host to compute
+the next fire time with `nextScheduledRunAt`, project triggering events with
+`scheduledWorkflowInput` and run the document with `runOpenWorkflowDocument`,
+validating first with `validateOpenWorkflowDocument`; `printDefinition` prints
+a definition canonically. `operon-worker` now is that host: a job may carry an
+`ows` document, the worker reports the next fire time of its schedule, turns
+`schedule.on` events into the run input and runs once; `--check` validates
+either job shape without running it, `--print` prints a definition.
+`skill-worker` gains `op: 'arazzo'` for `toArazzo`. Proof:
+`packages/runtime/test/workflow/worker-bin.test.ts` (7 cases over real child
+processes).
+
+Remaining 17, by the shape of the wiring they need: the OaK host ports
+(`createBrowserOakKernelPort`, `createNodeOakKernelPort`,
+`createClusterOakKernelPort`, `createFederationOakKernelPort`,
+`createClusterBudgetPorts` — five exports whose callers are the host
+assemblies, P1-3); OaK internal helpers (`assertGraphGate`,
+`assertKnownOperator`, `filterRowsByGate`, `isBooleanProperty`,
+`projectOntologyDocument`, `stableSortBy`); skills (`candidateFromResource`,
+`induceVariants`); sandbox (`createEgressFetch`); agent (`forkViews`,
+`redactionComplete`); browser (`findBrowserNodes`).

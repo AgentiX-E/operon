@@ -31,7 +31,7 @@ export { createWorker, createLeaseRegistry } from './worker.js';
 export type {
   LeaseHandle, LeaseRegistry, Worker, WorkerOptions, WorkerRun, WorkerSnapshot,
 } from './worker.js';
-export { createWorkflowClient, createAsyncWorkflowClient, toAsyncWorkflowClient } from './client.js';
+export { createWorkflowClient, toAsyncWorkflowClient } from './client.js';
 export type {
   StartOptions, ClientHandle, SignalOptions, DriveOptions, InspectReport, SignalReceipt,
   WorkflowClient, WorkflowClientOptions,

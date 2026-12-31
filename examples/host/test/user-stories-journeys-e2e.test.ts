@@ -537,7 +537,7 @@ test('journey: an Open Workflow document validates and executes planned steps', 
 test('journey: runtime submitPlan starts and drives a workflow to completion', async () => {
   const runtime = __workflow.createRuntime();
   const worker = __workflow.createWorker({ runtime });
-  const client = __workflow.createAsyncWorkflowClient({ runtime, worker, nowTick: 2 });
+  const client = __workflow.toAsyncWorkflowClient(__workflow.createWorkflowClient({ runtime, worker, nowTick: 2 }));
   const definition = {
     document: { dsl: '1.1.0', namespace: 'acme', name: 'async-journey', version: '1.0.0' },
     do: [{ set: { a: 1 } }],

@@ -51,7 +51,7 @@ import {
 } from '@agentix-e/operon-playground';
 const { createTriggers } = __workflow;
 const {
-  createRuntime, createWorker, createLeaseRegistry, createAsyncWorkflowClient,
+  createRuntime, createWorker, createLeaseRegistry, createWorkflowClient, toAsyncWorkflowClient,
   compileDefinition, createWorkflowAudit, exportWorkflowAudit, importWorkflowAudit, redactAuditValue,
   projectRuns, createHostStateStore, HOST_STATE_SCHEMA, TRIGGER_KINDS, WORKFLOW_ERRORS,
   isValidCronExpression, nextCronTime, nextScheduledRunAt, scheduledWorkflowInput,
@@ -1820,7 +1820,7 @@ test('lease registry isolates runs and allows takeover after expiry', () => {
 test('the async workflow client starts, inspects and shares idempotency', async () => {
   const runtime = createRuntime();
   const worker = createWorker({ runtime });
-  const client = createAsyncWorkflowClient({ runtime, worker, nowTick: 2 });
+  const client = toAsyncWorkflowClient(createWorkflowClient({ runtime, worker, nowTick: 2 }));
   const definition = {
     document: { dsl: '1.1.0', namespace: 'acme', name: 'async-story', version: '1.0.0' },
     do: [{ set: { a: 1 } }],

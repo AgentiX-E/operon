@@ -201,8 +201,3 @@ export function toAsyncWorkflowClient(client: WorkflowClient): AsyncWorkflowClie
     },
   };
 }
-
-/** Build the local client and view it through the async port in one step. */
-export function createAsyncWorkflowClient(options: WorkflowClientOptions): AsyncWorkflowClient {
-  return toAsyncWorkflowClient(createWorkflowClient(options));
-}

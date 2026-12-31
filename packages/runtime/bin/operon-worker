@@ -1,16 +1,167 @@
 #!/usr/bin/env node
-// Run one compiled workflow definition from stdin as JSON:
-//   { "definition": { ... }, "input": { ... } }
-// Prints the terminal result as JSON. Functions are not loaded from stdin;
-// use the library for runs that call external functions.
+// bin/operon-worker -- run one workflow unit from stdin as JSON.
+//
+// Modes (argv flags):
+//   (default)  run a job, one of
+//                { "definition": { ... }, "input"?: ... }
+//                    a compiled workflow definition, executed by runProgram
+//                { "ows": <Open Workflow 1.1.0 document>,
+//                  "input"?: ..., "events"?: [...],
+//                  "at"?: <ISO-8601>, "completedAt"?: <ISO-8601>,
+//                  "maxSteps"?: <integer> }
+//                    an Open Workflow document: the worker is the host that
+//                    turns a schedule into a fire time and a set of triggering
+//                    events into run input, then runs the document once
+//   --check    validate only: an OWS document is reported with every issue,
+//              a definition with every validation error; nothing runs
+//   --print    print one definition canonically (sorted keys, fixed indent)
+//   --help     usage
+//
+// Functions are not loaded from stdin; use the library for runs that call
+// external functions. Results are one JSON line on stdout; the exit code is 0
+// for a completed run or a clean check, 1 for a failed run or an invalid
+// document, and 2 for a job that cannot be read at all.
 
 import { readFileSync } from 'node:fs';
-import { compileDefinition } from '../dist/workflow/definition.js';
+import { compileDefinition, validateDefinition } from '../dist/workflow/definition.js';
 import { runProgram } from '../dist/workflow/interpret.js';
+import { compileOpenWorkflowDocument, runOpenWorkflowDocument, validateOpenWorkflowDocument } from '../dist/workflow/ows.js';
+import { nextScheduledRunAt, scheduledWorkflowInput } from '../dist/workflow/ows-schedule.js';
+import { printDefinition } from '../dist/workflow/print.js';
 
-const raw = readFileSync(0, 'utf8');
-const job = JSON.parse(raw);
-const compiled = compileDefinition(job.definition);
-const result = runProgram(compiled, job.input ?? null);
-process.stdout.write(`${JSON.stringify({ digest: compiled.digest, status: result.status, output: result.state.output, fault: result.fault, waiting: result.waiting ?? null })}\n`);
-process.exitCode = result.status === 'completed' ? 0 : 1;
+const USAGE = [
+  'usage: operon-worker [--check | --print | --help]',
+  '  (no flag)  run a { definition } or { ows } job read from stdin',
+  '  --check    validate a { definition } or { ows } job without running it',
+  '  --print    print a { definition } job canonically',
+  '  --help     print this help',
+].join('\n');
+
+const output = (value, code) => {
+  process.stdout.write(`${JSON.stringify(value)}\n`);
+  process.exitCode = code;
+};
+
+const isPlain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const refuse = (code, message, extra = {}) => output({ ok: false, code, message, ...extra }, 2);
+
+/** Parse one ISO-8601 instant; `undefined` stays undefined, a bad string is a job refusal. */
+const instant = (value, field) => {
+  if (value === undefined) return undefined;
+  const parsed = typeof value === 'string' ? new Date(value) : null;
+  if (parsed === null || Number.isNaN(parsed.getTime())) {
+    refuse('E_WORKER_JOB_INVALID', `${field} must be an ISO-8601 instant`);
+    return null;
+  }
+  return parsed;
+};
+
+function check(job) {
+  if (job.ows !== undefined) {
+    const verdict = validateOpenWorkflowDocument(job.ows);
+    output({ ok: verdict.ok, kind: 'ows', issues: verdict.issues, unsupported: verdict.unsupported }, verdict.ok ? 0 : 1);
+    return;
+  }
+  if (job.definition !== undefined) {
+    const verdict = validateDefinition(job.definition);
+    output({ ok: verdict.ok, kind: 'definition', errors: verdict.ok ? [] : verdict.errors }, verdict.ok ? 0 : 1);
+    return;
+  }
+  refuse('E_WORKER_JOB_INVALID', 'a check job carries an ows document or a definition');
+}
+
+function print(job) {
+  if (job.definition === undefined) {
+    refuse('E_WORKER_JOB_INVALID', 'a print job carries a definition');
+    return;
+  }
+  try {
+    process.stdout.write(printDefinition(job.definition));
+  } catch (err) {
+    refuse(err.code ?? 'E_WORKER_JOB_INVALID', err.message);
+  }
+}
+
+async function runOws(job) {
+  let compiled;
+  try {
+    compiled = compileOpenWorkflowDocument(job.ows);
+  } catch (err) {
+    output({
+      ok: false,
+      code: err.code ?? 'E_WORKER_OWS_INVALID',
+      message: err.message,
+      issues: Array.isArray(err.details?.issues) ? err.details.issues : [],
+    }, 1);
+    return;
+  }
+  const at = instant(job.at, 'at');
+  if (at === null) return;
+  const completedAt = instant(job.completedAt, 'completedAt');
+  if (completedAt === null) return;
+  if (job.events !== undefined && !Array.isArray(job.events)) {
+    refuse('E_WORKER_JOB_INVALID', 'events must be an array');
+    return;
+  }
+  const schedule = compiled.schedule;
+  // A schedule names when this document fires next; an event-triggered
+  // document turns its triggering events into the run input array, every
+  // other trigger kind takes the caller's input unchanged.
+  const cursor = completedAt === undefined ? { from: at ?? new Date() } : { from: at ?? new Date(), completedAt };
+  const nextRunAt = schedule === null ? null : nextScheduledRunAt(schedule, cursor);
+  const input = schedule !== null && schedule.kind === 'on'
+    ? scheduledWorkflowInput(schedule, job.events ?? [])
+    : job.input ?? null;
+  const options = job.maxSteps === undefined ? {} : { maxSteps: job.maxSteps };
+  const result = await runOpenWorkflowDocument(compiled, input, options);
+  output({
+    ok: result.status === 'completed',
+    kind: 'ows',
+    digest: compiled.digest,
+    status: result.status,
+    output: result.output,
+    fault: result.fault,
+    nextRunAt: nextRunAt === null ? null : nextRunAt.toISOString(),
+    events: result.events.length,
+  }, result.status === 'completed' ? 0 : 1);
+}
+
+function runDefinition(job) {
+  const compiled = compileDefinition(job.definition);
+  const result = runProgram(compiled, job.input ?? null);
+  output({ digest: compiled.digest, status: result.status, output: result.state.output, fault: result.fault, waiting: result.waiting ?? null }, result.status === 'completed' ? 0 : 1);
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    process.stdout.write(`${USAGE}\n`);
+    return;
+  }
+  const mode = args.includes('--check') ? 'check' : args.includes('--print') ? 'print' : 'run';
+  let job;
+  try {
+    job = JSON.parse(readFileSync(0, 'utf8'));
+  } catch (err) {
+    refuse('E_WORKER_JOB_INVALID', `job is not valid JSON: ${err.message}`);
+    return;
+  }
+  if (!isPlain(job)) {
+    refuse('E_WORKER_JOB_INVALID', 'job must be a JSON object');
+    return;
+  }
+  if (mode === 'check') {
+    check(job);
+  } else if (mode === 'print') {
+    print(job);
+  } else if (job.ows !== undefined) {
+    await runOws(job);
+  } else if (job.definition !== undefined) {
+    runDefinition(job);
+  } else {
+    refuse('E_WORKER_JOB_INVALID', 'a run job carries a definition or an ows document');
+  }
+}
+
+await main();

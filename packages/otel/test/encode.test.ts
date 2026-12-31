@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  encodeCounterMetric, encodeCounterSeries, encodeHistogramMetric, encodeHistogramSeries, encodeOtlpAttributes,
+  encodeCounterMetric, encodeHistogramMetric, encodeOtlpAttributes,
   encodeOtlpValue, histogramBucketIndex, logSeverity,
   logToOtlp, OTEL_HISTOGRAM_BOUNDS, spanEndUnixNano, spanKindCode, spanToOtlp, toUnixNano,
 } from '../dist/encode.js';
@@ -75,10 +75,10 @@ test('histogram buckets and series encoders follow the cumulative contract', () 
   assert.equal(histogramBucketIndex(10000), 14);
   assert.equal(histogramBucketIndex(10001), 15);
 
-  const counter = encodeCounterSeries({
+  const counter = encodeCounterMetric([{
     name: 'operon.llm.requests', unit: '{request}', attributes: { 'operon.outcome': 'ok' },
     startEpochMs: 1_700_000_000_000, value: 2,
-  }, '1700000000020000000');
+  }], '1700000000020000000');
   assert.deepEqual(counter, {
     name: 'operon.llm.requests', unit: '{request}',
     sum: {
@@ -89,19 +89,19 @@ test('histogram buckets and series encoders follow the cumulative contract', () 
       aggregationTemporality: 2, isMonotonic: true,
     },
   });
-  const fractional = encodeCounterSeries({
+  const fractional = encodeCounterMetric([{
     name: 'operon.llm.requests', unit: '{request}', attributes: { 'operon.outcome': 'ok' },
     startEpochMs: 1_700_000_000_000, value: 1.5,
-  }, '1700000000020000000');
+  }], '1700000000020000000');
   assert.equal(fractional.sum.dataPoints[0]?.asDouble, 1.5);
 
   const bucketCounts = new Array<number>(OTEL_HISTOGRAM_BOUNDS.length + 1).fill(0);
   bucketCounts[1] = 2;
-  const histogram = encodeHistogramSeries({
+  const histogram = encodeHistogramMetric([{
     name: 'gen_ai.client.operation.duration', unit: 's',
     attributes: { 'operon.purpose': 'chat' }, startEpochMs: 1_700_000_000_000,
     count: 2, sum: 0.5, bucketCounts,
-  }, '1700000000020000000');
+  }], '1700000000020000000');
   assert.equal(histogram.histogram.aggregationTemporality, 2);
   const point = histogram.histogram.dataPoints[0];
   assert.equal(point?.count, '2');
