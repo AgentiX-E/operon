@@ -13,9 +13,16 @@ import {
   createWebStorageStore,
 } from '../../packages/browser/dist/index.js';
 
-const SESSION = document.querySelector('meta[name="operon-session"]')?.getAttribute('content')?.trim() ?? '';
-const DELEGATE_ROUTE = '/gateway/agent/delegate';
-const TICKET_ROUTE = '/node/memory/tickets';
+const meta = (name) => (document.querySelector(`meta[name="${name}"]`)?.getAttribute('content') ?? '').trim();
+const SESSION = meta('operon-session');
+// A same-origin deployment leaves both origins empty and the page calls its
+// own origin. A split-origin deployment (static page plus API host) names the
+// gateway and node origins; those listeners must list this page's origin in
+// their CORS allowlist or the browser refuses the response.
+const GATEWAY_ORIGIN = meta('operon-gateway').replace(/\/+$/, '');
+const MEMORY_ORIGIN = meta('operon-memory').replace(/\/+$/, '');
+const DELEGATE_ENDPOINT = `${GATEWAY_ORIGIN}/gateway/agent/delegate`;
+const TICKET_ENDPOINT = `${MEMORY_ORIGIN}/node/memory/tickets`;
 const PAGE_ERROR = 'E_BROWSER_HOST_PAGE';
 
 // One program exercises the whole browser axis: a local step, a fork whose
@@ -116,10 +123,10 @@ function createRuntime() {
   return createBrowserAgentRuntime({
     runId: 'browser-host',
     program: PROGRAM,
-    transport: { endpoint: DELEGATE_ROUTE, session: SESSION },
+    transport: { endpoint: DELEGATE_ENDPOINT, session: SESSION },
     memory: {
       store: createWebStorageStore(window.localStorage, 'operon.browser-host'),
-      remote: createHttpMemoryRemote({ baseUrl: window.location.origin, session: SESSION }),
+      remote: createHttpMemoryRemote({ baseUrl: MEMORY_ORIGIN || window.location.origin, session: SESSION }),
       share: true,
       deviceId: 'browser-host-tab',
     },
@@ -194,7 +201,7 @@ recallButton.addEventListener('click', async () => {
   try {
     // The far host issues the single-use ticket; the runtime refuses a local
     // recall without one instead of answering from content.
-    const reply = await fetch(TICKET_ROUTE, {
+    const reply = await fetch(TICKET_ENDPOINT, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-operon-session': SESSION },
       body: JSON.stringify({ query }),

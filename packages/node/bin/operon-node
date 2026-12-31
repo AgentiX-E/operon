@@ -63,7 +63,9 @@ async function serve(args) {
     const tls = loadTlsMaterial(options.tls);
     phase = 'serve';
     const storage = createNodeStorage({ file: options.file });
-    const server = createNodeServer({ storage, host: options.host, port: options.port, tls });
+    const server = createNodeServer({
+      storage, host: options.host, port: options.port, tls, cors: options.cors,
+    });
     const running = await startServe({ service: 'node', server, options });
     const outcome = await running.stopped;
     process.exitCode = outcome.forced ? 1 : 0;

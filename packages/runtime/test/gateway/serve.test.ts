@@ -117,22 +117,22 @@ test('loadServeConfig reads a JSON object and refuses missing, malformed and non
 });
 
 test('resolveServeOptions layers flags over env over file over defaults', () => {
-  assert.deepEqual(resolveServeOptions(), { host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000, tls: null });
+  assert.deepEqual(resolveServeOptions(), { host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000, tls: null, cors: null });
   assert.deepEqual(SERVE_DEFAULTS, { host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000 });
   const layered = resolveServeOptions({
     file: { host: '10.0.0.1', port: 80, shutdownTimeoutMs: 900, dir: 'ignored', assembly: 'x.mjs' },
     env: { OPERON_SERVE_HOST: '127.0.0.2', OPERON_SERVE_PORT: '8080', OTHER: 'ignored' },
     overrides: { port: '9090' },
   });
-  assert.deepEqual(layered, { host: '127.0.0.2', port: 9090, shutdownTimeoutMs: 900, tls: null });
+  assert.deepEqual(layered, { host: '127.0.0.2', port: 9090, shutdownTimeoutMs: 900, tls: null, cors: null });
   assert.equal(Object.isFrozen(layered), true);
   assert.deepEqual(
     resolveServeOptions({ file: { host: '::1', port: 4321, shutdownTimeoutMs: 20 } }),
-    { host: '::1', port: 4321, shutdownTimeoutMs: 20, tls: null },
+    { host: '::1', port: 4321, shutdownTimeoutMs: 20, tls: null, cors: null },
   );
   assert.deepEqual(
     resolveServeOptions({ overrides: { host: 'localhost', port: 7, shutdownTimeoutMs: 1 } }),
-    { host: 'localhost', port: 7, shutdownTimeoutMs: 1, tls: null },
+    { host: 'localhost', port: 7, shutdownTimeoutMs: 1, tls: null, cors: null },
   );
 });
 

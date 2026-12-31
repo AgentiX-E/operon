@@ -194,6 +194,7 @@ time budget or it becomes the slowest job in CI: run weekly, not per push.
 | P1-2 | **Closed (293)** | `examples/browser-host/` page imports the browser main entry; `unreachable` 7 → 0; Chromium E2E `browser-host-page-e2e.test.ts` |
 | P1-1 | Open (29) | baseline `unwired`: 29 exports, no new entries since 292 |
 | P1-3 | Partially closed | `examples/host/src/agent-run.ts` wires the agent engine, but `assemble.ts` still assembles gateway/storage/sessions/decisions/review only: two entry points, one of them still partial |
+| P1-5 | **Closed (294)** | opt-in CORS policy (`operon.http.cors/1`) on both HTTP adapters, fail-closed when unset; split-origin Chromium E2E `browser-host-cross-origin-e2e.test.ts` |
 
 The suite that missed P0-1 missed P1-2 for the same reason and in the same
 shape. The browser main entry was exercised by three test files, each of
@@ -209,12 +210,26 @@ enforce the same-origin policy, so every existing "browser" test passes while
 a page served from a different origin than its gateway is blocked in a real
 browser before the first delegate call. The reference page and its E2E run
 same-origin (a reverse proxy in front of both listeners is a valid deployment
-and is what the harness models), so the gap does not block the page; a
-split-origin deployment (static host plus API host) does not work today.
-Next round (S10.3b) adds an opt-in origin allowlist to the gateway and node
-servers — fail-closed when unset, `Access-Control-Allow-Origin` matching an
-exact configured origin, preflight for `x-operon-session` and
-`content-type`, and a two-origin Chromium E2E that would fail today.
+and is what the harness models), so the gap did not block the page; a
+split-origin deployment (static host plus API host) did not work.
+
+**Closed in round 294 (S10.3b).** Both adapters now take the same opt-in
+policy from `@agentix-e/operon-specs` (`operon.http.cors/1`): a closed,
+duplicate-free allowlist of exact origins, fail-closed when unset (no header
+at all), exact-origin `Access-Control-Allow-Origin` with `vary: Origin`, a
+`204` preflight for `GET`/`POST` with `content-type` and `x-operon-session`
+only, a `403` named refusal for every other preflight, and the decision taken
+before the body is read or the router runs. Both serve option resolvers read
+the allowlist from `OPERON_SERVE_CORS_ORIGINS` or the config file, and the
+reference page reads two optional meta tags (`operon-gateway`,
+`operon-memory`) for split-origin deployments. The proof is
+`packages/browser/test/browser-host-cross-origin-e2e.test.ts`: the page is
+served from one origin and its gateway and node memory host from two other
+origins in headless Chromium, where the full run, remember and recall path
+crosses the preflight on both API origins; a second case with no policy on
+the gateway fails the run closed with `E_BROWSER_AGENT_TRANSPORT` and a
+delegate port that was never called. This is the fail-closed shape the gate
+wanted: the negative case is a browser that blocks on its own.
 
 The general lesson to carry into every later round: a test that runs in the
 wrong runtime (Node instead of a browser, in-process instead of a socket)

@@ -4571,6 +4571,7 @@ test('resolveServeOptions resolves flags over environment over config over defau
     port: __gateway.SERVE_DEFAULTS.port,
     shutdownTimeoutMs: __gateway.SERVE_DEFAULTS.shutdownTimeoutMs,
     tls: null,
+    cors: null,
   });
   const fileOnly = __gateway.resolveServeOptions({ file: { host: 'h.local', port: 1, shutdownTimeoutMs: 5 } });
   assert.deepEqual({ host: fileOnly.host, port: fileOnly.port, timeout: fileOnly.shutdownTimeoutMs }, { host: 'h.local', port: 1, timeout: 5 });
@@ -8721,7 +8722,7 @@ test('node: serve arguments parse flags and refuse unknown options', () => {
 
 test('node: serve options resolve to the loopback defaults', () => {
   assert.deepEqual(resolveServeOptions({}), {
-    host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000, file: null, tls: null,
+    host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000, file: null, tls: null, cors: null,
   });
 });
 

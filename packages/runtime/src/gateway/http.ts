@@ -15,7 +15,9 @@ import { createServer as createHttpsServer } from 'node:https';
 import type { Server as HttpsServer } from 'node:https';
 import {
   OBSERVABILITY_STREAM_HEARTBEAT_MS, OBSERVABILITY_STREAM_RETRY_MS, OBSERVABILITY_STREAM_SCHEMA,
+  corsDecision, normalizeCorsPolicy,
 } from '@agentix-e/operon-specs';
+import type { CorsPolicy } from '@agentix-e/operon-specs';
 import { ACTION_ERRORS } from './actions.js';
 import { STREAM_ERRORS } from './stream.js';
 import type { GatewayLiveStream, GatewayRequest, GatewayResponse, StreamSnapshot } from './stream.js';
@@ -68,6 +70,8 @@ export interface GatewayServerOptions {
   maxBodyBytes?: unknown;
   streamHeartbeatMs?: unknown;
   maxStreamBacklogBytes?: unknown;
+  /** Opt-in cross-origin read policy; absent means no CORS header at all. */
+  cors?: unknown;
 }
 
 export interface GatewayServer {
@@ -189,6 +193,10 @@ async function readBody(req: AsyncIterable<Buffer>, maxBodyBytes: number): Promi
   return Buffer.concat(chunks).toString('utf8');
 }
 
+const headerString = (value: string | string[] | undefined): string | undefined => (
+  typeof value === 'string' ? value : Array.isArray(value) ? value.join(', ') : undefined
+);
+
 export function createGatewayServer(input: GatewayServerOptions = {}): GatewayServer {
   const {
     gateway,
@@ -198,6 +206,7 @@ export function createGatewayServer(input: GatewayServerOptions = {}): GatewaySe
     maxBodyBytes = GATEWAY_HTTP_DEFAULTS.maxBodyBytes,
     streamHeartbeatMs = GATEWAY_HTTP_DEFAULTS.streamHeartbeatMs,
     maxStreamBacklogBytes = GATEWAY_HTTP_DEFAULTS.maxStreamBacklogBytes,
+    cors,
   } = input;
   if (!gateway || typeof gateway !== 'object' || typeof (gateway as GatewayLike).handle !== 'function') {
     throw new TypeError('gateway server requires a gateway with handle()');
@@ -205,6 +214,7 @@ export function createGatewayServer(input: GatewayServerOptions = {}): GatewaySe
   if (typeof maxBodyBytes !== 'number' || !Number.isInteger(maxBodyBytes) || maxBodyBytes < 1) {
     throw failConfig('maxBodyBytes must be a positive integer');
   }
+  const corsPolicy: CorsPolicy | null = normalizeCorsPolicy(cors);
   const heartbeatMs = boundedInteger(streamHeartbeatMs, 'streamHeartbeatMs', MAX_STREAM_HEARTBEAT_MS);
   const maxBacklogBytes = boundedInteger(maxStreamBacklogBytes, 'maxStreamBacklogBytes', MAX_STREAM_BACKLOG_BYTES);
   const handleGateway = gateway as GatewayLike;
@@ -261,6 +271,28 @@ export function createGatewayServer(input: GatewayServerOptions = {}): GatewaySe
   };
   const listener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
+      // The cross-origin decision comes before routing: a preflight is
+      // answered without a body and without touching the router, and a
+      // refused preflight never reaches a route.
+      const cors = corsDecision(corsPolicy, {
+        method: req.method ?? 'GET',
+        origin: headerString(req.headers.origin),
+        requestMethod: headerString(req.headers['access-control-request-method']),
+        requestHeaders: headerString(req.headers['access-control-request-headers']),
+      });
+      if (cors.kind === 'refuse') {
+        res.writeHead(cors.status, { 'content-type': 'application/json', ...cors.headers });
+        res.end(JSON.stringify({ code: cors.code, detail: cors.message }));
+        return;
+      }
+      if (cors.kind === 'preflight') {
+        res.writeHead(cors.status, cors.headers);
+        res.end();
+        return;
+      }
+      if (cors.kind === 'cors') {
+        for (const [name, value] of Object.entries(cors.headers)) res.setHeader(name, value);
+      }
       const url = new URL(req.url as string, 'http://localhost');
       const path = url.pathname;
       const query = queryOf(url.searchParams);

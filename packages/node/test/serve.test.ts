@@ -70,7 +70,9 @@ const fakeServer = (overrides: Partial<FakeServer> = {}): FakeServer => ({
   closeNow: async () => {},
   ...overrides,
 });
-const OPTIONS: ServeOptions = Object.freeze({ host: '127.0.0.1', port: 0, shutdownTimeoutMs: 50, file: null, tls: null });
+const OPTIONS: ServeOptions = Object.freeze({
+  host: '127.0.0.1', port: 0, shutdownTimeoutMs: 50, file: null, tls: null, cors: null,
+});
 
 test('parseServeArgs accepts separated and inline flags, config and file', () => {
   const parsed = parseServeArgs([
@@ -134,7 +136,7 @@ test('loadServeConfig reads a JSON object and refuses missing, malformed and non
 
 test('resolveServeOptions layers flags over env over file over defaults', () => {
   assert.deepEqual(resolveServeOptions(), {
-    host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000, file: null, tls: null,
+    host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000, file: null, tls: null, cors: null,
   });
   assert.deepEqual(SERVE_DEFAULTS, { host: '127.0.0.1', port: 0, shutdownTimeoutMs: 5000, file: null });
   const layered = resolveServeOptions({
@@ -146,16 +148,16 @@ test('resolveServeOptions layers flags over env over file over defaults', () => 
     overrides: { port: '9090' },
   });
   assert.deepEqual(layered, {
-    host: '127.0.0.2', port: 9090, shutdownTimeoutMs: 700, file: '/e/journal.json', tls: null,
+    host: '127.0.0.2', port: 9090, shutdownTimeoutMs: 700, file: '/e/journal.json', tls: null, cors: null,
   });
   assert.equal(Object.isFrozen(layered), true);
   assert.deepEqual(
     resolveServeOptions({ file: { host: '::1', port: 4321, shutdownTimeoutMs: 20, file: '/f.json' } }),
-    { host: '::1', port: 4321, shutdownTimeoutMs: 20, file: '/f.json', tls: null },
+    { host: '::1', port: 4321, shutdownTimeoutMs: 20, file: '/f.json', tls: null, cors: null },
   );
   assert.deepEqual(
     resolveServeOptions({ overrides: { host: 'localhost', port: 7, shutdownTimeoutMs: 1, file: '/o.json' } }),
-    { host: 'localhost', port: 7, shutdownTimeoutMs: 1, file: '/o.json', tls: null },
+    { host: 'localhost', port: 7, shutdownTimeoutMs: 1, file: '/o.json', tls: null, cors: null },
   );
   assert.equal(resolveServeOptions({ env: { OPERON_SERVE_FILE: '/e.json' } }).file, '/e.json');
 });

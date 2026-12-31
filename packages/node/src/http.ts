@@ -13,8 +13,8 @@ import { createServer as createHttpServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { MEMORY_SCHEMA_VERSIONS, MEMORY_TICKET_ERRORS, STORAGE_ERRORS } from '@agentix-e/operon-specs';
-import type { Position, StorageIdempotency, StoragePort, StorageRequest } from '@agentix-e/operon-specs';
+import { MEMORY_SCHEMA_VERSIONS, MEMORY_TICKET_ERRORS, STORAGE_ERRORS, corsDecision, normalizeCorsPolicy } from '@agentix-e/operon-specs';
+import type { CorsPolicy, Position, StorageIdempotency, StoragePort, StorageRequest } from '@agentix-e/operon-specs';
 import { NODE_ERRORS, NodeError } from './errors.js';
 import { nodeDelegateRequestInvalid } from './delegate.js';
 import type { NodeAgentDelegate, NodeAgentDelegateRequest, NodeAgentDelegateResult } from './delegate.js';
@@ -61,6 +61,8 @@ interface NodeServerOptions {
   readonly agentDelegate?: unknown;
   /** The host's durable memory host, mounted under /node/memory/*. */
   readonly memory?: unknown;
+  /** Opt-in cross-origin read policy; absent means no CORS header at all. */
+  readonly cors?: unknown;
 }
 
 const isDelegatePort = (value: unknown): value is NodeAgentDelegate =>
@@ -178,8 +180,10 @@ async function readBody(req: IncomingMessage, maxBodyBytes: number): Promise<str
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function send(res: ServerResponse, status: number, payload: unknown): void {
-  res.writeHead(status, { 'content-type': 'application/json' });
+function send(
+  res: ServerResponse, status: number, payload: unknown, headers: Readonly<Record<string, string>> = {},
+): void {
+  res.writeHead(status, { ...headers, 'content-type': 'application/json' });
   res.end(JSON.stringify(payload));
 }
 
@@ -187,9 +191,13 @@ function refuse(res: ServerResponse, status: number, code: string, message: stri
   send(res, status, { ok: false, code, message });
 }
 
+const headerString = (value: string | string[] | undefined): string | undefined => (
+  typeof value === 'string' ? value : Array.isArray(value) ? value.join(', ') : undefined
+);
+
 export function createNodeServer({
   storage, host = NODE_HTTP_DEFAULTS.host, port = NODE_HTTP_DEFAULTS.port, tls = null,
-  maxBodyBytes = NODE_HTTP_DEFAULTS.maxBodyBytes, agentDelegate = null, memory = null,
+  maxBodyBytes = NODE_HTTP_DEFAULTS.maxBodyBytes, agentDelegate = null, memory = null, cors,
 }: NodeServerOptions = {}): NodeHttpServer {
   if (!isStorage(storage)) {
     throw new TypeError('node server requires a storage with position() and append()');
@@ -203,11 +211,31 @@ export function createNodeServer({
   if (memory !== null && !isMemoryHost(memory)) {
     throw configError('memory provides provider.recall, provider.propose and issueTicket');
   }
+  const corsPolicy: CorsPolicy | null = normalizeCorsPolicy(cors);
   const delegatePort: NodeAgentDelegate | null = agentDelegate === null ? null : agentDelegate as NodeAgentDelegate;
   const memoryHost: NodeMemoryHost | null = memory === null ? null : memory as NodeMemoryHost;
   const secure = tlsMaterial(tls);
   const listener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
+      const corsDecisionValue = corsDecision(corsPolicy, {
+        method: req.method ?? 'GET',
+        origin: headerString(req.headers.origin),
+        requestMethod: headerString(req.headers['access-control-request-method']),
+        requestHeaders: headerString(req.headers['access-control-request-headers']),
+      });
+      if (corsDecisionValue.kind === 'refuse') {
+        send(res, corsDecisionValue.status, { ok: false, code: corsDecisionValue.code, message: corsDecisionValue.message }, corsDecisionValue.headers);
+        return;
+      }
+      if (corsDecisionValue.kind === 'preflight') {
+        for (const [name, value] of Object.entries(corsDecisionValue.headers)) res.setHeader(name, value);
+        res.writeHead(corsDecisionValue.status);
+        res.end();
+        return;
+      }
+      if (corsDecisionValue.kind === 'cors') {
+        for (const [name, value] of Object.entries(corsDecisionValue.headers)) res.setHeader(name, value);
+      }
       const path = req.url!.split('?')[0];
       if (path === '/node/position') {
         if (req.method !== 'GET') {

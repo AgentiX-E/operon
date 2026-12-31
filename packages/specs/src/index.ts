@@ -4615,3 +4615,174 @@ export function normalizeLearningDistillInput(value: unknown): LearningNormaliza
   }
   return { ok: true, value: Object.freeze(input) as unknown as LearningDistillInput };
 }
+
+// ── HTTP CORS contract ───────────────────────────────────────────────────
+
+// The cross-origin read policy shared by the HTTP adapters.
+//
+// The policy is opt-in and fail-closed: with no policy the adapters emit no
+// CORS header at all, so a deployment that forgets to name its page origin
+// leaves the browser to block the response instead of silently opening the
+// listener to every origin. A configured policy is a closed allowlist of
+// exact origins: `*`, credentials, paths, queries and fragments are refused,
+// and the list is bounded and duplicate-free.
+//
+// One decision answers a request before any route runs:
+//   none      the request proceeds without CORS headers (policy disabled, or
+//             the caller named an origin that is not on the list)
+//   cors      the request proceeds and its response may name the exact origin
+//   preflight an OPTIONS preflight for an allowed origin and a permitted
+//             method and header set is answered 204 with no body
+//   refuse    a preflight from an unlisted origin, or a preflight that asks
+//             for a method or header outside the contract, is answered 403
+//
+// A simple request from an unlisted origin proceeds without headers rather
+// than being refused: a browser also sends `Origin` on a same-origin POST, and
+// the adapter cannot tell that caller apart from a cross-origin one. The
+// browser enforces the read; identity is the session's job.
+
+export const CORS_CONTRACT = 'operon.http.cors/1' as const;
+
+export const CORS_ERRORS = Object.freeze({
+  CONFIG: 'E_HTTP_CORS_CONFIG',
+  ORIGIN: 'E_HTTP_CORS_ORIGIN',
+  PREFLIGHT: 'E_HTTP_CORS_PREFLIGHT',
+} as const);
+
+export const CORS_DEFAULTS = Object.freeze({
+  allowMethods: Object.freeze(['GET', 'POST'] as const),
+  allowHeaders: Object.freeze(['content-type', 'x-operon-session'] as const),
+  maxAgeSeconds: 600,
+  maxOrigins: 64,
+});
+
+export interface CorsPolicy {
+  readonly origins: readonly string[];
+}
+
+export interface CorsRequest {
+  readonly method: string;
+  readonly origin?: string | undefined;
+  readonly requestMethod?: string | undefined;
+  readonly requestHeaders?: string | undefined;
+}
+
+export type CorsHeaders = Readonly<Record<string, string>>;
+
+export type CorsDecision =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'cors'; readonly headers: CorsHeaders }
+  | { readonly kind: 'preflight'; readonly status: 204; readonly headers: CorsHeaders }
+  | {
+    readonly kind: 'refuse';
+    readonly status: 403;
+    readonly code: string;
+    readonly message: string;
+    readonly headers: CorsHeaders;
+  };
+
+const ORIGIN_PATTERN = /^https?:\/\/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*)(?::(\d{1,5}))?$/;
+const MAX_ORIGIN_LENGTH = 256;
+
+const NONE: CorsDecision = Object.freeze({ kind: 'none' });
+const VARY_ORIGIN: CorsHeaders = Object.freeze({ vary: 'Origin' });
+
+const configError = (message: string): Error & { code: string } => Object.assign(new Error(message), {
+  code: CORS_ERRORS.CONFIG,
+});
+
+function originProblem(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length === 0) return 'an origin must be a non-empty string';
+  if (value === '*') return 'an origin cannot be a wildcard';
+  if (value.length > MAX_ORIGIN_LENGTH) return 'an origin is longer than 256 characters';
+  const match = ORIGIN_PATTERN.exec(value);
+  if (match === null) return `origin ${JSON.stringify(value)} is not scheme://host[:port]`;
+  const port = match[2];
+  if (port !== undefined && (Number(port) < 1 || Number(port) > 65535)) {
+    return `origin ${value} has a port outside [1, 65535]`;
+  }
+  return null;
+}
+
+/**
+ * Validate one CORS policy. `null` and `undefined` mean "no policy" and keep
+ * the adapters fail-closed; anything else must be `{ origins }` with one to
+ * 64 distinct exact origins.
+ */
+export function normalizeCorsPolicy(value: unknown): CorsPolicy | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw configError('cors must be an object with an origins array, or null');
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (key !== 'origins') throw configError(`cors has an unknown key ${JSON.stringify(key)}`);
+  }
+  const origins = record.origins;
+  if (!Array.isArray(origins) || origins.length === 0) {
+    throw configError('cors.origins must be a non-empty array of origins');
+  }
+  if (origins.length > CORS_DEFAULTS.maxOrigins) {
+    throw configError(`cors.origins holds more than ${CORS_DEFAULTS.maxOrigins} origins`);
+  }
+  const seen = new Set<string>();
+  const list: string[] = [];
+  for (const origin of origins) {
+    const problem = originProblem(origin);
+    if (problem !== null) throw configError(problem);
+    const text = origin as string;
+    if (seen.has(text)) throw configError(`cors.origins repeats ${text}`);
+    seen.add(text);
+    list.push(text);
+  }
+  return Object.freeze({ origins: Object.freeze(list) });
+}
+
+function refuse(code: string, message: string): CorsDecision {
+  return Object.freeze({ kind: 'refuse', status: 403, code, message, headers: VARY_ORIGIN });
+}
+
+/** Decide what a request may ask of a policy before any route runs. */
+export function corsDecision(policy: CorsPolicy | null, request: CorsRequest): CorsDecision {
+  if (policy === null) return NONE;
+  const origin = typeof request.origin === 'string' ? request.origin.trim() : '';
+  const askedMethod = typeof request.requestMethod === 'string' ? request.requestMethod.trim() : '';
+  const preflight = request.method.toUpperCase() === 'OPTIONS' && askedMethod.length > 0;
+  if (origin.length === 0) {
+    return preflight ? refuse(CORS_ERRORS.ORIGIN, 'a preflight needs an Origin header') : NONE;
+  }
+  if (!policy.origins.includes(origin)) {
+    return preflight ? refuse(CORS_ERRORS.ORIGIN, `origin ${origin} is not in the allowlist`) : NONE;
+  }
+  if (!preflight) {
+    return Object.freeze({
+      kind: 'cors',
+      headers: Object.freeze({ 'access-control-allow-origin': origin, vary: 'Origin' }),
+    });
+  }
+  const method = askedMethod.toUpperCase();
+  if (!(CORS_DEFAULTS.allowMethods as readonly string[]).includes(method)) {
+    return refuse(CORS_ERRORS.PREFLIGHT, `method ${method} is not allowed cross-origin`);
+  }
+  const allowed = new Set<string>(CORS_DEFAULTS.allowHeaders);
+  const requested = (request.requestHeaders ?? '')
+    .split(',')
+    .map((header) => header.trim().toLowerCase())
+    .filter((header) => header.length > 0);
+  for (const header of requested) {
+    if (!allowed.has(header)) {
+      return refuse(CORS_ERRORS.PREFLIGHT, `header ${header} is not allowed cross-origin`);
+    }
+  }
+  return Object.freeze({
+    kind: 'preflight',
+    status: 204,
+    headers: Object.freeze({
+      'access-control-allow-origin': origin,
+      'access-control-allow-methods': CORS_DEFAULTS.allowMethods.join(', '),
+      'access-control-allow-headers': CORS_DEFAULTS.allowHeaders.join(', '),
+      'access-control-max-age': String(CORS_DEFAULTS.maxAgeSeconds),
+      vary: 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers',
+    }),
+  });
+}

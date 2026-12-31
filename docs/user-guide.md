@@ -586,3 +586,22 @@ Hosting it takes three things on the page's own origin:
 The page surfaces every refusal as a named code in its alert region and a failed status; it never retries a refused call silently. A run that fails on a delegated branch keeps the local steps that already committed in its trace and carries no authority receipt for them. Open the page, click **Run program** to see a local step, a parallel fork with one delegated branch and the receipt that rebases the journal; use **Remember** and **Recall** to watch a shared note travel to the host and come back merged with the device's own entry.
 
 The exact routes, failure codes and the traces the reference page produces are `docs/contracts.md §32`.
+
+**Serving the page from a different origin than its API.** A split deployment (static host for the page, one or two API hosts for the gateway and the node) works once each listener names the page's origin in its CORS allowlist. Nothing is allowed by default: a listener with no policy sends no CORS header, so the browser blocks the response. Configure the listeners, either in the serve config file or through the environment:
+
+```json
+{ "cors": { "origins": ["https://app.example.test"] } }
+```
+
+```sh
+OPERON_SERVE_CORS_ORIGINS="https://app.example.test" operon-gateway --serve --assembly ./host.mjs
+```
+
+Then point the page at the API origins with two optional meta tags beside `operon-session` — leave both empty (the default) for a single-origin deployment:
+
+```html
+<meta name="operon-gateway" content="https://api.example.test">
+<meta name="operon-memory" content="https://memory.example.test">
+```
+
+The policy admits an exact origin only, answers the `content-type` and `x-operon-session` preflight, and refuses any other preflight before a route runs. It is a read control for browsers, not authentication; the session handle remains the credential. `docs/contracts.md §33` is the contract.

@@ -84,7 +84,9 @@ async function serve(args) {
     }
     const tls = loadTlsMaterial(options.tls);
     phase = 'serve';
-    const server = createGatewayServer({ gateway, host: options.host, port: options.port, tls });
+    const server = createGatewayServer({
+      gateway, host: options.host, port: options.port, tls, cors: options.cors,
+    });
     const running = await startServe({ service: 'gateway', server, options });
     const outcome = await running.stopped;
     process.exitCode = outcome.forced ? 1 : 0;

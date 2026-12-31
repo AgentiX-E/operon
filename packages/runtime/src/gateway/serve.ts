@@ -8,6 +8,8 @@
 // configured window elapses.
 
 import { readFileSync } from 'node:fs';
+import { normalizeCorsPolicy } from '@agentix-e/operon-specs';
+import type { CorsPolicy } from '@agentix-e/operon-specs';
 import { STREAM_ERRORS } from './stream.js';
 
 const failConfig = (message: string): Error & { code: string } => Object.assign(new Error(message), { code: STREAM_ERRORS.CONFIG });
@@ -28,6 +30,7 @@ const ENV_NAMES = Object.freeze({
   tlsKey: 'OPERON_SERVE_TLS_KEY',
   tlsCert: 'OPERON_SERVE_TLS_CERT',
   tlsCa: 'OPERON_SERVE_TLS_CA',
+  corsOrigins: 'OPERON_SERVE_CORS_ORIGINS',
 });
 
 type FlagKey = 'host' | 'port' | 'shutdownTimeoutMs' | 'config' | 'tlsKey' | 'tlsCert' | 'tlsCa';
@@ -63,6 +66,7 @@ export interface ServeOptions {
   port: number;
   shutdownTimeoutMs: number;
   tls: TlsPaths | null;
+  cors: CorsPolicy | null;
 }
 
 export interface ServeServer {
@@ -154,6 +158,30 @@ function tlsSource(raw: { key?: unknown; cert?: unknown; ca?: unknown }, source:
     throw failConfig(`tls ca from ${source} must be a non-empty string`);
   }
   return Object.freeze({ key: raw.key, cert: raw.cert, ca: raw.ca ?? null });
+}
+
+/**
+ * Read one CORS origin list from a config value or a comma-separated
+ * environment string. `undefined` means the layer is silent; an empty string
+ * means the same as silence; anything malformed is a refusal, never a
+ * silently ignored layer.
+ */
+function corsSource(value: unknown, source: string): CorsPolicy | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === 'string') {
+    const origins = value.split(',').map((part) => part.trim()).filter((part) => part.length > 0);
+    if (origins.length === 0) return undefined;
+    try {
+      return normalizeCorsPolicy({ origins }) ?? undefined;
+    } catch (error) {
+      throw failConfig(`cors from ${source}: ${(error as Error).message}`);
+    }
+  }
+  try {
+    return normalizeCorsPolicy(value) ?? undefined;
+  } catch (error) {
+    throw failConfig(`cors from ${source}: ${(error as Error).message}`);
+  }
 }
 
 function fileTls(file: Record<string, unknown> | null): TlsPaths | undefined {
@@ -249,8 +277,11 @@ export function resolveServeOptions(input: unknown = {}): ServeOptions {
   const tls = tlsSource({ key: overrides.tlsKey, cert: overrides.tlsCert, ca: overrides.tlsCa }, 'flags')
     ?? tlsSource({ key: env[ENV_NAMES.tlsKey], cert: env[ENV_NAMES.tlsCert], ca: env[ENV_NAMES.tlsCa] }, 'environment')
     ?? fileTls(file);
+  const cors = corsSource(env[ENV_NAMES.corsOrigins], 'environment')
+    ?? corsSource(file?.cors, 'config file')
+    ?? null;
 
-  return Object.freeze({ host, port, shutdownTimeoutMs, tls: tls ?? null });
+  return Object.freeze({ host, port, shutdownTimeoutMs, tls: tls ?? null, cors });
 }
 
 /**

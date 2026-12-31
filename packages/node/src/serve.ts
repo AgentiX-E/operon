@@ -8,6 +8,8 @@
 // the configured window elapses.
 
 import { readFileSync } from 'node:fs';
+import { normalizeCorsPolicy } from '@agentix-e/operon-specs';
+import type { CorsPolicy } from '@agentix-e/operon-specs';
 import { NodeError, NODE_ERRORS } from './errors.js';
 import type { NodeHttpServer, NodeTlsMaterial, ServeArgs, ServeOptions } from './types.js';
 
@@ -29,6 +31,7 @@ const ENV_NAMES = Object.freeze({
   tlsKey: 'OPERON_SERVE_TLS_KEY',
   tlsCert: 'OPERON_SERVE_TLS_CERT',
   tlsCa: 'OPERON_SERVE_TLS_CA',
+  corsOrigins: 'OPERON_SERVE_CORS_ORIGINS',
 });
 const FLAGS = new Map([
   ['--host', 'host'],
@@ -236,6 +239,29 @@ function integerOption(value: unknown, { name, source, min, max }: IntegerOption
 }
 
 /**
+ * Read one CORS origin list from a config value or a comma-separated
+ * environment string. `undefined` or an empty string is silence; anything
+ * malformed is a refusal, never a silently ignored layer.
+ */
+function corsSource(value: unknown, source: string): CorsPolicy | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === 'string') {
+    const origins = value.split(',').map((part) => part.trim()).filter((part) => part.length > 0);
+    if (origins.length === 0) return undefined;
+    try {
+      return normalizeCorsPolicy({ origins }) ?? undefined;
+    } catch (error) {
+      throw configError(`cors from ${source}: ${(error as Error).message}`);
+    }
+  }
+  try {
+    return normalizeCorsPolicy(value) ?? undefined;
+  } catch (error) {
+    throw configError(`cors from ${source}: ${(error as Error).message}`);
+  }
+}
+
+/**
  * Resolve validated listen, journal and TLS options. Precedence is flags over
  * environment over config file over defaults; each source is validated before
  * the merge so an invalid lower layer is a refusal rather than silently
@@ -274,8 +300,11 @@ export function resolveServeOptions(input: ResolveServeInput = {}): ServeOptions
   const tls = tlsSource({ key: overrides.tlsKey, cert: overrides.tlsCert, ca: overrides.tlsCa }, 'flags')
     ?? tlsSource({ key: env[ENV_NAMES.tlsKey], cert: env[ENV_NAMES.tlsCert], ca: env[ENV_NAMES.tlsCa] }, 'environment')
     ?? fileTls(file);
+  const cors = corsSource(env[ENV_NAMES.corsOrigins], 'environment')
+    ?? corsSource(file?.cors, 'config file')
+    ?? null;
 
-  return Object.freeze({ host, port, shutdownTimeoutMs, file: journal, tls: tls ?? null });
+  return Object.freeze({ host, port, shutdownTimeoutMs, file: journal, tls: tls ?? null, cors });
 }
 
 /**

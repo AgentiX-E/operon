@@ -127,4 +127,5 @@ export interface ServeOptions {
   readonly shutdownTimeoutMs: number;
   readonly file: string | null;
   readonly tls: Readonly<{ key: string; cert: string; ca: string | null }> | null;
+  readonly cors: Readonly<{ origins: readonly string[] }> | null;
 }
