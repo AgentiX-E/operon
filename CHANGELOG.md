@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to the Operon public packages are recorded here. The
+workspace stays on `0.1.0` until the first npm release; every entry below is
+already merged on `master` and verified by `npm run check`.
+
+## 0.1.0 — unreleased
+
+### Release readiness
+
+- Eight public packages (`@agentix-e/operon-specs`, `-runtime`, `-browser`,
+  `-node`, `-cluster`, `-federation`, `-playground`, `-otel`) ship ESM with
+  type declarations, an English README, MIT license and a `dist`-only file
+  whitelist; `scripts/check-packages.mjs` audits their metadata and packed
+  tarball contents, and `scripts/check-install.mjs` imports every export target
+  from those tarballs under plain Node resolution.
+- The browser axis exposes the in-tab agent runtime (`@agentix-e/operon-browser`)
+  with dual-end memory, delegation to the gateway authority and a reference
+  host page, plus optional CDP and W3C WebDriver page control on
+  `@agentix-e/operon-browser/page-control`.
+
+### Runtime and hosts
+
+- `specs`: closed vocabularies and deterministic validators shared by every
+  package (contracts, access projection, memory tickets, observability, ask,
+  review, AG-UI events).
+- `runtime`: agent loop, workflow, skills, sandbox providers (JIT, Docker,
+  gVisor), gateway projection, HTTP/SSE streaming, rate-limited provider
+  retries and injection ports for identity, memory, OaK and LLM providers.
+- `node`, `cluster`, `federation`: independent host assemblies over
+  `@agentix-e/db-node`, `@agentix-e/db-cluster` and `@agentix-e/db-federation`
+  3.3.0 (durable journal, mTLS cluster with fencing, multi-cluster mirror reads
+  and epoch-fenced promotion).
+- `playground`: dependency-free browser client for the four entries, session
+  stream, AG-UI model, accessible render tree, review drafts, observability and
+  the `agent.ask` panel, with an external example DOM shell.
+- `otel`: OpenTelemetry-compatible projection helpers, opt-in and zero-cost
+  when unused.
