@@ -61,6 +61,11 @@ on:
         required: false
         default: '30000'
         type: string
+      schema_repair:
+        description: 'Ablation switch: deterministic call-schema self-check that feeds violations back for one corrected call round (true/false)'
+        required: false
+        default: 'false'
+        type: string
       protocol:
         description: 'Call protocol: tool_calls (native), prompt_json (chat text protocol) or both'
         required: false
@@ -150,6 +155,7 @@ jobs:
           OPERON_LLM_MAX_TOTAL_TOKENS: ${{ inputs.max_total_tokens }}
           OPERON_BFCL_SYSTEM_PROMPT: ${{ inputs.system_prompt }}
           OPERON_BFCL_TOOL_CHOICE: ${{ inputs.tool_choice }}
+          OPERON_BFCL_SCHEMA_REPAIR: ${{ inputs.schema_repair }}
           OPERON_BFCL_PROTOCOL: ${{ inputs.protocol }}
           OPERON_BFCL_FORMAT_SENSITIVITY: ${{ inputs.format_sensitivity == 'true' && format('{0}/bfcl/BFCL_v4_format_sensitivity.json', runner.temp) || '' }}
         run: node scripts/bfcl-benchmark.mjs --out bfcl-report.json
@@ -166,11 +172,11 @@ jobs:
             const report = JSON.parse(fs.readFileSync('bfcl-report.json', 'utf8'));
             const cfg = report.config;
             lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`,
-              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}; protocol ${cfg.protocol ?? 'tool_calls'}${cfg.formatSensitivity ? `; format sensitivity ${cfg.formatSensitivity.selected}/${cfg.formatSensitivity.available} ids` : ''}`, '');
+              `categories: ${cfg.categories.join(', ')}; limit ${cfg.limitPerCategory}/category; model ${cfg.model}; temperature ${cfg.temperature}; max_tokens ${cfg.maxTokensPerCall}; budget ${cfg.maxRequests} requests / ${cfg.maxTotalTokens} tokens; retry ${cfg.maxRetries ?? 'n/a'}/${cfg.baseDelayMs ?? 'n/a'}/${cfg.maxDelayMs ?? 'n/a'}; prompt ${cfg.systemPromptHash ?? 'none'}; tool_choice ${cfg.toolChoice ?? 'default'}; schema_repair ${cfg.schemaRepair ? 'on' : 'off'}; protocol ${cfg.protocol ?? 'tool_calls'}${cfg.formatSensitivity ? `; format sensitivity ${cfg.formatSensitivity.selected}/${cfg.formatSensitivity.available} ids` : ''}`, '');
             const arms = report.arms ?? (report.arm ? { arm: report.arm } : {});
             for (const [label, arm] of Object.entries(arms)) {
               const s = arm.client;
-              lines.push(`arm ${label}: ${arm.status}; selected ${arm.selected}, attempted ${arm.attempted}, passed ${arm.passed}, failed ${arm.failed}, notRun ${arm.notRun}; accuracy ${arm.accuracy === null ? 'n/a' : arm.accuracy.toFixed(4)}; coverage ${arm.coverage.toFixed(4)}`,
+              lines.push(`arm ${label}: ${arm.status}; selected ${arm.selected}, attempted ${arm.attempted}, passed ${arm.passed}, failed ${arm.failed}, notRun ${arm.notRun}; accuracy ${arm.accuracy === null ? 'n/a' : arm.accuracy.toFixed(4)}; coverage ${arm.coverage.toFixed(4)}${arm.schemaRepair === undefined ? '' : `; schema repair turns ${arm.repaired ?? 0}`}`,
                 `client: provider ${s.provider}, model ${s.model}, requests ${s.requests}/${s.maxRequests ?? 'unbounded'}, retries ${s.retries ?? 0}, rateLimited ${s.rateLimited ?? 0}, tokens ${s.totalTokens}/${s.maxTotalTokens ?? 'unbounded'}${arm.budgetError ? `; budget: ${arm.budgetError}` : ''}`, '',
                 '| category | total | attempted | passed | failed | notRun | accuracy | error types |', '|---|---|---|---|---|---|---|---|');
               for (const [name, c] of Object.entries(arm.categories)) {

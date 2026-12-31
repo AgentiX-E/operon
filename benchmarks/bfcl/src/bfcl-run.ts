@@ -19,6 +19,7 @@ type ToolCallStats = __skills.ToolCallStats;
 import { deepFreeze, inputError, isObject } from './support.js';
 import { createHash } from 'node:crypto';
 import { BFCL_CATEGORIES, evaluateBfclResponse } from './bfcl.js';
+import { checkBfclCallSchema } from './bfcl-call-schema.js';
 
 import type {
   BfclArmReport, BfclCategory, BfclCategoryRunStats, BfclPromptArmReport, BfclPromptModeCall,
@@ -43,6 +44,30 @@ export const BFCL_TOOL_DISCIPLINE_STRICT_PROMPT = [
   '3. If no currently available tool can fulfil the request, say so without calling any tool. New tools can appear later in the conversation; when they do, use them to complete the pending request.',
   '4. Within a turn, keep calling tools until the request for that turn is fully carried out. Do not repeat a call that already succeeded. End the turn with a reply only when no further call is needed.',
 ].join(' ');
+
+/**
+ * Harness-side call-schema repair prompt (`schemaRepair` ablation): a
+ * deterministic schema violation list is fed back once and the model re-issues
+ * the call. It never contains ground truth or accepted answers.
+ */
+export const BFCL_SCHEMA_REPAIR_PROMPT = 'Your previous tool call did not match the available function definitions. '
+  + 'Fix every problem listed below and call the tool again with corrected JSON arguments that use only the documented '
+  + 'parameter names, types and allowed values. If no available function can satisfy the user request, respond without '
+  + 'calling any tool. Respond with the corrected call only; do not repeat this instruction.';
+
+/** Compose the repair user message from violations and the rejected calls. */
+export function buildBfclSchemaRepairMessage(
+  violations: readonly { readonly message: string }[],
+  calls: unknown,
+): string {
+  const problems = violations.map((violation) => `- ${violation.message}`).join('\n');
+  const previous = (Array.isArray(calls) ? calls : []).map((call) => (
+    isObject(call) ? { name: call.name, arguments: call.arguments } : call
+  ));
+  const serialized = JSON.stringify(previous);
+  const shown = serialized.length <= 1200 ? serialized : `${serialized.slice(0, 1200)}…`;
+  return `${BFCL_SCHEMA_REPAIR_PROMPT}\n\nProblems:\n${problems}\n\nPrevious calls:\n${shown}`;
+}
 
 const SCORELESS_CATEGORIES = new Set(['irrelevance', 'live_relevance', 'live_irrelevance']);
 
@@ -70,6 +95,7 @@ interface BfclRunConfig {
   temperature: number | null;
   toolChoice: ToolChoice | null;
   convertDots: boolean;
+  schemaRepair: boolean;
 }
 
 interface BfclItemResult {
@@ -215,7 +241,11 @@ function validateOptions(options: Record<string, unknown>): BfclRunConfig {
     }
     toolChoice = rawToolChoice;
   }
-  return { client: rawClient, toolChoice, ...validateSelection(options) };
+  const rawRepair = options.schemaRepair === undefined ? false : options.schemaRepair;
+  if (typeof rawRepair !== 'boolean') {
+    throw inputError('schemaRepair must be a boolean');
+  }
+  return { client: rawClient, toolChoice, schemaRepair: rawRepair, ...validateSelection(options) };
 }
 
 function selectItems(
@@ -287,6 +317,7 @@ export async function runBfclArm(options: unknown): Promise<BfclArmReport> {
   let passed = 0;
   let failed = 0;
   let notRun = 0;
+  let repaired = 0;
   const failures: BfclArmReport['failures'] = [];
 
   for (const item of selected) {
@@ -302,7 +333,22 @@ export async function runBfclArm(options: unknown): Promise<BfclArmReport> {
     let result: BfclItemResult;
     try {
       const response: unknown = await config.client.call({ ...requestBase, messages, tools: item.functions });
-      const calls: unknown[] = isObject(response) && Array.isArray(response.calls) ? response.calls : [];
+      let calls: unknown[] = isObject(response) && Array.isArray(response.calls) ? response.calls : [];
+      if (config.schemaRepair) {
+        const violations = checkBfclCallSchema(calls, item.functions, { convertDots: config.convertDots });
+        if (violations.length > 0) {
+          repaired += 1;
+          const repairMessages: ToolCallMessage[] = [
+            ...messages,
+            { role: 'user', content: buildBfclSchemaRepairMessage(violations, calls) },
+          ];
+          const repairedResponse: unknown = await config.client.call({
+            ...requestBase, messages: repairMessages, tools: item.functions,
+          });
+          calls = isObject(repairedResponse) && Array.isArray(repairedResponse.calls)
+            ? repairedResponse.calls : [];
+        }
+      }
       result = evaluateBfclResponse({
         category: item.category,
         functions: item.functions,
@@ -357,6 +403,8 @@ export async function runBfclArm(options: unknown): Promise<BfclArmReport> {
     systemPromptHash: config.systemPrompt === null
       ? null : createHash('sha256').update(config.systemPrompt, 'utf8').digest('hex'),
     toolChoice: config.toolChoice,
+    schemaRepair: config.schemaRepair,
+    repaired,
     client: config.client.stats(),
   });
 }

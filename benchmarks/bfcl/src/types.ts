@@ -56,6 +56,10 @@ export interface BfclArmReport {
   budgetError: string | null;
   systemPromptHash: string | null;
   toolChoice: BfclToolChoice | null;
+  /** Whether the deterministic call-schema repair turn was enabled (ablation switch). */
+  schemaRepair: boolean;
+  /** Items that received one schema repair turn. */
+  repaired: number;
   client: ToolCallStats;
 }
 

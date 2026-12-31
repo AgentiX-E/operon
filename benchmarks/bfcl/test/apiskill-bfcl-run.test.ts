@@ -337,3 +337,60 @@ test('runBfclArm isolates non-budget client failures and handles missing respons
   assert.deepEqual(odd.failures[2]!.errors, ['Wrong number of functions.']);
   assert.equal(odd.client.requests, 4);
 });
+
+
+test('runBfclArm schema repair feeds violations back once and scores the corrected call', async () => {
+  const plain = { call: async () => ({}), stats: () => ({}) };
+  await assert.rejects(
+    runBfclArm({ client: plain, items: [item('a', 'simple_python', 'x')], schemaRepair: 'yes' }),
+    /schemaRepair must be a boolean/,
+  );
+  type Message = { role: string; content: string };
+  const run = async (responses: unknown[], items: RunItem[], schemaRepair = true) => {
+    const seen: Message[][] = [];
+    let index = 0;
+    const client = {
+      call: async (request: { messages: Message[] }) => {
+        seen.push(request.messages);
+        const response = responses[index] ?? {};
+        index += 1;
+        return response;
+      },
+      stats: () => ({ requests: index }),
+    };
+    const report = await runBfclArm({ client, items, schemaRepair });
+    return { report, seen };
+  };
+  const fixed = await run([
+    { calls: [{ name: 'math_add', arguments: { x: 'oops' } }] },
+    { calls: [{ name: 'math_add', arguments: { x: 1 } }] },
+    { calls: [{ name: 'math_add', arguments: { x: 1 } }] },
+  ], [item('repaired', 'simple_python', 'fix me'), item('clean', 'simple_python', 'already valid')]);
+  assert.equal(fixed.report.schemaRepair, true);
+  assert.equal(fixed.report.repaired, 1);
+  assert.equal(fixed.report.passed, 2);
+  assert.equal(fixed.report.accuracy, 1);
+  assert.equal(fixed.seen.length, 3);
+  assert.equal(fixed.seen[1]!.length, 2);
+  assert.equal(fixed.seen[1]![0]!.role, 'user');
+  assert.equal(fixed.seen[1]![1]!.role, 'user');
+  assert.ok(fixed.seen[1]![1]!.content.includes('parameter \'x\' must be integer (got string)'));
+  assert.ok(fixed.seen[1]![1]!.content.includes('Previous calls:\n[{"name":"math_add","arguments":{"x":"oops"}}]'));
+  assert.equal(fixed.seen[2]!.length, 1);
+
+  const empty = await run([
+    { calls: [{ name: 'other', arguments: {} }] },
+    {},
+  ], [item('empty', 'simple_python', 'x')]);
+  assert.equal(empty.seen.length, 2);
+  assert.equal(empty.report.repaired, 1);
+  assert.equal(empty.report.passed, 0);
+  assert.equal(empty.report.failed, 1);
+  assert.deepEqual(empty.report.categories.simple_python!.errorsByType, { 'simple_function_checker:wrong_count': 1 });
+
+  const off = await run([{ calls: [{ name: 'math_add', arguments: { x: 'bad' } }] }], [item('a', 'simple_python', 'x')], false);
+  assert.equal(off.report.schemaRepair, false);
+  assert.equal(off.report.repaired, 0);
+  assert.equal(off.seen.length, 1);
+  assert.equal(off.report.failed, 1);
+});

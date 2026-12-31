@@ -147,6 +147,12 @@ if (rawToolChoice !== '' && !['auto', 'none', 'required'].includes(rawToolChoice
   process.exit(2);
 }
 const toolChoice = rawToolChoice === '' ? null : rawToolChoice;
+const rawSchemaRepair = option('--schema-repair', process.env.OPERON_BFCL_SCHEMA_REPAIR ?? '0').trim().toLowerCase();
+if (!['0', '1', 'true', 'false'].includes(rawSchemaRepair)) {
+  console.error('--schema-repair must be one of 0, 1, true, false');
+  process.exit(2);
+}
+const schemaRepair = rawSchemaRepair === '1' || rawSchemaRepair === 'true';
 const rawProtocol = option('--protocol', process.env.OPERON_BFCL_PROTOCOL ?? 'tool_calls').trim();
 if (!['tool_calls', 'prompt_json', 'both'].includes(rawProtocol)) {
   console.error('--protocol must be tool_calls, prompt_json or both');
@@ -233,6 +239,8 @@ const config = {
   systemPrompt,
   systemPromptHash,
   toolChoice,
+  schemaRepair,
+  schemaRepairPromptSha256: createHash('sha256').update(bfcl.BFCL_SCHEMA_REPAIR_PROMPT).digest('hex'),
   protocol,
   formatSensitivity,
   counts: loaded,
@@ -258,7 +266,7 @@ if (apiKey.trim() === '') {
       ...(toolChoice === null ? {} : { toolChoice }),
     });
     return bfcl.runBfclArm({
-      client, items, categories: uniqueCategories, limitPerCategory: limit, systemPrompt, toolChoice,
+      client, items, categories: uniqueCategories, limitPerCategory: limit, systemPrompt, toolChoice, schemaRepair,
     });
   };
   const promptArm = async () => {

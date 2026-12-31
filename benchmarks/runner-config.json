@@ -156,6 +156,7 @@
       "max_tokens_per_call": "512",
       "system_prompt": "",
       "tool_choice": "",
+      "schema_repair": "false",
       "timeout_ms": "30000",
       "protocol": "tool_calls",
       "format_sensitivity": "false"

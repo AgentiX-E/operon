@@ -111,7 +111,7 @@ function pyIn(list: unknown, value: unknown): boolean {
 }
 
 /** Upstream `standardize_string`: drop ` ,./-_*^`, lowercase, `'` to `"`. */
-function standardizeBfclString(input: unknown): string {
+export function standardizeBfclString(input: unknown): string {
   return String(input).replace(/[ ,./\-_*^]/g, '').toLowerCase().replace(/'/g, '"');
 }
 

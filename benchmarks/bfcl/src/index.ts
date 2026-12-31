@@ -7,12 +7,16 @@ import { skills as __skills } from '@agentix-e/operon-runtime';
 export const API_SKILL_ERRORS = __skills.API_SKILL_ERRORS;
 
 export {
-  BFCL_EVALUATOR_SCHEMA, BFCL_CATEGORIES, evaluateBfclResponse,
+  BFCL_EVALUATOR_SCHEMA, BFCL_CATEGORIES, evaluateBfclResponse, standardizeBfclString,
 } from './bfcl.js';
+export {
+  BFCL_SCHEMA_VIOLATION_KINDS, checkBfclCallSchema,
+} from './bfcl-call-schema.js';
+export type { BfclSchemaViolation, BfclSchemaViolationKind } from './bfcl-call-schema.js';
 export {
   BFCL_NESTED_CONVERSION_TYPES, JAVA_TYPE_CONVERSION, JS_TYPE_CONVERSION, javaTypeConverter, jsTypeConverter,
 } from './bfcl-type-converters.js';
-export { BFCL_RUN_SCHEMA, BFCL_PROMPT_MODE_SCHEMA, BFCL_PROMPT_MODE_PROTOCOL, renderBfclPromptModeSystem, parseBfclPromptModeCalls, runBfclPromptArm, BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_TOOL_DISCIPLINE_STRICT_PROMPT, runBfclArm } from './bfcl-run.js';
+export { BFCL_RUN_SCHEMA, BFCL_PROMPT_MODE_SCHEMA, BFCL_PROMPT_MODE_PROTOCOL, renderBfclPromptModeSystem, parseBfclPromptModeCalls, runBfclPromptArm, BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_TOOL_DISCIPLINE_STRICT_PROMPT, BFCL_SCHEMA_REPAIR_PROMPT, buildBfclSchemaRepairMessage, runBfclArm } from './bfcl-run.js';
 export {
   BFCL_MULTI_TURN_SCHEMA, BFCL_MULTI_TURN_CATEGORIES, pyValueEquals, isEmptyExecuteResponse,
   evaluateBfclMultiTurn, evaluateBfclMultiTurnIrrelevance,
