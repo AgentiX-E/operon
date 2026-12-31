@@ -7,7 +7,8 @@
 // `@agentix-e/operon-browser/page-control`.
 //
 // Runtime:     createBrowserAgentRuntime
-// Memory:      createBrowserMemoryProvider, createWebStorageStore, createHttpMemoryRemote
+// Memory:      createBrowserMemoryProvider, createWebStorageStore, createHttpMemoryRemote,
+//              createBrowserCortexMemoryBackend
 // Transport:   createGatewayDelegateTransport
 // Errors:      BrowserError, BROWSER_ERRORS
 
@@ -16,6 +17,8 @@ export { createBrowserAgentRuntime } from './agent.js';
 export type { BrowserAgentRuntime, BrowserAgentRuntimeOptions } from './agent.js';
 export { createBrowserMemoryProvider, createWebStorageStore, createHttpMemoryRemote } from './memory.js';
 export { BROWSER_CORTEX_OAK_DEFAULTS, createBrowserOakKernelPort } from './oak-cortex.js';
+export { BROWSER_CORTEX_DEFAULTS, createBrowserCortexMemoryBackend } from './memory-cortex.js';
+export type { BrowserCortexMemoryOptions } from './memory-cortex.js';
 export type {
   CortexOntologyCompilerLike, CortexOntologyLike, BrowserCortexOakOptions,
 } from './oak-cortex.js';

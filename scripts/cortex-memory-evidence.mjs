@@ -6,9 +6,12 @@
 // real `CortexSessionProvider` as the node host's content backend, and drives
 // the `/node/memory/*` routes of a real loopback node server: propose, remote
 // recall, ticketed local recall and a replayed ticket. The same provider then
-// backs the cluster memory ports (through the cluster cortex adapter) and the
-// federation memory facade (through the federation cortex adapter). Exits
-// non-zero when any assertion fails; prints one JSON summary line on success.
+// backs the cluster memory ports (through the cluster cortex adapter), the
+// federation memory facade (through the federation cortex adapter), and the
+// browser memory runtime (through the browser cortex adapter: proposal
+// decisions, ticketed local recall, unticketed refusal and the empty far
+// side). Exits non-zero when any assertion fails; prints one JSON summary
+// line on success.
 
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
@@ -197,6 +200,41 @@ try {
   expect(federationEraseCode === 'E_FEDERATION_MEMORY_ERASE_UNSUPPORTED',
     'federation cortex backend reported an erasure it cannot perform');
 
+  const browser = await import(pathToFileURL(path.join(ROOT, 'packages', 'browser', 'dist', 'index.js')).href);
+  const { createBrowserCortexMemoryBackend } = browser;
+  const runtime = await import(pathToFileURL(path.join(ROOT, 'packages', 'runtime', 'dist', 'index.js')).href);
+  const { createMemoryRuntime } = runtime.agent;
+  const browserNow = 1_700_000_003_000;
+  const browserProvider = createBrowserCortexMemoryBackend({
+    cortex: new CortexSessionProvider({ now: browserNow, label: 'cortex-browser' }),
+    deviceId: 'tab-evidence', owner: 'owner-evidence', now: () => browserNow,
+  });
+  const browserRuntime = createMemoryRuntime({ provider: browserProvider });
+  const browserStored = await browserRuntime.propose({ text: 'browser alpha memory' });
+  expect(browserStored.ok === true && browserStored.admitted === true, 'browser write was not admitted');
+  expect(typeof browserStored.id === 'string' && browserStored.id.startsWith('cortex-'),
+    'browser write id lacks the adapter prefix');
+  const browserDuplicate = await browserRuntime.propose({ id: browserStored.id, text: 'browser alpha memory' });
+  expect(browserDuplicate.ok === true && browserDuplicate.admitted === false && browserDuplicate.reason === 'duplicate',
+    'replayed browser proposal was not a duplicate');
+  const browserRecalled = await browserRuntime.recall({
+    query: 'browser alpha', ticket: { schema: 'operon.memory.ticket/1', token: 'browser-ticket' },
+  });
+  expect(browserRecalled.ok === true && browserRecalled.local.status === 'merged',
+    'browser local recall did not merge');
+  expect(browserRecalled.items.length >= 1 && browserRecalled.items[0].text === 'browser alpha memory'
+    && browserRecalled.items[0].origin === 'local', 'browser recall did not rank the stored entry first');
+  const browserUnticketed = await browserRuntime.recall({ query: 'browser alpha', ticket: null });
+  expect(browserUnticketed.ok === true && browserUnticketed.local.status === 'skipped'
+    && browserUnticketed.local.code === 'E_MEMORY_TICKET_MISSING' && browserUnticketed.items.length === 0,
+  'browser recall answered without a ticket');
+  const browserRemote = await browserProvider.recall({
+    contract: 'operon.memory.provider', schema: 'operon.memory.request/1', scope: 'remote',
+    query: 'browser alpha', limit: 5, ticket: null, owner: null, deviceId: null, context: null,
+  });
+  expect(Array.isArray(browserRemote.items) && browserRemote.items.length === 0,
+    'browser remote recall returned far items');
+
   console.log(JSON.stringify({
     ok: true,
     cortex: '@agentix-e/cortex-memory CortexSessionProvider',
@@ -210,6 +248,10 @@ try {
     federationStoredId: federationStored.id,
     federationRecallId: federationRecall.items[0].id,
     federationErase: federationEraseCode,
+    browserStoredId: browserStored.id,
+    browserRecallId: browserRecalled.items[0].id,
+    browserUnticketed: browserUnticketed.local.code,
+    browserRemoteCount: browserRemote.items.length,
   }));
 } finally {
   await server.close();
