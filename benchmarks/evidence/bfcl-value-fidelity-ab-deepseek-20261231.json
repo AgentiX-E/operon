@@ -1,0 +1,748 @@
+{
+  "schema": "operon.lab.bfcl-runner-arms/v1",
+  "recordedAt": "2026-12-31",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl.yml",
+  "commit": "8ae4c7f5f4d817a52a3ecb48ec98b87f179599ed",
+  "note": "Round 284: paired value-fidelity prompt ablation on the first 50 items of live_simple and live_multiple (100 items per arm) with deepseek-chat, temperature 0 and the same @tool_discipline base prompt; the only difference is @value_fidelity, which appends one verbatim-copy clause. Control 76/100 = 76.0% (live_simple 44/50, live_multiple 32/50) against treatment 77/100 = 77.0% (live_simple 42/50, live_multiple 35/50): net +1 item with 4 control-failed/treatment-passed and 3 treatment-failed/control-passed, exact McNemar p = 1.0. value_error:string fell from 9 to 6 but wrong_count stayed 12 and two dict_key failures appeared; tokens 89,481 vs 83,726 (+6.9%), 100 requests per arm. The pre-registered gate (+3 net paired items with p < 0.05 before scaling) fails, so @value_fidelity stays an opt-in benchmark preset, not a default.",
+  "dispatchInputs": {
+    "categories": "live_simple,live_multiple",
+    "limit": "50",
+    "max_requests": "130",
+    "max_total_tokens": "400000",
+    "model": "deepseek-chat",
+    "temperature": "0",
+    "max_tokens_per_call": "512",
+    "system_prompt": "@tool_discipline",
+    "tool_choice": "",
+    "timeout_ms": "30000",
+    "schema_repair": "false",
+    "protocol": "tool_calls",
+    "format_sensitivity": "false"
+  },
+  "dispatchInputsTreatment": {
+    "categories": "live_simple,live_multiple",
+    "limit": "50",
+    "max_requests": "130",
+    "max_total_tokens": "400000",
+    "model": "deepseek-chat",
+    "temperature": "0",
+    "max_tokens_per_call": "512",
+    "system_prompt": "@value_fidelity",
+    "tool_choice": "",
+    "timeout_ms": "30000",
+    "schema_repair": "false",
+    "protocol": "tool_calls",
+    "format_sensitivity": "false"
+  },
+  "arms": [
+    {
+      "name": "control",
+      "runId": 52910077978,
+      "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/52910077978",
+      "reportSha256": "229bce4dc7a53c5fbe2f090c98008b925338a8533758564621e98c7667ec3478",
+      "summary": {
+        "selected": 100,
+        "attempted": 100,
+        "passed": 76,
+        "failed": 24,
+        "accuracy": 0.76,
+        "repaired": 0,
+        "categories": {
+          "live_simple": {
+            "total": 50,
+            "attempted": 50,
+            "passed": 44,
+            "failed": 6,
+            "notRun": 0,
+            "accuracy": 0.88,
+            "errorsByType": {
+              "value_error:string": 3,
+              "simple_function_checker:wrong_count": 1,
+              "value_error:dict_value": 2
+            }
+          },
+          "live_multiple": {
+            "total": 50,
+            "attempted": 50,
+            "passed": 32,
+            "failed": 18,
+            "notRun": 0,
+            "accuracy": 0.64,
+            "errorsByType": {
+              "value_error:string": 6,
+              "multiple_function_checker:wrong_count": 11,
+              "value_error:others": 1
+            }
+          }
+        },
+        "client": {
+          "schema": "operon.apiskill.toolcall/v1",
+          "provider": "deepseek",
+          "model": "deepseek-chat",
+          "requests": 100,
+          "retries": 0,
+          "rateLimited": 0,
+          "promptTokens": 76585,
+          "completionTokens": 7141,
+          "totalTokens": 83726,
+          "toolCalls": 92,
+          "maxRequests": 130,
+          "maxTotalTokens": 400000,
+          "remainingRequests": 30,
+          "remainingTokens": 316274
+        }
+      },
+      "report": {
+        "schema": "operon.benchmark.bfcl/v1",
+        "status": "completed",
+        "config": {
+          "dataset": "/home/runner/work/_temp/bfcl",
+          "categories": [
+            "live_simple",
+            "live_multiple"
+          ],
+          "limitPerCategory": 50,
+          "model": "deepseek-chat",
+          "baseUrl": "https://api.deepseek.com/v1",
+          "timeoutMs": 30000,
+          "maxTokensPerCall": 512,
+          "temperature": 0,
+          "maxRequests": 130,
+          "maxTotalTokens": 400000,
+          "maxRetries": 4,
+          "baseDelayMs": 250,
+          "maxDelayMs": 8000,
+          "systemPrompt": "You are a precise function-calling assistant. Call a tool only when the user request requires it and an available tool can fulfil it. If no tool is needed or no available tool can satisfy the request, respond without calling any tool.",
+          "systemPromptHash": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
+          "toolChoice": null,
+          "schemaRepair": false,
+          "schemaRepairPromptSha256": "74a0aae8ce349dcbe976a89daee79ae2f23515c97325733569ea85dc0922c3aa",
+          "protocol": "tool_calls",
+          "formatSensitivity": null,
+          "counts": {
+            "live_simple": 258,
+            "live_multiple": 1053
+          }
+        },
+        "arm": {
+          "schema": "operon.apiskill.bfcl-run/v1",
+          "status": "completed",
+          "selected": 100,
+          "attempted": 100,
+          "passed": 76,
+          "failed": 24,
+          "notRun": 0,
+          "accuracy": 0.76,
+          "coverage": 1,
+          "categories": {
+            "live_simple": {
+              "total": 50,
+              "attempted": 50,
+              "passed": 44,
+              "failed": 6,
+              "notRun": 0,
+              "accuracy": 0.88,
+              "errorsByType": {
+                "value_error:string": 3,
+                "simple_function_checker:wrong_count": 1,
+                "value_error:dict_value": 2
+              }
+            },
+            "live_multiple": {
+              "total": 50,
+              "attempted": 50,
+              "passed": 32,
+              "failed": 18,
+              "notRun": 0,
+              "accuracy": 0.64,
+              "errorsByType": {
+                "value_error:string": 6,
+                "multiple_function_checker:wrong_count": 11,
+                "value_error:others": 1
+              }
+            }
+          },
+          "failures": [
+            {
+              "id": "live_simple_26-6-0",
+              "category": "live_simple",
+              "errorType": "value_error:string",
+              "errors": [
+                "Invalid value for parameter 'loc'."
+              ]
+            },
+            {
+              "id": "live_simple_29-7-2",
+              "category": "live_simple",
+              "errorType": "simple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_simple_33-10-0",
+              "category": "live_simple",
+              "errorType": "value_error:string",
+              "errors": [
+                "Invalid value for parameter 'answer'."
+              ]
+            },
+            {
+              "id": "live_simple_35-12-0",
+              "category": "live_simple",
+              "errorType": "value_error:string",
+              "errors": [
+                "Invalid value for parameter 'answer'."
+              ]
+            },
+            {
+              "id": "live_simple_42-17-2",
+              "category": "live_simple",
+              "errorType": "value_error:dict_value",
+              "errors": [
+                "Invalid value for parameter 'airConJobMode'."
+              ]
+            },
+            {
+              "id": "live_simple_45-18-1",
+              "category": "live_simple",
+              "errorType": "value_error:dict_value",
+              "errors": [
+                "Invalid value for parameter 'targetTemperature'."
+              ]
+            },
+            {
+              "id": "live_multiple_4-2-1",
+              "category": "live_multiple",
+              "errorType": "value_error:string",
+              "errors": [
+                "Invalid value for parameter 'loc'."
+              ]
+            },
+            {
+              "id": "live_multiple_9-4-1",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_12-4-4",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_13-4-5",
+              "category": "live_multiple",
+              "errorType": "value_error:string",
+              "errors": [
+                "Invalid value for parameter 'location'."
+              ]
+            },
+            {
+              "id": "live_multiple_16-4-8",
+              "category": "live_multiple",
+              "errorType": "value_error:string",
+              "errors": [
+                "Invalid value for parameter 'category'."
+              ]
+            },
+            {
+              "id": "live_multiple_17-4-9",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_18-4-10",
+              "category": "live_multiple",
+              "errorType": "value_error:string",
+              "errors": [
+                "Invalid value for parameter 'category'."
+              ]
+            },
+            {
+              "id": "live_multiple_21-4-13",
+              "category": "live_multiple",
+              "errorType": "value_error:string",
+              "errors": [
+                "Invalid value for parameter 'keyword'."
+              ]
+            },
+            {
+              "id": "live_multiple_24-5-1",
+              "category": "live_multiple",
+              "errorType": "value_error:others",
+              "errors": [
+                "Invalid value for parameter 'color'."
+              ]
+            },
+            {
+              "id": "live_multiple_25-6-0",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_26-6-1",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_27-7-0",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_29-9-0",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_32-10-2",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_38-14-0",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_45-18-0",
+              "category": "live_multiple",
+              "errorType": "value_error:string",
+              "errors": [
+                "Invalid value for parameter 'size'."
+              ]
+            },
+            {
+              "id": "live_multiple_48-18-3",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_49-19-0",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            }
+          ],
+          "budgetError": null,
+          "systemPromptHash": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
+          "toolChoice": null,
+          "schemaRepair": false,
+          "repaired": 0,
+          "client": {
+            "schema": "operon.apiskill.toolcall/v1",
+            "provider": "deepseek",
+            "model": "deepseek-chat",
+            "requests": 100,
+            "retries": 0,
+            "rateLimited": 0,
+            "promptTokens": 76585,
+            "completionTokens": 7141,
+            "totalTokens": 83726,
+            "toolCalls": 92,
+            "maxRequests": 130,
+            "maxTotalTokens": 400000,
+            "remainingRequests": 30,
+            "remainingTokens": 316274
+          }
+        }
+      }
+    },
+    {
+      "name": "value_fidelity",
+      "runId": 52910082591,
+      "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/52910082591",
+      "reportSha256": "e61667e173edb96220b69f3a82e53186dac28341214fa9c7596bdcd34e51f8b1",
+      "summary": {
+        "selected": 100,
+        "attempted": 100,
+        "passed": 77,
+        "failed": 23,
+        "accuracy": 0.77,
+        "repaired": 0,
+        "categories": {
+          "live_simple": {
+            "total": 50,
+            "attempted": 50,
+            "passed": 42,
+            "failed": 8,
+            "notRun": 0,
+            "accuracy": 0.84,
+            "errorsByType": {
+              "simple_function_checker:wrong_count": 2,
+              "value_error:string": 3,
+              "value_error:dict_key": 1,
+              "value_error:dict_value": 2
+            }
+          },
+          "live_multiple": {
+            "total": 50,
+            "attempted": 50,
+            "passed": 35,
+            "failed": 15,
+            "notRun": 0,
+            "accuracy": 0.7,
+            "errorsByType": {
+              "value_error:dict_key": 1,
+              "multiple_function_checker:wrong_count": 10,
+              "value_error:string": 3,
+              "value_error:others": 1
+            }
+          }
+        },
+        "client": {
+          "schema": "operon.apiskill.toolcall/v1",
+          "provider": "deepseek",
+          "model": "deepseek-chat",
+          "requests": 100,
+          "retries": 0,
+          "rateLimited": 0,
+          "promptTokens": 82585,
+          "completionTokens": 6896,
+          "totalTokens": 89481,
+          "toolCalls": 90,
+          "maxRequests": 130,
+          "maxTotalTokens": 400000,
+          "remainingRequests": 30,
+          "remainingTokens": 310519
+        }
+      },
+      "report": {
+        "schema": "operon.benchmark.bfcl/v1",
+        "status": "completed",
+        "config": {
+          "dataset": "/home/runner/work/_temp/bfcl",
+          "categories": [
+            "live_simple",
+            "live_multiple"
+          ],
+          "limitPerCategory": 50,
+          "model": "deepseek-chat",
+          "baseUrl": "https://api.deepseek.com/v1",
+          "timeoutMs": 30000,
+          "maxTokensPerCall": 512,
+          "temperature": 0,
+          "maxRequests": 130,
+          "maxTotalTokens": 400000,
+          "maxRetries": 4,
+          "baseDelayMs": 250,
+          "maxDelayMs": 8000,
+          "systemPrompt": "You are a precise function-calling assistant. Call a tool only when the user request requires it and an available tool can fulfil it. If no tool is needed or no available tool can satisfy the request, respond without calling any tool. Copy string argument values from the user's message verbatim: keep quoted or explicitly provided text exactly as written, including punctuation, casing and numeric details such as postal codes, and for names, labels, categories, colors and sizes use the user's own words without adding descriptors, quantities or courtesy text.",
+          "systemPromptHash": "1b994f10653a586769e90028fd2e22f74f323b0db30005dcdaf996fe1687efe5",
+          "toolChoice": null,
+          "schemaRepair": false,
+          "schemaRepairPromptSha256": "74a0aae8ce349dcbe976a89daee79ae2f23515c97325733569ea85dc0922c3aa",
+          "protocol": "tool_calls",
+          "formatSensitivity": null,
+          "counts": {
+            "live_simple": 258,
+            "live_multiple": 1053
+          }
+        },
+        "arm": {
+          "schema": "operon.apiskill.bfcl-run/v1",
+          "status": "completed",
+          "selected": 100,
+          "attempted": 100,
+          "passed": 77,
+          "failed": 23,
+          "notRun": 0,
+          "accuracy": 0.77,
+          "coverage": 1,
+          "categories": {
+            "live_simple": {
+              "total": 50,
+              "attempted": 50,
+              "passed": 42,
+              "failed": 8,
+              "notRun": 0,
+              "accuracy": 0.84,
+              "errorsByType": {
+                "simple_function_checker:wrong_count": 2,
+                "value_error:string": 3,
+                "value_error:dict_key": 1,
+                "value_error:dict_value": 2
+              }
+            },
+            "live_multiple": {
+              "total": 50,
+              "attempted": 50,
+              "passed": 35,
+              "failed": 15,
+              "notRun": 0,
+              "accuracy": 0.7,
+              "errorsByType": {
+                "value_error:dict_key": 1,
+                "multiple_function_checker:wrong_count": 10,
+                "value_error:string": 3,
+                "value_error:others": 1
+              }
+            }
+          },
+          "failures": [
+            {
+              "id": "live_simple_25-5-3",
+              "category": "live_simple",
+              "errorType": "simple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_simple_26-6-0",
+              "category": "live_simple",
+              "errorType": "value_error:string",
+              "errors": [
+                "Invalid value for parameter 'loc'."
+              ]
+            },
+            {
+              "id": "live_simple_29-7-2",
+              "category": "live_simple",
+              "errorType": "simple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_simple_33-10-0",
+              "category": "live_simple",
+              "errorType": "value_error:string",
+              "errors": [
+                "Invalid value for parameter 'answer'."
+              ]
+            },
+            {
+              "id": "live_simple_35-12-0",
+              "category": "live_simple",
+              "errorType": "value_error:string",
+              "errors": [
+                "Invalid value for parameter 'answer'."
+              ]
+            },
+            {
+              "id": "live_simple_40-17-0",
+              "category": "live_simple",
+              "errorType": "value_error:dict_key",
+              "errors": [
+                "Missing dict key parameter: 'airCleanOperationMode'."
+              ]
+            },
+            {
+              "id": "live_simple_42-17-2",
+              "category": "live_simple",
+              "errorType": "value_error:dict_value",
+              "errors": [
+                "Invalid value for parameter 'airConJobMode'."
+              ]
+            },
+            {
+              "id": "live_simple_45-18-1",
+              "category": "live_simple",
+              "errorType": "value_error:dict_value",
+              "errors": [
+                "Invalid value for parameter 'targetTemperature'."
+              ]
+            },
+            {
+              "id": "live_multiple_0-0-0",
+              "category": "live_multiple",
+              "errorType": "value_error:dict_key",
+              "errors": [
+                "Missing dict key parameter: 'temperature'."
+              ]
+            },
+            {
+              "id": "live_multiple_9-4-1",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_12-4-4",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_13-4-5",
+              "category": "live_multiple",
+              "errorType": "value_error:string",
+              "errors": [
+                "Invalid value for parameter 'location'."
+              ]
+            },
+            {
+              "id": "live_multiple_16-4-8",
+              "category": "live_multiple",
+              "errorType": "value_error:string",
+              "errors": [
+                "Invalid value for parameter 'category'."
+              ]
+            },
+            {
+              "id": "live_multiple_17-4-9",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_18-4-10",
+              "category": "live_multiple",
+              "errorType": "value_error:string",
+              "errors": [
+                "Invalid value for parameter 'category'."
+              ]
+            },
+            {
+              "id": "live_multiple_24-5-1",
+              "category": "live_multiple",
+              "errorType": "value_error:others",
+              "errors": [
+                "Invalid value for parameter 'brand'."
+              ]
+            },
+            {
+              "id": "live_multiple_26-6-1",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_27-7-0",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_29-9-0",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_32-10-2",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_38-14-0",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_48-18-3",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            },
+            {
+              "id": "live_multiple_49-19-0",
+              "category": "live_multiple",
+              "errorType": "multiple_function_checker:wrong_count",
+              "errors": [
+                "Wrong number of functions."
+              ]
+            }
+          ],
+          "budgetError": null,
+          "systemPromptHash": "1b994f10653a586769e90028fd2e22f74f323b0db30005dcdaf996fe1687efe5",
+          "toolChoice": null,
+          "schemaRepair": false,
+          "repaired": 0,
+          "client": {
+            "schema": "operon.apiskill.toolcall/v1",
+            "provider": "deepseek",
+            "model": "deepseek-chat",
+            "requests": 100,
+            "retries": 0,
+            "rateLimited": 0,
+            "promptTokens": 82585,
+            "completionTokens": 6896,
+            "totalTokens": 89481,
+            "toolCalls": 90,
+            "maxRequests": 130,
+            "maxTotalTokens": 400000,
+            "remainingRequests": 30,
+            "remainingTokens": 310519
+          }
+        }
+      }
+    }
+  ],
+  "paired": {
+    "selected": 100,
+    "bothPass": 73,
+    "bothFail": 20,
+    "controlOnlyFail": 4,
+    "valueOnlyFail": 3,
+    "delta": 0.01,
+    "mcnemarExactTwoSidedP": 1.0,
+    "discordant": {
+      "controlFailedValuePassed": [
+        "live_multiple_21-4-13",
+        "live_multiple_25-6-0",
+        "live_multiple_4-2-1",
+        "live_multiple_45-18-0"
+      ],
+      "valueFailedControlPassed": [
+        "live_multiple_0-0-0",
+        "live_simple_25-5-3",
+        "live_simple_40-17-0"
+      ]
+    }
+  }
+}
