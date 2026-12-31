@@ -43,6 +43,12 @@ export {
   createFinalizePolicy, DEFAULT_FINALIZE_RESERVE_STEPS, FINALIZE_ANSWER_GUIDANCE,
 } from './finalize-policy.js';
 export type { FinalizePolicy, FinalizePolicyOptions } from './finalize-policy.js';
+export { createToolLoop, TOOL_LOOP_SCHEMA, TOOL_LOOP_ERRORS, ToolLoopError } from './tool-loop.js';
+export type {
+  ToolLoop, ToolLoopCall, ToolLoopCallContext, ToolLoopComplete, ToolLoopCompletion, ToolLoopEnding,
+  ToolLoopErrorCode, ToolLoopMessage, ToolLoopOptions, ToolLoopRequest, ToolLoopRole, ToolLoopRunInput,
+  ToolLoopRunResult, ToolLoopStats,
+} from './tool-loop.js';
 
 export type { TurnToolChoicePolicy } from './turn-policy.js';
 export type {

@@ -93,6 +93,7 @@ Four capability bits — `agent`, `sandbox`, `skills`, `gateway` — decide whic
   Merging them into one `resume()` is the most common failure in this class of system; the boundary is enforced by separate storage, contracts and error vocabularies.
 - **Idempotency and generation.** Each run has an identity and idempotency keys; duplicate delivery is rejected or collapsed. A generation is the frozen definition a run executes. Replanning creates generation `g+1` for future work; a running generation is never rewritten in place, and old generations remain available as evidence.
 - **Suspend and ask.** A planner that needs missing information does not guess: it emits a compiled AskUser interaction (question, allowed answers, expiry) and suspends the run. The answer arrives through the interaction resume channel.
+- **Model tool turns.** A host that lets a model call host tools drives one user turn through the agent engine's `createToolLoop` (`operon.agent.tool-loop/v1`, browser-safe) with the product client wrapped by the composition layer's `createToolCallCompleter`. The loop applies the four deterministic policies together — turn tool choice, repeat-call guard, value-repair ledger, final-answer reserve — and emits `agent.tool.before`/`agent.tool.after` plus `operon.tool.calls`/`operon.tool.duration` (source `gateway`) when an observability facade is injected. The transport stays the host's: the loop owns no clock, no provider and no network.
 
 ## 5. Storage, cluster and federation
 

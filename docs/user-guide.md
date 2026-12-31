@@ -540,3 +540,32 @@ const result = await runRepairRounds({ repair, attempts: 3, run: attempt });
 **Learn from edits people make to workflow steps.** `createNodeEditLearning({ learning, taskId, op, nodeType })` records an `edit` feedback with a deterministic JSON diff summary scoped by the node operation and node type: changed paths are sorted, capped at 12 paths and depth 6 with a `truncated` flag, and unchanged payloads are skipped.
 
 Every record goes through the learning runtime, so `learning.feedback.before` interceptors can veto individual writes and the scenario degrades (`{ applied: false, code, reason }`) rather than throwing; text is clipped to the contract limits and attribute strings to the 64-character telemetry ceiling before the call. Contracts are in `docs/contracts.md §27`.
+
+## 22. A product tool loop with sane defaults
+
+When a host runs a model that calls host tools, `createToolLoop` drives the turn and applies four disciplines the runtime already ships as pure helpers: a reserved final answer round, an optional first-step tool choice, a repeat-call guard and a value-repair ledger. You supply two callbacks — the model call and the tool executor — and the loop handles the transcript, invalid arguments, refusals, failures and tool metrics.
+
+```js
+const client = createToolCallClient({ provider: 'deepseek', model: 'deepseek-chat', baseUrl, apiKey });
+const loop = createToolLoop({
+  complete: createToolCallCompleter(client),          // OpenAI tool_calls <-> neutral transcript
+  execute: async (call) => myTools[call.name](call.arguments),
+  tools: [weatherTool],                               // OpenAI function descriptors
+  limits: { maxSteps: 8 },                            // one round reserved for the answer
+  observability: host.runtime.observability,          // hook veto + tool metrics
+});
+const result = await loop.run({ messages: [{ role: 'user', content: 'weather in Paris?' }] });
+// result.answer, result.endedBy ('answer' | 'empty' | 'budget_finalize' | 'finalize_refused'),
+// result.steps, result.toolCalls, result.rounds, result.blocked, result.invalid, result.failed, result.repaired
+```
+
+What the loop does for you:
+
+- **Finishes within budget.** When the finalize policy says the last round is due, the loop appends the final-answer guidance and sends one request with no tools; a tool-free non-empty answer ends with `budget_finalize`. A model that keeps asking for tools (or answers nothing) ends with `finalize_refused` instead of looping.
+- **Never repeats a failed or successful call.** An identical `(tool, arguments)` pair is refused with a corrective tool message (`repeat_success` or `repeat_failure`) unless the tool is listed in `guard.repeatableTools`. The model gets the reason and can change its approach.
+- **Repairs noisy re-quotes.** String leaves of the arguments that are unambiguously a re-quoting of a value an earlier tool returned (whitespace, case or word order drift) are replaced with the exact recorded value before the call runs; the count is in `result.repaired`, and `fidelity: false` turns it off.
+- **Turns bad input into an observation, not a crash.** Unparseable or non-object arguments never execute: the model receives `{ ok: false, code: 'E_TOOL_ARGUMENTS_INVALID', message }` and `result.invalid` counts it. A thrown tool error becomes `{ ok: false, code, message }` with the error's `code` (or `E_TOOL_FAILED`).
+- **Stays observable and vetoable.** With an observability facade, every call passes `agent.tool.before` (an interceptor may refuse a tool by name), emits `agent.tool.after` and records `operon.tool.calls` / `operon.tool.duration` with source `gateway`. IDs are passed through, and the loop never includes the model transport in its records, so API keys stay out of results and telemetry.
+- **Defaults that can be turned off.** `guidance: 'append'` adds the tool-use rules to the system prompt once; `turnPolicy: 'first_step_required'` is opt-in for task-shaped hosts; `tools: []` gives a chat-only loop that never asks for a tool.
+
+The contract, including the exact message and result shapes, is `docs/contracts.md §28`.

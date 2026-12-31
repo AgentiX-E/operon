@@ -7,4 +7,5 @@ export { planToWorkflowDefinition, planToOpenWorkflowDocument } from './plan.js'
 export { createSandboxPort, createSkillIndexPort } from './ports.js';
 export type { SandboxEnvironment } from './ports.js';
 export { createIsolatedExecutor } from './isolated.js';
+export { createToolCallCompleter } from './tool-loop.js';
 export { COMPOSE_ERRORS, ComposeError } from './errors.js';
