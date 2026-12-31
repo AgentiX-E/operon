@@ -913,7 +913,10 @@ msedgedriver session open on a shared runner exceeds it; the driver launch and
 command budget (45 s) was already widened in an earlier round. The test fixture
 now uses a 60-second runtime action budget inside a 180-second journey test.
 CI run `52998081418` on that commit (`e9f95a60`) is green, and the follow-up
-commit (`82c47b00`) is green as well.
+commit (`82c47b00`) is green as well. A later run (`52998685562`, commit
+`0072c5a6`) hit the same Edge open again at the 60-second budget, so the Edge
+session now also disables first-run, background networking, component update,
+sync and extensions (`2a56708`); CI `53001820972` is green.
 
 **APIBank prompt grounding (kept and reverted).** Adding two rules — a delete
 time comes from the user's stated time rather than a query result, and an agenda
