@@ -1,0 +1,35 @@
+name: mutation-wiring
+
+# Weekly wiring mutation run on a GitHub-hosted runner.
+#
+# The capability gate proves every export has a caller; this job proves the
+# suite notices when a wire is cut. It deletes one wiring statement or flips
+# one comparison in the built host and agent assemblies, runs the suite that
+# owns the file, and fails when fewer than 80% of the mutants are killed on
+# either group. The run is deterministic (stride sampling over a sorted pool)
+# and restores every mutated file, so a red run leaves the tree as it found it.
+
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Mutants per group'
+        required: false
+        default: '12'
+
+permissions:
+  contents: read
+
+jobs:
+  wiring-mutation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: node scripts/mutation-wiring.mjs --limit ${{ inputs.limit || '12' }}

@@ -708,3 +708,17 @@ Verification: `npm run check`: 4,749 tests / 4,746 pass / 0 fail / 3 skipped; `n
 **Verification.** `npm run check`: 4,832 tests / 4,829 pass / 0 fail / 3 skipped; all six static gates plus `audit-contracts` green. `npm run coverage`: 394 source files at ≥95% on every dimension. Zero LLM cost; no benchmark run; not published to npm; no SOTA claim.
 
 **Next.** S10.4 wiring mutation job (weekly, kill rate ≥80% on `examples/host` and `runtime/agent`); then S10.6 τ²-bench and APIBank slices with the budget guard.
+
+## Round 298: wiring mutation job and the survived observability wire (product)
+
+**Why.** S10.4: the capability gate counts call sites, not whether a test would fail if the wire were cut. `docs/quality-audit.md` §5 lists mutation testing on wiring as the cheap check for that blind spot.
+
+**Shipped.** New `scripts/mutation-wiring.mjs`: on the built host and agent JavaScript it creates mutants by deleting one single-line `create…(...)` statement (`drop-wire`) or flipping one `===`/`!==` on a single line (`flip-compare`), checks the mutant parses (`node --check`), runs the owning suite with a timeout, and restores every file in a `finally`. The report is one JSON line `operon.mutation-wiring/v1`. New weekly `.github/workflows/mutation-wiring.yml` (`schedule` Monday 04:00 UTC plus `workflow_dispatch` with `limit`, default 12). Gate: kill rate ≥80% on both groups; the baseline suite must be green first. `docs/contracts.md §37` records it.
+
+**Finding and fix.** A 6-per-group run had one survivor: flipping the `observability === undefined` pass-through in `agent-run.js` left the host suite green, so nothing proved `createHostAgent` forwards the observability facade to the tool loop. Added a case in `examples/host/test/agent-runner-e2e.test.ts` with a real `createObservability` (pipeline hooks and a recording `TelemetryPort`) asserting the loop's `agent.tool.after` hook and telemetry arrive. Full run: 12/12 host, 11/11 agent killed, 0 invalid.
+
+**Also fixed.** The round-297 CI `packages` job failed on `audit-contracts` because the §36 text backticked the very AskUser schema id it said no longer existed; reworded. That is the gate working as designed on its own documentation.
+
+**Verification.** `npm run check`: 4,833 tests / 4,830 pass / 0 fail / 3 skipped; seven static gates green. `npm run coverage`: 394 source files at ≥95% on every dimension. Zero LLM cost; no benchmark run; not published to npm; no SOTA claim.
+
+**Next.** S10.6 τ²-bench user-simulator slice and APIBank/API-skill slice with the cost guard; E2E toward 2,000 cases; S4.1/S2.1/S3.1/S6.1 main track.

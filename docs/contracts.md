@@ -542,8 +542,8 @@ baseline and a new one fails the gate.
 
 **Schema identifiers.** Every exported `*_SCHEMA` string is unique. Every
 `operon.*` id written as a code span in this document must appear as a string
-literal in product source (the §29 title no longer claims an
-`operon.agent.ask-tool/v1` id the code never declared). Schema ids outside the
+literal in product source or a script (the §29 title no longer claims an AskUser tool
+schema id the code never declared). Schema ids outside the
 `operon.*` shape must be the pinned external formats `logs/v0` and
 `c2sp.org/tlog-proof@v1`.
 
@@ -558,3 +558,23 @@ route, `GET /gateway/observability/stream`, and the six `/node/*` routes
 **Baseline ratchet.** `sharedCodes`, `nonStandardCodes`, `undeclared` and
 `undocumentedRoutes` are compared for exact membership: a new entry fails and
 a stale entry fails until the baseline is rewritten with `--write-baseline`.
+
+## 37. Wiring mutation job (`operon.mutation-wiring/v1`)
+
+Round 298 adds `scripts/mutation-wiring.mjs` and the weekly
+`.github/workflows/mutation-wiring.yml` job: the suite must notice when a wire
+is cut. The operator works on the built JavaScript so a mutant needs no rebuild:
+in `examples/host/dist` (`assemble.js`, `agent-run.js`, `egress.js`,
+`host-ask.js`, `runtime-host.js`) and `packages/runtime/dist/agent`
+(`toolbox.js`, `askuser.js`, `ask-tool.js`, `tool-loop.js`) it deletes one
+single-line `create…(...)` statement (`drop-wire`) or flips one `===`/`!==` on a
+single line (`flip-compare`). Each candidate is checked with `node --check`
+(a mutant that fails to parse is reported `invalid`, not counted as killed),
+the group's own test files run against it (`examples/host/test/*.test.ts` for
+the host; the four AskUser and tool-loop suites for the agent), and the file is
+restored in a `finally` whether the run passes or fails. Selection is a
+deterministic stride over the sorted candidate pool, split across the two
+operators, capped at `--limit` per group (default 12). The gate fails when the
+kill rate on either group is below 80%; the baseline suite must be green before
+any mutant runs. The report is one JSON line `operon.mutation-wiring/v1` with
+every mutant's file, line, operator, before/after and status.

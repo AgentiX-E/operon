@@ -12,7 +12,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { agent as __agent } from '@agentix-e/operon-runtime';
+import type { PipelineHookEvent, TelemetryPort, TelemetryRecord } from '@agentix-e/operon-specs';
+import { agent as __agent, observability as __observability } from '@agentix-e/operon-runtime';
 const { validateAskEnvelope } = __agent;
 import { createHostAgent, createHostAskPort } from '../dist/index.js';
 
@@ -253,6 +254,33 @@ test('closing a host agent leaves a host-supplied ask port open', async () => {
     const result = await running;
     assert.equal(result.answer, 'Restarting now.');
     assert.equal(result.endedBy, 'answer');
+  } finally {
+    await llm.close();
+  }
+});
+
+test('a host agent forwards an observability facade to the tool loop', async () => {
+  const llm = await startLlm([
+    toolCall('call_w', 'get_weather', { city: 'Lima' }),
+    final('Lima is 19C.'),
+  ]);
+  try {
+    const records: TelemetryRecord[] = [];
+    const port: TelemetryPort = { contract: 'operon.telemetry.port/1', emit(list) { records.push(...list); } };
+    const hooks = __observability.createPipelineHooks();
+    const seen: string[] = [];
+    hooks.observe('*', (event: PipelineHookEvent) => { seen.push(event.node); });
+    const observability = __observability.createObservability({ hooks, telemetry: port });
+    const agent = createHostAgent({
+      client: clientOptions(llm.url),
+      tools: [{ descriptor: WEATHER_TOOL, run: () => ({ city: 'Lima', celsius: 19 }) }],
+      observability,
+    });
+    const result = await agent.run([{ role: 'user', content: 'Weather in Lima?' }]);
+    assert.equal(result.answer, 'Lima is 19C.');
+    assert.ok(seen.includes('agent.tool.after'), `tool events were not observed: ${seen.join(',')}`);
+    assert.ok(records.length > 0, 'telemetry records must reach the host port');
+    agent.close();
   } finally {
     await llm.close();
   }

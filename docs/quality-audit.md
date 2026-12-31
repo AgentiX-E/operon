@@ -377,3 +377,31 @@ skipped; `typecheck`, `check-language`, `check-imports`, `check-runner-config`,
 reviewed baseline`). `npm run coverage`: 394 source files at ≥95% on every
 dimension. Zero LLM cost; no benchmark run; not published to npm; no SOTA
 claim.
+
+## 11. Round 298: wiring mutation job — the suite must notice a cut wire
+
+S10.4 from the audit's plan: capability reachability proves every export has a
+caller, but not that a test notices when an assembly stops connecting it.
+`scripts/mutation-wiring.mjs` and the weekly `mutation-wiring` workflow apply
+two operators to the built host and agent code — delete one `create…(...)`
+statement (`drop-wire`), flip one `===`/`!==` (`flip-compare`) — verify the
+mutant parses, run the owning suite, restore the file in a `finally`, and fail
+when the kill rate on either group is below 80%. Selection is a deterministic
+stride split across the operators, 12 mutants per group.
+
+**First run found a real gap.** On a 6-per-group run one host mutant survived:
+flipping the `observability === undefined` guard in `agent-run.js` (the
+`createHostAgent` pass-through to `createAgentRunner`) passed the whole host
+suite, so no test proved that a host's observability facade reaches the tool
+loop. A new case in `examples/host/test/agent-runner-e2e.test.ts` runs a host
+agent with a real `createObservability` (pipeline hooks plus a recording
+telemetry port) and asserts the loop's `agent.tool.after` hook and telemetry
+records arrive. With that case the full run is **12/12 killed on the host group
+and 11/11 on the agent group** (`--limit 12`, pool 48 and 36, 0 invalid).
+
+**Verification.** `npm run check`: 4,833 tests / 4,830 pass / 0 fail / 3
+skipped; seven static gates green (including `audit-contracts`, whose earlier
+CI failure was a real catch: §36 named a contract id that the text had just
+removed from code, fixed by rewording). `npm run coverage`: 394 source files at
+≥95% on every dimension. Zero LLM cost; no benchmark run; not published to npm;
+no SOTA claim.

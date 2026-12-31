@@ -168,7 +168,10 @@ const documentedIds = new Set(
   [...contractsDoc.matchAll(/`(operon\.[a-z0-9.-]+\/v?[0-9]+)`/g)].map((match) => match[1] ?? ''),
 );
 const allLiterals = new Set();
-for (const file of sourceFiles) {
+const scriptFiles = readdirSync(join(root, 'scripts'))
+  .filter((name) => name.endsWith('.mjs'))
+  .map((name) => join(root, 'scripts', name));
+for (const file of [...sourceFiles, ...scriptFiles]) {
   for (const match of read(file).matchAll(/['"](operon\.[a-z0-9.-]+\/v?[0-9]+)['"]/g)) {
     allLiterals.add(match[1] ?? '');
   }
