@@ -528,3 +528,18 @@ Pre-registered paired reading on the first 50 items of `live_simple`, `live_mult
 | `@tool_commitment` | 140/166 = 84.3% | 45/50 | 37/50 | 15/16 | 43/50 | 144,464 (+5.1%) |
 
 The commitment preset lifts the answerable categories by 8 items (+1, +5, +2) and loses 5 `live_irrelevance` items (requests whose API is not among the available functions must stay unanswered). Net +3, 9 control-failed/treatment-passed against 6 treatment-failed/control-passed, exact McNemar p = 0.607. The pre-registered gate (+3 net paired items with p < 0.05) fails, and the trade-off is structural: a single static prompt cannot both commit every answerable lookup to a tool and abstain on an unavailable API. `@tool_commitment` therefore stays an opt-in preset and the result is recorded as negative evidence (`benchmarks/evidence/bfcl-tool-commitment-ab-deepseek-20261231.json`); the live gap needs a mechanism beyond prompt wording (for example a two-pass abstention review), not another clause.
+
+## Round 286: abstention review turn as an ablation switch on the single-turn live arm (S4)
+
+`benchmarks/bfcl/src/bfcl-run.ts` adds `BFCL_ABSTENTION_REVIEW_MESSAGE` and the `abstentionReview` switch (default false, strictly boolean): when a first response carries no tool call, one follow-up user turn repeats the same tools and asks the model to check the available functions once more — issuing the call it withheld or repeating its tool-free answer. The review turn contains no ground truth and never changes the scoring path. The report records `abstentionReview` and `reviewed`; `--abstention-review` / `OPERON_BFCL_ABSTENTION_REVIEW`, the `bfcl.yml` input `abstention_review` (default `false`) and the pinned runner-config entry expose the switch. One new case covers the reviewed pass, the direct pass (no review turn), the disabled default and the boolean validation.
+
+Three prompt-level attempts on the live abstention bucket now exist (`@value_fidelity` round 284, `@tool_commitment` round 285, and this mechanism). Pre-registered paired reading with `@tool_discipline` as the base prompt and `deepseek-chat`, temperature 0:
+
+| Stage | Items/arm | Control | Treatment | Discordant | McNemar p | Tokens | Requests |
+|---|---:|---:|---:|---|---:|---:|---:|
+| Discovery (limit 50/category, runs `52912100267` / `52912104944`) | 166 | 139 = 83.7% | 143 = 86.1% | 6 : 2 | 0.289 | 137,511 → 191,354 | 166 → 229 |
+| Confirmation (limit 100/category, runs `52912752241` / `52912757199`) | 316 | 276 = 87.3% | 283 = 89.6% | 11 : 4 | 0.119 | 253,005 → 339,435 | 316 → 430 |
+
+At full category scale the review turn lifts `live_multiple` from 76/100 to 84/100 (`wrong_count` 11 → 4) and `live_relevance` from 12/16 to 14/16, while `live_irrelevance` drops from 97/100 to 94/100 (three items called an unrelated function after the review nudge). The pre-registered gate (net +3 paired items with p < 0.05) is not met; the switch stays off by default and the result is recorded as negative evidence (`benchmarks/evidence/bfcl-abstention-review-ab-deepseek-20261231.json`). The direction is stable across both stages (+2.2 to +2.4 pp), so the remaining live gap is a calibration trade-off (abstain vs commit) rather than a prompt-wording bug; closing it needs a training-free decision signal the model cannot derive from the static prompt alone.
+
+Verification: `npm run check`: 4,739 tests / 4,736 pass / 0 fail / 3 skipped; `npm run coverage`: 387 source files at >= 95% on every dimension (`benchmarks/bfcl/src/bfcl-run.ts` 100.00% bytes/lines/functions, 99.56% branches). `check-runner-config`, `check-imports`, `audit-wiring`, `check-language` green. Not published to npm; no SOTA claim.

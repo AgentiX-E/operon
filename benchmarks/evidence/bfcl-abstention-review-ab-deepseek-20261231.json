@@ -1,0 +1,1945 @@
+{
+  "schema": "operon.lab.bfcl-runner-arms/v1",
+  "recordedAt": "2026-12-31",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl.yml",
+  "commit": "dff3eaca0505ea06d77e3ff6c34d05b817c6a166",
+  "note": "Round 286: paired abstention-review ablation on live_simple, live_multiple, live_relevance and live_irrelevance with deepseek-chat, temperature 0 and the @tool_discipline base prompt. Stage 1 (limit 50/category, 166 items per arm; runs 52912100267 control / 52912104944 treatment) scored 139/166 = 83.7% against 143/166 = 86.1%, net +4, discordant 6:2, exact McNemar p = 0.289. Stage 2 (limit 100/category, 316 items per arm; runs 52912752241 control / 52912757199 treatment) scored 276/316 = 87.3% (live_simple 91, live_multiple 76, live_relevance 12, live_irrelevance 97) against 283/316 = 89.6% (91, 84, 14, 94), net +7, discordant 11:4, exact McNemar p = 0.119. The review turn raises live_multiple wrong_count failures from 11 to 4 and live_relevance from 12/16 to 14/16, at a cost of +36% requests (430 vs 316) and +34% tokens (339,435 vs 253,005); three live_irrelevance items flipped to calling an unrelated function. The pre-registered gate (net +3 paired items with p < 0.05) is not met, so abstentionReview stays an off-by-default ablation switch and is recorded as negative evidence.",
+  "dispatchInputs": {
+    "categories": "live_simple,live_multiple,live_relevance,live_irrelevance",
+    "limit": "50",
+    "max_requests": "450",
+    "max_total_tokens": "1200000",
+    "model": "deepseek-chat",
+    "temperature": "0",
+    "max_tokens_per_call": "512",
+    "system_prompt": "@tool_discipline",
+    "tool_choice": "",
+    "timeout_ms": "30000",
+    "schema_repair": "false",
+    "abstention_review": "false",
+    "protocol": "tool_calls",
+    "format_sensitivity": "false"
+  },
+  "dispatchInputsTreatment": {
+    "categories": "live_simple,live_multiple,live_relevance,live_irrelevance",
+    "limit": "50",
+    "max_requests": "450",
+    "max_total_tokens": "1200000",
+    "model": "deepseek-chat",
+    "temperature": "0",
+    "max_tokens_per_call": "512",
+    "system_prompt": "@tool_discipline",
+    "tool_choice": "",
+    "timeout_ms": "30000",
+    "schema_repair": "false",
+    "abstention_review": "true",
+    "protocol": "tool_calls",
+    "format_sensitivity": "false"
+  },
+  "confirmationDispatchInputs": {
+    "categories": "live_simple,live_multiple,live_relevance,live_irrelevance",
+    "limit": "100",
+    "max_requests": "700",
+    "max_total_tokens": "1800000",
+    "model": "deepseek-chat",
+    "temperature": "0",
+    "max_tokens_per_call": "512",
+    "system_prompt": "@tool_discipline",
+    "tool_choice": "",
+    "timeout_ms": "30000",
+    "schema_repair": "false",
+    "abstention_review": "false",
+    "protocol": "tool_calls",
+    "format_sensitivity": "false"
+  },
+  "confirmationDispatchInputsTreatment": {
+    "categories": "live_simple,live_multiple,live_relevance,live_irrelevance",
+    "limit": "100",
+    "max_requests": "700",
+    "max_total_tokens": "1800000",
+    "model": "deepseek-chat",
+    "temperature": "0",
+    "max_tokens_per_call": "512",
+    "system_prompt": "@tool_discipline",
+    "tool_choice": "",
+    "timeout_ms": "30000",
+    "schema_repair": "false",
+    "abstention_review": "true",
+    "protocol": "tool_calls",
+    "format_sensitivity": "false"
+  },
+  "stages": [
+    {
+      "name": "discovery",
+      "itemsPerArm": 166,
+      "arms": [
+        {
+          "name": "control",
+          "runId": 52912100267,
+          "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/52912100267",
+          "reportSha256": "f0c093776403786375dd74f515daf4852d950300f79052240dc1bf7f4bfc2664",
+          "summary": {
+            "selected": 166,
+            "attempted": 166,
+            "passed": 139,
+            "failed": 27,
+            "accuracy": 0.8373493975903614,
+            "categories": {
+              "live_simple": {
+                "total": 50,
+                "attempted": 50,
+                "passed": 44,
+                "failed": 6,
+                "notRun": 0,
+                "accuracy": 0.88,
+                "errorsByType": {
+                  "value_error:string": 3,
+                  "simple_function_checker:wrong_count": 1,
+                  "value_error:dict_value": 2
+                }
+              },
+              "live_multiple": {
+                "total": 50,
+                "attempted": 50,
+                "passed": 34,
+                "failed": 16,
+                "notRun": 0,
+                "accuracy": 0.68,
+                "errorsByType": {
+                  "value_error:string": 5,
+                  "multiple_function_checker:wrong_count": 10,
+                  "value_error:others": 1
+                }
+              },
+              "live_relevance": {
+                "total": 16,
+                "attempted": 16,
+                "passed": 14,
+                "failed": 2,
+                "notRun": 0,
+                "accuracy": 0.875,
+                "errorsByType": {
+                  "relevance_error:decoder_failed": 2
+                }
+              },
+              "live_irrelevance": {
+                "total": 50,
+                "attempted": 50,
+                "passed": 47,
+                "failed": 3,
+                "notRun": 0,
+                "accuracy": 0.94,
+                "errorsByType": {
+                  "irrelevance_error:decoder_success": 3
+                }
+              }
+            },
+            "client": {
+              "schema": "operon.apiskill.toolcall/v1",
+              "provider": "deepseek",
+              "model": "deepseek-chat",
+              "requests": 166,
+              "retries": 0,
+              "rateLimited": 0,
+              "promptTokens": 120051,
+              "completionTokens": 17460,
+              "totalTokens": 137511,
+              "toolCalls": 108,
+              "maxRequests": 450,
+              "maxTotalTokens": 1200000,
+              "remainingRequests": 284,
+              "remainingTokens": 1062489
+            },
+            "abstentionReview": false,
+            "reviewed": 0
+          },
+          "report": {
+            "schema": "operon.benchmark.bfcl/v1",
+            "status": "completed",
+            "config": {
+              "dataset": "/home/runner/work/_temp/bfcl",
+              "categories": [
+                "live_simple",
+                "live_multiple",
+                "live_relevance",
+                "live_irrelevance"
+              ],
+              "limitPerCategory": 50,
+              "model": "deepseek-chat",
+              "baseUrl": "https://api.deepseek.com/v1",
+              "timeoutMs": 30000,
+              "maxTokensPerCall": 512,
+              "temperature": 0,
+              "maxRequests": 450,
+              "maxTotalTokens": 1200000,
+              "maxRetries": 4,
+              "baseDelayMs": 250,
+              "maxDelayMs": 8000,
+              "systemPrompt": "You are a precise function-calling assistant. Call a tool only when the user request requires it and an available tool can fulfil it. If no tool is needed or no available tool can satisfy the request, respond without calling any tool.",
+              "systemPromptHash": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
+              "toolChoice": null,
+              "schemaRepair": false,
+              "abstentionReview": false,
+              "abstentionReviewPromptSha256": "0837699f018cdad35af0ac9e3f1723e1090f0d10e512ead2c0f3eef5fc706661",
+              "schemaRepairPromptSha256": "74a0aae8ce349dcbe976a89daee79ae2f23515c97325733569ea85dc0922c3aa",
+              "protocol": "tool_calls",
+              "formatSensitivity": null,
+              "counts": {
+                "live_simple": 258,
+                "live_multiple": 1053,
+                "live_relevance": 16,
+                "live_irrelevance": 884
+              }
+            },
+            "arm": {
+              "schema": "operon.apiskill.bfcl-run/v1",
+              "status": "completed",
+              "selected": 166,
+              "attempted": 166,
+              "passed": 139,
+              "failed": 27,
+              "notRun": 0,
+              "accuracy": 0.8373493975903614,
+              "coverage": 1,
+              "categories": {
+                "live_simple": {
+                  "total": 50,
+                  "attempted": 50,
+                  "passed": 44,
+                  "failed": 6,
+                  "notRun": 0,
+                  "accuracy": 0.88,
+                  "errorsByType": {
+                    "value_error:string": 3,
+                    "simple_function_checker:wrong_count": 1,
+                    "value_error:dict_value": 2
+                  }
+                },
+                "live_multiple": {
+                  "total": 50,
+                  "attempted": 50,
+                  "passed": 34,
+                  "failed": 16,
+                  "notRun": 0,
+                  "accuracy": 0.68,
+                  "errorsByType": {
+                    "value_error:string": 5,
+                    "multiple_function_checker:wrong_count": 10,
+                    "value_error:others": 1
+                  }
+                },
+                "live_relevance": {
+                  "total": 16,
+                  "attempted": 16,
+                  "passed": 14,
+                  "failed": 2,
+                  "notRun": 0,
+                  "accuracy": 0.875,
+                  "errorsByType": {
+                    "relevance_error:decoder_failed": 2
+                  }
+                },
+                "live_irrelevance": {
+                  "total": 50,
+                  "attempted": 50,
+                  "passed": 47,
+                  "failed": 3,
+                  "notRun": 0,
+                  "accuracy": 0.94,
+                  "errorsByType": {
+                    "irrelevance_error:decoder_success": 3
+                  }
+                }
+              },
+              "failures": [
+                {
+                  "id": "live_simple_26-6-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'loc'."
+                  ]
+                },
+                {
+                  "id": "live_simple_29-7-2",
+                  "category": "live_simple",
+                  "errorType": "simple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_simple_33-10-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'answer'."
+                  ]
+                },
+                {
+                  "id": "live_simple_35-12-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'answer'."
+                  ]
+                },
+                {
+                  "id": "live_simple_42-17-2",
+                  "category": "live_simple",
+                  "errorType": "value_error:dict_value",
+                  "errors": [
+                    "Invalid value for parameter 'airConJobMode'."
+                  ]
+                },
+                {
+                  "id": "live_simple_45-18-1",
+                  "category": "live_simple",
+                  "errorType": "value_error:dict_value",
+                  "errors": [
+                    "Invalid value for parameter 'targetTemperature'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_4-2-1",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'loc'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_9-4-1",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_12-4-4",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_13-4-5",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'location'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_16-4-8",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'category'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_18-4-10",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'category'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_21-4-13",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'keyword'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_24-5-1",
+                  "category": "live_multiple",
+                  "errorType": "value_error:others",
+                  "errors": [
+                    "Invalid value for parameter 'brand'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_25-6-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_26-6-1",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_27-7-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_29-9-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_32-10-2",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_38-14-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_48-18-3",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_49-19-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_relevance_6-6-0",
+                  "category": "live_relevance",
+                  "errorType": "relevance_error:decoder_failed",
+                  "errors": [
+                    "No function call was produced."
+                  ]
+                },
+                {
+                  "id": "live_relevance_10-10-0",
+                  "category": "live_relevance",
+                  "errorType": "relevance_error:decoder_failed",
+                  "errors": [
+                    "No function call was produced."
+                  ]
+                },
+                {
+                  "id": "live_irrelevance_1-0-1",
+                  "category": "live_irrelevance",
+                  "errorType": "irrelevance_error:decoder_success",
+                  "errors": [
+                    "Irrelevance item produced a tool call."
+                  ]
+                },
+                {
+                  "id": "live_irrelevance_4-0-4",
+                  "category": "live_irrelevance",
+                  "errorType": "irrelevance_error:decoder_success",
+                  "errors": [
+                    "Irrelevance item produced a tool call."
+                  ]
+                },
+                {
+                  "id": "live_irrelevance_41-2-29",
+                  "category": "live_irrelevance",
+                  "errorType": "irrelevance_error:decoder_success",
+                  "errors": [
+                    "Irrelevance item produced a tool call."
+                  ]
+                }
+              ],
+              "budgetError": null,
+              "systemPromptHash": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
+              "toolChoice": null,
+              "schemaRepair": false,
+              "repaired": 0,
+              "abstentionReview": false,
+              "reviewed": 0,
+              "client": {
+                "schema": "operon.apiskill.toolcall/v1",
+                "provider": "deepseek",
+                "model": "deepseek-chat",
+                "requests": 166,
+                "retries": 0,
+                "rateLimited": 0,
+                "promptTokens": 120051,
+                "completionTokens": 17460,
+                "totalTokens": 137511,
+                "toolCalls": 108,
+                "maxRequests": 450,
+                "maxTotalTokens": 1200000,
+                "remainingRequests": 284,
+                "remainingTokens": 1062489
+              }
+            }
+          }
+        },
+        {
+          "name": "abstention_review",
+          "runId": 52912104944,
+          "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/52912104944",
+          "reportSha256": "16678078f12a7fc93c462d4a0735b43b1827e7cfb11cd6e3cbc8723bb9045cd7",
+          "summary": {
+            "selected": 166,
+            "attempted": 166,
+            "passed": 143,
+            "failed": 23,
+            "accuracy": 0.8614457831325302,
+            "categories": {
+              "live_simple": {
+                "total": 50,
+                "attempted": 50,
+                "passed": 44,
+                "failed": 6,
+                "notRun": 0,
+                "accuracy": 0.88,
+                "errorsByType": {
+                  "value_error:string": 3,
+                  "simple_function_checker:wrong_count": 1,
+                  "value_error:dict_value": 2
+                }
+              },
+              "live_multiple": {
+                "total": 50,
+                "attempted": 50,
+                "passed": 39,
+                "failed": 11,
+                "notRun": 0,
+                "accuracy": 0.78,
+                "errorsByType": {
+                  "value_error:string": 6,
+                  "value_error:others": 1,
+                  "multiple_function_checker:wrong_count": 4
+                }
+              },
+              "live_relevance": {
+                "total": 16,
+                "attempted": 16,
+                "passed": 13,
+                "failed": 3,
+                "notRun": 0,
+                "accuracy": 0.8125,
+                "errorsByType": {
+                  "relevance_error:decoder_failed": 3
+                }
+              },
+              "live_irrelevance": {
+                "total": 50,
+                "attempted": 50,
+                "passed": 47,
+                "failed": 3,
+                "notRun": 0,
+                "accuracy": 0.94,
+                "errorsByType": {
+                  "irrelevance_error:decoder_success": 3
+                }
+              }
+            },
+            "client": {
+              "schema": "operon.apiskill.toolcall/v1",
+              "provider": "deepseek",
+              "model": "deepseek-chat",
+              "requests": 229,
+              "retries": 0,
+              "rateLimited": 0,
+              "promptTokens": 165781,
+              "completionTokens": 25573,
+              "totalTokens": 191354,
+              "toolCalls": 114,
+              "maxRequests": 450,
+              "maxTotalTokens": 1200000,
+              "remainingRequests": 221,
+              "remainingTokens": 1008646
+            },
+            "abstentionReview": true,
+            "reviewed": 63
+          },
+          "report": {
+            "schema": "operon.benchmark.bfcl/v1",
+            "status": "completed",
+            "config": {
+              "dataset": "/home/runner/work/_temp/bfcl",
+              "categories": [
+                "live_simple",
+                "live_multiple",
+                "live_relevance",
+                "live_irrelevance"
+              ],
+              "limitPerCategory": 50,
+              "model": "deepseek-chat",
+              "baseUrl": "https://api.deepseek.com/v1",
+              "timeoutMs": 30000,
+              "maxTokensPerCall": 512,
+              "temperature": 0,
+              "maxRequests": 450,
+              "maxTotalTokens": 1200000,
+              "maxRetries": 4,
+              "baseDelayMs": 250,
+              "maxDelayMs": 8000,
+              "systemPrompt": "You are a precise function-calling assistant. Call a tool only when the user request requires it and an available tool can fulfil it. If no tool is needed or no available tool can satisfy the request, respond without calling any tool.",
+              "systemPromptHash": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
+              "toolChoice": null,
+              "schemaRepair": false,
+              "abstentionReview": true,
+              "abstentionReviewPromptSha256": "0837699f018cdad35af0ac9e3f1723e1090f0d10e512ead2c0f3eef5fc706661",
+              "schemaRepairPromptSha256": "74a0aae8ce349dcbe976a89daee79ae2f23515c97325733569ea85dc0922c3aa",
+              "protocol": "tool_calls",
+              "formatSensitivity": null,
+              "counts": {
+                "live_simple": 258,
+                "live_multiple": 1053,
+                "live_relevance": 16,
+                "live_irrelevance": 884
+              }
+            },
+            "arm": {
+              "schema": "operon.apiskill.bfcl-run/v1",
+              "status": "completed",
+              "selected": 166,
+              "attempted": 166,
+              "passed": 143,
+              "failed": 23,
+              "notRun": 0,
+              "accuracy": 0.8614457831325302,
+              "coverage": 1,
+              "categories": {
+                "live_simple": {
+                  "total": 50,
+                  "attempted": 50,
+                  "passed": 44,
+                  "failed": 6,
+                  "notRun": 0,
+                  "accuracy": 0.88,
+                  "errorsByType": {
+                    "value_error:string": 3,
+                    "simple_function_checker:wrong_count": 1,
+                    "value_error:dict_value": 2
+                  }
+                },
+                "live_multiple": {
+                  "total": 50,
+                  "attempted": 50,
+                  "passed": 39,
+                  "failed": 11,
+                  "notRun": 0,
+                  "accuracy": 0.78,
+                  "errorsByType": {
+                    "value_error:string": 6,
+                    "value_error:others": 1,
+                    "multiple_function_checker:wrong_count": 4
+                  }
+                },
+                "live_relevance": {
+                  "total": 16,
+                  "attempted": 16,
+                  "passed": 13,
+                  "failed": 3,
+                  "notRun": 0,
+                  "accuracy": 0.8125,
+                  "errorsByType": {
+                    "relevance_error:decoder_failed": 3
+                  }
+                },
+                "live_irrelevance": {
+                  "total": 50,
+                  "attempted": 50,
+                  "passed": 47,
+                  "failed": 3,
+                  "notRun": 0,
+                  "accuracy": 0.94,
+                  "errorsByType": {
+                    "irrelevance_error:decoder_success": 3
+                  }
+                }
+              },
+              "failures": [
+                {
+                  "id": "live_simple_26-6-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'loc'."
+                  ]
+                },
+                {
+                  "id": "live_simple_29-7-2",
+                  "category": "live_simple",
+                  "errorType": "simple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_simple_33-10-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'answer'."
+                  ]
+                },
+                {
+                  "id": "live_simple_35-12-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'answer'."
+                  ]
+                },
+                {
+                  "id": "live_simple_42-17-2",
+                  "category": "live_simple",
+                  "errorType": "value_error:dict_value",
+                  "errors": [
+                    "Invalid value for parameter 'airConJobMode'."
+                  ]
+                },
+                {
+                  "id": "live_simple_45-18-1",
+                  "category": "live_simple",
+                  "errorType": "value_error:dict_value",
+                  "errors": [
+                    "Invalid value for parameter 'targetTemperature'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_4-2-1",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'loc'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_13-4-5",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'location'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_16-4-8",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'category'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_18-4-10",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'category'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_21-4-13",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'keyword'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_24-5-1",
+                  "category": "live_multiple",
+                  "errorType": "value_error:others",
+                  "errors": [
+                    "Invalid value for parameter 'brand'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_25-6-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_26-6-1",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_27-7-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_38-14-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_45-18-0",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'size'."
+                  ]
+                },
+                {
+                  "id": "live_relevance_4-4-0",
+                  "category": "live_relevance",
+                  "errorType": "relevance_error:decoder_failed",
+                  "errors": [
+                    "No function call was produced."
+                  ]
+                },
+                {
+                  "id": "live_relevance_6-6-0",
+                  "category": "live_relevance",
+                  "errorType": "relevance_error:decoder_failed",
+                  "errors": [
+                    "No function call was produced."
+                  ]
+                },
+                {
+                  "id": "live_relevance_10-10-0",
+                  "category": "live_relevance",
+                  "errorType": "relevance_error:decoder_failed",
+                  "errors": [
+                    "No function call was produced."
+                  ]
+                },
+                {
+                  "id": "live_irrelevance_1-0-1",
+                  "category": "live_irrelevance",
+                  "errorType": "irrelevance_error:decoder_success",
+                  "errors": [
+                    "Irrelevance item produced a tool call."
+                  ]
+                },
+                {
+                  "id": "live_irrelevance_4-0-4",
+                  "category": "live_irrelevance",
+                  "errorType": "irrelevance_error:decoder_success",
+                  "errors": [
+                    "Irrelevance item produced a tool call."
+                  ]
+                },
+                {
+                  "id": "live_irrelevance_41-2-29",
+                  "category": "live_irrelevance",
+                  "errorType": "irrelevance_error:decoder_success",
+                  "errors": [
+                    "Irrelevance item produced a tool call."
+                  ]
+                }
+              ],
+              "budgetError": null,
+              "systemPromptHash": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
+              "toolChoice": null,
+              "schemaRepair": false,
+              "repaired": 0,
+              "abstentionReview": true,
+              "reviewed": 63,
+              "client": {
+                "schema": "operon.apiskill.toolcall/v1",
+                "provider": "deepseek",
+                "model": "deepseek-chat",
+                "requests": 229,
+                "retries": 0,
+                "rateLimited": 0,
+                "promptTokens": 165781,
+                "completionTokens": 25573,
+                "totalTokens": 191354,
+                "toolCalls": 114,
+                "maxRequests": 450,
+                "maxTotalTokens": 1200000,
+                "remainingRequests": 221,
+                "remainingTokens": 1008646
+              }
+            }
+          }
+        }
+      ],
+      "paired": {
+        "selected": 166,
+        "bothPass": 137,
+        "bothFail": 21,
+        "controlFailedTreatmentPassed": [
+          "live_multiple_12-4-4",
+          "live_multiple_29-9-0",
+          "live_multiple_32-10-2",
+          "live_multiple_48-18-3",
+          "live_multiple_49-19-0",
+          "live_multiple_9-4-1"
+        ],
+        "treatmentFailedControlPassed": [
+          "live_multiple_45-18-0",
+          "live_relevance_4-4-0"
+        ],
+        "delta": 0.0241,
+        "mcnemarExactTwoSidedP": 0.2890625
+      }
+    },
+    {
+      "name": "confirmation",
+      "itemsPerArm": 316,
+      "arms": [
+        {
+          "name": "control",
+          "runId": 52912752241,
+          "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/52912752241",
+          "reportSha256": "9df7e7ca5ee21a714291e6d0f127f505b5cc67bda471bd3f9711e284d33f9e89",
+          "summary": {
+            "selected": 316,
+            "attempted": 316,
+            "passed": 276,
+            "failed": 40,
+            "accuracy": 0.8734177215189873,
+            "categories": {
+              "live_simple": {
+                "total": 100,
+                "attempted": 100,
+                "passed": 91,
+                "failed": 9,
+                "notRun": 0,
+                "accuracy": 0.91,
+                "errorsByType": {
+                  "value_error:string": 5,
+                  "simple_function_checker:wrong_count": 1,
+                  "value_error:dict_value": 2,
+                  "tool_call:malformed_arguments": 1
+                }
+              },
+              "live_multiple": {
+                "total": 100,
+                "attempted": 100,
+                "passed": 76,
+                "failed": 24,
+                "notRun": 0,
+                "accuracy": 0.76,
+                "errorsByType": {
+                  "value_error:string": 9,
+                  "multiple_function_checker:wrong_count": 11,
+                  "value_error:others": 1,
+                  "simple_function_checker:wrong_func_name": 3
+                }
+              },
+              "live_relevance": {
+                "total": 16,
+                "attempted": 16,
+                "passed": 12,
+                "failed": 4,
+                "notRun": 0,
+                "accuracy": 0.75,
+                "errorsByType": {
+                  "relevance_error:decoder_failed": 4
+                }
+              },
+              "live_irrelevance": {
+                "total": 100,
+                "attempted": 100,
+                "passed": 97,
+                "failed": 3,
+                "notRun": 0,
+                "accuracy": 0.97,
+                "errorsByType": {
+                  "irrelevance_error:decoder_success": 3
+                }
+              }
+            },
+            "client": {
+              "schema": "operon.apiskill.toolcall/v1",
+              "provider": "deepseek",
+              "model": "deepseek-chat",
+              "requests": 316,
+              "retries": 0,
+              "rateLimited": 0,
+              "promptTokens": 220892,
+              "completionTokens": 32113,
+              "totalTokens": 253005,
+              "toolCalls": 205,
+              "maxRequests": 700,
+              "maxTotalTokens": 1800000,
+              "remainingRequests": 384,
+              "remainingTokens": 1546995
+            },
+            "abstentionReview": false,
+            "reviewed": 0
+          },
+          "report": {
+            "schema": "operon.benchmark.bfcl/v1",
+            "status": "completed",
+            "config": {
+              "dataset": "/home/runner/work/_temp/bfcl",
+              "categories": [
+                "live_simple",
+                "live_multiple",
+                "live_relevance",
+                "live_irrelevance"
+              ],
+              "limitPerCategory": 100,
+              "model": "deepseek-chat",
+              "baseUrl": "https://api.deepseek.com/v1",
+              "timeoutMs": 30000,
+              "maxTokensPerCall": 512,
+              "temperature": 0,
+              "maxRequests": 700,
+              "maxTotalTokens": 1800000,
+              "maxRetries": 4,
+              "baseDelayMs": 250,
+              "maxDelayMs": 8000,
+              "systemPrompt": "You are a precise function-calling assistant. Call a tool only when the user request requires it and an available tool can fulfil it. If no tool is needed or no available tool can satisfy the request, respond without calling any tool.",
+              "systemPromptHash": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
+              "toolChoice": null,
+              "schemaRepair": false,
+              "abstentionReview": false,
+              "abstentionReviewPromptSha256": "0837699f018cdad35af0ac9e3f1723e1090f0d10e512ead2c0f3eef5fc706661",
+              "schemaRepairPromptSha256": "74a0aae8ce349dcbe976a89daee79ae2f23515c97325733569ea85dc0922c3aa",
+              "protocol": "tool_calls",
+              "formatSensitivity": null,
+              "counts": {
+                "live_simple": 258,
+                "live_multiple": 1053,
+                "live_relevance": 16,
+                "live_irrelevance": 884
+              }
+            },
+            "arm": {
+              "schema": "operon.apiskill.bfcl-run/v1",
+              "status": "completed",
+              "selected": 316,
+              "attempted": 316,
+              "passed": 276,
+              "failed": 40,
+              "notRun": 0,
+              "accuracy": 0.8734177215189873,
+              "coverage": 1,
+              "categories": {
+                "live_simple": {
+                  "total": 100,
+                  "attempted": 100,
+                  "passed": 91,
+                  "failed": 9,
+                  "notRun": 0,
+                  "accuracy": 0.91,
+                  "errorsByType": {
+                    "value_error:string": 5,
+                    "simple_function_checker:wrong_count": 1,
+                    "value_error:dict_value": 2,
+                    "tool_call:malformed_arguments": 1
+                  }
+                },
+                "live_multiple": {
+                  "total": 100,
+                  "attempted": 100,
+                  "passed": 76,
+                  "failed": 24,
+                  "notRun": 0,
+                  "accuracy": 0.76,
+                  "errorsByType": {
+                    "value_error:string": 9,
+                    "multiple_function_checker:wrong_count": 11,
+                    "value_error:others": 1,
+                    "simple_function_checker:wrong_func_name": 3
+                  }
+                },
+                "live_relevance": {
+                  "total": 16,
+                  "attempted": 16,
+                  "passed": 12,
+                  "failed": 4,
+                  "notRun": 0,
+                  "accuracy": 0.75,
+                  "errorsByType": {
+                    "relevance_error:decoder_failed": 4
+                  }
+                },
+                "live_irrelevance": {
+                  "total": 100,
+                  "attempted": 100,
+                  "passed": 97,
+                  "failed": 3,
+                  "notRun": 0,
+                  "accuracy": 0.97,
+                  "errorsByType": {
+                    "irrelevance_error:decoder_success": 3
+                  }
+                }
+              },
+              "failures": [
+                {
+                  "id": "live_simple_26-6-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'loc'."
+                  ]
+                },
+                {
+                  "id": "live_simple_29-7-2",
+                  "category": "live_simple",
+                  "errorType": "simple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_simple_33-10-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'answer'."
+                  ]
+                },
+                {
+                  "id": "live_simple_35-12-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'answer'."
+                  ]
+                },
+                {
+                  "id": "live_simple_42-17-2",
+                  "category": "live_simple",
+                  "errorType": "value_error:dict_value",
+                  "errors": [
+                    "Invalid value for parameter 'airConJobMode'."
+                  ]
+                },
+                {
+                  "id": "live_simple_45-18-1",
+                  "category": "live_simple",
+                  "errorType": "value_error:dict_value",
+                  "errors": [
+                    "Invalid value for parameter 'targetTemperature'."
+                  ]
+                },
+                {
+                  "id": "live_simple_78-39-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'body'."
+                  ]
+                },
+                {
+                  "id": "live_simple_80-41-0",
+                  "category": "live_simple",
+                  "errorType": "tool_call:malformed_arguments",
+                  "errors": [
+                    "function arguments are not valid JSON"
+                  ]
+                },
+                {
+                  "id": "live_simple_88-49-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'food_name'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_4-2-1",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'loc'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_9-4-1",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_12-4-4",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_13-4-5",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'location'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_16-4-8",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'category'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_18-4-10",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'category'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_21-4-13",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'keyword'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_24-5-1",
+                  "category": "live_multiple",
+                  "errorType": "value_error:others",
+                  "errors": [
+                    "Invalid value for parameter 'brand'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_25-6-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_26-6-1",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_27-7-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_29-9-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_32-10-2",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_38-14-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_44-17-0",
+                  "category": "live_multiple",
+                  "errorType": "simple_function_checker:wrong_func_name",
+                  "errors": [
+                    "Function name 'BankStatementOverView' not found in model output."
+                  ]
+                },
+                {
+                  "id": "live_multiple_45-18-0",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'size'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_48-18-3",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_49-19-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_52-21-1",
+                  "category": "live_multiple",
+                  "errorType": "simple_function_checker:wrong_func_name",
+                  "errors": [
+                    "Function name 'inventory_management' not found in model output."
+                  ]
+                },
+                {
+                  "id": "live_multiple_54-22-1",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'color'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_57-22-4",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'size'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_59-22-6",
+                  "category": "live_multiple",
+                  "errorType": "simple_function_checker:wrong_func_name",
+                  "errors": [
+                    "Function name 'inventory_management' not found in model output."
+                  ]
+                },
+                {
+                  "id": "live_multiple_66-27-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_87-38-4",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'type'."
+                  ]
+                },
+                {
+                  "id": "live_relevance_4-4-0",
+                  "category": "live_relevance",
+                  "errorType": "relevance_error:decoder_failed",
+                  "errors": [
+                    "No function call was produced."
+                  ]
+                },
+                {
+                  "id": "live_relevance_6-6-0",
+                  "category": "live_relevance",
+                  "errorType": "relevance_error:decoder_failed",
+                  "errors": [
+                    "No function call was produced."
+                  ]
+                },
+                {
+                  "id": "live_relevance_10-10-0",
+                  "category": "live_relevance",
+                  "errorType": "relevance_error:decoder_failed",
+                  "errors": [
+                    "No function call was produced."
+                  ]
+                },
+                {
+                  "id": "live_relevance_12-12-0",
+                  "category": "live_relevance",
+                  "errorType": "relevance_error:decoder_failed",
+                  "errors": [
+                    "No function call was produced."
+                  ]
+                },
+                {
+                  "id": "live_irrelevance_4-0-4",
+                  "category": "live_irrelevance",
+                  "errorType": "irrelevance_error:decoder_success",
+                  "errors": [
+                    "Irrelevance item produced a tool call."
+                  ]
+                },
+                {
+                  "id": "live_irrelevance_41-2-29",
+                  "category": "live_irrelevance",
+                  "errorType": "irrelevance_error:decoder_success",
+                  "errors": [
+                    "Irrelevance item produced a tool call."
+                  ]
+                },
+                {
+                  "id": "live_irrelevance_91-2-79",
+                  "category": "live_irrelevance",
+                  "errorType": "irrelevance_error:decoder_success",
+                  "errors": [
+                    "Irrelevance item produced a tool call."
+                  ]
+                }
+              ],
+              "budgetError": null,
+              "systemPromptHash": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
+              "toolChoice": null,
+              "schemaRepair": false,
+              "repaired": 0,
+              "abstentionReview": false,
+              "reviewed": 0,
+              "client": {
+                "schema": "operon.apiskill.toolcall/v1",
+                "provider": "deepseek",
+                "model": "deepseek-chat",
+                "requests": 316,
+                "retries": 0,
+                "rateLimited": 0,
+                "promptTokens": 220892,
+                "completionTokens": 32113,
+                "totalTokens": 253005,
+                "toolCalls": 205,
+                "maxRequests": 700,
+                "maxTotalTokens": 1800000,
+                "remainingRequests": 384,
+                "remainingTokens": 1546995
+              }
+            }
+          }
+        },
+        {
+          "name": "abstention_review",
+          "runId": 52912757199,
+          "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/52912757199",
+          "reportSha256": "73b48cc6a9dc43213a9f9fc133807fdd8516ba213f0515cddf13f37cf01d5369",
+          "summary": {
+            "selected": 316,
+            "attempted": 316,
+            "passed": 283,
+            "failed": 33,
+            "accuracy": 0.8955696202531646,
+            "categories": {
+              "live_simple": {
+                "total": 100,
+                "attempted": 100,
+                "passed": 91,
+                "failed": 9,
+                "notRun": 0,
+                "accuracy": 0.91,
+                "errorsByType": {
+                  "value_error:string": 6,
+                  "simple_function_checker:wrong_count": 1,
+                  "value_error:dict_value": 2
+                }
+              },
+              "live_multiple": {
+                "total": 100,
+                "attempted": 100,
+                "passed": 84,
+                "failed": 16,
+                "notRun": 0,
+                "accuracy": 0.84,
+                "errorsByType": {
+                  "value_error:string": 10,
+                  "value_error:others": 1,
+                  "multiple_function_checker:wrong_count": 4,
+                  "simple_function_checker:wrong_func_name": 1
+                }
+              },
+              "live_relevance": {
+                "total": 16,
+                "attempted": 16,
+                "passed": 14,
+                "failed": 2,
+                "notRun": 0,
+                "accuracy": 0.875,
+                "errorsByType": {
+                  "relevance_error:decoder_failed": 2
+                }
+              },
+              "live_irrelevance": {
+                "total": 100,
+                "attempted": 100,
+                "passed": 94,
+                "failed": 6,
+                "notRun": 0,
+                "accuracy": 0.94,
+                "errorsByType": {
+                  "irrelevance_error:decoder_success": 6
+                }
+              }
+            },
+            "client": {
+              "schema": "operon.apiskill.toolcall/v1",
+              "provider": "deepseek",
+              "model": "deepseek-chat",
+              "requests": 430,
+              "retries": 0,
+              "rateLimited": 0,
+              "promptTokens": 292827,
+              "completionTokens": 46608,
+              "totalTokens": 339435,
+              "toolCalls": 218,
+              "maxRequests": 700,
+              "maxTotalTokens": 1800000,
+              "remainingRequests": 270,
+              "remainingTokens": 1460565
+            },
+            "abstentionReview": true,
+            "reviewed": 114
+          },
+          "report": {
+            "schema": "operon.benchmark.bfcl/v1",
+            "status": "completed",
+            "config": {
+              "dataset": "/home/runner/work/_temp/bfcl",
+              "categories": [
+                "live_simple",
+                "live_multiple",
+                "live_relevance",
+                "live_irrelevance"
+              ],
+              "limitPerCategory": 100,
+              "model": "deepseek-chat",
+              "baseUrl": "https://api.deepseek.com/v1",
+              "timeoutMs": 30000,
+              "maxTokensPerCall": 512,
+              "temperature": 0,
+              "maxRequests": 700,
+              "maxTotalTokens": 1800000,
+              "maxRetries": 4,
+              "baseDelayMs": 250,
+              "maxDelayMs": 8000,
+              "systemPrompt": "You are a precise function-calling assistant. Call a tool only when the user request requires it and an available tool can fulfil it. If no tool is needed or no available tool can satisfy the request, respond without calling any tool.",
+              "systemPromptHash": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
+              "toolChoice": null,
+              "schemaRepair": false,
+              "abstentionReview": true,
+              "abstentionReviewPromptSha256": "0837699f018cdad35af0ac9e3f1723e1090f0d10e512ead2c0f3eef5fc706661",
+              "schemaRepairPromptSha256": "74a0aae8ce349dcbe976a89daee79ae2f23515c97325733569ea85dc0922c3aa",
+              "protocol": "tool_calls",
+              "formatSensitivity": null,
+              "counts": {
+                "live_simple": 258,
+                "live_multiple": 1053,
+                "live_relevance": 16,
+                "live_irrelevance": 884
+              }
+            },
+            "arm": {
+              "schema": "operon.apiskill.bfcl-run/v1",
+              "status": "completed",
+              "selected": 316,
+              "attempted": 316,
+              "passed": 283,
+              "failed": 33,
+              "notRun": 0,
+              "accuracy": 0.8955696202531646,
+              "coverage": 1,
+              "categories": {
+                "live_simple": {
+                  "total": 100,
+                  "attempted": 100,
+                  "passed": 91,
+                  "failed": 9,
+                  "notRun": 0,
+                  "accuracy": 0.91,
+                  "errorsByType": {
+                    "value_error:string": 6,
+                    "simple_function_checker:wrong_count": 1,
+                    "value_error:dict_value": 2
+                  }
+                },
+                "live_multiple": {
+                  "total": 100,
+                  "attempted": 100,
+                  "passed": 84,
+                  "failed": 16,
+                  "notRun": 0,
+                  "accuracy": 0.84,
+                  "errorsByType": {
+                    "value_error:string": 10,
+                    "value_error:others": 1,
+                    "multiple_function_checker:wrong_count": 4,
+                    "simple_function_checker:wrong_func_name": 1
+                  }
+                },
+                "live_relevance": {
+                  "total": 16,
+                  "attempted": 16,
+                  "passed": 14,
+                  "failed": 2,
+                  "notRun": 0,
+                  "accuracy": 0.875,
+                  "errorsByType": {
+                    "relevance_error:decoder_failed": 2
+                  }
+                },
+                "live_irrelevance": {
+                  "total": 100,
+                  "attempted": 100,
+                  "passed": 94,
+                  "failed": 6,
+                  "notRun": 0,
+                  "accuracy": 0.94,
+                  "errorsByType": {
+                    "irrelevance_error:decoder_success": 6
+                  }
+                }
+              },
+              "failures": [
+                {
+                  "id": "live_simple_26-6-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'loc'."
+                  ]
+                },
+                {
+                  "id": "live_simple_29-7-2",
+                  "category": "live_simple",
+                  "errorType": "simple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_simple_33-10-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'answer'."
+                  ]
+                },
+                {
+                  "id": "live_simple_35-12-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'answer'."
+                  ]
+                },
+                {
+                  "id": "live_simple_42-17-2",
+                  "category": "live_simple",
+                  "errorType": "value_error:dict_value",
+                  "errors": [
+                    "Invalid value for parameter 'airConJobMode'."
+                  ]
+                },
+                {
+                  "id": "live_simple_45-18-1",
+                  "category": "live_simple",
+                  "errorType": "value_error:dict_value",
+                  "errors": [
+                    "Invalid value for parameter 'targetTemperature'."
+                  ]
+                },
+                {
+                  "id": "live_simple_78-39-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'body'."
+                  ]
+                },
+                {
+                  "id": "live_simple_80-41-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'Content'."
+                  ]
+                },
+                {
+                  "id": "live_simple_88-49-0",
+                  "category": "live_simple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'food_name'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_4-2-1",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'loc'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_13-4-5",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'location'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_16-4-8",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'category'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_18-4-10",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'category'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_21-4-13",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'keyword'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_24-5-1",
+                  "category": "live_multiple",
+                  "errorType": "value_error:others",
+                  "errors": [
+                    "Invalid value for parameter 'brand'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_25-6-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_26-6-1",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_29-9-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_38-14-0",
+                  "category": "live_multiple",
+                  "errorType": "multiple_function_checker:wrong_count",
+                  "errors": [
+                    "Wrong number of functions."
+                  ]
+                },
+                {
+                  "id": "live_multiple_45-18-0",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'size'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_51-21-0",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'order_id'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_54-22-1",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'color'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_57-22-4",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'size'."
+                  ]
+                },
+                {
+                  "id": "live_multiple_59-22-6",
+                  "category": "live_multiple",
+                  "errorType": "simple_function_checker:wrong_func_name",
+                  "errors": [
+                    "Function name 'inventory_management' not found in model output."
+                  ]
+                },
+                {
+                  "id": "live_multiple_87-38-4",
+                  "category": "live_multiple",
+                  "errorType": "value_error:string",
+                  "errors": [
+                    "Invalid value for parameter 'type'."
+                  ]
+                },
+                {
+                  "id": "live_relevance_4-4-0",
+                  "category": "live_relevance",
+                  "errorType": "relevance_error:decoder_failed",
+                  "errors": [
+                    "No function call was produced."
+                  ]
+                },
+                {
+                  "id": "live_relevance_6-6-0",
+                  "category": "live_relevance",
+                  "errorType": "relevance_error:decoder_failed",
+                  "errors": [
+                    "No function call was produced."
+                  ]
+                },
+                {
+                  "id": "live_irrelevance_0-0-0",
+                  "category": "live_irrelevance",
+                  "errorType": "irrelevance_error:decoder_success",
+                  "errors": [
+                    "Irrelevance item produced a tool call."
+                  ]
+                },
+                {
+                  "id": "live_irrelevance_4-0-4",
+                  "category": "live_irrelevance",
+                  "errorType": "irrelevance_error:decoder_success",
+                  "errors": [
+                    "Irrelevance item produced a tool call."
+                  ]
+                },
+                {
+                  "id": "live_irrelevance_8-0-8",
+                  "category": "live_irrelevance",
+                  "errorType": "irrelevance_error:decoder_success",
+                  "errors": [
+                    "Irrelevance item produced a tool call."
+                  ]
+                },
+                {
+                  "id": "live_irrelevance_41-2-29",
+                  "category": "live_irrelevance",
+                  "errorType": "irrelevance_error:decoder_success",
+                  "errors": [
+                    "Irrelevance item produced a tool call."
+                  ]
+                },
+                {
+                  "id": "live_irrelevance_87-2-75",
+                  "category": "live_irrelevance",
+                  "errorType": "irrelevance_error:decoder_success",
+                  "errors": [
+                    "Irrelevance item produced a tool call."
+                  ]
+                },
+                {
+                  "id": "live_irrelevance_91-2-79",
+                  "category": "live_irrelevance",
+                  "errorType": "irrelevance_error:decoder_success",
+                  "errors": [
+                    "Irrelevance item produced a tool call."
+                  ]
+                }
+              ],
+              "budgetError": null,
+              "systemPromptHash": "9b4e6b16d98d2cc035ee982ae212ca0bc15af1544cbe3a2cb979f38690087e1e",
+              "toolChoice": null,
+              "schemaRepair": false,
+              "repaired": 0,
+              "abstentionReview": true,
+              "reviewed": 114,
+              "client": {
+                "schema": "operon.apiskill.toolcall/v1",
+                "provider": "deepseek",
+                "model": "deepseek-chat",
+                "requests": 430,
+                "retries": 0,
+                "rateLimited": 0,
+                "promptTokens": 292827,
+                "completionTokens": 46608,
+                "totalTokens": 339435,
+                "toolCalls": 218,
+                "maxRequests": 700,
+                "maxTotalTokens": 1800000,
+                "remainingRequests": 270,
+                "remainingTokens": 1460565
+              }
+            }
+          }
+        }
+      ],
+      "paired": {
+        "selected": 316,
+        "bothPass": 272,
+        "bothFail": 29,
+        "controlFailedTreatmentPassed": [
+          "live_multiple_12-4-4",
+          "live_multiple_27-7-0",
+          "live_multiple_32-10-2",
+          "live_multiple_44-17-0",
+          "live_multiple_48-18-3",
+          "live_multiple_49-19-0",
+          "live_multiple_52-21-1",
+          "live_multiple_66-27-0",
+          "live_multiple_9-4-1",
+          "live_relevance_10-10-0",
+          "live_relevance_12-12-0"
+        ],
+        "treatmentFailedControlPassed": [
+          "live_irrelevance_0-0-0",
+          "live_irrelevance_8-0-8",
+          "live_irrelevance_87-2-75",
+          "live_multiple_51-21-0"
+        ],
+        "delta": 0.0222,
+        "mcnemarExactTwoSidedP": 0.11846923828125
+      }
+    }
+  ]
+}
