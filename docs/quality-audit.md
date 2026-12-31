@@ -405,3 +405,29 @@ CI failure was a real catch: §36 named a contract id that the text had just
 removed from code, fixed by rewording). `npm run coverage`: 394 source files at
 ≥95% on every dimension. Zero LLM cost; no benchmark run; not published to npm;
 no SOTA claim.
+
+## 12. Round 299: input-surface fuzz — a real crash in the Arazzo validator, found and fixed
+
+S10.7's nightly fuzz is in place: `scripts/fuzz-surfaces.mjs` (in `npm run
+check`, the CI `packages` job and a nightly workflow seeded by the UTC date)
+mutates the Open Workflow and Arazzo example fixtures, compiles accepted
+Open Workflow documents twice for digest stability, and feeds seeded random
+strings and JSON values to fourteen parser and validator surfaces. Any thrown
+value that does not carry a string `code` fails the run; `--dump <dir>` writes
+the failing document for reproduction.
+
+**It found a crash on the first run.** `validateArazzo` threw
+`TypeError: Cannot read properties of undefined (reading 'has')` on a mutated
+BNPL fixture. A `goto` action without a `workflowId` stays in the current
+workflow, but when the owning workflow's own `workflowId` failed validation the
+current id is not in the step table, and `resolveGoto` read `.has` from the
+missing entry. The fix reports `goto needs a known current workflow` at the
+action's path and returns the empty target instead of throwing;
+`packages/runtime/test/workflow/arazzo-conformance.test.ts` pins the case, and
+the 2000-case run is clean across nine seeds (default plus `--seed 1..8`).
+
+**Verification.** `npm run check`: 4,834 tests / 4,831 pass / 0 fail / 3
+skipped; static gates, contract gate and fuzz all green. `npm run coverage`:
+394 source files at ≥95% on every dimension (`workflow/arazzo.ts`
+100.00/100.00/100.00/100.00). Zero LLM cost; no benchmark run; not published to
+npm; no SOTA claim.

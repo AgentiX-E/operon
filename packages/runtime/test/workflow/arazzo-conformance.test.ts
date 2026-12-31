@@ -736,3 +736,21 @@ test('workflow steps propagate nested completion and failures and bound nesting 
   assert.equal(limited.status, 'failed');
   assert.equal(limited.fault!.code, WORKFLOW_ERRORS.ARAZZO_LIMIT);
 });
+
+test('a goto in a workflow with an invalid id reports errors instead of throwing', () => {
+  const result = validateArazzo({
+    arazzo: '1.0.1',
+    info: { title: 'T', version: '1' },
+    sourceDescriptions: [{ name: 'api', url: 'https://example.test/openapi.yaml', type: 'openapi' }],
+    workflows: [{
+      workflowId: 0,
+      steps: [{
+        stepId: 's1', operationId: 'op',
+        onSuccess: [{ name: 'g', type: 'goto', stepId: 's1' }],
+      }],
+    }],
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((e) => e.path === '/workflows/0/workflowId'), JSON.stringify(result.errors));
+  assert.ok(result.errors.some((e) => e.path === '/workflows/0/steps/0/onSuccess/0/workflowId'), JSON.stringify(result.errors));
+});

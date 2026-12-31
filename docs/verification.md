@@ -722,3 +722,15 @@ Verification: `npm run check`: 4,749 tests / 4,746 pass / 0 fail / 3 skipped; `n
 **Verification.** `npm run check`: 4,833 tests / 4,830 pass / 0 fail / 3 skipped; seven static gates green. `npm run coverage`: 394 source files at ≥95% on every dimension. Zero LLM cost; no benchmark run; not published to npm; no SOTA claim.
 
 **Next.** S10.6 τ²-bench user-simulator slice and APIBank/API-skill slice with the cost guard; E2E toward 2,000 cases; S4.1/S2.1/S3.1/S6.1 main track.
+
+## Round 299: input-surface fuzz and the Arazzo goto crash it found (product)
+
+**Why.** S10.7's nightly fuzz was the last owed piece of the quality system: parsers and validators must refuse untrusted input with a named code, never crash with a TypeError.
+
+**Shipped.** New `scripts/fuzz-surfaces.mjs` (in `npm run check`, the CI `packages` job, and a nightly `fuzz-surfaces` workflow seeded by the UTC date) with a seeded mulberry32 PRNG (`--seed`, `--cases`, `--dump`). It mutates the 75 Open Workflow and 6 Arazzo example fixtures (retype, delete key, push/pop array, unknown key), requires `validateOpenWorkflowDocument`/`validateArazzo` to answer reports, compiles accepted Open Workflow documents twice for equal digests, and feeds seeded random strings and JSON values to 14 parser/validator surfaces (expression evaluation, cron validity, skill body/frontmatter/validation, AskUser envelope, verdict, AGUI events, specs normalizers). Any thrown value without a string `code` fails the run. `docs/contracts.md §38` records it.
+
+**Found bug.** First run crashed: `validateArazzo` threw `TypeError: Cannot read properties of undefined (reading 'has')` on a mutated BNPL fixture — a `goto` without `workflowId` resolved against the current workflow's id, which is absent from the step table when the workflow's own id failed validation. `resolveGoto` now reports `goto needs a known current workflow` at the action's path and returns the empty target; `arazzo-conformance.test.ts` pins a minimal document.
+
+**Verification.** 2,000 mutations + 1,500 string/JSON samples (21,000 calls) clean on the default seed and seeds 1–8. `npm run check`: 4,834 tests / 4,831 pass / 0 fail / 3 skipped; static, contract and fuzz gates green. `npm run coverage`: 394 source files at ≥95% on every dimension (`workflow/arazzo.ts` 100/100/100/100). Zero LLM cost; no benchmark run; not published to npm; no SOTA claim.
+
+**Next.** S10.6 τ²-bench user-simulator slice and APIBank/API-skill slice with the cost guard; E2E toward 2,000 cases; S4.1/S2.1/S3.1/S6.1 main track.

@@ -1,0 +1,35 @@
+name: fuzz-surfaces
+
+# Nightly input-surface fuzz on a GitHub-hosted runner.
+#
+# Mutates the Open Workflow and Arazzo example fixtures, feeds random strings
+# and JSON values to expression, cron, skill and specs parsers, and fails when
+# any untrusted input produces an untyped error instead of a named refusal or
+# a structured report. The seed is the UTC date, so a red run reproduces with
+# `node scripts/fuzz-surfaces.mjs --seed <date> --cases <n>` on that day's code.
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: 'Mutations per fixture round and string samples base'
+        required: false
+        default: '20000'
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Run seeded fuzz
+        run: node scripts/fuzz-surfaces.mjs --cases ${{ inputs.cases || '20000' }} --seed $(date -u +%Y%m%d)

@@ -578,3 +578,37 @@ operators, capped at `--limit` per group (default 12). The gate fails when the
 kill rate on either group is below 80%; the baseline suite must be green before
 any mutant runs. The report is one JSON line `operon.mutation-wiring/v1` with
 every mutant's file, line, operator, before/after and status.
+
+## 38. Input-surface fuzz (`operon.fuzz-surfaces/v1`)
+
+Round 299 adds `scripts/fuzz-surfaces.mjs` to `npm run check`, CI and a nightly
+`fuzz-surfaces` workflow. It runs three seeded generators against the built
+product modules and fails when untrusted input produces an untyped error
+instead of a named refusal (`code` is a string) or a structured report.
+
+- **Open Workflow mutations.** Every fixture under
+  `packages/runtime/test/workflow/fixtures/openworkflow/examples` is mutated
+  structurally — retype a value, delete a key, push or pop an array element,
+  add an unknown key — and handed to `validateOpenWorkflowDocument`. The
+  validator must answer a report (never throw); an accepted document is
+  compiled twice and the digests must match.
+- **Arazzo mutations.** The Arazzo fixtures are mutated the same way and
+  handed to `validateArazzo`, which must always answer a report.
+- **Random strings and JSON values.** Expression evaluation
+  (`evaluate`, `evaluateArazzoExpression`), cron validity, skill body and
+  frontmatter parsing, `validateSkill`, `validateAskEnvelope`, `parseVerdict`,
+  `validateAguiEvents`, `askMetadataProblem`, `freeTextProblem`,
+  `normalizeObservabilityQuery`, `normalizeLearningDistillInput` and
+  `validateTelemetryRecord` receive seeded random strings (string surfaces) or
+  random JSON values (JSON surfaces); anything thrown must carry a string
+  `code`.
+
+The PRNG is a seeded mulberry32 (`--seed`, default `20261231`; the nightly job
+uses the UTC date) and `--cases` scales the mutation and sample counts (default
+`2000`). A failure dump is available with `--dump <dir>`, which writes the
+failing document with its seed and case index. The first run found a real
+crash: a `goto` action inside a workflow whose `workflowId` failed validation
+read `.has` from an undefined step table in `resolveGoto`
+(`packages/runtime/src/workflow/arazzo.ts`). A goto without a workflow id now
+reports `goto needs a known current workflow` at its own path instead of
+throwing; `arazzo-conformance.test.ts` pins the case.

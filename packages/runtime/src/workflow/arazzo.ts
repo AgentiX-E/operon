@@ -497,7 +497,16 @@ function resolveGoto(
   const rawStep = record.stepId;
   let targetWorkflow: string | null;
   if (rawWorkflow === undefined) {
-    targetWorkflow = currentWorkflowId;
+    // A goto without a workflowId stays in the current workflow. When the
+    // owning workflow's id itself failed validation the current id is not in
+    // the step table, so there is nothing to resolve to and the goto is an
+    // error rather than a crash.
+    if (workflowSteps.has(currentWorkflowId)) {
+      targetWorkflow = currentWorkflowId;
+    } else {
+      add(`${at}/workflowId`, 'goto needs a known current workflow');
+      targetWorkflow = null;
+    }
   } else if (typeof rawWorkflow === 'string' && workflowSteps.has(rawWorkflow)) {
     targetWorkflow = rawWorkflow;
   } else {

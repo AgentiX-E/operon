@@ -1,0 +1,236 @@
+#!/usr/bin/env node
+// Seeded input-surface fuzzers: parsers and validators must refuse untrusted
+// input with a named code, never crash with an untyped error.
+//
+// Three seeded generators run against the built product modules:
+//
+//   1. Workflow document mutations. Every Open Workflow example fixture is
+//      mutated structurally (retype a value, delete a key, push/pop an array
+//      element, add an unknown key) and handed to
+//      `validateOpenWorkflowDocument`; an accepted document is compiled twice
+//      and must give the same digest. Every refusal is a structured report or
+//      a typed error.
+//   2. Arazzo document mutations. The Arazzo fixtures are mutated the same
+//      way and handed to `validateArazzo`, which must always answer a report.
+//   3. Random strings and JSON values. Expression evaluation, cron validity,
+//      skill frontmatter/body parsing and the specs normalizers receive random
+//      strings and random JSON values; anything thrown must carry a string
+//      `code` (a named product refusal).
+//
+// The generators are seeded, so a failing case is reproducible from `--seed`
+// and the reported case index. `--cases` sets mutations per fixture round and
+// string samples (default 2000 and 1500); the run is deterministic.
+//
+// Run: node scripts/fuzz-surfaces.mjs [--cases N] [--seed N]
+
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const args = process.argv.slice(2);
+const option = (name, fallback) => {
+  const index = args.indexOf(name);
+  return index >= 0 && args[index + 1] !== undefined ? args[index + 1] : fallback;
+};
+const cases = Number(option('--cases', '2000'));
+const seed = Number(option('--seed', '20261231'));
+const dumpDir = option('--dump', null);
+
+// mulberry32: small deterministic PRNG so a failure reproduces from the seed.
+let state = seed >>> 0;
+const next = () => {
+  state = (state + 0x6d2b79f5) >>> 0;
+  let t = state;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const pick = (values) => values[Math.floor(next() * values.length)];
+const chance = (p) => next() < p;
+
+const ATOMS = [null, true, false, 0, 1, -1, 1.5, '', 'x', '1', '0', '999999999', [], {}];
+const KEYS = ['type', 'if', 'then', 'run', 'steps', 'tasks', 'schedule', 'name', 'version', 'id', 'input', 'output', 'value'];
+
+function mutate(value, depth = 0) {
+  if (depth > 4 || chance(0.3)) {
+    if (chance(0.55)) return pick(ATOMS);
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const copy = value.slice();
+    if (copy.length > 0 && chance(0.6)) {
+      const at = Math.floor(next() * copy.length);
+      copy[at] = mutate(copy[at], depth + 1);
+    }
+    if (chance(0.3)) copy.push(mutate(pick(ATOMS), depth + 1));
+    if (copy.length > 0 && chance(0.2)) copy.pop();
+    return copy;
+  }
+  if (value !== null && typeof value === 'object') {
+    const copy = { ...value };
+    const keys = Object.keys(copy);
+    if (keys.length > 0) {
+      const key = pick(keys);
+      if (chance(0.4)) delete copy[key];
+      else copy[key] = mutate(copy[key], depth + 1);
+    }
+    if (chance(0.25)) copy[pick(KEYS)] = mutate(pick(ATOMS), depth + 1);
+    return copy;
+  }
+  return value;
+}
+
+const failures = [];
+const summary = {};
+
+const typed = (error) => error !== null && typeof error === 'object' && typeof error.code === 'string';
+const describe = (error) => `${error?.constructor?.name ?? typeof error}: ${String(error?.message ?? error).slice(0, 120)}`;
+
+function record(surface, index, fixture, detail, document) {
+  failures.push({ surface, index, fixture, detail });
+  if (dumpDir !== null && document !== undefined) {
+    mkdirSync(dumpDir, { recursive: true });
+    const file = join(dumpDir, `${surface.replaceAll('.', '-')}-${index}.json`);
+    writeFileSync(file, JSON.stringify({ seed, cases, surface, index, fixture, detail, document }, null, 2) + '\n');
+  }
+}
+
+// ── product modules ──────────────────────────────────────────────────────
+const workflow = await import(pathToFileURL(join(root, 'packages/runtime/dist/workflow/index.js')).href);
+const skills = await import(pathToFileURL(join(root, 'packages/runtime/dist/skills/index.js')).href);
+const agent = await import(pathToFileURL(join(root, 'packages/runtime/dist/agent/index.js')).href);
+const specs = await import(pathToFileURL(join(root, 'packages/specs/dist/index.js')).href);
+
+// ── 1. Open Workflow document mutations ──────────────────────────────────
+{
+  const dir = join(root, 'packages/runtime/test/workflow/fixtures/openworkflow/examples');
+  const fixtures = readdirSync(dir).filter((name) => name.endsWith('.json')).sort();
+  let validated = 0;
+  let accepted = 0;
+  let compiled = 0;
+  for (let index = 0; index < cases; index += 1) {
+    const name = fixtures[index % fixtures.length];
+    const base = JSON.parse(readFileSync(join(dir, name), 'utf8'));
+    const document = mutate(base);
+    let report;
+    try {
+      report = workflow.validateOpenWorkflowDocument(document);
+      validated += 1;
+    } catch (error) {
+      if (!typed(error)) record('openworkflow.validate', index, name, describe(error));
+      continue;
+    }
+    if (report === null || typeof report !== 'object' || typeof report.ok !== 'boolean') {
+      record('openworkflow.validate', index, name, 'validator returned a non-report');
+      continue;
+    }
+    if (!report.ok) continue;
+    accepted += 1;
+    try {
+      const first = workflow.compileOpenWorkflowDocument(document);
+      const second = workflow.compileOpenWorkflowDocument(document);
+      if (first.digest !== second.digest) {
+        record('openworkflow.compile', index, name, `unstable digest ${first.digest} vs ${second.digest}`);
+      } else {
+        compiled += 1;
+      }
+    } catch (error) {
+      if (!typed(error)) record('openworkflow.compile', index, name, describe(error), document);
+    }
+  }
+  summary.openworkflow = { fixtures: fixtures.length, mutations: cases, validated, accepted, compiled };
+  console.log(`openworkflow: ${cases} mutations over ${fixtures.length} fixtures, ${accepted} accepted, ${compiled} compiled twice with equal digests`);
+}
+
+// ── 2. Arazzo document mutations ─────────────────────────────────────────
+{
+  const dir = join(root, 'packages/runtime/test/workflow/fixtures/arazzo');
+  const fixtures = readdirSync(dir).filter((name) => name.endsWith('.arazzo.json')).sort();
+  let accepted = 0;
+  for (let index = 0; index < cases; index += 1) {
+    const name = fixtures[index % fixtures.length];
+    const base = JSON.parse(readFileSync(join(dir, name), 'utf8'));
+    const document = mutate(base);
+    try {
+      const report = workflow.validateArazzo(document);
+      if (report === null || typeof report !== 'object' || typeof report.ok !== 'boolean') {
+        record('arazzo.validate', index, name, 'validator returned a non-report');
+      } else if (report.ok) {
+        accepted += 1;
+      }
+    } catch (error) {
+      if (!typed(error)) record('arazzo.validate', index, name, describe(error), document);
+    }
+  }
+  summary.arazzo = { fixtures: fixtures.length, mutations: cases, accepted };
+  console.log(`arazzo: ${cases} mutations over ${fixtures.length} fixtures, ${accepted} accepted`);
+}
+
+// ── 3. Random strings and JSON values ───────────────────────────────────
+{
+  const alphabet = 'abcxyz0123456789 +-*/().,$[]{}<>=!&|?:\'"\\ \n\t';
+  const samples = Math.max(1, Math.floor(cases * 0.75));
+  let calls = 0;
+  const randomString = (length) => {
+    let out = '';
+    for (let i = 0; i < length; i += 1) out += alphabet[Math.floor(next() * alphabet.length)];
+    return out;
+  };
+  const randomJson = (depth = 0) => {
+    if (depth > 3 || chance(0.35)) return pick(ATOMS);
+    if (chance(0.45)) {
+      const length = Math.floor(next() * 4);
+      return Array.from({ length }, () => randomJson(depth + 1));
+    }
+    const object = {};
+    const length = Math.floor(next() * 4);
+    for (let i = 0; i < length; i += 1) {
+      object[pick(['a', 'b', 'schema', 'version', 'value', 'questions', 'nodes', 'steps', 'types', 'agentId', 'key'])] = randomJson(depth + 1);
+    }
+    return object;
+  };
+  const surfaces = [
+    ['evaluate', 'string', (value) => workflow.evaluate(value, {})],
+    ['evaluateArazzoExpression', 'string', (value) => workflow.evaluateArazzoExpression(value, {})],
+    ['isValidCronExpression', 'string', (value) => workflow.isValidCronExpression(value)],
+    ['parseSkillBody', 'string', (value) => skills.parseSkillBody(value)],
+    ['validateFrontmatter', 'string', (value) => skills.validateFrontmatter(value)],
+    ['validateSkill', 'json', (value) => skills.validateSkill(value, [])],
+    ['validateAskEnvelope', 'json', (value) => agent.validateAskEnvelope(value)],
+    ['parseVerdict', 'json', (value) => agent.parseVerdict(value)],
+    ['validateAguiEvents', 'json', (value) => agent.validateAguiEvents(value)],
+    ['askMetadataProblem', 'json', (value) => specs.askMetadataProblem(value)],
+    ['freeTextProblem', 'json', (value) => specs.freeTextProblem(value)],
+    ['normalizeObservabilityQuery', 'json', (value) => specs.normalizeObservabilityQuery(value)],
+    ['normalizeLearningDistillInput', 'json', (value) => specs.normalizeLearningDistillInput(value)],
+    ['validateTelemetryRecord', 'json', (value) => specs.validateTelemetryRecord(value)],
+  ];
+  for (let index = 0; index < samples; index += 1) {
+    const text = randomString(1 + Math.floor(next() * 48));
+    const json = randomJson();
+    for (const [name, kind, run] of surfaces) {
+      const value = kind === 'string' ? text : json;
+      calls += 1;
+      try {
+        run(value);
+      } catch (error) {
+        if (!typed(error)) record('random', index, name, describe(error));
+      }
+    }
+  }
+  summary.random = { samples, calls, surfaces: surfaces.length };
+  console.log(`random: ${samples} samples, ${calls} calls over ${surfaces.length} surfaces, seed ${seed}`);
+}
+
+summary.failures = failures.length;
+console.log(JSON.stringify({ kind: 'operon.fuzz-surfaces/v1', seed, cases, summary, failures: failures.slice(0, 20) }));
+
+if (failures.length > 0) {
+  for (const failure of failures.slice(0, 20)) {
+    console.error(`FAIL ${failure.surface} case ${failure.index} ${failure.fixture}: ${failure.detail}`);
+  }
+  console.error(`input-surface fuzz failed: ${failures.length} untyped failures (seed ${seed})`);
+  process.exit(1);
+}
+console.log(`input-surface fuzz ok: 0 untyped failures (seed ${seed}, tree untouched)`);
