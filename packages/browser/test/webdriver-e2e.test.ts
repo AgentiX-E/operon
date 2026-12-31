@@ -250,7 +250,15 @@ test('real WebDriver E2E: an msedgedriver-launched Microsoft Edge runs the full 
     capabilities: {
       'ms:edgeOptions': {
         binary: browser,
-        args: ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=1280,800'],
+        // Shared-runner Edge cold starts can block in first-run/component
+        // setup; disable the onboarding and update jobs so a session open
+        // only waits for the browser process.
+        args: [
+          '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu',
+          '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
+          '--disable-component-update', '--disable-sync', '--disable-extensions',
+          '--metrics-recording-only', '--window-size=1280,800',
+        ],
       },
     },
   });
