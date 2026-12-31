@@ -13,7 +13,7 @@ import {
   BFCL_MULTI_TURN_DISCIPLINE_PROMPT, BFCL_MULTI_TURN_PROMPT_PRESETS,
   BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_TOOL_DISCIPLINE_STRICT_PROMPT,
   createBfclWorld, decodeBfclModelStep, pyRepr,
-  resolveBfclMultiTurnSystemPrompt, runBfclMultiTurnArm,
+  resolveBfclMultiTurnSystemPrompt, runBfclMultiTurnArm, isBfclClarifyingQuestion,
 } from '../dist/index.js';
 import { skills as __skills } from '@agentix-e/operon-runtime';
 const { createToolCallClient, toolCallArgumentText } = __skills;
@@ -554,7 +554,7 @@ test('runBfclMultiTurnArm names newly available holdout functions in describe mo
 });
 
 test('runBfclMultiTurnArm completion guard nudges an early stop once per turn', async () => {
-  assert.deepEqual(BFCL_MULTI_TURN_COMPLETION_GUARD_MODES, ['off', 'nudge']);
+  assert.deepEqual(BFCL_MULTI_TURN_COMPLETION_GUARD_MODES, ['off', 'nudge', 'clarify']);
   const item = filesItem({
     id: 'multi_turn_base_nudge',
     question: [[{ role: 'user', content: 'create docs2 and docs3' }]],
@@ -633,6 +633,88 @@ test('runBfclMultiTurnArm completion guard nudges an early stop once per turn', 
       isInput,
     );
   }
+});
+
+test('runBfclMultiTurnArm clarify guard accepts a clarifying question and nudges plain prose', async () => {
+  assert.deepEqual(BFCL_MULTI_TURN_COMPLETION_GUARD_MODES, ['off', 'nudge', 'clarify']);
+  assert.equal(isBfclClarifyingQuestion('Which file do you mean?'), true);
+  assert.equal(isBfclClarifyingQuestion('Finished.'), false);
+  assert.equal(isBfclClarifyingQuestion(null), false);
+
+  // A no-call reply phrased as a question is accepted as the episode's clarifying
+  // turn: the server sees the next user turn immediately and no nudge is sent.
+  const clarifyItem = filesItem({
+    id: 'multi_turn_miss_param_clarify',
+    category: 'multi_turn_miss_param',
+    question: [
+      [{ role: 'user', content: 'create a new directory' }],
+      [{ role: 'user', content: 'call it docs2' }],
+    ],
+    groundTruth: [[], ["mkdir('docs2')"]],
+  });
+  const clarifyRequests: ChatRequest[] = [];
+  const clarifyReport = await withServer((request, res, index) => {
+    clarifyRequests.push(request);
+    if (index === 0) reply(res, { content: 'What name should the directory have?' });
+    else if (index === 1) reply(res, { tool_calls: [toolCall('c1', 'mkdir', '{"dir_name": "docs2"}')] });
+    else reply(res, { content: 'done' });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-clarify-accept', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    return runBfclMultiTurnArm({ client, items: [clarifyItem], completionGuard: 'clarify' });
+  });
+  // Four requests: the question turn, the call on the answer turn, the final
+  // prose reply (nudged once) and its accepted repeat; no nudge on the question.
+  assert.equal(clarifyRequests.length, 4);
+  const nudgeRequests = clarifyRequests.filter((request) => request.messages.some(
+    (message) => message.content === BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT,
+  ));
+  assert.equal(nudgeRequests.length, 1);
+  const clarifySecondTurn = clarifyRequests[1]!.messages.at(-1)!;
+  assert.equal(clarifySecondTurn.role, 'user');
+  assert.equal(clarifySecondTurn.content, 'call it docs2');
+  assert.equal(clarifyRequests[1]!.messages.some(
+    (message) => message.content === BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT), false);
+  assert.equal(clarifyReport.passed, 1);
+  assert.equal(clarifyReport.completionGuard, 'clarify');
+  assert.equal(clarifyReport.completionNudges, 1);
+  assert.equal(clarifyReport.clarifyAccepted, 1);
+
+  // Plain prose with no call is not a clarification: the guard nudges exactly once.
+  const proseItem = filesItem({
+    id: 'multi_turn_base_clarify_prose',
+    question: [[{ role: 'user', content: 'create a directory named docs2' }]],
+    groundTruth: [["mkdir('docs2')"]],
+  });
+  const proseRequests: ChatRequest[] = [];
+  const proseReport = await withServer((request, res, index) => {
+    proseRequests.push(request);
+    if (index === 0) reply(res, { content: 'Sure, I can do that.' });
+    else if (index === 1) reply(res, { tool_calls: [toolCall('c1', 'mkdir', '{"dir_name": "docs2"}')] });
+    else reply(res, { content: 'done' });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-clarify-nudge', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    return runBfclMultiTurnArm({ client, items: [proseItem], completionGuard: 'clarify' });
+  });
+  assert.equal(proseRequests.length, 3);
+  assert.deepEqual(proseRequests[1]!.messages.at(-1), {
+    role: 'user', content: BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT,
+  });
+  assert.equal(proseReport.passed, 1);
+  assert.equal(proseReport.completionNudges, 1);
+  assert.equal(proseReport.clarifyAccepted, 0);
+
+  // `clarify` is a valid mode for the option validator; unknown modes still throw.
+  assert.equal(
+    (await runBfclMultiTurnArm({ client: stubClient, items: [proseItem], completionGuard: 'clarify' }))
+      .completionGuard,
+    'clarify',
+  );
 });
 
 test('runBfclMultiTurnArm tool turn guard blocks an identical repeat through the product guard', async () => {

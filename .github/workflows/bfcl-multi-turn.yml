@@ -60,7 +60,7 @@ on:
         default: ''
         type: string
       completion_guard:
-        description: 'Empty-response guard: off (default) or nudge (one corrective nudge when a turn returns no call)'
+        description: 'Empty-response guard: off (default), nudge (one corrective nudge when a turn returns no call) or clarify (same nudge unless the no-call reply is a clarifying question containing ?)'
         required: false
         default: 'off'
         type: string

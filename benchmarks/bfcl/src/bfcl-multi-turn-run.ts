@@ -44,7 +44,7 @@ export const BFCL_MULTI_TURN_HOLDOUT_PROMPT_MODES: readonly BfclHoldoutPromptMod
   'upstream', 'describe',
 ]);
 export const BFCL_MULTI_TURN_COMPLETION_GUARD_MODES: readonly BfclCompletionGuardMode[] = Object.freeze([
-  'off', 'nudge',
+  'off', 'nudge', 'clarify',
 ]);
 export const BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES: readonly BfclToolTurnGuardMode[] = Object.freeze([
   'off', 'enforce', 'turn',
@@ -58,6 +58,16 @@ export const BFCL_MULTI_TURN_TOOL_CHOICE_POLICIES: readonly BfclToolChoicePolicy
 export const BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT =
   'Check the original request again. If it still needs tool calls you have not made yet, '
   + 'make them now. Otherwise reply with the final answer only.';
+
+/**
+ * Deterministic clarification detector for the `clarify` completion guard: a
+ * no-call reply is accepted as a clarifying question when its text contains a
+ * question mark. The rule is content-only (never sees the ground truth), so
+ * the guard can run in any host loop.
+ */
+export function isBfclClarifyingQuestion(content: string | null): boolean {
+  return typeof content === 'string' && content.includes('?');
+}
 
 // Multi-turn tool-discipline prompt synthesised from the failure taxonomy of
 // the full 800-item BFCL v4 multi-turn run (deepseek-chat, @tool_discipline,
@@ -567,6 +577,7 @@ function assistantMessage(
 interface ScoredItem {
   evaluation: BfclMultiTurnEvaluation;
   nudges: number;
+  clarifyAccepted: number;
   guardBlocked: number;
   fidelityRepairs: number;
 }
@@ -582,6 +593,7 @@ async function scoreItem(
   config: BfclMultiTurnRunConfig,
 ): Promise<ScoredItem> {
   let nudges = 0;
+  let clarifyAccepted = 0;
   let guardBlocked = 0;
   const turnGuard = config.toolTurnGuard === 'off' ? null : createToolTurnGuard();
   const ledger = config.toolFidelity === 'off' ? null : createToolValueLedger();
@@ -625,7 +637,10 @@ async function scoreItem(
       let response = normalizeResponse(
         await config.client.call({ ...stepBase, messages: [...messages], tools: functions }),
       );
-      if (response.calls.length === 0 && config.completionGuard === 'nudge' && !nudged) {
+      if (response.calls.length === 0 && config.completionGuard === 'clarify'
+        && isBfclClarifyingQuestion(response.content)) {
+        clarifyAccepted += 1;
+      } else if (response.calls.length === 0 && config.completionGuard !== 'off' && !nudged) {
         nudged = true;
         nudges += 1;
         const retry = normalizeResponse(await config.client.call({
@@ -694,6 +709,7 @@ async function scoreItem(
       decodeStep: decodeBfclModelStep,
     }),
     nudges,
+    clarifyAccepted,
     guardBlocked,
     fidelityRepairs: ledger === null ? 0 : ledger.stats().matched,
   };
@@ -737,6 +753,7 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
   let failed = 0;
   let notRun = 0;
   let completionNudges = 0;
+  let clarifyAccepted = 0;
   let guardBlocked = 0;
   let fidelityRepairs = 0;
   const failures: BfclMultiTurnArmReport['failures'] = [];
@@ -755,6 +772,7 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
     try {
       const scored = await scoreItem(item, config);
       completionNudges += scored.nudges;
+      clarifyAccepted += scored.clarifyAccepted;
       guardBlocked += scored.guardBlocked;
       fidelityRepairs += scored.fidelityRepairs;
       result = scored.evaluation;
@@ -813,6 +831,7 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
     holdoutPrompt: config.holdoutPrompt,
     completionGuard: config.completionGuard,
     completionNudges,
+    clarifyAccepted,
     toolTurnGuard: config.toolTurnGuard,
     guardBlocked,
     toolFidelity: config.toolFidelity,

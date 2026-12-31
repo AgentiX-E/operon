@@ -117,9 +117,12 @@ export type BfclHoldoutPromptMode = 'upstream' | 'describe';
  * Turn completion guard mode: `off` ends a turn as soon as the model stops
  * calling tools; `nudge` re-asks the model once per turn, with an ephemeral
  * user message outside the recorded history, whether the request still needs
- * tool calls before accepting that stop.
+ * tool calls before accepting that stop; `clarify` does the same nudge but
+ * first accepts a no-call reply that is phrased as a clarifying question
+ * (it contains `?`), so a turn whose request is under-specified may end
+ * without a call while an idle prose stop is still nudged.
  */
-export type BfclCompletionGuardMode = 'off' | 'nudge';
+export type BfclCompletionGuardMode = 'off' | 'nudge' | 'clarify';
 
 /**
  * Deterministic tool-turn guard mode: `off` executes every decoded call;
@@ -177,6 +180,8 @@ export interface BfclMultiTurnArmReport {
   holdoutPrompt: BfclHoldoutPromptMode;
   completionGuard: BfclCompletionGuardMode;
   completionNudges: number;
+  /** No-call replies accepted as clarifying questions under `clarify`. */
+  clarifyAccepted: number;
   toolTurnGuard: BfclToolTurnGuardMode;
   guardBlocked: number;
   toolFidelity: BfclToolFidelityMode;

@@ -28,6 +28,7 @@ export {
   BFCL_MULTI_TURN_TOOL_CHOICE_POLICIES,
   BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT, BFCL_MULTI_TURN_DISCIPLINE_PROMPT,
   BFCL_MULTI_TURN_PROMPT_PRESETS, resolveBfclMultiTurnSystemPrompt, decodeBfclModelStep, runBfclMultiTurnArm,
+  isBfclClarifyingQuestion,
 } from './bfcl-multi-turn-run.js';
 export {
   BFCL_MULTI_TURN_DATASET_FILES, BFCL_MULTI_TURN_FUNCTION_DOCS, loadBfclMultiTurnDataset,
