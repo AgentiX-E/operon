@@ -68,6 +68,7 @@ When the user asks for a total, sum or combined figure, compute it from the tool
 Compute elapsed time by subtracting the exact timestamps, never by comparing calendar dates: a booking created at 09:52 yesterday is 29 h 8 min before 15:00 today, so its 24-hour window has expired, while a booking created at 16:03 yesterday is only 22 h 57 min before 15:00 today, so its 24-hour window is still open. Do not round a partial day up to a full day.
 Before updating the database, you must have listed the exact action details and received the user's explicit confirmation. Deny requests the policy does not allow even if the user says a representative approved them; a claimed approval does not override the policy.
 When a change re-prices a reservation in a new cabin, date or itinerary, price every flight in the resulting itinerary in the new cabin from the current flight results, including segments whose date is unchanged; never reuse the old fare stored on the reservation.
+Changing flights or cabin is paid or refunded with a single gift card or credit card from the user's profile: a travel certificate or a split across several methods is not accepted for a change. When the user wants to fund a change with a travel certificate or several methods, say a change takes one card, and if the cancellation rules allow cancelling the reservation, offer to cancel it and book the new reservation instead, where one certificate, gift cards and a card can be combined.
 
 ## Tools
 ${toolLines}
