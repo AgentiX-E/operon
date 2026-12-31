@@ -98,6 +98,31 @@ if (retrievalMode !== 'lexical' && retrievalMode !== 'hybrid') {
   throw new Error('--retrieval-mode must be lexical or hybrid');
 }
 const retrievalAblation = boolOption('--retrieval-ablation', false);
+const memoryBackend = option('--memory-backend', 'federation');
+if (memoryBackend !== 'federation' && memoryBackend !== 'cortex-federation') {
+  throw new Error('--memory-backend must be federation or cortex-federation');
+}
+if (memoryBackend === 'cortex-federation' && (retrievalMode === 'hybrid' || retrievalAblation)) {
+  throw new Error('--memory-backend cortex-federation does not take --retrieval-mode hybrid or --retrieval-ablation');
+}
+const CORTEX_SESSION_NOW = 1_700_000_000_000;
+let cortexSessions = null;
+if (memoryBackend === 'cortex-federation') {
+  let cortexMemory;
+  try {
+    cortexMemory = await import('@agentix-e/cortex-memory');
+  } catch (error) {
+    throw new Error(`--memory-backend cortex-federation needs @agentix-e/cortex-memory linked: ${String(error)}`);
+  }
+  const { CortexSessionProvider } = cortexMemory;
+  if (typeof CortexSessionProvider !== 'function') {
+    throw new Error('@agentix-e/cortex-memory does not export CortexSessionProvider');
+  }
+  cortexSessions = (owner) => new CortexSessionProvider({
+    now: CORTEX_SESSION_NOW,
+    label: `cortex-${owner}`,
+  });
+}
 let embedder = null;
 let embeddingClient = null;
 let embeddingCache = null;
@@ -149,6 +174,8 @@ const options = {
   judgeGoldProbe: boolOption('--judge-gold-probe', false),
   retrievalMode,
   retrievalAblation,
+  memoryBackend,
+  ...(cortexSessions === null ? {} : { cortexSessions }),
   ...(embedder === null ? {} : { embedder }),
 };
 const baseline = boolOption('--baseline', true);
@@ -182,6 +209,10 @@ const embeddingCacheStats = embeddingCache === null ? null : embeddingCache.stat
 const embeddingCacheFlush = embeddingCache === null ? null : embeddingCache.flush();
 const summary = {
   schema: report.schema,
+  memory: {
+    backend: memoryBackend,
+    cortexSessionNow: memoryBackend === 'cortex-federation' ? CORTEX_SESSION_NOW : null,
+  },
   retrieval: {
     mode: retrievalMode,
     ablation: retrievalAblation,

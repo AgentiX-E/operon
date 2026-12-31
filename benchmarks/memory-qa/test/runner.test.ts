@@ -5,6 +5,7 @@ import {
 } from '../dist/index.js';
 import type {
   LoCoMoConversation, LongMemEvalCase, MemoryQaChat, MemoryQaEmbedder, MemoryQaMessage,
+  MemoryQaSession, MemoryQaSessionStore,
 } from '../dist/index.js';
 
 type StubCall = { readonly messages: readonly MemoryQaMessage[]; readonly maxTokens: number | undefined };
@@ -726,4 +727,151 @@ test('LongMemEval retrieval ablation pairs lexical and hybrid recall over identi
   assert.equal(abstention.abstention.correct, 1);
   assert.equal(abstention.retrievalAblation!.secondaryAbstention.n, 1);
   assert.equal(abstention.retrievalAblation!.secondaryAbstention.correct, 1);
+});
+
+function makeCortexSessions(options: { phantom?: boolean } = {}) {
+  const owners: string[] = [];
+  const ingested: MemoryQaSession[][] = [];
+  const factory = (owner: string): MemoryQaSessionStore => {
+    owners.push(owner);
+    const sessions: MemoryQaSession[] = [];
+    ingested.push(sessions);
+    return {
+      async ingest(batch) {
+        sessions.push(...batch);
+        return {
+          sessions: sessions.length,
+          turns: sessions.reduce((total, session) => total + session.turns.length, 0),
+          skipped: [],
+          duplicates: 0,
+          replaced: 0,
+        };
+      },
+      async search(query, searchOptions) {
+        const stopwords = new Set(['the', 'what', 'when', 'did', 'about', 'is', 'my', 'this', 'that', 'and', 'for', 'with']);
+        const terms = (query.toLowerCase().match(/[a-z0-9]+/g) ?? [])
+          .filter((term) => term.length > 2 && !stopwords.has(term));
+        const hits = sessions.map((session) => {
+          const text = session.turns.map((turn) => turn.content).join('\n');
+          const score = terms.filter((term) => text.toLowerCase().includes(term)).length;
+          return { text, score, at: session.at };
+        }).filter((hit) => hit.score > 0);
+        hits.sort((a, b) => b.score - a.score);
+        const selected = hits.slice(0, searchOptions.limit);
+        if (options.phantom === true) selected.unshift({ text: 'phantom memory', score: 99, at: 0 });
+        return selected.slice(0, searchOptions.limit);
+      },
+    };
+  };
+  return { factory, owners, ingested };
+}
+
+test('memory-qa validates memory backend and cortex session options', async () => {
+  const chat = makeStub(() => 'x');
+  const conversations = locomoFixture();
+  const bad = async (options: unknown): Promise<void> => {
+    assert.equal(await asyncCodeOf(() => runMemoryQa(options)), 'E_MEMORY_QA_INPUT');
+  };
+  await bad({ chat, locomo: { conversations }, memoryBackend: 'sqlite' });
+  await bad({ chat, locomo: { conversations }, memoryBackend: 'cortex-federation' });
+  await bad({ chat, locomo: { conversations }, memoryBackend: 'cortex-federation', cortexSessions: 'x' });
+  await bad({ chat, locomo: { conversations }, memoryBackend: 'cortex-federation', cortexSessions: null });
+  await bad({
+    chat, locomo: { conversations }, memoryBackend: 'cortex-federation',
+    cortexSessions: makeCortexSessions().factory, retrievalMode: 'hybrid',
+  });
+  await bad({
+    chat, locomo: { conversations }, memoryBackend: 'cortex-federation',
+    cortexSessions: makeCortexSessions().factory, retrievalAblation: true,
+  });
+  await bad({
+    chat, locomo: { conversations }, memoryBackend: 'cortex-federation',
+    cortexSessions: makeCortexSessions().factory, embedder: semanticEmbedder({ calls: 0 }),
+  });
+  await bad({ chat, locomo: { conversations }, cortexSessions: makeCortexSessions().factory });
+  const lexical = await runMemoryQa({ chat, locomo: { conversations, limit: 1, baseline: false } });
+  assert.equal(lexical.config.memoryBackend, 'federation');
+});
+
+test('cortex-federation arm recalls through session stores and maps hit text to entry ids', async () => {
+  const cortex = makeCortexSessions();
+  const chat = makeStub(locomoRespond);
+  const report = await runMemoryQa({
+    chat,
+    locomo: { conversations: locomoFixture(), limit: 6, baseline: false },
+    memoryBackend: 'cortex-federation',
+    cortexSessions: cortex.factory,
+  });
+  assert.equal(report.config.memoryBackend, 'cortex-federation');
+  assert.deepEqual(cortex.owners, ['conv-loco']);
+  assert.deepEqual(cortex.ingested[0]?.map((session) => session.id), ['D1:1', 'D1:2', 'D2:1', 'D2:2']);
+  assert.equal(cortex.ingested[0]?.[0]?.turns[0]?.role, 'user');
+  const locomo = report.locomo!;
+  assert.equal(locomo.exact.correct, 4);
+  assert.equal(locomo.abstention.correct, 1);
+  assert.ok(locomo.items[0]?.retrievedIds.includes('D1:1'));
+  assert.equal(locomo.items[0]?.evidenceRecall, 1);
+  assert.ok(locomo.items.every((item) => item.retrievedIds.every((id) => !id.startsWith('cortex:'))));
+});
+
+test('cortex-federation maps duplicate texts and keeps unmatched synthetic hit ids', async () => {
+  const conversations = parseLocomo([{
+    sample_id: 'conv-dup',
+    conversation: {
+      session_1_date_time: '1 May 2023',
+      session_1: [
+        { dia_id: 'D1:1', speaker: 'Alice', text: 'The cat is blue.' },
+        { dia_id: 'D1:2', speaker: 'Bob', text: 'The cat is blue.' },
+      ],
+    },
+    qa: [
+      { question: 'What color is the cat?', answer: 'blue', evidence: ['D1:2'], category: 4 },
+    ],
+  }]);
+  const chat = makeStub((messages) => {
+    const user = messages[1]?.content ?? '';
+    return user.includes('cat is blue') ? 'blue' : 'No information available.';
+  });
+  const cortex = makeCortexSessions({ phantom: true });
+  const report = await runMemoryQa({
+    chat,
+    locomo: { conversations, limit: 1, baseline: false },
+    memoryBackend: 'cortex-federation',
+    cortexSessions: cortex.factory,
+  });
+  const item = report.locomo!.items[0]!;
+  assert.deepEqual(item.retrievedIds, ['cortex:0', 'D1:1', 'D1:2']);
+  assert.equal(item.evidenceRecall, 1);
+  assert.equal(item.correct, true);
+});
+
+test('cortex-federation LongMemEval arm maps recalled session text to session ids', async () => {
+  const cortex = makeCortexSessions();
+  const chat = makeStub(longMemEvalRespond);
+  const report = await runMemoryQa({
+    chat,
+    longmemeval: { cases: longMemEvalFixture(), kuLimit: 2, absLimit: 1, baseline: false },
+    memoryBackend: 'cortex-federation',
+    cortexSessions: cortex.factory,
+  });
+  const lme = report.longmemeval!;
+  assert.equal(lme.overall.correct, 3);
+  assert.deepEqual(
+    lme.items.map((item) => [item.id, item.sessionRecall, item.retrievedIds]),
+    [['ku-1', 1, ['s1:0']], ['ku-2', 0, ['s2:0']], ['miss_abs', 0, []]],
+  );
+  assert.ok(Math.abs(lme.meanSessionRecall - 1 / 3) < 1e-12);
+  assert.deepEqual(cortex.owners, ['ku-1', 'ku-2', 'miss_abs']);
+  assert.deepEqual(lme.items[0]?.retrievedIds, ['s1:0']);
+});
+
+test('cortex-federation reports a factory that does not return a session store', async () => {
+  const chat = makeStub(() => 'x');
+  const code = await asyncCodeOf(() => runMemoryQa({
+    chat,
+    locomo: { conversations: locomoFixture(), limit: 1, baseline: false },
+    memoryBackend: 'cortex-federation',
+    cortexSessions: () => ({} as never),
+  }));
+  assert.equal(code, 'E_FEDERATION_MEMORY_BACKEND');
 });

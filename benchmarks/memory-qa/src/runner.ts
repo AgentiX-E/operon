@@ -7,7 +7,9 @@
 // the GitHub workflow wires the budgeted DeepSeek client. This module lives on
 // the benchmark side and is never imported by a product package.
 
-import { createFederationMemory, createSite } from '@agentix-e/operon-federation';
+import {
+  createFederationCortexMemoryBackend, createFederationMemory, createSite,
+} from '@agentix-e/operon-federation';
 import {
   LOCOMO_CATEGORY_LIST, conversationEntries, inputError, longMemEvalEntries,
   normalizeLoCoMoCategories, selectLoCoMoQa, selectLongMemEvalSubset,
@@ -24,7 +26,8 @@ import type {
   LoCoMoReaderPromptAblationSummary, LoCoMoSummary, LongMemEvalCase, LongMemEvalItemRecord,
   LongMemEvalReaderPromptAblationSummary, LongMemEvalSummary, JudgeGoldAcceptanceSummary,
   LoCoMoRetrievalAblationSummary, LongMemEvalRetrievalAblationSummary, MemoryQaCategory,
-  MemoryQaChat, MemoryQaEmbedder, MemoryQaReaderPrompt, MemoryQaReport, MemoryQaRetrievalMode,
+  MemoryQaChat, MemoryQaEmbedder, MemoryQaMemoryBackend, MemoryQaReaderPrompt, MemoryQaReport,
+  MemoryQaRetrievalMode, MemoryQaSessionsFactory,
 } from './types.js';
 
 export const MEMORY_QA_REPORT_SCHEMA = 'operon.benchmark.memory-qa/v1';
@@ -93,6 +96,8 @@ interface ParsedOptions {
   readonly judgeGoldProbe: boolean;
   readonly retrievalMode: MemoryQaRetrievalMode;
   readonly retrievalAblation: boolean;
+  readonly memoryBackend: MemoryQaMemoryBackend;
+  readonly cortexSessions: MemoryQaSessionsFactory | null;
   readonly embedder: MemoryQaEmbedder | null;
   readonly model: string | null;
   readonly now: () => string;
@@ -132,7 +137,8 @@ function parseLongMemEvalArm(raw: unknown): LongMemEvalArmOptions {
 const OPTION_KEYS = new Set([
   'chat', 'locomo', 'longmemeval', 'retrievalLimit', 'maxTextChars',
   'readerMaxTokens', 'judgeMaxTokens', 'readerPrompt', 'readerPromptAblation',
-  'judgeGoldProbe', 'retrievalMode', 'retrievalAblation', 'embedder', 'model', 'now',
+  'judgeGoldProbe', 'retrievalMode', 'retrievalAblation', 'memoryBackend',
+  'cortexSessions', 'embedder', 'model', 'now',
 ]);
 
 function retrievalModeOption(value: unknown): MemoryQaRetrievalMode {
@@ -149,6 +155,22 @@ function embedderOption(value: unknown): MemoryQaEmbedder | null {
     throw inputError('memory-qa embedder must provide embed(texts)');
   }
   return value as unknown as MemoryQaEmbedder;
+}
+
+function memoryBackendOption(value: unknown): MemoryQaMemoryBackend {
+  if (value === undefined) return 'federation';
+  if (value !== 'federation' && value !== 'cortex-federation') {
+    throw inputError('memoryBackend must be federation or cortex-federation');
+  }
+  return value;
+}
+
+function cortexSessionsOption(value: unknown): MemoryQaSessionsFactory | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'function') {
+    throw inputError('memory-qa cortexSessions must be a factory function');
+  }
+  return value as MemoryQaSessionsFactory;
 }
 
 function readerPromptOption(value: unknown): MemoryQaReaderPrompt {
@@ -174,9 +196,26 @@ function parseOptions(raw: unknown): ParsedOptions {
   }
   const retrievalMode = retrievalModeOption(raw.retrievalMode);
   const retrievalAblation = booleanOption(raw.retrievalAblation, 'retrievalAblation');
+  const memoryBackend = memoryBackendOption(raw.memoryBackend);
+  const cortexSessions = cortexSessionsOption(raw.cortexSessions);
   const embedder = embedderOption(raw.embedder);
-  if ((retrievalMode === 'hybrid' || retrievalAblation) && embedder === null) {
-    throw inputError('memory-qa hybrid retrieval needs an embedder');
+  if (memoryBackend === 'cortex-federation') {
+    if (cortexSessions === null) {
+      throw inputError('memoryBackend cortex-federation needs a cortexSessions factory');
+    }
+    if (retrievalMode === 'hybrid' || retrievalAblation) {
+      throw inputError('memoryBackend cortex-federation relies on the cortex session ranking and does not take hybrid retrieval or retrievalAblation');
+    }
+    if (embedder !== null) {
+      throw inputError('memoryBackend cortex-federation does not take a memory-qa embedder');
+    }
+  } else {
+    if (cortexSessions !== null) {
+      throw inputError('cortexSessions is only valid with memoryBackend cortex-federation');
+    }
+    if ((retrievalMode === 'hybrid' || retrievalAblation) && embedder === null) {
+      throw inputError('memory-qa hybrid retrieval needs an embedder');
+    }
   }
   return Object.freeze({
     chat: chat as unknown as MemoryQaChat,
@@ -190,7 +229,9 @@ function parseOptions(raw: unknown): ParsedOptions {
     readerPromptAblation: booleanOption(raw.readerPromptAblation, 'readerPromptAblation'),
     judgeGoldProbe: booleanOption(raw.judgeGoldProbe, 'judgeGoldProbe'),
     retrievalMode,
-    retrievalAblation: booleanOption(raw.retrievalAblation, 'retrievalAblation'),
+    retrievalAblation,
+    memoryBackend,
+    cortexSessions,
     embedder,
     model: modelOption(raw.model),
     now: nowOption(raw.now),
@@ -213,6 +254,53 @@ function memoryFacadeOptions(
 ): { readonly embedder: MemoryQaEmbedder } | undefined {
   // parseOptions rejects a hybrid arm (or a hybrid ablation) without an embedder.
   return mode === 'hybrid' ? { embedder: embedder as MemoryQaEmbedder } : undefined;
+}
+
+function createArmMemory(
+  site: ReturnType<typeof createSite>,
+  options: ParsedOptions,
+): ReturnType<typeof createFederationMemory> {
+  if (options.memoryBackend === 'cortex-federation') {
+    // parseOptions rejects the cortex arm without a session factory.
+    return createFederationMemory(site, {
+      backend: createFederationCortexMemoryBackend({ cortex: options.cortexSessions }),
+    });
+  }
+  return createFederationMemory(site, memoryFacadeOptions(options.retrievalMode, options.embedder));
+}
+
+// The federation cortex adapter maps a session store whose search hits carry
+// text, score and timestamp but no entry id. Resolve each recalled hit back to
+// every ingested entry id whose text it carries so evidence and session recall
+// stay comparable with the built-in backend; an unmatched hit keeps its
+// synthetic id.
+function resolveRetrievedIds(
+  items: readonly { readonly id: string; readonly text: string }[],
+  entries: readonly { readonly id: string; readonly text: string }[],
+  mapByText: boolean,
+): readonly string[] {
+  if (!mapByText) return items.map((item) => item.id);
+  const idsByText = new Map<string, string[]>();
+  for (const entry of entries) {
+    const bucket = idsByText.get(entry.text);
+    if (bucket === undefined) idsByText.set(entry.text, [entry.id]);
+    else bucket.push(entry.id);
+  }
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const mapped = idsByText.get(item.text);
+    if (mapped === undefined) {
+      ids.push(item.id);
+      continue;
+    }
+    for (const id of mapped) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return ids;
 }
 
 function meanOf(values: readonly number[]): number {
@@ -260,20 +348,23 @@ async function runLoCoMoArm(
   const records: LoCoMoItemRecord[] = [];
   for (const [conversationId, group] of groups) {
     const site = createSite({ epoch: 1, role: 'home' });
-    const memory = createFederationMemory(site, memoryFacadeOptions(options.retrievalMode, options.embedder));
+    const memory = createArmMemory(site, options);
     const pairedMemory = options.retrievalAblation
       ? createFederationMemory(
         site,
         memoryFacadeOptions(alternateRetrievalMode(options.retrievalMode), options.embedder),
       )
       : null;
-    await ingestEntries(memory, conversationId, conversationEntries(group.conversation, options.maxTextChars));
+    const entries = conversationEntries(group.conversation, options.maxTextChars);
+    await ingestEntries(memory, conversationId, entries);
     for (const qa of group.items) {
       const recalled = await memory.recall({
         owner: conversationId, query: qa.question, limit: options.retrievalLimit,
       });
       const items = recalled.items;
-      const retrievedIds = items.map((item) => item.id);
+      const retrievedIds = resolveRetrievedIds(
+        items, entries, options.memoryBackend === 'cortex-federation',
+      );
       let hits = 0;
       for (const evidenceId of qa.evidence) {
         if (retrievedIds.includes(evidenceId)) hits += 1;
@@ -590,19 +681,22 @@ async function runLongMemEvalArm(
   for (const item of items) {
     const kind = item.abstention ? 'abstention' as const : 'knowledge-update' as const;
     const site = createSite({ epoch: 1, role: 'home' });
-    const memory = createFederationMemory(site, memoryFacadeOptions(options.retrievalMode, options.embedder));
+    const memory = createArmMemory(site, options);
     const pairedMemory = options.retrievalAblation
       ? createFederationMemory(
         site,
         memoryFacadeOptions(alternateRetrievalMode(options.retrievalMode), options.embedder),
       )
       : null;
-    await ingestEntries(memory, item.id, longMemEvalEntries(item, options.maxTextChars));
+    const entries = longMemEvalEntries(item, options.maxTextChars);
+    await ingestEntries(memory, item.id, entries);
     const recalled = await memory.recall({
       owner: item.id, query: item.question, limit: options.retrievalLimit,
     });
-    const retrievedIds = recalled.items.map((entry) => entry.id);
-    const sessionRecall = sessionRecallOf(recalled.items, item.answerSessionIds);
+    const retrievedIds = resolveRetrievedIds(
+      recalled.items, entries, options.memoryBackend === 'cortex-federation',
+    );
+    const sessionRecall = sessionRecallOf(retrievedIds, item.answerSessionIds);
     let pairedRetrievedIds: readonly string[] | null = null;
     let pairedSessionRecall: number | null = null;
     let pairedPrediction: string | null = null;
@@ -612,7 +706,7 @@ async function runLongMemEvalArm(
         owner: item.id, query: item.question, limit: options.retrievalLimit,
       });
       pairedRetrievedIds = pairedRecalled.items.map((entry) => entry.id);
-      pairedSessionRecall = sessionRecallOf(pairedRecalled.items, item.answerSessionIds);
+      pairedSessionRecall = sessionRecallOf(pairedRetrievedIds, item.answerSessionIds);
       pairedPrediction = await readAnswer(
         options.chat, pairedRecalled.items, item.question, options.readerMaxTokens, options.readerPrompt,
       );
@@ -713,14 +807,14 @@ async function runLongMemEvalArm(
 }
 
 function sessionRecallOf(
-  items: readonly { readonly id: string }[],
+  retrievedIds: readonly string[],
   answerSessionIds: readonly string[],
 ): number {
   if (answerSessionIds.length === 0) return 0;
   let recalled = 0;
   for (const sessionId of answerSessionIds) {
     const prefix = `${sessionId}:`;
-    if (items.some((item) => item.id.startsWith(prefix))) recalled += 1;
+    if (retrievedIds.some((id) => id.startsWith(prefix))) recalled += 1;
   }
   return recalled / answerSessionIds.length;
 }
@@ -835,6 +929,7 @@ export async function runMemoryQa(rawOptions: unknown): Promise<MemoryQaReport> 
       judgeGoldProbe: options.judgeGoldProbe,
       retrievalMode: options.retrievalMode,
       retrievalAblation: options.retrievalAblation,
+      memoryBackend: options.memoryBackend,
       locomo: options.locomo === null
         ? null
         : Object.freeze({

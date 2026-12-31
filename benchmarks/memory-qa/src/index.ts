@@ -44,5 +44,6 @@ export type {
   LongMemEvalSummary, MemoryQaReport, MemoryQaReaderPrompt, LoCoMoReaderPromptAblationSummary,
   LongMemEvalReaderPromptAblationSummary, JudgeGoldAcceptanceSummary,
   MemoryQaEmbedder, MemoryQaRetrievalMode, LoCoMoRetrievalAblationSummary,
-  LongMemEvalRetrievalAblationSummary,
+  LongMemEvalRetrievalAblationSummary, MemoryQaMemoryBackend, MemoryQaSessionHit,
+  MemoryQaSessionTurn, MemoryQaSession, MemoryQaSessionStore, MemoryQaSessionsFactory,
 } from './types.js';

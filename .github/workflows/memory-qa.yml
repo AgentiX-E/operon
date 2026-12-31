@@ -99,6 +99,11 @@ on:
         required: false
         default: 'false'
         type: string
+      memory_backend:
+        description: 'Federation memory backend: federation (built-in log backend) or cortex-federation (federation facade over a linked cortex session memory)'
+        required: false
+        default: 'federation'
+        type: string
       embedding_model:
         description: 'Zhipu OpenAI-compatible embedding model id for the hybrid arm'
         required: false
@@ -154,6 +159,26 @@ jobs:
       - name: Build packages and benchmark
         run: npm run build
 
+      - name: Check out cortex at the pinned commit
+        if: ${{ inputs.memory_backend == 'cortex-federation' }}
+        uses: actions/checkout@v4
+        with:
+          repository: AgentiX-E/cortex
+          ref: af1db14372310f3320f14a4760cdbd08f29bfb1b
+          path: cortex-src
+
+      - name: Build cortex-core and cortex-memory
+        if: ${{ inputs.memory_backend == 'cortex-federation' }}
+        working-directory: cortex-src
+        run: |
+          npm install -g pnpm@9.15.0
+          pnpm install --frozen-lockfile
+          pnpm --filter @agentix-e/cortex-core --filter @agentix-e/cortex-memory build
+
+      - name: Link cortex-memory for the cortex-federation arm
+        if: ${{ inputs.memory_backend == 'cortex-federation' }}
+        run: ln -sfn "$PWD/cortex-src/packages/cortex-memory" node_modules/@agentix-e/cortex-memory
+
       - name: Download pinned public memory-qa datasets
         run: |
           set -euo pipefail
@@ -200,6 +225,7 @@ jobs:
             --judge-gold-probe '${{ inputs.judge_gold_probe }}' \
             --retrieval-mode '${{ inputs.retrieval_mode }}' \
             --retrieval-ablation '${{ inputs.retrieval_ablation }}' \
+            --memory-backend '${{ inputs.memory_backend }}' \
             --embedding-model '${{ inputs.embedding_model }}' \
             --embedding-max-total-tokens '${{ inputs.embedding_max_total_tokens }}' \
             --embedding-max-batch '${{ inputs.embedding_max_batch }}' \

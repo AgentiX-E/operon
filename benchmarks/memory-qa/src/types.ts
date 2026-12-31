@@ -152,6 +152,35 @@ export interface MemoryQaEmbedder {
   embed(texts: readonly string[]): Promise<readonly (readonly number[])[]>;
 }
 
+export type MemoryQaMemoryBackend = 'federation' | 'cortex-federation';
+
+export interface MemoryQaSessionHit {
+  readonly text: string;
+  readonly score?: number;
+  readonly at?: number;
+}
+
+export interface MemoryQaSessionTurn {
+  readonly role: string;
+  readonly content: string;
+}
+
+export interface MemoryQaSession {
+  readonly id: string;
+  readonly at: number;
+  readonly turns: readonly MemoryQaSessionTurn[];
+}
+
+// Structural contract of a linked cortex session memory (`ingest` whole
+// sessions, `search` ranked text hits). The benchmark keeps the type local so
+// no product package or benchmark source imports `@agentix-e/cortex-memory`.
+export interface MemoryQaSessionStore {
+  ingest(sessions: readonly MemoryQaSession[]): unknown;
+  search(query: string, options: { readonly limit: number }): unknown;
+}
+
+export type MemoryQaSessionsFactory = (owner: string) => MemoryQaSessionStore;
+
 export interface LoCoMoRetrievalAblationSummary {
   readonly secondary: MemoryQaRetrievalMode;
   readonly paired: PairedTestSummary;
