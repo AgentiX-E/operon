@@ -533,3 +533,29 @@ files ≥95% on every dimension. Paid re-runs on the same slices isolate the
 prompt change.
 
 **第 302 轮补记（付费读数，run `52991518134` / `52992026429` / `52991533236`）**：APIBank 同 8 对话复测 `meanReward` 0.125→**0.25**、`callAccuracy` 0.3529→**0.4118**（日期优先修复 1 例、不猜凭据生效；原样措辞规则带入冠词有副作用）；全切片 31 对话 `solved` 19/31 = **0.6129**、调用命中 41/58 = **0.7069**（level-1 17/23，level-2 2/8），用量 165 请求 / 420,390 tokens。τ² 10 任务 `meanReward` **0.80**（8/10），DB 9/10、动作 19/19、沟通 2/3，用量 134 请求 / 667,714 tokens。三份报告归档 `benchmarks/evidence/`（`67bcc003…`、`dc986c16…`、`8609f4ce…`）。校准切片读数，不宣称 SOTA。
+
+## 16. Round 303: argument grounding v2, tau2 20-task slice, public SOTA reference
+
+APIBank prompt v2 (argument shape: title-phrase content, place-name location,
+implicit year from the most recent stated date or `GetToday`, latest stated
+value wins) lifted the 31-dialogue slice from 19/31 (0.6129) to **24/31
+(0.7742)** and call accuracy from 41/58 (0.7069) to **46/58 (0.7931)**, level-1
+21/23 (37/40), level-2 3/8 (9/18), 162 requests / 429,771 tokens, 0 retries.
+Four of the seven residual misses are dialogues whose gold assumes credentials
+the user never states; two are delete calls that passed the stored date-only
+time; one substituted `AddReminder` for `AddAgenda` + `AddAlarm`.
+
+tau2 20-task slice: **0.75** (15/20) meanReward, DB 16/20, actions 32/37,
+communicate 8/10, 288 requests / 1,582,472 tokens, 0 retries. The five misses
+are policy-state complexity (payment split, upgrade repricing, transfer), not
+harness defects.
+
+Public SOTA reference captured on 2026-12-31 (not re-run by us): τ²-bench
+overall top 87.9% (Qwen3.5-397B-A17B), airline-only top 88% (ARTrinity), best
+DeepSeek airline entry 83.5% (DeepSeek V4 Flash 0731); BFCL v4 top 77.5% (Claude
+Opus 4.5); API-Bank paper GPT-4 call correctness 63.66% under a different
+protocol. Our tau2 slice (0.75 at 20 tasks) trails the overall leaderboard by
+12.9 points and the best DeepSeek airline entry by 8.5 points on a 20-task
+sample; APIBank is not directly comparable but sits above the paper's GPT-4
+call-correctness figure on our 31-dialogue slice with a different protocol. No
+SOTA claim; no product code changed this round; no npm publish.

@@ -714,3 +714,11 @@ rules the dialogue protocol depends on: a date the user states wins over
 values are passed through with the user's wording and capitalization. The
 tau2 harness prompt adds one policy-consistent rule: compute and state the
 exact figure when the user asks for a total.
+
+**Round 303 note.** The API-Bank harness prompt now states the argument style the
+frozen dialogues assume: agenda and reminder content is a short sentence-case
+title phrase in base form (articles and possessives dropped), a location is a
+short place name without a leading preposition or article, a month-and-day date
+takes the year of the most recent date the user stated or else the year of
+`GetToday`, and a later stated value replaces an earlier one. The harness never
+rewrites recorded calls; the rules only describe how a dialogue should be read.

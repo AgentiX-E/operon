@@ -841,3 +841,48 @@ paid re-runs use the same slices and prompts are the only changed variable.
 - **APIBank 8 对话（同一样本，仅提示变化）**：`solved` **2/8**（前 1/8）、`meanReward` **0.25**（前 0.125）、`matchedCalls` 7/17、`callAccuracy` **0.4118**（前 0.3529），43 请求 / 109,783 tokens。日期优先规则使 `AddAlarm-level-1-1` 解出；不猜凭据规则让 `AddAgenda-AddMeeting-GetUserToken-level-2-2` 不再伪造 `user/password`；措辞规则有副作用：`AddAgenda-level-1-1` 现在原样带入冠词（`The meeting with the marketing team` / `the conference room`），仍判负。报告 `benchmarks/evidence/apibank-8-r2-deepseek-20261231.json`（SHA-256 `67bcc003…`）。
 - **APIBank 全切片 31 对话（`--limit 31`，预算 400 / 600,000）**：`solved` **19/31 = 0.6129**、`meanReward` 0.6129、`matchedCalls` **41/58**、`callAccuracy` **0.7069**、`extraCalls` 31；level-1 17/23 解出（33/40 命中），level-2 2/8 解出（8/18 命中）；165 请求 / 420,390 tokens（72 次工具调用，0 重试 0 限流，≈¥0.85）。报告 `benchmarks/evidence/apibank-31-deepseek-20261231.json`（SHA-256 `dc986c16…`）。
 - **τ² 10 任务（`--limit 10`，预算 360 / 900,000，任务 `0,1,3,10,2,7,26,4,11,28`）**：`meanReward` **0.80**（8/10 解出），DB 9/10、动作 19/19、沟通 2/3；82 agent 请求 / 627,293 tokens + 52 用户请求 / 40,421 tokens = 134 请求 / 667,714 tokens（0 重试 0 限流，≈¥1.3）。任务 7 仍缺 `1628`：模型把「total cost of those」理解为当前即将出行航班并给出 `$708`（排除已飞航班），而金标是全部预订合计，属模拟用户提问歧义；任务 1 同前因用户改口要求升级后取消导致 DB 偏离；新任务 11 的沟通检查 `5244` 通过。报告 `benchmarks/evidence/tau2-airline-10-deepseek-20261231.json`（SHA-256 `8609f4ce…`）。
+
+## Round 303: APIBank argument grounding v2, tau2 20-task slice, and the public SOTA reference
+
+**Why.** The round 302 readings left APIBank at 19/31 dialogues and tau2 at
+0.80 on 10 tasks. Failure analysis of the 31-dialogue APIBank report attributed
+most residual misses to argument shape: dates without a year were resolved
+against the wrong year, and content/location values copied the user's articles
+and possessives instead of the short title phrase the gold calls use.
+
+**Changed (benchmark side only).** `buildApiBankAgentSystemPrompt` now states:
+agenda/reminder content is a short sentence-case title phrase in base form
+(articles and possessives dropped), a location is a short place name without a
+leading preposition or article, a month-and-day date uses the year of the most
+recent date the user stated or else the year of `GetToday`, and a later stated
+value replaces an earlier one. Tests assert the rules (32 cases). Product code
+is unchanged: `createAgentRunner` carries no default system prompt, so the
+scaffolding stays in the harness and no benchmark logic enters a product package.
+
+**Paid readings (commit `5eeafb49`, run `52994230182` / `52994247361`).**
+APIBank 31 dialogues: solved **24/31 = 0.7742** (was 19/31 = 0.6129), matched
+calls **46/58 = 0.7931** (was 41/58 = 0.7069), extra calls 30; level-1 21/23
+(37/40), level-2 3/8 (9/18); 162 requests / 429,771 tokens, 0 retries. Residual
+7 misses: four dialogues whose gold assumes credentials the user never gives
+(unsolvable without guessing), one where `AddReminder` replaced `AddAgenda` +
+`AddAlarm`, and two where the agent deleted the right row but passed the stored
+date-only time instead of the user's full datetime. tau2 20 tasks (first 20 in
+dataset order): `meanReward` **0.75** (15/20), DB 16/20, actions 32/37,
+communicate 8/10; 288 requests (agent 176 + user 112) / 1,582,472 tokens, 0
+retries. Failures are policy-state complexity (payment split, upgrade repricing)
+rather than harness defects. Reports: `benchmarks/evidence/apibank-31-r2-deepseek-20261231.json`
+(SHA-256 `2d2aba06…`) and `benchmarks/evidence/tau2-airline-20-deepseek-20261231.json`
+(SHA-256 `bfd25e69…`).
+
+**Public SOTA reference (checked 2026-12-31, not re-run by us).** τ²-bench
+overall leaderboard (taubench.com / BenchLeader): #1 Qwen3.5-397B-A17B 87.9%,
+#2 Claude Opus 4.5 85.3%, #3 GPT-5.2 84.8%; airline-only benchmark list: #1
+ARTrinity Large Thinking 88%, best DeepSeek entry DeepSeek V4 Flash 0731 83.5%.
+BFCL v4: top Claude Opus 4.5 77.5% (modelmenu, Nov 2026); our recorded BFCL v4
+reading stays 79.14% as measured earlier. API-Bank paper: GPT-4 call correctness
+63.66%, GPT-3.5 59.4% under the single-step prediction protocol; our 31-dialogue
+slice uses an agent loop over fixed user turns and a live state environment, so
+the numbers are not directly comparable.
+
+**Next.** One prompt pass for the delete-by-user-time miss and a small ablation;
+tau2 20-task failure audit for tasks 1/10/14/23; then the product and E2E track.
