@@ -101,9 +101,13 @@ interface DriverJourney {
 }
 
 // A cold driver start and its first /session call can exceed 20 seconds on a
-// loaded shared CI runner (observed on run 52902925533), so each WebDriver
-// command and the driver launch get a 45-second budget inside a 120-second test.
+// loaded shared CI runner (observed on run 52902925533), and the Edge session
+// open exceeded a 25-second runtime budget on run 52995197308, so each
+// WebDriver command and the driver launch get a 45-second budget, each runtime
+// action gets a 60-second budget, and each journey runs inside a 180-second test.
 const DRIVER_COMMAND_TIMEOUT_MS = 45000;
+const RUNTIME_ACTION_TIMEOUT_MS = 60000;
+const JOURNEY_TEST_TIMEOUT_MS = 180000;
 
 async function runDriverJourney(target: DriverJourney): Promise<void> {
   const fixture = await startFixture();
@@ -120,7 +124,7 @@ async function runDriverJourney(target: DriverJourney): Promise<void> {
   const runtime = createBrowserRuntime({
     provider,
     allowedOrigins: [fixture.origin, fixture.secondOrigin],
-    actionTimeoutMs: 25000,
+    actionTimeoutMs: RUNTIME_ACTION_TIMEOUT_MS,
   });
   try {
     const runner = await runtime.open();
@@ -185,7 +189,7 @@ async function runDriverJourney(target: DriverJourney): Promise<void> {
   }
 }
 
-test('real WebDriver E2E: a driver-launched Chrome (no CDP endpoint) runs the full action set', { timeout: 120000 }, async (t) => {
+test('real WebDriver E2E: a driver-launched Chrome (no CDP endpoint) runs the full action set', { timeout: JOURNEY_TEST_TIMEOUT_MS }, async (t) => {
   const browser = findBrowserExecutable();
   const driver = process.env.OPERON_WEBDRIVER_BIN ?? findWebDriverExecutable({ browser: 'chrome' });
   if (browser === null || driver === null) {
@@ -204,7 +208,7 @@ test('real WebDriver E2E: a driver-launched Chrome (no CDP endpoint) runs the fu
   });
 });
 
-test('real WebDriver E2E: a geckodriver-launched Firefox runs the full action set', { timeout: 120000 }, async (t) => {
+test('real WebDriver E2E: a geckodriver-launched Firefox runs the full action set', { timeout: JOURNEY_TEST_TIMEOUT_MS }, async (t) => {
   const firefoxEnv: Readonly<Record<string, string | undefined>> = {
     ...process.env,
     OPERON_BROWSER_BIN: process.env.OPERON_FIREFOX_BIN,
@@ -228,7 +232,7 @@ test('real WebDriver E2E: a geckodriver-launched Firefox runs the full action se
   });
 });
 
-test('real WebDriver E2E: an msedgedriver-launched Microsoft Edge runs the full action set', { timeout: 120000 }, async (t) => {
+test('real WebDriver E2E: an msedgedriver-launched Microsoft Edge runs the full action set', { timeout: JOURNEY_TEST_TIMEOUT_MS }, async (t) => {
   const edgeEnv: Readonly<Record<string, string | undefined>> = {
     ...process.env,
     OPERON_BROWSER_BIN: process.env.OPERON_EDGE_BIN,
