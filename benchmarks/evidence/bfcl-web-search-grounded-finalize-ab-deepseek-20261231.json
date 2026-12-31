@@ -1,0 +1,2030 @@
+{
+  "schema": "operon.lab.bfcl-web-search-runner-arms/v1",
+  "recordedAt": "2026-12-31",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl-web-search.yml",
+  "commit": "14e36d0",
+  "note": "Round 282 S3: pre-registered paired ablation of the grounded finalization protocol (evidence ledger + one tool-free verify call) on the BFCL v4 web_search 100-item slice (first 50 web_search_base + first 50 web_search_no_snippet), deepseek-reasoner temperature 0, identical inputs except grounded_finalize. Control 87/100 = 87.0% (base 44/50, no_snippet 43/50) against treatment 85/100 = 85.0% (base 44/50, no_snippet 41/50): delta -2 items, discordant 6 vs 8 (exact McNemar p = 0.79). The pre-registered gate (+3 net paired items and p < 0.05 to scale to 200) fails, so grounded_finalize stays default off and the protocol is recorded as negative evidence. Verification cost is clear: every one of the 100 treatment items spent a tool-free verify call (verified=100) and +41.6% tokens (2,515,588 vs 1,777,000; requests 444 vs 349). Failures under treatment shift from 1-5 step quick answers to 4-21 step long searches, but the extra turns do not convert into accuracy.",
+  "dispatchInputs": {
+    "categories": "web_search_base,web_search_no_snippet",
+    "limit": "50",
+    "max_requests": "2500",
+    "max_total_tokens": "14000000",
+    "model": "deepseek-reasoner",
+    "temperature": "0",
+    "max_tokens_per_call": "4096",
+    "max_steps": "20",
+    "max_content_chars": "8000",
+    "fetch_cache": "false",
+    "fetch_retries": "0",
+    "trace_failures": "true",
+    "fetch_discipline": "false",
+    "finalize_nudge": "true",
+    "budget_finalize": "true",
+    "polite_fetch": "true",
+    "first_step_required": "false",
+    "search_engines": "startpage,mojeek,yahoo",
+    "searxng_engine": "startpage,mojeek,yahoo",
+    "grounded_finalize": "false"
+  },
+  "dispatchInputsTreatment": {
+    "grounded_finalize": "true"
+  },
+  "arms": [
+    {
+      "name": "control",
+      "runId": 52901482168,
+      "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/52901482168",
+      "reportSha256": "73dbe937aa4f329e5b6afe30a169d466de8813dd1dd567cc3536a5f02856d023",
+      "report": {
+        "schema": "operon.benchmark.bfcl-web-search/v1",
+        "status": "completed",
+        "config": {
+          "dataset": "/home/runner/work/_temp/bfcl-web-search",
+          "categories": [
+            "web_search_base",
+            "web_search_no_snippet"
+          ],
+          "limitPerCategory": 50,
+          "model": "deepseek-reasoner",
+          "baseUrl": "https://api.deepseek.com/v1",
+          "timeoutMs": 120000,
+          "maxTokensPerCall": 4096,
+          "temperature": 0,
+          "maxRequests": 2500,
+          "maxTotalTokens": 14000000,
+          "maxRetries": 4,
+          "baseDelayMs": 250,
+          "maxDelayMs": 8000,
+          "maxSteps": 20,
+          "searchRetries": 2,
+          "searchEngine": "startpage",
+          "searxngUrl": "http://127.0.0.1:8080",
+          "maxContentChars": 8000,
+          "fetchCache": false,
+          "fetchUrlNormalization": false,
+          "fetchRetries": 0,
+          "fetchRetryDelayMs": 500,
+          "traceFailures": true,
+          "fetchDiscipline": false,
+          "finalizeNudge": true,
+          "budgetFinalize": true,
+          "politeFetch": true,
+          "firstStepRequired": false,
+          "groundedFinalize": false,
+          "searchEngines": [
+            "startpage",
+            "mojeek",
+            "yahoo"
+          ],
+          "fetchUserAgent": "OperonBenchmark/0.1 (https://github.com/AgentiX-E/operon; operon-benchmark@agentix-e.dev) node",
+          "responseFormatPromptSha256": "953a5ce4c6f95f876c85cc33b866d77ad09055d759c5f42a4fdd119455ce5257",
+          "groundedFinalizePromptSha256": "433ac548bb6f447c96cd33e002a8e6345ad7df05f315ee2888569297c8aa0d52",
+          "tools": [
+            "search_engine_query",
+            "fetch_url_content"
+          ]
+        },
+        "arms": {
+          "web_search_base": {
+            "schema": "operon.benchmark.bfcl-web-search-arm/v2",
+            "status": "completed",
+            "showSnippet": true,
+            "selected": 50,
+            "attempted": 50,
+            "passed": 44,
+            "failed": 6,
+            "notRun": 0,
+            "accuracy": 0.88,
+            "coverage": 1,
+            "steps": 149,
+            "toolCalls": 134,
+            "toolErrors": 2,
+            "toolErrorKinds": {
+              "unavailable_tool": 0,
+              "invalid_arguments": 0,
+              "http_status": 2,
+              "fetch_error": 0,
+              "other": 0
+            },
+            "traceFailures": true,
+            "finalizeNudge": true,
+            "budgetFinalize": true,
+            "firstStepRequired": false,
+            "groundedFinalize": false,
+            "verified": 0,
+            "finalized": 0,
+            "finalizeRefused": 0,
+            "loop": "operon-agent",
+            "failures": [
+              {
+                "id": "web_search_base_18",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 5,
+                "toolCalls": 4,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'Bucky the Bronco', 'context': 'Nvidia had the highest 2024 revenue growth among S&P 500 companies (about 126%). Its headquarters is in Santa Clara, California; the largest research univers\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"S&P 500 company highest revenue growth in 2024\", \"max_results\": 10}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://rapidyear.com/research/highest-revenue-growth-2024\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 3,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"largest research university in Santa Clara California\", \"max_results\": 10}"
+                  },
+                  {
+                    "step": 4,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Santa Clara University mascot Bucky the Bronco\", \"max_results\": 5}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_base_22",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 2,
+                "toolCalls": 1,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': '1930', 'context': 'The 2024 Formula 1 World Champion was Max Verstappen, who was born in the Netherlands. The first national park in the Netherlands, Nationaal Park Veluwezoom, was designa\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"first national park Netherlands established year Veluwezoom Hoge Veluwe\", \"max_results\": 10, \"region\": \"wt\u2026"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_base_27",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 3,
+                "toolCalls": 4,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': '2024-12-20', 'context': 'As of January 2025, the top ARC-AGI result was OpenAI\\'s o3 (the o3-preview tested by ARC Prize), which scored 87.5% on the ARC-AGI-1 semi-private evaluation set (\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"ARC-AGI benchmark highest performance January 2025 model release date\", \"max_results\": 10}"
+                  },
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"ARC Prize 2024 results o3 87.5% semi-private release date\", \"max_results\": 10}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://arcprize.org/blog/oai-o3-pub-breakthrough\", \"mode\": \"truncate\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"OpenAI o3 announced December 20 2024 o3-preview release date\", \"max_results\": 10}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_base_37",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 2,
+                "toolCalls": 2,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'Delhi University (University of Delhi)', 'context': 'The best-selling electric vehicle in 2024 was the Tesla Model Y. Tesla\u2019s Chief Financial Officer is Vaibhav Taneja, who holds a Bachelo\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Tesla CFO Vaibhav Taneja bachelor's degree university\", \"max_results\": 5}"
+                  },
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"best-selling electric vehicle 2024 Tesla Model Y\", \"max_results\": 5}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_base_45",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 1,
+                "toolCalls": 0,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'Aysen Nikolaev', 'context': 'Yakut (Sakha) is primarily spoken in the Sakha Republic (Yakutia), a federal subject of Russia. As of April 2025, its head\u2014often informally referred to as pres\u2026",
+                "lastToolError": null,
+                "trace": []
+              },
+              {
+                "id": "web_search_base_47",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 1,
+                "toolCalls": 0,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'elBulli', 'context': 'CNN reported that Disfrutar in Barcelona was named the world\u2019s best restaurant in 2024. Its head chefs\u2014Oriol Castro, Eduard Xatruch, and Mateu Casa\u00f1as\u2014met while worki\u2026",
+                "lastToolError": null,
+                "trace": []
+              }
+            ],
+            "budgetError": null,
+            "client": {
+              "schema": "operon.apiskill.toolcall/v1",
+              "provider": "deepseek",
+              "model": "deepseek-reasoner",
+              "requests": 149,
+              "retries": 0,
+              "rateLimited": 0,
+              "promptTokens": 681576,
+              "completionTokens": 41952,
+              "totalTokens": 723528,
+              "toolCalls": 134,
+              "maxRequests": 2500,
+              "maxTotalTokens": 14000000,
+              "remainingRequests": 2351,
+              "remainingTokens": 13276472
+            },
+            "executor": {
+              "searches": 109,
+              "cacheHits": 0,
+              "fetchUrlRequests": 25,
+              "fetchCacheHits": 0,
+              "fetchCacheNormalizedHits": 0,
+              "fetchRetries": 0,
+              "fetchRetryRecoveries": 0,
+              "fetchRetryAfterWaits": 0,
+              "errors": 2,
+              "fetchStatuses": {
+                "200": 23,
+                "403": 2
+              },
+              "fetchHostErrors": {
+                "www.justjared.com": 1,
+                "www.artsy.net": 1
+              },
+              "fetchCapped": 18,
+              "hostPoliteness": {
+                "waits": 0,
+                "waitedMs": 0,
+                "cooldowns": 0,
+                "cooldownWaits": 0,
+                "hosts": 15
+              },
+              "errorKinds": {
+                "invalid_arguments": 0,
+                "search_failure": 0,
+                "fetch_invalid_url": 0,
+                "fetch_http_status": 2,
+                "fetch_transport": 0
+              },
+              "errorSamples": [
+                "An error occurred while fetching https://www.justjared.com/2024/12/10/google-unveils-the-10-stars-with-top-trending-searches-in-2024-the-number-1-star-went-viral-in-january/: HTTP status 403",
+                "An error occurred while fetching https://www.artsy.net/article/artsy-editorial-10-expensive-works-sold-auction-2024: HTTP status 403"
+              ]
+            }
+          },
+          "web_search_no_snippet": {
+            "schema": "operon.benchmark.bfcl-web-search-arm/v2",
+            "status": "completed",
+            "showSnippet": false,
+            "selected": 50,
+            "attempted": 50,
+            "passed": 43,
+            "failed": 7,
+            "notRun": 0,
+            "accuracy": 0.86,
+            "coverage": 1,
+            "steps": 200,
+            "toolCalls": 189,
+            "toolErrors": 13,
+            "toolErrorKinds": {
+              "unavailable_tool": 0,
+              "invalid_arguments": 0,
+              "http_status": 13,
+              "fetch_error": 0,
+              "other": 0
+            },
+            "traceFailures": true,
+            "finalizeNudge": true,
+            "budgetFinalize": true,
+            "firstStepRequired": false,
+            "groundedFinalize": false,
+            "verified": 0,
+            "finalized": 1,
+            "finalizeRefused": 0,
+            "loop": "operon-agent",
+            "failures": [
+              {
+                "id": "web_search_no_snippet_8",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 3,
+                "toolCalls": 2,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{\"answer\": \"Sweethearts (1976)\", \"context\": \"The 2024 Pulitzer Prize for Fiction was awarded to Jayne Anne Phillips for Night Watch. Her first published book of stories was Sweethearts, a short-story \u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Jayne Anne Phillips first book of stories Sweethearts 1976\", \"max_results\": 5}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"2024 Pulitzer Prize for Fiction winner Jayne Anne Phillips Night Watch\", \"max_results\": 3}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_no_snippet_18",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 4,
+                "toolCalls": 5,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'Bucky the Bronco', 'context': 'Nvidia had the highest 2024 revenue growth among S&P 500 companies (about 126%) and is headquartered in Santa Clara, California. The largest research univers\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"S&P 500 company highest revenue growth 2024\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"highest revenue growth S&P 500 2024 revenue growth percentage\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://rapidyear.com/research/highest-revenue-growth-2024\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 3,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"largest research university in Santa Clara California mascot\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 3,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Santa Clara University mascot Bucky Bronco\", \"max_results\": 5, \"region\": \"us-en\"}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_no_snippet_27",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 3,
+                "toolCalls": 4,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': '2024-12-20', 'context': 'As of January 2025, the highest-performing model on the ARC-AGI benchmark was OpenAI\\'s o3, which scored 75.7% on the Semi-Private Evaluation at low compute and 87\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"ARC-AGI benchmark highest performance January 2025 model\", \"max_results\": 10}"
+                  },
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"OpenAI o3 ARC-AGI 87.5% announcement date December 2024\", \"max_results\": 10}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://arcprize.org/blog/oai-o3-pub-breakthrough\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"ARC-AGI leaderboard January 2025 o3 87.5% highest score\", \"max_results\": 10}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_no_snippet_34",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 3,
+                "toolCalls": 4,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{\"answer\":\"The world premiere of Moana 2 was held in Ko Olina, Hawai\u2018i, at the Lanik\u016bhonua Cultural Institute near Aulani, A Disney Resort & Spa.\",\"context\":\"Forbes named Dwayne Johnson the highest-pa\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Forbes highest-paid actor 2024 Dwayne Johnson Moana 2 premiere Honolulu\", \"max_results\": 5}"
+                  },
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Moana 2 first premiere location Honolulu November 2024\", \"max_results\": 5}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://en.wikipedia.org/wiki/Moana_2\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://disneyparksblog.com/disney-experiences/aulani-celebrates-premiere-of-moana-2/\", \"mode\": \"markdown\"}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_no_snippet_36",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 1,
+                "toolCalls": 0,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'Fairfield University', 'context': 'Science named lenacapavir, developed by Gilead Sciences, its 2024 Breakthrough of the Year. Gilead\u2019s CEO Daniel O\u2019Day completed his undergraduate degree \u2026",
+                "lastToolError": null,
+                "trace": []
+              },
+              {
+                "id": "web_search_no_snippet_37",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 6,
+                "toolCalls": 7,
+                "toolErrors": 2,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 2,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'University of Delhi (Delhi University)', 'context': 'The best-selling electric vehicle in 2024 was the Tesla Model Y, produced by Tesla. Tesla\u2019s CFO is Vaibhav Taneja, who earned a Bachelo\u2026",
+                "lastToolError": "An error occurred while fetching https://www.motor1.com/features/747608/best-selling-evs-2024/: HTTP status 403",
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Vaibhav Taneja Tesla CFO bachelor's degree\", \"max_results\": 5, \"region\": \"wt-wt\"}"
+                  },
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"best-selling electric vehicle 2024 Tesla Model Y\", \"max_results\": 5, \"region\": \"wt-wt\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://ir.tesla.com/corporate/vaibhav-taneja\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://en.wikipedia.org/wiki/Vaibhav_Taneja\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 3,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"2024 world best-selling electric vehicle Model Y BYD\", \"max_results\": 10, \"region\": \"wt-wt\"}"
+                  },
+                  {
+                    "step": 4,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://www.motor1.com/features/747608/best-selling-evs-2024/\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 5,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"best-selling EV\\\" 2024 \\\"Model Y\\\"\", \"max_results\": 10, \"region\": \"wt-wt\"}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_no_snippet_45",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 2,
+                "toolCalls": 1,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'Aisen Nikolaev', 'context': 'Yakut (Sakha) is primarily spoken in the Republic of Sakha (Yakutia), a federal subject of Russia. As of April 2025, its head is Aisen Nikolaev; the regional l\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Sakha Republic head April 2025 Aisen Nikolaev\", \"max_results\": 5, \"region\": \"wt-wt\"}"
+                  }
+                ]
+              }
+            ],
+            "budgetError": null,
+            "client": {
+              "schema": "operon.apiskill.toolcall/v1",
+              "provider": "deepseek",
+              "model": "deepseek-reasoner",
+              "requests": 200,
+              "retries": 0,
+              "rateLimited": 0,
+              "promptTokens": 1010566,
+              "completionTokens": 42906,
+              "totalTokens": 1053472,
+              "toolCalls": 189,
+              "maxRequests": 2500,
+              "maxTotalTokens": 14000000,
+              "remainingRequests": 2300,
+              "remainingTokens": 12946528
+            },
+            "executor": {
+              "searches": 117,
+              "cacheHits": 0,
+              "fetchUrlRequests": 72,
+              "fetchCacheHits": 0,
+              "fetchCacheNormalizedHits": 0,
+              "fetchRetries": 0,
+              "fetchRetryRecoveries": 0,
+              "fetchRetryAfterWaits": 0,
+              "errors": 13,
+              "fetchStatuses": {
+                "200": 59,
+                "402": 2,
+                "403": 10,
+                "404": 1
+              },
+              "fetchHostErrors": {
+                "www.forbes.com": 4,
+                "www.travelandleisure.com": 1,
+                "en.wikipedia.org": 1,
+                "www.skyscrapercenter.com": 1,
+                "structurae.net": 1,
+                "skyscrapers.fandom.com": 1,
+                "www.justjared.com": 1,
+                "people.com": 1,
+                "ir.tesla.com": 1,
+                "www.motor1.com": 1
+              },
+              "fetchCapped": 40,
+              "hostPoliteness": {
+                "waits": 1,
+                "waitedMs": 157,
+                "cooldowns": 0,
+                "cooldownWaits": 0,
+                "hosts": 48
+              },
+              "errorKinds": {
+                "invalid_arguments": 0,
+                "search_failure": 0,
+                "fetch_invalid_url": 0,
+                "fetch_http_status": 13,
+                "fetch_transport": 0
+              },
+              "errorSamples": [
+                "An error occurred while fetching https://www.forbes.com/sites/ywang/2025/04/01/the-10-richest-chinese-billionaires-2025/: HTTP status 403",
+                "An error occurred while fetching https://www.forbes.com/sites/ywang/2025/03/09/ai-mania-makes-bytedance-cofounder-zhang-yiming-chinas-richest-person/: HTTP status 403",
+                "An error occurred while fetching https://www.travelandleisure.com/bangkok-thailand-worlds-most-visited-in-2024-11698267: HTTP status 402",
+                "An error occurred while fetching https://en.wikipedia.org/wiki/Magnolias_Waterfront_Residences: HTTP status 404",
+                "An error occurred while fetching https://www.skyscrapercenter.com/building/magnolias-waterfront-residences-tower-1/14532: HTTP status 403",
+                "An error occurred while fetching https://structurae.net/en/structures/magnolias-waterfront-residences-tower-1: HTTP status 403",
+                "An error occurred while fetching https://skyscrapers.fandom.com/wiki/Magnolias_Waterfront_Residences_Tower_1: HTTP status 403",
+                "An error occurred while fetching https://www.justjared.com/2024/12/10/google-unveils-the-10-stars-with-top-trending-searches-in-2024-the-number-1-star-went-viral-in-january/: HTTP status 403"
+              ]
+            }
+          }
+        },
+        "totals": {
+          "attempted": 100,
+          "passed": 87,
+          "accuracy": 0.87
+        }
+      }
+    },
+    {
+      "name": "grounded_finalize",
+      "runId": 52901490941,
+      "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/52901490941",
+      "reportSha256": "13e2a85325370c5f89b763449919acf25cf907af1b7cc82d91a804f3528285e1",
+      "report": {
+        "schema": "operon.benchmark.bfcl-web-search/v1",
+        "status": "completed",
+        "config": {
+          "dataset": "/home/runner/work/_temp/bfcl-web-search",
+          "categories": [
+            "web_search_base",
+            "web_search_no_snippet"
+          ],
+          "limitPerCategory": 50,
+          "model": "deepseek-reasoner",
+          "baseUrl": "https://api.deepseek.com/v1",
+          "timeoutMs": 120000,
+          "maxTokensPerCall": 4096,
+          "temperature": 0,
+          "maxRequests": 2500,
+          "maxTotalTokens": 14000000,
+          "maxRetries": 4,
+          "baseDelayMs": 250,
+          "maxDelayMs": 8000,
+          "maxSteps": 20,
+          "searchRetries": 2,
+          "searchEngine": "startpage",
+          "searxngUrl": "http://127.0.0.1:8080",
+          "maxContentChars": 8000,
+          "fetchCache": false,
+          "fetchUrlNormalization": false,
+          "fetchRetries": 0,
+          "fetchRetryDelayMs": 500,
+          "traceFailures": true,
+          "fetchDiscipline": false,
+          "finalizeNudge": true,
+          "budgetFinalize": true,
+          "politeFetch": true,
+          "firstStepRequired": false,
+          "groundedFinalize": true,
+          "searchEngines": [
+            "startpage",
+            "mojeek",
+            "yahoo"
+          ],
+          "fetchUserAgent": "OperonBenchmark/0.1 (https://github.com/AgentiX-E/operon; operon-benchmark@agentix-e.dev) node",
+          "responseFormatPromptSha256": "953a5ce4c6f95f876c85cc33b866d77ad09055d759c5f42a4fdd119455ce5257",
+          "groundedFinalizePromptSha256": "433ac548bb6f447c96cd33e002a8e6345ad7df05f315ee2888569297c8aa0d52",
+          "tools": [
+            "search_engine_query",
+            "fetch_url_content"
+          ]
+        },
+        "arms": {
+          "web_search_base": {
+            "schema": "operon.benchmark.bfcl-web-search-arm/v2",
+            "status": "completed",
+            "showSnippet": true,
+            "selected": 50,
+            "attempted": 50,
+            "passed": 44,
+            "failed": 6,
+            "notRun": 0,
+            "accuracy": 0.88,
+            "coverage": 1,
+            "steps": 190,
+            "toolCalls": 126,
+            "toolErrors": 3,
+            "toolErrorKinds": {
+              "unavailable_tool": 0,
+              "invalid_arguments": 0,
+              "http_status": 3,
+              "fetch_error": 0,
+              "other": 0
+            },
+            "traceFailures": true,
+            "finalizeNudge": true,
+            "budgetFinalize": true,
+            "firstStepRequired": false,
+            "groundedFinalize": true,
+            "verified": 50,
+            "finalized": 0,
+            "finalizeRefused": 0,
+            "loop": "operon-agent",
+            "failures": [
+              {
+                "id": "web_search_base_10",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 7,
+                "toolCalls": 5,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': '120 BC', 'context': 'The 2024 G7 summit was hosted by Italy; Italy\u2019s largest city by population in 2024 is Rome. Rome\u2019s oldest surviving building still in use is the Temple of Hercules Vic\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"oldest building still in use in Rome built BC\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"oldest building still in use\\\" Rome Temple of Hercules Victor 120 BC\", \"max_results\": 10, \"region\": \"us-\u2026"
+                  },
+                  {
+                    "step": 3,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://en.wikipedia.org/wiki/Temple_of_Hercules_Victor\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 4,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Temple of Hercules Victor still in use church\", \"max_results\": 5, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 5,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://en.wikipedia.org/wiki/Temple_of_Hercules_Victor#Post-Classical_history\", \"mode\": \"markdown\"}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_base_18",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 5,
+                "toolCalls": 3,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'Bucky the Bronco', 'context': 'The Rapidyear ranking of S&P 500 companies by fiscal 2024 revenue growth lists Nvidia first at 126%, and Nvidia is headquartered in Santa Clara, California. \u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"S&P 500 company highest revenue growth 2024\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://rapidyear.com/research/highest-revenue-growth-2024\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 3,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Santa Clara University mascot Broncos Bucky\", \"max_results\": 5, \"region\": \"us-en\"}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_base_20",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 21,
+                "toolCalls": 19,
+                "toolErrors": 1,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 1,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': '2', 'context': 'Berry College (about 27,000 acres) was the largest U.S. university campus by acreage in 2024, and its president that year was Dr. Steve Briggs. Engagement and wedding annou\u2026",
+                "lastToolError": "An error occurred while fetching https://www.northwestgeorgianews.com/rome/de-kleine---briggs-wedding/article_ba1dd294-7138-53b6-935a-d58d94e01f14.html: HTTP status 429",
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"largest university in the U.S. by acreage 2024 president children\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"largest university\\\" \\\"acreage\\\" United States 2024\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 3,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://www.lawnstarter.com/blog/college-rankings/biggest-college-campuses-in-us/\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 4,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Berry College president 2024 Stephen Briggs children\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 5,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Steve Briggs\\\" Berry College wife children\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 6,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Steve Briggs\\\" \\\"children\\\" Berry College president\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 7,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://www.berry.edu/about/office-of-the-president/past-presidents/briggs\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 8,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Steve Briggs\\\" \\\"Madeline\\\" Berry\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 9,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Stephen R. Briggs\\\" children\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 10,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Brenda Briggs\\\" \\\"Steve Briggs\\\" daughter son\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 11,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Steve Briggs\\\" \\\"two children\\\"\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 12,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://grokipedia.com/page/steve_briggs\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 13,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://saportareport.com/berry-colleges-steve-briggs-to-retire-june-2025-after-19-years-as-president/columnist\u2026"
+                  },
+                  {
+                    "step": 14,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Madeline Odent\\\" Briggs siblings\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 15,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://www.northwestgeorgianews.com/rome/lifestyles/engagements/briggs---odent-engagement/article_58da8cf6-ea4\u2026"
+                  },
+                  {
+                    "step": 16,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Brenda Morgan Briggs\\\"\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 17,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Morgan de Kleine\\\" Briggs\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 18,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://www.northwestgeorgianews.com/rome/de-kleine---briggs-wedding/article_ba1dd294-7138-53b6-935a-d58d94e01f\u2026"
+                  },
+                  {
+                    "step": 19,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Morgan Elizabeth Briggs\\\" \\\"Stephen Briggs\\\" daughter\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_base_21",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 2,
+                "toolCalls": 0,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'I do not know', 'context': 'I do not know'}",
+                "lastToolError": null,
+                "trace": []
+              },
+              {
+                "id": "web_search_base_27",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 7,
+                "toolCalls": 10,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': '2024-12-20', 'context': 'As of January 2025, the top ARC-AGI result was OpenAI o3 (o3-preview), which scored 75.7% under the $10k compute limit and 87.5% at high compute on ARC-AGI-1. That\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"ARC-AGI benchmark leaderboard highest performance as of January 2025 model release date\", \"max_results\": 1\u2026"
+                  },
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"ARC-AGI leaderboard o3 87.5% release date\", \"max_results\": 10}"
+                  },
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"ARC-AGI highest score January 2025 OpenAI o3 announcement date\", \"max_results\": 10}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"OpenAI o3 release date April 16 2025 announced December 20 2024\", \"max_results\": 10}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://arcprize.org/blog/oai-o3-pub-breakthrough\", \"mode\": \"truncate\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://en.wikipedia.org/wiki/OpenAI_o3\", \"mode\": \"truncate\"}"
+                  },
+                  {
+                    "step": 3,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://arcprize.org/leaderboard\", \"mode\": \"truncate\"}"
+                  },
+                  {
+                    "step": 4,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"site:arcprize.org/leaderboard \\\"o3\\\" \\\"2024-12-20\\\" OR \\\"2025-04-16\\\"\", \"max_results\": 10}"
+                  },
+                  {
+                    "step": 4,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"ARC-AGI leaderboard OpenAI o3 release date 2024-12-20 score 87.5\", \"max_results\": 10}"
+                  },
+                  {
+                    "step": 5,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"highest performance on the ARC-AGI benchmark\\\" \\\"January 2025\\\" release date\", \"max_results\": 10}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_base_37",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 3,
+                "toolCalls": 2,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'Delhi University', 'context': 'The best-selling electric vehicle in 2024 was the Tesla Model Y, made by Tesla. Tesla\u2019s CFO is Vaibhav Taneja, whose official Tesla bio states he holds a Bac\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Vaibhav Taneja Tesla CFO bachelor's degree education\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"best-selling electric vehicle 2024 Tesla Model Y CFO\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  }
+                ]
+              }
+            ],
+            "budgetError": null,
+            "client": {
+              "schema": "operon.apiskill.toolcall/v1",
+              "provider": "deepseek",
+              "model": "deepseek-reasoner",
+              "requests": 190,
+              "retries": 0,
+              "rateLimited": 0,
+              "promptTokens": 941162,
+              "completionTokens": 46763,
+              "totalTokens": 987925,
+              "toolCalls": 126,
+              "maxRequests": 2500,
+              "maxTotalTokens": 14000000,
+              "remainingRequests": 2310,
+              "remainingTokens": 13012075
+            },
+            "executor": {
+              "searches": 97,
+              "cacheHits": 0,
+              "fetchUrlRequests": 29,
+              "fetchCacheHits": 0,
+              "fetchCacheNormalizedHits": 0,
+              "fetchRetries": 0,
+              "fetchRetryRecoveries": 0,
+              "fetchRetryAfterWaits": 0,
+              "errors": 3,
+              "fetchStatuses": {
+                "200": 25,
+                "202": 1,
+                "403": 2,
+                "429": 1
+              },
+              "fetchHostErrors": {
+                "www.theofficialboard.com": 1,
+                "www.justjared.com": 1,
+                "www.northwestgeorgianews.com": 1
+              },
+              "fetchCapped": 16,
+              "hostPoliteness": {
+                "waits": 0,
+                "waitedMs": 0,
+                "cooldowns": 1,
+                "cooldownWaits": 0,
+                "hosts": 19
+              },
+              "errorKinds": {
+                "invalid_arguments": 0,
+                "search_failure": 0,
+                "fetch_invalid_url": 0,
+                "fetch_http_status": 3,
+                "fetch_transport": 0
+              },
+              "errorSamples": [
+                "An error occurred while fetching https://www.theofficialboard.com/biography/courtney-warren-854g9: HTTP status 403",
+                "An error occurred while fetching https://www.justjared.com/2024/12/10/google-unveils-the-10-stars-with-top-trending-searches-in-2024-the-number-1-star-went-viral-in-january/: HTTP status 403",
+                "An error occurred while fetching https://www.northwestgeorgianews.com/rome/de-kleine---briggs-wedding/article_ba1dd294-7138-53b6-935a-d58d94e01f14.html: HTTP status 429"
+              ]
+            }
+          },
+          "web_search_no_snippet": {
+            "schema": "operon.benchmark.bfcl-web-search-arm/v2",
+            "status": "completed",
+            "showSnippet": false,
+            "selected": 50,
+            "attempted": 50,
+            "passed": 41,
+            "failed": 9,
+            "notRun": 0,
+            "accuracy": 0.82,
+            "coverage": 1,
+            "steps": 254,
+            "toolCalls": 198,
+            "toolErrors": 11,
+            "toolErrorKinds": {
+              "unavailable_tool": 0,
+              "invalid_arguments": 0,
+              "http_status": 11,
+              "fetch_error": 0,
+              "other": 0
+            },
+            "traceFailures": true,
+            "finalizeNudge": true,
+            "budgetFinalize": true,
+            "firstStepRequired": false,
+            "groundedFinalize": true,
+            "verified": 50,
+            "finalized": 1,
+            "finalizeRefused": 0,
+            "loop": "operon-agent",
+            "failures": [
+              {
+                "id": "web_search_no_snippet_2",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 4,
+                "toolCalls": 3,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'Yoon Dong-seop', 'context': 'The 2024 Nobel Prize in Literature winner, Han Kang, studied at Yonsei University. The cited evidence identifies Yoon Dong-seop as Yonsei University\u2019s 20th pre\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Yonsei University current president April 2025\", \"max_results\": 5, \"region\": \"wt-wt\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Yonsei University\\\" \\\"President\\\" \\\"Yoon Dong-seop\\\"\", \"max_results\": 5, \"region\": \"wt-wt\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\uc5f0\uc138\ub300\ud559\uad50 \ucd1d\uc7a5 2025\", \"max_results\": 5, \"region\": \"kr-kr\"}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_no_snippet_8",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 5,
+                "toolCalls": 3,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'Sweethearts', 'context': 'The 2024 Pulitzer Prize for Fiction went to Jayne Anne Phillips for Night Watch. According to the evidence, Truck Press published her first short story collection\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Jayne Anne Phillips first book of stories published\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://jayneannephillips.com/bibliography/\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 3,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://en.wikipedia.org/wiki/Jayne_Anne_Phillips\", \"mode\": \"markdown\"}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_no_snippet_18",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 6,
+                "toolCalls": 4,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'Bucky the Bronco', 'context': 'Nvidia had the highest 2024 revenue growth among S&P 500 companies (about 126%) and is headquartered in Santa Clara, California. The largest research univers\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"S&P 500 company highest revenue growth 2024\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://rapidyear.com/research/highest-revenue-growth-2024\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 3,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Santa Clara University mascot Broncos Buck the Bronco\", \"max_results\": 5, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 4,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://santaclarabroncos.com/sports/2025/7/31/bucky.aspx\", \"mode\": \"markdown\"}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_no_snippet_20",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "budget_finalize",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 21,
+                "toolCalls": 20,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'I do not know', 'context': 'Berry College in Mount Berry, Georgia is the largest U.S. university by acreage (about 27,000 acres), and its president in 2024 was Dr. Steve Briggs. However, n\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"largest university in the United States by acreage 2024 president children\", \"max_results\": 10, \"region\": \u2026"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://www.lawnstarter.com/blog/college-rankings/biggest-college-campuses-in-us/\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 3,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Berry College president Stephen Briggs children\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 4,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://www.berry.edu/about/office-of-the-president/past-presidents/briggs\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 5,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Steve Briggs\\\" Berry \\\"children\\\"\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 6,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://www.berry.edu/about/office-of-the-president/past-presidents/briggs\", \"mode\": \"truncate\"}"
+                  },
+                  {
+                    "step": 7,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Stephen R. Briggs\\\" \\\"children\\\" Berry College\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 8,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Steve Briggs\\\" \\\"Brenda\\\" Berry children\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 9,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://grokipedia.com/page/steve_briggs\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 10,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://saportareport.com/berry-colleges-steve-briggs-to-retire-june-2025-after-19-years-as-president/columnist\u2026"
+                  },
+                  {
+                    "step": 11,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"largest university in the U.S. by acreage 2024\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 12,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://usabynumbers.com/largest-university-campuses-in-the-us/\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 13,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Steve Briggs\\\" \\\"his children\\\" Berry\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 14,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Briggs\\\" \\\"Berry College\\\" \\\"son\\\" \\\"daughter\\\"\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 15,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://alwaysberry.com/briggs\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 16,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"University of Alaska Fairbanks Chancellor Dan White children\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 17,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Pat Pitney University of Alaska president children\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 18,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://www.alaska.edu/uajourney/presidents/2020-2026-pat-pitney/index.php\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 19,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Steve Briggs\\\" Berry \\\"son\\\" OR \\\"daughter\\\" OR \\\"children\\\" president 2024\", \"max_results\": 10, \"region\u2026"
+                  },
+                  {
+                    "step": 20,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Dan White\\\" \\\"UAF\\\" chancellor wife children\", \"max_results\": 10, \"region\": \"us-en\"}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_no_snippet_21",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 4,
+                "toolCalls": 2,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'Carlos Abrams-Rivera', 'context': 'Crystal Light is owned by The Kraft Heinz Company, and Carlos Abrams-Rivera was its CEO as of April 2025.'}",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Crystal Light brand owned by Kraft Heinz CEO April 2025\", \"max_results\": 5, \"region\": \"us-en\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Kraft Heinz CEO April 2025 Carlos Abrams-Rivera\", \"max_results\": 5, \"region\": \"us-en\"}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_no_snippet_27",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 4,
+                "toolCalls": 3,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': '2024-12-20', 'context': 'The ARC Prize blog post (published 20 Dec 2024) reports OpenAI\\'s new o3 system scored a breakthrough 75.7% on the Semi-Private Evaluation set at high efficiency a\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"ARC-AGI benchmark leaderboard highest performance January 2025\", \"max_results\": 5}"
+                  },
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"OpenAI o3 ARC-AGI 87.5% announced December 20 2024\", \"max_results\": 5}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://arcprize.org/blog/oai-o3-pub-breakthrough\", \"mode\": \"truncate\"}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_no_snippet_37",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 4,
+                "toolCalls": 4,
+                "toolErrors": 1,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 1,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'Delhi University', 'context': 'The best-selling EV in 2024 was the Tesla Model Y, made by Tesla. Tesla\u2019s CFO is Vaibhav Taneja, who earned a Bachelor of Commerce (BCom) from Delhi Universi\u2026",
+                "lastToolError": "An error occurred while fetching https://ir.tesla.com/corporate/vaibhav-taneja: HTTP status 403",
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"best-selling electric vehicle 2024 Tesla Model Y CFO Vaibhav Taneja bachelor's degree\", \"max_results\": 5}"
+                  },
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Vaibhav Taneja CFO education bachelor's degree\", \"max_results\": 5}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://en.wikipedia.org/wiki/Vaibhav_Taneja\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://ir.tesla.com/corporate/vaibhav-taneja\", \"mode\": \"markdown\"}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_no_snippet_47",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 5,
+                "toolCalls": 6,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'elBulli', 'context': 'CNN reported that Disfrutar in Barcelona was named the world\u2019s best restaurant in 2024. Its head chefs\u2014Mateu Casa\u00f1as, Oriol Castro, and Eduard Xatruch\u2014met while worki\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"CNN 2024 world's best restaurant head chefs meet restaurant\", \"max_results\": 10}"
+                  },
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"CNN world's best restaurant 2024 Disfrutar head chefs met\", \"max_results\": 10}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://www.cnn.com/travel/worlds-50-best-restaurants-for-2024\", \"mode\": \"markdown\"}"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Disfrutar chefs met at elBulli Oriol Castro Eduard Xatruch Mateu Casa\u00f1as\", \"max_results\": 10}"
+                  },
+                  {
+                    "step": 3,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Disfrutar\\\" \\\"met\\\" \\\"elBulli\\\" chefs CNN\", \"max_results\": 10}"
+                  },
+                  {
+                    "step": 3,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://www.four-magazine.com/tasting-notes/history-heritage-disfrutar/\", \"mode\": \"markdown\"}"
+                  }
+                ]
+              },
+              {
+                "id": "web_search_no_snippet_49",
+                "errorType": "agentic:answer_not_found",
+                "endedBy": "answer",
+                "errors": [
+                  "None of the expected answers were found in the model response."
+                ],
+                "steps": 12,
+                "toolCalls": 10,
+                "toolErrors": 0,
+                "toolErrorKinds": {
+                  "unavailable_tool": 0,
+                  "invalid_arguments": 0,
+                  "http_status": 0,
+                  "fetch_error": 0,
+                  "other": 0
+                },
+                "repeatCalls": 0,
+                "answerPreview": "{'answer': 'BIGHIT MUSIC', 'context': 'The male artist is Jimin of BTS: his 2024 solo track \u201cWho\u201d was reported as the fastest male solo track to reach 1 billion Spotify streams, surpassing Harry Style\u2026",
+                "lastToolError": null,
+                "trace": [
+                  {
+                    "step": 1,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"fastest track to reach 1 billion Spotify streams in 2024 male artist record label\", \"max_results\": 10, \"re\u2026"
+                  },
+                  {
+                    "step": 2,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://www.guinnessworldrecords.com/world-records/758773-fastest-time-for-a-music-track-to-reach-1-billion-str\u2026"
+                  },
+                  {
+                    "step": 3,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"fastest\\\" \\\"1 billion\\\" Spotify streams 2024 male track\", \"max_results\": 10, \"region\": \"wt-wt\"}"
+                  },
+                  {
+                    "step": 4,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"male artist\\\" \\\"one billion Spotify streams\\\" fastest 2024 record label\", \"max_results\": 10, \"region\": \"\u2026"
+                  },
+                  {
+                    "step": 5,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Jimin Who fastest male solo track to reach 1 billion Spotify streams record label\", \"max_results\": 10, \"re\u2026"
+                  },
+                  {
+                    "step": 6,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"Who\\\" Jimin 1 billion Spotify streams fastest 2024 days\", \"max_results\": 10, \"region\": \"wt-wt\"}"
+                  },
+                  {
+                    "step": 7,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"\\\"fastest\\\" \\\"1 billion Spotify streams\\\" \\\"2024\\\" \\\"male\\\"\", \"max_results\": 20, \"region\": \"wt-wt\"}"
+                  },
+                  {
+                    "step": 8,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://www.billboard.com/music/music-news/bruno-mars-lady-gaga-die-with-a-smile-fastest-song-to-reach-1-billio\u2026"
+                  },
+                  {
+                    "step": 9,
+                    "tool": "fetch_url_content",
+                    "args": "{\"url\": \"https://www.bmg.com/news/Die-With-a-Smile-becomes-fastest-song-to-reach-one-billion-Spotify-streams\", \"mode\": \"\u2026"
+                  },
+                  {
+                    "step": 10,
+                    "tool": "search_engine_query",
+                    "args": "{\"keywords\": \"Bruno Mars record label Atlantic Records\", \"max_results\": 5, \"region\": \"wt-wt\"}"
+                  }
+                ]
+              }
+            ],
+            "budgetError": null,
+            "client": {
+              "schema": "operon.apiskill.toolcall/v1",
+              "provider": "deepseek",
+              "model": "deepseek-reasoner",
+              "requests": 254,
+              "retries": 0,
+              "rateLimited": 0,
+              "promptTokens": 1470667,
+              "completionTokens": 56996,
+              "totalTokens": 1527663,
+              "toolCalls": 198,
+              "maxRequests": 2500,
+              "maxTotalTokens": 14000000,
+              "remainingRequests": 2246,
+              "remainingTokens": 12472337
+            },
+            "executor": {
+              "searches": 124,
+              "cacheHits": 0,
+              "fetchUrlRequests": 74,
+              "fetchCacheHits": 0,
+              "fetchCacheNormalizedHits": 0,
+              "fetchRetries": 0,
+              "fetchRetryRecoveries": 0,
+              "fetchRetryAfterWaits": 0,
+              "errors": 11,
+              "fetchStatuses": {
+                "200": 63,
+                "403": 10,
+                "429": 1
+              },
+              "fetchHostErrors": {
+                "www.forbes.com": 3,
+                "www.skyscrapercenter.com": 1,
+                "geographyworlds.com": 1,
+                "www.britannica.com": 1,
+                "wiki2.org": 1,
+                "www.khon2.com": 1,
+                "business.columbia.edu": 1,
+                "www.value.today": 1,
+                "ir.tesla.com": 1
+              },
+              "fetchCapped": 48,
+              "hostPoliteness": {
+                "waits": 0,
+                "waitedMs": 0,
+                "cooldowns": 2,
+                "cooldownWaits": 0,
+                "hosts": 52
+              },
+              "errorKinds": {
+                "invalid_arguments": 0,
+                "search_failure": 0,
+                "fetch_invalid_url": 0,
+                "fetch_http_status": 11,
+                "fetch_transport": 0
+              },
+              "errorSamples": [
+                "An error occurred while fetching https://www.forbes.com/sites/ywang/2025/04/01/the-10-richest-chinese-billionaires-2025/: HTTP status 403",
+                "An error occurred while fetching https://www.skyscrapercenter.com/building/magnolias-waterfront-residences-tower-1/14532: HTTP status 403",
+                "An error occurred while fetching https://geographyworlds.com/blog/tallest-building-in-bangkok/: HTTP status 403",
+                "An error occurred while fetching https://www.britannica.com/topic/Pantheon-building-Rome-Italy: HTTP status 403",
+                "An error occurred while fetching https://wiki2.org/en/Cincinnati/Northern_Kentucky_International_Airport: HTTP status 403",
+                "An error occurred while fetching https://www.forbes.com/sites/mattcraig/2025/02/28/the-highest-paid-actors-of-2024/: HTTP status 403",
+                "An error occurred while fetching https://www.khon2.com/local-news/world-premiere-of-moana-2-held-at-disney-aulani-resort/: HTTP status 403",
+                "An error occurred while fetching https://business.columbia.edu/people/daniel-oday-97: HTTP status 403"
+              ]
+            }
+          }
+        },
+        "totals": {
+          "attempted": 100,
+          "passed": 85,
+          "accuracy": 0.85
+        }
+      }
+    }
+  ],
+  "paired": {
+    "categories": {
+      "web_search_base": {
+        "selected": 50,
+        "controlPassed": 44,
+        "treatmentPassed": 44,
+        "bothFail": 3,
+        "controlFailTreatmentPass": [
+          "web_search_base_22",
+          "web_search_base_45",
+          "web_search_base_47"
+        ],
+        "treatmentFailControlPass": [
+          "web_search_base_10",
+          "web_search_base_20",
+          "web_search_base_21"
+        ],
+        "mcnemarExactTwoSidedP": 1.0,
+        "control": {
+          "selected": 50,
+          "attempted": 50,
+          "passed": 44,
+          "failed": 6,
+          "accuracy": 0.88,
+          "steps": 149,
+          "toolCalls": 134,
+          "toolErrors": 2,
+          "finalized": 0,
+          "finalizeRefused": 0,
+          "groundedFinalize": false,
+          "verified": 0,
+          "budgetError": null,
+          "client": {
+            "schema": "operon.apiskill.toolcall/v1",
+            "provider": "deepseek",
+            "model": "deepseek-reasoner",
+            "requests": 149,
+            "retries": 0,
+            "rateLimited": 0,
+            "promptTokens": 681576,
+            "completionTokens": 41952,
+            "totalTokens": 723528,
+            "toolCalls": 134,
+            "maxRequests": 2500,
+            "maxTotalTokens": 14000000,
+            "remainingRequests": 2351,
+            "remainingTokens": 13276472
+          },
+          "errorsByType": {}
+        },
+        "treatment": {
+          "selected": 50,
+          "attempted": 50,
+          "passed": 44,
+          "failed": 6,
+          "accuracy": 0.88,
+          "steps": 190,
+          "toolCalls": 126,
+          "toolErrors": 3,
+          "finalized": 0,
+          "finalizeRefused": 0,
+          "groundedFinalize": true,
+          "verified": 50,
+          "budgetError": null,
+          "client": {
+            "schema": "operon.apiskill.toolcall/v1",
+            "provider": "deepseek",
+            "model": "deepseek-reasoner",
+            "requests": 190,
+            "retries": 0,
+            "rateLimited": 0,
+            "promptTokens": 941162,
+            "completionTokens": 46763,
+            "totalTokens": 987925,
+            "toolCalls": 126,
+            "maxRequests": 2500,
+            "maxTotalTokens": 14000000,
+            "remainingRequests": 2310,
+            "remainingTokens": 13012075
+          },
+          "errorsByType": {}
+        },
+        "delta": 0.0
+      },
+      "web_search_no_snippet": {
+        "selected": 50,
+        "controlPassed": 43,
+        "treatmentPassed": 41,
+        "bothFail": 4,
+        "controlFailTreatmentPass": [
+          "web_search_no_snippet_34",
+          "web_search_no_snippet_36",
+          "web_search_no_snippet_45"
+        ],
+        "treatmentFailControlPass": [
+          "web_search_no_snippet_2",
+          "web_search_no_snippet_20",
+          "web_search_no_snippet_21",
+          "web_search_no_snippet_47",
+          "web_search_no_snippet_49"
+        ],
+        "mcnemarExactTwoSidedP": 0.7265625,
+        "control": {
+          "selected": 50,
+          "attempted": 50,
+          "passed": 43,
+          "failed": 7,
+          "accuracy": 0.86,
+          "steps": 200,
+          "toolCalls": 189,
+          "toolErrors": 13,
+          "finalized": 1,
+          "finalizeRefused": 0,
+          "groundedFinalize": false,
+          "verified": 0,
+          "budgetError": null,
+          "client": {
+            "schema": "operon.apiskill.toolcall/v1",
+            "provider": "deepseek",
+            "model": "deepseek-reasoner",
+            "requests": 200,
+            "retries": 0,
+            "rateLimited": 0,
+            "promptTokens": 1010566,
+            "completionTokens": 42906,
+            "totalTokens": 1053472,
+            "toolCalls": 189,
+            "maxRequests": 2500,
+            "maxTotalTokens": 14000000,
+            "remainingRequests": 2300,
+            "remainingTokens": 12946528
+          },
+          "errorsByType": {}
+        },
+        "treatment": {
+          "selected": 50,
+          "attempted": 50,
+          "passed": 41,
+          "failed": 9,
+          "accuracy": 0.82,
+          "steps": 254,
+          "toolCalls": 198,
+          "toolErrors": 11,
+          "finalized": 1,
+          "finalizeRefused": 0,
+          "groundedFinalize": true,
+          "verified": 50,
+          "budgetError": null,
+          "client": {
+            "schema": "operon.apiskill.toolcall/v1",
+            "provider": "deepseek",
+            "model": "deepseek-reasoner",
+            "requests": 254,
+            "retries": 0,
+            "rateLimited": 0,
+            "promptTokens": 1470667,
+            "completionTokens": 56996,
+            "totalTokens": 1527663,
+            "toolCalls": 198,
+            "maxRequests": 2500,
+            "maxTotalTokens": 14000000,
+            "remainingRequests": 2246,
+            "remainingTokens": 12472337
+          },
+          "errorsByType": {}
+        },
+        "delta": -0.04
+      }
+    },
+    "totals": {
+      "selected": 100,
+      "controlPassed": 87,
+      "treatmentPassed": 85,
+      "controlFailTreatmentPass": [
+        "web_search_base_22",
+        "web_search_base_45",
+        "web_search_base_47",
+        "web_search_no_snippet_34",
+        "web_search_no_snippet_36",
+        "web_search_no_snippet_45"
+      ],
+      "treatmentFailControlPass": [
+        "web_search_base_10",
+        "web_search_base_20",
+        "web_search_base_21",
+        "web_search_no_snippet_2",
+        "web_search_no_snippet_20",
+        "web_search_no_snippet_21",
+        "web_search_no_snippet_47",
+        "web_search_no_snippet_49"
+      ],
+      "mcnemarExactTwoSidedP": 0.79052734375,
+      "delta": -0.02
+    },
+    "controlCost": {
+      "requests": 349,
+      "totalTokens": 1777000
+    },
+    "treatmentCost": {
+      "requests": 444,
+      "totalTokens": 2515588
+    }
+  }
+}
