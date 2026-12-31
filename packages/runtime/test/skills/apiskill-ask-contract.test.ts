@@ -417,3 +417,15 @@ test('HITL_SERVER exposes contract refusals with details and accepts free text',
     await server.closeNow();
   }
 });
+
+test('ask envelopes may carry the optional metadata carrier into the HITL task', () => {
+  const withMeta = makeEnvelope({ metadata: { traceId: 't-1', nested: { attempt: 2 } } });
+  const task = buildAskTask({ envelope: withMeta });
+  assert.deepEqual(task.prompt.envelope.metadata, { traceId: 't-1', nested: { attempt: 2 } });
+  assert.equal(task.binding.questionHash, withMeta.questionHash);
+
+  for (const bad of ['text', [], { fn: () => 1 }, { '': 1 }, { a: { b: { c: { d: { e: { f: 1 } } } } } }]) {
+    const invalid = makeEnvelope({ metadata: bad });
+    assert.throws(() => buildAskTask({ envelope: invalid }), isCode(INPUT));
+  }
+});

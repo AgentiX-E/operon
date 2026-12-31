@@ -14,8 +14,11 @@ test('specs exports frozen closed vocabularies with exact sizes', () => {
   assert.deepEqual([...specs.STORAGE_IDEMPOTENCY_SCOPES], ['content', 'intent']);
   assert.deepEqual([...specs.STORAGE_WRITE_ORDER], ['idempotent-fold', 'epoch-fence', 'cas']);
   assert.equal(specs.ASK_FIELDS.length, 12);
-  assert.equal(specs.ASK_ERRORS.length, 8);
+  assert.equal(specs.ASK_ERRORS.length, 9);
   assert.equal(specs.ASK_ERRORS[7], 'E_ASK_FREE_TEXT_INVALID');
+  assert.equal(specs.ASK_ERRORS[8], 'E_ASK_METADATA_INVALID');
+  assert.deepEqual([...specs.ASK_OPTIONAL_FIELDS], ['metadata']);
+  assert.deepEqual({ ...specs.ASK_METADATA }, { maxBytes: 2048, maxDepth: 4, maxKeys: 32 });
   assert.equal(specs.ASK_ANSWER_FIELDS.length, 8);
   assert.equal(specs.ASK_ANSWER_FIELDS[7], 'freeText');
   assert.deepEqual({ ...specs.ASK_FREE_TEXT }, { maxChars: 1000 });
@@ -48,7 +51,7 @@ test('specs exports frozen closed vocabularies with exact sizes', () => {
   assert.equal(specs.SKILL_ERRORS.E_SKILL_NO_LIFT, 'E_SKILL_NO_LIFT');
   assert.equal(specs.REVIEW_ERRORS.SELF_REVIEW, 'E_REVIEW_SELF_REVIEW');
   for (const key of ['CAPABILITIES', 'TASK_KINDS', 'STORAGE_METHODS', 'STORAGE_ERRORS', 'ASK_FIELDS',
-    'ASK_ERRORS', 'ASK_FREE_TEXT', 'OTHER_ROW', 'BEHAVIOR_FORBIDDEN_FIELDS', 'SKILL_GATE_ORDER',
+    'ASK_ERRORS', 'ASK_FREE_TEXT', 'ASK_OPTIONAL_FIELDS', 'ASK_METADATA', 'OTHER_ROW', 'BEHAVIOR_FORBIDDEN_FIELDS', 'SKILL_GATE_ORDER',
     'SKILL_RELEASE_GATE_ORDER', 'JUDGE_ERRORS', 'VERDICT_STATUSES', 'DECISIONS']) {
     assert.equal(Object.isFrozen((specs as Record<string, unknown>)[key]), true, `${key} must be frozen`);
   }
@@ -59,7 +62,7 @@ test('specs type declarations cover StoragePort and pure validators without I/O'
   for (const method of specs.STORAGE_METHODS) {
     assert.match(dts, new RegExp(`\\b${method}\\b`));
   }
-  for (const fn of ['freeTextProblem', 'presentationRows', 'presentationDigest', 'canonicalAskJson']) {
+  for (const fn of ['freeTextProblem', 'askMetadataProblem', 'presentationRows', 'presentationDigest', 'canonicalAskJson']) {
     assert.match(dts, new RegExp(`\\bfunction ${fn}\\b`));
   }
   const source = readFileSync(fileURLToPath(new URL('../dist/index.js', import.meta.url)), 'utf8');
@@ -113,4 +116,33 @@ test('presentationRows appends one derived Other row and presentationDigest uses
   assert.equal(specs.canonicalAskJson(null), 'null');
   assert.equal(specs.canonicalAskJson('x'), '"x"');
   assert.equal(specs.canonicalAskJson({ b: 1, a: [2, null] }), '{"a":[2,null],"b":1}');
+});
+
+test('askMetadataProblem keeps the carrier a bounded JSON object', () => {
+  assert.equal(specs.askMetadataProblem(null), 'not-an-object');
+  assert.equal(specs.askMetadataProblem([]), 'not-an-object');
+  assert.equal(specs.askMetadataProblem('text'), 'not-an-object');
+  assert.equal(specs.askMetadataProblem(7), 'not-an-object');
+  assert.equal(specs.askMetadataProblem({}), null);
+  assert.equal(specs.askMetadataProblem({ traceId: 't-1', attempt: 2, ok: true, nested: { a: [1, 'b', null] } }), null);
+  assert.equal(specs.askMetadataProblem({ '': 1 }), 'empty-key');
+  assert.equal(specs.askMetadataProblem({ outer: { inner: { '': 1 } } }), 'empty-key');
+  const wide: Record<string, number> = {};
+  for (let i = 0; i < 32; i += 1) wide[`k${i}`] = i;
+  assert.equal(specs.askMetadataProblem(wide), null);
+  wide.k32 = 32;
+  assert.equal(specs.askMetadataProblem(wide), 'too-many-keys');
+  assert.equal(specs.askMetadataProblem({ fn: () => 1 }), 'not-json');
+  assert.equal(specs.askMetadataProblem({ missing: undefined }), 'not-json');
+  assert.equal(specs.askMetadataProblem({ big: 1n }), 'not-json');
+  assert.equal(specs.askMetadataProblem({ nan: Number.NaN }), 'not-json');
+  assert.equal(specs.askMetadataProblem({ list: [1, () => 2] }), 'not-json');
+  assert.equal(specs.askMetadataProblem({ a: { b: { c: { d: { e: { f: 1 } } } } } }), 'too-deep');
+  assert.equal(specs.askMetadataProblem({ a: { b: { c: { d: { e: 1 } } } } }), null);
+  assert.equal(specs.askMetadataProblem({ text: 'x'.repeat(2048) }), 'too-large');
+  assert.equal(specs.askMetadataProblem({ text: 'é'.repeat(1020) }), 'too-large', 'the bound counts UTF-8 bytes');
+  assert.equal(specs.askMetadataProblem({ text: 'x'.repeat(2000) }), null);
+  const cyclic: Record<string, unknown> = {};
+  cyclic.self = cyclic;
+  assert.equal(specs.askMetadataProblem(cyclic), 'too-deep');
 });

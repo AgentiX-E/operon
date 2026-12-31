@@ -171,7 +171,7 @@ test('the seven refusals run in the fixed order, fold before everything', () => 
   assert.equal(field(answerAsk({ ...env, extra: 1 }, answer), 'code'), 'E_ASK_UNKNOWN_FIELD');
   assert.equal(field(answerAsk({ ...env, questionHash: 'bad' }, answer), 'code'), 'E_ASK_UNKNOWN_FIELD');
 
-  assert.equal(new Set(ASK_ERRORS).size, 8);
+  assert.equal(new Set(ASK_ERRORS).size, 9);
 });
 
 test('AskSession releases slots while suspended and handles timeout and cancel', () => {
@@ -294,4 +294,43 @@ test('AskUser v1.1 accepts bounded free text, derives Other, and orders check 8 
   assert.equal(freeTextProblem(''), 'empty');
   assert.equal(presentationDigest(env, (value) => JSON.stringify(value)).startsWith('['), true);
   assert.match(presentationDigest(env, (value) => JSON.stringify(value)), /__other__/);
+});
+
+test('createAskEnvelope carries optional metadata without changing question identity', () => {
+  const plain = createAskEnvelope(baseInput());
+  assert.equal(Object.prototype.hasOwnProperty.call(plain, 'metadata'), false);
+
+  const source = { traceId: 't-1', nested: { attempt: 2 }, tags: ['a'] };
+  const withMeta = createAskEnvelope({ ...baseInput(), metadata: source });
+  assert.equal(Object.keys(withMeta).length, 13);
+  assert.deepEqual(field(withMeta, 'metadata'), { traceId: 't-1', nested: { attempt: 2 }, tags: ['a'] });
+  assert.equal(withMeta.questionHash, plain.questionHash, 'metadata is not part of questionHash');
+  assert.equal(withMeta.dedupeKey, plain.dedupeKey, 'metadata is not part of dedupeKey');
+  assert.equal(validateAskEnvelope(withMeta).ok, true);
+  assert.equal(Object.isFrozen(field(withMeta, 'metadata')), true);
+  assert.equal(Object.isFrozen(field(field(withMeta, 'metadata'), 'nested')), true);
+  source.traceId = 'mutated';
+  source.nested.attempt = 99;
+  assert.equal(field(field(withMeta, 'metadata'), 'traceId'), 't-1', 'the envelope owns its copy');
+
+  for (const bad of ['text', 7, [], { fn: () => 1 }, { nan: Number.NaN }, { a: { b: { c: { d: { e: { f: 1 } } } } } }]) {
+    assert.throws(
+      () => createAskEnvelope({ ...baseInput(), metadata: bad }),
+      (e) => e instanceof AskError && codeOf(e) === 'E_ASK_METADATA_INVALID',
+    );
+  }
+  assert.throws(
+    () => createAskEnvelope({ ...baseInput(), metadata: { text: 'x'.repeat(2100) } }),
+    (e) => e instanceof AskError && codeOf(e) === 'E_ASK_METADATA_INVALID',
+  );
+
+  const invalid = validateAskEnvelope({ ...withMeta, metadata: { fn: () => 1 } });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.errors.some((e) => e.path === 'metadata' && e.message.includes('not-json')), true);
+  const undefinedMeta = validateAskEnvelope({ ...plain, metadata: undefined });
+  assert.equal(undefinedMeta.ok, false);
+  assert.equal(undefinedMeta.errors.some((e) => e.path === 'metadata'), true);
+  const answered = answerAsk(withMeta, { answerId: 'a-meta', optionValue: 'us' }, { actor: 'session:owner' });
+  assert.equal(answered.ok, true);
+  assert.deepEqual(field(answered, 'values'), { region: 'us' });
 });

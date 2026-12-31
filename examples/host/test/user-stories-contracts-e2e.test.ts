@@ -230,7 +230,7 @@ test('ask envelope field vocabularies are fixed', () => {
   assert.deepEqual([...ASK_ERRORS], [
     'E_ASK_UNKNOWN_FIELD', 'E_ASK_MISSING_REQUIRED', 'E_ASK_GENERATION_MISMATCH',
     'E_ASK_DUPLICATE_ANSWER', 'E_ASK_EXPIRED', 'E_ASK_CLOSED', 'E_ASK_UNAUTHORIZED_ACTOR',
-    'E_ASK_FREE_TEXT_INVALID',
+    'E_ASK_FREE_TEXT_INVALID', 'E_ASK_METADATA_INVALID',
   ]);
   assert.equal(ASK_FREE_TEXT.maxChars, 1000);
   assert.equal(OTHER_VALUE, '__other__');

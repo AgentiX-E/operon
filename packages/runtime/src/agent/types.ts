@@ -56,6 +56,7 @@ export interface AskEnvelope {
   defaultPolicy: 'safe-guess-with-assumption' | 'suspend-for-human';
   blocking: false; timeoutTicks: number; dedupeKey: string; generation: number;
   irreversible: boolean; actorScope: readonly string[]; source: string;
+  metadata?: Readonly<Record<string, unknown>>;
 }
 
 export interface AguiEvent { type: string; runId?: string; [key: string]: unknown }

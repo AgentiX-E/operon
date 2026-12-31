@@ -22,7 +22,10 @@ const { API_SKILL_ERRORS, TOOL_CHOICES, toolCallArgumentText } = __skills;
 type ToolCallMessage = __skills.ToolCallMessage;
 type ToolCallStats = __skills.ToolCallStats;
 import { agent as __agent } from '@agentix-e/operon-runtime';
-const { AGENT_TOOL_TURN_GUIDANCE, createToolTurnGuard, createToolValueLedger, turnToolChoice } = __agent;
+const {
+  AGENT_TOOL_TURN_GUIDANCE, createToolTurnGuard, createToolValueLedger, turnToolChoice,
+  ASK_USER_TOOL, ASK_USER_TOOL_NAME, isAskUserCall, askUserQuestion,
+} = __agent;
 type ToolValueLedger = __agent.ToolValueLedger;
 import { deepFreeze, inputError, isObject } from './support.js';
 import { createHash } from 'node:crypto';
@@ -60,56 +63,27 @@ export const BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT =
   + 'make them now. Otherwise reply with the final answer only.';
 
 /**
- * Synthetic ask-the-user tool offered when the arm opts into the abstain
- * affordance. A forced `tool_choice: 'required'` turn leaves the model no way
- * to say "a required value or function is missing"; this extra function is a
- * pure signal: the harness never executes it, answers no tool message for it,
- * and records the model's question as plain assistant text so the episode
- * state is untouched. The tool description alone carries the instruction, so
- * the ablation changes nothing else in the request.
+ * Ask-the-user channel offered when the arm opts into the abstain affordance.
+ * A forced `tool_choice: 'required'` turn leaves the model no way to say "a
+ * required value or function is missing"; this reuses the product's own
+ * AskUser tool descriptor (`ASK_USER_TOOL` from operon-runtime) instead of a
+ * benchmark-local schema, so the tool the model sees here is the tool hosts
+ * offer. The harness never executes it, answers no tool message for it, and
+ * records the model's question as plain assistant text so the episode state is
+ * untouched. The descriptor alone carries the instruction, so the ablation
+ * changes nothing else in the request.
  */
-export const BFCL_MULTI_TURN_ABSTAIN_TOOL_NAME = 'operon_ask_user';
-export const BFCL_MULTI_TURN_ABSTAIN_TOOL: Readonly<Record<string, unknown>> = Object.freeze({
-  type: 'function',
-  function: Object.freeze({
-    name: BFCL_MULTI_TURN_ABSTAIN_TOOL_NAME,
-    description: 'Ask the user for information the request still needs. Call this instead of '
-      + 'guessing ONLY when the request cannot be carried out because a required parameter value '
-      + 'was not given and cannot be derived, or because no available function can perform the '
-      + 'requested action. This call changes no state and is not executed. Do not call it when '
-      + 'the request can already be carried out with the available functions.',
-    parameters: Object.freeze({
-      type: 'object',
-      properties: Object.freeze({
-        question: Object.freeze({
-          type: 'string',
-          description: 'The single question to ask the user for the missing information.',
-        }),
-      }),
-      required: Object.freeze(['question']),
-    }),
-  }),
-});
+export const BFCL_MULTI_TURN_ABSTAIN_TOOL_NAME = ASK_USER_TOOL_NAME;
+export const BFCL_MULTI_TURN_ABSTAIN_TOOL: Readonly<Record<string, unknown>> = ASK_USER_TOOL;
 
-/** True when a normalized model call is the synthetic ask-the-user signal. */
+/** True when a normalized model call is the ask-the-user signal. */
 export function isBfclAbstainCall(call: unknown): boolean {
-  return isObject(call) && call.name === BFCL_MULTI_TURN_ABSTAIN_TOOL_NAME;
+  return isAskUserCall(call);
 }
 
 /** Question text carried by an ask-the-user call, or null when malformed. */
 export function bfclAbstainQuestion(call: unknown): string | null {
-  const raw = toolCallArgumentText(call)
-    ?? (isObject(call) && typeof call.arguments === 'string' ? call.arguments : null);
-  if (typeof raw !== 'string') return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!isObject(parsed) || typeof parsed.question !== 'string') return null;
-  const question = parsed.question.trim();
-  return question === '' ? null : question;
+  return askUserQuestion(call);
 }
 
 /**

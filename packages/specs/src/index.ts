@@ -50,8 +50,21 @@ export const ASK_FIELDS = Object.freeze([
 export const ASK_ERRORS = Object.freeze([
   'E_ASK_UNKNOWN_FIELD', 'E_ASK_MISSING_REQUIRED', 'E_ASK_GENERATION_MISMATCH',
   'E_ASK_DUPLICATE_ANSWER', 'E_ASK_EXPIRED', 'E_ASK_CLOSED', 'E_ASK_UNAUTHORIZED_ACTOR',
-  'E_ASK_FREE_TEXT_INVALID',
+  'E_ASK_FREE_TEXT_INVALID', 'E_ASK_METADATA_INVALID',
 ] as const);
+
+// AskUser metadata: one optional, opaque, bounded JSON object that the host or
+// the system uses to identify, correlate or route a question (a trace id, a
+// ticket reference, the tool call that raised it). Operon never interprets it;
+// it is validated and frozen, is not part of `questionHash` or `dedupeKey`
+// (identity and answer matching do not depend on it), and the key is omitted
+// when no caller supplies one, so envelopes without metadata stay byte-identical
+// to AskUser v1.1.
+export const ASK_OPTIONAL_FIELDS = Object.freeze(['metadata'] as const);
+export const ASK_METADATA = Object.freeze({ maxBytes: 2048, maxDepth: 4, maxKeys: 32 } as const);
+
+export type AskMetadataProblem =
+  | 'not-an-object' | 'empty-key' | 'too-many-keys' | 'not-json' | 'too-deep' | 'too-large';
 
 export const ASK_POLICIES = Object.freeze(['safe-guess-with-assumption', 'suspend-for-human'] as const);
 
@@ -95,6 +108,58 @@ export function freeTextProblem(
   if (freeText.trim().length === 0) return 'empty';
   if ([...freeText].length > maxChars) return 'too-long';
   if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(freeText)) return 'control-char';
+  return null;
+}
+
+function metadataValueProblem(value: unknown, depth: number): AskMetadataProblem | null {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? null : 'not-json';
+  if (depth > ASK_METADATA.maxDepth) return 'too-deep';
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const problem = metadataValueProblem(item, depth + 1);
+      if (problem !== null) return problem;
+    }
+    return null;
+  }
+  if (typeof value === 'object') {
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      if (key.length === 0) return 'empty-key';
+      const problem = metadataValueProblem(child, depth + 1);
+      if (problem !== null) return problem;
+    }
+    return null;
+  }
+  return 'not-json';
+}
+
+function utf8Length(text: string): number {
+  let bytes = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) as number;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
+/**
+ * Return the closed problem name for an AskUser metadata carrier, or null when
+ * it is a bounded JSON object. Depth counts nested containers below the root,
+ * and the bound is the UTF-8 length of the serialized object, so a caller
+ * knows the cost before a question ever reaches a store or an event log.
+ */
+export function askMetadataProblem(metadata: unknown): AskMetadataProblem | null {
+  if (metadata === null || typeof metadata !== 'object' || Array.isArray(metadata)) return 'not-an-object';
+  const record = metadata as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length > ASK_METADATA.maxKeys) return 'too-many-keys';
+  for (const key of keys) {
+    if (key.length === 0) return 'empty-key';
+    const problem = metadataValueProblem(record[key], 1);
+    if (problem !== null) return problem;
+  }
+  const bytes = utf8Length(JSON.stringify(record));
+  if (bytes > ASK_METADATA.maxBytes) return 'too-large';
   return null;
 }
 

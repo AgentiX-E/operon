@@ -11,8 +11,10 @@ import {
   ASK_ANSWER_FIELDS,
   ASK_FIELDS,
   ASK_FREE_TEXT,
+  ASK_OPTIONAL_FIELDS,
   ASK_POLICIES,
   OTHER_VALUE,
+  askMetadataProblem,
   freeTextProblem,
 } from '@agentix-e/operon-specs';
 import { hash } from './hash.js';
@@ -86,6 +88,7 @@ type AskSessionAnswerOptions = {
 };
 
 const ASK_FIELD_LIST: readonly string[] = ASK_FIELDS;
+const ASK_OPTIONAL_FIELD_LIST: readonly string[] = ASK_OPTIONAL_FIELDS;
 const ASK_ANSWER_FIELD_LIST: readonly string[] = ASK_ANSWER_FIELDS;
 const ASK_POLICY_LIST: readonly string[] = ASK_POLICIES;
 
@@ -93,6 +96,21 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const isUnknownArray = (value: unknown): value is unknown[] => Array.isArray(value);
+
+// The envelope owns its metadata: copy it through JSON (the carrier is a
+// bounded JSON object by contract) and freeze the copy, so a caller mutating
+// the object it passed cannot change a live question.
+function ownMetadata(metadata: Record<string, unknown>): Readonly<Record<string, unknown>> {
+  const clone = JSON.parse(JSON.stringify(metadata)) as Record<string, unknown>;
+  const freeze = (value: unknown): unknown => {
+    if (value !== null && typeof value === 'object') {
+      for (const child of Object.values(value as Record<string, unknown>)) freeze(child);
+      Object.freeze(value);
+    }
+    return value;
+  };
+  return freeze(clone) as Readonly<Record<string, unknown>>;
+}
 
 const isAskPolicy = (value: string): value is AskPolicy => ASK_POLICY_LIST.includes(value);
 
@@ -145,13 +163,14 @@ const normalizeOptions = (options: unknown): AskOption[] => {
 };
 
 /**
- * Build a closed twelve-field AskUser envelope. `blocking` is always false:
- * suspension is implemented by a durable listen, never by a flag a caller can
- * set to true and forget.
+ * Build a closed AskUser envelope: the twelve required fields, plus the
+ * optional opaque `metadata` carrier when a caller supplies one.
+ * `blocking` is always false: suspension is implemented by a durable listen,
+ * never by a flag a caller can set to true and forget.
  */
 export function createAskEnvelope(input: unknown): Readonly<AskEnvelope> {
   if (!isPlainObject(input)) throw new AskError('E_ASK_MISSING_REQUIRED', 'ask input must be an object');
-  const inputKeys = ['questionId', 'slots', 'options', 'generation', 'irreversible', 'actorScope', 'source', 'timeoutTicks', 'defaultPolicy', 'recommended'];
+  const inputKeys = ['questionId', 'slots', 'options', 'generation', 'irreversible', 'actorScope', 'source', 'timeoutTicks', 'defaultPolicy', 'recommended', 'metadata'];
   const unknown = Object.keys(input).filter((k) => !inputKeys.includes(k));
   if (unknown.length > 0) throw new AskError('E_ASK_UNKNOWN_FIELD', `unknown input fields: ${unknown.join(', ')}`);
 
@@ -206,6 +225,14 @@ export function createAskEnvelope(input: unknown): Readonly<AskEnvelope> {
     throw new AskError('E_ASK_MISSING_REQUIRED', 'source must be a URI');
   }
   const source = sourceValue;
+  let metadata: Readonly<Record<string, unknown>> | undefined;
+  if (input.metadata !== undefined) {
+    const problem = askMetadataProblem(input.metadata);
+    if (problem !== null) {
+      throw new AskError('E_ASK_METADATA_INVALID', `metadata is not a valid carrier (${problem})`);
+    }
+    metadata = ownMetadata(input.metadata as Record<string, unknown>);
+  }
   const questionHash = hash({ questionId, slots, options, generation });
   const dedupeKey = `${questionId}:${hash(slots).slice(0, 12)}:${generation}`;
   return Object.freeze({
@@ -221,6 +248,7 @@ export function createAskEnvelope(input: unknown): Readonly<AskEnvelope> {
     irreversible,
     actorScope: Object.freeze([...actorScope]),
     source,
+    ...(metadata === undefined ? {} : { metadata }),
   });
 }
 
@@ -231,14 +259,23 @@ export function validateAskEnvelope(envelope: unknown): AskValidationResult {
     return { ok: false, errors: [{ path: '$', message: 'envelope must be an object' }] };
   }
   for (const key of Object.keys(envelope)) {
-    if (!ASK_FIELD_LIST.includes(key)) errors.push({ path: key, message: 'unknown field (unevaluatedProperties)' });
+    if (!ASK_FIELD_LIST.includes(key) && !ASK_OPTIONAL_FIELD_LIST.includes(key)) {
+      errors.push({ path: key, message: 'unknown field (unevaluatedProperties)' });
+    }
   }
   for (const field of ASK_FIELDS) {
     if (envelope[field] === undefined) errors.push({ path: field, message: 'required field is missing' });
   }
+  if (envelope.metadata !== undefined) {
+    const problem = askMetadataProblem(envelope.metadata);
+    if (problem !== null) errors.push({ path: 'metadata', message: `metadata is not a valid carrier (${problem})` });
+  } else if (Object.prototype.hasOwnProperty.call(envelope, 'metadata')) {
+    errors.push({ path: 'metadata', message: 'metadata must be a JSON object when present' });
+  }
   const rawSlots = envelope.slots;
   const rawOptions = envelope.options;
-  if (Object.keys(envelope).length === ASK_FIELDS.length
+  const expectedFields = ASK_FIELDS.length + (envelope.metadata === undefined ? 0 : 1);
+  if (Object.keys(envelope).length === expectedFields
     && isUnknownArray(rawSlots) && isUnknownArray(rawOptions)
     && envelope.questionHash !== hash({
       questionId: envelope.questionId,

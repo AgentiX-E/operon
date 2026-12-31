@@ -11,8 +11,10 @@ import {
   ASK_ANSWER_FIELDS,
   ASK_FIELDS,
   ASK_FREE_TEXT,
+  ASK_OPTIONAL_FIELDS,
   ASK_POLICIES,
   OTHER_VALUE,
+  askMetadataProblem,
   freeTextProblem,
   presentationDigest,
   presentationRows,
@@ -30,6 +32,7 @@ const TASK_INPUT_FIELDS: readonly string[] = Object.freeze(['envelope', 'title',
 const DECISION_FIELDS: readonly string[] = Object.freeze(['revision', 'verdict', 'by', 'reason']);
 const ANSWER_FIELDS: readonly string[] = Object.freeze([...ASK_ANSWER_FIELDS, ...DECISION_FIELDS]);
 const ASK_FIELD_NAMES: readonly string[] = ASK_FIELDS;
+const ASK_OPTIONAL_NAMES: readonly string[] = ASK_OPTIONAL_FIELDS;
 const ASK_POLICY_VALUES: readonly string[] = ASK_POLICIES;
 
 type AskOption = {
@@ -139,7 +142,7 @@ function optionProblem(option: unknown, index: number): string | null {
 function envelopeProblem(envelope: unknown): string | null {
   if (!isObject(envelope)) return 'envelope must be an object';
   for (const key of Object.keys(envelope)) {
-    if (!ASK_FIELD_NAMES.includes(key)) return `unknown envelope field ${key}`;
+    if (!ASK_FIELD_NAMES.includes(key) && !ASK_OPTIONAL_NAMES.includes(key)) return `unknown envelope field ${key}`;
   }
   for (const field of ASK_FIELDS) {
     if (envelope[field] === undefined) return `missing envelope field ${field}`;
@@ -187,6 +190,11 @@ function envelopeProblem(envelope: unknown): string | null {
   const source = envelope.source;
   if (typeof source !== 'string' || !source.includes('://')) {
     return 'source must be a URI';
+  }
+  const metadata = envelope.metadata;
+  if (metadata !== undefined) {
+    const problem = askMetadataProblem(metadata);
+    if (problem !== null) return `metadata is not a valid carrier (${problem})`;
   }
   const optionsForHash = optionValues.map((option) => ({ ...(option as Record<string, unknown>) }));
   if (envelope.questionHash !== hash({

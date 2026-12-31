@@ -6,7 +6,8 @@
 // Loop:      interpretStep, runGates, commitBatch
 // Verdict:   parseVerdict, DecisionGuard
 // AskUser:   createAskEnvelope, validateAskEnvelope, answerAsk, AskSession,
-//            presentationRows, presentationDigest
+//            presentationRows, presentationDigest, ASK_USER_TOOL,
+//            isAskUserCall, askUserQuestion, askUserRequestFromCall
 // AG-UI:     toEvents, foldAgUiEvents, applyJsonPatch, forkViews
 // History:   BehaviorLog, redact, redactionComplete
 // Review:    ReviewStore
@@ -58,6 +59,11 @@ export { parseVerdict, DecisionGuard, VERDICT_ERRORS } from './verdict.js';
 export {
   createAskEnvelope, validateAskEnvelope, answerAsk, AskSession, AskError,
 } from './askuser.js';
+export {
+  ASK_USER_TOOL_NAME, ASK_USER_TOOL, isAskUserCall, askUserToolArguments, askUserQuestion,
+  askUserRequestFromCall,
+} from './ask-tool.js';
+export type { AskUserToolContext, AskUserRequest } from './ask-tool.js';
 export { presentationRows, presentationDigest, freeTextProblem } from '@agentix-e/operon-specs';
 export {
   toEvents, foldAgUiEvents, applyJsonPatch, forkViews, AguiError, AGUI_ERRORS, AGUI_NAMESPACE_LIMITS,

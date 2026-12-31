@@ -20,7 +20,7 @@ import {
 import { skills as __skills } from '@agentix-e/operon-runtime';
 const { createToolCallClient, toolCallArgumentText } = __skills;
 import { agent as __agent } from '@agentix-e/operon-runtime';
-const { AGENT_TOOL_TURN_GUIDANCE } = __agent;
+const { AGENT_TOOL_TURN_GUIDANCE, ASK_USER_TOOL, ASK_USER_TOOL_NAME } = __agent;
 
 const isInput = (error: unknown): boolean =>
   (error as { code?: string }).code === API_SKILL_ERRORS.INPUT;
@@ -1167,6 +1167,8 @@ test('resolveBfclMultiTurnSystemPrompt maps preset tokens and passes text verbat
 
 test('runBfclMultiTurnArm abstain tool lets a forced first step ask instead of guessing', async () => {
   assert.equal(BFCL_MULTI_TURN_ABSTAIN_TOOL_NAME, 'operon_ask_user');
+  assert.equal(BFCL_MULTI_TURN_ABSTAIN_TOOL_NAME, ASK_USER_TOOL_NAME);
+  assert.equal(BFCL_MULTI_TURN_ABSTAIN_TOOL, ASK_USER_TOOL, 'the harness reuses the product descriptor');
   assert.equal(Object.isFrozen(BFCL_MULTI_TURN_ABSTAIN_TOOL), true);
   assert.equal(isBfclAbstainCall({ name: 'operon_ask_user' }), true);
   assert.equal(isBfclAbstainCall({ name: 'pwd' }), false);
