@@ -325,7 +325,7 @@
       "max_agent_tokens": "512",
       "max_user_tokens": "200",
       "max_user_turns": "10",
-      "max_steps": "8"
+      "max_steps": "14"
     },
     "apibank.yml": {
       "limit": "8",
