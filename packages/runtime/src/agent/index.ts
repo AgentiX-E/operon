@@ -64,6 +64,10 @@ export {
   askUserRequestFromCall,
 } from './ask-tool.js';
 export type { AskUserToolContext, AskUserRequest } from './ask-tool.js';
+export {
+  OPERON_BUILTIN_TOOL_NAMES, OPERON_BUILTIN_TOOLS, createAskUserToolExecutor,
+} from './toolbox.js';
+export type { BuiltinToolCall, AskUserToolExecutorOptions } from './toolbox.js';
 export { presentationRows, presentationDigest, freeTextProblem } from '@agentix-e/operon-specs';
 export {
   toEvents, foldAgUiEvents, applyJsonPatch, forkViews, AguiError, AGUI_ERRORS, AGUI_NAMESPACE_LIMITS,

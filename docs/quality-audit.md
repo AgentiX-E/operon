@@ -1,0 +1,185 @@
+# Quality audit: why 1,000+ end-to-end cases missed a missing model tool
+
+**Date.** 2026-12-31 (Round 291)
+**Trigger.** Round 290 added `operon_ask_user` to the product only after a user
+pointed out that the product's AskUser contract had no model-facing tool at
+all. More than a thousand end-to-end cases and per-file coverage above 95% on
+every dimension passed throughout. A defect that a user found in one sentence
+and the suite could not find in a year is a defect in the suite.
+**Scope.** Product surface (`packages/*/src`, ten bins, examples) and the
+verification/evaluation stack. Every claim below is recomputable from the
+repository: `npm run check`, `node scripts/audit-wiring.mjs`,
+`node scripts/audit-capabilities.mjs`, and the counts quoted beside each item.
+
+---
+
+## 1. What the defect was
+
+AskUser existed as a **host-side durable contract**: `createAskEnvelope`,
+`validateAskEnvelope`, `answerAsk`, `AskSession`, exposed as `agent.ask`, with
+a playground panel and a gateway answer action. No **model-facing half**
+existed: `createToolLoop` offers exactly the `tools` a caller passes, and no
+product module ever passed an ask-the-user descriptor. A model could not ask.
+
+Round 289 then demonstrated the shape of the gap from the outside: the BFCL
+benchmark declared its own `operon_ask_user` descriptor to run an ablation,
+because the product did not have one. Round 290 moved the descriptor into the
+product and added the optional `metadata` carrier. That was half the fix; the
+other half — offer and execute — is §3 P0-1/P0-3.
+
+## 2. Why the suite could not see it
+
+Five mechanisms, in the order they matter. None of them is "not enough tests".
+
+### 2.1 The subject of the test was the implementation, not the promise
+
+The E2E suites import an exported function and assert its behaviour
+(`examples/host/test/user-stories-contracts-e2e.test.ts` calls
+`createAskEnvelope`/`answerAsk` directly). Coverage then reports `askuser.ts`
+at 100% on all four dimensions and the report reads "done". A capability that
+was never written has zero lines to cover, so it contributes zero to the
+denominator. **Coverage is structurally blind to omissions.**
+
+### 2.2 The test supplied the missing part itself
+
+`examples/host/test/tool-loop-e2e.test.ts` declares its own tool descriptor
+(`get_weather`) and passes it as `tools`. It proves the loop can offer a tool
+the test made up; it cannot observe that the product offers none. The same
+pattern repeats in every suite that builds its own table, port, adapter or
+fixture: the fixture stands in for the product, so a missing product piece is
+silently replaced by the test author's imagination.
+
+### 2.3 Every assertion is a positive assertion
+
+The suite answers "when X is called, does it return Y". There are almost no
+**existence** or **negative** assertions ("the offered tool list contains the
+product's question tool", "no shipped entry reaches the network without the
+egress port"). A gap is the absence of something; a test that only exercises
+what exists cannot fail on it.
+
+### 2.4 There is no assembly layer under test
+
+Between engine unit tests (they call engines directly) and E2E tests (they
+assemble a harness of their own) sits the layer that decides **what the
+product offers a model**. It had no contract and no test. `examples/host` is a
+gateway host; it wires storage, sessions, decisions and review, and never
+wires the agent tool loop at all (§3 P0-2). Nobody was asked to make the two
+halves meet, so nobody noticed they did not.
+
+### 2.5 The evaluation harness measured behaviour, not reachability
+
+BFCL measures whether a model can call tools; it does not ask whether Operon's
+own product offers the tool. Benchmark runs are not product tests, and the
+product tests do not run under a model. The two halves never compare notes.
+
+## 3. Product-surface findings
+
+Method: entry-reachability closure over the import graph from the ten bins,
+`examples/`, and `scripts/`; call-site census of every exported function and
+arrow-const outside its module, its barrel and the test tree; manual reading of
+the agent, compose, gateway, playground and node assembly paths. Counts are
+produced by `node scripts/audit-capabilities.mjs`.
+
+| # | Severity | Finding | Evidence |
+|---|---|---|---|
+| P0-1 | Critical | **AskUser had no model-facing path end to end.** Descriptor and `askUserRequestFromCall` existed but nothing executed the call, raised the envelope, waited for the answer and returned it as a tool result. Fixed this round by `createAskUserToolExecutor` + `OPERON_BUILTIN_TOOLS` + E2E. | §4 |
+| P0-2 | Critical | **`createToolLoop` has no production call site.** Round 277's product loop is called only from three test files; no benchmark, bin, host or route calls it. The product's "tool turn" is an API a library user may call, not a path a host takes. | baseline `unwired: createToolLoop`; `grep -rn createToolLoop packages/*/src examples/host/src` → definition + barrel only |
+| P0-3 | Critical | **No model tool catalog.** `ToolLoopOptions.tools` is `readonly unknown[]` with no product default. The set of tools the product offers is not enumerable, not diffable, not testable — the root cause of P0-1. New `OPERON_BUILTIN_TOOLS`, asserted by the capability gate. | §4; `scripts/audit-capabilities.mjs` catalog check |
+| P1-1 | High | **32 exported functions are never called by any producer** (list in `scripts/capability-baseline.json`). Notable: `runOpenWorkflowDocument` / `validateOpenWorkflowDocument` (OWS document entry point, tests only), `createAsyncWorkflowClient`, `createEgressFetch`, `createClusterBudgetPorts`, `printDefinition`, `createToolCallCompleter` (only tests use it — see P0-2), four oak kernel ports. Each is either an unwired capability or should stop being exported. | baseline `unwired` |
+| P1-2 | High | **Seven source modules are unreachable from every shipped entry**: `packages/browser/src/{agent,memory,memory-cortex,oak-cortex,transport}.ts`, `packages/browser/src/index.ts`, `packages/runtime/src/browser.ts`. `operon-browser` only probes the contract; the browser agent/memory capabilities have no product entry. | baseline `unreachable` |
+| P1-3 | High | **The example host never wires the agent engine.** `examples/host/src/assemble.ts` builds gateway, storage, sessions, decisions, drafts, review — no `createToolLoop`, no `createAgentHost`, no ask session. The only assembly users can copy is partial by construction. | `grep -n "agent" examples/host/src/assemble.ts` |
+| P1-4 | Medium | **Two AskUser error vocabularies.** `ASK_ERRORS` lives in `packages/specs` (closed, 9 codes) while `AskError` and its codes live in `runtime`; the skills bridge maps between them. The same pattern repeats for http/cluster/federation/node errors defined locally (457 codes outside specs vs 103 inside). Drift is currently prevented by review only. | `grep -c "'E_'" packages/specs/src/index.ts` |
+| P2-1 | Medium | **`gateway` intentionally carries no host wiring** (correct fail-closed design), but the repository then has no "reference assembly" that is complete enough to be the default. Assembly lives in `examples/host`, which is not part of any installed package. | `examples/host/src/assembly.ts` header |
+| P2-2 | Low | `check-imports` and `audit-wiring` enforce layer edges; nothing enforced **capability reachability** until this round's `audit-capabilities.mjs`. | `scripts/audit-wiring.mjs` |
+
+Reading of P0-2/P1-1: a product that ships engines and leaves assembly to
+callers is a legitimate design **if** the assembly contract is itself a
+product artifact (a default assembly plus a documented wiring recipe for each
+capability). It is not legitimate when the only assembly is a test harness.
+That is the structural difference between Round 290's AskUser miss and a
+release-ready product, and it is the thing to fix, not the single tool.
+
+## 4. What this round changed
+
+- `packages/runtime/src/agent/toolbox.ts` (new, exported from `agent`):
+  `OPERON_BUILTIN_TOOL_NAMES`, `OPERON_BUILTIN_TOOLS`,
+  `createAskUserToolExecutor({ ask, context? })`. One closed envelope per model
+  call; tool result `{ asked, questionId, answer }`; refusals before any
+  question is raised; contract in `docs/contracts.md` §30.
+- `packages/runtime/test/agent/toolbox.test.ts`: catalog, happy path, context
+  forwarding, default source, missing port, non-ask call, unanswered port,
+  port failure.
+- `examples/host/test/ask-user-tool-e2e.test.ts`: real HTTP `/chat/completions`
+  through `createToolCallCompleter` → `createToolLoop` → catalog →
+  `operon_ask_user` → envelope → host port → tool result → final answer.
+- `scripts/audit-capabilities.mjs` + `scripts/capability-baseline.json`,
+  wired into `npm run check` as a ratchet: a new unreachable module, a new
+  unwired export, a stale baseline entry, or a catalog drift fails the gate.
+
+## 5. What the test and evaluation stack is missing
+
+Ranked by expected defect-finding power per yuan. "Adopt" means it enters
+`npm run check` or a scheduled workflow.
+
+| Method | What it would have caught | Tool / source | Cost | Verdict |
+|---|---|---|---|---|
+| **Capability reachability gate** | P0-1, P0-3, P1-1, P1-2 | in-repo script (this round) | 0 | Adopt, in `check` |
+| **Mutation testing on wiring** | tests that pass when a wire is cut (2.2, 2.4) | Stryker Mutator (or a 200-line in-repo operator: delete one line of an assembly, assert the suite fails) | 0 (in-repo) / low | Adopt as weekly job + per-PR budget |
+| **Existence / catalog snapshot tests** | absence of a product surface (2.3) | in-repo: assert tool list, route list, error vocabularies, bin op list | 0 | Adopt, in `check` |
+| **Contract ↔ implementation diff** | P1-4; `docs/operon.openapi.yaml` vs gateway routes | JSON Schema 2020-12 meta-validation + the official JSON-Schema-Test-Suite for the schema engine | low | Q1 |
+| **Property-based tests** | envelope/patch/encoding round-trips, parser edge cases | fast-check (dev dep) or seeded in-repo generators | low | Q1 |
+| **Differential testing against upstream reference** | BFCL checker, MCP, Anthropic/OpenAI tool-schema rules | official `multi_turn_checker.py` + `ast_checker.py` (already vendored for BFCL evidence) | low | Adopt for benchmark code |
+| **Failure injection / chaos on ports** | a port that silently degrades instead of refusing | in-repo fault injector at the port boundary | low | Q1 |
+| **Multi-turn dialogue with a simulated user** | the AskUser gap in behaviour (a user asks an ambiguous task; right answer is a question) | **τ²-bench** (dual-control, user simulator), **τ-bench** | 1–2 sessions, CNY 40–80 | Adopt, S-series |
+| **Agent tool-use suites (product framing)** | tool offer/selection regressions | **BFCL v4** (in use), **ToolBench / APIBank** for API-skill import | existing + CNY 20–40 | Keep BFCL; add APIBank slice |
+| **Browser agents** | P1-2 browser module reachability | **WebArena / BrowserGym**, **OSWorld** slice | CNY 60–120 / session | Only after P1-2 wiring |
+| **Long-context memory** | RecSum gap (already S2) | **LongBench v2**, **LoCoMo** slice | CNY 40–80 | Fold into S2 |
+| **Standards conformance** | protocol drift | **MCP conformance suite**, OpenAI/Anthropic tool-schema rules, OpenAPI 3.1 validator | low | Adopt for the gateway |
+| **Fuzzing** | parser DoS, ReDoS recurrence | `fast-check` property fuzz on tool-call/envelope/JSON-path parsers, nightly | low | Q1 |
+
+The honest summary: the stack is **strong on behaviour and weak on
+existence**. Behaviour is covered by ~4,800 assertions and 95%+ per-file
+coverage; existence — "does the product actually offer / reach / execute the
+thing it documents" — was covered by nothing until this round. Reachability,
+catalog snapshots and mutation of the wiring are the three cheap fixes; τ²-bench
+and a user simulator are the expensive one that would have reproduced the
+AskUser gap as a failing task.
+
+## 6. Plan (parallel tracks, rounds, time, cost)
+
+Existing schedule: S9 (product maturity, zero LLM) → S4 (live value match) →
+S2 (RecSum) → S3 (web_search) → S6 (miss_param) → pre-release → npm last.
+The audit work is inserted as **S10 (quality system)**, parallel to S4/S2/S3
+because it needs no LLM budget.
+
+| Track | Round | Work | Wall time | CNY | Parallel with |
+|---|---|---|---|---|---|
+| **S10.1** | 291 | Audit report; catalog + AskUser executor; reachability/catalog gate in `check`; docs sync | 0.5 d | 0 | — (this round) |
+| **S10.2** | 292 | Reference assembly: wire `createToolLoop` + catalog + ask session into `examples/host` behind a documented `createAgentHostAssembly`; E2E with the model stub | 0.5 d | 0 | S4.1 (benchmark, parallel) |
+| **S10.3** | 293 | Triage the 32 unwired exports + 7 unreachable modules: wire each (bins/assembly) or delete the export; shrink baseline to near-empty; ratchet down | 1 d | 0 | S4.2 / S2.1 |
+| **S10.4** | 294 | Mutation job: in-repo wiring mutants (delete a wire, flip a check) + weekly CI job; target kill rate ≥80% on `examples/host` and `runtime/agent` | 0.5 d | 0 | any |
+| **S10.5** | 295 | Contract diff gate: JSON Schema 2020-12 meta-check for every `*_SCHEMA`, openapi ↔ gateway route manifest, error-vocabulary diff (specs vs package-local) | 0.5 d | 0 | any |
+| **S10.6** | 296 | Evaluation upgrade: τ²-bench (simulated user) slice + APIBank/API-skill slice; register in `benchmarks/runner-config.json`; cost guard | 1 d + 0.5 d run | 40–80 | S2/S3 runs |
+| **S10.7** | 297 | CI: add `audit-capabilities` to the required check list, mutation job weekly, nightly fuzz (fast-check) | 0.25 d | 0 | — |
+
+Total S10: ~3.5 working days of authoring + 0.5 day of benchmark runs, CNY
+40–80. Track S10.2–S10.5 can run in parallel with the LLM-bound S4/S2/S3
+rounds because they spend no tokens; only S10.6 consumes budget.
+
+Sequence with the existing plan (calendar days, one round per slot):
+
+| Day | Main track | Parallel S10 |
+|---|---|---|
+| D1 | S4.1 live value-match small sample (50 items, CNY 10–20) | S10.1 (done) |
+| D2 | S4.2 mechanism + paired 50–100 items (CNY 10–30) | S10.2 reference assembly |
+| D3 | S2.1 RecSum compression protocol 2 × 50 items (CNY 30–50) | S10.3 unwired triage |
+| D4 | S2.2 RecSum confirmation (CNY 30–70) | S10.4 mutation job |
+| D5 | S3.1 web_search query planning (CNY 25–45) | S10.5 contract diff |
+| D6 | S6.1 miss_param path consistency (CNY 15–40) | S10.6a τ²-bench harness |
+| D7 | Full BFCL v4 re-test (existing budget) | S10.6b τ² slice + S10.7 CI |
+| D8 | Docs, CI green, release readiness (npm last) | baseline burn-down |
+
+Risks: τ²-bench needs a user simulator (LLM cost per task); cap it at 30
+tasks × 1 model, CNY 40–80, pre-registered threshold (net +3 paired, exact
+McNemar p<0.05) like every other ablation. Mutation testing must stay under a
+time budget or it becomes the slowest job in CI: run weekly, not per push.

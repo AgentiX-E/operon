@@ -1,0 +1,48 @@
+{
+  "unreachable": [
+    "packages/browser/src/agent.ts",
+    "packages/browser/src/index.ts",
+    "packages/browser/src/memory-cortex.ts",
+    "packages/browser/src/memory.ts",
+    "packages/browser/src/oak-cortex.ts",
+    "packages/browser/src/transport.ts",
+    "packages/runtime/src/browser.ts"
+  ],
+  "unwired": [
+    "assertGraphGate",
+    "assertKnownOperator",
+    "candidateFromResource",
+    "createAskUserToolExecutor",
+    "createAsyncWorkflowClient",
+    "createBrowserOakKernelPort",
+    "createClusterBudgetPorts",
+    "createClusterOakKernelPort",
+    "createEgressFetch",
+    "createFederationOakKernelPort",
+    "createNodeOakKernelPort",
+    "createToolCallCompleter",
+    "createToolLoop",
+    "encodeCounterSeries",
+    "encodeHistogramSeries",
+    "filterRowsByGate",
+    "findBrowserNodes",
+    "forkViews",
+    "induceVariants",
+    "isBooleanProperty",
+    "nextScheduledRunAt",
+    "normalizeLearningDistillInput",
+    "normalizeLearningRecallQuery",
+    "normalizeLearningRecordInput",
+    "printDefinition",
+    "projectOntologyDocument",
+    "redactionComplete",
+    "runOpenWorkflowDocument",
+    "scheduledWorkflowInput",
+    "stableSortBy",
+    "toArazzo",
+    "validateOpenWorkflowDocument"
+  ],
+  "catalog": [
+    "operon_ask_user"
+  ]
+}
