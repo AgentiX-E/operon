@@ -814,3 +814,24 @@ then E2E toward 2,000 cases and the S4.1/S2.1/S3.1/S6.1 main track.
 **Round 301 补记（付费读数：APIBank 8 对话与 τ² 转人工复派，run `52986729844` / `52987000394`，commit `0ed5577a`）。** APIBank：先在 workflow 内完成钉定复核与 31 对话 / 58 次金标重放（0 错误），随后 `deepseek-chat` 温度 0 跑 8 段 level 轮询对话（`--limit 8`）：`status: completed`，`solved` **1/8**、`meanReward` **0.125**、`expectedCalls` 17 / `matchedCalls` 6 / `extraCalls` 12、`callAccuracy` **0.3529**；用量 43 请求 / 105,385 tokens（19 次工具调用，0 重试 0 限流，预算 120 / 200,000，≈¥0.2）。失败分析（均为真实信号，非 harness 缺陷）：(a) 两段对话（`AddAgenda-level-1-2`、`AddAgenda-AddMeeting-GetUserToken-level-2-4`）零工具调用——金标假定隐藏账户（`foo/bar`、`JohnDoe/pass123`），用户回合从未给出凭据，属于上游数据的信息缺口；(b) 两段日期接地失败——agent 以环境 `GetToday`（2023-03-31）为准，忽略用户在对话中声明的日期（`2021-10-13`、`2022-05-10`）；(c) 一段把「提前 10 分钟提醒」选成 `AddReminder` 而金标是 `AddAlarm`，且 content 少了地点；(d) 一段地点大小写 `conference room` vs 金标 `Conference room`，评分按上游严格字符串比较判负；(e) 唯一解出的 `AddAlarm-GetReminder-ModifyAgenda-GetUserToken-level-2-1` 命中 2/2，另有 2 次多余调用（`GetToday`、`QueryAlarm`）。报告归档 `benchmarks/evidence/apibank-8-deepseek-20261231.json`（SHA-256 `0df3fd69…`）。
 
 τ²（转人工早停修复后同 6 任务 `0,1,3,10,2,7`，`deepseek-chat` 温度 0）：`meanReward` **0.6667**（4/6 解出），DB 5/6、动作 12/12、沟通 1/2，与上一轮持平；任务 3 现在 3 个回合即在 `transfer_to_human_agents` 后结束（此前 10 回合被 `maxUserTurns` 截断）；用量从 102 请求 / 498,180 tokens 降至 **87 请求 / 455,037 tokens**（agent 53 请求 / 425,488 tokens / 48 次工具调用；user 34 请求 / 29,549 tokens），0 重试 0 限流。报告归档 `benchmarks/evidence/tau2-airline-6-r2-deepseek-20261231.json`（SHA-256 `175431e9…`）。
+
+## Round 302: grounding rules for the two dual-control harnesses (benchmark)
+
+**Why.** The round 301 paid readings exposed two harness-level agent-prompt
+gaps: APIBank dialogues failed on date grounding (the agent trusted the fixed
+`GetToday` over dates the user stated) and on invented credentials, and tau2
+task 7 failed the `communicate_info` check because the agent listed component
+prices without summing them.
+
+**Changed (benchmark side only).** `buildApiBankAgentSystemPrompt` now states
+that a user-stated date wins over `GetToday`, that usernames and passwords are
+never guessed (the agent asks for missing credentials), and that user-specified
+values keep the user's wording and capitalization. `buildTau2AgentSystemPrompt`
+adds one rule: when the user asks for a total, sum or combined figure, compute
+it from the tool results and state the exact number. Tests assert the new
+rules in `benchmarks/apibank/test/runner.test.ts` and
+`benchmarks/tau2/test/runner.test.ts` (32 and 48 cases).
+
+**Verification.** `npm run coverage`: 408 source files at ≥95% on every
+dimension (`apibank/runner` 98.00 branch, `tau2/runner` 97.87 branch). The
+paid re-runs use the same slices and prompts are the only changed variable.

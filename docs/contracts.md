@@ -707,3 +707,10 @@ Round 301 adds `benchmarks/apibank`, a benchmark-side slice of
   dispatch-only (seven pinned inputs, pinned retry env), sparse-checks out the
   pinned upstream directory, verifies then runs, and is registered in
   `benchmarks/runner-config.json`.
+
+**Round 302 note.** The API-Bank harness agent prompt states the grounding
+rules the dialogue protocol depends on: a date the user states wins over
+`GetToday`, credentials are never guessed (the agent asks), and user-specified
+values are passed through with the user's wording and capitalization. The
+tau2 harness prompt adds one policy-consistent rule: compute and state the
+exact figure when the user asks for a total.

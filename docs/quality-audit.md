@@ -519,3 +519,15 @@ at ≥95% on every dimension. Paid dispatch happens on the GitHub runner only; n
 npm publish; no SOTA claim.
 
 **第 301 轮补记（付费读数，run `52986729844` / `52987000394`，commit `0ed5577a`）**：APIBank 8 段对话（level 轮询，`deepseek-chat` 温度 0）`solved` 1/8、`meanReward` 0.125、调用命中 6/17、额外调用 12、`callAccuracy` 0.3529，用量 43 请求 / 105,385 tokens；失败可归为上游信息缺口（隐藏账户凭据）、日期接地失败（信 `GetToday` 而非用户声明日期）、工具选择（`AddReminder` vs `AddAlarm`）与严格字符串（地点大小写）。τ² 同 6 任务复派：`meanReward` 0.6667 不变，任务 3 在转人工后 3 回合结束，用量 102→87 请求、498,180→455,037 tokens。两份报告归档于 `benchmarks/evidence/`（`apibank-8-deepseek-20261231.json`、`tau2-airline-6-r2-deepseek-20261231.json`）。校准切片读数，不宣称 SOTA。
+
+## 15. Round 302: grounding rules for APIBank and tau2, larger slices
+
+The round 301 readings traced two failures to the harness prompt rather than to
+the environment or scoring. `buildApiBankAgentSystemPrompt` now makes a
+user-stated date win over `GetToday`, forbids guessing credentials and asks the
+agent to preserve the user's wording and capitalization for values it passes to
+tools; `buildTau2AgentSystemPrompt` adds a single rule that a requested total
+must be computed and stated exactly. No product code changed; both harness
+suites assert the new rules (32 and 48 cases) and coverage stays at 408 source
+files ≥95% on every dimension. Paid re-runs on the same slices isolate the
+prompt change.

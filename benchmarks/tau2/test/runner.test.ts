@@ -116,6 +116,7 @@ const baseOptions = (
 
 test('the agent system prompt carries the policy and the tool catalogue', () => {
   const prompt = buildTau2AgentSystemPrompt('POLICY TEXT', catalog);
+  assert.match(prompt, /state the exact number in your reply/);
   assert.match(prompt, /<policy>\nPOLICY TEXT\n<\/policy>/);
   assert.match(prompt, /- cancel_reservation: Cancel the whole reservation\./);
   assert.match(prompt, /- get_user_details: Get a user\./);
