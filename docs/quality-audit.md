@@ -531,3 +531,5 @@ must be computed and stated exactly. No product code changed; both harness
 suites assert the new rules (32 and 48 cases) and coverage stays at 408 source
 files ≥95% on every dimension. Paid re-runs on the same slices isolate the
 prompt change.
+
+**第 302 轮补记（付费读数，run `52991518134` / `52992026429` / `52991533236`）**：APIBank 同 8 对话复测 `meanReward` 0.125→**0.25**、`callAccuracy` 0.3529→**0.4118**（日期优先修复 1 例、不猜凭据生效；原样措辞规则带入冠词有副作用）；全切片 31 对话 `solved` 19/31 = **0.6129**、调用命中 41/58 = **0.7069**（level-1 17/23，level-2 2/8），用量 165 请求 / 420,390 tokens。τ² 10 任务 `meanReward` **0.80**（8/10），DB 9/10、动作 19/19、沟通 2/3，用量 134 请求 / 667,714 tokens。三份报告归档 `benchmarks/evidence/`（`67bcc003…`、`dc986c16…`、`8609f4ce…`）。校准切片读数，不宣称 SOTA。

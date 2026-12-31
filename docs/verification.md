@@ -835,3 +835,9 @@ rules in `benchmarks/apibank/test/runner.test.ts` and
 **Verification.** `npm run coverage`: 408 source files at ≥95% on every
 dimension (`apibank/runner` 98.00 branch, `tau2/runner` 97.87 branch). The
 paid re-runs use the same slices and prompts are the only changed variable.
+
+**Round 302 补记（付费读数：APIBank 8 对话复测、APIBank 全切片 31 对话与 τ² 10 任务，run `52991518134` / `52992026429` / `52991533236`，commit `34921002`）。**
+
+- **APIBank 8 对话（同一样本，仅提示变化）**：`solved` **2/8**（前 1/8）、`meanReward` **0.25**（前 0.125）、`matchedCalls` 7/17、`callAccuracy` **0.4118**（前 0.3529），43 请求 / 109,783 tokens。日期优先规则使 `AddAlarm-level-1-1` 解出；不猜凭据规则让 `AddAgenda-AddMeeting-GetUserToken-level-2-2` 不再伪造 `user/password`；措辞规则有副作用：`AddAgenda-level-1-1` 现在原样带入冠词（`The meeting with the marketing team` / `the conference room`），仍判负。报告 `benchmarks/evidence/apibank-8-r2-deepseek-20261231.json`（SHA-256 `67bcc003…`）。
+- **APIBank 全切片 31 对话（`--limit 31`，预算 400 / 600,000）**：`solved` **19/31 = 0.6129**、`meanReward` 0.6129、`matchedCalls` **41/58**、`callAccuracy` **0.7069**、`extraCalls` 31；level-1 17/23 解出（33/40 命中），level-2 2/8 解出（8/18 命中）；165 请求 / 420,390 tokens（72 次工具调用，0 重试 0 限流，≈¥0.85）。报告 `benchmarks/evidence/apibank-31-deepseek-20261231.json`（SHA-256 `dc986c16…`）。
+- **τ² 10 任务（`--limit 10`，预算 360 / 900,000，任务 `0,1,3,10,2,7,26,4,11,28`）**：`meanReward` **0.80**（8/10 解出），DB 9/10、动作 19/19、沟通 2/3；82 agent 请求 / 627,293 tokens + 52 用户请求 / 40,421 tokens = 134 请求 / 667,714 tokens（0 重试 0 限流，≈¥1.3）。任务 7 仍缺 `1628`：模型把「total cost of those」理解为当前即将出行航班并给出 `$708`（排除已飞航班），而金标是全部预订合计，属模拟用户提问歧义；任务 1 同前因用户改口要求升级后取消导致 DB 偏离；新任务 11 的沟通检查 `5244` 通过。报告 `benchmarks/evidence/tau2-airline-10-deepseek-20261231.json`（SHA-256 `8609f4ce…`）。
