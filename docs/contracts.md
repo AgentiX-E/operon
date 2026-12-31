@@ -726,3 +726,14 @@ rewrites recorded calls; the rules only describe how a dialogue should be read.
 **Round 303 ablation note.** A rule forcing full datetimes for query/delete
 arguments was measured on the same 31 dialogues (23/31 vs 24/31) and reverted;
 the Round 303 note above is the harness baseline.
+
+**Round 304 note.** The API-Bank harness prompt additionally grounds two
+argument shapes the frozen dialogues rely on: a delete call reuses the time the
+user stated (never a date-only value read back from a query tool), and an
+agenda reminder is scheduled with `AddAgenda` plus `AddAlarm` rather than
+`AddReminder`. A follow-up variant that also forbade `00:00:00` and required
+dropping articles inside the phrase was measured at the same 24/31 dialogues
+and reverted; the Round 304 additions above stay as the harness baseline. The
+browser WebDriver E2E harness widens its runtime action budget to 60 s and its
+journey test budget to 180 s so a cold driver session open on a shared runner
+is not mistaken for a browser regression.

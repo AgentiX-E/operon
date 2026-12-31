@@ -898,3 +898,51 @@ regressed to a `GetToday`-derived date. The rule is rejected on evidence and the
 commit is reverted (`fb3164e`); the v2 prompt remains the harness baseline.
 Report `benchmarks/evidence/apibank-31-r3-rejected-deepseek-20261231.json`
 (SHA-256 `380e8cfb7eafa38dd98fa0d02b978a5f076eb3265f269821ba038d36da20d654`).
+
+## Round 304: CI WebDriver root cause, APIBank prompt ablations, and the tau2 40-task slice
+
+**Why.** The single failed CI run (`52995197308`, commit `0c1b894a`) was never
+explained, APIBank sat at 24/31 with two residual delete misses, and the tau2
+reading rested on 20 tasks.
+
+**Product fix (CI root cause).** The failing `packages` job log names one test:
+`real WebDriver E2E: an msedgedriver-launched Microsoft Edge runs the full
+action set` failed with `browser open timed out after 25000 ms`. The runtime
+open call was bounded by the test's 25-second `actionTimeoutMs` while a cold
+msedgedriver session open on a shared runner exceeds it; the driver launch and
+command budget (45 s) was already widened in an earlier round. The test fixture
+now uses a 60-second runtime action budget inside a 180-second journey test.
+CI run `52998081418` on that commit (`e9f95a60`) is green, and the follow-up
+commit (`82c47b00`) is green as well.
+
+**APIBank prompt grounding (kept and reverted).** Adding two rules — a delete
+time comes from the user's stated time rather than a query result, and an agenda
+reminder uses `AddAlarm` — produced 24/31 solved, 46/58 matched calls, 24 extra
+calls, 159 requests / 430,664 tokens (run `52998105449`). A stricter variant
+that also forbade inventing `00:00:00` and required dropping articles inside the
+title phrase scored the same 24/31 and 46/58 with 24 extra calls, 159 requests /
+434,773 tokens (run `52998691118`) and introduced empty query arguments on one
+dialogue, so it was reverted (`2aa676b`). The residual misses stay dominated by
+four credential-gap dialogues and single-dialogue content/lookup variance.
+Reports: `benchmarks/evidence/apibank-31-r3-eq-deepseek-20261231.json`
+(SHA-256 `9b83a33b…`) and
+`benchmarks/evidence/apibank-31-r4-reverted-deepseek-20261231.json`
+(SHA-256 `14651a0f…`).
+
+**tau2 40-task slice.** The first 40 airline tasks score `meanReward` **0.75**
+(30/40), DB 30/40, actions 67/82, communicate 8/10, 619 requests (agent 380 +
+user 239) / 3,424,460 tokens, 0 retries (run `52998762130`, commit `0072c5a6`).
+The 40-task mean matches the 20-task 0.75, so the slice reading is stable.
+Failures: tasks 1 and 10 are policy-refusal tasks where the agent over-acts and
+mutates the DB; task 7 misses the `1628` figure; tasks 14/23/29/35/37 miss
+booking/update actions; task 21 misses a baggage update; task 33 misses a
+flight search and updates. Report:
+`benchmarks/evidence/tau2-airline-40-deepseek-20270101.json` (SHA-256
+`60724fa8…`).
+
+**Verification and state.** User-story E2E suites are 2,079 cases across the
+eighteen files the `user-stories-e2e` workflow runs (already at the 2,000
+floor). `operon` has no open issues, PRs, CodeQL or Dependabot alerts;
+`operon-docs` keeps #6–#9 open. No npm publish; no SOTA claim (tau2 0.75 vs
+public 87.9% overall / 88% airline / 83.5% best DeepSeek; APIBank slice not
+directly comparable). Rough paid cost this round ≈ CN¥6.
