@@ -66,7 +66,7 @@
       "evidence": "benchmarks/evidence/bfcl-agentic-rec-sum-managed-deepseek-20261230.json"
     },
     "memory_rec_sum_cortex_ledger": {
-      "promptSha256": "1a90510d0a0da1d5a601b15211b6d1b877e4bb1cf390b5cd93f63bf8aaac81ee",
+      "promptSha256": "4f262829cdfc33c0a2c0ed9d83d9569afdfa5b7d7a99188fc8dd5b9bf41abe72",
       "evidence": "benchmarks/evidence/bfcl-agentic-rec-sum-cortex-ledger-deepseek-20261231.json"
     }
   },

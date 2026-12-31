@@ -265,13 +265,13 @@ export const BFCL_MEMORY_REC_SUM_MANAGED_PROMPT = 'Memory protocol for the recur
 
 /**
  * Protocol for the recursive-summarization backend with the host-side cortex
- * fact ledger (`recSumCortexLedger`): the host records every message verbatim
- * and answers `memory_retrieve` with a query-conditioned view (current fact
- * table plus relevant verbatim quotes) built from a hard-budgeted ledger.
+ * fact ledger (`recSumCortexLedger`): the host records every user message
+ * verbatim and answers `memory_retrieve` with a query-conditioned view (current
+ * fact table plus relevant verbatim quotes) built from a hard-budgeted ledger.
  */
 export const BFCL_MEMORY_REC_SUM_CORTEX_LEDGER_PROMPT = 'Memory protocol for the recursive-summarization memory backend (host fact ledger; follow strictly):\n'
   + '1. The host owns and maintains your one persistent memory (at most 10000 characters). It '
-  + 'records every message you receive verbatim, de-duplicates it and keeps a current fact table '
+  + 'records every message the user sends verbatim, de-duplicates it and keeps a current fact table '
   + 'plus the original sentences. memory_append, memory_update, memory_replace and memory_clear are '
   + 'acknowledged without changing the memory; do not call them.\n'
   + '2. Before answering a question about the user, call memory_retrieve() once. It returns the '
@@ -1409,7 +1409,6 @@ async function runEpisode(
       const step = recordedStep(calls, content);
       steps.push(step);
       messages.push(assistantMessage(calls, content, reasoningContent, config.replayReasoning));
-      if (recSumLedger !== null && content !== null) recSumLedger.absorb(content, 'assistant');
       if (calls.length === 0 && leakRetries < 1 && content !== null && looksLikeToolCallLeak(content)) {
         leakRetries += 1;
         count += 1;
