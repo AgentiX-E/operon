@@ -55,7 +55,7 @@ export interface StaffProxyObservabilityPort {
 }
 
 // Mirrors the closed snapshot validator in Playground. Both copies are
-// checked against each other by packages/skills/test/apiskill-observability.
+// checked against each other by packages/runtime/test/apiskill-observability.
 const SECRET_SHAPED = /(bearer\s|basic\s|github_pat_|ghp_|gho_|sk-|xox[bap]-|ey[A-Za-z0-9_-]{10,}\.)/i;
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 const HEX64 = /^[0-9a-f]{64}$/;

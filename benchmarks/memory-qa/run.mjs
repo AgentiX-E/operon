@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   createChatClient, createEmbeddingClient, createRequestGovernor,
-} from '../../packages/skills/dist/index.js';
+} from '../../packages/runtime/dist/skills/index.js';
 import {
   MEMORY_QA_JUDGE_AUDIT_PROBES, MEMORY_QA_SOURCES, createMemoryQaEmbeddingCache, parseJsonText,
   parseLocomo, parseLongMemEval, runMemoryQa, verifySourceBytes,

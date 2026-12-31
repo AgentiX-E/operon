@@ -37,7 +37,7 @@ function resolveOperonRoot() {
   const candidates = [process.env.OPERON_ROOT, REPO_ROOT].filter(Boolean);
   return candidates.find((root) => {
     try {
-      return fs.statSync(path.join(root, 'packages', 'skills', 'dist', 'index.js')).isFile();
+      return fs.statSync(path.join(root, 'packages', 'runtime', 'dist', 'skills', 'index.js')).isFile();
     } catch {
       return false;
     }
@@ -78,7 +78,7 @@ async function main() {
   }
   const operonRoot = resolveOperonRoot();
   if (operonRoot === null) throw new Error('no Operon package checkout found; set OPERON_ROOT');
-  const pkg = await import(pathToFileURL(path.join(operonRoot, 'packages', 'skills', 'dist', 'index.js')).href);
+  const pkg = await import(pathToFileURL(path.join(operonRoot, 'packages', 'runtime', 'dist', 'skills', 'index.js')).href);
   const bench = await import(pathToFileURL(path.join(operonRoot, 'benchmarks', 'restbench', 'dist', 'index.js')).href);
 
   // Verify pinned dataset bytes before selecting tasks.
