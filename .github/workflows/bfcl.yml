@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       categories:
-        description: 'Comma-separated BFCL categories (non-live + live single-turn)'
+        description: 'Comma-separated BFCL categories (non-live incl. simple_python/simple_java/simple_javascript + live single-turn)'
         required: false
         default: 'live_simple,live_multiple,live_parallel,live_parallel_multiple,live_relevance,live_irrelevance'
         type: string
@@ -101,10 +101,10 @@ jobs:
           dir="$RUNNER_TEMP/bfcl"
           mkdir -p "$dir/possible_answer"
           base="https://raw.githubusercontent.com/ShishirPatil/gorilla/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/berkeley-function-call-leaderboard/bfcl_eval/data"
-          for file in BFCL_v4_simple_python.json BFCL_v4_multiple.json BFCL_v4_parallel.json BFCL_v4_parallel_multiple.json BFCL_v4_irrelevance.json BFCL_v4_live_simple.json BFCL_v4_live_multiple.json BFCL_v4_live_parallel.json BFCL_v4_live_parallel_multiple.json BFCL_v4_live_relevance.json BFCL_v4_live_irrelevance.json BFCL_v4_format_sensitivity.json; do
+          for file in BFCL_v4_simple_python.json BFCL_v4_simple_java.json BFCL_v4_simple_javascript.json BFCL_v4_multiple.json BFCL_v4_parallel.json BFCL_v4_parallel_multiple.json BFCL_v4_irrelevance.json BFCL_v4_live_simple.json BFCL_v4_live_multiple.json BFCL_v4_live_parallel.json BFCL_v4_live_parallel_multiple.json BFCL_v4_live_relevance.json BFCL_v4_live_irrelevance.json BFCL_v4_format_sensitivity.json; do
             curl -fsSL --retry 3 -o "$dir/$file" "$base/$file"
           done
-          for file in BFCL_v4_simple_python.json BFCL_v4_multiple.json BFCL_v4_parallel.json BFCL_v4_parallel_multiple.json BFCL_v4_live_simple.json BFCL_v4_live_multiple.json BFCL_v4_live_parallel.json BFCL_v4_live_parallel_multiple.json; do
+          for file in BFCL_v4_simple_python.json BFCL_v4_simple_java.json BFCL_v4_simple_javascript.json BFCL_v4_multiple.json BFCL_v4_parallel.json BFCL_v4_parallel_multiple.json BFCL_v4_live_simple.json BFCL_v4_live_multiple.json BFCL_v4_live_parallel.json BFCL_v4_live_parallel_multiple.json; do
             curl -fsSL --retry 3 -o "$dir/possible_answer/$file" "$base/possible_answer/$file"
           done
           cat > "$dir/SHA256SUMS" <<'SUMS'
@@ -120,6 +120,8 @@ jobs:
           19f51a82eff42e5d62541aa500115a056eb78f437c2ba1f10415fd7c8e5dda84  BFCL_v4_parallel.json
           8863ea8433239f55c5f016154cf0830853c89f693c6ea270396a2fa121960579  BFCL_v4_parallel_multiple.json
           82dd63ba502eb2520c6b5d1d9a5c4b590e03ff261565175561f6228a367d1991  BFCL_v4_simple_python.json
+          13d2303a125b08754f0e41995b9273b5005fa8ed8ebfaa24ef53b4d83c4b5c6e  BFCL_v4_simple_java.json
+          329e67fedf79a6243d93dbda4b388d12bd2d31f1f2163d92cb6ef676d1764f44  BFCL_v4_simple_javascript.json
           97e90d59c5bd76c55a2920ce93e5566e9046307d3f558578f085f9d3a56c3084  possible_answer/BFCL_v4_live_multiple.json
           8a9f189ff0e832ebbbbdade1fd95a7dbcc67406e9177df3f0aad76f59ab00350  possible_answer/BFCL_v4_live_parallel.json
           f5b5f360556c5feb51db46fb9f56ee4b304f4b45b161599bbb14161c98a2873f  possible_answer/BFCL_v4_live_parallel_multiple.json
@@ -128,6 +130,8 @@ jobs:
           8a6aa19c1adddc6a5a2f7e40f9dbf30cc7e95815e7b830c90589ab318229e0f0  possible_answer/BFCL_v4_parallel.json
           5ebf24f458c1f16300c05505d83d6f0a1b68b79be273a033febd0d4f840507e3  possible_answer/BFCL_v4_parallel_multiple.json
           90cd5bc653690ee8e459b5b3f3fc9458606f7f3fcbf795bb51b7dc581f8c86dc  possible_answer/BFCL_v4_simple_python.json
+          78f25616084044fa05bbfcee68e03f6ececb222bdd5cb3b7783a675fb3366e35  possible_answer/BFCL_v4_simple_java.json
+          e2f9f2e51d88e0c8056ffbf1a3dd3d02eb032532d2b5d98c9cc9003385bdd56b  possible_answer/BFCL_v4_simple_javascript.json
           SUMS
           (cd "$dir" && sha256sum -c SHA256SUMS)
 

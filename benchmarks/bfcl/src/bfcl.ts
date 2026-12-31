@@ -32,14 +32,30 @@
 // not a harness crash.
 
 import { inputError, isObject } from './support.js';
+import {
+  BFCL_NESTED_CONVERSION_TYPES, JAVA_TYPE_CONVERSION, JS_TYPE_CONVERSION, javaTypeConverter, jsTypeConverter,
+} from './bfcl-type-converters.js';
 import type { BfclCategory, BfclEvaluation } from './types.js';
 
 export const BFCL_EVALUATOR_SCHEMA = 'operon.apiskill.bfcl/v1';
 export const BFCL_CATEGORIES: readonly BfclCategory[] = Object.freeze([
-  'simple_python', 'multiple', 'parallel', 'parallel_multiple', 'irrelevance',
+  'simple_python', 'simple_java', 'simple_javascript', 'multiple', 'parallel', 'parallel_multiple', 'irrelevance',
   'live_simple', 'live_multiple', 'live_parallel', 'live_parallel_multiple',
   'live_relevance', 'live_irrelevance',
 ]);
+
+/** Language whose argument strings a category's evaluator converts. */
+type BfclLanguage = 'python' | 'java' | 'javascript';
+
+const NEUTRAL_BY_CLASS: Readonly<Record<string, string>> = Object.freeze({
+  int: 'integer', float: 'float', bool: 'boolean', str: 'string', list: 'array', dict: 'dict',
+});
+
+function languageOf(category: BfclCategory): BfclLanguage {
+  if (category === 'simple_java') return 'java';
+  if (category === 'simple_javascript') return 'javascript';
+  return 'python';
+}
 
 const PY_TYPE: Readonly<Record<string, string>> = Object.freeze({
   string: 'str', integer: 'int', float: 'float', boolean: 'bool', bool: 'bool',
@@ -263,6 +279,7 @@ interface NormalizedBfclCall {
 
 interface BfclCheckOptions {
   convertDots: boolean;
+  language?: BfclLanguage;
 }
 
 function simpleFunctionChecker(
@@ -299,45 +316,92 @@ function simpleFunctionChecker(
     }
     const detail = paramDetails[param];
     const expectedType = isObject(detail) && typeof detail.type === 'string' ? detail.type : null;
-    if (expectedType === null || !hasOwn(PY_TYPE, expectedType)) {
-      return fail('type_error:simple', `Unsupported parameter type for '${param}'.`);
-    }
-    let nestedType: string | null = null;
-    if (expectedType === 'array' || expectedType === 'tuple') {
-      const items = isObject(detail) && isObject(detail.items) ? detail.items : null;
-      if (items === null || typeof items.type !== 'string' || !hasOwn(PY_TYPE, items.type)) {
-        return fail('type_error:nested', `Missing nested item type for '${param}'.`);
+    const language = options.language ?? 'python';
+    let value: unknown = rawValue;
+    let expectedClass: string;
+    let nestedClass: string | null = null;
+    let neutralType: string;
+    let nestedNeutral: string | null = null;
+    let allowIntAsFloat = false;
+    if (language === 'python') {
+      if (expectedType === null || !hasOwn(PY_TYPE, expectedType)) {
+        return fail('type_error:simple', `Unsupported parameter type for '${param}'.`);
       }
-      nestedType = items.type;
+      expectedClass = PY_TYPE[expectedType]!;
+      neutralType = expectedType;
+      if (expectedType === 'array' || expectedType === 'tuple') {
+        const items = isObject(detail) && isObject(detail.items) ? detail.items : null;
+        if (items === null || typeof items.type !== 'string' || !hasOwn(PY_TYPE, items.type)) {
+          return fail('type_error:nested', `Missing nested item type for '${param}'.`);
+        }
+        nestedNeutral = items.type;
+        nestedClass = PY_TYPE[items.type]!;
+      }
+      // Python auto-converts a top-level int to float for an expected float;
+      // nested item checks do not apply that conversion.
+      allowIntAsFloat = expectedType === 'float';
+    } else {
+      const errorType = language === 'java' ? 'type_error:java' : 'type_error:js';
+      const table = language === 'java' ? JAVA_TYPE_CONVERSION : JS_TYPE_CONVERSION;
+      if (expectedType === null || !hasOwn(table, expectedType)) {
+        return fail(errorType, `Unsupported parameter type for '${param}'.`);
+      }
+      if (typeof rawValue !== 'string') {
+        return fail(errorType, `Incorrect type for parameter '${param}'. Expected type String.`);
+      }
+      const classOf = (name: string): string | null => {
+        if (!hasOwn(table, name)) return null;
+        const cls = table[name]!;
+        return cls === 'set' ? null : cls;
+      };
+      const resolvedClass = classOf(expectedType);
+      if (resolvedClass === null) return fail(errorType, `Unsupported parameter type for '${param}'.`);
+      expectedClass = resolvedClass;
+      let nestedName: string | null = null;
+      if (BFCL_NESTED_CONVERSION_TYPES.includes(expectedType)) {
+        const items = isObject(detail) && isObject(detail.items) ? detail.items : null;
+        if (items === null || typeof items.type !== 'string' || !hasOwn(table, items.type)) {
+          return fail('type_error:nested', `Missing nested item type for '${param}'.`);
+        }
+        nestedName = items.type;
+        nestedClass = classOf(nestedName);
+        if (nestedClass === null) return fail(errorType, `Unsupported nested type for '${param}'.`);
+      }
+      neutralType = NEUTRAL_BY_CLASS[expectedClass]!;
+      nestedNeutral = nestedClass === null ? null : NEUTRAL_BY_CLASS[nestedClass]!;
+      try {
+        value = language === 'java'
+          ? javaTypeConverter(rawValue, expectedType, nestedName)
+          : jsTypeConverter(rawValue, expectedType, nestedName);
+      } catch {
+        return fail(errorType, `Unsupported parameter type for '${param}'.`);
+      }
     }
-    // Python auto-converts a top-level int to float for an expected float;
-    // nested item checks do not apply that conversion.
-    const typeResult = typeChecker(param, rawValue, paramSpec[param], expectedType, nestedType, expectedType === 'float');
+    const typeResult = typeChecker(param, value, paramSpec[param], neutralType, nestedNeutral, allowIntAsFloat);
     if (!typeResult.valid) return fail(typeResult.errorType, ...typeResult.errors);
     if (!typeResult.isVariable) {
-      const expectedClass = PY_TYPE[expectedType];
       if (expectedClass === 'dict') {
-        const result = dictChecker(param, rawValue, paramSpec[param]);
+        const result = dictChecker(param, value, paramSpec[param]);
         if (!result.valid) return result;
         continue;
       }
-      if (expectedClass === 'list' && nestedType !== null && PY_TYPE[nestedType] === 'dict') {
-        const result = listDictChecker(param, rawValue, paramSpec[param]);
+      if (expectedClass === 'list' && nestedClass === 'dict') {
+        const result = listDictChecker(param, value, paramSpec[param]);
         if (!result.valid) return result;
         continue;
       }
       if (expectedClass === 'str') {
-        const result = stringChecker(param, rawValue, paramSpec[param]);
+        const result = stringChecker(param, value, paramSpec[param]);
         if (!result.valid) return result;
         continue;
       }
       if (expectedClass === 'list') {
-        const result = listChecker(param, rawValue, paramSpec[param]);
+        const result = listChecker(param, value, paramSpec[param]);
         if (!result.valid) return result;
         continue;
       }
     }
-    if (!pyIn(paramSpec[param], rawValue)) {
+    if (!pyIn(paramSpec[param], value)) {
       return fail('value_error:others', `Invalid value for parameter '${param}'.`);
     }
   }
@@ -457,7 +521,7 @@ export function evaluateBfclResponse(input: unknown): BfclEvaluation {
       : fail('relevance_error:decoder_failed', 'No function call was produced.');
   }
   if (malformed.length > 0) return fail('tool_call:malformed_arguments', malformed[0]!);
-  const rules: BfclCheckOptions = { convertDots };
+  const rules: BfclCheckOptions = { convertDots, language: languageOf(category) };
   if (category.includes('parallel')) return parallelNoOrder(functionList, normalized, answerList, rules);
   if (category.includes('multiple')) {
     if (normalized.length !== answerList.length) {

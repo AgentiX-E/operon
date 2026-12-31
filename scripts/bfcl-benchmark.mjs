@@ -27,6 +27,8 @@ const option = (name, fallback = null) => {
 
 const DATASET = {
   simple_python: { file: 'BFCL_v4_simple_python.json', answers: 'possible_answer/BFCL_v4_simple_python.json', count: 400 },
+  simple_java: { file: 'BFCL_v4_simple_java.json', answers: 'possible_answer/BFCL_v4_simple_java.json', count: 100 },
+  simple_javascript: { file: 'BFCL_v4_simple_javascript.json', answers: 'possible_answer/BFCL_v4_simple_javascript.json', count: 50 },
   multiple: { file: 'BFCL_v4_multiple.json', answers: 'possible_answer/BFCL_v4_multiple.json', count: 200 },
   parallel: { file: 'BFCL_v4_parallel.json', answers: 'possible_answer/BFCL_v4_parallel.json', count: 200 },
   parallel_multiple: { file: 'BFCL_v4_parallel_multiple.json', answers: 'possible_answer/BFCL_v4_parallel_multiple.json', count: 200 },

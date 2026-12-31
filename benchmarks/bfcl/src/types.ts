@@ -10,7 +10,7 @@ type ToolCallMessage = __skills.ToolCallMessage;
 type ToolCallStats = __skills.ToolCallStats;
 
 export type BfclCategory =
-  | 'simple_python' | 'multiple' | 'parallel' | 'parallel_multiple' | 'irrelevance'
+  | 'simple_python' | 'simple_java' | 'simple_javascript' | 'multiple' | 'parallel' | 'parallel_multiple' | 'irrelevance'
   | 'live_simple' | 'live_multiple' | 'live_parallel' | 'live_parallel_multiple'
   | 'live_relevance' | 'live_irrelevance';
 
