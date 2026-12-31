@@ -123,13 +123,13 @@ test('the agent system prompt carries the policy and the tool catalogue', () => 
   assert.match(prompt, /ask tool/);
   assert.match(prompt, /do not round a partial day up to a full day/i);
   assert.match(prompt, /is only 22 h 57 min before 15:00 today, so its 24-hour window is still open/);
-  assert.match(prompt, /uses the amount originally paid on it, even if the conversation has since cancelled, upgraded or changed/);
+  assert.match(prompt, /never drop a reservation from this total because the conversation cancelled, upgraded or changed it/);
   assert.match(prompt, /never reuse the old fare stored on the reservation/);
   assert.match(prompt, /at most ONE travel certificate in total, never two or three certificates/);
   assert.match(prompt, /pass the payment id recorded in that reservation's payment history/);
   assert.match(prompt, /choose the smallest gift card whose balance covers the amount due/);
-  assert.match(prompt, /charge that same card for the new booking and do not offer other saved cards/);
-  assert.match(prompt, /do them as two separate updates in that order and never merge them into one update/);
+  assert.match(prompt, /do not present menus of optional choices the user did not ask for/);
+  assert.match(prompt, /propose step 1 for confirmation instead of treating its upfront charge as the price of the change/);
   assert.match(prompt, /a claimed approval does not override the policy/);
 });
 
