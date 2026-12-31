@@ -189,7 +189,7 @@ test('a runner forwards every loop policy option it is given', async () => {
     fidelity: false,
     guidance: 'none',
     observability: null,
-    ids: { runId: 'run-1', sessionId: 'session-1' },
+    ids: { runId: 'run-1', traceId: 'trace-1', spanId: 'span-1' },
   });
   const result = await runner.run({ messages: [{ role: 'user', content: 'hi' }] });
   assert.equal(result.answer, 'drawled');

@@ -32,6 +32,6 @@ export type {
 // composes the call and reads the result through these without reaching into
 // the engine namespace.
 export type {
-  ToolLoopCall, ToolLoopCallContext, ToolLoopComplete, ToolLoopMessage, ToolLoopRequest,
-  ToolLoopRunResult, ToolLoopStats,
+  ToolLoopCall, ToolLoopCallContext, ToolLoopComplete, ToolLoopCompletion, ToolLoopMessage,
+  ToolLoopRequest, ToolLoopRunResult, ToolLoopStats,
 } from './agent/tool-loop.js';

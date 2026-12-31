@@ -193,7 +193,7 @@ test('a host agent forwards every policy option it is given', async () => {
       fidelity: false,
       guidance: 'none',
       observability: null,
-      ids: { runId: 'run-policy', sessionId: 'session-policy' },
+      ids: { runId: 'run-policy', traceId: 'trace-policy', spanId: 'span-policy' },
     });
     const result = await agent.run([{ role: 'user', content: 'Say hi.' }]);
     assert.equal(result.answer, 'policies woven');
