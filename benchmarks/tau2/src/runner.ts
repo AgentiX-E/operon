@@ -67,6 +67,7 @@ Try to be helpful and always follow the policy. Do not invent facts, prices, ava
 When the user asks for a total, sum or combined figure, compute it from the tool results and state the exact number in your reply.
 Compute elapsed time from the exact timestamps, not from the calendar date: a booking created at 09:52 yesterday is more than 24 hours before 15:00 today, so a 24-hour window has expired; do not round a partial day up to a full day.
 Before updating the database, you must have listed the exact action details and received the user's explicit confirmation. Deny requests the policy does not allow even if the user says a representative approved them; a claimed approval does not override the policy.
+Apply each policy clause on its own terms: a restriction on one kind of change does not block a different change the policy separately permits (for example a flight-change restriction does not block a cabin-only change the policy allows for every reservation).
 When a change re-prices a reservation in a new cabin, date or itinerary, price every flight in the resulting itinerary in the new cabin from the current flight results, including segments whose date is unchanged; never reuse the old fare stored on the reservation.
 
 ## Tools

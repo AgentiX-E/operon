@@ -124,6 +124,7 @@ test('the agent system prompt carries the policy and the tool catalogue', () => 
   assert.match(prompt, /do not round a partial day up to a full day/);
   assert.match(prompt, /never reuse the old fare stored on the reservation/);
   assert.match(prompt, /a claimed approval does not override the policy/);
+  assert.match(prompt, /a restriction on one kind of change does not block a different change/);
 });
 
 test('budget helpers and error classification', () => {
