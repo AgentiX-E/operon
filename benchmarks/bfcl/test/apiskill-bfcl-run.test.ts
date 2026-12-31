@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import type { IncomingHttpHeaders, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
-  API_SKILL_ERRORS, BFCL_RUN_SCHEMA, BFCL_TOOL_COMMITMENT_PROMPT, BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_VALUE_FIDELITY_PROMPT, runBfclArm,
+  API_SKILL_ERRORS, BFCL_ABSTENTION_REVIEW_MESSAGE, BFCL_RUN_SCHEMA, BFCL_TOOL_COMMITMENT_PROMPT, BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_VALUE_FIDELITY_PROMPT, runBfclArm,
 } from '../dist/index.js';
 import { skills as __skills } from '@agentix-e/operon-runtime';
 const { PlannerError, createToolCallClient } = __skills;
@@ -405,4 +405,44 @@ test('tool commitment preset asks for a call whenever a function can plausibly s
   assert.match(BFCL_TOOL_COMMITMENT_PROMPT, /instead of answering from memory/);
   assert.match(BFCL_TOOL_COMMITMENT_PROMPT, /clearly unrelated to every available function/);
   assert.notEqual(BFCL_TOOL_COMMITMENT_PROMPT, BFCL_TOOL_DISCIPLINE_PROMPT);
+});
+
+test('abstention review gives a tool-free response one follow-up turn', async () => {
+  const seen: unknown[] = [];
+  const client = {
+    async call(request: unknown) {
+      seen.push(request);
+      return seen.length === 1 ? { calls: [] } : { calls: [{ name: 'math_add', arguments: { x: 1, y: 2 } }] };
+    },
+    stats: () => ({ requests: seen.length }),
+  };
+  const item = {
+    id: 'a',
+    category: 'live_simple',
+    messages: [{ role: 'user', content: 'add 1 and 2' }],
+    functions: [{ name: 'math_add', parameters: { type: 'object', properties: { x: { type: 'integer' }, y: { type: 'integer' } } } }],
+    groundTruth: [{ math_add: { x: [1], y: [2] } }],
+  };
+  const on = await runBfclArm({ client, items: [item], abstentionReview: true });
+  assert.equal(seen.length, 2);
+  assert.equal((seen[1] as { messages: Array<{ role: string; content: string }> }).messages.at(-1)!.content, BFCL_ABSTENTION_REVIEW_MESSAGE);
+  assert.equal(on.abstentionReview, true);
+  assert.equal(on.reviewed, 1);
+  assert.equal(on.passed, 1);
+
+  const direct: unknown[] = [];
+  const directClient = {
+    async call(request: unknown) { direct.push(request); return { calls: [{ name: 'math_add', arguments: { x: 1, y: 2 } }] }; },
+    stats: () => ({ requests: direct.length }),
+  };
+  const off = await runBfclArm({ client: directClient, items: [item], abstentionReview: true });
+  assert.equal(direct.length, 1);
+  assert.equal(off.reviewed, 0);
+  assert.equal(off.passed, 1);
+
+  const disabled = await runBfclArm({ client, items: [item] });
+  assert.equal(disabled.abstentionReview, false);
+  assert.equal(disabled.reviewed, 0);
+
+  await assert.rejects(() => runBfclArm({ client, items: [item], abstentionReview: 'yes' }), /abstentionReview must be a boolean/);
 });

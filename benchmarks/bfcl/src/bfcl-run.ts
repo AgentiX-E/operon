@@ -69,6 +69,15 @@ export const BFCL_SCHEMA_REPAIR_PROMPT = 'Your previous tool call did not match 
   + 'parameter names, types and allowed values. If no available function can satisfy the user request, respond without '
   + 'calling any tool. Respond with the corrected call only; do not repeat this instruction.';
 
+/**
+ * Abstention review turn (`abstentionReview` ablation): when a first response
+ * carries no tool call, one follow-up user turn asks the model to check the
+ * available functions again before it answers without a call. The model sees
+ * the same tools and no ground truth; it either issues the call it withheld or
+ * repeats its tool-free answer.
+ */
+export const BFCL_ABSTENTION_REVIEW_MESSAGE = 'Before you answer without a tool: check the available functions once more. If any function can answer this request or carry out the asked action, call it now with the correct arguments. If none of the available functions can serve the request, repeat your answer without calling any tool.';
+
 /** Compose the repair user message from violations and the rejected calls. */
 export function buildBfclSchemaRepairMessage(
   violations: readonly { readonly message: string }[],
@@ -110,6 +119,7 @@ interface BfclRunConfig {
   toolChoice: ToolChoice | null;
   convertDots: boolean;
   schemaRepair: boolean;
+  abstentionReview: boolean;
 }
 
 interface BfclItemResult {
@@ -259,7 +269,13 @@ function validateOptions(options: Record<string, unknown>): BfclRunConfig {
   if (typeof rawRepair !== 'boolean') {
     throw inputError('schemaRepair must be a boolean');
   }
-  return { client: rawClient, toolChoice, schemaRepair: rawRepair, ...validateSelection(options) };
+  const rawReview = options.abstentionReview === undefined ? false : options.abstentionReview;
+  if (typeof rawReview !== 'boolean') {
+    throw inputError('abstentionReview must be a boolean');
+  }
+  return {
+    client: rawClient, toolChoice, schemaRepair: rawRepair, abstentionReview: rawReview, ...validateSelection(options),
+  };
 }
 
 function selectItems(
@@ -332,6 +348,7 @@ export async function runBfclArm(options: unknown): Promise<BfclArmReport> {
   let failed = 0;
   let notRun = 0;
   let repaired = 0;
+  let reviewed = 0;
   const failures: BfclArmReport['failures'] = [];
 
   for (const item of selected) {
@@ -348,6 +365,15 @@ export async function runBfclArm(options: unknown): Promise<BfclArmReport> {
     try {
       const response: unknown = await config.client.call({ ...requestBase, messages, tools: item.functions });
       let calls: unknown[] = isObject(response) && Array.isArray(response.calls) ? response.calls : [];
+      if (config.abstentionReview && calls.length === 0) {
+        reviewed += 1;
+        const reviewResponse: unknown = await config.client.call({
+          ...requestBase,
+          messages: [...messages, { role: 'user', content: BFCL_ABSTENTION_REVIEW_MESSAGE }],
+          tools: item.functions,
+        });
+        calls = isObject(reviewResponse) && Array.isArray(reviewResponse.calls) ? reviewResponse.calls : [];
+      }
       if (config.schemaRepair) {
         const violations = checkBfclCallSchema(calls, item.functions, { convertDots: config.convertDots });
         if (violations.length > 0) {
@@ -419,6 +445,8 @@ export async function runBfclArm(options: unknown): Promise<BfclArmReport> {
     toolChoice: config.toolChoice,
     schemaRepair: config.schemaRepair,
     repaired,
+    abstentionReview: config.abstentionReview,
+    reviewed,
     client: config.client.stats(),
   });
 }

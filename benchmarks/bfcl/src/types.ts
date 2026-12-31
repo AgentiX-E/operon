@@ -60,6 +60,10 @@ export interface BfclArmReport {
   schemaRepair: boolean;
   /** Items that received one schema repair turn. */
   repaired: number;
+  /** Whether the one-turn abstention review was enabled (ablation switch). */
+  abstentionReview: boolean;
+  /** Items that received one abstention review turn. */
+  reviewed: number;
   client: ToolCallStats;
 }
 
