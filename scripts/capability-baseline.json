@@ -1,13 +1,5 @@
 {
-  "unreachable": [
-    "packages/browser/src/agent.ts",
-    "packages/browser/src/index.ts",
-    "packages/browser/src/memory-cortex.ts",
-    "packages/browser/src/memory.ts",
-    "packages/browser/src/oak-cortex.ts",
-    "packages/browser/src/transport.ts",
-    "packages/runtime/src/browser.ts"
-  ],
+  "unreachable": [],
   "unwired": [
     "assertGraphGate",
     "assertKnownOperator",

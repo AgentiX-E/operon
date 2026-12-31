@@ -3,7 +3,7 @@
 // see on its own.
 //
 //   1. Entry reachability. Every source module in `packages/` must be reached
-//      by an import path from a shipped entry (the ten bins, the example host
+//      by an import path from a shipped entry (the ten bins, the example hosts
 //      and shell, or a script). A module that only a test imports is a module
 //      a user cannot reach.
 //   2. Wired exports. Every exported function or arrow-const must have at

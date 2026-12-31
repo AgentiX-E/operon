@@ -572,3 +572,17 @@ What the loop does for you:
 - **Defaults that can be turned off.** `guidance: 'append'` adds the tool-use rules to the system prompt once; `turnPolicy: 'first_step_required'` is opt-in for task-shaped hosts; `tools: []` gives a chat-only loop that never asks for a tool.
 
 The contract, including the exact message and result shapes, is `docs/contracts.md §28`.
+
+## 23. Running the agent in a browser tab
+
+`@agentix-e/operon-browser` runs the agent host in an ordinary browser tab or Web Worker — no CDP session and no Node builtins. `examples/browser-host/` is the reference page: the tab interprets and commits local steps, delegates server-authoritative effects to the gateway with the opaque session handle it was rendered with, and keeps dual-end memory (device Web Storage up close, the host memory routes far away).
+
+Hosting it takes three things on the page's own origin:
+
+1. **Serve the built modules and the page.** The page maps the two bare specifiers the browser build uses (`@agentix-e/operon-runtime/browser`, `@agentix-e/operon-specs`) through an import map to `dist` files, and reads the session handle from `<meta name="operon-session">` that your server renders. Never serve `src/`.
+2. **Mount the delegate route** at `POST /gateway/agent/delegate` through the gateway's asynchronous path (`Gateway.handleAsync`) — the synchronous `handle` answers `501` there by design, because a delegated effect is a host round trip.
+3. **Front the node memory routes** (`POST /node/memory/{propose,recall,tickets}`) with a real node listener. The ticket stays single-use: the page asks for one before a local recall instead of answering from content, and a rejected ticket never merges local items.
+
+The page surfaces every refusal as a named code in its alert region and a failed status; it never retries a refused call silently. A run that fails on a delegated branch keeps the local steps that already committed in its trace and carries no authority receipt for them. Open the page, click **Run program** to see a local step, a parallel fork with one delegated branch and the receipt that rebases the journal; use **Remember** and **Recall** to watch a shared note travel to the host and come back merged with the device's own entry.
+
+The exact routes, failure codes and the traces the reference page produces are `docs/contracts.md §32`.

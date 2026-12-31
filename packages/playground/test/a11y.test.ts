@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { launchBrowser } from './browser.ts';
+import { launchBrowser } from '../../../scripts/test-support/browser.ts';
 import { startShellServer } from './shell-harness.ts';
 import { injectAxe, runAxe } from './axe.ts';
 import { gateway as __gateway } from '@agentix-e/operon-runtime';

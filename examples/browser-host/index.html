@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="operon-session" content="">
+<title>Operon browser host</title>
+<link rel="stylesheet" href="./styles.css">
+<!--
+  The page runs the Operon agent host inside this tab. The browser cannot
+  resolve package specifiers, so the two bare specifiers the browser-safe
+  entries use are mapped to the built package files the host serves.
+-->
+<script type="importmap">
+{
+  "imports": {
+    "@agentix-e/operon-runtime/browser": "/packages/runtime/dist/browser.js",
+    "@agentix-e/operon-specs": "/packages/specs/dist/index.js"
+  }
+}
+</script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Operon browser host</h1>
+    <p class="lede">
+      This tab is the host: it runs the agent loop locally, delegates server-authoritative
+      effects to the gateway, and keeps dual-end memory in this device plus the host.
+    </p>
+  </header>
+
+  <section aria-labelledby="run-heading">
+    <h2 id="run-heading">Agent run</h2>
+    <button id="run" type="button">Run program</button>
+    <p id="status" role="status" data-status="booting">booting</p>
+    <table id="trace" aria-labelledby="trace-caption">
+      <caption id="trace-caption">Trace of the last run</caption>
+      <thead>
+        <tr><th scope="col">pc</th><th scope="col">route</th><th scope="col">effect</th><th scope="col">authority</th></tr>
+      </thead>
+      <tbody id="trace-body"></tbody>
+    </table>
+  </section>
+
+  <section aria-labelledby="memory-heading">
+    <h2 id="memory-heading">Dual-end memory</h2>
+    <p>
+      <label for="note">Note</label>
+      <input id="note" type="text" autocomplete="off">
+      <button id="remember" type="button">Remember</button>
+    </p>
+    <p>
+      <label for="query">Query</label>
+      <input id="query" type="text" autocomplete="off">
+      <button id="recall" type="button">Recall</button>
+    </p>
+    <p id="memory-status" role="status" data-state="idle">idle</p>
+    <ul id="memory-items" aria-label="Recalled memory items"></ul>
+  </section>
+
+  <div id="alert" role="alert" hidden></div>
+</main>
+<script type="module" src="./app.mjs"></script>
+</body>
+</html>

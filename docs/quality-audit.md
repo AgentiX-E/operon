@@ -183,3 +183,39 @@ Risks: τ²-bench needs a user simulator (LLM cost per task); cap it at 30
 tasks × 1 model, CNY 40–80, pre-registered threshold (net +3 paired, exact
 McNemar p<0.05) like every other ablation. Mutation testing must stay under a
 time budget or it becomes the slowest job in CI: run weekly, not per push.
+
+## 7. Status after round 293, and the next finding
+
+| Id | Status | Evidence |
+|---|---|---|
+| P0-1 | **Closed (291)** | `createAskUserToolExecutor` + `OPERON_BUILTIN_TOOLS`; `ask-user-tool-e2e.test.ts` |
+| P0-3 | **Closed (291)** | frozen catalog asserted by `audit-capabilities.mjs` |
+| P0-2 | **Closed (292)** | `createAgentRunner` in `compose/agent-run.ts`; `createToolLoop` has a product call site; 32 → 29 unwired |
+| P1-2 | **Closed (293)** | `examples/browser-host/` page imports the browser main entry; `unreachable` 7 → 0; Chromium E2E `browser-host-page-e2e.test.ts` |
+| P1-1 | Open (29) | baseline `unwired`: 29 exports, no new entries since 292 |
+| P1-3 | Partially closed | `examples/host/src/agent-run.ts` wires the agent engine, but `assemble.ts` still assembles gateway/storage/sessions/decisions/review only: two entry points, one of them still partial |
+
+The suite that missed P0-1 missed P1-2 for the same reason and in the same
+shape. The browser main entry was exercised by three test files, each of
+which imported `../dist/index.js` directly and built its own listener, so
+per-file coverage of `packages/browser/src/*.ts` was above threshold while no
+shipped page loaded the entry at all. Coverage measured the modules; nothing
+asked whether any product surface loaded them.
+
+A second finding surfaced while wiring the page, and it is the same class of
+blind spot, one layer down. **P1-5 (High): the gateway and node HTTP adapters
+send no CORS headers and answer no preflight.** Node's `fetch` does not
+enforce the same-origin policy, so every existing "browser" test passes while
+a page served from a different origin than its gateway is blocked in a real
+browser before the first delegate call. The reference page and its E2E run
+same-origin (a reverse proxy in front of both listeners is a valid deployment
+and is what the harness models), so the gap does not block the page; a
+split-origin deployment (static host plus API host) does not work today.
+Next round (S10.3b) adds an opt-in origin allowlist to the gateway and node
+servers — fail-closed when unset, `Access-Control-Allow-Origin` matching an
+exact configured origin, preflight for `x-operon-session` and
+`content-type`, and a two-origin Chromium E2E that would fail today.
+
+The general lesson to carry into every later round: a test that runs in the
+wrong runtime (Node instead of a browser, in-process instead of a socket)
+proves nothing about the runtime that ships.
