@@ -984,3 +984,26 @@ accepts an `ids` input.
 
 **State.** CI on `f65d468` is green; no open alerts in `operon`; no npm
 publish; rounded paid cost this round ≈ CN¥4.6.
+
+## Round 306: release-readiness metadata gate and a reverted tau2 clause rule
+
+**Product maturity.** Every public package now ships an English `README.md`
+(entry points, boundary note, usage and license), and
+`scripts/check-packages.mjs` gates release metadata in `npm run check`: scoped
+name, semver version equal to the root, MIT license, README and LICENSE
+present, ESM type, `dist` files whitelist, every exports target present in
+`dist`, executable `bin` targets and non-private manifests. `npm pack --dry-run`
+confirms the README enters each tarball; nothing is published.
+
+**tau2 ablation (reverted).** A prompt clause telling the agent to apply each
+policy clause on its own terms — added after task 32's over-refusal on a
+cabin-only change — was tested on the four failed tasks `32,14,20,7`
+(run `53014343569`): 0/4 solved, identical to the baseline failure set, so the
+clause was reverted (`dfc17f6`) and the report archived as
+`benchmarks/evidence/tau2-airline-4-clause-rule-reverted-deepseek-20270101.json`
+(SHA-256 `0ad9ab14…`). Round 305's prompt grounding and 0.775 reading stay the
+baseline.
+
+**Verification.** `npm run build`, the tau2 48-test suite and the package gate
+pass locally; CI status is recorded on the round commit. No npm publish; no
+SOTA claim (tau2 0.775 vs public 88% airline / 87.9% overall).

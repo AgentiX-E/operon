@@ -749,3 +749,7 @@ a request the policy literally permits is not refused. The runner raises the
 default per-turn tool-round budget from 8 to 14 (pinned in
 `benchmarks/runner-config.json`) and the workflow accepts an optional
 comma-separated `ids` input for directed re-runs.
+
+**Round 306 note.** Public packages ship an English `README.md` and pass the
+release-readiness metadata gate `scripts/check-packages.mjs` (part of
+`npm run check`); no package is published by this repository.
