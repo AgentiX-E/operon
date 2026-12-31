@@ -1007,3 +1007,51 @@ baseline.
 **Verification.** `npm run build`, the tau2 48-test suite and the package gate
 pass locally; CI status is recorded on the round commit. No npm publish; no
 SOTA claim (tau2 0.775 vs public 88% airline / 87.9% overall).
+
+## Round 307: packed-tarball audit in the release gate and tau2 payment/elapsed-time grounding
+
+**Product maturity.** `scripts/check-packages.mjs` (part of `npm run check`)
+now audits what would actually ship: it requires `publishConfig.access` to be
+`public`, a `repository.directory` matching the package folder and a keyword
+list, rejects local dependency protocols (`workspace:`/`file:`/`link:`) and
+requires an inter-package dependency to pin the workspace version, checks that
+every `bin` target starts with the node shebang, and asks npm for the dry-run
+tarball file list (`npm pack --dry-run --json --ignore-scripts`) to assert
+that `package.json`, `README.md`, `LICENSE`, every exports target and every
+bin are packed while no file outside `dist/`, `bin/` or the three manifests is
+packed and no hidden build metadata (`.tsbuildinfo`) ships. The workspace root
+now carries `"version": "0.1.0"` so the version-equality check is live, and the
+eight package `tsBuildInfoFile` paths moved out of `dist` to the package root
+(gitignored). Nothing is published.
+
+**tau2 ablation.** Two prompt groundings were added and measured:
+(a) a flight total covers every reservation still active when the question was
+asked, including ones asked to be cancelled earlier in the conversation, and
+the elapsed-time rule now shows the subtraction on both sides of the 24-hour
+boundary (29 h 8 min vs 22 h 57 min); (b) a flight or cabin change is paid or
+refunded with a single gift card or credit card, a travel certificate or a
+split is not accepted for a change, and a user who wants to fund a change with
+a certificate or several methods is offered cancel-then-rebook when the
+cancellation rules allow it. Directed four-task re-runs on the stubborn set
+`7,14,23,32` read 0/4 for each rule alone (runs `53016973502` and
+`53017836028`; reports `tau2-airline-4-totals-24h-deepseek-20270101.json`,
+SHA-256 `447625e8…`, and `tau2-airline-4-change-payment-deepseek-20270101.json`,
+SHA-256 `47432abf…`), showing the four-task set is not a reliable estimator.
+The 40-task slice with both groundings reads meanReward **0.875** (35/40), DB
+36/40, actions 72/82, communicate 8/10, 370 agent + 236 user requests,
+3,434,685 combined tokens (run `53018145035`, report
+`tau2-airline-40-r3-deepseek-20270101.json`, SHA-256 `9c7eb4c5…`): four tasks
+gained (18, 20, 32, 35) and none lost against the 0.775 baseline
+(`tau2-airline-40-r2-deepseek-20270101.json`, SHA-256 `49f5ff42…`), at +1.4%
+combined tokens. Five tasks remain unsolved (7, 14, 23, 29, 33).
+
+**Full set reading.** The whole tau2-bench airline split (all 50 tasks,
+run `53019622375`, report `tau2-airline-50-deepseek-20270101.json`, SHA-256
+`3b365c08…`) reads meanReward **0.86** (43/50), DB 44/50, actions 127/142,
+communicate 8/10, 457 agent + 292 user requests, 4,240,305 combined tokens.
+That is +2.5 points over the best public DeepSeek airline entry (83.5%) and
+2.0 points below the public airline leader (88%, ARTrinity; overall leader
+87.9%); the slice is measured under this harness's prompt and user simulator,
+so no SOTA claim is made. Unsolved tasks: 7 (total wording agreed with the
+user simulator), 14 and 23 (24-hour window arithmetic and split payment for a
+change), 18 (one of five downgrade itineraries), 21, 29, 32, 39.

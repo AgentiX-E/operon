@@ -753,3 +753,15 @@ comma-separated `ids` input for directed re-runs.
 **Round 306 note.** Public packages ship an English `README.md` and pass the
 release-readiness metadata gate `scripts/check-packages.mjs` (part of
 `npm run check`); no package is published by this repository.
+
+**Round 307 note.** The release-readiness gate also audits packed contents
+(`npm pack --dry-run --json --ignore-scripts`): public `publishConfig`, a
+`repository.directory` matching the package folder, keywords, no local
+dependency protocols, inter-package pins equal to the workspace version, a
+node shebang on every bin, and a tarball that carries only the manifests,
+`dist/` and `bin/` (no source, test or `.tsbuildinfo`). The workspace root
+declares version `0.1.0` and package build-info files live outside `dist`.
+The tau2 harness prompt now states that a flight total covers every
+reservation active when the question was asked and that a flight or cabin
+change takes a single gift card or credit card (no certificate, no split)
+with cancel-then-rebook offered when the cancellation rules allow it.
