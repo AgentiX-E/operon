@@ -184,6 +184,11 @@ export interface ApiBankAgentContext {
   readonly maxAgentSteps: number;
 }
 
+export interface ApiBankTranscriptEntry {
+  readonly role: 'user' | 'assistant';
+  readonly text: string;
+}
+
 export interface ApiBankEpisodeRecord {
   readonly dialogueId: string;
   readonly status: 'scored' | 'aborted';
@@ -193,6 +198,10 @@ export interface ApiBankEpisodeRecord {
   readonly turns: number;
   readonly agentSteps: number;
   readonly toolCalls: readonly ApiBankCallRecord[];
+  /** Bounded replay of the user turns and final assistant replies. */
+  readonly transcript: readonly ApiBankTranscriptEntry[];
+  /** The dialogue's gold calls, repeated so a report is self-describing. */
+  readonly gold: readonly ApiBankGoldCall[];
 }
 
 export interface ApiBankSummary {

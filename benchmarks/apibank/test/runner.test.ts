@@ -187,6 +187,20 @@ test('each user turn produces one agent run and the next turn sees the same conv
   assert.equal(result.episodes[0]!.turns, 2);
 });
 
+test('each episode keeps a bounded transcript and its gold calls', async () => {
+  const long = 'x'.repeat(2500);
+  const result = await runApiBankBench(baseOptions({
+    dialogues: [makeDialogue('d1', ['First question', long], defaultCalls())],
+    agent: replayAgent(defaultCalls()),
+  }));
+  const episode = result.episodes[0]!;
+  assert.deepEqual(episode.transcript.map((entry) => entry.role), ['user', 'assistant', 'user', 'assistant']);
+  assert.equal(episode.transcript[0]!.text, 'First question');
+  assert.equal(episode.transcript[1]!.text, 'Done.');
+  assert.equal(episode.transcript[2]!.text.length, 2000);
+  assert.deepEqual(episode.gold, defaultCalls());
+});
+
 test('an exhausted budget before the first dialogue returns an empty summary', async () => {
   const result = await runApiBankBench(baseOptions({
     dialogues: [makeDialogue('d1', ['q'], defaultCalls()), makeDialogue('d2', ['q'], defaultCalls())],
@@ -308,6 +322,8 @@ test('summarize skips aborted episodes and handles empty input', () => {
     turns: 0,
     agentSteps: 0,
     toolCalls: [],
+    transcript: [],
+    gold: [],
   };
   const summary = summarizeApiBankEpisodes([aborted]);
   assert.equal(summary.dialogues, 1);

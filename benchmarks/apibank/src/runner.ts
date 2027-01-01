@@ -14,8 +14,11 @@ import { APIBANK_ERRORS, ApiBankError } from './types.js';
 import type {
   ApiBankAgentContext, ApiBankAgentPort, ApiBankBudget, ApiBankCatalog,
   ApiBankDialogue, ApiBankEpisodeRecord, ApiBankMessage, ApiBankRunResult,
-  ApiBankState, ApiBankSummary,
+  ApiBankState, ApiBankSummary, ApiBankTranscriptEntry,
 } from './types.js';
+
+/** Longest transcript text kept per turn, so a report stays bounded. */
+const TRANSCRIPT_TEXT_LIMIT = 2000;
 
 export interface ApiBankRunOptions {
   readonly dialogues: readonly ApiBankDialogue[];
@@ -136,6 +139,7 @@ async function runApiBankEpisode(
     maxAgentSteps: options.maxAgentSteps,
   });
   const messages: ApiBankMessage[] = [{ role: 'system', content: systemPrompt }];
+  const transcript: ApiBankTranscriptEntry[] = [];
   let turns = 0;
   let agentSteps = 0;
   for (const turn of dialogue.turns) {
@@ -152,14 +156,21 @@ async function runApiBankEpisode(
           turns,
           agentSteps,
           toolCalls: env.calls(),
+          transcript: Object.freeze([...transcript]),
+          gold: dialogue.goldCalls,
         },
       };
     }
     messages.push({ role: 'user', content: turn.text });
+    transcript.push(Object.freeze({ role: 'user', text: turn.text.slice(0, TRANSCRIPT_TEXT_LIMIT) }));
     try {
       const result = await agent.run({ messages });
       turns += 1;
       agentSteps += result.steps;
+      transcript.push(Object.freeze({
+        role: 'assistant',
+        text: String(result.answer ?? '').slice(0, TRANSCRIPT_TEXT_LIMIT),
+      }));
       messages.splice(0, messages.length, ...result.messages);
     } catch (error) {
       const budget = isBudgetError(error);
@@ -174,6 +185,8 @@ async function runApiBankEpisode(
           turns,
           agentSteps,
           toolCalls: env.calls(),
+          transcript: Object.freeze([...transcript]),
+          gold: dialogue.goldCalls,
         },
       };
     }
@@ -191,6 +204,8 @@ async function runApiBankEpisode(
       turns,
       agentSteps,
       toolCalls: calls,
+      transcript: Object.freeze([...transcript]),
+      gold: dialogue.goldCalls,
     }),
   };
 }

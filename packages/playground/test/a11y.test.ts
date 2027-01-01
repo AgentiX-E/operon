@@ -354,3 +354,109 @@ test('the entry panels pass the axe scan and keyboard traversal keeps a visible 
     await server.close();
   }
 });
+
+
+test('the build panel passes the axe scan in its diagnostics, frozen and unmet states', { timeout: 90000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-a11y-build-'));
+  const { gateway, handle } = buildHost(dir);
+  const buildSurface = createBuildSurfaceHost({
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    runs: [
+      {
+        runId: 'run-1',
+        goal: 'triage open tickets',
+        usedTokens: 1200,
+        steps: [{ path: '/do/0', kind: 'do' }, { path: '/do/1', kind: 'do' }],
+        diagnostics: {
+          items: [{ code: 'E_WORKFLOW_STEP_UNRESOLVED', path: '/do/1', message: 'unknown function tickets.list' }],
+          repairRounds: 1,
+          repairExhausted: false,
+        },
+        definitionDigest: null,
+        generations: [{ g: 1, verdict: null }],
+      },
+      {
+        runId: 'run-2',
+        goal: 'list closed tickets',
+        usedTokens: 800,
+        steps: [{ path: '/do/0', kind: 'do' }],
+        diagnostics: { items: [], repairRounds: 0, repairExhausted: false },
+        definitionDigest: 'sha256:def-2',
+        generations: [{ g: 1, verdict: 'met' }],
+      },
+      {
+        runId: 'run-3',
+        goal: 'roll back a bad release',
+        steps: [],
+        diagnostics: { items: [], repairRounds: 2, repairExhausted: false },
+        definitionDigest: null,
+        generations: [{ g: 2, verdict: 'unmet' }],
+      },
+    ],
+  });
+  const server = await startShellServer({
+    gateway,
+    bootSession: handle,
+    build: { agentId: 'agent-1', sessionId: 'sess-1' },
+    importSurface: false,
+    entries: (request) => {
+      try {
+        return buildSurface.handle(request);
+      } catch (error) {
+        const failure = error as { code?: string; message?: string };
+        return { status: 400, body: { code: failure.code ?? 'E_HOST_INPUT', message: failure.message ?? 'refused' } };
+      }
+    },
+  });
+  let browser = null;
+  try {
+    browser = await launchBrowser();
+    await browser.navigate(`${server.url}/${shellIndex}`);
+    await browser.waitFor("document.querySelectorAll('[data-shell=\"build\"]').length === 1");
+    await injectAxe(browser);
+
+    const plan = async (goal: string, done: number): Promise<void> => {
+      await browser.evaluate(`(() => {
+        const input = document.querySelector('[data-build-goal]');
+        input.value = ${JSON.stringify(goal)};
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('[data-build-submit]').click();
+      })()`);
+      await browser.waitFor(`document.querySelector('[data-shell="build"]')?.getAttribute('data-build-done') === '${done}'`);
+    };
+    const scan = async (state: string): Promise<void> => {
+      const report = await runAxe(browser);
+      assert.deepEqual(report.violations, [], `${state} state axe violations: ${JSON.stringify(report.violations)}`);
+      assert.deepEqual(report.undecidedContrast, [], `${state} state undecided contrast: ${JSON.stringify(report.undecidedContrast)}`);
+    };
+
+    await plan('triage open tickets', 1);
+    await scan('diagnostics');
+
+    await plan('list closed tickets', 2);
+    await browser.evaluate("document.querySelector('[data-build-export]').click()");
+    await browser.waitFor(`document.querySelector('[data-shell="build"]')?.getAttribute('data-build-done') === '3'`);
+    await scan('frozen');
+
+    await plan('roll back a bad release', 4);
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-build-rollback-generation]');
+      input.value = '2';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-build-rollback]').click();
+    })()`);
+    await browser.waitFor(`document.querySelector('[data-shell="build"]')?.getAttribute('data-build-done') === '5'`);
+    await scan('unmet');
+
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 420, height: 900, deviceScaleFactor: 1, mobile: false,
+    });
+    await scan('unmet-narrow');
+    const overflow = await browser.evaluate<boolean>('document.documentElement.scrollWidth > window.innerWidth');
+    assert.equal(overflow, false, 'the narrow build panel must not scroll horizontally');
+  } finally {
+    if (browser) await browser.close();
+    await server.close();
+  }
+});
