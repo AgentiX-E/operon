@@ -480,7 +480,9 @@ test('planner prompt keeps required lookups, allows argument-distinct repeats an
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('Compare or rank named titles by fetching each title\'s details endpoint'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('credits endpoint (episode credits for one episode, season credits for a season)'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('Call the similar endpoint for "similar to"'), true);
-  assert.equal(API_SKILL_PLANNER_PROMPT.includes('top-tracks endpoint only when the instruction asks'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('If the instruction asks for the artist\'s popular or top tracks'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('fetch the user profile and create the playlist first'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('look the item up before listing or resolving the playlist'), true);
   assert.equal(API_SKILL_PLANNER_REMINDER.includes('repeat an operation only with different arguments'), true);
 });
 

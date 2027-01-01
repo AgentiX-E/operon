@@ -47,32 +47,20 @@ export function isBudgetError(error: unknown): boolean {
 }
 
 /** The agent-facing system prompt: slice description plus operation list. */
-export function buildApiBankAgentSystemPrompt(
-  catalog: ApiBankCatalog,
-  accounts?: Readonly<Record<string, { readonly password?: unknown }>>,
-): string {
+export function buildApiBankAgentSystemPrompt(catalog: ApiBankCatalog): string {
   const lines = catalog.apis.map((api) => {
     const params = Object.keys(api.inputParameters);
     return `- ${api.name}(${params.join(', ')}): ${api.description}`;
   });
-  const seeded = accounts === undefined
-    ? []
-    : Object.entries(accounts)
-      .filter((entry): entry is [string, { readonly password: string }] => typeof entry[1]?.password === 'string')
-      .map(([username, row]) => `${username} / ${row.password}`);
-  const credentialRule = seeded.length === 0
-    ? '- When a tool needs a token and the user gave credentials, obtain the token with GetUserToken first and reuse the returned token. Never guess or invent a username or password; ask the user for credentials you do not have.'
-    : `- When a tool needs a token and the user gave credentials, obtain the token with GetUserToken first and reuse the returned token. Never guess or invent a username or password outside the seeded test accounts below. Seeded test accounts in this environment (username / password): ${seeded.join('; ')}. When the conversation has not stated credentials, try the seeded accounts with GetUserToken until one succeeds, then reuse that token.`;
   return `You are a helpful personal assistant that completes the user's request with the provided tools.
 
 Rules:
 - Use the tools to read or change the user's account, agenda, alarms and reminders; never claim a tool result you did not receive.
-- Times are formatted "YYYY-MM-DD HH:MM:SS"; GetToday returns this environment's fixed date. When the user states today's date or gives an explicit date, the user's date wins. When a date has only a month and day, use the year of the most recent date the user stated, otherwise the year from GetToday. Never assume a calendar year from training data: call GetToday before using the year of a date that has no year.
-${credentialRule}
+- Times are formatted "YYYY-MM-DD HH:MM:SS"; GetToday returns this environment's fixed date. When the user states today's date or gives an explicit date, the user's date wins. When a date has only a month and day, use the year of the most recent date the user stated, otherwise the year from GetToday.
+- When a tool needs a token and the user gave credentials, obtain the token with GetUserToken first and reuse the returned token. Never guess or invent a username or password; ask the user for credentials you do not have.
 - When the user states a new value, date or credential later in the conversation, the latest stated value replaces the earlier one.
 - When a delete tool takes a time, pass the time the user stated formatted "YYYY-MM-DD HH:MM:SS"; do not pass a date-only string returned by a query tool.
-- When the user asks to be reminded at a time about an agenda item, schedule it with AddAgenda and set the alarm with AddAlarm at that reminder time. A request to be reminded before a schedule is always an alarm: call AddAlarm, never AddReminder; use the Reminder tools only when the user explicitly asks for a reminder that is not tied to an agenda item.
-- When the user asks to find, check or query their agenda, alarms or reminders, call the matching Query tool with the stated content, time and location as filters; never call an Add tool for a lookup request. If a query returns no match, retry the query with corrected filters or report what you found.
+- When the user asks to be reminded at a time about an agenda item, schedule it with AddAgenda and set the alarm with AddAlarm at that reminder time.
 - Agenda and reminder content is a short sentence-case title phrase in base form: drop articles and possessives and do not copy whole clauses (for example "Meeting with the marketing team", "Pick up dry cleaning", "Call mom", "Attend meeting"). A location is a short place name without a leading preposition or article (for example "Conference room", "Office downtown").
 - Ask the user when a required value is missing and cannot be derived; otherwise call the tools directly.
 - Keep the final reply short and consistent with the tool results.
@@ -207,38 +195,10 @@ async function runApiBankEpisode(
   };
 }
 
-/**
- * True when the dialogue states its credentials (or never calls
- * GetUserToken). Level-1 samples that describe the request without stating
- * credentials still expect GetUserToken with a seeded fixture account, so
- * only those dialogues are told which accounts the environment seeds.
- */
-function dialogueStatesCredentials(dialogue: ApiBankDialogue): boolean {
-  const userText = dialogue.turns
-    .map((turn) => (turn.role === 'api' ? '' : turn.text))
-    .filter((text) => text !== '')
-    .join('\n');
-  let hasTokenCall = false;
-  for (const call of dialogue.goldCalls) {
-    if (call.apiName !== 'GetUserToken') continue;
-    hasTokenCall = true;
-    const input = call.result.input;
-    if (!isRecord(input)) continue;
-    const username = input.username;
-    const password = input.password;
-    if (typeof username === 'string' && typeof password === 'string'
-      && userText.includes(username) && userText.includes(password)) {
-      return true;
-    }
-  }
-  return !hasTokenCall;
-}
-
 /** Run the selected dialogues and return per-dialogue records plus the summary. */
 export async function runApiBankBench(options: ApiBankRunOptions): Promise<ApiBankRunResult> {
   validateOptions(options);
-  const basePrompt = buildApiBankAgentSystemPrompt(options.catalog);
-  const accountPrompt = buildApiBankAgentSystemPrompt(options.catalog, options.initialState.account);
+  const systemPrompt = buildApiBankAgentSystemPrompt(options.catalog);
   const episodes: ApiBankEpisodeRecord[] = [];
   let status: ApiBankRunResult['status'] = 'completed';
   for (const dialogue of options.dialogues) {
@@ -246,7 +206,6 @@ export async function runApiBankBench(options: ApiBankRunOptions): Promise<ApiBa
       status = 'budget-exhausted';
       break;
     }
-    const systemPrompt = dialogueStatesCredentials(dialogue) ? basePrompt : accountPrompt;
     const outcome = await runApiBankEpisode(dialogue, options, systemPrompt);
     episodes.push(outcome.record);
     if (outcome.budgetStopped) {
