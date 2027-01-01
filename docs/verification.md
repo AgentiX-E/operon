@@ -1536,3 +1536,41 @@ to `examples/host/**` and was not triggered by this change); the four APIBank
 runs completed through the `apibank` workflow with their reports archived.
 operon has 0 open issues, 0 open pull requests and 0 open dependabot alerts;
 operon-docs keeps the four open spec/benchmark issues (#6-#9). No npm publish.
+
+## Round 315: API-skill catalog field validation and a fuzz gate over the API-skill surface
+
+**Product fix (typed refusal for malformed catalog operations).** `composeSkill`
+in `packages/runtime/src/skills/apiskill/compose.ts` trusted the fields of each
+catalog operation and threw untyped `TypeError`s on malformed input (a
+string-typed `tags`, a partial `semantics` object without `entity`, a
+non-array `parameters`). Every operation is now checked by `checkedOperation`:
+`operationId` and `method` must be non-empty strings, `pathTemplate` a string,
+`summary`/`description` optional strings, `tags` an optional string array,
+`parameters` an optional array of objects with a string `name` and optional
+string `in` and boolean `required`, and `semantics` an optional object with a
+string `entity` and a string-array `produces`; any violation is
+`E_API_SKILL_INPUT` (named fields per operation index). Minimal documents with
+only `operationId`/`method`/`pathTemplate` stay accepted.
+
+**Test and gate.** `packages/runtime/test/skills/apiskill.test.ts` adds one
+TDD case (`COMPOSE rejects malformed catalog operations with typed input
+errors`, twenty refusal cases plus the minimal and detailed accepted shapes).
+`scripts/fuzz-surfaces.mjs` gains its fourth seeded generator: 2,000
+structurally mutated API-skill catalogs feed `composeSkill` → `validateSkill`
+and 2,000 mutated OpenAPI documents feed `ingestApiSkill`; every refusal must
+be a typed `E_API_SKILL_*` error. Before the fix the mutated catalogs produced
+TypeError crashes; after it the gate reports 1,397 composed-and-validated
+catalogs and zero untyped failures (seed `20261231`).
+
+**Verification.** `npm run check` 4,945 tests / 4,942 pass / 0 fail / 3 skipped
+(typecheck, language, imports, packages, install smoke, runner config, wiring,
+capabilities, contracts and the extended fuzz gate all pass); `npm run
+coverage` 412 source files at >=95% on every dimension
+(`packages/runtime/src/skills/apiskill/compose.ts` 100.00 on all four
+dimensions, 34/34 functions). cortex synced to `2f78cb95` and microglia to
+`63f23655` (both rebuilt, the three linked-repo evidence scripts pass);
+db-stack stays npm 3.3.0; operon has 0 open issues, 0 open pull requests and
+0 open dependabot alerts; operon-docs keeps the four open spec/benchmark
+issues (#6-#9). No paid LLM measurement was run this round; the APIBank 24/31
+baseline and the RESTBench reading from Round 311 stand on unchanged prompts.
+No npm publish.

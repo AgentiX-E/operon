@@ -2,7 +2,7 @@
 // Seeded input-surface fuzzers: parsers and validators must refuse untrusted
 // input with a named code, never crash with an untyped error.
 //
-// Three seeded generators run against the built product modules:
+// Four seeded generators run against the built product modules:
 //
 //   1. Workflow document mutations. Every Open Workflow example fixture is
 //      mutated structurally (retype a value, delete a key, push/pop an array
@@ -12,11 +12,11 @@
 //      a typed error.
 //   2. Arazzo document mutations. The Arazzo fixtures are mutated the same
 //      way and handed to `validateArazzo`, which must always answer a report.
-//   4. API-skill catalog mutations. A composed catalog is mutated structurally
+//   3. API-skill catalog mutations. A composed catalog is mutated structurally
 //      and handed to `composeSkill`/`validateSkill`; the OpenAPI document is
 //      mutated and handed to `ingestApiSkill`. Every refusal must be a typed
 //      `E_API_SKILL_*` error, never an untyped exception.
-//   3. Random strings and JSON values. Expression evaluation, cron validity,
+//   4. Random strings and JSON values. Expression evaluation, cron validity,
 //      skill frontmatter/body parsing and the specs normalizers receive random
 //      strings and random JSON values; anything thrown must carry a string
 //      `code` (a named product refusal).

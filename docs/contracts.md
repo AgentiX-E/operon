@@ -861,3 +861,13 @@ truncated to 2,000 characters) and `gold` on the scored, budget-aborted and
 error-aborted exits alike. The three prompt variants tried against those
 transcripts (23/31, 24/31, 24/31 solved against the 24/31 baseline) were
 rejected and the system prompt is the baseline text.
+
+**Round 315 note.** `composeSkill` validates every catalog operation before
+scoring: `operationId` and `method` must be non-empty strings, `pathTemplate`
+a string, `summary`/`description` optional strings, `tags` an optional string
+array, `parameters` an optional array of objects with a string `name` and
+optional string `in` and boolean `required`, and `semantics` an optional
+object with a string `entity` and a string-array `produces`. A malformed
+operation is refused with `E_API_SKILL_INPUT` naming the operation index
+instead of throwing an untyped error. Catalogs carrying only `operationId`,
+`method` and `pathTemplate` remain valid.
