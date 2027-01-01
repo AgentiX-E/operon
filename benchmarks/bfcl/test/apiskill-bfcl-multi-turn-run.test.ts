@@ -8,7 +8,7 @@ import {
   API_SKILL_ERRORS, BFCL_MULTI_TURN_RUN_SCHEMA, BFCL_MULTI_TURN_MAX_STEPS,
   BFCL_MULTI_TURN_MISSED_PROMPT, BFCL_MULTI_TURN_COMPLETION_GUARD_MODES,
   BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES, BFCL_MULTI_TURN_TOOL_FIDELITY_MODES,
-  BFCL_MULTI_TURN_TOOL_CHOICE_POLICIES,
+  BFCL_MULTI_TURN_TOOL_CHOICE_POLICIES, BFCL_MULTI_TURN_TOOL_CLAIMS_MODES,
   BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT, PyFloat,
   BFCL_MULTI_TURN_DISCIPLINE_PROMPT, BFCL_MULTI_TURN_PROMPT_PRESETS,
   BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_TOOL_DISCIPLINE_STRICT_PROMPT,
@@ -632,6 +632,119 @@ test('runBfclMultiTurnArm completion guard nudges an early stop once per turn', 
   for (const completionGuard of ['always', 5]) {
     await assert.rejects(
       () => runBfclMultiTurnArm({ client: stubClient, items: [item], completionGuard }),
+      isInput,
+    );
+  }
+});
+
+test('runBfclMultiTurnArm action-claim nudge re-asks once when prose claims an uncalled action', async () => {
+  assert.deepEqual(BFCL_MULTI_TURN_TOOL_CLAIMS_MODES, ['off', 'nudge']);
+  const touchDoc = doc('touch', { file_name: { type: 'string' } }, ['file_name']);
+  const item = filesItem({
+    id: 'multi_turn_base_claim',
+    question: [[{ role: 'user', content: 'create the directory docs2' }]],
+    groundTruth: [["mkdir('docs2')"]],
+  });
+  const holdoutItem = filesItem({
+    id: 'multi_turn_base_claim_holdout',
+    question: [[{ role: 'user', content: 'create the directory docs2' }]],
+    groundTruth: [["mkdir('docs2')"]],
+    functions: [doc('mkdir', { dir_name: { type: 'string' } }, ['dir_name'])],
+    missedFunction: { '0': [touchDoc] },
+  });
+
+  // off: the prose reply ends the turn, the directory is never created and nothing is audited.
+  let offHits = 0;
+  const offReport = await withServer((_request, res, index) => {
+    offHits += 1;
+    if (index === 0) reply(res, { content: 'I have touched note2.txt.' });
+    else reply(res, { content: 'done' });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-claim-off', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    return runBfclMultiTurnArm({ client, items: [item] });
+  });
+  assert.equal(offHits, 1);
+  assert.equal(offReport.toolClaims, 'off');
+  assert.equal(offReport.claimNudges, 0);
+  assert.equal(offReport.unsupportedClaims, 0);
+  assert.equal(offReport.failed, 1);
+  assert.equal(offReport.failures[0]!.errorType, 'multi_turn:empty_turn_model_response');
+
+  // nudge: one ephemeral corrective message turns the claim into the real call, and the
+  // nudge text never enters the conversation history of the following request.
+  const requests: ChatRequest[] = [];
+  const nudgeReport = await withServer((request, res, index) => {
+    requests.push(request);
+    if (index === 0) reply(res, { content: 'I have touched note2.txt.' });
+    else if (index === 1) reply(res, { tool_calls: [toolCall('c1', 'mkdir', '{"dir_name": "docs2"}')] });
+    else reply(res, { content: 'done' });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-claim-on', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    return runBfclMultiTurnArm({ client, items: [holdoutItem], toolClaims: 'nudge' });
+  });
+  assert.equal(requests.length, 3);
+  const nudgeMessage = requests[1]!.messages.at(-1)!;
+  assert.equal(nudgeMessage.role, 'user');
+  assert.match(String(nudgeMessage.content), /but no call to touch succeeded in this run/);
+  assert.equal(requests[1]!.messages.some((m) => m.role === 'assistant'), false);
+  assert.equal(requests[2]!.messages.some((m) => String(m.content).includes('but no call to touch')), false);
+  assert.equal(nudgeReport.passed, 1);
+  assert.equal(nudgeReport.failed, 0);
+  assert.equal(nudgeReport.toolClaims, 'nudge');
+  assert.equal(nudgeReport.claimNudges, 1);
+  assert.equal(nudgeReport.unsupportedClaims, 1);
+
+  // A claim backed by a successful call is accepted with no nudge at all.
+  let supportedHits = 0;
+  const supportedReport = await withServer((_request, res, index) => {
+    supportedHits += 1;
+    if (index === 0) reply(res, { tool_calls: [toolCall('c1', 'touch', '{"file_name": "note2.txt"}')] });
+    else reply(res, { content: 'I have touched note2.txt.' });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-claim-ok', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    return runBfclMultiTurnArm({
+      client,
+      items: [filesItem({
+        id: 'multi_turn_base_claim_supported',
+        question: [[{ role: 'user', content: 'create note2.txt' }]],
+        functions: [touchDoc],
+        groundTruth: [["touch('note2.txt')"]],
+      })],
+      toolClaims: 'nudge',
+    });
+  });
+  assert.equal(supportedHits, 2);
+  assert.equal(supportedReport.claimNudges, 0);
+  assert.equal(supportedReport.unsupportedClaims, 0);
+
+  // A second no-call prose reply in the same turn is accepted: one nudge per turn.
+  let limitedHits = 0;
+  const limitedReport = await withServer((_request, res) => {
+    limitedHits += 1;
+    reply(res, { content: 'I have touched note2.txt.' });
+  }, async ({ baseUrl }) => {
+    const client = createToolCallClient({
+      model: 'test-model', baseUrl, apiKey: 'sk-claim-once', timeoutMs: 5000,
+      maxRequests: 10, maxTotalTokens: 1000,
+    });
+    return runBfclMultiTurnArm({ client, items: [holdoutItem], toolClaims: 'nudge' });
+  });
+  assert.equal(limitedHits, 2);
+  assert.equal(limitedReport.claimNudges, 1);
+  assert.equal(limitedReport.failed, 1);
+
+  for (const toolClaims of ['always', 5, null]) {
+    await assert.rejects(
+      () => runBfclMultiTurnArm({ client: stubClient, items: [item], toolClaims }),
       isInput,
     );
   }

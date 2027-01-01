@@ -147,6 +147,14 @@ export type BfclToolTurnGuardMode = 'off' | 'enforce' | 'turn';
 export type BfclToolFidelityMode = 'off' | 'enforce';
 
 /**
+ * Action-claim audit mode: `off` accepts a no-call reply as the end of the
+ * turn; `nudge` audits that reply with the product action-claim guard and,
+ * when it claims an action whose owning tool never succeeded, spends one
+ * corrective user message before accepting the turn.
+ */
+export type BfclToolClaimsMode = 'off' | 'nudge';
+
+/**
  * Tool-choice policy for the multi-turn arm: `off` passes `toolChoice` to
  * every request; `first_step_required` forces `tool_choice: 'required'` on the
  * first request of every user turn only, so a turn can never end without a
@@ -195,6 +203,11 @@ export interface BfclMultiTurnArmReport {
   fidelityObserved: number;
   /** Distinct string values the ledger remembered (`stats().recorded`). */
   fidelityRecorded: number;
+  toolClaims: BfclToolClaimsMode;
+  /** Corrective user messages sent because a reply claimed an uncalled action. */
+  claimNudges: number;
+  /** Unsupported action claims found in inspected no-call replies. */
+  unsupportedClaims: number;
   toolChoicePolicy: BfclToolChoicePolicy;
   /** Whether the synthetic ask-the-user tool was offered to the model. */
   abstainTool: boolean;

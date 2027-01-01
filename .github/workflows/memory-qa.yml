@@ -164,7 +164,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: AgentiX-E/cortex
-          ref: 397d7786e82d45cc4bc115eccfedeeb78655e250
+          ref: b2ecc060bfb83808a95ffab174d1312a9f36f1a7
           path: cortex-src
 
       - name: Build cortex-core and cortex-memory

@@ -79,6 +79,11 @@ on:
         required: false
         default: 'off'
         type: string
+      tool_claims:
+        description: 'Product action-claim audit: off (default) or nudge (one corrective user message when a no-call reply claims an action whose owning tool never succeeded)'
+        required: false
+        default: 'off'
+        type: string
       abstain_tool:
         description: 'Synthetic ask-the-user tool offered to the model (true adds operon_ask_user to the schema; a call is converted into plain assistant text and changes no state)'
         required: false
@@ -164,6 +169,7 @@ jobs:
           OPERON_BFCL_COMPLETION_GUARD: ${{ inputs.completion_guard }}
           OPERON_BFCL_TOOL_TURN_GUARD: ${{ inputs.tool_turn_guard }}
           OPERON_BFCL_TOOL_FIDELITY: ${{ inputs.tool_fidelity }}
+          OPERON_BFCL_TOOL_CLAIMS: ${{ inputs.tool_claims }}
           OPERON_BFCL_TOOL_CHOICE_POLICY: ${{ inputs.tool_choice_policy }}
           OPERON_BFCL_ABSTAIN_TOOL: ${{ inputs.abstain_tool }}
         run: node scripts/bfcl-multi-turn-benchmark.mjs --out bfcl-multi-turn-report.json

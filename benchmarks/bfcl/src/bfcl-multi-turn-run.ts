@@ -24,7 +24,7 @@ type ToolCallStats = __skills.ToolCallStats;
 import { agent as __agent } from '@agentix-e/operon-runtime';
 const {
   AGENT_TOOL_TURN_GUIDANCE, createToolTurnGuard, createToolValueLedger, turnToolChoice,
-  ASK_USER_TOOL, ASK_USER_TOOL_NAME, isAskUserCall, askUserQuestion,
+  ASK_USER_TOOL, ASK_USER_TOOL_NAME, isAskUserCall, askUserQuestion, createActionClaimGuard,
 } = __agent;
 type ToolValueLedger = __agent.ToolValueLedger;
 import { deepFreeze, inputError, isObject } from './support.js';
@@ -36,7 +36,7 @@ import { parsePyJson, pyRepr } from './py-runtime.js';
 
 import type {
   BfclCategoryRunStats, BfclCompletionGuardMode, BfclHoldoutPromptMode, BfclMultiTurnArmReport,
-  BfclToolTurnGuardMode, BfclToolFidelityMode, BfclToolChoicePolicy,
+  BfclToolTurnGuardMode, BfclToolFidelityMode, BfclToolClaimsMode, BfclToolChoicePolicy,
   BfclMultiTurnCategory, BfclMultiTurnEvaluation, BfclMultiTurnItemOutcome, BfclMultiTurnRunItem,
 } from './types.js';
 
@@ -57,6 +57,9 @@ export const BFCL_MULTI_TURN_TOOL_FIDELITY_MODES: readonly BfclToolFidelityMode[
 ]);
 export const BFCL_MULTI_TURN_TOOL_CHOICE_POLICIES: readonly BfclToolChoicePolicy[] = Object.freeze([
   'off', 'first_step_required',
+]);
+export const BFCL_MULTI_TURN_TOOL_CLAIMS_MODES: readonly BfclToolClaimsMode[] = Object.freeze([
+  'off', 'nudge',
 ]);
 export const BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT =
   'Check the original request again. If it still needs tool calls you have not made yet, '
@@ -170,6 +173,7 @@ interface BfclMultiTurnRunConfig {
   completionGuard: BfclCompletionGuardMode;
   toolTurnGuard: BfclToolTurnGuardMode;
   toolFidelity: BfclToolFidelityMode;
+  toolClaims: BfclToolClaimsMode;
   toolChoicePolicy: BfclToolChoicePolicy;
   abstainTool: boolean;
 }
@@ -209,6 +213,10 @@ function isToolTurnGuardMode(value: string): value is BfclToolTurnGuardMode {
 
 function isToolFidelityMode(value: string): value is BfclToolFidelityMode {
   return BFCL_MULTI_TURN_TOOL_FIDELITY_MODES.some((mode) => mode === value);
+}
+
+function isToolClaimsMode(value: string): value is BfclToolClaimsMode {
+  return BFCL_MULTI_TURN_TOOL_CLAIMS_MODES.some((mode) => mode === value);
 }
 
 function isToolChoicePolicy(value: string): value is BfclToolChoicePolicy {
@@ -445,6 +453,14 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     }
     toolFidelity = value;
   }
+  let toolClaims: BfclToolClaimsMode = 'off';
+  if (options.toolClaims !== undefined) {
+    const value = options.toolClaims;
+    if (typeof value !== 'string' || !isToolClaimsMode(value)) {
+      throw inputError(`toolClaims must be one of ${BFCL_MULTI_TURN_TOOL_CLAIMS_MODES.join(', ')}`);
+    }
+    toolClaims = value;
+  }
   let toolChoicePolicy: BfclToolChoicePolicy = 'off';
   if (options.toolChoicePolicy !== undefined) {
     const value = options.toolChoicePolicy;
@@ -473,6 +489,7 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     completionGuard,
     toolTurnGuard,
     toolFidelity,
+    toolClaims,
     toolChoicePolicy,
     abstainTool,
   };
@@ -618,7 +635,26 @@ interface ScoredItem {
   fidelityRepairs: number;
   fidelityObserved: number;
   fidelityRecorded: number;
+  claimNudges: number;
+  unsupportedClaims: number;
   abstainCalls: number;
+}
+
+/** Every tool name an episode can offer (entry tools plus holdout tools). */
+function offeredToolNames(item: BfclMultiTurnRunItem): string[] {
+  const names: string[] = [];
+  const collect = (entries: ReadonlyArray<Record<string, unknown>>): void => {
+    for (const entry of entries) {
+      if (typeof entry.name === 'string' && entry.name !== '' && !names.includes(entry.name)) {
+        names.push(entry.name);
+      }
+    }
+  };
+  collect(item.functions);
+  if (item.missedFunction !== undefined) {
+    for (const entries of Object.values(item.missedFunction)) collect(entries);
+  }
+  return names;
 }
 
 /** Tool name prefix of one decoded Python call string (`name(args)`). */
@@ -634,9 +670,12 @@ async function scoreItem(
   let nudges = 0;
   let clarifyAccepted = 0;
   let guardBlocked = 0;
+  let claimNudges = 0;
+  let unsupportedClaims = 0;
   let abstainCalls = 0;
   const turnGuard = config.toolTurnGuard === 'off' ? null : createToolTurnGuard();
   const ledger = config.toolFidelity === 'off' ? null : createToolValueLedger();
+  const claimGuard = config.toolClaims === 'off' ? null : createActionClaimGuard({ tools: offeredToolNames(item) });
   const functions: Array<Record<string, unknown>> = [...item.functions];
   const withAbstain = (tools: Array<Record<string, unknown>>): Array<Record<string, unknown>> => (
     config.abstainTool ? [...tools, BFCL_MULTI_TURN_ABSTAIN_TOOL] : tools
@@ -671,6 +710,7 @@ async function scoreItem(
     const steps: RecordedStep[] = [];
     let count = 0;
     let nudged = false;
+    let claimNudged = false;
     for (;;) {
       const forced = turnToolChoice(
         config.toolChoicePolicy === 'first_step_required' ? 'first_step_required' : 'inherit',
@@ -692,6 +732,20 @@ async function scoreItem(
           tools: withAbstain(functions),
         }));
         if (retry.calls.length > 0) response = retry;
+      }
+      if (claimGuard !== null && response.calls.length === 0 && !claimNudged) {
+        const report = claimGuard.inspect(response.content ?? '');
+        if (report.nudge !== null) {
+          claimNudged = true;
+          claimNudges += 1;
+          unsupportedClaims += report.unsupported.length;
+          const retry = normalizeResponse(await config.client.call({
+            ...requestBase,
+            messages: [...messages, { role: 'user', content: report.nudge }],
+            tools: withAbstain(functions),
+          }));
+          if (retry.calls.length > 0) response = retry;
+        }
       }
       const { content, reasoningContent } = response;
       let calls = response.calls;
@@ -740,10 +794,12 @@ async function scoreItem(
           continue;
         }
         const result = world.execute([callString])[0]!;
+        const ok = !result.startsWith('Error during execution');
         if (ledger !== null) ledger.observe(result);
         if (turnGuard !== null) {
-          turnGuard.record(proposal, { ok: !result.startsWith('Error during execution') });
+          turnGuard.record(proposal, { ok });
         }
+        if (claimGuard !== null) claimGuard.observe(proposal.tool, ok);
         results.push(result);
       }
       for (let at = 0; at < results.length; at += 1) {
@@ -776,6 +832,8 @@ async function scoreItem(
     fidelityRepairs: ledgerStats.matched,
     fidelityObserved: ledgerStats.observed,
     fidelityRecorded: ledgerStats.recorded,
+    claimNudges,
+    unsupportedClaims,
     abstainCalls,
   };
 }
@@ -823,6 +881,8 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
   let fidelityRepairs = 0;
   let fidelityObserved = 0;
   let fidelityRecorded = 0;
+  let claimNudges = 0;
+  let unsupportedClaims = 0;
   let abstainCalls = 0;
   const failures: BfclMultiTurnArmReport['failures'] = [];
   const itemOutcomes: BfclMultiTurnItemOutcome[] = [];
@@ -845,6 +905,8 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
       fidelityRepairs += scored.fidelityRepairs;
       fidelityObserved += scored.fidelityObserved;
       fidelityRecorded += scored.fidelityRecorded;
+      claimNudges += scored.claimNudges;
+      unsupportedClaims += scored.unsupportedClaims;
       abstainCalls += scored.abstainCalls;
       result = scored.evaluation;
     } catch (error) {
@@ -909,6 +971,9 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
     fidelityRepairs,
     fidelityObserved,
     fidelityRecorded,
+    toolClaims: config.toolClaims,
+    claimNudges,
+    unsupportedClaims,
     toolChoicePolicy: config.toolChoicePolicy,
     abstainTool: config.abstainTool,
     abstainCalls,
