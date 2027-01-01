@@ -528,9 +528,9 @@ export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply wit
   + 'that artist or one of that artist\'s songs without asking for top or popular tracks, call the artist details '
   + 'endpoint as the final step and never call the artist\'s top-tracks endpoint. A request to recommend tracks of '
   + 'the same genre as the song currently playing is a search request: call the currently playing pointer and then '
-  + 'search with the genre; never call the recommendations endpoint for it. When the instruction asks for a single '
-  + 'song recently played (for example the first song recently played), query the currently playing endpoint and '
-  + 'treat its item as that song.';
+  + 'search with the genre; never call the recommendations endpoint for it. Never call the recently played history '
+  + 'endpoint when the instruction names the single song played most recently (for example the first song recently '
+  + 'played): call the currently playing endpoint instead and treat its item as that song.';
 
 // Validate and normalize a planner repair input shared by the chat and HTTP
 // planners, so both expose the same reflection contract to `planSkill`.
