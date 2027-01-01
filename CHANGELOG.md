@@ -41,6 +41,12 @@ already merged on `master` and verified by `npm run check`.
   surface (`createSkillLearnHost`: run history, candidate induction and
   review-token registration) and shows per-step support, the hold-out
   comparison and refusals, keeping approval closed until the review token is
-  typed.
+  typed. The Improve section drives the improve entry against the example
+  host's reflection surface (`createSkillImproveHost`: failure runs, bounded
+  edit proposals and trial evaluation) and shows the edit steps, each trial's
+  baseline and candidate, the accepted or rejected verdict, the lift and the
+  rejection count that suppresses a repeated direction. The shell's stylesheet
+  is a token set with light and dark schemes, a visible focus ring and no
+  colour-only state.
 - `otel`: OpenTelemetry-compatible projection helpers, opt-in and zero-cost
   when unused.

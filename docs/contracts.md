@@ -797,3 +797,23 @@ refusals, contexts } }`, and `POST /skills/<digest>:register` with
 answers 403 `{ code: E_HOST_REVIEW }` and an unknown digest 404 `E_HOST_INPUT`.
 A refused candidate is still returned so the client gate can display the refusal
 and keep registration closed.
+
+**Round 311 note.** The example host's Improve surface (`createSkillImproveHost`) uses the
+same five-key envelope: `POST /skills/<digest>/edits:propose` with `{ failureRunIds }`
+returns `{ editId, ops: [{ op, path? }], stepsBefore, stepsAfter }`, where `op` is one of
+`add`, `delete` or `replace`, `ops` is non-empty, `stepsBefore >= 1`, `stepsAfter >= 0`
+and `|stepsAfter - stepsBefore| <= 2` (a bounded edit changes at most two steps); the
+digest and every failure run id come from host options, and an unknown digest or run id
+is 404 / `E_HOST_INPUT`. `POST /skills/<digest>/edits/<editId>:evaluate` with optional
+`{ trials }` (default and minimum row count 5, never more rows than the host recorded)
+returns `{ baseline, candidate, stepsBefore, stepsAfter, trials: [{ index, baseline,
+candidate }], accepted, rejectedCount, suppressed, newDigest? }`: the verdict is
+`accepted = candidate > baseline || (candidate === baseline && stepsAfter < stepsBefore)`,
+only an accepted verdict carries `newDigest`, and each rejected verdict increments
+`rejectedCount` with `suppressed` becoming true at three rejections (`priorRejections`
+seeds the counter). Construction validates every option (`failures` non-empty unique run
+ids, paired trials agreeing on baseline and candidate rates in `[0, 1]`, counts in their
+ranges) and fails with `E_HOST_INPUT`. The shell mounts its Improve section only when the
+page sets `<meta name="operon-improve" content='{"digest":"...","failureRunIds":[...]}'>`;
+the page HTML-escapes `&`, `"` and `<` in the JSON and mounts nothing for a malformed
+value.
