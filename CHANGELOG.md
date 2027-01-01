@@ -45,7 +45,12 @@ already merged on `master` and verified by `npm run check`.
   host's reflection surface (`createSkillImproveHost`: failure runs, bounded
   edit proposals and trial evaluation) and shows the edit steps, each trial's
   baseline and candidate, the accepted or rejected verdict, the lift and the
-  rejection count that suppresses a repeated direction. The shell's stylesheet
+  rejection count that suppresses a repeated direction. The Build section
+  drives the build entry against the example host's conversational build
+  surface (`createBuildSurfaceHost`: goal to planned run, steps, diagnostics,
+  frozen definition, lineage, replan, trigger and plan diff) and enables
+  replan, trigger and the diff comparison only for the actions the entry's
+  phase allows. The shell's stylesheet
   is a token set with light and dark schemes, a visible focus ring and no
   colour-only state.
 - `otel`: OpenTelemetry-compatible projection helpers, opt-in and zero-cost

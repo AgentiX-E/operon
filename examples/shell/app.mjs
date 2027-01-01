@@ -32,6 +32,7 @@ import { LABELS } from './labels.mjs';
 import { createImportPanel } from './import-panel.mjs';
 import { createLearnPanel } from './learn-panel.mjs';
 import { createImprovePanel } from './improve-panel.mjs';
+import { createBuildPanel } from './build-panel.mjs';
 
 const RECONNECT_MS = 400;
 const TYPE_AHEAD_MS = 500;
@@ -186,6 +187,30 @@ async function start() {
         transport,
         digest: improveDigest,
         failureRunIds: improveRuns,
+        reportError: (error, fallback) => renderAlert(error?.code ?? 'E_PLAYGROUND_ENTRY', error?.message ?? fallback),
+      }));
+    }
+  }
+
+  // The build surface is advertised with the agent and session it works on;
+  // like the improve payload, a malformed value mounts nothing.
+  const buildMeta = document.querySelector('meta[name="operon-build"]');
+  const buildRaw = buildMeta === null ? '' : (buildMeta.getAttribute('content') ?? '');
+  if (buildRaw.length > 0) {
+    let build = null;
+    try {
+      build = JSON.parse(buildRaw);
+    } catch {
+      build = null;
+    }
+    const buildAgent = build && typeof build.agentId === 'string' ? build.agentId : '';
+    const buildSession = build && typeof build.sessionId === 'string' ? build.sessionId : '';
+    if (buildAgent.length > 0 && buildSession.length > 0) {
+      root.append(createBuildPanel({
+        doc: document,
+        transport,
+        agentId: buildAgent,
+        sessionId: buildSession,
         reportError: (error, fallback) => renderAlert(error?.code ?? 'E_PLAYGROUND_ENTRY', error?.message ?? fallback),
       }));
     }

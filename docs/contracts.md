@@ -817,3 +817,23 @@ ranges) and fails with `E_HOST_INPUT`. The shell mounts its Improve section only
 page sets `<meta name="operon-improve" content='{"digest":"...","failureRunIds":[...]}'>`;
 the page HTML-escapes `&`, `"` and `<` in the JSON and mounts nothing for a malformed
 value.
+
+**Round 312 note.** The example host's Build surface (`createBuildSurfaceHost`) projects the
+conversational build state over the five-key envelope. `POST
+/agents/<agentId>/sessions/<sessionId>/messages` with `{ goal }` returns `{ runId, usedTokens }`
+for the run the host recorded for that goal (an unknown agent/session is 404, an unknown goal
+is `E_HOST_INPUT`). `GET /runs/<runId>/steps` returns `{ steps }`, `GET
+/runs/<runId>/diagnostics` returns `{ items, repairRounds, repairExhausted, unresolvedTools }`,
+`GET /runs/<runId>/definition` returns `{ digest }` (null until frozen), `GET
+/runs/<runId>/lineage` returns `{ generations }` and `GET /runs/<runId>/plan-diff?from=&to=`
+returns `{ changes }` for a recorded forward range (`from` and `to` positive integers with
+`from <= to`; a malformed or unrecorded range is `E_HOST_INPUT`). `POST /runs/<runId>/replan`
+with `{ reason }` answers `{ runId, reason, accepted: true }` and `POST /runs` with `{ runId,
+definitionDigest }` starts a trigger only when the digest equals the run's frozen definition
+(`{ runId, definitionDigest, started: true }`; a mismatch is `E_HOST_INPUT`). Construction
+validates every option: non-empty `runs`, unique run ids and goals, non-negative integers,
+increasing generation numbers, strict `from:to` plan-diff keys with array values; a bad option
+is `E_HOST_INPUT` and an unknown route is 404. The shell mounts its Build section only when the
+page sets `<meta name="operon-build" content='{"agentId":"...","sessionId":"..."}'>`; the panel
+drives `createBuildEntry` (submit, inspect, replan, trigger, planDiff) and enables Replan,
+Trigger and the plan-diff comparison only for the actions `actionsFor(phase)` allows.

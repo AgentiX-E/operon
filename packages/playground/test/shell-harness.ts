@@ -104,10 +104,12 @@ export async function startShellServer(input: {
   learnAgent?: string;
   /** When set, the page advertises the Improve entry with this payload. */
   improve?: { readonly digest: string; readonly failureRunIds: readonly string[] };
+  /** When set, the page advertises the Build entry for this agent and session. */
+  build?: { readonly agentId: string; readonly sessionId: string };
   /** When false, the page does not advertise the Import entry (default true). */
   importSurface?: boolean;
 }): Promise<ShellServer> {
-  const { gateway, bootSession, entries, learnAgent, improve, importSurface = true } = input;
+  const { gateway, bootSession, entries, learnAgent, improve, build, importSurface = true } = input;
   const requests: RecordedShellRequest[] = [];
   let blocked = false;
   let blockedCount = 0;
@@ -138,7 +140,7 @@ export async function startShellServer(input: {
       res.end(JSON.stringify(result.body));
       return;
     }
-    if (entries && (pathname === '/skills' || pathname.startsWith('/skills/') || pathname.startsWith('/agents/'))) {
+    if (entries && (pathname === '/skills' || pathname.startsWith('/skills/') || pathname.startsWith('/agents/') || pathname === '/runs' || pathname.startsWith('/runs/'))) {
       let body: unknown = null;
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         const chunks: Buffer[] = [];
@@ -204,6 +206,16 @@ export async function startShellServer(input: {
         injected = injected.replace(
           '<meta name="operon-improve" content="">',
           `<meta name="operon-improve" content="${payload}">`,
+        );
+      }
+      if (build !== undefined) {
+        const payload = JSON.stringify({ agentId: build.agentId, sessionId: build.sessionId })
+          .replace(/&/g, '&amp;')
+          .replace(/"/g, '&quot;')
+          .replace(/</g, '&lt;');
+        injected = injected.replace(
+          '<meta name="operon-build" content="">',
+          `<meta name="operon-build" content="${payload}">`,
         );
       }
       res.writeHead(200, { 'content-type': MIME['.html'] });

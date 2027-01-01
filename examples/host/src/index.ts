@@ -90,3 +90,8 @@ export type {
   ImproveOpInput, ImproveProposalInput, ImproveTrialInput, SkillImproveHost,
   SkillImproveHostOptions, SkillImproveReply, SkillImproveRequest,
 } from './skill-improve.js';
+export { createBuildSurfaceHost } from './build-surface.js';
+export type {
+  BuildDiagnosticRecord, BuildDiagnosticsRecord, BuildGenerationRecord, BuildStepRecord,
+  BuildSurfaceHost, BuildSurfaceHostOptions, BuildSurfaceReply, BuildSurfaceRequest, BuildSurfaceRun,
+} from './build-surface.js';

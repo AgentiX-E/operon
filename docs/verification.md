@@ -1379,3 +1379,53 @@ against cortex `fd707990` and microglia `1b67cb68`. CI on `e850697c` is green
 requests and 0 open dependabot alerts. Routine: cortex synced `fd707990` and
 microglia synced `1b67cb68` (both rebuilt), db-stack stays npm 3.3.0. No npm
 publish.
+
+## Round 312: the Playground Build entry closes the four-entry loop
+
+**Product (Build host + shell panel).** The fourth Playground entry now has a real
+host and a real page surface. `examples/host/src/build-surface.ts`
+(`createBuildSurfaceHost`) owns the runs it exposes and projects them over the
+five-key envelope: `POST /agents/<agentId>/sessions/<sessionId>/messages` with
+`{ goal }` returns `{ runId, usedTokens }`; `GET /runs/<runId>/steps`,
+`/diagnostics`, `/definition`, `/lineage` and `/plan-diff?from=&to=` return the
+recorded steps, diagnostics (items, repair rounds, exhausted flag, unresolved
+tools), definition digest (null until frozen), generations and plan changes;
+`POST /runs/<runId>/replan` with `{ reason }` answers `{ runId, reason, accepted:
+true }` and `POST /runs` with `{ runId, definitionDigest }` starts a trigger only
+when the digest equals the frozen definition. Construction validates every option
+(non-empty runs, unique run ids and goals, non-negative integers, increasing
+generation numbers, forward `from:to` diff keys with array values) and fails with
+`E_HOST_INPUT`; an unknown agent session, run or route is 404 and a malformed
+request is `E_HOST_INPUT`.
+
+`examples/shell/build-panel.mjs` mounts the **Build** section only when the page
+carries `<meta name="operon-build" content='{"agentId":"...","sessionId":"..."}'>`
+(escaped and injected by the shell harness; a malformed payload mounts nothing).
+The panel drives the public `createBuildEntry` client — submit a goal, inspect
+the run, replan with a typed reason, trigger a frozen definition and compare two
+generations — and renders the phase, run id, token count, generation, definition
+digest, repair rounds, one row per step and one row per diagnostic. Its controls
+follow the entry's own phase table through `actionsFor(phase)`: Inspect needs a
+run, Replan only appears while diagnostics remain, Trigger only once the run is
+frozen, and the plan-diff comparison only when the run is unmet.
+
+**Tests.** `examples/host/test/build-surface.test.ts` adds five host cases
+(construction validation over every option branch, the goal-to-run mapping and
+its 404/`E_HOST_INPUT` refusals, the four projections, plan-diff range parsing
+and the replan/trigger rules) and `packages/playground/test/build-shell.test.ts`
+adds two real-Chromium cases: a diagnostics run that plans, inspects and replans
+(asserting the rendered steps, diagnostic text and the real request paths), and a
+frozen run that triggers followed by an unmet run whose generation diff renders
+the recorded change.
+
+**Verification.** `npm run check` 4,939 tests / 4,936 pass / 0 fail / 3 skipped
+(typecheck, language, imports, packages, install smoke, runner config, wiring,
+capabilities, contracts and fuzz gates all pass); `npm run coverage` 412 source
+files at >=95% on every dimension (`examples/host/src/build-surface.ts`
+100.00 / 100.00 / 98.32 / 100.00); cortex synced to `b54afaac` and microglia to
+`1b67cb68` (both rebuilt, the three linked-repo evidence scripts pass); db-stack
+stays npm 3.3.0; operon has 0 open issues, 0 open pull requests and 0 open
+dependabot alerts; operon-docs keeps the four open spec/benchmark issues
+(#6-#9). No paid LLM measurement was run this round; the RESTBench reading from
+Round 311 (TMDB CP 92.0%, Spotify CP 91.2%) stands on the unchanged planner
+prompt. No npm publish.
