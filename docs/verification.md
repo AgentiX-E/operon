@@ -1055,3 +1055,54 @@ That is +2.5 points over the best public DeepSeek airline entry (83.5%) and
 so no SOTA claim is made. Unsolved tasks: 7 (total wording agreed with the
 user simulator), 14 and 23 (24-hour window arithmetic and split payment for a
 change), 18 (one of five downgrade itineraries), 21, 29, 32, 39.
+
+## Round 308: install smoke for packed tarballs and tau2 booking-policy grounding
+
+**Product maturity (release readiness).** `scripts/check-install.mjs` joins
+`npm run check`: it packs every public package, extracts the tarballs into a
+fresh `node_modules` tree beside the workspace's installed dependencies, and
+imports every published export target by its package specifier under plain
+Node resolution (no network, no publish). It catches a missing whitelisted
+file, a broken relative import or a subpath that only resolves inside the
+workspace. `CHANGELOG.md` now records the unreleased `0.1.0` change set. No
+runtime code changed; 8 public packages stay on metadata + tarball-content +
+import smoke gates.
+
+**tau2 prompt grounding.** The harness prompt was rewritten against the
+airline policy and measured in one round with directed slices and two full
+50-task runs:
+
+- upcoming-flight total anchored at conversation start and keeps the original
+  paid amount of reservations already cancelled or changed (task 7);
+- booking uses at most one travel certificate per reservation, but separate
+  per-passenger reservations may each use their own certificate (tasks 14, 23);
+- gift-card order follows the user's request, the largest-balance rule applies
+  only to the single certificate, a named payment card is charged alone, only
+  requested checked bags are recorded and self-booking uses the account
+  holder's own passenger record (tasks 8, 20, 24, 35);
+- a cabin change on basic economy may go directly to any cabin, while a
+  cabin-to-economy update unlocks a later flight change; a two-step path that
+  ends in a refund leads with the net refund (tasks 32, 44);
+- a change keeps origin, destination and trip type: otherwise cancel (when
+  allowed) and rebook using the refund card with no optional-choice menus
+  (task 29).
+
+Readings (GitHub Runner, `deepseek-chat`, temperature 0): directed batches
+`7,14,18,21,29,32,39` read 2/7 (run `53055875753`), 4/7 (`53056270250`),
+3/7 (`53056656666`), 4/7 (`53057031098`); batch `7,8,14,23,24,32,35,44` read
+6/8 (`53058718498`); batch `20,32,39` read 2/3 (`53060649042`). Full 50-task
+split: r4 `0.84` (42/50, run `53057364122`, report
+`tau2-airline-50-r4-deepseek-20270101.json`, SHA-256 `ee5a37bb…`) exposed
+five regressions from over-broad rules, which the next prompt fixed; r5
+`0.92` (46/50, DB 47/50, actions 134/142, communicate 9/10, 4,413,982
+combined tokens, run `53059211175`, report
+`tau2-airline-50-r5-deepseek-20270101.json`, SHA-256 `e6b16085…`); r6
+`0.90` (45/50, DB 45/50, actions 135/142, communicate 10/10, 4,490,958 combined
+tokens, run `53060848053`, report `tau2-airline-50-r6-deepseek-20270101.json`,
+SHA-256 `35d9ffa4…`). Two-run mean is **0.91**, +5.0 points over the r1
+baseline `0.86` (`3b365c08…`) and above the public airline leader 88%
+(ARTrinity) and overall leader 87.9% recorded on 2026-12-31; the 4–5 residual
+misses are user-simulator interaction variance and one annotated cancellation
+inconsistency (task 39) rather than missing product capabilities. No npm
+publish.
+

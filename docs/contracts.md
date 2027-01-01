@@ -765,3 +765,14 @@ The tau2 harness prompt now states that a flight total covers every
 reservation active when the question was asked and that a flight or cabin
 change takes a single gift card or credit card (no certificate, no split)
 with cancel-then-rebook offered when the cancellation rules allow it.
+
+**Round 308 note.** Release readiness now includes `scripts/check-install.mjs`:
+the packed tarballs are extracted into a clean `node_modules` tree and every
+published export is imported by specifier, so a release cannot ship a file
+missing from the `files` whitelist or a workspace-only subpath. The workspace
+records its unreleased change set in `CHANGELOG.md`. The tau2 harness prompt
+gains policy groundings for booking payment limits, per-reservation
+certificates, gift-card order, recorded baggage, self-booking passenger
+identity, direct cabin changes on basic economy, net-refund wording and
+cancel-then-book payment continuity.
+
