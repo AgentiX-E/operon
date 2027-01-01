@@ -207,10 +207,38 @@ async function runApiBankEpisode(
   };
 }
 
+/**
+ * True when the dialogue states its credentials (or never calls
+ * GetUserToken). Level-1 samples that describe the request without stating
+ * credentials still expect GetUserToken with a seeded fixture account, so
+ * only those dialogues are told which accounts the environment seeds.
+ */
+function dialogueStatesCredentials(dialogue: ApiBankDialogue): boolean {
+  const userText = dialogue.turns
+    .map((turn) => (turn.role === 'api' ? '' : turn.text))
+    .filter((text) => text !== '')
+    .join('\n');
+  let hasTokenCall = false;
+  for (const call of dialogue.goldCalls) {
+    if (call.apiName !== 'GetUserToken') continue;
+    hasTokenCall = true;
+    const input = call.result.input;
+    if (!isRecord(input)) continue;
+    const username = input.username;
+    const password = input.password;
+    if (typeof username === 'string' && typeof password === 'string'
+      && userText.includes(username) && userText.includes(password)) {
+      return true;
+    }
+  }
+  return !hasTokenCall;
+}
+
 /** Run the selected dialogues and return per-dialogue records plus the summary. */
 export async function runApiBankBench(options: ApiBankRunOptions): Promise<ApiBankRunResult> {
   validateOptions(options);
-  const systemPrompt = buildApiBankAgentSystemPrompt(options.catalog, options.initialState.account);
+  const basePrompt = buildApiBankAgentSystemPrompt(options.catalog);
+  const accountPrompt = buildApiBankAgentSystemPrompt(options.catalog, options.initialState.account);
   const episodes: ApiBankEpisodeRecord[] = [];
   let status: ApiBankRunResult['status'] = 'completed';
   for (const dialogue of options.dialogues) {
@@ -218,6 +246,7 @@ export async function runApiBankBench(options: ApiBankRunOptions): Promise<ApiBa
       status = 'budget-exhausted';
       break;
     }
+    const systemPrompt = dialogueStatesCredentials(dialogue) ? basePrompt : accountPrompt;
     const outcome = await runApiBankEpisode(dialogue, options, systemPrompt);
     episodes.push(outcome.record);
     if (outcome.budgetStopped) {

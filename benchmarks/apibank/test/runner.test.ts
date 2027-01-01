@@ -116,13 +116,42 @@ test('the agent prompt lists every operation with its parameters', () => {
   assert.match(prompt, /Never assume a calendar year from training data/);
   assert.match(prompt, /never call an Add tool for a lookup request/);
   assert.match(prompt, /call AddAlarm, never AddReminder/);
+  assert.doesNotMatch(prompt, /Seeded test accounts/);
   const withAccounts = buildApiBankAgentSystemPrompt(catalog, {
     JohnDoe: { password: 'pass123' },
-    foo: { password: 'bar' },
-    invalid: {},
+    invalid: { password: 42 },
   });
-  assert.match(withAccounts, /Seeded test accounts in this environment \(username \/ password\): JohnDoe \/ pass123; foo \/ bar\./);
+  assert.match(withAccounts, /Seeded test accounts in this environment \(username \/ password\): JohnDoe \/ pass123\./);
   assert.match(withAccounts, /try the seeded accounts with GetUserToken until one succeeds/);
+});
+
+test('the seeded account list is offered only to dialogues that omit credentials', async () => {
+  const prompts: Record<string, string> = {};
+  const stated = makeDialogue('stated', ['My username is JohnDoe and my password is pass123'], [
+    goldCall('GetUserToken', { username: 'JohnDoe', password: 'pass123' }, { token: 'token_john' }),
+  ]);
+  const hidden = makeDialogue('hidden', ['Please add my agenda'], [
+    goldCall('GetUserToken', { username: 'JohnDoe', password: 'pass123' }, { token: 'token_john' }),
+  ]);
+  const noToken = makeDialogue('notoken', ['What is today?'], [goldCall('GetToday', {}, '2023-03-31')]);
+  const result = await runApiBankBench(baseOptions({
+    dialogues: [stated, hidden, noToken],
+    agent: (context) => {
+      prompts[context.dialogue.id] = context.systemPrompt;
+      return {
+        run: async (input) => ({
+          messages: [...input.messages, { role: 'assistant', content: 'Done.' }],
+          answer: 'Done.',
+          endedBy: 'answer',
+          steps: 1,
+        }),
+      };
+    },
+  }));
+  assert.equal(result.episodes.length, 3);
+  assert.doesNotMatch(prompts.stated!, /Seeded test accounts/);
+  assert.match(prompts.hidden!, /Seeded test accounts/);
+  assert.doesNotMatch(prompts.notoken!, /Seeded test accounts/);
 });
 
 test('budget helpers and error classification', () => {
