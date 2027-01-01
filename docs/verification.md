@@ -2172,10 +2172,38 @@ errors), a recovered episode that passes and replays the same state, the same ep
 without recovery failing with `multi_turn:instance_state_mismatch`, an unoffered
 enabling tool stopping recovery, budget exhaustion, and the option refusal.
 
+**Ablation (precondition recovery).** Two paired stages against the recorded control
+run 52715030199 (deepseek-chat, temperature 0, max_tokens_per_call 512, pinned
+`@multi_turn_discipline`, `tool_choice_policy` `first_step_required`, every other knob
+off), both with `precondition_recovery=enforce`. Stage 1 (first 50
+`multi_turn_miss_func` items, run 53143297568, 857 requests / 3,977,587 tokens):
+`preconditionRepairs` 0, 30/50 against 30/50 (3 gained, 3 lost, exact McNemar p = 1.0).
+The first 50 items carry no precondition refusal in any tool result, so the arm was
+behaviourally inert and the flip set is run noise: the probe showed the slice had no
+addressable items, not that the mechanism fails. The control failure details show the
+14 refusal-addressable items of the category all live in items 50–99 (54, 55, 56, 70,
+73, 75, 79, 81, 84, 92, 93, 95, 96, 99). Stage 2 (first 100 items, run 53144799836,
+1,482 requests / 6,762,785 tokens, budgets scaled for 100 items): `preconditionRepairs`
+54, **65/100 against 59/100**, 13 gained, 7 lost, net +6 (+6.0 pp), exact two-sided
+McNemar p = 0.263; `instance_state_mismatch` falls 24 to 18, `execution_response_mismatch`
+rises 8 to 10, `force_terminated` falls 9 to 7. On the 14 pre-identified addressable
+items (defined from the control failure details before the run) the arm converts
+**7/14 against 0/14** (54, 56, 70, 73, 79, 81, 95) with no regression, exact two-sided
+McNemar p = 0.0156; the other 86 items are flat (58 against 59, net -1, p = 1.0). The
+mechanism is therefore active and converts half the items it can act on with no loss
+on that slice, while the whole-slice gate (net +3 and p < 0.05) is missed because
+non-addressable run noise dilutes it; the workflow default stays `off` until a
+category-sized (200-item) paired run confirms it and `enforce` is the recommended
+input for `multi_turn_miss_func` arms. Evidence:
+`benchmarks/evidence/bfcl-multi-turn-precondition-recovery-ab-deepseek-20270101.json`
+(both treatment reports embedded with SHA-256 `8f5578de…` and `baf76a90…`, paired
+statistics per stage and subgroup), ≈ CN¥22 at DeepSeek list prices.
+
 **Housekeeping.** microglia synced to `e67895d` (worktree `644a9f5`, `ci.yml` pin
 moved); cortex stays at `10270460`; three linked evidence scripts pass; db-stack stays
 npm 3.3.0. operon 0 issue / 0 PR, operon-docs still #6–#9 open.
 
 **Verification.** `npm run check` 5,489 tests / 5,486 pass / 0 fail / 3 skipped (5,471
-before, +18); `npm run coverage` passes the 95% gate on 417 source files on all four
-dimensions. Cost CNY 0 for the product work. Not published to npm; no SOTA claim.
+before, +18); `npm run coverage` passes the 95% gate on 418 source files on all four
+dimensions. Product work cost CNY 0; the two benchmark runs cost ≈ CN¥22. Not
+published to npm; no SOTA claim.
