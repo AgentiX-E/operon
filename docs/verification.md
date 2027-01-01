@@ -2349,5 +2349,6 @@ synced to `3f3fd50` (worktree `36cbfc7`); the three workflow pins
 (`ci.yml`, `bfcl-agentic.yml`, `memory-qa.yml`) updated; both packages rebuilt
 and `scripts/microglia-learning-evidence.mjs`, `scripts/cortex-memory-evidence.mjs`
 and `scripts/cortex-oak-evidence.mjs` re-run green against the synced upstreams;
-`@agentix-e/db-stack` stays on npm 3.3.0. Zero LLM spend (CNY 0). Not published
-to npm; no SOTA claim.
+`@agentix-e/db-stack` stays on npm 3.3.0. Zero LLM spend (CNY 0). CI on commit `7a20f9a1` is green
+(`ci` 53165162166, `user-stories-e2e` 53165162114, `Push on master`
+53165161961). Not published to npm; no SOTA claim.
