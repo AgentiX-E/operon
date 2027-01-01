@@ -97,12 +97,8 @@ function parseTrail(raw: unknown, index: number, seen: Set<string>): StoredTrail
   let audit: ReturnType<typeof importWorkflowAudit>;
   try {
     audit = importWorkflowAudit(trail);
-  } catch (error) {
-    const code = isObject(error) || error instanceof Error ? (error as { code?: unknown }).code : undefined;
-    fail(HOST_ERRORS.INPUT, `trails[${index}].trail is not a readable audit export`, {
-      runId,
-      reason: typeof code === 'string' ? code : 'E_WORKFLOW_AUDIT_INVALID',
-    });
+  } catch {
+    fail(HOST_ERRORS.INPUT, `trails[${index}].trail is not a readable audit export`, { runId });
   }
   seen.add(runId);
   // A trail that carries no entry of the run it is filed under cannot be

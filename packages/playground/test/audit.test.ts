@@ -162,3 +162,51 @@ test('a trace with a null end and a refused status code still parses', async () 
     assert.equal(state.trace.retries, 2);
   }, { 'GET /audit/trails/run-1': ok(open) });
 });
+
+test('every malformed trail field is refused with the entry code', async () => {
+  const mutate = (mutator: (draft: Record<string, any>) => void) => {
+    const draft = JSON.parse(JSON.stringify(DETAIL)) as Record<string, any>;
+    mutator(draft);
+    return draft;
+  };
+  const badTrails: Array<[string, Record<string, unknown>]> = [
+    ['verify not an object', mutate((d) => { d.verify = 'ok'; })],
+    ['verify.ok not a boolean', mutate((d) => { d.verify.ok = 'yes'; })],
+    ['verify.seq negative', mutate((d) => { d.verify.seq = -1; })],
+    ['entries not an array', mutate((d) => { d.entries = 'two'; })],
+    ['entry runId empty', mutate((d) => { d.entries[0].runId = ''; })],
+    ['entry type empty', mutate((d) => { d.entries[0].type = ''; })],
+    ['entry prev empty', mutate((d) => { d.entries[0].prev = ''; })],
+    ['entry digest empty', mutate((d) => { d.entries[0].digest = ''; })],
+    ['entry data not an object', mutate((d) => { d.entries[0].data = []; })],
+    ['trace not an object', mutate((d) => { d.trace = null; })],
+    ['trace runId empty', mutate((d) => { d.trace.runId = ''; })],
+    ['trace status unknown token', mutate((d) => { d.trace.status = 'paused'; })],
+    ['trace startedSeq zero', mutate((d) => { d.trace.startedSeq = 0; })],
+    ['trace endedSeq negative', mutate((d) => { d.trace.endedSeq = -1; })],
+    ['trace spans not an array', mutate((d) => { d.trace.spans = 'one'; })],
+    ['trace retries negative', mutate((d) => { d.trace.retries = -1; })],
+    ['span stepId empty', mutate((d) => { d.trace.spans[0].stepId = ''; })],
+    ['span startedSeq zero', mutate((d) => { d.trace.spans[0].startedSeq = 0; })],
+    ['span endedSeq zero', mutate((d) => { d.trace.spans[0].endedSeq = 0; })],
+    ['span status empty', mutate((d) => { d.trace.spans[0].status = ''; })],
+    ['span statusCode negative', mutate((d) => { d.trace.spans[0].statusCode = -1; })],
+  ];
+  for (const [label, trail] of badTrails) {
+    await withEntry(async ({ entry }) => {
+      await assert.rejects(entry.loadTrail('run-1'), code(PLAYGROUND_ERRORS.ENTRY), label);
+    }, { 'GET /audit/trails/run-1': ok(trail) });
+  }
+  await withEntry(async ({ entry }) => {
+    await assert.rejects(entry.listTrails(), code(PLAYGROUND_ERRORS.ENTRY), 'trails not an array');
+  }, { 'GET /audit/trails': ok({ trails: 'run-1' }) });
+  await withEntry(async ({ entry }) => {
+    await assert.rejects(entry.listTrails(), code(PLAYGROUND_ERRORS.ENTRY), 'no result object');
+  }, { 'GET /audit/trails': ok(null) });
+  await withEntry(async ({ entry }) => {
+    await assert.rejects(entry.listTrails(), code(PLAYGROUND_ERRORS.ENTRY), 'summary runId empty');
+  }, { 'GET /audit/trails': ok({ trails: [{ ...SUMMARY, runId: '' }] }) });
+  await withEntry(async ({ entry }) => {
+    await assert.rejects(entry.listTrails(), code(PLAYGROUND_ERRORS.ENTRY), 'summary head negative');
+  }, { 'GET /audit/trails': ok({ trails: [{ ...SUMMARY, head: -1 }] }) });
+});

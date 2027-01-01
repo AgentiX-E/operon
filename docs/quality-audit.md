@@ -644,6 +644,8 @@ the product or in the gates since Round 308.
   measured once on the 50-item `multi_turn_base` slice: 42/50 = 0.84 against the
   recorded 41/50 control (net +1, p = 1.0), so the gate is not met and the preset is
   pinned but not recommended. microglia moved to `7ce0095` (evidence script green);
-  cortex stays at `b2ecc060`, db-stack at npm 3.3.0. `npm run check` 5,461 tests /
-  5,458 pass / 0 fail / 3 skipped; coverage gate 415 source files, all four
-  dimensions >= 95%. No npm publish, no SOTA claim.
+  cortex stays at `b2ecc060`, db-stack at npm 3.3.0. `npm run check` 5,462 tests /
+  5,459 pass / 0 fail / 3 skipped; coverage gate 415 source files, all four
+  dimensions >= 95% (the first CI run flagged branch coverage 90.00% / 82.14% on
+  the two new files; the dead ternary was removed and the malformed-field table
+  added). No npm publish, no SOTA claim.

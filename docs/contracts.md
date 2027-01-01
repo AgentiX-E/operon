@@ -969,7 +969,7 @@ answers `{ trails: [{ runId, entries, verify, head, status }] }` sorted by run i
 entries, the same verdict and the product `trace(runId)`; an unknown run id or route is
 404 `E_HOST_INPUT`. Construction imports every trail through `importWorkflowAudit` and
 refuses a non-empty unique `runId`, a trail that is neither an export string nor a parsed
-export object, an unreadable export (`E_HOST_INPUT` with the importer's code as `reason`)
+export object, an unreadable export (`E_HOST_INPUT`)
 and a trail that carries no entry for the run it is filed under. A tampered trail is
 never refused at construction: the surface serves it with `verify.ok === false` so the
 broken sequence position stays inspectable. The public audit entry

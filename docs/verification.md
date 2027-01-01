@@ -2011,10 +2011,10 @@ type, previous digest, digest and data.
 **Tests.** `examples/host/test/audit-surface.test.ts` 5 cases (construction refusal set,
 sorted summaries, entries/verdict/trace with a retry span, tampered trail served and
 reported at `seq 2` reason `digest`, unknown run/route/method refusals and query
-stripping); `packages/playground/test/audit.test.ts` 6 cases (transport refusal and
-closed vocabulary, list/load, broken-chain reply, malformed reply matrix, refusal
-without reason and reply for another run, open trace with null end and null status
-code); `packages/playground/test/audit-shell.test.ts` 2 real-Chromium cases (clean trail
+stripping); `packages/playground/test/audit.test.ts` 7 cases (transport refusal and
+closed vocabulary, list/load, broken-chain reply, malformed reply matrix, the
+21-field malformed trail table plus list refusals, refusal without reason and reply
+for another run, open trace with null end and null status code); `packages/playground/test/audit-shell.test.ts` 2 real-Chromium cases (clean trail
 verifies, opens on event 5 of 5, replays to first/next/last with the right aria-current
 row; tampered trail shows `chain broken at seq 2 (digest)` and keeps all four entries).
 The multi-panel accessibility case now mounts the Audit panel with the other four:
@@ -2046,7 +2046,11 @@ not adopted into the recommended configuration; the action is recorded in
 to `7ce0095a...`, and `scripts/microglia-learning-evidence.mjs` passes. cortex stays at
 `b2ecc060`, db-stack at npm 3.3.0.
 
-**Verification.** `npm run check` 5,461 tests / 5,458 pass / 0 fail / 3 skipped (5,447
+**Verification.** The first CI `packages` run of this commit failed the coverage gate on
+branch coverage of the two new files (`examples/host/src/audit-surface.ts` 90.00%,
+`packages/playground/src/entries/audit.ts` 82.14%); the dead importer-code ternary was
+removed and the malformed-field table added, after which `npm run coverage` passes on all
+415 files on all four dimensions. `npm run check` 5,462 tests / 5,459 pass / 0 fail / 3 skipped (5,447
 before); `npm run coverage` passes the 95% gate on 415 source files on all four
 dimensions. Runner spend 2,573,540 tokens for the treatment arm (0 rate-limited).
 Not published to npm; no SOTA claim.
