@@ -530,7 +530,10 @@ export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply wit
   + 'the same genre as the song currently playing is a search request: call the currently playing pointer and then '
   + 'search with the genre; never call the recommendations endpoint for it. Never call the recently played history '
   + 'endpoint when the instruction names the single song played most recently (for example the first song recently '
-  + 'played): call the currently playing endpoint instead and treat its item as that song.';
+  + 'played): call the currently playing endpoint instead and treat its item as that song. When the instruction '
+  + 'asks whether the account or a named device is playing now, or asks to pause, resume or skip the current '
+  + 'playback, call the current playback endpoint (/me/player) once: it reports the active device and the playback '
+  + 'state together, so do not call the device list or the currently playing item endpoint for that check.';
 
 // Validate and normalize a planner repair input shared by the chat and HTTP
 // planners, so both expose the same reflection contract to `planSkill`.
