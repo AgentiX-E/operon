@@ -2262,12 +2262,16 @@ TMDB and 12 of 17 Spotify mismatches). `exactShape` therefore measures
 agreement with one reference sequence rather than answer validity; if only the
 extra steps of those 23 supersequences were removed, without changing any other
 prediction, `exactShape` would be 92/100 TMDB and 52/57 Spotify. That ceiling
-is the pre-registered hypothesis for the next round's product-side plan
-minimality pass (drop a read-only step that is neither terminal nor consumed
-by a later step; drop repeated steps with the same operation and inputs). No
-product code changed for the audit.
+is the pre-registered hypothesis for the next round's plan minimality pass,
+with one caveat found while scoping it: a step can be unconsumed by a later
+binding yet still feed the answer, and a step whose output a later binding
+names cannot simply be dropped (validation fails on the dangling binding), so
+a blind positional pruning is not semantically safe; the next mechanism has to
+keep the binding graph sound. No product code changed for the audit.
 
 **Verification.** `npm run check`: 5,492 tests / 5,489 pass / 0 fail / 3
 skipped (Round 326: 5,490 / 5,487 / 0 / 3; +2 from the new surface case);
 `npm run coverage` passes the 95% gate on 418 source files on all four
-dimensions. Zero LLM spend (CNY 0). Not published to npm; no SOTA claim.
+dimensions. Zero LLM spend (CNY 0). CI on the commit `e03404b4`
+is green (`ci` 53159803425, `user-stories-e2e` 53159803471, `Push on master`
+53159803359). Not published to npm; no SOTA claim.
