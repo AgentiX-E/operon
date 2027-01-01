@@ -2119,3 +2119,63 @@ pass. db-stack stays at npm 3.3.0.
 **Verification.** `npm run check` 5,471 tests / 5,468 pass / 0 fail / 3 skipped (5,462 before); `npm run coverage` passes the 95% gate on 415 source files on all four dimensions.
 Runner spend 1,469,675 + 257,388 + 2,581,945 = 4,309,008 tokens (0 rate-limited).
 Not published to npm; no SOTA claim.
+
+## Round 325: Playground task-run surface and harness-side precondition recovery
+
+**Product (task-run surface).** The Playground could submit a build goal and read a
+workflow's audit trail, but a user could not see a session task end to end: what was
+submitted, which steps the agent loop took, and what came out. `examples/host/src/
+task-run-surface.ts` adds `createTaskRunSurfaceHost`: the host owns the runs it
+recorded for session tasks (`{ runId, task, status, steps, result?, usage? }`) and the
+surface projects them over the five-key envelope — `GET /task-runs` answers sorted
+summaries `{ runId, task, status, steps, usage }`, `POST /task-runs` with `{ task }`
+answers `{ runId, status, steps }` for the run recorded under that task (any other
+task is `E_HOST_INPUT`), `GET /task-runs/<runId>` answers the steps, the outcome and
+the usage counters, and an unknown run or route is 404 `E_HOST_INPUT`. Construction
+validates every run once: unique non-empty `runId`, non-empty `task` unique across the
+surface, the closed status vocabulary `running|completed|failed|cancelled`, steps with
+strictly increasing one-based `index`, non-empty `kind` and `name`, boolean `ok` and
+an optional non-empty `detail`, usage counters defaulting to zero, and the closed
+outcome rule (completed carries `{ ok: true, text }`, failed carries `{ ok: false, text }`,
+running and cancelled carry none). `packages/playground/src/entries/task-run.ts` adds
+`createTaskRunEntry({ transport })` (`listRuns`, `submitTask` with a
+`task:<digest>` idempotency key, `loadRun`) validating every reply with
+`E_PLAYGROUND_ENTRY`: the closed status vocabulary, a reply naming another run,
+increasing step indexes, usage counters and the same outcome rule; `index.ts` exports
+`createTaskRunEntry` and `TASK_RUN_STATUSES`, `types.ts` adds the eight task-run types.
+`examples/shell/task-run-panel.mjs` mounts on `<meta name="operon-task-runs">`: the
+panel submits the typed task, renders one row per step (`index. kind name`, `(failed)`
+plus detail), the outcome (`answer` text, `Failed: <error>`, `pending` or `cancelled`),
+and the usage counters; a refused task shows the host's named code in the shell alert
+and keeps the last loaded run on screen. `docs/contracts.md` records the contract
+(Round 325 note), `docs/user-guide.md` the panel, `docs/architecture.md` the host
+surface, `CHANGELOG.md` the entry.
+
+**Benchmark (harness precondition recovery, benchmark side only).**
+`benchmarks/bfcl/src/bfcl-precondition.ts` adds the deterministic recovery the
+multi-turn arm can opt into (`preconditionRecovery: 'off' | 'enforce'`, default `off`;
+workflow input `precondition_recovery`, script flag `--precondition-recovery`,
+`OPERON_BFCL_PRECONDITION_RECOVERY`, pinned default in `benchmarks/runner-config.json`).
+When a tool result carries a precondition refusal the recovery recognises (all doors
+must be locked before starting the engine, listing the unlocked doors; brake pedal
+needs to be pressed; brake must be pressed fully), the episode executes the enabling
+tool with the arguments the refusal names (lock exactly the unlocked doors, press the
+brake pedal to 1), retries the refused call, and splices the enabling call in front of
+the model call in the recorded step so the evaluator replays the same state; a second
+precondition (doors, then pedal) is recovered the same way. The enabling tool must be
+in the function list offered in that turn, the episode budget is
+`BFCL_PRECONDITION_MAX_PER_ITEM` (4) recovered calls, and the report carries
+`preconditionRecovery` and `preconditionRepairs`. No gold data is read and no product
+package changed. Tests (`benchmarks/bfcl/test/bfcl-precondition.test.ts`, 5 cases)
+cover the planner (both brake refusals, the door list, unoffered enabling tools, other
+errors), a recovered episode that passes and replays the same state, the same episode
+without recovery failing with `multi_turn:instance_state_mismatch`, an unoffered
+enabling tool stopping recovery, budget exhaustion, and the option refusal.
+
+**Housekeeping.** microglia synced to `e67895d` (worktree `644a9f5`, `ci.yml` pin
+moved); cortex stays at `10270460`; three linked evidence scripts pass; db-stack stays
+npm 3.3.0. operon 0 issue / 0 PR, operon-docs still #6–#9 open.
+
+**Verification.** `npm run check` 5,489 tests / 5,486 pass / 0 fail / 3 skipped (5,471
+before, +18); `npm run coverage` passes the 95% gate on 417 source files on all four
+dimensions. Cost CNY 0 for the product work. Not published to npm; no SOTA claim.

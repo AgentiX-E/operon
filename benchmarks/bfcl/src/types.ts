@@ -1,3 +1,5 @@
+import type { BfclPreconditionRecoveryMode } from './bfcl-precondition.js';
+
 // BFCL fixture types (benchmark side only).
 //
 // Moved out of the runtime skills engine so the product export surface does
@@ -213,6 +215,9 @@ export interface BfclMultiTurnArmReport {
   abstainTool: boolean;
   /** Synthetic ask-the-user calls converted into plain assistant text. */
   abstainCalls: number;
+  preconditionRecovery: BfclPreconditionRecoveryMode;
+  /** Refused calls recovered by satisfying the precondition the refusal named. */
+  preconditionRepairs: number;
   budgetError: string | null;
   systemPromptHash: string | null;
   toolChoice: BfclToolChoice | null;

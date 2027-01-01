@@ -32,6 +32,10 @@ import { createHash } from 'node:crypto';
 import { BFCL_API_CLASSES, createBfclWorld } from './bfcl-exec.js';
 import { BFCL_MULTI_TURN_CATEGORIES, evaluateBfclMultiTurn } from './bfcl-multi-turn.js';
 import { BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_TOOL_DISCIPLINE_STRICT_PROMPT } from './bfcl-run.js';
+import {
+  BFCL_PRECONDITION_MAX_PER_ITEM, BFCL_PRECONDITION_RECOVERY_MODES, planBfclPreconditionRepair,
+} from './bfcl-precondition.js';
+import type { BfclPreconditionRecoveryMode } from './bfcl-precondition.js';
 import { parsePyJson, pyRepr } from './py-runtime.js';
 
 import type {
@@ -205,6 +209,7 @@ interface BfclMultiTurnRunConfig {
   toolClaims: BfclToolClaimsMode;
   toolChoicePolicy: BfclToolChoicePolicy;
   abstainTool: boolean;
+  preconditionRecovery: BfclPreconditionRecoveryMode;
 }
 
 interface MultiTurnItemResult {
@@ -250,6 +255,10 @@ function isToolClaimsMode(value: string): value is BfclToolClaimsMode {
 
 function isToolChoicePolicy(value: string): value is BfclToolChoicePolicy {
   return BFCL_MULTI_TURN_TOOL_CHOICE_POLICIES.some((policy) => policy === value);
+}
+
+function isPreconditionRecovery(value: string): value is BfclPreconditionRecoveryMode {
+  return BFCL_PRECONDITION_RECOVERY_MODES.some((mode) => mode === value);
 }
 
 function isToolCallClient(value: unknown): value is BfclMultiTurnRunClient {
@@ -505,6 +514,14 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     }
     abstainTool = options.abstainTool;
   }
+  let preconditionRecovery: BfclPreconditionRecoveryMode = 'off';
+  if (options.preconditionRecovery !== undefined) {
+    const value = options.preconditionRecovery;
+    if (typeof value !== 'string' || !isPreconditionRecovery(value)) {
+      throw inputError(`preconditionRecovery must be one of ${BFCL_PRECONDITION_RECOVERY_MODES.join(', ')}`);
+    }
+    preconditionRecovery = value;
+  }
   return {
     client: rawClient,
     categories,
@@ -521,6 +538,7 @@ function validateOptions(options: Record<string, unknown>): BfclMultiTurnRunConf
     toolClaims,
     toolChoicePolicy,
     abstainTool,
+    preconditionRecovery,
   };
 }
 
@@ -667,6 +685,7 @@ interface ScoredItem {
   claimNudges: number;
   unsupportedClaims: number;
   abstainCalls: number;
+  preconditionRepairs: number;
 }
 
 /** Every tool name an episode can offer (entry tools plus holdout tools). */
@@ -702,10 +721,15 @@ async function scoreItem(
   let claimNudges = 0;
   let unsupportedClaims = 0;
   let abstainCalls = 0;
+  let preconditionRepairs = 0;
+  let preconditionBudget = config.preconditionRecovery === 'off' ? 0 : BFCL_PRECONDITION_MAX_PER_ITEM;
   const turnGuard = config.toolTurnGuard === 'off' ? null : createToolTurnGuard();
   const ledger = config.toolFidelity === 'off' ? null : createToolValueLedger();
   const claimGuard = config.toolClaims === 'off' ? null : createActionClaimGuard({ tools: offeredToolNames(item) });
   const functions: Array<Record<string, unknown>> = [...item.functions];
+  const turnToolNames = (): string[] => functions
+    .map((entry) => (typeof entry.name === 'string' ? entry.name : ''))
+    .filter((name) => name !== '');
   const withAbstain = (tools: Array<Record<string, unknown>>): Array<Record<string, unknown>> => (
     config.abstainTool ? [...tools, BFCL_MULTI_TURN_ABSTAIN_TOOL] : tools
   );
@@ -727,6 +751,7 @@ async function scoreItem(
     const holdout = item.missedFunction === undefined
       ? undefined : item.missedFunction[String(turnIndex)];
     if (holdout !== undefined) functions.push(...holdout);
+    const turnTools = turnToolNames();
     const turnMessages = item.question[turnIndex]!;
     if (turnMessages.length === 0) {
       const prompt = holdout !== undefined && config.holdoutPrompt === 'describe'
@@ -813,7 +838,10 @@ async function scoreItem(
         break;
       }
       const results: string[] = [];
-      for (const rawCallString of callStrings) {
+      const recordedEntries = Array.isArray(step) ? step : null;
+      let insertedEntries = 0;
+      for (let callIndex = 0; callIndex < callStrings.length; callIndex += 1) {
+        const rawCallString = callStrings[callIndex]!;
         const callString = ledger === null ? rawCallString : ledger.repairText(rawCallString);
         const proposal = { tool: callToolName(callString), args: callString };
         const verdict = turnGuard === null ? null : turnGuard.inspect(proposal);
@@ -822,7 +850,26 @@ async function scoreItem(
           results.push(`Error during execution: ${verdict.message}`);
           continue;
         }
-        const result = world.execute([callString])[0]!;
+        let result = world.execute([callString])[0]!;
+        for (;;) {
+          if (preconditionBudget <= 0 || result.startsWith('Error during execution')) break;
+          const recovery = planBfclPreconditionRepair(result, turnTools);
+          if (recovery === null) break;
+          // Satisfy the named precondition with the enabling tool, retry the
+          // refused call, and record the enabling call in front of this one so
+          // the evaluator replays the same state. A second precondition (doors
+          // then pedal) is recovered the same way while the budget lasts.
+          preconditionBudget -= 1;
+          preconditionRepairs += 1;
+          world.execute([recovery.callString]);
+          if (recordedEntries !== null) {
+            recordedEntries.splice(callIndex + insertedEntries, 0, {
+              [recovery.enabling.name]: JSON.stringify(recovery.enabling.arguments),
+            });
+            insertedEntries += 1;
+          }
+          result = world.execute([callString])[0]!;
+        }
         const ok = !result.startsWith('Error during execution');
         if (ledger !== null) ledger.observe(result);
         if (turnGuard !== null) {
@@ -864,6 +911,7 @@ async function scoreItem(
     claimNudges,
     unsupportedClaims,
     abstainCalls,
+    preconditionRepairs,
   };
 }
 
@@ -913,6 +961,7 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
   let claimNudges = 0;
   let unsupportedClaims = 0;
   let abstainCalls = 0;
+  let preconditionRepairs = 0;
   const failures: BfclMultiTurnArmReport['failures'] = [];
   const itemOutcomes: BfclMultiTurnItemOutcome[] = [];
 
@@ -937,6 +986,7 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
       claimNudges += scored.claimNudges;
       unsupportedClaims += scored.unsupportedClaims;
       abstainCalls += scored.abstainCalls;
+      preconditionRepairs += scored.preconditionRepairs;
       result = scored.evaluation;
     } catch (error) {
       if (isBudgetError(error)) {
@@ -1006,6 +1056,8 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
     toolChoicePolicy: config.toolChoicePolicy,
     abstainTool: config.abstainTool,
     abstainCalls,
+    preconditionRecovery: config.preconditionRecovery,
+    preconditionRepairs,
     budgetError,
     systemPromptHash: config.systemPrompt === null
       ? null : createHash('sha256').update(config.systemPrompt, 'utf8').digest('hex'),

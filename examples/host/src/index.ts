@@ -94,6 +94,11 @@ export { createAuditSurfaceHost } from './audit-surface.js';
 export type {
   AuditSurfaceHost, AuditSurfaceHostOptions, AuditSurfaceReply, AuditSurfaceRequest, AuditTrailInput,
 } from './audit-surface.js';
+export { TASK_RUN_STATUSES, createTaskRunSurfaceHost } from './task-run-surface.js';
+export type {
+  TaskRunInput, TaskRunOutcomeRecord, TaskRunStatus, TaskRunStepRecord, TaskRunSurfaceHost,
+  TaskRunSurfaceHostOptions, TaskRunSurfaceReply, TaskRunSurfaceRequest, TaskRunUsageRecord,
+} from './task-run-surface.js';
 export { createBuildSurfaceHost } from './build-surface.js';
 export type {
   BuildDiagnosticRecord, BuildDiagnosticsRecord, BuildGenerationRecord, BuildStepRecord,

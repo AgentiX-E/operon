@@ -89,6 +89,11 @@ on:
         required: false
         default: 'false'
         type: string
+      precondition_recovery:
+        description: 'Harness precondition recovery: off (default) or enforce (a call refused for a named precondition has that precondition satisfied with the enabling tool, the call retried once, and the enabling call recorded before it)'
+        required: false
+        default: 'off'
+        type: string
       timeout_ms:
         description: 'Per-request timeout in milliseconds'
         required: false
@@ -169,6 +174,7 @@ jobs:
           OPERON_BFCL_COMPLETION_GUARD: ${{ inputs.completion_guard }}
           OPERON_BFCL_TOOL_TURN_GUARD: ${{ inputs.tool_turn_guard }}
           OPERON_BFCL_TOOL_FIDELITY: ${{ inputs.tool_fidelity }}
+          OPERON_BFCL_PRECONDITION_RECOVERY: ${{ inputs.precondition_recovery }}
           OPERON_BFCL_TOOL_CLAIMS: ${{ inputs.tool_claims }}
           OPERON_BFCL_TOOL_CHOICE_POLICY: ${{ inputs.tool_choice_policy }}
           OPERON_BFCL_ABSTAIN_TOOL: ${{ inputs.abstain_tool }}

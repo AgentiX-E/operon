@@ -38,6 +38,12 @@ export {
   BFCL_MULTI_TURN_ABSTAIN_TOOL_NAME, BFCL_MULTI_TURN_ABSTAIN_TOOL, isBfclAbstainCall, bfclAbstainQuestion,
 } from './bfcl-multi-turn-run.js';
 export {
+  BFCL_PRECONDITION_RECOVERY_MODES, BFCL_PRECONDITION_MAX_PER_ITEM, planBfclPreconditionRepair,
+} from './bfcl-precondition.js';
+export type {
+  BfclPreconditionEnablingCall, BfclPreconditionPlan, BfclPreconditionRecoveryMode,
+} from './bfcl-precondition.js';
+export {
   BFCL_MULTI_TURN_DATASET_FILES, BFCL_MULTI_TURN_FUNCTION_DOCS, loadBfclMultiTurnDataset,
 } from './bfcl-multi-turn-dataset.js';
 export type { BfclMultiTurnDataset } from './bfcl-multi-turn-dataset.js';

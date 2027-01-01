@@ -88,6 +88,14 @@ already merged on `master` and verified by `npm run check`.
   `deepseek-reasoner` binding diagnostic on 25 `multi_turn_base` items scored
   18/25 against the recorded 18/25 with no reasoning tokens reported by the
   provider.
+- `playground`/example host: a task-run surface — `createTaskRunSurfaceHost`
+  (`GET /task-runs`, `POST /task-runs` by task, `GET /task-runs/<runId>` over
+  the five-key envelope, validating every run once at construction and closing
+  the outcome rule per status), the public `createTaskRunEntry` client
+  (`listRuns`, `submitTask`, `loadRun`; closed status vocabulary, increasing
+  step indexes, outcome rule) and the shell Task runs panel that submits a task
+  and renders the steps, the answer or the error and the usage counters.
+
 ### Verification
 
 - `npm run check` covers the unit, contract, wiring, capability and seeded

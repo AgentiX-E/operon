@@ -34,6 +34,7 @@ import { createLearnPanel } from './learn-panel.mjs';
 import { createImprovePanel } from './improve-panel.mjs';
 import { createBuildPanel } from './build-panel.mjs';
 import { createAuditPanel } from './audit-panel.mjs';
+import { createTaskRunPanel } from './task-run-panel.mjs';
 
 const RECONNECT_MS = 400;
 const TYPE_AHEAD_MS = 500;
@@ -222,6 +223,17 @@ async function start() {
   const auditMeta = document.querySelector('meta[name="operon-audit"]');
   if (auditMeta !== null && (auditMeta.getAttribute('content') ?? '').length > 0) {
     root.append(createAuditPanel({
+      doc: document,
+      transport,
+      reportError: (error, fallback) => renderAlert(error?.code ?? 'E_PLAYGROUND_ENTRY', error?.message ?? fallback),
+    }));
+  }
+
+  // A host that exposes recorded task runs advertises the task-run surface in
+  // the page meta; the panel is mounted only then, like the audit surface.
+  const taskRunsMeta = document.querySelector('meta[name="operon-task-runs"]');
+  if (taskRunsMeta !== null && (taskRunsMeta.getAttribute('content') ?? '').length > 0) {
+    root.append(createTaskRunPanel({
       doc: document,
       transport,
       reportError: (error, fallback) => renderAlert(error?.code ?? 'E_PLAYGROUND_ENTRY', error?.message ?? fallback),

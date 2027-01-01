@@ -11,6 +11,7 @@ import { gateway as __gateway, workflow as W } from '@agentix-e/operon-runtime';
 const { ViewRegistry, LinkageBus } = __gateway;
 import {
   createHost, createSkillLearnHost, createSkillImproveHost, createBuildSurfaceHost, createAuditSurfaceHost,
+  createTaskRunSurfaceHost,
 } from '@agentix-e/operon-example-host';
 
 const shellIndex = 'examples/shell/index.html';
@@ -268,9 +269,27 @@ test('the entry panels pass the axe scan and keyboard traversal keeps a visible 
     return W.exportWorkflowAudit(audit);
   })();
   const auditSurface = createAuditSurfaceHost({ trails: [{ runId: 'run-1', trail: auditTrail }] });
+  const taskRunSurface = createTaskRunSurfaceHost({
+    runs: [
+      {
+        runId: 'run-1',
+        task: 'summarise the open tickets',
+        status: 'completed',
+        steps: [
+          { index: 1, kind: 'model', name: 'deepseek-chat', ok: true },
+          { index: 2, kind: 'tool', name: 'tickets.list', ok: true, detail: '3 rows' },
+        ],
+        result: { ok: true, text: 'There are three open tickets.' },
+        usage: { requests: 2, toolCalls: 1, tokens: 340 },
+      },
+    ],
+  });
   const entries = (request: { method?: string | undefined; path: string; query: Record<string, string>; body: unknown }) => {
     if (request.path === '/audit/trails' || request.path.startsWith('/audit/trails/')) {
       return auditSurface.handle(request);
+    }
+    if (request.path === '/task-runs' || request.path.startsWith('/task-runs/')) {
+      return taskRunSurface.handle(request);
     }
     if (request.method === 'GET' && request.path === '/skills/resources') {
       return {
@@ -293,6 +312,7 @@ test('the entry panels pass the axe scan and keyboard traversal keeps a visible 
     improve: { digest: 'sha256:skill-1', failureRunIds: ['run-1', 'run-2'] },
     build: { agentId: 'agent-1', sessionId: 'sess-1' },
     auditSurface: true,
+    taskRunSurface: true,
     entries,
   });
   let browser = null;
@@ -300,7 +320,7 @@ test('the entry panels pass the axe scan and keyboard traversal keeps a visible 
     browser = await launchBrowser();
     await browser.navigate(`${server.url}/${shellIndex}`);
     await browser.waitFor(`(() => {
-      const names = ['import', 'learn', 'improve', 'build', 'audit'];
+      const names = ['import', 'learn', 'improve', 'build', 'audit', 'task-runs'];
       return names.every((name) => document.querySelector('[data-shell="' + name + '"]') !== null);
     })()`);
     await injectAxe(browser);

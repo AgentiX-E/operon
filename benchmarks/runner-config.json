@@ -191,7 +191,8 @@
       "tool_turn_guard": "off",
       "tool_fidelity": "off",
       "tool_choice_policy": "off",
-      "abstain_tool": "false"
+      "abstain_tool": "false",
+      "precondition_recovery": "off"
     },
     "judge-paired.yml": {},
     "bfcl-agentic.yml": {

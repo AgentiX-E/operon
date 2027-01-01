@@ -808,3 +808,54 @@ export interface AuditEntry {
   listTrails(): Promise<readonly AuditTrailSummary[]>;
   loadTrail(runId: string): Promise<AuditTrailState>;
 }
+
+// ── Task-run entry ─────────────────────────────────────────────────────────
+
+export interface TaskRunStep {
+  readonly index: number;
+  readonly kind: string;
+  readonly name: string;
+  readonly ok: boolean;
+  readonly detail?: string;
+}
+
+export interface TaskRunOutcome {
+  readonly ok: boolean;
+  readonly text: string;
+}
+
+export interface TaskRunUsage {
+  readonly requests: number;
+  readonly toolCalls: number;
+  readonly tokens: number;
+}
+
+export interface TaskRunSummary {
+  readonly runId: string;
+  readonly task: string;
+  readonly status: string;
+  readonly steps: number;
+  readonly usage: TaskRunUsage;
+}
+
+export interface TaskRunReceipt {
+  readonly runId: string;
+  readonly status: string;
+  readonly steps: number;
+}
+
+export interface TaskRunDetail {
+  readonly runId: string;
+  readonly task: string;
+  readonly status: string;
+  readonly steps: readonly TaskRunStep[];
+  readonly result: TaskRunOutcome | null;
+  readonly usage: TaskRunUsage;
+}
+
+export interface TaskRunEntry {
+  getState(): TaskRunDetail | null;
+  listRuns(): Promise<readonly TaskRunSummary[]>;
+  submitTask(task: string): Promise<TaskRunReceipt>;
+  loadRun(runId: string): Promise<TaskRunDetail>;
+}

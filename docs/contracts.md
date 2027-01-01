@@ -980,3 +980,39 @@ every reply field (`E_PLAYGROUND_ENTRY`, closed trace status vocabulary
 naming another run is refused). The shell's Audit panel renders the verdict, the trace,
 the entry list and First/Previous/Next/Last replay controls; `data-audit-verify` is
 `ok`, `broken` or `none` and `data-audit-reason` carries the verifier's reason.
+
+**Round 325 note.** The example host's task-run surface (`createTaskRunSurfaceHost`)
+projects the runs a host recorded for session tasks over the five-key envelope: `GET
+/task-runs` answers `{ runs: [{ runId, task, status, steps, usage }] }` sorted by run id
+with `steps` the step count and `usage` `{ requests, toolCalls, tokens }`; `POST
+/task-runs` with `{ task }` answers `{ runId, status, steps }` for the run recorded under
+that task and refuses any other task with `E_HOST_INPUT`; `GET /task-runs/<runId>`
+answers `{ runId, task, status, steps, result, usage }`; an unknown run or route is 404
+`E_HOST_INPUT`. Construction validates every run once: a unique non-empty `runId`, a
+non-empty `task` unique across the surface (the task is the submit key), a `status` in
+the closed vocabulary `running|completed|failed|cancelled`, steps with strictly
+increasing one-based `index` and non-empty `kind` and `name` plus a boolean `ok` and an
+optional non-empty `detail`, usage counters defaulting to zero, and the closed outcome
+rule — a `completed` run carries `{ ok: true, text }`, a `failed` run carries
+`{ ok: false, text }` and a `running` or `cancelled` run carries no result. The public
+task-run entry (`createTaskRunEntry({ transport })`) adds `listRuns()`, `submitTask(task)`
+(sending `task` plus a digest idempotency key) and `loadRun(runId)`, validating every
+reply with `E_PLAYGROUND_ENTRY`: the closed status vocabulary, a reply naming another run,
+strictly increasing step indexes, usage counters and the same outcome rule. The shell's
+Task runs panel mounts on `<meta name="operon-task-runs">` and renders the steps, the
+answer or the error, the usage counters and the host's refusal code; `data-task-run`
+names the loaded run and `data-task-result`'s `data-result-kind` is `answer`, `error`,
+`pending` or `cancelled`.
+
+**Round 325 benchmark note.** `benchmarks/bfcl` adds harness-side precondition
+recovery (`BFCL_PRECONDITION_RECOVERY_MODES` = `off|enforce`, default `off`,
+`BFCL_PRECONDITION_MAX_PER_ITEM` = 4, `planBfclPreconditionRepair(result, offeredTools)`).
+A tool result carrying a recognised precondition refusal (`All doors must be locked
+before starting the engine. Here are the unlocked doors: <doors>`, `Brake pedal needs to
+be pressed when starting the engine.`, `Must press the brake fully before starting the
+engine.`) yields an enabling call (`lockDoors(unlock=False, door=[...])` for exactly the
+listed doors, `pressBrakePedal(pedalPosition=1)`), and only when that enabling tool is
+offered in the turn; the multi-turn arm executes the enabling call, retries the refused
+call, splices the enabling call in front of the model call in the recorded step so the
+evaluator replays the same state, and reports `preconditionRecovery` and
+`preconditionRepairs`; a refusal naming an unoffered enabling tool is left alone.
