@@ -80,3 +80,8 @@ export type {
   ResourceIngestHost, ResourceIngestHostOptions, ResourceIngestReply, ResourceIngestRequest,
   ResourceIngestSandbox, ResourceSource,
 } from './resource-ingest.js';
+export { createSkillLearnHost } from './skill-learn.js';
+export type {
+  LearnCandidateInput, LearnCandidateStep, LearnRun, SkillLearnHost, SkillLearnHostOptions,
+  SkillLearnReply, SkillLearnRequest,
+} from './skill-learn.js';

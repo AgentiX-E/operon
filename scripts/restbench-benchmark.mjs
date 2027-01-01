@@ -219,6 +219,8 @@ function publicArm(summary) {
     exactTemplate: summary.exactTemplate,
     exactShape: summary.exactShape,
     exactShapeRate: summary.exactShapeRate,
+    correctPath: summary.correctPath,
+    correctPathRate: summary.correctPathRate,
     meanSequenceF1: summary.meanSequenceF1,
     avgPredictedSteps: summary.avgPredictedSteps,
     byGoldLength: summary.byGoldLength,

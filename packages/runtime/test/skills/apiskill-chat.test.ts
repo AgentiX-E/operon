@@ -471,6 +471,7 @@ test('planner prompt keeps required lookups, allows argument-distinct repeats an
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('as pointers to the referenced items'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('top-items endpoint'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('Prefer the search endpoint'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('user-profile endpoint only where a later step needs'), true);
   assert.equal(API_SKILL_PLANNER_REMINDER.includes('repeat an operation only with different arguments'), true);
 });
 

@@ -100,8 +100,12 @@ export async function startShellServer(input: {
   gateway: GatewayLike;
   bootSession: string;
   entries?: (request: ShellEntryRequest) => ShellEntryReply | null;
+  /** When set, the page advertises the Learn entry for this agent id. */
+  learnAgent?: string;
+  /** When false, the page does not advertise the Import entry (default true). */
+  importSurface?: boolean;
 }): Promise<ShellServer> {
-  const { gateway, bootSession, entries } = input;
+  const { gateway, bootSession, entries, learnAgent, importSurface = true } = input;
   const requests: RecordedShellRequest[] = [];
   let blocked = false;
   let blockedCount = 0;
@@ -132,7 +136,7 @@ export async function startShellServer(input: {
       res.end(JSON.stringify(result.body));
       return;
     }
-    if (entries && (pathname === '/skills' || pathname.startsWith('/skills/'))) {
+    if (entries && (pathname === '/skills' || pathname.startsWith('/skills/') || pathname.startsWith('/agents/'))) {
       let body: unknown = null;
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         const chunks: Buffer[] = [];
@@ -178,10 +182,16 @@ export async function startShellServer(input: {
           '<meta name="operon-session" content="">',
           `<meta name="operon-session" content="${bootSession}">`,
         );
-      if (entries) {
+      if (entries && importSurface) {
         injected = injected.replace(
           '<meta name="operon-import" content="">',
           '<meta name="operon-import" content="resources">',
+        );
+      }
+      if (learnAgent !== undefined) {
+        injected = injected.replace(
+          '<meta name="operon-learn" content="">',
+          `<meta name="operon-learn" content="${learnAgent}">`,
         );
       }
       res.writeHead(200, { 'content-type': MIME['.html'] });

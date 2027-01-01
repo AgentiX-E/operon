@@ -30,6 +30,7 @@ import {
 import { mountTree } from './mount.mjs';
 import { LABELS } from './labels.mjs';
 import { createImportPanel } from './import-panel.mjs';
+import { createLearnPanel } from './learn-panel.mjs';
 
 const RECONNECT_MS = 400;
 const TYPE_AHEAD_MS = 500;
@@ -147,6 +148,18 @@ async function start() {
     root.append(createImportPanel({
       doc: document,
       transport,
+      reportError: (error, fallback) => renderAlert(error?.code ?? 'E_PLAYGROUND_ENTRY', error?.message ?? fallback),
+    }));
+  }
+  // The learn surface is advertised the same way; its meta content names the
+  // agent whose run history the host exposes.
+  const learnMeta = document.querySelector('meta[name="operon-learn"]');
+  const learnAgent = learnMeta === null ? '' : (learnMeta.getAttribute('content') ?? '');
+  if (learnAgent.length > 0) {
+    root.append(createLearnPanel({
+      doc: document,
+      transport,
+      agentId: learnAgent,
       reportError: (error, fallback) => renderAlert(error?.code ?? 'E_PLAYGROUND_ENTRY', error?.message ?? fallback),
     }));
   }
