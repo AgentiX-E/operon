@@ -2054,3 +2054,68 @@ removed and the malformed-field table added, after which `npm run coverage` pass
 before); `npm run coverage` passes the 95% gate on 415 source files on all four
 dimensions. Runner spend 2,573,540 tokens for the treatment arm (0 rate-limited).
 Not published to npm; no SOTA claim.
+
+## Round 324: TLS x CORS on both listeners, and two null benchmark probes
+
+**Product (verification gap closed).** The separate-origin deployment path was
+verified over plaintext only; the split path under mutual TLS was listed as an
+open item after Round 294. Both listeners already accepted `tls` and `cors`, and
+the combination needed no code change: the handshake completes before any HTTP
+request exists and the CORS decision then runs at the top of the handler.
+`packages/runtime/test/gateway/http-cors.test.ts` adds four real-TLS cases (a
+granted preflight that never enters the router; an allowed origin named on a
+POST, an unlisted origin unnamed, an unlisted preflight refused `403
+E_HTTP_CORS_ORIGIN`; a client without a certificate rejected before the router;
+a TLS listener with no policy emitting no CORS header) and
+`packages/node/test/http-cors.test.ts` mirrors the same four over the node
+memory routes. `docs/contracts.md §33` and `docs/user-guide.md §23` describe the
+combination and the `--tls-key/--tls-cert/--tls-ca` flags beside the CORS
+allowlist.
+
+**Benchmark probe 1 (state-discipline prompt, net 0, not adopted).**
+`@multi_turn_discipline_state` derives from `@multi_turn_discipline_fields` with
+two generic state rules (8: leave the state the request leaves, add no
+unrequested compensating or tidy-up action after a requested action succeeds; 9:
+satisfy only the precondition a refusal names, retry the requested call and keep
+that state), pinned by SHA-256 `210bdb7a...`. It targets the single-leaf diffs of
+the 800-item run (49 of 64 vehicle failures differ in one field, 38 of them the
+brake pedal). One treatment arm on the first 50 `multi_turn_base` items (run
+`53137382820`, deepseek-chat, temperature 0, `first_step_required`,
+`tool_fidelity`/`tool_claims` off): **41/50 = 0.82**, 543 requests / 2,581,945
+tokens; paired with the Round 322 control (`53125807324`) 41/50 = 0.82: both 40,
+gained `multi_turn_base_11`, lost `multi_turn_base_49`, net 0, exact McNemar
+p = 1.0, identical error mix (instance_state_mismatch 5, execution_response
+3, force_terminated 1). Gate (net >= +3 and p < 0.05) not met; evidence
+`benchmarks/evidence/bfcl-multi-turn-discipline-state-ab-deepseek-20270101.json`.
+The shared failures across four independent runs were re-traced to model
+behaviour, not a harness divergence: `multi_turn_base_4` posts the *unsorted*
+echo order, and the `sort`/`echo`/`comment` backends were re-read against the
+upstream implementation at commit `6ea57973` and agree.
+
+**Benchmark probe 2 (reasoning binding, net 0).** Does `deepseek-reasoner` lift
+the flagship multi-turn configuration? First 25 `multi_turn_base` items, prompt
+`@multi_turn_discipline`, `first_step_required`, `max_tokens_per_call` 1024, run
+`53135561433`: **18/25 = 0.72** against the same 25 item ids from the 800-item
+run `52715030199` (deepseek-chat) 18/25 = 0.72 (gained 0/8/11, lost 9/22/24,
+net 0, p = 1.0). The arm spent 303 requests / 1,469,675 tokens with only 32,451
+completion tokens (107 per request) — the same per-request completion scale as
+deepseek-chat, so the provider returned no reasoning tokens on these tool turns.
+A 3-item probe (`53136795885`) with `tool_choice_policy` off and
+`max_tokens_per_call` 8192 passed 3/3 with 49 requests / 5,066 completion tokens
+(103 per request), ruling out both `max_tokens` clipping and the forced tool
+choice as the cause. Evidence
+`benchmarks/evidence/bfcl-multi-turn-reasoner-binding-deepseek-20270101.json`.
+The harness already replays `reasoning_content` verbatim when a provider returns
+it (`bfcl-multi-turn-run.ts`), so no code change is implied; the finding is
+recorded and the flagship stays on deepseek-chat.
+
+**Housekeeping.** cortex synced to `10270460` (SHACL-JS custom targets over the
+injected port; worktree `372a2878`) and microglia to `6db172d` (worktree
+`d0f90db`); the three CI pins moved in `ci.yml`, `bfcl-agentic.yml` and
+`memory-qa.yml`; `scripts/cortex-memory-evidence.mjs`,
+`scripts/cortex-oak-evidence.mjs` and `scripts/microglia-learning-evidence.mjs`
+pass. db-stack stays at npm 3.3.0.
+
+**Verification.** `npm run check` 5,471 tests / 5,468 pass / 0 fail / 3 skipped (5,462 before); `npm run coverage` passes the 95% gate on 415 source files on all four dimensions.
+Runner spend 1,469,675 + 257,388 + 2,581,945 = 4,309,008 tokens (0 rate-limited).
+Not published to npm; no SOTA claim.

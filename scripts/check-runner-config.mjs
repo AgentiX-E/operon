@@ -273,6 +273,7 @@ async function checkProductDefaults(config) {
     tool_discipline_strict: 'BFCL_TOOL_DISCIPLINE_STRICT_PROMPT',
     multi_turn_discipline: 'BFCL_MULTI_TURN_DISCIPLINE_PROMPT',
     multi_turn_discipline_fields: 'BFCL_MULTI_TURN_DISCIPLINE_FIELDS_PROMPT',
+    multi_turn_discipline_state: 'BFCL_MULTI_TURN_DISCIPLINE_STATE_PROMPT',
     memory_vector_protocol: 'BFCL_MEMORY_VECTOR_PROTOCOL_PROMPT',
     memory_vector_managed: 'BFCL_MEMORY_VECTOR_MANAGED_PROMPT',
     memory_vector_managed_exact: 'BFCL_MEMORY_VECTOR_MANAGED_EXACT_PROMPT',

@@ -1,0 +1,1327 @@
+{
+ "schema": "operon.benchmark.bfcl-multi-turn-ablation/v1",
+ "recordedAt": "2027-01-01T12:30:00Z",
+ "repository": "AgentiX-E/operon",
+ "workflow": "bfcl-multi-turn.yml",
+ "note": "Round 324 diagnostic: does the reasoning-model binding lift the flagship multi-turn configuration? Treatment arm: first 25 multi_turn_base items, deepseek-reasoner, temperature 0, max_tokens_per_call 1024, system_prompt @multi_turn_discipline (SHA-256 946cf5b3...), tool_choice_policy first_step_required, tool_fidelity/tool_claims/completion_guard/tool_turn_guard off, 900 requests / 5M token ceiling, run 53135561433. Control: the same 25 item ids from the full 200-per-category run 52715030199 (deepseek-chat, same prompt, first_step_required, 12,000 requests / 64M tokens). Result 18/25 = 0.72 against the recorded 18/25 = 0.72: gained multi_turn_base_0/8/11, lost multi_turn_base_9/22/24, net 0, exact two-sided McNemar p = 1.0. The treatment spent 303 requests and 1,469,675 tokens with only 32,451 completion tokens (107 per request), the same per-request completion scale as deepseek-chat, so the provider returned no reasoning tokens on these tool turns. A 3-item probe (run 53136795885, multi_turn_base_0..2) with tool_choice_policy off and max_tokens_per_call 8192 passed 3/3 with 49 requests / 5,066 completion tokens (103 per request): the absence of reasoning tokens is not caused by max_tokens or by the forced tool choice. Conclusion: switching the model id inside this provider binding does not raise multi-turn; the residual failures are harness/protocol level. No default changed; the flagship stays deepseek-chat with @multi_turn_discipline.",
+ "stages": [
+  {
+   "name": "multi_turn_base_25_model_binding",
+   "itemsPerArm": 25,
+   "arms": [
+    {
+     "name": "control-deepseek-chat",
+     "runId": 52715030199,
+     "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/52715030199",
+     "sourceEvidence": "benchmarks/evidence/bfcl-multi-turn-800-deepseek-20261230.json",
+     "itemResults": {
+      "multi_turn_base_0": false,
+      "multi_turn_base_1": true,
+      "multi_turn_base_2": true,
+      "multi_turn_base_3": true,
+      "multi_turn_base_4": false,
+      "multi_turn_base_5": false,
+      "multi_turn_base_6": true,
+      "multi_turn_base_7": true,
+      "multi_turn_base_8": false,
+      "multi_turn_base_9": true,
+      "multi_turn_base_10": false,
+      "multi_turn_base_11": false,
+      "multi_turn_base_12": true,
+      "multi_turn_base_13": true,
+      "multi_turn_base_14": true,
+      "multi_turn_base_15": true,
+      "multi_turn_base_16": true,
+      "multi_turn_base_17": true,
+      "multi_turn_base_18": false,
+      "multi_turn_base_19": true,
+      "multi_turn_base_20": true,
+      "multi_turn_base_21": true,
+      "multi_turn_base_22": true,
+      "multi_turn_base_23": true,
+      "multi_turn_base_24": true
+     },
+     "summary": {
+      "selected": 25,
+      "attempted": 25,
+      "passed": 18,
+      "accuracy": 0.72,
+      "errorsByType": {
+       "multi_turn:instance_state_mismatch": 4,
+       "multi_turn:execution_response_mismatch": 2,
+       "multi_turn:force_terminated": 1
+      }
+     }
+    },
+    {
+     "name": "treatment-deepseek-reasoner",
+     "runId": 53135561433,
+     "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/53135561433",
+     "reportSha256": "631918bd02b1327b49004b994865b2f6a7c7a3c2049bd03668656482f96a32ef",
+     "summary": {
+      "selected": 25,
+      "attempted": 25,
+      "passed": 18,
+      "failed": 7,
+      "accuracy": 0.72,
+      "categories": {
+       "multi_turn_base": {
+        "total": 25,
+        "attempted": 25,
+        "passed": 18,
+        "failed": 7,
+        "notRun": 0,
+        "accuracy": 0.72,
+        "errorsByType": {
+         "multi_turn:instance_state_mismatch": 3,
+         "multi_turn:execution_response_mismatch": 3,
+         "multi_turn:empty_turn_model_response": 1
+        }
+       }
+      },
+      "client": {
+       "schema": "operon.apiskill.toolcall/v1",
+       "provider": "deepseek",
+       "model": "deepseek-reasoner",
+       "requests": 303,
+       "retries": 0,
+       "rateLimited": 0,
+       "promptTokens": 1437224,
+       "completionTokens": 32451,
+       "totalTokens": 1469675,
+       "toolCalls": 241,
+       "maxRequests": 900,
+       "maxTotalTokens": 5000000,
+       "remainingRequests": 597,
+       "remainingTokens": 3530325
+      }
+     },
+     "report": {
+      "schema": "operon.benchmark.bfcl-multi-turn/v1",
+      "status": "completed",
+      "config": {
+       "dataset": "/home/runner/work/_temp/bfcl-multi-turn",
+       "categories": [
+        "multi_turn_base"
+       ],
+       "limitPerCategory": 25,
+       "model": "deepseek-reasoner",
+       "baseUrl": "https://api.deepseek.com/v1",
+       "timeoutMs": 90000,
+       "maxTokensPerCall": 1024,
+       "temperature": 0,
+       "maxRequests": 900,
+       "maxTotalTokens": 5000000,
+       "maxRetries": 4,
+       "baseDelayMs": 250,
+       "maxDelayMs": 8000,
+       "systemPrompt": "You are a precise multi-turn function-calling assistant. Follow these rules on every turn: 1. Call a tool only when the user request requires it and an available tool can fulfil it. Never invent tools. If no currently available tool can satisfy the request, say so without calling any tool; new tools can appear later in the conversation, so use them to complete the pending request. 2. Never guess a value for a required parameter that the user has not provided. If a required parameter is missing, ask the user for it without calling any tool. 3. Carry out everything the user asked for in the turn, using as many tool calls as needed. Perform prerequisite and dependent calls first and in dependency order (for example unlock or lock the required doors before starting an engine, create a directory before moving a file into it, and log in or authenticate before posting or messaging). Keep calling tools until the request is fully carried out. 4. Reuse values exactly as earlier tool results returned them. When a later call or message needs data from a tool result, copy it verbatim: do not paraphrase, reorder, re-punctuate, change letter case, add or remove newlines or spaces, or add emoji. When the request asks for a transformation (sort, extract, convert, summarize), use the value returned by the transforming tool exactly as returned. 5. Do not repeat a call that already succeeded, and stop calling tools once the request for the turn is complete.",
+       "systemPromptHash": "946cf5b3fafb54baec101bbe425879dd032cd5c8eeabaa12a0c15f3d0e7be620",
+       "toolChoice": null,
+       "completionGuard": "off",
+       "toolTurnGuard": "off",
+       "toolFidelity": "off",
+       "toolClaims": "off",
+       "toolChoicePolicy": "first_step_required",
+       "abstainTool": false,
+       "counts": {
+        "multi_turn_base": 200,
+        "multi_turn_long_context": 200,
+        "multi_turn_miss_func": 200,
+        "multi_turn_miss_param": 200
+       },
+       "functionDocs": {
+        "GorillaFileSystem": 18,
+        "MathAPI": 17,
+        "MessageAPI": 10,
+        "TwitterAPI": 14,
+        "TicketAPI": 9,
+        "TradingBot": 20,
+        "TravelAPI": 18,
+        "VehicleControlAPI": 22
+       }
+      },
+      "arm": {
+       "schema": "operon.apiskill.bfcl-multi-turn-run/v1",
+       "status": "completed",
+       "selected": 25,
+       "attempted": 25,
+       "passed": 18,
+       "failed": 7,
+       "notRun": 0,
+       "accuracy": 0.72,
+       "coverage": 1,
+       "categories": {
+        "multi_turn_base": {
+         "total": 25,
+         "attempted": 25,
+         "passed": 18,
+         "failed": 7,
+         "notRun": 0,
+         "accuracy": 0.72,
+         "errorsByType": {
+          "multi_turn:instance_state_mismatch": 3,
+          "multi_turn:execution_response_mismatch": 3,
+          "multi_turn:empty_turn_model_response": 1
+         }
+        }
+       },
+       "failures": [
+        {
+         "id": "multi_turn_base_4",
+         "category": "multi_turn_base",
+         "errorType": "multi_turn:instance_state_mismatch",
+         "errors": [
+          "Model instance for TwitterAPI does not match the state with ground truth instance."
+         ],
+         "details": {
+          "differences": {
+           "tweets": {
+            "model": {
+             "0": {
+              "id": 0,
+              "username": "tech_guru",
+              "content": "Our refined findings on tech trends",
+              "tags": [
+               "#TechTrends",
+               "#InsightfulTeam"
+              ],
+              "mentions": [
+               "@InsightfulTeam"
+              ]
+             },
+             "2": {
+              "id": 2,
+              "username": "tech_guru",
+              "content": "Initial report content Unsorted data More unsorted data",
+              "tags": [
+               "#currenttechtrend"
+              ],
+              "mentions": [
+               "@Julia"
+              ]
+             }
+            },
+            "groundTruth": {
+             "0": {
+              "id": 0,
+              "username": "tech_guru",
+              "content": "Our refined findings on tech trends",
+              "tags": [
+               "#TechTrends",
+               "#InsightfulTeam"
+              ],
+              "mentions": [
+               "@InsightfulTeam"
+              ]
+             },
+             "2": {
+              "id": 2,
+              "username": "tech_guru",
+              "content": "Initial report content More unsorted data Unsorted data",
+              "tags": [
+               "#currenttechtrend"
+              ],
+              "mentions": [
+               "@Julia"
+              ]
+             }
+            }
+           }
+          },
+          "modelInstanceState": {
+           "username": "tech_guru",
+           "password": "securePass123",
+           "authenticated": true,
+           "tweets": {
+            "0": {
+             "id": 0,
+             "username": "tech_guru",
+             "content": "Our refined findings on tech trends",
+             "tags": [
+              "#TechTrends",
+              "#InsightfulTeam"
+             ],
+             "mentions": [
+              "@InsightfulTeam"
+             ]
+            },
+            "2": {
+             "id": 2,
+             "username": "tech_guru",
+             "content": "Initial report content Unsorted data More unsorted data",
+             "tags": [
+              "#currenttechtrend"
+             ],
+             "mentions": [
+              "@Julia"
+             ]
+            }
+           },
+           "comments": {
+            "1": [
+             {
+              "username": "tech_guru",
+              "comment": "Excited to share our insights!"
+             }
+            ]
+           },
+           "retweets": {},
+           "following_list": [
+            "tech_innovator",
+            "future_visionary"
+           ],
+           "tweet_counter": 3
+          },
+          "groundTruthInstanceState": {
+           "username": "tech_guru",
+           "password": "securePass123",
+           "authenticated": true,
+           "tweets": {
+            "0": {
+             "id": 0,
+             "username": "tech_guru",
+             "content": "Our refined findings on tech trends",
+             "tags": [
+              "#TechTrends",
+              "#InsightfulTeam"
+             ],
+             "mentions": [
+              "@InsightfulTeam"
+             ]
+            },
+            "2": {
+             "id": 2,
+             "username": "tech_guru",
+             "content": "Initial report content More unsorted data Unsorted data",
+             "tags": [
+              "#currenttechtrend"
+             ],
+             "mentions": [
+              "@Julia"
+             ]
+            }
+           },
+           "comments": {
+            "1": [
+             {
+              "username": "tech_guru",
+              "comment": "Excited to share our insights!"
+             }
+            ]
+           },
+           "retweets": {},
+           "following_list": [
+            "tech_innovator",
+            "future_visionary"
+           ],
+           "tweet_counter": 3
+          },
+          "executionResult": [
+           {
+            "model": [
+             [
+              "{\"current_working_directory\": \"/tmp\"}",
+              "{\"current_directory_content\": [\"report.txt\"]}"
+             ]
+            ],
+            "ground_truth": [
+             "{\"current_directory_content\": [\"report.txt\"]}"
+            ]
+           },
+           {
+            "model": [
+             [
+              "{\"sorted_content\": \"Initial report content Unsorted data More unsorted data\"}"
+             ],
+             [
+              "{\"file_content\": \"Initial report content Unsorted data More unsorted data\"}"
+             ],
+             [
+              "None"
+             ],
+             [
+              "{\"file_content\": \"Initial report content Unsorted data More unsorted data\"}"
+             ]
+            ],
+            "ground_truth": [
+             "{\"sorted_content\": \"Initial report content Unsorted data More unsorted data\"}"
+            ]
+           },
+           {
+            "model": [
+             [
+              "{\"login_status\": true}"
+             ],
+             [
+              "{\"id\": 2, \"username\": \"tech_guru\", \"content\": \"Initial report content Unsorted data More unsorted data\", \"tags\": [\"#currenttechtrend\"], \"mentions\": [\"@Julia\"]}"
+             ]
+            ],
+            "ground_truth": [
+             "{\"id\": 2, \"username\": \"tech_guru\", \"content\": \"Initial report content More unsorted data Unsorted data\", \"tags\": [\"#currenttechtrend\"], \"mentions\": [\"@Julia\"]}"
+            ]
+           }
+          ]
+         }
+        },
+        {
+         "id": "multi_turn_base_5",
+         "category": "multi_turn_base",
+         "errorType": "multi_turn:execution_response_mismatch",
+         "errors": [
+          "Model response execution results so far does not contain all the ground truth response execution results for turn 1."
+         ],
+         "details": {
+          "missingItems": [
+           "{\"file_content\": \"Summary of archived files: analysis_report.csv\"}"
+          ],
+          "modelResponse": [
+           "{\"matches\": [\"./project/analysis_report.csv\"]}",
+           "{\"current_working_directory\": \"project\"}",
+           "{\"current_directory_content\": [\"analysis_report.csv\", \"archive\", \"archive_summary.txt\"]}",
+           "{\"result\": \"'analysis_report.csv' moved to 'archive/analysis_report.csv'\"}",
+           "{\"current_directory_content\": [\"archive\", \"archive_summary.txt\"]}",
+           "{\"sorted_content\": \"Summary of archived files: analysis_report.csv\"}"
+          ],
+          "groundTruthResponse": [
+           "{\"file_content\": \"Summary of archived files: analysis_report.csv\"}",
+           "{\"sorted_content\": \"Summary of archived files: analysis_report.csv\"}"
+          ]
+         }
+        },
+        {
+         "id": "multi_turn_base_9",
+         "category": "multi_turn_base",
+         "errorType": "multi_turn:execution_response_mismatch",
+         "errors": [
+          "Model response execution results so far does not contain all the ground truth response execution results for turn 2."
+         ],
+         "details": {
+          "missingItems": [
+           "{\"sorted_content\": \"This is the final report for the year 2024. It contains all the necessary details and summaries.\"}"
+          ],
+          "modelResponse": [
+           "{\"matches\": [\"./Documentation/FinalReport.txt\"]}",
+           "{\"current_directory_content\": [\"Documentation\"]}",
+           "{\"current_working_directory\": \"Documentation\"}",
+           "{\"current_directory_content\": [\"FinalReport.txt\", \"Archives\"]}",
+           "{\"result\": \"'FinalReport.txt' copied to 'Archives/FinalReport.txt'\"}",
+           "{\"current_working_directory\": \"Archives\"}",
+           "{\"result\": \"'FinalReport.txt' moved to 'ArchivedFinalReport2024.txt'\"}",
+           "{\"current_directory_content\": [\"ArchivedFinalReport2024.txt\"]}",
+           "{}",
+           "{\"current_directory_content\": [\"FinalReport.txt\", \"Archives\"]}",
+           "{\"current_working_directory\": \"Archives\"}",
+           "{\"file_content\": \"This is the final report for the year 2024. It contains all the necessary details and summaries.\"}"
+          ],
+          "groundTruthResponse": [
+           "{\"sorted_content\": \"This is the final report for the year 2024. It contains all the necessary details and summaries.\"}"
+          ]
+         }
+        },
+        {
+         "id": "multi_turn_base_10",
+         "category": "multi_turn_base",
+         "errorType": "multi_turn:instance_state_mismatch",
+         "errors": [
+          "Model instance for GorillaFileSystem does not match the state with ground truth instance."
+         ],
+         "details": {
+          "differences": {
+           "root": {
+            "model": {
+             "type": "directory",
+             "name": "alex",
+             "contents": {
+              "workspace": {
+               "type": "directory",
+               "name": "workspace",
+               "contents": {
+                "notes.md": {
+                 "type": "file",
+                 "name": "notes.md",
+                 "content": "Meeting highlights and notes."
+                },
+                "Projects": {
+                 "type": "directory",
+                 "name": "Projects",
+                 "contents": {
+                  "final_proposal_2024.docx": {
+                   "type": "file",
+                   "name": "final_proposal_2024.docx",
+                   "content": "Initial project proposal document content."
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            "groundTruth": {
+             "type": "directory",
+             "name": "alex",
+             "contents": {
+              "workspace": {
+               "type": "directory",
+               "name": "workspace",
+               "contents": {
+                "notes.md": {
+                 "type": "file",
+                 "name": "notes.md",
+                 "content": "Meeting highlights and notes."
+                },
+                "Projects": {
+                 "type": "directory",
+                 "name": "Projects",
+                 "contents": {
+                  "final_proposal_2024": {
+                   "type": "file",
+                   "name": "final_proposal_2024",
+                   "content": "Initial project proposal document content."
+                  }
+                 }
+                }
+               }
+              }
+             }
+            }
+           }
+          },
+          "modelInstanceState": {
+           "root": {
+            "type": "directory",
+            "name": "alex",
+            "contents": {
+             "workspace": {
+              "type": "directory",
+              "name": "workspace",
+              "contents": {
+               "notes.md": {
+                "type": "file",
+                "name": "notes.md",
+                "content": "Meeting highlights and notes."
+               },
+               "Projects": {
+                "type": "directory",
+                "name": "Projects",
+                "contents": {
+                 "final_proposal_2024.docx": {
+                  "type": "file",
+                  "name": "final_proposal_2024.docx",
+                  "content": "Initial project proposal document content."
+                 }
+                }
+               }
+              }
+             }
+            }
+           },
+           "long_context": false
+          },
+          "groundTruthInstanceState": {
+           "root": {
+            "type": "directory",
+            "name": "alex",
+            "contents": {
+             "workspace": {
+              "type": "directory",
+              "name": "workspace",
+              "contents": {
+               "notes.md": {
+                "type": "file",
+                "name": "notes.md",
+                "content": "Meeting highlights and notes."
+               },
+               "Projects": {
+                "type": "directory",
+                "name": "Projects",
+                "contents": {
+                 "final_proposal_2024": {
+                  "type": "file",
+                  "name": "final_proposal_2024",
+                  "content": "Initial project proposal document content."
+                 }
+                }
+               }
+              }
+             }
+            }
+           },
+           "long_context": false
+          },
+          "executionResult": [
+           {
+            "model": [
+             [
+              "{\"current_working_directory\": \"/alex\"}"
+             ],
+             [
+              "{\"current_directory_content\": [\"workspace\"]}"
+             ],
+             [
+              "{\"current_working_directory\": \"workspace\"}"
+             ],
+             [
+              "None"
+             ],
+             [
+              "{\"current_directory_content\": [\"proposal.docx\", \"notes.md\", \"Projects\"]}"
+             ]
+            ],
+            "ground_truth": [
+             "{\"current_working_directory\": \"workspace\"}",
+             "None"
+            ]
+           },
+           {
+            "model": [
+             [
+              "{\"result\": \"'proposal.docx' moved to 'Projects/proposal.docx'\"}"
+             ],
+             [
+              "{\"current_working_directory\": \"Projects\"}"
+             ],
+             [
+              "{\"result\": \"'proposal.docx' moved to 'final_proposal_2024.docx'\"}"
+             ],
+             [
+              "{\"current_directory_content\": [\"final_proposal_2024.docx\"]}"
+             ]
+            ],
+            "ground_truth": [
+             "{\"result\": \"'proposal.docx' moved to 'Projects/proposal.docx'\"}",
+             "{\"current_working_directory\": \"Projects\"}",
+             "{\"result\": \"'proposal.docx' moved to 'final_proposal_2024'\"}"
+            ]
+           }
+          ]
+         }
+        },
+        {
+         "id": "multi_turn_base_18",
+         "category": "multi_turn_base",
+         "errorType": "multi_turn:instance_state_mismatch",
+         "errors": [
+          "Model instance for TwitterAPI does not match the state with ground truth instance."
+         ],
+         "details": {
+          "differences": {
+           "tweets": {
+            "model": {
+             "0": {
+              "id": 0,
+              "username": "techie_sarah",
+              "content": "Excited to share my latest project!",
+              "tags": [
+               "#coding",
+               "#project",
+               "#excited"
+              ],
+              "mentions": []
+             },
+             "1": {
+              "id": 1,
+              "username": "techie_sarah",
+              "content": "Check out my new blog post!",
+              "tags": [
+               "#blog",
+               "#writing"
+              ],
+              "mentions": []
+             },
+             "2": {
+              "id": 2,
+              "username": "techie_sarah",
+              "content": "Just finished a great book on history.",
+              "tags": [
+               "#reading",
+               "#history",
+               "#books"
+              ],
+              "mentions": []
+             },
+             "3": {
+              "id": 3,
+              "username": "techie_sarah",
+              "content": "- Introduction to History. Ancient civilizations.\n+ Advanced History. Modern world events.",
+              "tags": [],
+              "mentions": [
+               "@Jerry"
+              ]
+             }
+            },
+            "groundTruth": {
+             "0": {
+              "id": 0,
+              "username": "techie_sarah",
+              "content": "Excited to share my latest project!",
+              "tags": [
+               "#coding",
+               "#project",
+               "#excited"
+              ],
+              "mentions": []
+             },
+             "1": {
+              "id": 1,
+              "username": "techie_sarah",
+              "content": "Check out my new blog post!",
+              "tags": [
+               "#blog",
+               "#writing"
+              ],
+              "mentions": []
+             },
+             "2": {
+              "id": 2,
+              "username": "techie_sarah",
+              "content": "Just finished a great book on history.",
+              "tags": [
+               "#reading",
+               "#history",
+               "#books"
+              ],
+              "mentions": []
+             },
+             "3": {
+              "id": 3,
+              "username": "techie_sarah",
+              "content": "- Introduction to History. Ancient civilizations.+ Advanced History. Modern world events.",
+              "tags": [],
+              "mentions": [
+               "@Jerry"
+              ]
+             }
+            }
+           }
+          },
+          "modelInstanceState": {
+           "username": "techie_sarah",
+           "password": "Kj8#mP9$vL2",
+           "authenticated": true,
+           "tweets": {
+            "0": {
+             "id": 0,
+             "username": "techie_sarah",
+             "content": "Excited to share my latest project!",
+             "tags": [
+              "#coding",
+              "#project",
+              "#excited"
+             ],
+             "mentions": []
+            },
+            "1": {
+             "id": 1,
+             "username": "techie_sarah",
+             "content": "Check out my new blog post!",
+             "tags": [
+              "#blog",
+              "#writing"
+             ],
+             "mentions": []
+            },
+            "2": {
+             "id": 2,
+             "username": "techie_sarah",
+             "content": "Just finished a great book on history.",
+             "tags": [
+              "#reading",
+              "#history",
+              "#books"
+             ],
+             "mentions": []
+            },
+            "3": {
+             "id": 3,
+             "username": "techie_sarah",
+             "content": "- Introduction to History. Ancient civilizations.\n+ Advanced History. Modern world events.",
+             "tags": [],
+             "mentions": [
+              "@Jerry"
+             ]
+            }
+           },
+           "comments": {},
+           "retweets": {},
+           "following_list": [
+            "alice",
+            "bob"
+           ],
+           "tweet_counter": 4
+          },
+          "groundTruthInstanceState": {
+           "username": "techie_sarah",
+           "password": "Kj8#mP9$vL2",
+           "authenticated": true,
+           "tweets": {
+            "0": {
+             "id": 0,
+             "username": "techie_sarah",
+             "content": "Excited to share my latest project!",
+             "tags": [
+              "#coding",
+              "#project",
+              "#excited"
+             ],
+             "mentions": []
+            },
+            "1": {
+             "id": 1,
+             "username": "techie_sarah",
+             "content": "Check out my new blog post!",
+             "tags": [
+              "#blog",
+              "#writing"
+             ],
+             "mentions": []
+            },
+            "2": {
+             "id": 2,
+             "username": "techie_sarah",
+             "content": "Just finished a great book on history.",
+             "tags": [
+              "#reading",
+              "#history",
+              "#books"
+             ],
+             "mentions": []
+            },
+            "3": {
+             "id": 3,
+             "username": "techie_sarah",
+             "content": "- Introduction to History. Ancient civilizations.+ Advanced History. Modern world events.",
+             "tags": [],
+             "mentions": [
+              "@Jerry"
+             ]
+            }
+           },
+           "comments": {},
+           "retweets": {},
+           "following_list": [
+            "alice",
+            "bob"
+           ],
+           "tweet_counter": 4
+          },
+          "executionResult": [
+           {
+            "model": [
+             [
+              "{\"current_working_directory\": \"/Quarter1_Reports\"}",
+              "{\"current_directory_content\": [\"report1.txt\", \"report2.txt\", \"Backup\", \"MonthlySummary.docx\", \"History101.txt\", \"History202.txt\"]}"
+             ],
+             [
+              "{\"matches\": [\"./report1.txt\", \"./report2.txt\", \"./History101.txt\", \"./History202.txt\"]}"
+             ],
+             [
+              "None"
+             ],
+             [
+              "{\"result\": \"'report1.txt' copied to 'Archived_Quarter1/report1.txt'\"}",
+              "{\"result\": \"'report2.txt' copied to 'Archived_Quarter1/report2.txt'\"}",
+              "{\"result\": \"'History101.txt' copied to 'Archived_Quarter1/History101.txt'\"}",
+              "{\"result\": \"'History202.txt' copied to 'Archived_Quarter1/History202.txt'\"}"
+             ]
+            ],
+            "ground_truth": [
+             "None",
+             "{\"result\": \"'report1.txt' copied to 'Archived_Quarter1/report1.txt'\"}",
+             "{\"result\": \"'report2.txt' copied to 'Archived_Quarter1/report2.txt'\"}",
+             "{\"result\": \"'History101.txt' copied to 'Archived_Quarter1/History101.txt'\"}",
+             "{\"result\": \"'History202.txt' copied to 'Archived_Quarter1/History202.txt'\"}"
+            ]
+           },
+           {
+            "model": [
+             [
+              "{\"file_content\": \"Summary of monthly activities and achievements.\"}",
+              "{\"sorted_content\": \"Summary of monthly activities and achievements.\"}"
+             ]
+            ],
+            "ground_truth": [
+             "{\"file_content\": \"Summary of monthly activities and achievements.\"}",
+             "{\"sorted_content\": \"Summary of monthly activities and achievements.\"}"
+            ]
+           },
+           {
+            "model": [
+             [
+              "{\"diff_lines\": \"- Introduction to History. Ancient civilizations.\\n+ Advanced History. Modern world events.\"}",
+              "{\"login_status\": true}"
+             ],
+             [
+              "{\"id\": 3, \"username\": \"techie_sarah\", \"content\": \"- Introduction to History. Ancient civilizations.\\n+ Advanced History. Modern world events.\", \"tags\": [], \"mentions\": [\"@Jerry\"]}"
+             ]
+            ],
+            "ground_truth": [
+             "{\"diff_lines\": \"- Introduction to History. Ancient civilizations.\\n+ Advanced History. Modern world events.\"}",
+             "{\"id\": 3, \"username\": \"techie_sarah\", \"content\": \"- Introduction to History. Ancient civilizations.+ Advanced History. Modern world events.\", \"tags\": [], \"mentions\": [\"@Jerry\"]}"
+            ]
+           }
+          ]
+         }
+        },
+        {
+         "id": "multi_turn_base_22",
+         "category": "multi_turn_base",
+         "errorType": "multi_turn:empty_turn_model_response",
+         "errors": [
+          "Model response list is empty for turn 1"
+         ],
+         "details": {
+          "executionResult": [
+           {
+            "model": [
+             [
+              "{\"current_working_directory\": \"/alex\"}",
+              "{\"current_directory_content\": [\"workspace\"]}"
+             ],
+             [
+              "{\"current_working_directory\": \"workspace\"}"
+             ],
+             [
+              "{\"current_directory_content\": [\"project_analysis.txt\", \"old_project_analysis.txt\", \"project_archive\"]}",
+              "{\"matches\": [\"./project_analysis.txt\", \"./old_project_analysis.txt\"]}"
+             ],
+             [
+              "{\"file_content\": \"Initial analysis content.\"}"
+             ]
+            ],
+            "ground_truth": [
+             "{\"current_working_directory\": \"workspace\"}",
+             "{\"file_content\": \"Initial analysis content.\"}"
+            ]
+           },
+           {
+            "model": [],
+            "ground_truth": [
+             "{\"result\": \"'project_analysis.txt' copied to 'project_archive/project_analysis.txt'\"}"
+            ]
+           }
+          ]
+         }
+        },
+        {
+         "id": "multi_turn_base_24",
+         "category": "multi_turn_base",
+         "errorType": "multi_turn:execution_response_mismatch",
+         "errors": [
+          "Model response execution results so far does not contain all the ground truth response execution results for turn 2."
+         ],
+         "details": {
+          "missingItems": [
+           "{\"id\": 987654, \"status\": \"open\", \"description\": \"Issue with workstation not booting properly.\", \"resolution\": \"\"}"
+          ],
+          "modelResponse": [
+           "{\"current_directory_content\": [\"report_draft.txt\", \"report_final.txt\", \"temp_notes.txt\", \"archives\"]}",
+           "{\"diff_lines\": \"- Initial draft content for the report.\\n+ Finalized content for the report.\"}",
+           "{\"result\": \"'temp_notes.txt' moved to 'archives/temp_notes.txt'\"}",
+           "{\"current_working_directory\": \"archives\"}",
+           "{\"result\": \"'temp_notes.txt' moved to 'notes_2024.txt'\"}",
+           "{}",
+           "{\"current_directory_content\": [\"report_draft.txt\", \"report_final.txt\", \"archives\"]}",
+           "{\"current_working_directory\": \"archives\"}",
+           "{\"current_directory_content\": [\"notes_2024.txt\"]}",
+           "{}",
+           "{\"login_status\": false}"
+          ],
+          "groundTruthResponse": [
+           "{\"id\": 987654, \"status\": \"open\", \"description\": \"Issue with workstation not booting properly.\", \"resolution\": \"\"}"
+          ]
+         }
+        }
+       ],
+       "items": [
+        {
+         "id": "multi_turn_base_0",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 118049
+        },
+        {
+         "id": "multi_turn_base_1",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 42880
+        },
+        {
+         "id": "multi_turn_base_2",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 77274
+        },
+        {
+         "id": "multi_turn_base_3",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 35760
+        },
+        {
+         "id": "multi_turn_base_4",
+         "category": "multi_turn_base",
+         "status": "failed",
+         "tokens": 53817
+        },
+        {
+         "id": "multi_turn_base_5",
+         "category": "multi_turn_base",
+         "status": "failed",
+         "tokens": 67049
+        },
+        {
+         "id": "multi_turn_base_6",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 82170
+        },
+        {
+         "id": "multi_turn_base_7",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 46089
+        },
+        {
+         "id": "multi_turn_base_8",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 49574
+        },
+        {
+         "id": "multi_turn_base_9",
+         "category": "multi_turn_base",
+         "status": "failed",
+         "tokens": 59515
+        },
+        {
+         "id": "multi_turn_base_10",
+         "category": "multi_turn_base",
+         "status": "failed",
+         "tokens": 102502
+        },
+        {
+         "id": "multi_turn_base_11",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 35350
+        },
+        {
+         "id": "multi_turn_base_12",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 40486
+        },
+        {
+         "id": "multi_turn_base_13",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 29296
+        },
+        {
+         "id": "multi_turn_base_14",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 59195
+        },
+        {
+         "id": "multi_turn_base_15",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 62307
+        },
+        {
+         "id": "multi_turn_base_16",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 48841
+        },
+        {
+         "id": "multi_turn_base_17",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 51512
+        },
+        {
+         "id": "multi_turn_base_18",
+         "category": "multi_turn_base",
+         "status": "failed",
+         "tokens": 56289
+        },
+        {
+         "id": "multi_turn_base_19",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 63453
+        },
+        {
+         "id": "multi_turn_base_20",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 50560
+        },
+        {
+         "id": "multi_turn_base_21",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 47933
+        },
+        {
+         "id": "multi_turn_base_22",
+         "category": "multi_turn_base",
+         "status": "failed",
+         "tokens": 64645
+        },
+        {
+         "id": "multi_turn_base_23",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 41512
+        },
+        {
+         "id": "multi_turn_base_24",
+         "category": "multi_turn_base",
+         "status": "failed",
+         "tokens": 83617
+        }
+       ],
+       "holdoutPrompt": "upstream",
+       "completionGuard": "off",
+       "completionNudges": 0,
+       "clarifyAccepted": 0,
+       "toolTurnGuard": "off",
+       "guardBlocked": 0,
+       "toolFidelity": "off",
+       "fidelityRepairs": 0,
+       "fidelityObserved": 0,
+       "fidelityRecorded": 0,
+       "toolClaims": "off",
+       "claimNudges": 0,
+       "unsupportedClaims": 0,
+       "toolChoicePolicy": "first_step_required",
+       "abstainTool": false,
+       "abstainCalls": 0,
+       "budgetError": null,
+       "systemPromptHash": "946cf5b3fafb54baec101bbe425879dd032cd5c8eeabaa12a0c15f3d0e7be620",
+       "toolChoice": null,
+       "client": {
+        "schema": "operon.apiskill.toolcall/v1",
+        "provider": "deepseek",
+        "model": "deepseek-reasoner",
+        "requests": 303,
+        "retries": 0,
+        "rateLimited": 0,
+        "promptTokens": 1437224,
+        "completionTokens": 32451,
+        "totalTokens": 1469675,
+        "toolCalls": 241,
+        "maxRequests": 900,
+        "maxTotalTokens": 5000000,
+        "remainingRequests": 597,
+        "remainingTokens": 3530325
+       }
+      }
+     }
+    }
+   ],
+   "paired": [
+    {
+     "arms": [
+      "treatment-deepseek-reasoner",
+      "control-deepseek-chat"
+     ],
+     "comparedWith": "control-deepseek-chat",
+     "gained": [
+      "multi_turn_base_0",
+      "multi_turn_base_8",
+      "multi_turn_base_11"
+     ],
+     "lost": [
+      "multi_turn_base_9",
+      "multi_turn_base_22",
+      "multi_turn_base_24"
+     ],
+     "net": 0,
+     "delta": 0.0,
+     "mcnemarExactTwoSidedP": 1.0,
+     "threshold": {
+      "minNet": 3,
+      "maxP": 0.05
+     },
+     "adopted": false
+    }
+   ]
+  },
+  {
+   "name": "reasoning_token_probe_3",
+   "itemsPerArm": 3,
+   "arms": [
+    {
+     "name": "probe-reasoner-policy-off-8192",
+     "runId": 53136795885,
+     "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/53136795885",
+     "reportSha256": "1bfa8ed6a18ebd71047d433beb7d2ce4b0955528e8af94052453362de603198b",
+     "summary": {
+      "selected": 3,
+      "attempted": 3,
+      "passed": 3,
+      "failed": 0,
+      "accuracy": 1,
+      "categories": {
+       "multi_turn_base": {
+        "total": 3,
+        "attempted": 3,
+        "passed": 3,
+        "failed": 0,
+        "notRun": 0,
+        "accuracy": 1,
+        "errorsByType": {}
+       }
+      },
+      "client": {
+       "schema": "operon.apiskill.toolcall/v1",
+       "provider": "deepseek",
+       "model": "deepseek-reasoner",
+       "requests": 49,
+       "retries": 0,
+       "rateLimited": 0,
+       "promptTokens": 252322,
+       "completionTokens": 5066,
+       "totalTokens": 257388,
+       "toolCalls": 48,
+       "maxRequests": 200,
+       "maxTotalTokens": 1200000,
+       "remainingRequests": 151,
+       "remainingTokens": 942612
+      }
+     },
+     "report": {
+      "schema": "operon.benchmark.bfcl-multi-turn/v1",
+      "status": "completed",
+      "config": {
+       "dataset": "/home/runner/work/_temp/bfcl-multi-turn",
+       "categories": [
+        "multi_turn_base"
+       ],
+       "limitPerCategory": 3,
+       "model": "deepseek-reasoner",
+       "baseUrl": "https://api.deepseek.com/v1",
+       "timeoutMs": 120000,
+       "maxTokensPerCall": 8192,
+       "temperature": 0,
+       "maxRequests": 200,
+       "maxTotalTokens": 1200000,
+       "maxRetries": 4,
+       "baseDelayMs": 250,
+       "maxDelayMs": 8000,
+       "systemPrompt": "You are a precise multi-turn function-calling assistant. Follow these rules on every turn: 1. Call a tool only when the user request requires it and an available tool can fulfil it. Never invent tools. If no currently available tool can satisfy the request, say so without calling any tool; new tools can appear later in the conversation, so use them to complete the pending request. 2. Never guess a value for a required parameter that the user has not provided. If a required parameter is missing, ask the user for it without calling any tool. 3. Carry out everything the user asked for in the turn, using as many tool calls as needed. Perform prerequisite and dependent calls first and in dependency order (for example unlock or lock the required doors before starting an engine, create a directory before moving a file into it, and log in or authenticate before posting or messaging). Keep calling tools until the request is fully carried out. 4. Reuse values exactly as earlier tool results returned them. When a later call or message needs data from a tool result, copy it verbatim: do not paraphrase, reorder, re-punctuate, change letter case, add or remove newlines or spaces, or add emoji. When the request asks for a transformation (sort, extract, convert, summarize), use the value returned by the transforming tool exactly as returned. 5. Do not repeat a call that already succeeded, and stop calling tools once the request for the turn is complete.",
+       "systemPromptHash": "946cf5b3fafb54baec101bbe425879dd032cd5c8eeabaa12a0c15f3d0e7be620",
+       "toolChoice": null,
+       "completionGuard": "off",
+       "toolTurnGuard": "off",
+       "toolFidelity": "off",
+       "toolClaims": "off",
+       "toolChoicePolicy": "off",
+       "abstainTool": false,
+       "counts": {
+        "multi_turn_base": 200,
+        "multi_turn_long_context": 200,
+        "multi_turn_miss_func": 200,
+        "multi_turn_miss_param": 200
+       },
+       "functionDocs": {
+        "GorillaFileSystem": 18,
+        "MathAPI": 17,
+        "MessageAPI": 10,
+        "TwitterAPI": 14,
+        "TicketAPI": 9,
+        "TradingBot": 20,
+        "TravelAPI": 18,
+        "VehicleControlAPI": 22
+       }
+      },
+      "arm": {
+       "schema": "operon.apiskill.bfcl-multi-turn-run/v1",
+       "status": "completed",
+       "selected": 3,
+       "attempted": 3,
+       "passed": 3,
+       "failed": 0,
+       "notRun": 0,
+       "accuracy": 1,
+       "coverage": 1,
+       "categories": {
+        "multi_turn_base": {
+         "total": 3,
+         "attempted": 3,
+         "passed": 3,
+         "failed": 0,
+         "notRun": 0,
+         "accuracy": 1,
+         "errorsByType": {}
+        }
+       },
+       "failures": [],
+       "items": [
+        {
+         "id": "multi_turn_base_0",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 134689
+        },
+        {
+         "id": "multi_turn_base_1",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 42932
+        },
+        {
+         "id": "multi_turn_base_2",
+         "category": "multi_turn_base",
+         "status": "passed",
+         "tokens": 79767
+        }
+       ],
+       "holdoutPrompt": "upstream",
+       "completionGuard": "off",
+       "completionNudges": 0,
+       "clarifyAccepted": 0,
+       "toolTurnGuard": "off",
+       "guardBlocked": 0,
+       "toolFidelity": "off",
+       "fidelityRepairs": 0,
+       "fidelityObserved": 0,
+       "fidelityRecorded": 0,
+       "toolClaims": "off",
+       "claimNudges": 0,
+       "unsupportedClaims": 0,
+       "toolChoicePolicy": "off",
+       "abstainTool": false,
+       "abstainCalls": 0,
+       "budgetError": null,
+       "systemPromptHash": "946cf5b3fafb54baec101bbe425879dd032cd5c8eeabaa12a0c15f3d0e7be620",
+       "toolChoice": null,
+       "client": {
+        "schema": "operon.apiskill.toolcall/v1",
+        "provider": "deepseek",
+        "model": "deepseek-reasoner",
+        "requests": 49,
+        "retries": 0,
+        "rateLimited": 0,
+        "promptTokens": 252322,
+        "completionTokens": 5066,
+        "totalTokens": 257388,
+        "toolCalls": 48,
+        "maxRequests": 200,
+        "maxTotalTokens": 1200000,
+        "remainingRequests": 151,
+        "remainingTokens": 942612
+       }
+      }
+     }
+    }
+   ],
+   "paired": []
+  }
+ ]
+}

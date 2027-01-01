@@ -75,6 +75,19 @@ already merged on `master` and verified by `npm run check`.
   direct-read and field-ownership rules), pinned in `benchmarks/runner-config.json`;
   measured at 42/50 on the `multi_turn_base` slice against the recorded 41/50 control
   (net +1, p = 1.0) and therefore not adopted into the recommended configuration.
+- `node`/`runtime`: the TLS listener options (`tls: { key, cert, ca? }`) and the
+  CORS allowlist compose; tests now cover the separate-origin deployment over
+  mutual TLS on both the gateway and the node listener (granted preflight,
+  allowed/unnamed/refused origin, missing client certificate, TLS without a
+  policy), and the user guide documents the `--tls-*` flags beside the CORS
+  allowlist.
+- `benchmarks/bfcl`: `@multi_turn_discipline_state` prompt preset (no
+  unrequested compensating action; satisfy only the precondition a refusal
+  names), pinned by content hash and measured at 41/50 on `multi_turn_base`
+  against the recorded 41/50 control (net 0, p = 1.0), not adopted; a
+  `deepseek-reasoner` binding diagnostic on 25 `multi_turn_base` items scored
+  18/25 against the recorded 18/25 with no reasoning tokens reported by the
+  provider.
 ### Verification
 
 - `npm run check` covers the unit, contract, wiring, capability and seeded

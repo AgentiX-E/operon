@@ -649,3 +649,24 @@ the product or in the gates since Round 308.
   dimensions >= 95% (the first CI run flagged branch coverage 90.00% / 82.14% on
   the two new files; the dead ternary was removed and the malformed-field table
   added). No npm publish, no SOTA claim.
+
+- **Round 324 (TLS x CORS + two null probes).** Closed the open verification gap
+  on the separate-origin deployment under mutual TLS: four real-TLS cases each in
+  `packages/runtime/test/gateway/http-cors.test.ts` and
+  `packages/node/test/http-cors.test.ts` (granted preflight without entering a
+  route, allowed/unnamed/refused origin decisions, missing client certificate,
+  TLS listener without a policy emitting no header); the combination needed no
+  code change because the handshake precedes the HTTP handler. `docs/contracts.md
+  §33` and `docs/user-guide.md §23` document it. Two benchmark probes were
+  negative: `@multi_turn_discipline_state` (no unrequested compensating action;
+  satisfy only the precondition a refusal names) scored 41/50 = 0.82 against the
+  Round 322 control 41/50 (gained `multi_turn_base_11`, lost `multi_turn_base_49`,
+  net 0, p = 1.0, identical error mix), and the `deepseek-reasoner` binding on 25
+  `multi_turn_base` items scored 18/25 against the recorded 18/25 with 107
+  completion tokens per request, i.e. no reasoning tokens from the provider (a
+  3-item probe with `tool_choice_policy` off and 8192 tokens confirmed it). The
+  persistent failures were re-traced to model behaviour (unsorted echo, dropped
+  side effect) and the `sort`/`echo`/`comment` backends re-checked against upstream
+  `6ea57973`. cortex synced to `10270460`, microglia to `6db172d` (three pins
+  updated, three linked evidence scripts green), db-stack npm 3.3.0. `npm run
+  check` 5,471 tests / 5,468 pass / 0 fail / 3 skipped (5,462 before); coverage gate passes the 95% gate on 415 source files on all four dimensions. No npm publish, no SOTA claim.
