@@ -12,7 +12,7 @@ import {
   API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError, inputError, isObject, deepFreeze,
 } from './internal.js';
 import { API_SKILL_ENVIRONMENT_PARAMETER } from './compose.js';
-import { validateSkill } from './validate.js';
+import { checkedCatalogOperations, validateSkill } from './validate.js';
 import { projectResponse } from './projection.js';
 import { ARAZZO_VERSION } from './arazzo.js';
 import type { SkillRunOutcome } from '../types.js';
@@ -150,10 +150,7 @@ function outputPathOf(expression: unknown): string {
  * `E_COMPOSE_UNKNOWN_OPERATION` errors on malformed documents.
  */
 export function fromArazzo(document: unknown, catalog: unknown): RuntimeSkill {
-  if (!isObject(catalog) || !Array.isArray(catalog.operations)) {
-    throw inputError('fromArazzo needs an API catalog');
-  }
-  const catalogOperations: unknown[] = catalog.operations;
+  const catalogOperations = checkedCatalogOperations(catalog, 'fromArazzo');
   if (!isObject(document) || document.arazzo !== ARAZZO_VERSION || !Array.isArray(document.workflows)
     || document.workflows.length !== 1) {
     throw inputError('fromArazzo needs an Arazzo 1.0.1 document with one workflow');
@@ -176,9 +173,8 @@ export function fromArazzo(document: unknown, catalog: unknown): RuntimeSkill {
     }
     const stepId = step.stepId;
     const operationId = step.operationId;
-    const operation = catalogOperations.find((candidate) => isObject(candidate)
-      && candidate.operationId === operationId);
-    if (operation === undefined || !isObject(operation)) {
+    const operation = catalogOperations.find((candidate) => candidate.operationId === operationId);
+    if (operation === undefined) {
       throw new ApiSkillError(API_SKILL_ERRORS.UNKNOWN_OPERATION, `step ${stepId} names an unknown operation`, {
         stepId, operationId,
       });
@@ -218,8 +214,8 @@ export function fromArazzo(document: unknown, catalog: unknown): RuntimeSkill {
     return {
       stepId,
       operationId,
-      method: operation.method as string,
-      path: operation.pathTemplate as string,
+      method: operation.method,
+      path: operation.pathTemplate,
       inputs: { path: pathInputs, query: queryInputs, body: bodyInputs },
       extract: { outputs },
       successCriteria: rawSuccessCriteria.map(copyValue),

@@ -22,7 +22,7 @@ interface ValidationSkill {
   inputs: Record<string, unknown>;
 }
 
-interface ValidatableCatalogOperation {
+export interface ValidatableCatalogOperation {
   operationId: string;
   method: string;
   pathTemplate: string;
@@ -132,6 +132,30 @@ function checkBindings(
 }
 
 /**
+ * Structural guard for catalog operations shared by validation and the Arazzo
+ * runtime: every operation needs a non-empty string identity, method and path
+ * template before any field is read or copied.
+ */
+export function checkedCatalogOperations(
+  catalog: unknown,
+  surface = 'validateSkill',
+): ValidatableCatalogOperation[] {
+  if (!isObject(catalog) || !Array.isArray(catalog.operations)) {
+    throw inputError(`${surface} needs an API catalog`);
+  }
+  const operations: unknown[] = catalog.operations;
+  for (let index = 0; index < operations.length; index += 1) {
+    const operation = operations[index];
+    if (!isObject(operation) || typeof operation.operationId !== 'string' || operation.operationId.trim() === ''
+      || typeof operation.method !== 'string' || operation.method.trim() === ''
+      || typeof operation.pathTemplate !== 'string') {
+      throw inputError(`catalog operation ${index} needs string operationId, method and pathTemplate`);
+    }
+  }
+  return operations as ValidatableCatalogOperation[];
+}
+
+/**
  * Validate a skill document against its catalog; throws ApiSkillError with a
  * stable code, returns `{ ok: true, steps }` otherwise.
  */
@@ -140,9 +164,7 @@ export function validateSkill(skill: unknown, catalog: unknown): { ok: true; ste
     || skill.steps.length === 0 || !isObject(skill.inputs)) {
     throw inputError('validateSkill needs a skill document with inputs and steps');
   }
-  if (!isObject(catalog) || !Array.isArray(catalog.operations)) {
-    throw inputError('validateSkill needs an API catalog');
-  }
+  const catalogOperations = checkedCatalogOperations(catalog);
   scanForbidden(skill, 'skill');
 
   const rawSteps: unknown[] = skill.steps;
@@ -160,11 +182,9 @@ export function validateSkill(skill: unknown, catalog: unknown): { ok: true; ste
   }
 
   const validated: ValidationSkill = { steps, inputs };
-  const catalogOperations: unknown[] = catalog.operations;
   for (let index = 0; index < steps.length; index += 1) {
     const step = steps[index]!;
-    const operation = catalogOperations.find((candidate): candidate is ValidatableCatalogOperation => isObject(candidate)
-      && candidate.operationId === step.operationId);
+    const operation = catalogOperations.find((candidate) => candidate.operationId === step.operationId);
     if (!operation || operation.method !== step.method || operation.pathTemplate !== step.path) {
       throw failure(API_SKILL_ERRORS.UNKNOWN_OPERATION, `step ${step.stepId} names an unknown operation`, {
         stepId: step.stepId, operationId: step.operationId,

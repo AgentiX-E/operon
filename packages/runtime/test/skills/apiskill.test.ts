@@ -1493,6 +1493,28 @@ test('VALIDATE enforces structure, operations, bindings and cycles with typed co
   assert.throws(() => validateSkill(overlapping, catalog), errorOf(API_SKILL_ERRORS.UNRESOLVED_BINDING));
 });
 
+test('VALIDATE rejects malformed catalog operations with typed input errors', () => {
+  const skill = VALID_SKILL();
+  const wrap = (operation: unknown) => ({ schema: API_SKILL_CATALOG_SCHEMA, operations: [operation] });
+  const base = {
+    operationId: skill.steps[0]!.operationId,
+    method: skill.steps[0]!.method,
+    pathTemplate: skill.steps[0]!.path,
+  };
+  assert.equal(validateSkill(skill, wrap(base)).ok, true);
+  for (const broken of [
+    null,
+    'nope',
+    { ...base, operationId: 7 },
+    { ...base, method: 42 },
+    { ...base, pathTemplate: 9 },
+    { ...base, method: undefined },
+    { ...base, pathTemplate: undefined },
+  ]) {
+    assert.throws(() => validateSkill(skill, wrap(broken)), errorOf(API_SKILL_ERRORS.INPUT));
+  }
+});
+
 test('VALIDATE rejects inline code and credential-shaped literals', () => {
   const catalog = { schema: API_SKILL_CATALOG_SCHEMA, operations: CATALOG.operations };
   const withScript = VALID_SKILL();

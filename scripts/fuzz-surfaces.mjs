@@ -2,7 +2,7 @@
 // Seeded input-surface fuzzers: parsers and validators must refuse untrusted
 // input with a named code, never crash with an untyped error.
 //
-// Four seeded generators run against the built product modules:
+// Five seeded generators run against the built product modules:
 //
 //   1. Workflow document mutations. Every Open Workflow example fixture is
 //      mutated structurally (retype a value, delete a key, push/pop an array
@@ -12,14 +12,18 @@
 //      a typed error.
 //   2. Arazzo document mutations. The Arazzo fixtures are mutated the same
 //      way and handed to `validateArazzo`, which must always answer a report.
-//   3. API-skill catalog mutations. A composed catalog is mutated structurally
-//      and handed to `composeSkill`/`validateSkill`; the OpenAPI document is
-//      mutated and handed to `ingestApiSkill`. Every refusal must be a typed
-//      `E_API_SKILL_*` error, never an untyped exception.
-//   4. Random strings and JSON values. Expression evaluation, cron validity,
+//   3. Random strings and JSON values. Expression evaluation, cron validity,
 //      skill frontmatter/body parsing and the specs normalizers receive random
 //      strings and random JSON values; anything thrown must carry a string
 //      `code` (a named product refusal).
+//   4. API-skill catalog mutations. A composed catalog is mutated structurally
+//      and handed to `composeSkill`/`validateSkill`; the OpenAPI document is
+//      mutated and handed to `ingestApiSkill`. Every refusal must be a typed
+//      `E_API_SKILL_*` error, never an untyped exception.
+//   5. API-skill runtime mutations. A composed skill, its Arazzo export and its
+//      catalog are mutated structurally and handed to `toArazzo`,
+//      `fromArazzo`, `executeSkill`, `runArazzo`, `projectResponse` and
+//      `planSkill`; every refusal must be a typed `E_API_SKILL_*` error.
 //
 // The generators are seeded, so a failing case is reproducible from `--seed`
 // and the reported case index. `--cases` sets mutations per fixture round and
@@ -227,29 +231,31 @@ const specs = await import(pathToFileURL(join(root, 'packages/specs/dist/index.j
   console.log(`random: ${samples} samples, ${calls} calls over ${surfaces.length} surfaces, seed ${seed}`);
 }
 
-// ── 4. API-skill catalog and compose mutations ──────────────────────────
-{
-  const baseDoc = {
-    openapi: '3.0.0',
-    info: { title: 'fuzz' },
-    servers: [{ url: 'https://api.example.com' }],
-    paths: {
-      '/widgets': {
-        post: {
-          operationId: 'createWidget',
-          requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } } } },
-          responses: { 200: { description: 'ok', content: { 'application/json': { schema: { type: 'object', properties: { id: { type: 'string' } } } } } } },
-        },
-      },
-      '/payments': {
-        post: {
-          operationId: 'payOrder',
-          requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { orderId: { type: 'string' } }, required: ['orderId'] } } } },
-          responses: { 200: { description: 'ok' } },
-        },
+const API_SKILL_BASE_DOC = {
+  openapi: '3.0.0',
+  info: { title: 'fuzz' },
+  servers: [{ url: 'https://api.example.com' }],
+  paths: {
+    '/widgets': {
+      post: {
+        operationId: 'createWidget',
+        requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } } } },
+        responses: { 200: { description: 'ok', content: { 'application/json': { schema: { type: 'object', properties: { id: { type: 'string' } } } } } } },
       },
     },
-  };
+    '/payments': {
+      post: {
+        operationId: 'payOrder',
+        requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { orderId: { type: 'string' } }, required: ['orderId'] } } } },
+        responses: { 200: { description: 'ok' } },
+      },
+    },
+  },
+};
+
+// ── 4. API-skill catalog and compose mutations ──────────────────────────
+{
+  const baseDoc = API_SKILL_BASE_DOC;
   const baseCatalog = skills.ingestApiSkill({ openapi: [baseDoc] });
   let accepted = 0;
   for (let index = 0; index < cases; index += 1) {
@@ -269,6 +275,51 @@ const specs = await import(pathToFileURL(join(root, 'packages/specs/dist/index.j
   }
   summary.apiskill = { mutations: cases, accepted };
   console.log(`apiskill: ${cases} catalog mutations, ${accepted} composed and validated, ingest accepted or typed-refused`);
+}
+
+// ── 5. API-skill Arazzo runtime and execution mutations ─────────────────
+{
+  const catalog = skills.ingestApiSkill({ openapi: [API_SKILL_BASE_DOC] });
+  const skill = skills.composeSkill({ catalog, task: 'create a widget then pay the order' });
+  const arazzo = skills.toArazzo(skill, catalog);
+  const stepId = skill.steps[0].stepId;
+  const transport = {
+    invoke: async () => ({ status: 200, headers: {}, body: { id: 'w1', status: 'ok' } }),
+  };
+  const surfaces = ['toArazzo', 'projectResponse', 'executeSkill', 'fromArazzo', 'runArazzo', 'planSkill'];
+  let accepted = 0;
+  let refused = 0;
+  for (let index = 0; index < cases; index += 1) {
+    const mode = index % surfaces.length;
+    let document;
+    try {
+      if (mode === 0) {
+        document = mutate(skill);
+        skills.toArazzo(document, mutate(catalog));
+      } else if (mode === 1) {
+        document = mutate({ id: 'w1', data: { id: 'w1' } });
+        skills.projectResponse(mutate(skill), stepId, document, { maxBytes: 65536 });
+      } else if (mode === 2) {
+        document = mutate(skill);
+        await skills.executeSkill(document, catalog, { inputs: {}, transport });
+      } else if (mode === 3) {
+        document = mutate(arazzo);
+        skills.fromArazzo(document, mutate(catalog));
+      } else if (mode === 4) {
+        document = mutate(arazzo);
+        await skills.runArazzo(document, catalog, { inputs: {}, transport });
+      } else {
+        document = mutate(catalog);
+        await skills.planSkill({ catalog: document, task: 'create a widget' });
+      }
+      accepted += 1;
+    } catch (error) {
+      if (!typed(error)) record('apiskill.runtime', index, surfaces[mode], describe(error), document);
+      else refused += 1;
+    }
+  }
+  summary.apiskillRuntime = { rounds: cases, accepted, refused };
+  console.log(`apiskill runtime: ${cases} mutated calls over ${surfaces.length} surfaces, ${accepted} accepted, ${refused} typed refusals`);
 }
 
 summary.failures = failures.length;

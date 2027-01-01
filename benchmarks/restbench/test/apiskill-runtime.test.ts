@@ -211,6 +211,17 @@ test('ARAZZO round-trip handles minimal documents, embedded expressions and malf
     arazzo: ARAZZO_VERSION,
     workflows: [{ workflowId: 'x', steps: [{ stepId: 's', operationId: 'listOrders', outputs: null }] }],
   }, catalog)), API_SKILL_ERRORS.INPUT);
+
+  // A catalog operation without string identity fields is rejected before any
+  // step is rebuilt, so no unchecked field reaches validation.
+  for (const broken of [
+    { schema: API_SKILL_CATALOG_SCHEMA, operations: [null] },
+    { schema: API_SKILL_CATALOG_SCHEMA, operations: [{ ...catalog.operations[0], pathTemplate: undefined }] },
+    { schema: API_SKILL_CATALOG_SCHEMA, operations: [{ ...catalog.operations[0], method: 5 }] },
+    { schema: API_SKILL_CATALOG_SCHEMA, operations: [{ ...catalog.operations[0], operationId: 7 }] },
+  ]) {
+    assert.equal(inputErrorOf(() => fromArazzo(minimal, broken)), API_SKILL_ERRORS.INPUT);
+  }
 });
 
 test('RUNTIME executes data-bound steps, retries reads, ends writes and enforces budgets', async () => {
