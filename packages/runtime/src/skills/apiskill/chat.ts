@@ -482,7 +482,13 @@ export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply wit
   + 'never help. Use the user-scoped endpoints (such as /me, /me/tracks, /me/playlists, /me/following) when the '
   + 'instruction refers to what the authenticated user saved, follows, played or owns, and call a playlist or '
   + 'album\'s details endpoint when the instruction names that collection itself, keeping its /tracks sub-resource '
-  + 'for when individual track entries are needed.';
+  + 'for when individual track entries are needed. '
+  + 'Treat now-playing, recently-played and queue responses as pointers to the referenced items rather than as those '
+  + 'items\' records: resolve the referenced item through its own details endpoint before a later step depends on '
+  + 'its attributes. When the instruction names the user\'s favourite, top or most-listened items, call the user\'s '
+  + 'top-items endpoint for that item type instead of followed or saved lists. Prefer the search endpoint when the '
+  + 'instruction describes items to find; use recommendation, queue, radio or similar-item endpoints only when the '
+  + 'instruction asks for recommendations, suggestions or related items.';
 
 // Validate and normalize a planner repair input shared by the chat and HTTP
 // planners, so both expose the same reflection contract to `planSkill`.

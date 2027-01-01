@@ -12,6 +12,8 @@ export interface RestBenchTaskScore {
   predictedSteps: number;
   exactTemplate: boolean;
   exactShape: boolean;
+  /** RESTBench's official Correct Path: gold is a subsequence of the prediction. */
+  correctPath: boolean;
   sequenceF1: number;
   goldShapes: string[];
   predictedShapes: string[];
@@ -28,6 +30,8 @@ export interface RestBenchLengthStratum {
   exactTemplate: number;
   exactShape: number;
   exactShapeRate: number;
+  correctPath: number;
+  correctPathRate: number;
   meanSequenceF1: number;
 }
 
@@ -38,6 +42,8 @@ export interface RestBenchSummary {
   exactTemplateRate: number;
   exactShape: number;
   exactShapeRate: number;
+  correctPath: number;
+  correctPathRate: number;
   meanSequenceF1: number;
   avgPredictedSteps: number;
   avgGoldSteps: number;
@@ -46,7 +52,7 @@ export interface RestBenchSummary {
   byGoldLength: Record<string, RestBenchLengthStratum>;
   tasks: Array<{
     id: string; goldSteps: number; predictedSteps: number;
-    exactTemplate: boolean; exactShape: boolean; sequenceF1: number;
+    exactTemplate: boolean; exactShape: boolean; correctPath: boolean; sequenceF1: number;
   }>;
 }
 

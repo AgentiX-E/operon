@@ -87,6 +87,10 @@ test('scoreRestBenchTask separates template, shape and sequence F1', () => {
   assert.equal(scoreRestBenchTask({ solution: ['GET /a/{id}'], prediction: ['GET /a/{x}'] }).exactShape, true);
   assert.equal(scoreRestBenchTask({ solution: ['GET /a'], prediction: ['GET /b', 'GET /c'] }).sequenceF1, 0);
   assert.equal(scoreRestBenchTask({ solution: ['GET /a'], prediction: ['GET /a', 'GET /b'] }).exactShape, false);
+  // RESTBench's official Correct Path metric: gold must be a subsequence of the prediction.
+  assert.equal(scoreRestBenchTask({ solution: ['GET /a'], prediction: ['GET /x', 'GET /a', 'GET /b'] }).correctPath, true);
+  assert.equal(scoreRestBenchTask({ solution: ['GET /a', 'POST /b'], prediction: ['POST /b', 'GET /a'] }).correctPath, false);
+  assert.equal(scoreRestBenchTask({ solution: ['GET /a', 'POST /b'], prediction: ['GET /a'] }).correctPath, false);
   assert.throws(() => scoreRestBenchTask(null), isCode(API_SKILL_ERRORS.INPUT));
   assert.throws(() => scoreRestBenchTask({ solution: 5 }), isCode(API_SKILL_ERRORS.INPUT));
   assert.throws(() => scoreRestBenchTask({ solution: 'GET /x', prediction: 5 }), isCode(API_SKILL_ERRORS.INPUT));
@@ -131,6 +135,8 @@ test('summarizeRestBench aggregates rates, F1 and gold-length strata', () => {
   assert.equal(report.schema, RESTBENCH_BENCHMARK_SCHEMA);
   assert.equal(report.total, 5);
   assert.equal(report.exactShape, 2);
+  assert.equal(report.correctPath, 2);
+  assert.equal(report.correctPathRate, 0.4);
   assert.equal(report.exactTemplate, 1);
   assert.equal(report.exactShapeRate, 0.4);
   assert.equal(report.exactTemplateRate, 0.2);
@@ -139,6 +145,9 @@ test('summarizeRestBench aggregates rates, F1 and gold-length strata', () => {
   assert.equal(report.avgGoldSteps, (2 + 1 + 3 + 4 + 1) / 5);
   assert.equal(report.byGoldLength['1']!.n, 2);
   assert.equal(report.byGoldLength['1']!.exactShape, 1);
+  assert.equal(report.byGoldLength['1']!.correctPath, 1);
+  assert.equal(report.byGoldLength['1']!.correctPathRate, 0.5);
+  assert.equal(report.byGoldLength['3']!.correctPath, 0);
   assert.equal(report.byGoldLength['1']!.exactTemplate, 1);
   assert.equal(report.byGoldLength['2']!.exactShape, 1);
   assert.equal(report.byGoldLength['3']!.n, 1);
@@ -147,6 +156,8 @@ test('summarizeRestBench aggregates rates, F1 and gold-length strata', () => {
   assert.equal(report.byGoldLength['4+']!.meanSequenceF1, 0.4);
   assert.equal(report.tasks.length, 5);
   assert.equal(report.tasks[4]!.predictedSteps, 0);
+  assert.equal(report.tasks[4]!.correctPath, false);
+  assert.equal(report.tasks[0]!.correctPath, true);
 
   const numericIds = summarizeRestBench({
     tasks: [{ id: 9, instruction: 'numeric', solution: ['GET /n'] }],

@@ -468,6 +468,9 @@ test('planner prompt keeps required lookups, allows argument-distinct repeats an
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('never append a trailing detail call'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('Stop at the step that returns the value'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('Use the user-scoped endpoints'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('as pointers to the referenced items'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('top-items endpoint'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('Prefer the search endpoint'), true);
   assert.equal(API_SKILL_PLANNER_REMINDER.includes('repeat an operation only with different arguments'), true);
 });
 

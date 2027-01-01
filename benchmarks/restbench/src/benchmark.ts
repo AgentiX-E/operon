@@ -91,6 +91,14 @@ function lcsLength(left: string[], right: string[]): number {
   return previous[cols]!;
 }
 
+function isSubsequenceOf(gold: readonly string[], predicted: readonly string[]): boolean {
+  let at = 0;
+  for (const entry of predicted) {
+    if (at < gold.length && gold[at] === entry) at += 1;
+  }
+  return at === gold.length;
+}
+
 function emptyPrediction(value: unknown): boolean {
   if (value === undefined || value === null) return true;
   if (typeof value === 'string') return value.trim() === '';
@@ -112,6 +120,7 @@ export function scoreRestBenchTask(options: unknown = {}): RestBenchTaskScore {
     && gold.every((entry, index) => entry === predicted[index]);
   const exactShape = goldShapes.length === predictedShapes.length
     && goldShapes.every((entry, index) => entry === predictedShapes[index]);
+  const correctPath = isSubsequenceOf(goldShapes, predictedShapes);
   const lcs = lcsLength(goldShapes, predictedShapes);
   const denominator = goldShapes.length + predictedShapes.length;
   const sequenceF1 = (2 * lcs) / denominator;
@@ -120,6 +129,7 @@ export function scoreRestBenchTask(options: unknown = {}): RestBenchTaskScore {
     predictedSteps: predicted.length,
     exactTemplate,
     exactShape,
+    correctPath,
     sequenceF1,
     goldShapes,
     predictedShapes,
@@ -159,6 +169,7 @@ interface RestBenchAccumulator {
   n: number;
   exactTemplate: number;
   exactShape: number;
+  correctPath: number;
   f1Sum: number;
 }
 
@@ -169,6 +180,8 @@ function aggregate(bucket: RestBenchAccumulator): RestBenchLengthStratum {
     exactTemplate: bucket.exactTemplate,
     exactShape: bucket.exactShape,
     exactShapeRate: rate,
+    correctPath: bucket.correctPath,
+    correctPathRate: bucket.correctPath / bucket.n,
     meanSequenceF1: bucket.f1Sum / bucket.n,
   };
 }
@@ -212,6 +225,7 @@ export function summarizeRestBench(options: unknown = {}): RestBenchSummary {
   const sourceCounts: RestBenchSourceCounts = { deterministic: 0, judge: 0, none: 0, unspecified: 0 };
   let exactTemplate = 0;
   let exactShape = 0;
+  let correctPath = 0;
   let f1Sum = 0;
   let predictedSum = 0;
   let goldSum = 0;
@@ -230,6 +244,7 @@ export function summarizeRestBench(options: unknown = {}): RestBenchSummary {
     const score = scoreRestBenchTask({ solution: task.solution, prediction });
     if (score.exactTemplate) exactTemplate += 1;
     if (score.exactShape) exactShape += 1;
+    if (score.correctPath) correctPath += 1;
     const source: unknown = hasOwn(sources, id) ? sources[id] : 'unspecified';
     if (typeof source !== 'string' || !hasOwn(sourceCounts, source)) {
       throw inputError(`summarizeRestBench source ${String(source)} is not a known provenance`);
@@ -239,10 +254,11 @@ export function summarizeRestBench(options: unknown = {}): RestBenchSummary {
     predictedSum += score.predictedSteps;
     goldSum += score.goldSteps;
     const key = lengthBucket(score.goldSteps);
-    const bucket = strata.get(key) ?? { n: 0, exactTemplate: 0, exactShape: 0, f1Sum: 0 };
+    const bucket = strata.get(key) ?? { n: 0, exactTemplate: 0, exactShape: 0, correctPath: 0, f1Sum: 0 };
     bucket.n += 1;
     if (score.exactTemplate) bucket.exactTemplate += 1;
     if (score.exactShape) bucket.exactShape += 1;
+    if (score.correctPath) bucket.correctPath += 1;
     bucket.f1Sum += score.sequenceF1;
     strata.set(key, bucket);
     records.push({
@@ -251,6 +267,7 @@ export function summarizeRestBench(options: unknown = {}): RestBenchSummary {
       predictedSteps: score.predictedSteps,
       exactTemplate: score.exactTemplate,
       exactShape: score.exactShape,
+      correctPath: score.correctPath,
       sequenceF1: score.sequenceF1,
     });
   }
@@ -267,6 +284,8 @@ export function summarizeRestBench(options: unknown = {}): RestBenchSummary {
     exactTemplateRate: exactTemplate / total,
     exactShape,
     exactShapeRate: exactShape / total,
+    correctPath,
+    correctPathRate: correctPath / total,
     meanSequenceF1: f1Sum / total,
     avgPredictedSteps: predictedSum / total,
     avgGoldSteps: goldSum / total,

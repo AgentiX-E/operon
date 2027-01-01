@@ -268,9 +268,9 @@ jobs:
             ? JSON.parse(fs.readFileSync('restbench-report.json', 'utf8'))
             : null;
           if (det) {
-            lines.push('## Deterministic composer baseline', '', '| dataset | tasks | exactShape | sequenceF1 | recall@20 lexical / BM25 | delta vs single-op [95% CI] |', '|---|---|---|---|---|---|');
+            lines.push('## Deterministic composer baseline', '', '| dataset | tasks | correctPath (official) | exactShape | sequenceF1 | recall@20 lexical / BM25 | delta vs single-op [95% CI] |', '|---|---|---|---|---|---|---|');
             for (const [name, d] of Object.entries(det.deterministic)) {
-              lines.push(`| ${name} | ${d.tasks} | ${d.exactShape}/${d.tasks} | ${d.meanSequenceF1.toFixed(4)} | ${d.recall[20].meanRecallAtK.toFixed(4)} / ${d.retrieval.bm25[20].meanRecallAtK.toFixed(4)} | ${d.sequenceF1Delta.mean.toFixed(4)} [${d.sequenceF1Delta.ci95.join(', ')}] |`);
+              lines.push(`| ${name} | ${d.tasks} | ${d.correctPath ?? '-'}/${d.tasks} | ${d.exactShape}/${d.tasks} | ${d.meanSequenceF1.toFixed(4)} | ${d.recall[20].meanRecallAtK.toFixed(4)} / ${d.retrieval.bm25[20].meanRecallAtK.toFixed(4)} | ${d.sequenceF1Delta.mean.toFixed(4)} [${d.sequenceF1Delta.ci95.join(', ')}] |`);
             }
             lines.push('');
           }
@@ -280,9 +280,9 @@ jobs:
             const s = llm?.stats ?? null;
             lines.push(`status: ${llm?.status ?? 'absent'}${s ? `; model ${s.model}; requests ${s.requests}/${s.maxRequests}; retries ${s.retries}; rateLimited ${s.rateLimited}; tokens ${s.totalTokens}/${s.maxTotalTokens}` : ''}`, '');
             if (llm?.arms) {
-              lines.push('| dataset | n | accepted/fallback | deterministic F1 | LLM-only F1 | hybrid F1 | hybrid judge | LLM-only judge |', '|---|---|---|---|---|---|---|---|');
+              lines.push('| dataset | n | accepted/fallback | LLM correctPath (official) | LLM exactShape | deterministic F1 | LLM-only F1 | hybrid F1 | hybrid judge | LLM-only judge |', '|---|---|---|---|---|---|---|---|---|---|');
               for (const [name, a] of Object.entries(llm.arms)) {
-                lines.push(`| ${name} | ${a.n} | ${a.plannerAccepted}/${a.plannerFallback} | ${a.deterministic.meanSequenceF1.toFixed(4)} | ${a.llmOnly.meanSequenceF1.toFixed(4)} | ${a.hybrid.meanSequenceF1.toFixed(4)} | ${a.judge?.correct ?? 'error'}/${a.n} | ${a.judgeLlmOnly?.correct ?? 'error'}/${a.n} |`);
+                lines.push(`| ${name} | ${a.n} | ${a.plannerAccepted}/${a.plannerFallback} | ${a.llmOnly.correctPath ?? '-'}/${a.n} | ${a.llmOnly.exactShape}/${a.n} | ${a.deterministic.meanSequenceF1.toFixed(4)} | ${a.llmOnly.meanSequenceF1.toFixed(4)} | ${a.hybrid.meanSequenceF1.toFixed(4)} | ${a.judge?.correct ?? 'error'}/${a.n} | ${a.judgeLlmOnly?.correct ?? 'error'}/${a.n} |`);
               }
             }
           }
