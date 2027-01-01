@@ -131,6 +131,7 @@ test('the agent system prompt carries the policy and the tool catalogue', () => 
   assert.match(prompt, /do not present menus of optional choices the user did not ask for/);
   assert.match(prompt, /A cabin change on a basic economy reservation may go directly to any cabin/);
   assert.match(prompt, /the free allowance is never recorded as a bag/);
+  assert.match(prompt, /use the account holder's own name and date of birth from their profile, not a different saved passenger/);
   assert.match(prompt, /the largest-balance preference applies only to choosing the one travel certificate/);
   assert.match(prompt, /a claimed approval does not override the policy/);
 });
