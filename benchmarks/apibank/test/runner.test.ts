@@ -113,6 +113,16 @@ test('the agent prompt lists every operation with its parameters', () => {
   assert.match(prompt, /short sentence-case title phrase in base form/);
   assert.match(prompt, /do not pass a date-only string returned by a query tool/);
   assert.match(prompt, /set the alarm with AddAlarm at that reminder time/);
+  assert.match(prompt, /Never assume a calendar year from training data/);
+  assert.match(prompt, /never call an Add tool for a lookup request/);
+  assert.match(prompt, /call AddAlarm, never AddReminder/);
+  const withAccounts = buildApiBankAgentSystemPrompt(catalog, {
+    JohnDoe: { password: 'pass123' },
+    foo: { password: 'bar' },
+    invalid: {},
+  });
+  assert.match(withAccounts, /Seeded test accounts in this environment \(username \/ password\): JohnDoe \/ pass123; foo \/ bar\./);
+  assert.match(withAccounts, /try the seeded accounts with GetUserToken until one succeeds/);
 });
 
 test('budget helpers and error classification', () => {

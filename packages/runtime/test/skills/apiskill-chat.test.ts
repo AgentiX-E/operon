@@ -472,6 +472,15 @@ test('planner prompt keeps required lookups, allows argument-distinct repeats an
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('top-items endpoint'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('Prefer the search endpoint'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('user-profile endpoint only where a later step needs'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('Resolve before you act'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('insert the entity\'s own details endpoint first'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('Order the plan by the sub-goals'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('do not hoist a lookup for a later clause'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('use the user\'s playlist list and then that playlist\'s details endpoint'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('Compare or rank named titles by fetching each title\'s details endpoint'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('credits endpoint (episode credits for one episode, season credits for a season)'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('Call the similar endpoint for "similar to"'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('top-tracks endpoint only when the instruction asks'), true);
   assert.equal(API_SKILL_PLANNER_REMINDER.includes('repeat an operation only with different arguments'), true);
 });
 

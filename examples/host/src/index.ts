@@ -85,3 +85,8 @@ export type {
   LearnCandidateInput, LearnCandidateStep, LearnRun, SkillLearnHost, SkillLearnHostOptions,
   SkillLearnReply, SkillLearnRequest,
 } from './skill-learn.js';
+export { createSkillImproveHost } from './skill-improve.js';
+export type {
+  ImproveOpInput, ImproveProposalInput, ImproveTrialInput, SkillImproveHost,
+  SkillImproveHostOptions, SkillImproveReply, SkillImproveRequest,
+} from './skill-improve.js';

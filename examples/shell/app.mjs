@@ -31,6 +31,7 @@ import { mountTree } from './mount.mjs';
 import { LABELS } from './labels.mjs';
 import { createImportPanel } from './import-panel.mjs';
 import { createLearnPanel } from './learn-panel.mjs';
+import { createImprovePanel } from './improve-panel.mjs';
 
 const RECONNECT_MS = 400;
 const TYPE_AHEAD_MS = 500;
@@ -162,6 +163,32 @@ async function start() {
       agentId: learnAgent,
       reportError: (error, fallback) => renderAlert(error?.code ?? 'E_PLAYGROUND_ENTRY', error?.message ?? fallback),
     }));
+  }
+  // The improve surface advertises one skill digest and the failed runs the
+  // proposal starts from as a JSON meta payload; an unparsable payload mounts
+  // nothing and leaves the rest of the shell untouched.
+  const improveMeta = document.querySelector('meta[name="operon-improve"]');
+  const improveRaw = improveMeta === null ? '' : (improveMeta.getAttribute('content') ?? '');
+  if (improveRaw.length > 0) {
+    let improve = null;
+    try {
+      improve = JSON.parse(improveRaw);
+    } catch {
+      improve = null;
+    }
+    const improveDigest = improve && typeof improve.digest === 'string' ? improve.digest : '';
+    const improveRuns = improve && Array.isArray(improve.failureRunIds)
+      ? improve.failureRunIds.filter((runId) => typeof runId === 'string' && runId.length > 0)
+      : [];
+    if (improveDigest.length > 0) {
+      root.append(createImprovePanel({
+        doc: document,
+        transport,
+        digest: improveDigest,
+        failureRunIds: improveRuns,
+        reportError: (error, fallback) => renderAlert(error?.code ?? 'E_PLAYGROUND_ENTRY', error?.message ?? fallback),
+      }));
+    }
   }
 
   // The observability panel polls the gateway's read-only snapshot. A refused
