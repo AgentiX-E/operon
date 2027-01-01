@@ -4,8 +4,9 @@
 // panel submits a goal through the public build entry, inspects the run's
 // steps, diagnostics, frozen definition and lineage, and offers only the
 // actions the entry's phase allows: a replan while diagnostics remain, a
-// trigger once the definition is frozen, and a plan diff between two
-// generations when the run is unmet. The panel never decides a phase itself.
+// trigger and an export once the definition is frozen, and a plan diff or a
+// rollback between two generations when the run is unmet. The panel never
+// decides a phase itself.
 
 import { actionsFor, createBuildEntry } from '../../packages/playground/dist/index.js';
 
@@ -62,6 +63,13 @@ export function createBuildPanel({ doc, transport, agentId, sessionId, reportErr
   });
   const fromInput = make(doc, 'input', { type: 'number', min: '1', value: '1', 'data-build-diff-from': '' });
   const toInput = make(doc, 'input', { type: 'number', min: '1', value: '2', 'data-build-diff-to': '' });
+  const rollbackInput = make(doc, 'input', {
+    type: 'number',
+    min: '1',
+    value: '1',
+    id: 'build-rollback-generation',
+    'data-build-rollback-generation': '',
+  });
   const goalRow = make(doc, 'p', {});
   goalRow.append(make(doc, 'label', { for: 'build-goal' }, 'Goal'), goalInput);
   const reasonRow = make(doc, 'p', {});
@@ -74,12 +82,19 @@ export function createBuildPanel({ doc, transport, agentId, sessionId, reportErr
   );
   fromInput.setAttribute('id', 'build-diff-from');
   toInput.setAttribute('aria-label', 'To generation');
+  const rollbackRow = make(doc, 'p', {});
+  rollbackRow.append(
+    make(doc, 'label', { for: 'build-rollback-generation' }, 'Roll back to generation'),
+    rollbackInput,
+  );
 
   const submit = make(doc, 'button', { type: 'button', 'data-build-submit': '' }, 'Plan');
   const inspect = make(doc, 'button', { type: 'button', 'data-build-inspect': '', disabled: '' }, 'Inspect run');
   const replan = make(doc, 'button', { type: 'button', 'data-build-replan': '', disabled: '' }, 'Replan');
   const trigger = make(doc, 'button', { type: 'button', 'data-build-trigger': '', disabled: '' }, 'Trigger run');
   const diff = make(doc, 'button', { type: 'button', 'data-build-diff': '', disabled: '' }, 'Show plan diff');
+  const exportButton = make(doc, 'button', { type: 'button', 'data-build-export': '', disabled: '' }, 'Export definition');
+  const rollbackButton = make(doc, 'button', { type: 'button', 'data-build-rollback': '', disabled: '' }, 'Roll back');
   const status = make(doc, 'p', {
     role: 'status',
     'data-build-status': '',
@@ -89,6 +104,7 @@ export function createBuildPanel({ doc, transport, agentId, sessionId, reportErr
   const stepsHost = make(doc, 'ul', { 'data-build-steps': '', 'aria-label': 'Planned steps' });
   const diagnosticsHost = make(doc, 'ul', { 'data-build-diagnostics': '', 'aria-label': 'Diagnostics' });
   const diffHost = make(doc, 'ul', { 'data-build-changes': '', 'aria-label': 'Plan changes' });
+  const exportHost = make(doc, 'p', { 'data-build-export-result': '', 'aria-live': 'polite' });
   section.append(
     goalRow,
     submit,
@@ -96,8 +112,12 @@ export function createBuildPanel({ doc, transport, agentId, sessionId, reportErr
     reasonRow,
     replan,
     trigger,
+    exportButton,
+    exportHost,
     diffRow,
     diff,
+    rollbackRow,
+    rollbackButton,
     status,
     stateHost,
     stepsHost,
@@ -117,6 +137,8 @@ export function createBuildPanel({ doc, transport, agentId, sessionId, reportErr
   let busy = false;
   let runs = 0;
   let triggered = '';
+  let exported = '';
+  let rolledBack = '';
 
   function fact(label, value, attribute) {
     const wrapper = make(doc, 'div', {});
@@ -140,6 +162,10 @@ export function createBuildPanel({ doc, transport, agentId, sessionId, reportErr
     section.setAttribute('data-build-phase', state.phase);
     if (triggered.length > 0) section.setAttribute('data-build-triggered', triggered);
     else section.removeAttribute('data-build-triggered');
+    if (exported.length > 0) section.setAttribute('data-build-exported', exported);
+    else section.removeAttribute('data-build-exported');
+    if (rolledBack.length > 0) section.setAttribute('data-build-rolled-back-to', rolledBack);
+    else section.removeAttribute('data-build-rolled-back-to');
     stateHost.replaceChildren(
       fact('Phase', state.phase, { 'data-build-phase-label': '' }),
       fact('Run', state.runId ?? 'none', { 'data-build-run': '' }),
@@ -168,6 +194,8 @@ export function createBuildPanel({ doc, transport, agentId, sessionId, reportErr
     replan.disabled = busy || !actions.includes('replan');
     trigger.disabled = busy || !actions.includes('trigger-run');
     diff.disabled = busy || !actions.includes('view-plan-diff');
+    exportButton.disabled = busy || !actions.includes('export') || state.runId === null;
+    rollbackButton.disabled = busy || !actions.includes('rollback') || state.runId === null;
     submit.disabled = busy;
   }
 
@@ -192,6 +220,9 @@ export function createBuildPanel({ doc, transport, agentId, sessionId, reportErr
       await entry.submit(goal);
       const state = await entry.inspect();
       triggered = '';
+      exported = '';
+      rolledBack = '';
+      exportHost.textContent = '';
       busy = false;
       finish('planned', `Planned ${state.runId}: ${state.phase}`);
     } catch (error) {
@@ -278,11 +309,54 @@ export function createBuildPanel({ doc, transport, agentId, sessionId, reportErr
     }
   }
 
+  async function runExport() {
+    busy = true;
+    render();
+    status.textContent = 'Exporting…';
+    try {
+      const result = await entry.exportDefinition();
+      const exportedSteps = Array.isArray(result.steps) ? result.steps.length : 0;
+      exported = String(result.definitionDigest ?? '');
+      exportHost.textContent = `definition ${exported} · ${exportedSteps} step(s)`;
+      busy = false;
+      finish('exported', `Exported ${exported}: ${exportedSteps} step(s)`);
+    } catch (error) {
+      status.textContent = `Export refused: ${error?.code ?? FALLBACK_ERROR}`;
+      reportError(error, 'build definition could not be exported');
+      busy = false;
+      render();
+    }
+  }
+
+  async function runRollback() {
+    const toGeneration = Number(rollbackInput.value);
+    if (!Number.isInteger(toGeneration) || toGeneration < 1) {
+      status.textContent = 'Enter a generation to roll back to.';
+      return;
+    }
+    busy = true;
+    render();
+    status.textContent = 'Rolling back…';
+    try {
+      const result = await entry.rollback({ toGeneration });
+      rolledBack = String(result.generation ?? toGeneration);
+      busy = false;
+      finish('rolled-back', `Rolled back ${String(result.runId ?? entry.getState().runId)} to generation ${rolledBack}`);
+    } catch (error) {
+      status.textContent = `Rollback refused: ${error?.code ?? FALLBACK_ERROR}`;
+      reportError(error, 'build rollback was refused');
+      busy = false;
+      render();
+    }
+  }
+
   submit.addEventListener('click', runSubmit);
   inspect.addEventListener('click', runInspect);
   replan.addEventListener('click', runReplan);
   trigger.addEventListener('click', runTrigger);
   diff.addEventListener('click', runDiff);
+  exportButton.addEventListener('click', runExport);
+  rollbackButton.addEventListener('click', runRollback);
   render();
   return section;
 }

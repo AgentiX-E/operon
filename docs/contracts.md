@@ -837,3 +837,19 @@ is `E_HOST_INPUT` and an unknown route is 404. The shell mounts its Build sectio
 page sets `<meta name="operon-build" content='{"agentId":"...","sessionId":"..."}'>`; the panel
 drives `createBuildEntry` (submit, inspect, replan, trigger, planDiff) and enables Replan,
 Trigger and the plan-diff comparison only for the actions `actionsFor(phase)` allows.
+
+
+**Round 313 note.** The example host's Build surface completes the phase action table.
+`GET /runs/<runId>/export` answers `{ runId, definitionDigest, steps }` for a run whose
+definition is frozen and fails with `E_HOST_INPUT` ("run has no frozen definition to
+export") when the digest is null; an unknown run is 404. `POST /runs/<runId>/rollback`
+with `{ toGeneration }` (a positive integer naming a generation the run's lineage
+recorded) answers `{ runId, generation, accepted: true }`; a missing or non-integer target
+and a generation the lineage never recorded are `E_HOST_INPUT`, and an unknown run is 404.
+The public build entry gains `exportDefinition({ runId? })` and `rollback({ runId?,
+toGeneration })`: both default to the current run id, validate their input locally
+(`E_PLAYGROUND_ENTRY`), and the rollback request carries the content-derived idempotency
+key `rollback:<8 hex>`. The shell's Build panel renders an `Export definition` button
+enabled only for the `export` action and a `Roll back` button with a generation input
+enabled only for the `rollback` action, showing the exported digest, the rolled-back
+generation and the host's refusal code when a target is not recorded.

@@ -535,6 +535,8 @@ export interface BuildEntry {
   planDiff(input: { runId?: string | null; from: number; to: number }): Promise<{ from: number; to: number; changes: readonly unknown[] }>;
   trigger(input?: { runId?: string | null; definitionDigest?: string | null }): Promise<Record<string, unknown>>;
   replan(input: { runId?: string | null; reason: string }): Promise<Record<string, unknown>>;
+  exportDefinition(input?: { runId?: string | null }): Promise<Record<string, unknown>>;
+  rollback(input: { runId?: string | null; toGeneration: number }): Promise<Record<string, unknown>>;
 }
 
 export interface LearnState {

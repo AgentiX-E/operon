@@ -48,9 +48,10 @@ already merged on `master` and verified by `npm run check`.
   rejection count that suppresses a repeated direction. The Build section
   drives the build entry against the example host's conversational build
   surface (`createBuildSurfaceHost`: goal to planned run, steps, diagnostics,
-  frozen definition, lineage, replan, trigger and plan diff) and enables
-  replan, trigger and the diff comparison only for the actions the entry's
-  phase allows. The shell's stylesheet
+  frozen definition, lineage, replan, trigger, export, rollback and plan
+  diff) and enables replan, trigger, export, rollback and the diff comparison
+  only for the actions the entry's phase allows; a frozen run exports its
+  definition and an unmet run rolls back to a generation the lineage recorded. The shell's stylesheet
   is a token set with light and dark schemes, a visible focus ring and no
   colour-only state.
 - `otel`: OpenTelemetry-compatible projection helpers, opt-in and zero-cost

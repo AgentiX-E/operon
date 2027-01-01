@@ -159,6 +159,8 @@ label { display: inline-flex; align-items: center; gap: 0.4rem; }
 [role="treeitem"][aria-level="4"] { margin-left: 3.75rem; }
 
 [role="treeitem"]:focus-visible,
+[role="tabpanel"]:focus-visible,
+[tabindex]:focus-visible,
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,

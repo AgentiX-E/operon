@@ -1429,3 +1429,54 @@ dependabot alerts; operon-docs keeps the four open spec/benchmark issues
 (#6-#9). No paid LLM measurement was run this round; the RESTBench reading from
 Round 311 (TMDB CP 92.0%, Spotify CP 91.2%) stands on the unchanged planner
 prompt. No npm publish.
+
+## Round 313: Build surface export and rollback, and an accessibility gate over the entry panels
+
+**Product (Build surface completes its phase table).** `examples/host/src/build-surface.ts`
+gains the two actions the entry's phase table already named:
+`GET /runs/<runId>/export` answers `{ runId, definitionDigest, steps }` for a run whose
+definition is frozen and fails with `E_HOST_INPUT` ("run has no frozen definition to
+export") when the digest is null, and `POST /runs/<runId>/rollback` with
+`{ toGeneration }` (a positive integer naming a generation the run's lineage recorded)
+answers `{ runId, generation, accepted: true }`; a malformed body or an unrecorded
+generation is `E_HOST_INPUT` and an unknown run is 404. The public build entry
+(`packages/playground/src/entries/build.ts`, `BuildEntry` in `types.ts`) gains
+`exportDefinition({ runId? })` and `rollback({ runId?, toGeneration })`, both defaulting to
+the current run id, validating their input locally with `E_PLAYGROUND_ENTRY`, and the
+rollback request carries the content-derived idempotency key `rollback:<8 hex>`. The
+shell's Build panel renders an `Export definition` button enabled only for the `export`
+action and a `Roll back` button with a generation input enabled only for the `rollback`
+action; it shows the exported digest and step count, the rolled-back generation, and the
+host's refusal code when a target is not recorded.
+
+**Accessibility (all four entry panels, both colour schemes, keyboard traversal).**
+`packages/playground/test/a11y.test.ts` adds a second real-Chromium case that mounts the
+Import, Learn, Improve and Build panels over their real example hosts and scans the whole
+page with axe under the WCAG 2.2 A/AA and best-practice tags in the light scheme and again
+under an emulated dark scheme (asserting the dark token actually applied), with no
+violations and no undecided colour-contrast nodes. It then walks the page with fourteen
+real Tab key presses and asserts every focused stop paints an outline of at least 2 px,
+across at least two panels. The walk found one unstyled focus target — the `tabpanel`
+div, which only had the user-agent 1 px outline — so `examples/shell/styles.css` now
+covers `[role="tabpanel"]:focus-visible` and `[tabindex]:focus-visible` in the same 3 px
+focus ring as buttons, inputs and tree items.
+
+**Tests.** `examples/host/test/build-surface.test.ts` adds a host case for the export and
+rollback rules (frozen export, unfrozen refusal, wrong method, unknown run, rollback
+recorded and unrecorded generation, malformed body); `packages/playground/test/build.test.ts`
+adds an entry case for the two client methods (route, body, idempotency key, local
+refusals before a run exists); `packages/playground/test/build-shell.test.ts` extends both
+Chromium cases (the frozen run exports its definition; the unmet run shows the host's
+refusal for an unrecorded rollback target and then rolls back to generation 2, asserting
+`GET /runs/run-2/export` and `POST /runs/run-3/rollback`).
+
+**Verification.** `npm run check` 4,942 tests / 4,939 pass / 0 fail / 3 skipped (typecheck,
+language, imports, packages, install smoke, runner config, wiring, capabilities, contracts
+and fuzz gates all pass); `npm run coverage` 412 source files at >=95% on every dimension
+(`examples/host/src/build-surface.ts` 100.00 / 100.00 / 98.50 / 100.00 with 27/27
+functions, `packages/playground/src/entries/build.ts` 100.00 on all four). cortex synced
+to `695cfdd5` and microglia to `ec419f44` (both rebuilt, the three linked-repo evidence
+scripts pass); db-stack stays npm 3.3.0; operon has 0 open issues, 0 open pull requests
+and 0 open dependabot alerts; operon-docs keeps the four open spec/benchmark issues
+(#6-#9). No paid LLM measurement was run this round; the RESTBench reading from Round 311
+(TMDB CP 92.0%, Spotify CP 91.2%) stands on the unchanged planner prompt. No npm publish.

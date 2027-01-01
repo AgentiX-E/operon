@@ -200,3 +200,31 @@ test('replan and trigger validate their body and the frozen definition', () => {
   assert.equal(h.handle({ method: 'GET', path: '/runs' }).status, 404);
   assert.equal(h.handle({ method: 'POST', path: '/elsewhere' }).status, 404);
 });
+
+
+test('a frozen run exports its definition and an unmet run rolls back to a recorded generation', () => {
+  const h = host();
+  const exported = resultsOf(h.handle({ method: 'GET', path: '/runs/run-1/export' }));
+  assert.deepEqual(exported, {
+    runId: 'run-1',
+    definitionDigest: 'sha256:def-1',
+    steps: [{ path: '/do/0', kind: 'do' }, { path: '/do/1', kind: 'do' }],
+  });
+  const unfrozen = host({ runs: [run({ definitionDigest: null })] });
+  expectInput(() => unfrozen.handle({ method: 'GET', path: '/runs/run-1/export' }), /no frozen definition/);
+  assert.equal(h.handle({ method: 'POST', path: '/runs/run-1/export' }).status, 404);
+  assert.equal(h.handle({ method: 'GET', path: '/runs/missing/export' }).status, 404);
+  const rolledBack = resultsOf(h.handle({
+    method: 'POST', path: '/runs/run-1/rollback', body: { toGeneration: 1 },
+  }));
+  assert.deepEqual(rolledBack, { runId: 'run-1', generation: 1, accepted: true });
+  expectInput(() => h.handle({ method: 'POST', path: '/runs/run-1/rollback', body: null }), /body/);
+  expectInput(() => h.handle({
+    method: 'POST', path: '/runs/run-1/rollback', body: { toGeneration: 0 },
+  }), /toGeneration/);
+  expectInput(() => h.handle({
+    method: 'POST', path: '/runs/run-1/rollback', body: { toGeneration: 2 },
+  }), /not a recorded generation/);
+  assert.equal(h.handle({ method: 'POST', path: '/runs/missing/rollback', body: { toGeneration: 1 } }).status, 404);
+  assert.equal(h.handle({ method: 'GET', path: '/runs/run-1/rollback' }).status, 404);
+});

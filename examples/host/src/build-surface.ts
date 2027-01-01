@@ -6,7 +6,9 @@
 // definition digest, the lineage generations and the recorded plan diffs. The
 // surface projects that state over the five-key envelope; it does not plan,
 // compile or repair, so a host with a real compiler keeps its own run store
-// and answers with the same fields.
+// and answers with the same fields. Two actions complete the phase table: a
+// frozen run exports its definition, and an unmet run rolls back to a
+// generation its lineage recorded.
 
 import { HOST_ERRORS, fail } from './errors.js';
 
@@ -273,6 +275,26 @@ export function createBuildSurfaceHost(options: BuildSurfaceHostOptions): BuildS
     return Object.freeze({ runId: run.runId, reason, accepted: true });
   }
 
+  function exportDefinition(run: StoredRun): Readonly<Record<string, unknown>> {
+    if (run.definitionDigest === null) {
+      fail(HOST_ERRORS.INPUT, 'run has no frozen definition to export', { runId: run.runId });
+    }
+    return Object.freeze({
+      runId: run.runId,
+      definitionDigest: run.definitionDigest,
+      steps: run.steps,
+    });
+  }
+
+  function rollback(run: StoredRun, body: unknown): Readonly<Record<string, unknown>> {
+    if (!isObject(body)) fail(HOST_ERRORS.INPUT, 'rollback body must be an object');
+    const target = count(body.toGeneration, 'toGeneration', 1);
+    if (!run.generations.some((generation) => generation.g === target)) {
+      fail(HOST_ERRORS.INPUT, 'rollback target is not a recorded generation', { toGeneration: target });
+    }
+    return Object.freeze({ runId: run.runId, generation: target, accepted: true });
+  }
+
   function planDiff(run: StoredRun, query: Readonly<Record<string, string>>): Readonly<Record<string, unknown>> {
     const from = positive(query.from, 'from');
     const to = positive(query.to, 'to');
@@ -317,6 +339,18 @@ export function createBuildSurfaceHost(options: BuildSurfaceHostOptions): BuildS
         const run = runOf(replanTarget[1]!);
         if (run === null) return refusal(404, HOST_ERRORS.INPUT, 'unknown run');
         return envelope(replan(run, request?.body));
+      }
+      const rollbackTarget = /^\/runs\/([^/]+)\/rollback$/.exec(target.path);
+      if (method === 'POST' && rollbackTarget !== null) {
+        const run = runOf(rollbackTarget[1]!);
+        if (run === null) return refusal(404, HOST_ERRORS.INPUT, 'unknown run');
+        return envelope(rollback(run, request?.body));
+      }
+      const exportTarget = /^\/runs\/([^/]+)\/export$/.exec(target.path);
+      if (method === 'GET' && exportTarget !== null) {
+        const run = runOf(exportTarget[1]!);
+        if (run === null) return refusal(404, HOST_ERRORS.INPUT, 'unknown run');
+        return envelope(exportDefinition(run));
       }
       const part = /^\/runs\/([^/]+)\/(steps|diagnostics|definition|lineage|plan-diff)$/.exec(target.path);
       if (method === 'GET' && part !== null) {

@@ -178,6 +178,27 @@ export function createBuildEntry(input: { transport: Transport; agentId: string;
     return firstResult(envelope, 'replan');
   }
 
+  async function exportDefinition(input: { runId?: string | null } = {}): Promise<Record<string, unknown>> {
+    const runId = requireString(input.runId ?? state.runId, 'runId');
+    const envelope = await client.requestEnvelope({
+      method: 'GET',
+      path: `/runs/${seg(runId)}/export`,
+    });
+    return firstResult(envelope, 'export');
+  }
+
+  async function rollback(input: { runId?: string | null; toGeneration: number }): Promise<Record<string, unknown>> {
+    const runId = requireString(input.runId ?? state.runId, 'runId');
+    const toGeneration = requireInteger(input.toGeneration, 'toGeneration', { min: 1 });
+    const envelope = await client.requestEnvelope({
+      method: 'POST',
+      path: `/runs/${seg(runId)}/rollback`,
+      body: { toGeneration },
+      idempotencyKey: `rollback:${digest({ runId, toGeneration })}`,
+    });
+    return firstResult(envelope, 'rollback');
+  }
+
   return {
     getState: () => state,
     submit,
@@ -185,5 +206,7 @@ export function createBuildEntry(input: { transport: Transport; agentId: string;
     planDiff,
     trigger,
     replan,
+    exportDefinition,
+    rollback,
   };
 }

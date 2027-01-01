@@ -71,6 +71,11 @@ const readPanel = `(() => {
     replanDisabled: q('[data-build-replan]')?.disabled ?? null,
     triggerDisabled: q('[data-build-trigger]')?.disabled ?? null,
     diffDisabled: q('[data-build-diff]')?.disabled ?? null,
+    exportDisabled: q('[data-build-export]')?.disabled ?? null,
+    rollbackDisabled: q('[data-build-rollback]')?.disabled ?? null,
+    exported: section.getAttribute('data-build-exported'),
+    rolledBackTo: section.getAttribute('data-build-rolled-back-to'),
+    exportText: q('[data-build-export-result]')?.textContent ?? '',
     submitDisabled: q('[data-build-submit]')?.disabled ?? null,
   };
 })()`;
@@ -134,7 +139,14 @@ test('the build panel plans a goal, shows diagnostics and replans', { timeout: 6
     bootSession: handle,
     build: { agentId: 'agent-1', sessionId: 'sess-1' },
     importSurface: false,
-    entries: (request) => buildSurface.handle(request),
+    entries: (request) => {
+      try {
+        return buildSurface.handle(request);
+      } catch (error) {
+        const failure = error as { code?: string; message?: string };
+        return { status: 400, body: { code: failure.code ?? 'E_HOST_INPUT', message: failure.message ?? 'refused' } };
+      }
+    },
   });
   let browser: Browser | null = null;
   try {
@@ -217,7 +229,14 @@ test('the build panel triggers a frozen run and diffs an unmet run', { timeout: 
     bootSession: handle,
     build: { agentId: 'agent-1', sessionId: 'sess-1' },
     importSurface: false,
-    entries: (request) => buildSurface.handle(request),
+    entries: (request) => {
+      try {
+        return buildSurface.handle(request);
+      } catch (error) {
+        const failure = error as { code?: string; message?: string };
+        return { status: 400, body: { code: failure.code ?? 'E_HOST_INPUT', message: failure.message ?? 'refused' } };
+      }
+    },
   });
   let browser: Browser | null = null;
   try {
@@ -241,29 +260,58 @@ test('the build panel triggers a frozen run and diffs an unmet run', { timeout: 
     assert.equal(triggered.last, 'triggered');
     assert.equal(triggered.triggered, 'run-2');
     assert.equal(triggered.status, 'Triggered run-2');
+    assert.equal(triggered.exportDisabled, false);
+    assert.equal(triggered.rollbackDisabled, true);
+
+    await browser.evaluate("document.querySelector('[data-build-export]').click()");
+    await browser.waitFor(`document.querySelector('[data-shell="build"]')?.getAttribute('data-build-done') === '3'`);
+    const exported = object(await browser.evaluate(readPanel));
+    assert.equal(exported.last, 'exported');
+    assert.equal(exported.exported, 'sha256:def-2');
+    assert.equal(exported.exportText, 'definition sha256:def-2 · 1 step(s)');
+    assert.equal(exported.status, 'Exported sha256:def-2: 1 step(s)');
 
     await typeInto(browser, '[data-build-goal]', 'roll back a bad release');
     await browser.evaluate("document.querySelector('[data-build-submit]').click()");
-    await browser.waitFor(`document.querySelector('[data-shell="build"]')?.getAttribute('data-build-done') === '3'`);
+    await browser.waitFor(`document.querySelector('[data-shell="build"]')?.getAttribute('data-build-done') === '4'`);
     const unmet = object(await browser.evaluate(readPanel));
     assert.equal(unmet.phase, 'unmet');
     assert.equal(unmet.generation, '2');
     assert.equal(unmet.triggered, null);
+    assert.equal(unmet.exported, null);
     assert.equal(unmet.diffDisabled, false);
+    assert.equal(unmet.rollbackDisabled, false);
     assert.equal(unmet.triggerDisabled, true);
+    assert.equal(unmet.exportDisabled, true);
     assert.equal(unmet.inspectDisabled, false);
 
     await typeInto(browser, '[data-build-diff-from]', '2');
     await typeInto(browser, '[data-build-diff-to]', '3');
     await browser.evaluate("document.querySelector('[data-build-diff]').click()");
-    await browser.waitFor(`document.querySelector('[data-shell="build"]')?.getAttribute('data-build-done') === '4'`);
+    await browser.waitFor(`document.querySelector('[data-shell="build"]')?.getAttribute('data-build-done') === '5'`);
     const diffed = object(await browser.evaluate(readPanel));
     assert.equal(diffed.last, 'diffed');
     assert.equal(diffed.status, 'Compared generations 2 → 3: 1 change(s)');
     assert.deepEqual(diffed.changes, ['{"path":"/do/0","kind":"removed"}']);
 
+    // The rollback target must be a recorded generation; an unrecorded one is
+    // refused by the host and the panel shows the named code.
+    await typeInto(browser, '[data-build-rollback-generation]', '4');
+    await browser.evaluate("document.querySelector('[data-build-rollback]').click()");
+    await browser.waitFor(`document.querySelector('[role="alert"]') !== null`);
+    assert.equal(object(await browser.evaluate(readPanel)).rolledBackTo, null);
+    await typeInto(browser, '[data-build-rollback-generation]', '2');
+    await browser.evaluate("document.querySelector('[data-build-rollback]').click()");
+    await browser.waitFor(`document.querySelector('[data-shell="build"]')?.getAttribute('data-build-done') === '6'`);
+    const rolledBack = object(await browser.evaluate(readPanel));
+    assert.equal(rolledBack.last, 'rolled-back');
+    assert.equal(rolledBack.rolledBackTo, '2');
+    assert.equal(rolledBack.status, 'Rolled back run-3 to generation 2');
+
     const paths = server.requests.map((request) => `${request.method} ${request.path}`);
     assert.equal(paths.includes('POST /runs'), true);
+    assert.equal(paths.includes('GET /runs/run-2/export'), true);
+    assert.equal(paths.includes('POST /runs/run-3/rollback'), true);
     assert.equal(paths.includes('GET /runs/run-3/plan-diff'), true);
     const requests = server.requests.filter((request) => request.path === '/runs/run-3/plan-diff');
     assert.equal(requests.length, 1);

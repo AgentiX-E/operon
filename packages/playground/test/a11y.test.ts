@@ -8,7 +8,7 @@ import { startShellServer } from './shell-harness.ts';
 import { injectAxe, runAxe } from './axe.ts';
 import { gateway as __gateway } from '@agentix-e/operon-runtime';
 const { ViewRegistry, LinkageBus } = __gateway;
-import { createHost } from '@agentix-e/operon-example-host';
+import { createHost, createSkillLearnHost, createSkillImproveHost, createBuildSurfaceHost } from '@agentix-e/operon-example-host';
 
 const shellIndex = 'examples/shell/index.html';
 
@@ -203,6 +203,152 @@ test('every shell surface passes the WCAG 2.2 axe rules and the scan catches an 
     })()`);
     assert.equal(stacked.stacked, true, 'the narrow review panes must stack vertically');
     assert.equal(stacked.overflow, false, 'the narrow page must not scroll horizontally');
+  } finally {
+    if (browser) await browser.close();
+    await server.close();
+  }
+});
+
+
+test('the entry panels pass the axe scan and keyboard traversal keeps a visible focus ring', { timeout: 90000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-a11y-entries-'));
+  const { gateway, handle } = buildHost(dir);
+  const learnHost = createSkillLearnHost({
+    runs: [
+      { runId: 'run-1', lsn: 1, outcome: 'completed' },
+      { runId: 'run-2', lsn: 2, outcome: 'completed' },
+    ],
+    candidate: {
+      digest: 'sha256:candidate-1',
+      steps: [{ kind: 'get', support: { yes: 2, total: 2 } }],
+      holdout: { with: 0.75, without: 0.5 },
+    },
+    reviewToken: 'human-approval',
+  });
+  const improveHost = createSkillImproveHost({
+    digest: 'sha256:skill-1',
+    failures: ['run-1', 'run-2'],
+    proposal: {
+      editId: 'edit-1',
+      ops: [{ op: 'replace', path: 'steps.0.operationId' }],
+      stepsBefore: 4,
+      stepsAfter: 4,
+    },
+    trials: Array.from({ length: 5 }, () => ({ baseline: 0.5, candidate: 0.75 })),
+    newDigest: 'sha256:skill-v2',
+  });
+  const buildSurface = createBuildSurfaceHost({
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    runs: [
+      {
+        runId: 'run-1',
+        goal: 'triage open tickets',
+        usedTokens: 1200,
+        steps: [{ path: '/do/0', kind: 'do' }],
+        diagnostics: {
+          items: [{ code: 'E_WORKFLOW_STEP_UNRESOLVED', path: '/do/1', message: 'unknown function tickets.list' }],
+          repairRounds: 1,
+          repairExhausted: false,
+        },
+        definitionDigest: null,
+        generations: [{ g: 1, verdict: null }],
+        planDiffs: { '1:2': [{ path: '/do/1', kind: 'replaced' }] },
+      },
+    ],
+  });
+  const entries = (request: { method?: string | undefined; path: string; query: Record<string, string>; body: unknown }) => {
+    if (request.method === 'GET' && request.path === '/skills/resources') {
+      return {
+        status: 200,
+        body: { results: [{ resources: [] }], applied: 1, degraded: false, checks: { ok: true }, explain: {} },
+      };
+    }
+    if (request.path.endsWith('/edits:propose') || request.path.includes('/edits/') && request.path.endsWith(':evaluate')) {
+      return improveHost.handle(request);
+    }
+    if (request.path.startsWith('/agents/') || request.path === '/skills/candidates:induce' || request.path.endsWith(':register')) {
+      return learnHost.handle(request);
+    }
+    return buildSurface.handle(request);
+  };
+  const server = await startShellServer({
+    gateway,
+    bootSession: handle,
+    learnAgent: 'agent-7',
+    improve: { digest: 'sha256:skill-1', failureRunIds: ['run-1', 'run-2'] },
+    build: { agentId: 'agent-1', sessionId: 'sess-1' },
+    entries,
+  });
+  let browser = null;
+  try {
+    browser = await launchBrowser();
+    await browser.navigate(`${server.url}/${shellIndex}`);
+    await browser.waitFor(`(() => {
+      const names = ['import', 'learn', 'improve', 'build'];
+      return names.every((name) => document.querySelector('[data-shell="' + name + '"]') !== null);
+    })()`);
+    await injectAxe(browser);
+
+    const scan = await runAxe(browser);
+    assert.deepEqual(scan.violations, [], `entry panels have axe violations: ${JSON.stringify(scan.violations)}`);
+    assert.deepEqual(scan.undecidedContrast, [], `entry panels undecided contrast: ${JSON.stringify(scan.undecidedContrast)}`);
+
+    // The same panels must pass the rules under the dark colour scheme, so a
+    // dark token override cannot silently drop a control below AA contrast.
+    await browser.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-color-scheme', value: 'dark' }],
+    });
+    const darkGround = await browser.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()");
+    assert.equal(darkGround, '#0e141b', 'dark colour scheme was not applied');
+    const darkScan = await runAxe(browser);
+    assert.deepEqual(darkScan.violations, [], `dark scheme axe violations: ${JSON.stringify(darkScan.violations)}`);
+    assert.deepEqual(darkScan.undecidedContrast, [], `dark scheme undecided contrast: ${JSON.stringify(darkScan.undecidedContrast)}`);
+    await browser.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-color-scheme', value: 'light' }],
+    });
+
+    // Keyboard traversal: the page must expose a real tab sequence and every
+    // focused stop must paint a visible ring, not just rely on hover styles.
+    interface TabStop {
+      panel: string;
+      tag: string;
+      id: string;
+      cls: string;
+      role: string | null;
+      label: string | null;
+      outlineStyle: string;
+      outlineWidth: number;
+      outlineColor: string;
+    }
+    const stops: TabStop[] = [];
+    for (let index = 0; index < 14; index += 1) {
+      await browser.pressKey({ key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+      const stop = await browser.evaluate<TabStop | null>(`(() => {
+        const node = document.activeElement;
+        if (node === null || node === document.body) return null;
+        const style = getComputedStyle(node);
+        return {
+          panel: node.closest('[data-shell]')?.getAttribute('data-shell') ?? 'page',
+          tag: node.tagName.toLowerCase(),
+          id: node.id,
+          cls: node.className,
+          role: node.getAttribute('role'),
+          label: node.getAttribute('aria-label'),
+          outlineStyle: style.outlineStyle,
+          outlineWidth: Number.parseFloat(style.outlineWidth),
+          outlineColor: style.outlineColor,
+        };
+      })()`);
+      if (stop !== null) stops.push(stop);
+    }
+    assert.equal(stops.length >= 8, true, `expected a real tab sequence, got ${JSON.stringify(stops)}`);
+    for (const stop of stops) {
+      assert.notEqual(stop.outlineStyle, 'none', `focused ${stop.tag} in ${stop.panel} has no outline: ${JSON.stringify(stop)}`);
+      assert.equal(stop.outlineWidth >= 2, true, `focused ${stop.tag} in ${stop.panel} outline too thin: ${JSON.stringify(stop)}`);
+    }
+    const panels = new Set(stops.map((stop) => stop.panel));
+    assert.equal(panels.size >= 2, true, `tab sequence should cross panels, got ${[...panels].join(',')}`);
   } finally {
     if (browser) await browser.close();
     await server.close();

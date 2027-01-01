@@ -235,6 +235,30 @@ test('planDiff, trigger and replan call their routes with validated input', asyn
   });
 });
 
+test('exportDefinition and rollback call their routes with validated input', async () => {
+  await withEntry(async ({ entry, host, routes }) => {
+    await assert.rejects(entry.exportDefinition(), code(PLAYGROUND_ERRORS.ENTRY));
+    await assert.rejects(entry.rollback({ toGeneration: 1 }), code(PLAYGROUND_ERRORS.ENTRY));
+    await entry.submit('goal');
+    routes['GET /runs/run-1/export'] = ok({ runId: 'run-1', definitionDigest: 'sha256:abc', steps: [] });
+    routes['POST /runs/run-1/rollback'] = ok({ runId: 'run-1', generation: 1, accepted: true });
+    const exported = await entry.exportDefinition();
+    assert.equal(exported.definitionDigest, 'sha256:abc');
+    assert.equal(host.requests.at(-1)!.method, 'GET');
+    assert.equal(host.requests.at(-1)!.path, '/runs/run-1/export');
+    await assert.rejects(entry.exportDefinition({ runId: '' }), code(PLAYGROUND_ERRORS.ENTRY));
+    const rolled = await entry.rollback({ toGeneration: 1 });
+    assert.equal(rolled.accepted, true);
+    const sent = host.requests.at(-1)!;
+    assert.equal(sent.path, '/runs/run-1/rollback');
+    assert.deepEqual(sent.body, { toGeneration: 1 });
+    assert.match(sent.headers['idempotency-key'] as string, /^rollback:[0-9a-f]{8}$/);
+    await assert.rejects(entry.rollback({ toGeneration: 0 }), code(PLAYGROUND_ERRORS.ENTRY));
+    await assert.rejects(entry.rollback({ toGeneration: 1.5 }), code(PLAYGROUND_ERRORS.ENTRY));
+    await assert.rejects(entry.rollback({ runId: '', toGeneration: 1 }), code(PLAYGROUND_ERRORS.ENTRY));
+  });
+});
+
 test('trigger before a frozen definition is refused locally', async () => {
   await withEntry(async ({ entry }) => {
     await entry.submit('goal');
