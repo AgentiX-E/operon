@@ -55,6 +55,7 @@ const readPanel = `(() => {
     tokens: section.querySelector('[data-task-run-tokens]')?.textContent ?? '',
     resultKind: section.querySelector('[data-task-run-result]')?.getAttribute('data-result-kind') ?? '',
     result: section.querySelector('[data-task-run-result]')?.textContent ?? '',
+    refreshDisabled: section.querySelector('[data-task-run-refresh]')?.disabled ?? null,
     steps: [...section.querySelectorAll('[data-task-step]')].map((row) => ({
       index: row.getAttribute('data-index'),
       kind: row.getAttribute('data-kind'),
@@ -143,6 +144,7 @@ test('the task-run panel submits a task and renders its steps, outcome and usage
     assert.equal(idle.resultKind, '');
     assert.equal(idle.result, '');
     assert.equal(idle.line, 'No task submitted yet.');
+    assert.equal(idle.refreshDisabled, true);
 
     // An empty task is refused on the spot without touching the host.
     await browser.evaluate("document.querySelector('[data-task-run-submit]').click()");
@@ -163,6 +165,7 @@ test('the task-run panel submits a task and renders its steps, outcome and usage
     assert.equal(done.tokens, '1240');
     assert.equal(done.resultKind, 'answer');
     assert.equal(done.result, 'There are three open tickets.');
+    assert.equal(done.refreshDisabled, false);
     assert.deepEqual(done.steps, [
       { index: '1', kind: 'model', ok: 'true', text: '1. model deepseek-chat' },
       { index: '2', kind: 'tool', ok: 'true', text: '2. tool tickets.list — 3 rows' },
@@ -246,6 +249,103 @@ test('the task-run panel shows a running and a cancelled run without inventing a
     assert.equal(stopped.result, 'Cancelled before an outcome.');
     assert.deepEqual(stopped.steps, []);
     assert.equal(stopped.alert, null);
+  } finally {
+    if (browser) await browser.close();
+    await server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the task-run panel refreshes a live run and keeps the last render when the host refuses', { timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-task-run-shell-'));
+  const { gateway, handle } = buildHost(dir);
+  const live = createTaskRunSurfaceHost({
+    runs: [
+      {
+        runId: 'run-live',
+        task: 'index the wiki',
+        status: 'running',
+        steps: [{ index: 1, kind: 'model', name: 'deepseek-chat', ok: true }],
+        usage: { requests: 1, toolCalls: 0, tokens: 120 },
+      },
+    ],
+  });
+  const finished = createTaskRunSurfaceHost({
+    runs: [
+      {
+        runId: 'run-live',
+        task: 'index the wiki',
+        status: 'completed',
+        steps: [
+          { index: 1, kind: 'model', name: 'deepseek-chat', ok: true },
+          { index: 2, kind: 'tool', name: 'wiki.index', ok: true, detail: '42 pages' },
+          { index: 3, kind: 'model', name: 'deepseek-chat', ok: true },
+        ],
+        result: { ok: true, text: 'Indexed 42 pages.' },
+        usage: { requests: 3, toolCalls: 1, tokens: 980 },
+      },
+    ],
+  });
+  let loads = 0;
+  let refuse = false;
+  const entries = (request: { method?: string | undefined; path: string; query: Record<string, string>; body: unknown }) => {
+    if (request.method === 'GET' && request.path === '/task-runs/run-live') {
+      if (refuse) {
+        return { status: 400, body: { code: 'E_HOST_INPUT', message: 'run is unavailable' } };
+      }
+      const surface = loads === 0 ? live : finished;
+      loads += 1;
+      return surface.handle(request);
+    }
+    return live.handle(request);
+  };
+  const server = await startShellServer({
+    gateway: gateway as never,
+    bootSession: handle,
+    entries,
+    taskRunSurface: true,
+    importSurface: false,
+  });
+  let browser: Browser | null = null;
+  try {
+    browser = await launchBrowser();
+    await browser.navigate(`${server.url}/${shellIndex}`);
+    await browser.waitFor("document.querySelector('[data-shell=\"task-runs\"]') !== null");
+
+    await submitTask(browser, 'index the wiki');
+    await browser.waitFor("document.querySelector('[data-shell=\"task-runs\"]')?.getAttribute('data-task-done') === '1'");
+    const liveView = obj(await browser.evaluate(readPanel));
+    assert.equal(liveView.status, 'running');
+    assert.equal(liveView.resultKind, 'pending');
+    assert.equal(liveView.tokens, '120');
+    assert.equal(liveView.refreshDisabled, false);
+
+    // Refreshing reloads the same run from the host: the run advanced to completed.
+    await browser.evaluate("document.querySelector('[data-task-run-refresh]').click()");
+    await browser.waitFor("document.querySelector('[data-task-run-status]')?.textContent === 'Loaded run-live: completed, 3 step(s).'");
+    const advanced = obj(await browser.evaluate(readPanel));
+    assert.equal(advanced.status, 'completed');
+    assert.equal(advanced.resultKind, 'answer');
+    assert.equal(advanced.result, 'Indexed 42 pages.');
+    assert.equal(advanced.tokens, '980');
+    assert.equal(advanced.done, '1');
+    assert.deepEqual(advanced.steps, [
+      { index: '1', kind: 'model', ok: 'true', text: '1. model deepseek-chat' },
+      { index: '2', kind: 'tool', ok: 'true', text: '2. tool wiki.index — 42 pages' },
+      { index: '3', kind: 'model', ok: 'true', text: '3. model deepseek-chat' },
+    ]);
+
+    // A refused refresh names the host code and leaves the rendered run in place.
+    refuse = true;
+    await browser.evaluate("document.querySelector('[data-task-run-refresh]').click()");
+    await browser.waitFor("document.querySelector('[data-task-run-status]')?.textContent === 'Refresh refused: E_HOST_INPUT'");
+    const held = obj(await browser.evaluate(readPanel));
+    assert.equal(held.status, 'completed');
+    assert.equal(held.result, 'Indexed 42 pages.');
+    assert.equal(held.tokens, '980');
+    assert.equal(held.alert, 'E_HOST_INPUT');
+    assert.equal(held.refreshDisabled, false);
+    assert.equal(loads, 2);
   } finally {
     if (browser) await browser.close();
     await server.close();

@@ -95,6 +95,12 @@ already merged on `master` and verified by `npm run check`.
   (`listRuns`, `submitTask`, `loadRun`; closed status vocabulary, increasing
   step indexes, outcome rule) and the shell Task runs panel that submits a task
   and renders the steps, the answer or the error and the usage counters.
+- `playground`/example host: the task-run panel's **Refresh run** button reloads
+  the loaded run by `runId` through `loadRun` (disabled before any run exists
+  and while a request is in flight), so a running task's status, steps,
+  outcome and usage counters advance without resubmitting the task; a refused
+  reload shows `Refresh refused: <code>` in the status line with the host's
+  name and keeps the last rendered run.
 
 ### Verification
 

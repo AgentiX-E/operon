@@ -37,6 +37,7 @@ export function createTaskRunPanel({ doc, transport, reportError }) {
   row.append(make(doc, 'label', { for: 'task-run-task' }, 'Task'), input);
 
   const submit = make(doc, 'button', { type: 'button', 'data-task-run-submit': '' }, 'Run task');
+  const refresh = make(doc, 'button', { type: 'button', 'data-task-run-refresh': '' }, 'Refresh run');
   const status = make(doc, 'p', { role: 'status', 'data-task-run-status': '', 'aria-live': 'polite' },
     'No task submitted yet.');
   const facts = make(doc, 'dl', { 'data-task-run-facts': '' });
@@ -44,7 +45,7 @@ export function createTaskRunPanel({ doc, transport, reportError }) {
   const result = make(doc, 'p', { 'data-task-run-result': '' });
   const resultGroup = make(doc, 'div', { role: 'group', 'aria-label': 'Run result' });
   resultGroup.append(result);
-  section.append(row, submit, status, facts, steps, resultGroup);
+  section.append(row, submit, refresh, status, facts, steps, resultGroup);
 
   let entry;
   try {
@@ -114,6 +115,7 @@ export function createTaskRunPanel({ doc, transport, reportError }) {
     }, describeStep(step)))));
     renderResult();
     submit.disabled = busy;
+    refresh.disabled = busy || detail === null;
   }
 
   async function runSubmit() {
@@ -140,7 +142,26 @@ export function createTaskRunPanel({ doc, transport, reportError }) {
     render();
   }
 
+  async function runRefresh() {
+    if (detail === null || busy) return;
+    const runId = detail.runId;
+    busy = true;
+    render();
+    status.textContent = `Refreshing ${runId}…`;
+    try {
+      detail = await entry.loadRun(runId);
+      busy = false;
+      status.textContent = `Loaded ${detail.runId}: ${detail.status}, ${detail.steps.length} step(s).`;
+    } catch (error) {
+      status.textContent = `Refresh refused: ${error?.code ?? FALLBACK_ERROR}`;
+      reportError(error, 'the run could not be reloaded');
+      busy = false;
+    }
+    render();
+  }
+
   submit.addEventListener('click', runSubmit);
+  refresh.addEventListener('click', runRefresh);
   render();
   return section;
 }
