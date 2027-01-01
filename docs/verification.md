@@ -1623,3 +1623,51 @@ operon has 0 open issues, 0 open pull requests and 0 open dependabot alerts;
 operon-docs keeps the four open spec/benchmark issues (#6-#9). No paid LLM
 measurement was run this round; the APIBank 24/31 baseline and the Round 311
 RESTBench reading stand on unchanged prompts. No npm publish.
+
+## Round 317: planner catalog guard and the planSkill fuzz arm
+
+**Defect found by targeted probes.** `planSkill` checked only that
+`catalog.operations` is an array. With a catalog carrying a non-object
+operation entry (`operations: [null]`) and a planner proposal that includes a
+`steps` array, `canonicalizeProposal` built its `byId` map from
+`operation.operationId` and crashed with an untyped
+`TypeError: Cannot read properties of null (reading 'operationId')` before any
+typed refusal. The same malformed catalog was already refused by
+`composeSkill`, `validateSkill`, `fromArazzo`, `toArazzo`, `networkFootprint`,
+`evaluateSkill`, `executeReleasedSkill`, `runArazzo` and `executeSkill` from
+Rounds 315-316, so `planSkill` was the remaining unguarded planner entry.
+
+**Product fix.** `packages/runtime/src/skills/apiskill/planner.ts` imports
+`checkedCatalogOperations` from `validate.ts` and calls it with surface
+`'planSkill'` right after the catalog schema check;
+`canonicalizeProposal`/`canonicalStepFields` take `ValidatableCatalogOperation`
+instead of `Record<string, unknown>` and the `byId` map is typed
+`Map<string, ValidatableCatalogOperation>`. `plannerCatalogView` keeps its
+documented tolerant view (an existing test pins `operationId: ''` for a null
+entry) because it only renders a prompt view; the guard lives on the planning
+entry itself.
+
+**Test and gate.** `packages/runtime/test/skills/apiskill.test.ts` adds
+`PLANNER refuses malformed catalog operations before calling the planner`
+(null, string, non-string `operationId`/`method`, missing `pathTemplate`; the
+propose counter must stay 0). `scripts/fuzz-surfaces.mjs` generator 5 now runs
+seven surfaces: `planSkill` without a planner and `planSkillPlanner`, which
+passes a stub planner returning the composed skill so the canonicaliser is
+exercised against the mutated catalog. Seed `20261231`, 2,000 calls: 680
+accepted, 1,320 typed refusals, 0 untyped failures.
+
+**Verification.** `npm run check` 4,947 tests / 4,944 pass / 0 fail / 3 skipped;
+`npm run coverage` 412 source files at >=95% on every dimension
+(`planner.ts` 100.00 on all four dimensions 17/17 functions).
+Commit `d9a8c1e2` runs: ci `53107134469`, benchmark deterministic arm
+`53107134492`, user-stories-e2e `53107134483` and Push on master `53107133497`
+all pass. microglia was synced to upstream `0e98fd40` (worktree commit
+`26013b7`, rebuilt with `pnpm exec tsc -b packages/microglia`) and the
+`ci.yml` microglia pin moved from `7498d2e3` to `0e98fd40`; the ci run builds
+that pin and passes the microglia-learning evidence script. cortex stays at
+`5f53888c`. db-stack stays npm 3.3.0; operon has 0 open issues, 0 open pull
+requests and 0 open dependabot alerts; operon-docs keeps the four open
+spec/benchmark issues (#6-#9). No paid LLM measurement was run this round; the
+APIBank 24/31 baseline and the Round 311 RESTBench reading stand on unchanged
+prompts. No npm publish.
+

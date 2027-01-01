@@ -882,3 +882,13 @@ catalog this way, and `fromArazzo` rebuilds step `method`/`path` from the
 guarded strings instead of unchecked casts, so a malformed operation can no
 longer yield an undefined method/path pair that passes equality checks and
 later crashes path-parameter scanning.
+
+**Round 317 note.** `planSkill` now calls the shared catalog guard
+(`checkedCatalogOperations(catalog, 'planSkill')`) before the planner runs, so a
+catalog whose operations are not objects with string `operationId`, `method` and
+`pathTemplate` is refused with `E_API_SKILL_INPUT` naming the operation index
+and no planner call is made. The proposal canonicaliser
+(`canonicalizeProposal`) and `canonicalStepFields` are typed over the guarded
+operation shape, so they never read an unchecked catalog field while
+attributing a method/path rewrite.
+
