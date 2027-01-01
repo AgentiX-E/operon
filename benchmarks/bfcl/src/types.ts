@@ -189,7 +189,12 @@ export interface BfclMultiTurnArmReport {
   toolTurnGuard: BfclToolTurnGuardMode;
   guardBlocked: number;
   toolFidelity: BfclToolFidelityMode;
+  /** Value-ledger replacements counted by `stats().matched` (kept for parity). */
   fidelityRepairs: number;
+  /** Tool results handed to the value ledger (`stats().observed`). */
+  fidelityObserved: number;
+  /** Distinct string values the ledger remembered (`stats().recorded`). */
+  fidelityRecorded: number;
   toolChoicePolicy: BfclToolChoicePolicy;
   /** Whether the synthetic ask-the-user tool was offered to the model. */
   abstainTool: boolean;

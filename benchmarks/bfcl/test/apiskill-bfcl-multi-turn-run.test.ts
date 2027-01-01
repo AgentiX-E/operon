@@ -867,12 +867,16 @@ test('runBfclMultiTurnArm tool fidelity repairs a reproducibly re-quoted argumen
   const off = await run('off');
   assert.equal(off.report.toolFidelity, 'off');
   assert.equal(off.report.fidelityRepairs, 0);
+  assert.equal(off.report.fidelityObserved, 0);
+  assert.equal(off.report.fidelityRecorded, 0);
   assert.equal(off.report.passed, 0, 'the re-quoted value is written verbatim and misses the expected state');
   assert.equal(off.requests.length, 4);
 
   const on = await run('enforce');
   assert.equal(on.report.toolFidelity, 'enforce');
   assert.equal(on.report.fidelityRepairs, 1);
+  assert.ok(on.report.fidelityObserved >= 1, 'the ledger observed executed tool results');
+  assert.ok(on.report.fidelityRecorded >= 1, 'the ledger recorded at least one candidate value');
   assert.equal(on.report.passed, 1);
 
   for (const toolFidelity of ['on', 5]) {

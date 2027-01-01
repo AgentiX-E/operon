@@ -616,6 +616,8 @@ interface ScoredItem {
   clarifyAccepted: number;
   guardBlocked: number;
   fidelityRepairs: number;
+  fidelityObserved: number;
+  fidelityRecorded: number;
   abstainCalls: number;
 }
 
@@ -756,6 +758,9 @@ async function scoreItem(
     modelTurns.push(steps);
     if (forceQuit) break;
   }
+  const ledgerStats = ledger === null
+    ? { observed: 0, recorded: 0, matched: 0 }
+    : ledger.stats();
   return {
     evaluation: evaluateBfclMultiTurn({
       category: item.category,
@@ -768,7 +773,9 @@ async function scoreItem(
     nudges,
     clarifyAccepted,
     guardBlocked,
-    fidelityRepairs: ledger === null ? 0 : ledger.stats().matched,
+    fidelityRepairs: ledgerStats.matched,
+    fidelityObserved: ledgerStats.observed,
+    fidelityRecorded: ledgerStats.recorded,
     abstainCalls,
   };
 }
@@ -814,6 +821,8 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
   let clarifyAccepted = 0;
   let guardBlocked = 0;
   let fidelityRepairs = 0;
+  let fidelityObserved = 0;
+  let fidelityRecorded = 0;
   let abstainCalls = 0;
   const failures: BfclMultiTurnArmReport['failures'] = [];
   const itemOutcomes: BfclMultiTurnItemOutcome[] = [];
@@ -834,6 +843,8 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
       clarifyAccepted += scored.clarifyAccepted;
       guardBlocked += scored.guardBlocked;
       fidelityRepairs += scored.fidelityRepairs;
+      fidelityObserved += scored.fidelityObserved;
+      fidelityRecorded += scored.fidelityRecorded;
       abstainCalls += scored.abstainCalls;
       result = scored.evaluation;
     } catch (error) {
@@ -896,6 +907,8 @@ export async function runBfclMultiTurnArm(options: unknown): Promise<BfclMultiTu
     guardBlocked,
     toolFidelity: config.toolFidelity,
     fidelityRepairs,
+    fidelityObserved,
+    fidelityRecorded,
     toolChoicePolicy: config.toolChoicePolicy,
     abstainTool: config.abstainTool,
     abstainCalls,
