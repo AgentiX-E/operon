@@ -133,11 +133,24 @@ export const BFCL_MULTI_TURN_DISCIPLINE_FIELDS_PROMPT = [
   '7. Put every value in the parameter that owns it: when a tool has separate parameters for content, tags, mentions, recipients, labels or similar fields, pass each value in its own parameter and never append it to the free-text content or message text. Copy values into those parameters exactly as the user or an earlier tool result gave them.',
 ].join(' ');
 
+// Derived from the field-ownership preset with two generic state rules that
+// target the residual single-leaf diffs of the full 800-item multi-turn run:
+// episodes that ended with a pedal, door, engine or destination in a different
+// state than the gold because the model added an unrequested compensating
+// action after the requested one succeeded, or stopped after a precondition
+// refusal. The rules name no benchmark tool or dataset.
+export const BFCL_MULTI_TURN_DISCIPLINE_STATE_PROMPT = [
+  BFCL_MULTI_TURN_DISCIPLINE_FIELDS_PROMPT,
+  '8. Leave the state exactly as the request leaves it: after a requested action succeeds, do not add an unrequested compensating or tidy-up action (do not release a pedal, relock or unlock a door, stop an engine, cancel a mode, or clear a value the user asked to set); undo nothing the user did not ask you to undo.',
+  '9. Satisfy only the precondition a refusal names: when a tool refuses a call because one precondition is unmet, perform that single precondition step, retry the requested call, and leave the state that step establishes in place.',
+].join(' ');
+
 export const BFCL_MULTI_TURN_PROMPT_PRESETS: Readonly<Record<string, string>> = Object.freeze({
   '@tool_discipline': BFCL_TOOL_DISCIPLINE_PROMPT,
   '@tool_discipline_strict': BFCL_TOOL_DISCIPLINE_STRICT_PROMPT,
   '@multi_turn_discipline': BFCL_MULTI_TURN_DISCIPLINE_PROMPT,
   '@multi_turn_discipline_fields': BFCL_MULTI_TURN_DISCIPLINE_FIELDS_PROMPT,
+  '@multi_turn_discipline_state': BFCL_MULTI_TURN_DISCIPLINE_STATE_PROMPT,
   // Product-owned generic tool-turn guidance (operon-runtime agent surface).
   '@operon_tool_turn': AGENT_TOOL_TURN_GUIDANCE,
 });

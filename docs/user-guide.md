@@ -617,6 +617,8 @@ Then point the page at the API origins with two optional meta tags beside `opero
 
 The policy admits an exact origin only, answers the `content-type` and `x-operon-session` preflight, and refuses any other preflight before a route runs. It is a read control for browsers, not authentication; the session handle remains the credential. `docs/contracts.md §33` is the contract.
 
+The same listener can require mutual TLS at the same time: add `--tls-key`, `--tls-cert` and `--tls-ca` (or `tls` in the config file / `OPERON_SERVE_TLS_KEY`, `OPERON_SERVE_TLS_CERT`, `OPERON_SERVE_TLS_CA`). With a `ca` the listener demands a client certificate signed by it before any HTTP request exists; without one the listener is HTTPS only. On such a listener the CORS decision still runs first inside the request handler, so an allowed origin is named on every response, an unlisted origin gets no CORS header (the browser blocks the read) and an unlisted or malformed preflight is refused with `E_HTTP_CORS_ORIGIN` / `E_HTTP_CORS_PREFLIGHT` without touching a route; a client that presents no certificate never reaches the handler at all.
+
 ## 24. A host that asks, compiles its ontology and dials the network
 
 Three host obligations now have one-call compositions in `examples/host`:

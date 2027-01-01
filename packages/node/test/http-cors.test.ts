@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import https from 'node:https';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CORS_ERRORS } from '@agentix-e/operon-specs';
 import {
   NODE_ERRORS, createNodeServer, createNodeStorage, resolveServeOptions,
@@ -116,4 +118,111 @@ test('node serve options: the origin allowlist resolves from the environment or 
     () => resolveServeOptions({ file: { cors: { origins: [] } } }),
     { code: NODE_ERRORS.CONFIG },
   );
+});
+
+
+// ── Mutual TLS x CORS: the separate-origin read policy over the TLS listener ──
+
+const TLS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'tls');
+const pem = (name: string): string => readFileSync(join(TLS_DIR, name), 'utf8');
+const SERVER_TLS = Object.freeze({ key: pem('server.key'), cert: pem('server.pem'), ca: pem('ca.pem') });
+const CLIENT_TLS = Object.freeze({ key: pem('client.key'), cert: pem('client.pem'), ca: pem('ca.pem') });
+
+interface TlsAnswer {
+  status: number | undefined;
+  headers: Record<string, string | string[] | undefined>;
+  text: string;
+}
+
+const tlsCall = (
+  url: string,
+  options: { method?: string; headers?: Record<string, string>; body?: string; client?: boolean } = {},
+): Promise<TlsAnswer> => new Promise((resolve, reject) => {
+  const { method = 'GET', headers = {}, body, client = true } = options;
+  const request = https.request(url, {
+    method,
+    headers: body === undefined ? headers : { ...headers, 'content-length': String(Buffer.byteLength(body)) },
+    ...(client ? CLIENT_TLS : { ca: CLIENT_TLS.ca }),
+  }, (res) => {
+    const chunks: Buffer[] = [];
+    res.on('data', (chunk: Buffer) => chunks.push(chunk));
+    res.on('end', () => resolve({
+      status: res.statusCode,
+      headers: res.headers as Record<string, string | string[] | undefined>,
+      text: Buffer.concat(chunks).toString('utf8'),
+    }));
+  });
+  request.on('error', reject);
+  if (body !== undefined) request.write(body);
+  request.end();
+});
+
+const withSecureServer = async (cors: unknown, body: (url: string) => Promise<void>): Promise<void> => {
+  const dir = mkdtempSync(join(tmpdir(), 'operon-node-mtls-cors-'));
+  try {
+    const storage = createNodeStorage({ file: join(dir, 'journal.json') });
+    const server = createNodeServer({ storage, cors, tls: SERVER_TLS });
+    const address = await server.listen();
+    try {
+      assert.match(address.url, /^https:\/\/127\.0\.0\.1:\d+$/);
+      await body(address.url);
+    } finally {
+      await server.closeNow();
+    }
+  } finally {
+    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+test('node http over mutual TLS: a memory preflight is granted and an allowed read is named', async () => {
+  await withSecureServer({ origins: [PAGE] }, async (url) => {
+    const preflight = await tlsCall(`${url}/node/memory/tickets`, {
+      method: 'OPTIONS',
+      headers: {
+        origin: PAGE,
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'content-type, x-operon-session',
+      },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers['access-control-allow-origin'], PAGE);
+    assert.equal(preflight.headers['access-control-allow-methods'], 'GET, POST');
+    assert.equal(preflight.headers['access-control-allow-headers'], 'content-type, x-operon-session');
+    assert.equal(preflight.headers['access-control-max-age'], '600');
+    assert.equal(preflight.text, '');
+    const read = await tlsCall(`${url}/node/position`, { headers: { origin: PAGE } });
+    assert.equal(read.status, 200);
+    assert.equal(read.headers['access-control-allow-origin'], PAGE);
+    assert.equal(read.headers.vary, 'Origin');
+  });
+});
+
+test('node http over mutual TLS: an unlisted origin is unnamed and its preflight is refused', async () => {
+  await withSecureServer({ origins: [PAGE] }, async (url) => {
+    const read = await tlsCall(`${url}/node/position`, { headers: { origin: 'http://evil.test' } });
+    assert.equal(read.status, 200);
+    assert.equal(read.headers['access-control-allow-origin'], undefined);
+    const refused = await tlsCall(`${url}/node/memory/recall`, {
+      method: 'OPTIONS',
+      headers: { origin: 'http://evil.test', 'access-control-request-method': 'POST' },
+    });
+    assert.equal(refused.status, 403);
+    assert.equal(refused.headers['access-control-allow-origin'], undefined);
+    assert.equal((JSON.parse(refused.text) as { code: string }).code, CORS_ERRORS.ORIGIN);
+  });
+});
+
+test('node http over mutual TLS: a client without a certificate is refused the handshake', async () => {
+  await withSecureServer({ origins: [PAGE] }, async (url) => {
+    await assert.rejects(tlsCall(`${url}/node/position`, { headers: { origin: PAGE }, client: false }));
+  });
+});
+
+test('node http over mutual TLS: a listener without a policy emits no CORS header', async () => {
+  await withSecureServer(undefined, async (url) => {
+    const read = await tlsCall(`${url}/node/position`, { headers: { origin: PAGE } });
+    assert.equal(read.status, 200);
+    assert.equal(read.headers['access-control-allow-origin'], undefined);
+    assert.equal(read.headers.vary, undefined);
+  });
 });
