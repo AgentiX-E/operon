@@ -871,3 +871,14 @@ object with a string `entity` and a string-array `produces`. A malformed
 operation is refused with `E_API_SKILL_INPUT` naming the operation index
 instead of throwing an untyped error. Catalogs carrying only `operationId`,
 `method` and `pathTemplate` remain valid.
+
+**Round 316 note.** Validation and the Arazzo runtime share one structural
+catalog guard (`checkedCatalogOperations`): every operation in
+`catalog.operations` must be an object with a non-empty string `operationId`, a
+non-empty string `method` and a string `pathTemplate`; a malformed entry is
+refused with `E_API_SKILL_INPUT` naming the operation index before any field is
+matched or copied. `validateSkill` and `fromArazzo` both reject an unguarded
+catalog this way, and `fromArazzo` rebuilds step `method`/`path` from the
+guarded strings instead of unchecked casts, so a malformed operation can no
+longer yield an undefined method/path pair that passes equality checks and
+later crashes path-parameter scanning.

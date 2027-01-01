@@ -1574,3 +1574,52 @@ db-stack stays npm 3.3.0; operon has 0 open issues, 0 open pull requests and
 issues (#6-#9). No paid LLM measurement was run this round; the APIBank 24/31
 baseline and the RESTBench reading from Round 311 stand on unchanged prompts.
 No npm publish.
+
+## Round 316: shared catalog structure guard and API-skill runtime fuzz gate
+
+**Defect found by the mutation gate.** A seeded mutation of a valid Arazzo
+document and catalog reached `fromArazzo` -> `validateSkill` and crashed with
+`TypeError: Cannot read properties of undefined (reading 'matchAll')`.
+`fromArazzo` copied `operation.method`/`operation.pathTemplate` through
+unchecked casts, so a catalog operation missing `pathTemplate` produced a step
+with `method` and `path` both `undefined`; `validateSkill` compared those
+fields against the equally `undefined` operation fields (both equal) and then
+called `.matchAll` on the non-string path template.
+
+**Product fix.** `packages/runtime/src/skills/apiskill/validate.ts` gains
+`checkedCatalogOperations(catalog, surface)`: the catalog must carry an
+`operations` array whose every entry is an object with a non-empty string
+`operationId`, a non-empty string `method` and a string `pathTemplate`, or
+validation fails with `E_API_SKILL_INPUT` naming the operation index. Both
+`validateSkill` and `fromArazzo` (`arazzo-runtime.ts`) call it before matching
+or copying any operation field; `fromArazzo` builds steps from the guarded
+strings without casts.
+
+**Test and gate.** `packages/runtime/test/skills/apiskill.test.ts` adds
+`VALIDATE rejects malformed catalog operations with typed input errors`
+(non-object entries and non-string `operationId`/`method`/`pathTemplate`, with
+the minimal accepted shape). `benchmarks/restbench/test/apiskill-runtime.test.ts`
+adds malformed-catalog cases for `fromArazzo` (null entry, missing
+`pathTemplate`, non-string `method`/`operationId`). `scripts/fuzz-surfaces.mjs`
+now documents five seeded generators and adds a fifth: a composed skill, its
+Arazzo export and its catalog are mutated structurally and handed to
+`toArazzo`, `projectResponse`, `executeSkill`, `fromArazzo`, `runArazzo` and
+`planSkill` (seed `20261231`, 2,000 calls: 586 accepted, 1,414 typed refusals,
+0 untyped failures; before the fix the `fromArazzo` arm crashed). The header
+numbering now matches the section order.
+
+**Verification.** `npm run check` 4,946 tests / 4,943 pass / 0 fail / 3 skipped;
+`npm run coverage` 412 source files at >=95% on every dimension
+(`validate.ts` 100.00 on all four dimensions 9/9 functions, `arazzo-runtime.ts`
+100.00 on all four dimensions 24/24 functions). Commit `7d707ed9` runs: ci
+`53103992686`, benchmark deterministic arm `53103992601`, user-stories-e2e
+`53103992667` and Push on master `53103992173` all pass; the ci run builds the
+newly pinned cortex `5f53888c` and microglia `7498d2e3` checkouts and runs the
+three linked-repo evidence scripts. cortex synced to `5f53888c` (commit
+`d5fa148f`) and microglia to `7498d2e3` (commit `d8a2eb1`), both rebuilt with
+the CI build commands; the workflow pins in `ci.yml`, `bfcl-agentic.yml` and
+`memory-qa.yml` were updated to those commits. db-stack stays npm 3.3.0;
+operon has 0 open issues, 0 open pull requests and 0 open dependabot alerts;
+operon-docs keeps the four open spec/benchmark issues (#6-#9). No paid LLM
+measurement was run this round; the APIBank 24/31 baseline and the Round 311
+RESTBench reading stand on unchanged prompts. No npm publish.
