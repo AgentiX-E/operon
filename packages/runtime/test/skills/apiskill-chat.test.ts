@@ -487,6 +487,7 @@ test('planner prompt keeps required lookups, allows argument-distinct repeats an
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('never call the recently played history endpoint: query the currently playing endpoint'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('call the devices list only when a later step must target a device by name'), true);
   assert.equal(API_SKILL_PLANNER_REMINDER.includes('repeat an operation only with different arguments'), true);
+  assert.equal(API_SKILL_PLANNER_REMINDER.includes('For the single song played most recently use the currently playing endpoint'), true);
 });
 
 

@@ -447,7 +447,8 @@ export function createChatClient(options: ChatClientOptions = {}): ChatClient {
 // fails validation. This is the exact contract `validateSkill` enforces.
 export const API_SKILL_PLANNER_REMINDER = 'Copy every step operationId verbatim from catalog.operations[].operationId, '
   + 'including any METHOD_ prefix; do not invent, shorten or rename ids. '
-  + 'Plan every step the instruction requires; repeat an operation only with different arguments.';
+  + 'Plan every step the instruction requires; repeat an operation only with different arguments. '
+  + 'For the single song played most recently use the currently playing endpoint, never the recently played history endpoint.';
 
 export const API_SKILL_PLANNER_REPAIR_REMINDER = 'The previous proposal failed validation. Return the complete '
   + 'corrected skill document as one JSON object only, fixing every listed error and changing nothing else that was valid.';
