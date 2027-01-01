@@ -180,7 +180,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: AgentiX-E/cortex
-          ref: 102704601cf966caebf02a40f414a06946faba7a
+          ref: 766fcb9ac666ca81cdd199957bd5992615061e6b
           path: cortex-src
 
       - name: Build cortex-core (cortex ledger arm only)

@@ -2199,9 +2199,13 @@ input for `multi_turn_miss_func` arms. Evidence:
 (both treatment reports embedded with SHA-256 `8f5578de…` and `baf76a90…`, paired
 statistics per stage and subgroup), ≈ CN¥22 at DeepSeek list prices.
 
-**Housekeeping.** microglia synced to `e67895d` (worktree `644a9f5`, `ci.yml` pin
-moved); cortex stays at `10270460`; three linked evidence scripts pass; db-stack stays
-npm 3.3.0. operon 0 issue / 0 PR, operon-docs still #6–#9 open.
+**Housekeeping.** microglia synced to `608dfad` (worktree `55e3519`; first to
+`e67895d` / `644a9f5` earlier in the round, then to `608dfad` for the R519 shared
+write-side fact index ledger) and cortex to `766fcb9a` (worktree `1e4846e4`; SHACL-JS
+rules and constraint components read over the injected port), the pins in `ci.yml`,
+`bfcl-agentic.yml` and `memory-qa.yml` moved to `608dfad2…` and `766fcb9a…`, both
+packages were rebuilt and the three linked evidence scripts pass; db-stack stays npm
+3.3.0. operon 0 issue / 0 PR, operon-docs still #6–#9 open.
 
 **Verification.** `npm run check` 5,489 tests / 5,486 pass / 0 fail / 3 skipped (5,471
 before, +18); `npm run coverage` passes the 95% gate on 418 source files on all four
