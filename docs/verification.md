@@ -1480,3 +1480,59 @@ scripts pass); db-stack stays npm 3.3.0; operon has 0 open issues, 0 open pull r
 and 0 open dependabot alerts; operon-docs keeps the four open spec/benchmark issues
 (#6-#9). No paid LLM measurement was run this round; the RESTBench reading from Round 311
 (TMDB CP 92.0%, Spotify CP 91.2%) stands on the unchanged planner prompt. No npm publish.
+
+## Round 314: API-Bank transcripts for auditable failures, and a Build-panel accessibility sweep over its interactive states
+
+**Benchmark (API-Bank report keeps the transcript and the gold calls).**
+`benchmarks/apibank/src/types.ts` adds two fields to every
+`ApiBankEpisodeRecord`: `transcript` — each user message and each agent reply,
+each text truncated to 2,000 characters — and `gold` — that dialogue's gold
+calls. All three exits of `runApiBankEpisode` (scored, budget-aborted,
+error-aborted) carry both, so a failed dialogue is diagnosed from the report
+alone. `benchmarks/apibank/test/runner.test.ts` asserts both fields on a scored
+episode. Three prompt variants were then measured from the transcripts against
+the Round 313 baseline (24/31 solved, 46/58 matched calls, 24 extra calls, call
+accuracy 79.31%):
+- H1 (clock time only when stated, `AddAlarm` for "remind me N minutes before",
+  never an all-empty Query filter, a same-sentence place kept in the content):
+  23/31 solved, 45/58 matched, 26 extra calls, 77.59% accuracy.
+- H2 (explicit article examples such as "a meeting with a client" becoming
+  "Meeting with client", a `GetToday` call instruction, and the "never add or
+  change an item the user only asked to find" clause removed): 24/31 solved,
+  46/58 matched, 29 extra calls, 79.31% accuracy.
+- H3 (adds "never ask the user to confirm that year" and treats a later date or
+  time given for a created item as a change to it): 24/31 solved, 46/58
+  matched, 30 extra calls, 79.31% accuracy.
+
+No variant beat the baseline, so the agent prompt is restored to its baseline
+text by a revert commit; the transcript/gold fields stay. The four reports are
+archived under `benchmarks/evidence/` for audit:
+`apibank-31-r5-transcript-deepseek-20270101.json` (SHA-256 `9a861ac5…`),
+`apibank-31-r6-h1-rules-deepseek-20270101.json` (`0375bc16…`),
+`apibank-31-r7-h2-rules-deepseek-20270101.json` (`1809c353…`) and
+`apibank-31-r8-h3-rules-deepseek-20270101.json` (`a73c7d78…`). Five of the
+baseline's seven failures are dialogues whose gold calls use seeded
+credentials the user never states, so the product's "never guess or invent a
+username or password" rule caps the slice at 26/31.
+
+**Accessibility (Build panel, every interactive phase and a narrow viewport).**
+`packages/playground/test/a11y.test.ts` adds a third real-Chromium case that
+drives the Build panel over the `createBuildSurfaceHost` reference surface:
+submit a goal to the diagnostics phase, submit a frozen goal and click Export,
+plan an unmet goal and roll back to a recorded generation, then narrow the
+viewport to 420 px. Every state is scanned with axe (WCAG 2.2 A/AA and
+best-practice tags) and must have zero violations and zero undecided
+colour-contrast nodes, and the narrow state asserts
+`scrollWidth <= innerWidth`. The test holds the launched browser in a non-null
+`page` constant shared by its closures (the CI typecheck was failing on the
+closed-over nullable `browser`).
+
+**Verification.** `npm run check` 4,944 tests / 4,941 pass / 0 fail / 3 skipped
+(typecheck, language, imports, packages, install smoke, runner config, wiring,
+capabilities, contracts and fuzz gates all pass); `npm run coverage` 412 source
+files at >=95% on every dimension (unchanged set from Round 313); the revert
+commit's `ci` and `Push on master` runs pass (`user-stories-e2e` is path-scoped
+to `examples/host/**` and was not triggered by this change); the four APIBank
+runs completed through the `apibank` workflow with their reports archived.
+operon has 0 open issues, 0 open pull requests and 0 open dependabot alerts;
+operon-docs keeps the four open spec/benchmark issues (#6-#9). No npm publish.

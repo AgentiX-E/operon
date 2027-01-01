@@ -853,3 +853,11 @@ key `rollback:<8 hex>`. The shell's Build panel renders an `Export definition` b
 enabled only for the `export` action and a `Roll back` button with a generation input
 enabled only for the `rollback` action, showing the exported digest, the rolled-back
 generation and the host's refusal code when a target is not recorded.
+
+**Round 314 note.** Every API-Bank episode record keeps the dialogue
+transcript and the gold calls: each `ApiBankEpisodeRecord` carries
+`transcript: [{ role, text }]` (user messages and agent replies, each text
+truncated to 2,000 characters) and `gold` on the scored, budget-aborted and
+error-aborted exits alike. The three prompt variants tried against those
+transcripts (23/31, 24/31, 24/31 solved against the 24/31 baseline) were
+rejected and the system prompt is the baseline text.
