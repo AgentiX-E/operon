@@ -483,6 +483,8 @@ test('planner prompt keeps required lookups, allows argument-distinct repeats an
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('If the instruction asks for the artist\'s popular or top tracks'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('fetch the user profile and create the playlist first'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('look the item up before listing or resolving the playlist'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('Clearing every item of a playlist reads both the playlist details endpoint and its tracks list'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('When the instruction asks for a single song recently played'), true);
   assert.equal(API_SKILL_PLANNER_REMINDER.includes('repeat an operation only with different arguments'), true);
 });
 

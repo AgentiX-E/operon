@@ -499,7 +499,8 @@ export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply wit
   + 'the user\'s own playlist (for example "my first playlist" or a playlist the user owns by name), use the '
   + 'user\'s playlist list and then that playlist\'s details endpoint instead of a catalog search: fetch the '
   + 'details endpoint before changing the playlist\'s own attributes or clearing its items, while adding a track '
-  + 'to that playlist only needs its id from the list. '
+  + 'to that playlist only needs its id from the list. Clearing every item of a playlist reads both the playlist '
+  + 'details endpoint and its tracks list before the delete call. '
   + 'Use the user-scoped endpoints (such as /me, /me/tracks, /me/playlists, /me/following) when the instruction '
   + 'refers to what the authenticated user saved, follows, played or owns, and call a playlist or album\'s details '
   + 'endpoint when the instruction names that collection itself, keeping its /tracks sub-resource for when '
@@ -527,7 +528,9 @@ export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply wit
   + 'that artist or one of that artist\'s songs without asking for top or popular tracks, call the artist details '
   + 'endpoint as the final step and never call the artist\'s top-tracks endpoint. A request to recommend tracks of '
   + 'the same genre as the song currently playing is a search request: call the currently playing pointer and then '
-  + 'search with the genre; never call the recommendations endpoint for it.';
+  + 'search with the genre; never call the recommendations endpoint for it. When the instruction asks for a single '
+  + 'song recently played (for example the first song recently played), query the currently playing endpoint and '
+  + 'treat its item as that song.';
 
 // Validate and normalize a planner repair input shared by the chat and HTTP
 // planners, so both expose the same reflection contract to `planSkill`.
