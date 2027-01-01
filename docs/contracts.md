@@ -1016,3 +1016,17 @@ offered in the turn; the multi-turn arm executes the enabling call, retries the 
 call, splices the enabling call in front of the model call in the recorded step so the
 evaluator replays the same state, and reports `preconditionRecovery` and
 `preconditionRepairs`; a refusal naming an unoffered enabling tool is left alone.
+
+**Round 327 note.** Every example-host surface (`createTaskRunSurfaceHost`,
+`createAuditSurfaceHost`, `createBuildSurfaceHost`, `createSkillImproveHost`,
+`createSkillLearnHost`, `createResourceIngestHost`) reads the route path through
+`requestPath(value)` (`examples/host/src/errors.ts`), which returns the value only
+when it is a string and otherwise the empty path. A request whose `path` is `123`,
+an object or an array therefore resolves to the empty route and is refused with the
+surface's typed `E_HOST_INPUT` refusal (404) exactly like a request without a path;
+a non-string `method` matches no route and is refused the same way; a primitive
+`request` (number, string, boolean, `null`, `undefined`) is refused rather than
+thrown. The build surface also treats a non-object `query` as an empty query
+instead of spreading it. `examples/host/test/surface-malformed-requests.test.ts`
+pins the matrix over all six surfaces (five malformed path values, a non-string
+method, five primitive requests) and the build query normalization.

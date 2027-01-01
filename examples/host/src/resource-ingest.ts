@@ -11,7 +11,7 @@
 // that the wiki lookup finds it.
 
 import { skills as __skills } from '@agentix-e/operon-runtime';
-import { HOST_ERRORS, fail } from './errors.js';
+import { HOST_ERRORS, fail, requestPath } from './errors.js';
 
 const { evaluateGates, ingest, candidateFromResource } = __skills;
 
@@ -208,7 +208,7 @@ export function createResourceIngestHost(options: ResourceIngestHostOptions): Re
   return Object.freeze({
     handle(request: ResourceIngestRequest): ResourceIngestReply {
       const method = request?.method ?? 'GET';
-      const path = request?.path ?? '';
+      const path = requestPath(request?.path);
       if (method === 'GET' && path === '/skills/resources') return envelope(listResources());
       if (method === 'POST' && path === '/skills/resources:ingest') return envelope(ingestResource(request?.body));
       if (method === 'GET' && path === '/skills/wiki') {

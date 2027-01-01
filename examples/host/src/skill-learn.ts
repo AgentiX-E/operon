@@ -9,7 +9,7 @@
 // and the client-side gate keeps registration closed; the host refuses a
 // registration whose token does not match or whose evidence is empty.
 
-import { HOST_ERRORS, fail } from './errors.js';
+import { HOST_ERRORS, fail, requestPath } from './errors.js';
 
 const isObject = (value: unknown): value is Record<string, unknown> => (
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -204,7 +204,7 @@ export function createSkillLearnHost(options: SkillLearnHostOptions): SkillLearn
   return Object.freeze({
     handle(request: SkillLearnRequest): SkillLearnReply {
       const method = request?.method ?? 'GET';
-      const path = request?.path ?? '';
+      const path = requestPath(request?.path);
       if (method === 'GET' && path.startsWith('/agents/') && path.endsWith('/history')) {
         const agentId = path.slice('/agents/'.length, path.length - '/history'.length);
         return envelope(history(agentId, request?.query?.afterLsn));

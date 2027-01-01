@@ -8,7 +8,7 @@
 // (the same rule the client recomputes), keeps the rejection counter for the
 // edit direction and reports suppression once the counter reaches three.
 
-import { HOST_ERRORS, fail } from './errors.js';
+import { HOST_ERRORS, fail, requestPath } from './errors.js';
 
 const isObject = (value: unknown): value is Record<string, unknown> => (
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -237,7 +237,7 @@ export function createSkillImproveHost(options: SkillImproveHostOptions): SkillI
   return Object.freeze({
     handle(request: SkillImproveRequest): SkillImproveReply {
       const method = request?.method ?? 'GET';
-      const path = request?.path ?? '';
+      const path = requestPath(request?.path);
       if (method === 'POST' && path.startsWith('/skills/') && path.endsWith('/edits:propose')) {
         const target = parseDigest(path);
         if (target !== digest) return refusal(404, HOST_ERRORS.INPUT, 'unknown skill digest');

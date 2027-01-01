@@ -1,0 +1,681 @@
+{
+  "schema": "operon.restbench.exact-shape-audit/v1",
+  "recordedAt": "2027-01-01",
+  "sourceReport": "benchmarks/evidence/restbench-llm-157-r4-deepseek-20270101.json",
+  "sourceReportSha256": "e2fb19b690ea5247aaa687067f96a6aa5377d2f9f7a9edaf9b7dd3af44465634",
+  "note": "Zero-LLM structural audit of the recorded RESTBench LLM arm (deepseek-chat, temperature 0, 157 tasks = 100 TMDB + 57 Spotify, 314 chat requests / 1,127,931 tokens in the source run).",
+  "definition": {
+    "exactShape": "emitted METHOD /path sequence with {param} placeholders equals the reference sequence verbatim",
+    "judge": "provider-agnostic binary plan judge (operon.apiskill.judge/v1) reading instruction, catalog and the predicted sequence",
+    "supersequence": "the reference sequence is an ordered subsequence of the prediction, so the prediction only adds steps",
+    "ceilingIfTrimmed": "exactShape plus supersequence mismatches, i.e. the exactShape readout if every extra step were removed without changing any other prediction"
+  },
+  "datasets": {
+    "tmdb": {
+      "tasks": 100,
+      "exactShape": 81,
+      "exactShapeRate": 0.81,
+      "judgeCorrect": 100,
+      "judgeRate": 1,
+      "mismatches": 19,
+      "mismatchJudgeCorrect": 19,
+      "supersequenceMismatches": 11,
+      "supersequenceJudgeCorrect": 11,
+      "otherMismatches": 8,
+      "otherMismatchesJudgeCorrect": 8,
+      "extraStepHistogram": {
+        "1": 7,
+        "2": 4
+      },
+      "ceilingIfTrimmed": 92,
+      "ceilingIfTrimmedRate": 0.92,
+      "items": [
+        {
+          "id": "6",
+          "gold": [
+            "GET /search/movie",
+            "GET /movie/{}/credits",
+            "GET /person/{}/images"
+          ],
+          "prediction": [
+            "GET /search/movie",
+            "GET /movie/{}/credits",
+            "GET /person/{}"
+          ],
+          "judgeCorrect": true,
+          "supersequence": false,
+          "extraSteps": 0,
+          "error": null
+        },
+        {
+          "id": "31",
+          "gold": [
+            "GET /company/{}",
+            "GET /company/{}/images"
+          ],
+          "prediction": [
+            "GET /search/company",
+            "GET /company/{}/images"
+          ],
+          "judgeCorrect": true,
+          "supersequence": false,
+          "extraSteps": 0,
+          "error": null
+        },
+        {
+          "id": "37",
+          "gold": [
+            "GET /search/collection",
+            "GET /collection/{}"
+          ],
+          "prediction": [
+            "GET /search/collection",
+            "GET /collection/{}",
+            "GET /movie/{}/release_dates"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "40",
+          "gold": [
+            "GET /search/collection",
+            "GET /collection/{}"
+          ],
+          "prediction": [
+            "GET /search/collection",
+            "GET /collection/{}",
+            "GET /movie/{}"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "71",
+          "gold": [
+            "GET /search/tv",
+            "GET /tv/{}/credits",
+            "GET /person/{}/images"
+          ],
+          "prediction": [
+            "GET /search/tv",
+            "GET /tv/{}/season/{}/episode/{}/credits",
+            "GET /person/{}"
+          ],
+          "judgeCorrect": true,
+          "supersequence": false,
+          "extraSteps": 0,
+          "error": null
+        },
+        {
+          "id": "74",
+          "gold": [
+            "GET /tv/popular",
+            "GET /tv/{}/credits",
+            "GET /person/{}/images"
+          ],
+          "prediction": [
+            "GET /trending/{}/{}",
+            "GET /tv/{}/credits",
+            "GET /person/{}/images"
+          ],
+          "judgeCorrect": true,
+          "supersequence": false,
+          "extraSteps": 0,
+          "error": null
+        },
+        {
+          "id": "75",
+          "gold": [
+            "GET /search/person",
+            "GET /person/{}/tv_credits",
+            "GET /tv/{}/reviews"
+          ],
+          "prediction": [
+            "GET /search/person",
+            "GET /person/{}/tv_credits",
+            "GET /tv/{}",
+            "GET /tv/{}/reviews"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "76",
+          "gold": [
+            "GET /search/person",
+            "GET /person/{}/tv_credits"
+          ],
+          "prediction": [
+            "GET /search/person",
+            "GET /person/{}/tv_credits",
+            "GET /tv/{}"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "77",
+          "gold": [
+            "GET /search/tv",
+            "GET /tv/{}/season/{}/credits"
+          ],
+          "prediction": [
+            "GET /search/tv",
+            "GET /tv/{}/season/{}/episode/{}/credits"
+          ],
+          "judgeCorrect": true,
+          "supersequence": false,
+          "extraSteps": 0,
+          "error": null
+        },
+        {
+          "id": "78",
+          "gold": [
+            "GET /search/person"
+          ],
+          "prediction": [
+            "GET /search/person",
+            "GET /person/{}/movie_credits"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "79",
+          "gold": [
+            "GET /search/movie",
+            "GET /search/movie"
+          ],
+          "prediction": [
+            "GET /search/movie",
+            "GET /search/movie",
+            "GET /movie/{}",
+            "GET /movie/{}"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 2,
+          "error": null
+        },
+        {
+          "id": "84",
+          "gold": [
+            "GET /search/tv",
+            "GET /tv/{}/season/{}/episode/{}"
+          ],
+          "prediction": [
+            "GET /search/tv",
+            "GET /tv/{}/season/{}"
+          ],
+          "judgeCorrect": true,
+          "supersequence": false,
+          "extraSteps": 0,
+          "error": null
+        },
+        {
+          "id": "89",
+          "gold": [
+            "GET /search/movie",
+            "GET /movie/{}"
+          ],
+          "prediction": [
+            "GET /search/movie",
+            "GET /search/movie",
+            "GET /movie/{}",
+            "GET /movie/{}"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 2,
+          "error": null
+        },
+        {
+          "id": "90",
+          "gold": [
+            "GET /search/tv",
+            "GET /search/movie",
+            "GET /movie/{}/credits",
+            "GET /tv/{}/season/{}/credits"
+          ],
+          "prediction": [
+            "GET /search/tv",
+            "GET /tv/{}/season/{}/credits",
+            "GET /search/movie",
+            "GET /movie/{}/credits"
+          ],
+          "judgeCorrect": true,
+          "supersequence": false,
+          "extraSteps": 0,
+          "error": null
+        },
+        {
+          "id": "93",
+          "gold": [
+            "GET /search/person",
+            "GET /person/{}/movie_credits"
+          ],
+          "prediction": [
+            "GET /search/person",
+            "GET /person/{}/movie_credits",
+            "GET /search/person",
+            "GET /person/{}/movie_credits"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 2,
+          "error": null
+        },
+        {
+          "id": "94",
+          "gold": [
+            "GET /search/movie",
+            "GET /person/{}/tv_credits"
+          ],
+          "prediction": [
+            "GET /search/movie",
+            "GET /movie/{}/credits",
+            "GET /person/{}/tv_credits"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "97",
+          "gold": [
+            "GET /search/movie",
+            "GET /movie/{}/credits"
+          ],
+          "prediction": [
+            "GET /search/tv",
+            "GET /tv/{}/credits",
+            "GET /search/person"
+          ],
+          "judgeCorrect": true,
+          "supersequence": false,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "98",
+          "gold": [
+            "GET /search/movie",
+            "GET /movie/{}/credits",
+            "GET /search/tv",
+            "GET /tv/{}/credits"
+          ],
+          "prediction": [
+            "GET /search/movie",
+            "GET /movie/{}/credits",
+            "GET /person/{}",
+            "GET /search/tv",
+            "GET /tv/{}/credits",
+            "GET /person/{}"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 2,
+          "error": null
+        },
+        {
+          "id": "99",
+          "gold": [
+            "GET /search/person",
+            "GET /person/{}/movie_credits"
+          ],
+          "prediction": [
+            "GET /search/person",
+            "GET /person/{}/movie_credits",
+            "GET /movie/{}"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        }
+      ]
+    },
+    "spotify": {
+      "tasks": 57,
+      "exactShape": 40,
+      "exactShapeRate": 0.701754,
+      "judgeCorrect": 56,
+      "judgeRate": 0.982456,
+      "mismatches": 17,
+      "mismatchJudgeCorrect": 16,
+      "supersequenceMismatches": 12,
+      "supersequenceJudgeCorrect": 11,
+      "otherMismatches": 5,
+      "otherMismatchesJudgeCorrect": 5,
+      "extraStepHistogram": {
+        "1": 10,
+        "2": 2
+      },
+      "ceilingIfTrimmed": 52,
+      "ceilingIfTrimmedRate": 0.912281,
+      "items": [
+        {
+          "id": "1",
+          "gold": [
+            "GET /search",
+            "GET /me",
+            "POST /users/{}/playlists",
+            "POST /playlists/{}/tracks"
+          ],
+          "prediction": [
+            "GET /search",
+            "GET /artists/{}/top-tracks",
+            "GET /me",
+            "POST /users/{}/playlists",
+            "POST /playlists/{}/tracks"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "8",
+          "gold": [
+            "GET /search",
+            "GET /artists/{}/albums",
+            "PUT /me/player/play"
+          ],
+          "prediction": [
+            "GET /search",
+            "GET /artists/{}/albums",
+            "GET /albums/{}/tracks",
+            "PUT /me/player/play"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "9",
+          "gold": [
+            "GET /search",
+            "PUT /me/player/play"
+          ],
+          "prediction": [
+            "GET /search",
+            "POST /me/player/queue",
+            "PUT /me/player/play"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "16",
+          "gold": [
+            "GET /me/player/queue",
+            "GET /me",
+            "POST /users/{}/playlists",
+            "PUT /playlists/{}"
+          ],
+          "prediction": [
+            "GET /me/player/queue",
+            "GET /me",
+            "POST /users/{}/playlists",
+            "POST /playlists/{}/tracks"
+          ],
+          "judgeCorrect": true,
+          "supersequence": false,
+          "extraSteps": 0,
+          "error": null
+        },
+        {
+          "id": "22",
+          "gold": [
+            "GET /search",
+            "GET /artists/{}/albums",
+            "POST /playlists/{}/tracks",
+            "PUT /playlists/{}"
+          ],
+          "prediction": [
+            "GET /search",
+            "GET /artists/{}/albums",
+            "GET /albums/{}/tracks",
+            "GET /me/playlists",
+            "POST /playlists/{}/tracks"
+          ],
+          "judgeCorrect": true,
+          "supersequence": false,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "23",
+          "gold": [
+            "GET /artists/{}/top-tracks",
+            "GET /me",
+            "POST /users/{}/playlists",
+            "POST /playlists/{}/tracks"
+          ],
+          "prediction": [
+            "GET /search",
+            "GET /artists/{}/top-tracks",
+            "GET /me",
+            "POST /users/{}/playlists",
+            "POST /playlists/{}/tracks"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "25",
+          "gold": [
+            "GET /me/top/{}",
+            "GET /artists/{}"
+          ],
+          "prediction": [
+            "GET /me/top/{}",
+            "GET /artists/{}/top-tracks"
+          ],
+          "judgeCorrect": true,
+          "supersequence": false,
+          "extraSteps": 0,
+          "error": null
+        },
+        {
+          "id": "26",
+          "gold": [
+            "GET /me/playlists",
+            "DELETE /playlists/{}/tracks",
+            "PUT /playlists/{}"
+          ],
+          "prediction": [
+            "GET /me/playlists",
+            "GET /playlists/{}",
+            "GET /playlists/{}/tracks",
+            "DELETE /playlists/{}/tracks",
+            "PUT /playlists/{}"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 2,
+          "error": null
+        },
+        {
+          "id": "27",
+          "gold": [
+            "GET /me/player/currently-playing",
+            "GET /tracks/{}"
+          ],
+          "prediction": [
+            "GET /me/player/currently-playing",
+            "GET /tracks/{}",
+            "GET /albums/{}"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "32",
+          "gold": [
+            "GET /me/player/currently-playing",
+            "DELETE /me/following",
+            "POST /me/player/next"
+          ],
+          "prediction": [
+            "GET /me/player/currently-playing",
+            "GET /tracks/{}",
+            "DELETE /me/following",
+            "POST /me/player/next"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "35",
+          "gold": [
+            "GET /me/playlists",
+            "GET /playlists/{}/tracks",
+            "DELETE /playlists/{}/tracks"
+          ],
+          "prediction": [
+            "GET /me/playlists",
+            "GET /playlists/{}",
+            "GET /playlists/{}/tracks",
+            "DELETE /playlists/{}/tracks"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "37",
+          "gold": [
+            "GET /me",
+            "GET /playlists/{}",
+            "PUT /me/following"
+          ],
+          "prediction": [
+            "GET /search",
+            "GET /playlists/{}/tracks",
+            "PUT /me/following"
+          ],
+          "judgeCorrect": true,
+          "supersequence": false,
+          "extraSteps": 0,
+          "error": null
+        },
+        {
+          "id": "38",
+          "gold": [
+            "GET /me/playlists",
+            "GET /playlists/{}/tracks",
+            "DELETE /playlists/{}/tracks"
+          ],
+          "prediction": [
+            "GET /me/playlists",
+            "GET /playlists/{}",
+            "GET /playlists/{}/tracks",
+            "DELETE /playlists/{}/tracks"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "40",
+          "gold": [
+            "GET /search",
+            "GET /track/{}",
+            "PUT /me/following"
+          ],
+          "prediction": [
+            "GET /search",
+            "GET /tracks/{}",
+            "PUT /me/following"
+          ],
+          "judgeCorrect": true,
+          "supersequence": false,
+          "extraSteps": 0,
+          "error": null
+        },
+        {
+          "id": "42",
+          "gold": [
+            "GET /me/playlists",
+            "PUT /me/player/play"
+          ],
+          "prediction": [
+            "GET /me/playlists",
+            "GET /playlists/{}",
+            "PUT /me/player/play"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        },
+        {
+          "id": "43",
+          "gold": [
+            "GET /me/tracks",
+            "DELETE /me/tracks",
+            "GET /me/following",
+            "DELETE /me/following"
+          ],
+          "prediction": [
+            "GET /me/tracks",
+            "DELETE /me/tracks",
+            "GET /me/albums",
+            "DELETE /me/albums",
+            "GET /me/following",
+            "DELETE /me/following"
+          ],
+          "judgeCorrect": false,
+          "supersequence": true,
+          "extraSteps": 2,
+          "error": null
+        },
+        {
+          "id": "52",
+          "gold": [
+            "GET /me/playlists",
+            "GET /playlists/{}",
+            "DELETE /playlists/{}/tracks"
+          ],
+          "prediction": [
+            "GET /me/playlists",
+            "GET /playlists/{}",
+            "GET /playlists/{}/tracks",
+            "DELETE /playlists/{}/tracks"
+          ],
+          "judgeCorrect": true,
+          "supersequence": true,
+          "extraSteps": 1,
+          "error": null
+        }
+      ]
+    }
+  },
+  "finding": "35 of the 36 exactShape mismatches (19/19 TMDB, 16/17 Spotify) are judged semantically correct, and 23 of the 36 add steps only (supersequence of the reference; 17 add one step, 6 add two). The exactShape readout therefore measures agreement with one reference sequence rather than answer validity: the plan judge scores 100/100 TMDB and 56/57 Spotify. Removing only the extra steps of the supersequence mismatches would raise exactShape to 92/100 TMDB and 52/57 Spotify without changing any other prediction.",
+  "hypothesisForNextRound": "A product-side plan-minimality pass (drop a read-only step that is neither terminal nor consumed by a later step; drop repeated steps with identical operation and inputs) targets exactly the 23 supersequence mismatches, ceiling 92/100 TMDB and 52/57 Spotify, at the cost of one 157-task LLM arm.",
+  "noProductChange": true
+}

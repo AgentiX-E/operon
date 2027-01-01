@@ -10,7 +10,7 @@
 // frozen run exports its definition, and an unmet run rolls back to a
 // generation its lineage recorded.
 
-import { HOST_ERRORS, fail } from './errors.js';
+import { HOST_ERRORS, fail, requestPath } from './errors.js';
 
 const isObject = (value: unknown): value is Record<string, unknown> => (
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -322,8 +322,8 @@ export function createBuildSurfaceHost(options: BuildSurfaceHostOptions): BuildS
   return Object.freeze({
     handle(request: BuildSurfaceRequest): BuildSurfaceReply {
       const method = request?.method ?? 'GET';
-      const target = parsePath(request?.path ?? '');
-      const query: Record<string, string> = { ...target.query, ...(request?.query ?? {}) };
+      const target = parsePath(requestPath(request?.path));
+      const query: Record<string, string> = { ...target.query, ...(isObject(request?.query) ? request.query : {}) };
       if (method === 'POST' && target.path === '/runs') return envelope(trigger(request?.body));
       const messages = /^\/agents\/([^/]+)\/sessions\/([^/]+)\/messages$/.exec(target.path);
       if (method === 'POST' && messages !== null) {

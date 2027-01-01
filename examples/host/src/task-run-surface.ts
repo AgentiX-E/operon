@@ -9,7 +9,7 @@
 // misconfigured host fails before serving a request, and a malformed request
 // is refused with E_HOST_INPUT.
 
-import { HOST_ERRORS, fail } from './errors.js';
+import { HOST_ERRORS, fail, requestPath } from './errors.js';
 
 /** The closed status vocabulary of a task run. */
 export const TASK_RUN_STATUSES = Object.freeze(['running', 'completed', 'failed', 'cancelled'] as const);
@@ -243,7 +243,7 @@ export function createTaskRunSurfaceHost(options: TaskRunSurfaceHostOptions): Ta
   return Object.freeze({
     handle(request: TaskRunSurfaceRequest): TaskRunSurfaceReply {
       const method = request?.method ?? 'GET';
-      const path = parsePath(request?.path ?? '');
+      const path = parsePath(requestPath(request?.path));
       if (method === 'GET' && path === '/task-runs') {
         const runs = [...byId.values()].map((run) => summaryOf(run))
           .sort((left, right) => String(left.runId).localeCompare(String(right.runId)));

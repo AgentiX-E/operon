@@ -2224,3 +2224,50 @@ published to npm; no SOTA claim.
 
 **Verification.** `npm run check` 5,490 tests / 5,487 pass / 0 fail / 3 skipped (+1 case from Round 325); product work cost CNY 0 and the benchmark run about CNY 24 (0 retries, 0 rate-limit pauses). Not published to npm; no SOTA claim.
 
+## Round 327: malformed route fields on every example-host surface, and the RESTBench exact-shape structural audit
+
+**Product (host surface hardening).** Every example-host HTTP surface declared
+that a malformed request is refused with `E_HOST_INPUT` and that a request
+without a path resolves to the empty route, yet all six handlers dereferenced
+`request?.path` as a string: `handle({ method: 'GET', path: 123 })` threw the
+untyped `TypeError: raw.indexOf is not a function` (task-run, audit, build) or
+`...startsWith is not a function` (skill-improve, skill-learn, resource-ingest)
+instead of answering. `examples/host/src/errors.ts` now exports
+`requestPath(value)` (returns the value only when it is a string, otherwise the
+empty path) and the six handlers (`task-run-surface.ts`, `audit-surface.ts`,
+`build-surface.ts`, `skill-improve.ts`, `skill-learn.ts`,
+`resource-ingest.ts`) read the route through it; the build surface also treats
+a non-object `query` as an empty query instead of spreading it. A non-string
+path now resolves to the empty route (typed 404 `E_HOST_INPUT`), a non-string
+method matches no route (typed 404), and a primitive request (`null`,
+`undefined`, number, string, boolean) is refused instead of thrown.
+`examples/host/test/surface-malformed-requests.test.ts` (2 cases) pins the
+matrix over all six surfaces (five malformed path values, a non-string method,
+five primitive requests), checks each surface's well-formed route still answers
+200 in the same table, and covers build query normalization. TDD: the case
+failed first on `task-run threw on path 123: raw.indexOf is not a function`.
+`docs/contracts.md` (Round 327 note) and `CHANGELOG.md` record the rule.
+
+**Benchmark (RESTBench exact-shape structure, zero LLM calls).** The recorded
+LLM arm (`benchmarks/evidence/restbench-llm-157-r4-deepseek-20270101.json`,
+157 tasks, `deepseek-chat`, temperature 0, 314 requests / 1,127,931 tokens)
+scores `exactShape` 81/100 TMDB and 40/57 Spotify while the provider-agnostic
+plan judge scores 100/100 and 56/57. A zero-LLM structural audit of the 36
+`exactShape` mismatches (`benchmarks/evidence/
+restbench-exact-shape-structure-deepseek-20270101.json`, schema
+`operon.restbench.exact-shape-audit/v1`, source report SHA-256 `e2fb19b690ea…`)
+shows 35 of 36 are judged semantically correct (19/19 TMDB, 16/17 Spotify) and
+23 are supersequences of the reference (17 add one step, 6 add two; 11 of 19
+TMDB and 12 of 17 Spotify mismatches). `exactShape` therefore measures
+agreement with one reference sequence rather than answer validity; if only the
+extra steps of those 23 supersequences were removed, without changing any other
+prediction, `exactShape` would be 92/100 TMDB and 52/57 Spotify. That ceiling
+is the pre-registered hypothesis for the next round's product-side plan
+minimality pass (drop a read-only step that is neither terminal nor consumed
+by a later step; drop repeated steps with the same operation and inputs). No
+product code changed for the audit.
+
+**Verification.** `npm run check`: 5,492 tests / 5,489 pass / 0 fail / 3
+skipped (Round 326: 5,490 / 5,487 / 0 / 3; +2 from the new surface case);
+`npm run coverage` passes the 95% gate on 418 source files on all four
+dimensions. Zero LLM spend (CNY 0). Not published to npm; no SOTA claim.

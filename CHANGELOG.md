@@ -95,6 +95,11 @@ already merged on `master` and verified by `npm run check`.
   (`listRuns`, `submitTask`, `loadRun`; closed status vocabulary, increasing
   step indexes, outcome rule) and the shell Task runs panel that submits a task
   and renders the steps, the answer or the error and the usage counters.
+- example host: every surface handler (`task-run`, `audit`, `build`, `skill-improve`,
+  `skill-learn`, `resource-ingest`) reads its route path through a shared
+  `requestPath` guard, so a malformed `path` (number, object, array) or method is
+  answered with the surface's typed `E_HOST_INPUT` refusal instead of throwing an
+  untyped `TypeError`; a non-object `query` on the build surface is ignored.
 - `playground`/example host: the task-run panel's **Refresh run** button reloads
   the loaded run by `runId` through `loadRun` (disabled before any run exists
   and while a request is in flight), so a running task's status, steps,

@@ -36,3 +36,8 @@ export class HostError extends Error {
 export function fail(code: string, message: string, details: Record<string, unknown> = {}): never {
   throw new HostError(code, message, details);
 }
+
+/** A route field from an untyped request; anything but a string reads as absent. */
+export function requestPath(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}

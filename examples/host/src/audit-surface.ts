@@ -10,7 +10,7 @@
 // projects `all()`, `verify()` and `trace(runId)` over the five-key envelope.
 
 import { workflow as W } from '@agentix-e/operon-runtime';
-import { HOST_ERRORS, fail } from './errors.js';
+import { HOST_ERRORS, fail, requestPath } from './errors.js';
 
 const { importWorkflowAudit } = W;
 
@@ -149,7 +149,7 @@ export function createAuditSurfaceHost(options: AuditSurfaceHostOptions): AuditS
   return Object.freeze({
     handle(request: AuditSurfaceRequest): AuditSurfaceReply {
       const method = request?.method ?? 'GET';
-      const path = parsePath(request?.path ?? '');
+      const path = parsePath(requestPath(request?.path));
       if (method === 'GET' && path === '/audit/trails') {
         const trails = [...byId.values()].map((trail) => summaryOf(trail))
           .sort((left, right) => String(left.runId).localeCompare(String(right.runId)));
