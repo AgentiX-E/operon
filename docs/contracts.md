@@ -892,3 +892,11 @@ and no planner call is made. The proposal canonicaliser
 operation shape, so they never read an unchecked catalog field while
 attributing a method/path rewrite.
 
+**Round 318 note.** The BFCL multi-turn report now carries two value-ledger
+diagnostic counters beside `fidelityRepairs`: `fidelityObserved` (tool results
+handed to `ToolValueLedger.observe`) and `fidelityRecorded` (distinct strings
+the ledger remembered). `fidelityRepairs` stays the count of `stats().matched`
+hits, so a report can tell "the ledger never saw a candidate value" apart from
+"values were recorded and no noisy re-quote ever matched". Both counters are 0
+when `toolFidelity` is `off`.
+

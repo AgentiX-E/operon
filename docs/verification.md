@@ -1671,3 +1671,62 @@ spec/benchmark issues (#6-#9). No paid LLM measurement was run this round; the
 APIBank 24/31 baseline and the Round 311 RESTBench reading stand on unchanged
 prompts. No npm publish.
 
+## Round 318: BFCL multi-turn value-ledger ablation and ledger diagnostics
+
+**Question.** Round 263 recorded the full BFCL v4 multi-turn arm at 550/800 =
+68.75% (the weakest composite bucket, weight 30%) with
+`multi_turn:instance_state_mismatch` as the dominant failure type, and the
+runner's own taxonomy attributes most of those to values the model re-quotes in
+a later call. The product already ships a deterministic repair
+(`createToolValueLedger`, exposed to the harness as `tool_fidelity`), but no
+recorded run had ever enabled it: every evidence file held `toolFidelity: off`
+with `fidelityRepairs: 0`.
+
+**Paired ablation (pre-registered, Runner-only).** First 50 `multi_turn_base`
+items, `deepseek-chat`, temperature 0, `max_tokens_per_call` 512,
+`system_prompt=@multi_turn_discipline` (SHA-256 `946cf5b3...`),
+`tool_choice_policy=first_step_required` in both arms, 1,200 requests / 6M
+tokens per arm, one fresh run per arm, 0 retries and 0 rate-limited requests.
+
+| arm | run | passed | accuracy | instance_state_mismatch | requests | tokens | fidelityRepairs |
+|---|---|---|---|---|---|---|---|
+| control `tool_fidelity=off` | 53111201912 | 40/50 | 80.0% | 5 | 565 | 2,551,175 | 0 |
+| treatment `tool_fidelity=enforce` | 53111221007 | 39/50 | 78.0% | 7 | 560 | 2,526,660 | 0 |
+
+Paired: 0 gained, 1 lost (`multi_turn_base_8`, `instance_state_mismatch` on
+TwitterAPI), net -1, delta -0.02, exact McNemar p = 1.0. The treatment arm
+reported `fidelityRepairs = 0`: the ledger was constructed, observed every
+executed tool result and rewrote nothing, so the arm is behaviourally inert and
+the single flip is run noise. The pre-registered gate (net +3 and p < 0.05) was
+not met, `tool_fidelity` stays default `off`, and the record is a negative
+result rather than a claim. Evidence:
+`benchmarks/evidence/bfcl-multi-turn-tool-fidelity-ab-deepseek-20270101.json`
+(total spend 5,077,835 tokens).
+
+**Diagnostics added (benchmark side only).** Because the v1 report only carried
+`fidelityRepairs`, the run could not separate "no candidate string was seen"
+from "strings were remembered but never re-quoted". `BfclMultiTurnArmReport`
+(`benchmarks/bfcl/src/types.ts`) now carries `fidelityObserved`
+(`stats().observed`) and `fidelityRecorded` (`stats().recorded`), aggregated in
+`benchmarks/bfcl/src/bfcl-multi-turn-run.ts` and 0 when `toolFidelity` is
+`off`. The existing tool-fidelity test pins the new counters (0 on the control
+arm, non-zero observed and recorded on the enforce arm), and
+`benchmarks/bfcl/src/bfcl-multi-turn-run.ts` clears the coverage gate at
+100.00% statements, 100.00% branches, 98.76% lines and 100.00% functions
+(54/54). No product package changed.
+
+**Synced repositories.** cortex moved to upstream `aef81ab2` (worktree commit
+`86f754b4`, rebuilt with `pnpm --filter @agentix-e/cortex-core --filter
+@agentix-e/cortex-memory build`) and the pins in `ci.yml`, `bfcl-agentic.yml`
+and `memory-qa.yml` were updated; both `cortex-memory-evidence.mjs` and
+`cortex-oak-evidence.mjs` pass against it. microglia stays at `0e98fd40`;
+db-stack stays npm 3.3.0.
+
+**Verification.** `npm run check` 4,947 tests / 4,944 pass / 0 fail / 3 skipped;
+`npm run coverage` 412 source files at >=95% on every dimension. Commit
+`bc2a84b4` runs: ci `53112775518` and Push on master `53112775711` both pass
+(the ci run builds the new cortex pin and passes the linked-repo evidence
+jobs). operon has 0 open issues, 0 open pull requests and 0 open dependabot
+alerts; operon-docs keeps the four open spec/benchmark issues (#6-#9). No npm
+publish.
+
