@@ -4,6 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchBrowser } from '../../../scripts/test-support/browser.ts';
+import type { Browser } from '../../../scripts/test-support/browser.ts';
 import { startShellServer } from './shell-harness.ts';
 import { injectAxe, runAxe } from './axe.ts';
 import { gateway as __gateway } from '@agentix-e/operon-runtime';
@@ -409,24 +410,25 @@ test('the build panel passes the axe scan in its diagnostics, frozen and unmet s
       }
     },
   });
-  let browser = null;
+  let browser: Browser | null = null;
   try {
-    browser = await launchBrowser();
-    await browser.navigate(`${server.url}/${shellIndex}`);
-    await browser.waitFor("document.querySelectorAll('[data-shell=\"build\"]').length === 1");
-    await injectAxe(browser);
+    const page = await launchBrowser();
+    browser = page;
+    await page.navigate(`${server.url}/${shellIndex}`);
+    await page.waitFor("document.querySelectorAll('[data-shell=\"build\"]').length === 1");
+    await injectAxe(page);
 
     const plan = async (goal: string, done: number): Promise<void> => {
-      await browser.evaluate(`(() => {
+      await page.evaluate(`(() => {
         const input = document.querySelector('[data-build-goal]');
         input.value = ${JSON.stringify(goal)};
         input.dispatchEvent(new Event('input', { bubbles: true }));
         document.querySelector('[data-build-submit]').click();
       })()`);
-      await browser.waitFor(`document.querySelector('[data-shell="build"]')?.getAttribute('data-build-done') === '${done}'`);
+      await page.waitFor(`document.querySelector('[data-shell="build"]')?.getAttribute('data-build-done') === '${done}'`);
     };
     const scan = async (state: string): Promise<void> => {
-      const report = await runAxe(browser);
+      const report = await runAxe(page);
       assert.deepEqual(report.violations, [], `${state} state axe violations: ${JSON.stringify(report.violations)}`);
       assert.deepEqual(report.undecidedContrast, [], `${state} state undecided contrast: ${JSON.stringify(report.undecidedContrast)}`);
     };
@@ -435,25 +437,25 @@ test('the build panel passes the axe scan in its diagnostics, frozen and unmet s
     await scan('diagnostics');
 
     await plan('list closed tickets', 2);
-    await browser.evaluate("document.querySelector('[data-build-export]').click()");
-    await browser.waitFor(`document.querySelector('[data-shell="build"]')?.getAttribute('data-build-done') === '3'`);
+    await page.evaluate("document.querySelector('[data-build-export]').click()");
+    await page.waitFor(`document.querySelector('[data-shell="build"]')?.getAttribute('data-build-done') === '3'`);
     await scan('frozen');
 
     await plan('roll back a bad release', 4);
-    await browser.evaluate(`(() => {
+    await page.evaluate(`(() => {
       const input = document.querySelector('[data-build-rollback-generation]');
       input.value = '2';
       input.dispatchEvent(new Event('input', { bubbles: true }));
       document.querySelector('[data-build-rollback]').click();
     })()`);
-    await browser.waitFor(`document.querySelector('[data-shell="build"]')?.getAttribute('data-build-done') === '5'`);
+    await page.waitFor(`document.querySelector('[data-shell="build"]')?.getAttribute('data-build-done') === '5'`);
     await scan('unmet');
 
-    await browser.send('Emulation.setDeviceMetricsOverride', {
+    await page.send('Emulation.setDeviceMetricsOverride', {
       width: 420, height: 900, deviceScaleFactor: 1, mobile: false,
     });
     await scan('unmet-narrow');
-    const overflow = await browser.evaluate<boolean>('document.documentElement.scrollWidth > window.innerWidth');
+    const overflow = await page.evaluate<boolean>('document.documentElement.scrollWidth > window.innerWidth');
     assert.equal(overflow, false, 'the narrow build panel must not scroll horizontally');
   } finally {
     if (browser) await browser.close();

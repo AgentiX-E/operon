@@ -113,6 +113,10 @@ test('the agent prompt lists every operation with its parameters', () => {
   assert.match(prompt, /short sentence-case title phrase in base form/);
   assert.match(prompt, /do not pass a date-only string returned by a query tool/);
   assert.match(prompt, /set the alarm with AddAlarm at that reminder time/);
+  assert.match(prompt, /never use AddReminder for that/);
+  assert.match(prompt, /ask the user for the time of day instead of calling with 00:00:00/);
+  assert.match(prompt, /Never call a Query tool with every filter empty/);
+  assert.match(prompt, /keep those place words at the end of the content/);
 });
 
 test('budget helpers and error classification', () => {
