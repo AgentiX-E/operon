@@ -1921,3 +1921,68 @@ no benchmark run this round; cortex stays at `397d7786`, microglia at
 `0e98fd40`, db-stack stays npm 3.3.0. operon has 0 open issues, 0 open PRs and
 0 open security alerts; operon-docs keeps issues #6-#9 open for their tracked
 acceptance work. Not published to npm; no SOTA claim.
+
+
+
+## Round 322: action-claim nudge arm on the BFCL multi-turn harness (negative)
+
+**Question.** Round 319 classified the multi-turn failures and found a leaf
+class where the model ends a turn with prose that reports an action it never
+took. Round 320 shipped the product action-claim guard (`createActionClaimGuard`)
+and the `claims` policy on `createToolLoop`, but the BFCL multi-turn harness
+drives its own episode loop, so the policy had no arm. Does wiring the guard as
+a one-shot corrective user message lift the pinned 50-item `multi_turn_base`
+slice under the flagship configuration?
+
+**Harness arm (benchmark-side, no product change).**
+`benchmarks/bfcl/src/bfcl-multi-turn-run.ts` gains `toolClaims: 'off' | 'nudge'`
+(`BFCL_MULTI_TURN_TOOL_CLAIMS_MODES`): under `nudge` the arm builds one product
+`createActionClaimGuard` per episode from every tool name the episode can offer
+(`functions` plus every `missedFunction` turn), observes each executed call with
+its success flag, and when a no-call assistant reply's `inspect` returns a nudge,
+sends one ephemeral corrective user message per user turn (appended to the retry
+request only, never kept in history). Reports carry `toolClaims`, `claimNudges`
+and `unsupportedClaims`; `scripts/bfcl-multi-turn-benchmark.mjs` reads
+`--tool-claims` / `OPERON_BFCL_TOOL_CLAIMS`; the workflow exposes `tool_claims`.
+`benchmarks/bfcl/test/apiskill-bfcl-multi-turn-run.test.ts` adds one case:
+option default, nudge on an unsupported claim (3 requests, nudge text as the
+last user message of request 2, absent from request 3, 1 passed), a supported
+claim needing no nudge, and the one-nudge-per-turn cap; option validation
+rejects bad values.
+
+**Pre-registered ablation (Runner, `deepseek-chat`, temperature 0,
+`max_tokens_per_call` 512, `@multi_turn_discipline` pinned SHA-256 `946cf5b3…`,
+`tool_choice_policy=first_step_required`, `tool_fidelity=off` in both arms,
+1,200 request / 3.5M token budgets per arm, 0 retries, 0 rate-limited).**
+Adoption rule fixed before dispatch: net >= +3 items and exact two-sided
+McNemar p < 0.05.
+
+| arm | run | passed | accuracy | requests | tokens | claimNudges | unsupportedClaims |
+|---|---|---|---|---|---|---|---|
+| control `tool_claims=off` | `53125807324` | 41/50 | 0.82 | 552 | 2,488,908 | 0 | 0 |
+| treatment `tool_claims=nudge` | `53125812574` | 40/50 | 0.80 | 569 | 2,566,966 | 5 | 5 |
+
+Paired: both passed 39, control-only 2 (`multi_turn_base_0`,
+`multi_turn_base_49`), nudge-only 1 (`multi_turn_base_11`), both failed 8;
+net -1, delta -0.02, exact two-sided McNemar p = 1.0. Error mix moved from
+instance_state_mismatch 5 / execution_response_mismatch 3 / force_terminated 1
+to 3 / 6 / 1. The guard fired on all five unsupported claims and cost one item
+net, so the rule is not met: `tool_claims` stays `off` (the default), and
+`createToolLoop` keeps its observe-only `claims` default with the opt-in nudge.
+Evidence `benchmarks/evidence/bfcl-multi-turn-claim-nudge-ab-deepseek-20270101.json`
+(embedded reports, SHA-256 of each report recorded). Combined with Round 318
+(`tool_fidelity` net -1) both deterministic repair arms over this slice are
+negative: the residual `multi_turn_base` failures are not a prose-vs-call or
+value-quoting defect that a one-shot corrective message repairs.
+
+**Housekeeping.** cortex synced to `b2ecc060` (SHACL result annotations;
+worktree commit `1a8849fb`), `@agentix-e/cortex-core` and `cortex-memory`
+rebuilt, the three workflow pins updated, and both link checks pass
+(`cortex-memory-evidence.mjs`, `cortex-oak-evidence.mjs`). microglia stays at
+`0e98fd40`, db-stack at npm 3.3.0. `docs/quality-audit.md` gains a postscript
+covering Rounds 309-321 so the audit trail matches `docs/verification.md`.
+
+**Verification.** `npm run check` 5,447 tests / 5,444 pass / 0 fail / 3 skipped
+(5,446 before, +1 arm test); `npm run coverage` passes the 95% gate on 413
+source files on all four dimensions. Runner spend 5,055,874 tokens across both
+arms (0 retries, 0 rate-limited). Not published to npm; no SOTA claim.

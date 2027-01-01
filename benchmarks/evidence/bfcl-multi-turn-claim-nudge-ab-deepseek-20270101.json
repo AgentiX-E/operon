@@ -1,0 +1,3023 @@
+{
+  "schema": "operon.benchmark.bfcl-multi-turn-ablation/v1",
+  "recordedAt": "2027-01-01T10:38:18Z",
+  "repository": "AgentiX-E/operon",
+  "workflow": "bfcl-multi-turn.yml",
+  "note": "Round 322 S6 ablation: does the product action-claim guard, wired as a harness arm (tool_claims=nudge: when a no-call assistant reply claims a past-tense action whose owning tool never succeeded in the episode, the harness spends one ephemeral corrective user message per user turn), lift the multi_turn_base slice under the flagship configuration? Paired arms on the first 50 multi_turn_base items, deepseek-chat, temperature 0, max_tokens_per_call 512, system_prompt @multi_turn_discipline (pinned SHA-256 946cf5b3...), tool_choice_policy first_step_required, tool_fidelity off in both arms, one fresh run per arm, 1,200 request / 3.5M token budgets, 0 retries, 0 rate-limited. Decision rule pre-registered before dispatch: adopt only if net >= +3 items and exact two-sided McNemar p < 0.05. Result: control (tool_claims=off, run 53125807324) 41/50 = 82.0% (552 requests / 2,488,908 tokens; errors instance_state_mismatch 5, execution_response_mismatch 3, force_terminated 1); nudge (tool_claims=nudge, run 53125812574) 40/50 = 80.0% (569 requests / 2,566,966 tokens; claimNudges 5, unsupportedClaims 5; errors instance_state_mismatch 3, execution_response_mismatch 6, force_terminated 1). Paired: both passed 39, control-only 2 (multi_turn_base_0, multi_turn_base_49), nudge-only 1 (multi_turn_base_11), both failed 8; net -1, delta -0.02, exact two-sided McNemar p = 1.0. The guard fired on five unsupported claims, rescued one item and cost two, so the pre-registered threshold is not met and tool_claims stays off by default (production default unchanged: createToolLoop claims observe-only, no nudge). Combined with Round 318 (tool_fidelity net -1) the two deterministic repair arms over this slice are both negative: the residual multi_turn_base failures are not a prose-vs-call or value-quoting defect that a one-shot corrective message fixes, they are missing or differently-shaped state changes. Total spend 5,055,874 tokens for both arms (0 retries, 0 rate-limited).",
+  "dispatchInputs": {
+    "categories": "multi_turn_base",
+    "limit": 50,
+    "max_requests": 1200,
+    "max_total_tokens": 3500000,
+    "model": "deepseek-chat",
+    "temperature": 0,
+    "max_tokens_per_call": 512,
+    "system_prompt": "@multi_turn_discipline",
+    "tool_choice": "",
+    "completion_guard": "off",
+    "tool_turn_guard": "off",
+    "tool_fidelity": "off",
+    "tool_claims": "off",
+    "tool_choice_policy": "first_step_required",
+    "abstain_tool": "false",
+    "timeout_ms": 45000
+  },
+  "dispatchInputsNudge": {
+    "categories": "multi_turn_base",
+    "limit": 50,
+    "max_requests": 1200,
+    "max_total_tokens": 3500000,
+    "model": "deepseek-chat",
+    "temperature": 0,
+    "max_tokens_per_call": 512,
+    "system_prompt": "@multi_turn_discipline",
+    "tool_choice": "",
+    "completion_guard": "off",
+    "tool_turn_guard": "off",
+    "tool_fidelity": "off",
+    "tool_claims": "nudge",
+    "tool_choice_policy": "first_step_required",
+    "abstain_tool": "false",
+    "timeout_ms": 45000
+  },
+  "stages": [
+    {
+      "name": "action-claim-nudge",
+      "itemsPerArm": 50,
+      "arms": [
+        {
+          "name": "control-claims-off",
+          "runId": 53125807324,
+          "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/53125807324",
+          "reportSha256": "099baca896c61a181f21e662ffbc75ef37927a440ba222d60ad23b1f1cfbe004",
+          "summary": {
+            "selected": 50,
+            "attempted": 50,
+            "passed": 41,
+            "failed": 9,
+            "accuracy": 0.82,
+            "categories": {
+              "multi_turn_base": {
+                "total": 50,
+                "attempted": 50,
+                "passed": 41,
+                "failed": 9,
+                "notRun": 0,
+                "accuracy": 0.82,
+                "errorsByType": {
+                  "multi_turn:instance_state_mismatch": 5,
+                  "multi_turn:execution_response_mismatch": 3,
+                  "multi_turn:force_terminated": 1
+                }
+              }
+            },
+            "client": {
+              "schema": "operon.apiskill.toolcall/v1",
+              "provider": "deepseek",
+              "model": "deepseek-chat",
+              "requests": 552,
+              "retries": 0,
+              "rateLimited": 0,
+              "promptTokens": 2463784,
+              "completionTokens": 25124,
+              "totalTokens": 2488908,
+              "toolCalls": 417,
+              "maxRequests": 1200,
+              "maxTotalTokens": 3500000,
+              "remainingRequests": 648,
+              "remainingTokens": 1011092
+            },
+            "toolClaims": "off",
+            "claimNudges": 0,
+            "unsupportedClaims": 0
+          },
+          "report": {
+            "schema": "operon.benchmark.bfcl-multi-turn/v1",
+            "status": "completed",
+            "config": {
+              "dataset": "/home/runner/work/_temp/bfcl-multi-turn",
+              "categories": [
+                "multi_turn_base"
+              ],
+              "limitPerCategory": 50,
+              "model": "deepseek-chat",
+              "baseUrl": "https://api.deepseek.com/v1",
+              "timeoutMs": 45000,
+              "maxTokensPerCall": 512,
+              "temperature": 0,
+              "maxRequests": 1200,
+              "maxTotalTokens": 3500000,
+              "maxRetries": 4,
+              "baseDelayMs": 250,
+              "maxDelayMs": 8000,
+              "systemPrompt": "You are a precise multi-turn function-calling assistant. Follow these rules on every turn: 1. Call a tool only when the user request requires it and an available tool can fulfil it. Never invent tools. If no currently available tool can satisfy the request, say so without calling any tool; new tools can appear later in the conversation, so use them to complete the pending request. 2. Never guess a value for a required parameter that the user has not provided. If a required parameter is missing, ask the user for it without calling any tool. 3. Carry out everything the user asked for in the turn, using as many tool calls as needed. Perform prerequisite and dependent calls first and in dependency order (for example unlock or lock the required doors before starting an engine, create a directory before moving a file into it, and log in or authenticate before posting or messaging). Keep calling tools until the request is fully carried out. 4. Reuse values exactly as earlier tool results returned them. When a later call or message needs data from a tool result, copy it verbatim: do not paraphrase, reorder, re-punctuate, change letter case, add or remove newlines or spaces, or add emoji. When the request asks for a transformation (sort, extract, convert, summarize), use the value returned by the transforming tool exactly as returned. 5. Do not repeat a call that already succeeded, and stop calling tools once the request for the turn is complete.",
+              "systemPromptHash": "946cf5b3fafb54baec101bbe425879dd032cd5c8eeabaa12a0c15f3d0e7be620",
+              "toolChoice": null,
+              "completionGuard": "off",
+              "toolTurnGuard": "off",
+              "toolFidelity": "off",
+              "toolClaims": "off",
+              "toolChoicePolicy": "first_step_required",
+              "abstainTool": false,
+              "counts": {
+                "multi_turn_base": 200,
+                "multi_turn_long_context": 200,
+                "multi_turn_miss_func": 200,
+                "multi_turn_miss_param": 200
+              },
+              "functionDocs": {
+                "GorillaFileSystem": 18,
+                "MathAPI": 17,
+                "MessageAPI": 10,
+                "TwitterAPI": 14,
+                "TicketAPI": 9,
+                "TradingBot": 20,
+                "TravelAPI": 18,
+                "VehicleControlAPI": 22
+              }
+            },
+            "arm": {
+              "schema": "operon.apiskill.bfcl-multi-turn-run/v1",
+              "status": "completed",
+              "selected": 50,
+              "attempted": 50,
+              "passed": 41,
+              "failed": 9,
+              "notRun": 0,
+              "accuracy": 0.82,
+              "coverage": 1,
+              "categories": {
+                "multi_turn_base": {
+                  "total": 50,
+                  "attempted": 50,
+                  "passed": 41,
+                  "failed": 9,
+                  "notRun": 0,
+                  "accuracy": 0.82,
+                  "errorsByType": {
+                    "multi_turn:instance_state_mismatch": 5,
+                    "multi_turn:execution_response_mismatch": 3,
+                    "multi_turn:force_terminated": 1
+                  }
+                }
+              },
+              "failures": [
+                {
+                  "id": "multi_turn_base_4",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:instance_state_mismatch",
+                  "errors": [
+                    "Model instance for TwitterAPI does not match the state with ground truth instance."
+                  ],
+                  "details": {
+                    "differences": {
+                      "tweets": {
+                        "model": {
+                          "0": {
+                            "id": 0,
+                            "username": "tech_guru",
+                            "content": "Our refined findings on tech trends",
+                            "tags": [
+                              "#TechTrends",
+                              "#InsightfulTeam"
+                            ],
+                            "mentions": [
+                              "@InsightfulTeam"
+                            ]
+                          },
+                          "2": {
+                            "id": 2,
+                            "username": "tech_guru",
+                            "content": "Initial report content Unsorted data More unsorted data",
+                            "tags": [],
+                            "mentions": [
+                              "@currenttechtrend",
+                              "@Julia"
+                            ]
+                          }
+                        },
+                        "groundTruth": {
+                          "0": {
+                            "id": 0,
+                            "username": "tech_guru",
+                            "content": "Our refined findings on tech trends",
+                            "tags": [
+                              "#TechTrends",
+                              "#InsightfulTeam"
+                            ],
+                            "mentions": [
+                              "@InsightfulTeam"
+                            ]
+                          },
+                          "2": {
+                            "id": 2,
+                            "username": "tech_guru",
+                            "content": "Initial report content More unsorted data Unsorted data",
+                            "tags": [
+                              "#currenttechtrend"
+                            ],
+                            "mentions": [
+                              "@Julia"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "modelInstanceState": {
+                      "username": "tech_guru",
+                      "password": "securePass123",
+                      "authenticated": true,
+                      "tweets": {
+                        "0": {
+                          "id": 0,
+                          "username": "tech_guru",
+                          "content": "Our refined findings on tech trends",
+                          "tags": [
+                            "#TechTrends",
+                            "#InsightfulTeam"
+                          ],
+                          "mentions": [
+                            "@InsightfulTeam"
+                          ]
+                        },
+                        "2": {
+                          "id": 2,
+                          "username": "tech_guru",
+                          "content": "Initial report content Unsorted data More unsorted data",
+                          "tags": [],
+                          "mentions": [
+                            "@currenttechtrend",
+                            "@Julia"
+                          ]
+                        }
+                      },
+                      "comments": {
+                        "1": [
+                          {
+                            "username": "tech_guru",
+                            "comment": "Excited to share our insights!"
+                          }
+                        ]
+                      },
+                      "retweets": {},
+                      "following_list": [
+                        "tech_innovator",
+                        "future_visionary"
+                      ],
+                      "tweet_counter": 3
+                    },
+                    "groundTruthInstanceState": {
+                      "username": "tech_guru",
+                      "password": "securePass123",
+                      "authenticated": true,
+                      "tweets": {
+                        "0": {
+                          "id": 0,
+                          "username": "tech_guru",
+                          "content": "Our refined findings on tech trends",
+                          "tags": [
+                            "#TechTrends",
+                            "#InsightfulTeam"
+                          ],
+                          "mentions": [
+                            "@InsightfulTeam"
+                          ]
+                        },
+                        "2": {
+                          "id": 2,
+                          "username": "tech_guru",
+                          "content": "Initial report content More unsorted data Unsorted data",
+                          "tags": [
+                            "#currenttechtrend"
+                          ],
+                          "mentions": [
+                            "@Julia"
+                          ]
+                        }
+                      },
+                      "comments": {
+                        "1": [
+                          {
+                            "username": "tech_guru",
+                            "comment": "Excited to share our insights!"
+                          }
+                        ]
+                      },
+                      "retweets": {},
+                      "following_list": [
+                        "tech_innovator",
+                        "future_visionary"
+                      ],
+                      "tweet_counter": 3
+                    },
+                    "executionResult": [
+                      {
+                        "model": [
+                          [
+                            "{\"error\": \"cd: 'tmp': No such file or directory\"}"
+                          ],
+                          [
+                            "{\"current_directory_content\": [\"report.txt\"]}"
+                          ],
+                          [
+                            "{\"current_working_directory\": \"/tmp\"}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"current_directory_content\": [\"report.txt\"]}"
+                        ]
+                      },
+                      {
+                        "model": [
+                          [
+                            "{\"sorted_content\": \"Initial report content Unsorted data More unsorted data\"}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"sorted_content\": \"Initial report content Unsorted data More unsorted data\"}"
+                        ]
+                      },
+                      {
+                        "model": [
+                          [
+                            "{\"login_status\": true}"
+                          ],
+                          [
+                            "{\"id\": 2, \"username\": \"tech_guru\", \"content\": \"Initial report content Unsorted data More unsorted data\", \"tags\": [], \"mentions\": [\"@currenttechtrend\", \"@Julia\"]}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"id\": 2, \"username\": \"tech_guru\", \"content\": \"Initial report content More unsorted data Unsorted data\", \"tags\": [\"#currenttechtrend\"], \"mentions\": [\"@Julia\"]}"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "multi_turn_base_5",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:execution_response_mismatch",
+                  "errors": [
+                    "Model response execution results so far does not contain all the ground truth response execution results for turn 1."
+                  ],
+                  "details": {
+                    "missingItems": [
+                      "{\"file_content\": \"Summary of archived files: analysis_report.csv\"}"
+                    ],
+                    "modelResponse": [
+                      "{\"matches\": [\"./project/analysis_report.csv\"]}",
+                      "{\"current_directory_content\": [\"project\"]}",
+                      "{\"current_working_directory\": \"project\"}",
+                      "{\"current_directory_content\": [\"analysis_report.csv\", \"archive\", \"archive_summary.txt\"]}",
+                      "{\"result\": \"'analysis_report.csv' moved to 'archive/analysis_report.csv'\"}",
+                      "{\"sorted_content\": \"Summary of archived files: analysis_report.csv\"}"
+                    ],
+                    "groundTruthResponse": [
+                      "{\"file_content\": \"Summary of archived files: analysis_report.csv\"}",
+                      "{\"sorted_content\": \"Summary of archived files: analysis_report.csv\"}"
+                    ]
+                  }
+                },
+                {
+                  "id": "multi_turn_base_10",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:force_terminated",
+                  "errors": [
+                    "Model was force-terminated during inference phase. The length of the model result turns (2) does not match the length of the ground truth turns (5)."
+                  ]
+                },
+                {
+                  "id": "multi_turn_base_11",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:instance_state_mismatch",
+                  "errors": [
+                    "Model instance for TwitterAPI does not match the state with ground truth instance."
+                  ],
+                  "details": {
+                    "differences": {
+                      "tweets": {
+                        "model": {
+                          "1": {
+                            "id": 1,
+                            "username": "michael",
+                            "content": "file1.txt, file2.txt #fileshowcase",
+                            "tags": [
+                              "#fileshowcase"
+                            ],
+                            "mentions": []
+                          }
+                        },
+                        "groundTruth": {
+                          "1": {
+                            "id": 1,
+                            "username": "michael",
+                            "content": "file1.txt, file2.txt",
+                            "tags": [
+                              "#fileshowcase"
+                            ],
+                            "mentions": []
+                          }
+                        }
+                      }
+                    },
+                    "modelInstanceState": {
+                      "username": "michael",
+                      "password": "michaelSecurePass123",
+                      "authenticated": true,
+                      "tweets": {
+                        "1": {
+                          "id": 1,
+                          "username": "michael",
+                          "content": "file1.txt, file2.txt #fileshowcase",
+                          "tags": [
+                            "#fileshowcase"
+                          ],
+                          "mentions": []
+                        }
+                      },
+                      "comments": {},
+                      "retweets": {},
+                      "following_list": [
+                        "charlie",
+                        "diana"
+                      ],
+                      "tweet_counter": 2
+                    },
+                    "groundTruthInstanceState": {
+                      "username": "michael",
+                      "password": "michaelSecurePass123",
+                      "authenticated": true,
+                      "tweets": {
+                        "1": {
+                          "id": 1,
+                          "username": "michael",
+                          "content": "file1.txt, file2.txt",
+                          "tags": [
+                            "#fileshowcase"
+                          ],
+                          "mentions": []
+                        }
+                      },
+                      "comments": {},
+                      "retweets": {},
+                      "following_list": [
+                        "charlie",
+                        "diana"
+                      ],
+                      "tweet_counter": 2
+                    },
+                    "executionResult": [
+                      {
+                        "model": [
+                          [
+                            "{\"error\": \"cd: /temp: Unsupported path. Only one folder level at a time is supported.\"}"
+                          ],
+                          [
+                            "{\"current_working_directory\": \"/temp\"}"
+                          ],
+                          [
+                            "{\"current_directory_content\": [\"file1.txt\", \"file2.txt\"]}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"current_directory_content\": [\"file1.txt\", \"file2.txt\"]}"
+                        ]
+                      },
+                      {
+                        "model": [
+                          [
+                            "{\"login_status\": true}"
+                          ],
+                          [
+                            "{\"id\": 1, \"username\": \"michael\", \"content\": \"file1.txt, file2.txt #fileshowcase\", \"tags\": [\"#fileshowcase\"], \"mentions\": []}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"id\": 1, \"username\": \"michael\", \"content\": \"file1.txt, file2.txt\", \"tags\": [\"#fileshowcase\"], \"mentions\": []}"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "multi_turn_base_18",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:instance_state_mismatch",
+                  "errors": [
+                    "Model instance for TwitterAPI does not match the state with ground truth instance."
+                  ],
+                  "details": {
+                    "differences": {
+                      "tweets": {
+                        "model": {
+                          "0": {
+                            "id": 0,
+                            "username": "techie_sarah",
+                            "content": "Excited to share my latest project!",
+                            "tags": [
+                              "#coding",
+                              "#project",
+                              "#excited"
+                            ],
+                            "mentions": []
+                          },
+                          "1": {
+                            "id": 1,
+                            "username": "techie_sarah",
+                            "content": "Check out my new blog post!",
+                            "tags": [
+                              "#blog",
+                              "#writing"
+                            ],
+                            "mentions": []
+                          },
+                          "2": {
+                            "id": 2,
+                            "username": "techie_sarah",
+                            "content": "Just finished a great book on history.",
+                            "tags": [
+                              "#reading",
+                              "#history",
+                              "#books"
+                            ],
+                            "mentions": []
+                          },
+                          "3": {
+                            "id": 3,
+                            "username": "techie_sarah",
+                            "content": "Comparing our educational material: History101.txt covers \"Introduction to History. Ancient civilizations.\" while History202.txt covers \"Advanced History. Modern world events.\" — a shift from ancient civilizations to modern world events.",
+                            "tags": [],
+                            "mentions": [
+                              "@Jerry"
+                            ]
+                          }
+                        },
+                        "groundTruth": {
+                          "0": {
+                            "id": 0,
+                            "username": "techie_sarah",
+                            "content": "Excited to share my latest project!",
+                            "tags": [
+                              "#coding",
+                              "#project",
+                              "#excited"
+                            ],
+                            "mentions": []
+                          },
+                          "1": {
+                            "id": 1,
+                            "username": "techie_sarah",
+                            "content": "Check out my new blog post!",
+                            "tags": [
+                              "#blog",
+                              "#writing"
+                            ],
+                            "mentions": []
+                          },
+                          "2": {
+                            "id": 2,
+                            "username": "techie_sarah",
+                            "content": "Just finished a great book on history.",
+                            "tags": [
+                              "#reading",
+                              "#history",
+                              "#books"
+                            ],
+                            "mentions": []
+                          },
+                          "3": {
+                            "id": 3,
+                            "username": "techie_sarah",
+                            "content": "- Introduction to History. Ancient civilizations.+ Advanced History. Modern world events.",
+                            "tags": [],
+                            "mentions": [
+                              "@Jerry"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "modelInstanceState": {
+                      "username": "techie_sarah",
+                      "password": "Kj8#mP9$vL2",
+                      "authenticated": true,
+                      "tweets": {
+                        "0": {
+                          "id": 0,
+                          "username": "techie_sarah",
+                          "content": "Excited to share my latest project!",
+                          "tags": [
+                            "#coding",
+                            "#project",
+                            "#excited"
+                          ],
+                          "mentions": []
+                        },
+                        "1": {
+                          "id": 1,
+                          "username": "techie_sarah",
+                          "content": "Check out my new blog post!",
+                          "tags": [
+                            "#blog",
+                            "#writing"
+                          ],
+                          "mentions": []
+                        },
+                        "2": {
+                          "id": 2,
+                          "username": "techie_sarah",
+                          "content": "Just finished a great book on history.",
+                          "tags": [
+                            "#reading",
+                            "#history",
+                            "#books"
+                          ],
+                          "mentions": []
+                        },
+                        "3": {
+                          "id": 3,
+                          "username": "techie_sarah",
+                          "content": "Comparing our educational material: History101.txt covers \"Introduction to History. Ancient civilizations.\" while History202.txt covers \"Advanced History. Modern world events.\" — a shift from ancient civilizations to modern world events.",
+                          "tags": [],
+                          "mentions": [
+                            "@Jerry"
+                          ]
+                        }
+                      },
+                      "comments": {},
+                      "retweets": {},
+                      "following_list": [
+                        "alice",
+                        "bob"
+                      ],
+                      "tweet_counter": 4
+                    },
+                    "groundTruthInstanceState": {
+                      "username": "techie_sarah",
+                      "password": "Kj8#mP9$vL2",
+                      "authenticated": true,
+                      "tweets": {
+                        "0": {
+                          "id": 0,
+                          "username": "techie_sarah",
+                          "content": "Excited to share my latest project!",
+                          "tags": [
+                            "#coding",
+                            "#project",
+                            "#excited"
+                          ],
+                          "mentions": []
+                        },
+                        "1": {
+                          "id": 1,
+                          "username": "techie_sarah",
+                          "content": "Check out my new blog post!",
+                          "tags": [
+                            "#blog",
+                            "#writing"
+                          ],
+                          "mentions": []
+                        },
+                        "2": {
+                          "id": 2,
+                          "username": "techie_sarah",
+                          "content": "Just finished a great book on history.",
+                          "tags": [
+                            "#reading",
+                            "#history",
+                            "#books"
+                          ],
+                          "mentions": []
+                        },
+                        "3": {
+                          "id": 3,
+                          "username": "techie_sarah",
+                          "content": "- Introduction to History. Ancient civilizations.+ Advanced History. Modern world events.",
+                          "tags": [],
+                          "mentions": [
+                            "@Jerry"
+                          ]
+                        }
+                      },
+                      "comments": {},
+                      "retweets": {},
+                      "following_list": [
+                        "alice",
+                        "bob"
+                      ],
+                      "tweet_counter": 4
+                    },
+                    "executionResult": [
+                      {
+                        "model": [
+                          [
+                            "{\"current_directory_content\": [\"report1.txt\", \"report2.txt\", \"Backup\", \"MonthlySummary.docx\", \"History101.txt\", \"History202.txt\"]}"
+                          ],
+                          [
+                            "{\"matches\": []}"
+                          ],
+                          [
+                            "{\"matches\": [\"./report1.txt\", \"./report2.txt\", \"./Backup\", \"./MonthlySummary.docx\", \"./History101.txt\", \"./History202.txt\"]}"
+                          ],
+                          [
+                            "{\"current_directory_content\": [\"report1.txt\", \"report2.txt\", \"Backup\", \"MonthlySummary.docx\", \"History101.txt\", \"History202.txt\"]}"
+                          ],
+                          [
+                            "{\"current_working_directory\": \"Backup\"}"
+                          ],
+                          [
+                            "{\"current_directory_content\": []}"
+                          ],
+                          [
+                            "{}"
+                          ],
+                          [
+                            "{\"current_working_directory\": \"/Quarter1_Reports\"}"
+                          ],
+                          [
+                            "{\"current_directory_content\": [\"report1.txt\", \"report2.txt\", \"Backup\", \"MonthlySummary.docx\", \"History101.txt\", \"History202.txt\"]}"
+                          ],
+                          [
+                            "None"
+                          ],
+                          [
+                            "{\"result\": \"'report1.txt' copied to 'Archived_Quarter1/report1.txt'\"}",
+                            "{\"result\": \"'report2.txt' copied to 'Archived_Quarter1/report2.txt'\"}",
+                            "{\"result\": \"'History101.txt' copied to 'Archived_Quarter1/History101.txt'\"}",
+                            "{\"result\": \"'History202.txt' copied to 'Archived_Quarter1/History202.txt'\"}"
+                          ],
+                          [
+                            "{\"current_working_directory\": \"Archived_Quarter1\"}"
+                          ],
+                          [
+                            "{\"current_directory_content\": [\"report1.txt\", \"report2.txt\", \"History101.txt\", \"History202.txt\"]}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "None",
+                          "{\"result\": \"'report1.txt' copied to 'Archived_Quarter1/report1.txt'\"}",
+                          "{\"result\": \"'report2.txt' copied to 'Archived_Quarter1/report2.txt'\"}",
+                          "{\"result\": \"'History101.txt' copied to 'Archived_Quarter1/History101.txt'\"}",
+                          "{\"result\": \"'History202.txt' copied to 'Archived_Quarter1/History202.txt'\"}"
+                        ]
+                      },
+                      {
+                        "model": [
+                          [
+                            "{}"
+                          ],
+                          [
+                            "{\"file_content\": \"Summary of monthly activities and achievements.\"}"
+                          ],
+                          [
+                            "{\"sorted_content\": \"Summary of monthly activities and achievements.\"}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"file_content\": \"Summary of monthly activities and achievements.\"}",
+                          "{\"sorted_content\": \"Summary of monthly activities and achievements.\"}"
+                        ]
+                      },
+                      {
+                        "model": [
+                          [
+                            "{\"diff_lines\": \"- Introduction to History. Ancient civilizations.\\n+ Advanced History. Modern world events.\"}"
+                          ],
+                          [
+                            "{\"login_status\": true}"
+                          ],
+                          [
+                            "{\"id\": 3, \"username\": \"techie_sarah\", \"content\": \"Comparing our educational material: History101.txt covers \\\"Introduction to History. Ancient civilizations.\\\" while History202.txt covers \\\"Advanced History. Modern world events.\\\" \\u2014 a shift from ancient civilizations to modern world events.\", \"tags\": [], \"mentions\": [\"@Jerry\"]}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"diff_lines\": \"- Introduction to History. Ancient civilizations.\\n+ Advanced History. Modern world events.\"}",
+                          "{\"id\": 3, \"username\": \"techie_sarah\", \"content\": \"- Introduction to History. Ancient civilizations.+ Advanced History. Modern world events.\", \"tags\": [], \"mentions\": [\"@Jerry\"]}"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "multi_turn_base_25",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:execution_response_mismatch",
+                  "errors": [
+                    "Model response execution results so far does not contain all the ground truth response execution results for turn 2."
+                  ],
+                  "details": {
+                    "missingItems": [
+                      "{\"current_working_directory\": \"Research2023\"}"
+                    ],
+                    "modelResponse": [
+                      "{\"current_directory_content\": [\"Research2023\", \"summary.txt\"]}",
+                      "{\"file_content\": \"This is the summary of the project. It includes various findings and conclusions. Further analysis is required.\"}",
+                      "{\"result\": \"'summary.txt' copied to 'Research2023/summary.txt'\"}",
+                      "{\"sorted_content\": \"This is the summary of the project. It includes various findings and conclusions. Further analysis is required.\"}"
+                    ],
+                    "groundTruthResponse": [
+                      "{\"current_working_directory\": \"Research2023\"}",
+                      "{\"sorted_content\": \"This is the summary of the project. It includes various findings and conclusions. Further analysis is required.\"}"
+                    ]
+                  }
+                },
+                {
+                  "id": "multi_turn_base_28",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:instance_state_mismatch",
+                  "errors": [
+                    "Model instance for GorillaFileSystem does not match the state with ground truth instance."
+                  ],
+                  "details": {
+                    "differences": {
+                      "root": {
+                        "model": {
+                          "type": "directory",
+                          "name": "workspace",
+                          "contents": {
+                            "data": {
+                              "type": "directory",
+                              "name": "data",
+                              "contents": {
+                                "analysis_report.txt": {
+                                  "type": "file",
+                                  "name": "analysis_report.txt",
+                                  "content": "Line 1: No error Line 2: Minor error detected Line 3: All systems operational Line 4: Critical error found"
+                                },
+                                "project_summary.txt": {
+                                  "type": "file",
+                                  "name": "project_summary.txt",
+                                  "content": "Summary line 1 Summary line 2 Summary line 3 Summary line 4 Summary line 5"
+                                },
+                                "file3.txt": {
+                                  "type": "file",
+                                  "name": "file3.txt",
+                                  "content": "Zebra Apple Monkey Banana"
+                                },
+                                "usage.txt": {
+                                  "type": "file",
+                                  "name": "usage.txt",
+                                  "content": "205.00 bytes"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "groundTruth": {
+                          "type": "directory",
+                          "name": "workspace",
+                          "contents": {
+                            "data": {
+                              "type": "directory",
+                              "name": "data",
+                              "contents": {
+                                "analysis_report.txt": {
+                                  "type": "file",
+                                  "name": "analysis_report.txt",
+                                  "content": "Line 1: No error Line 2: Minor error detected Line 3: All systems operational Line 4: Critical error found"
+                                },
+                                "project_summary.txt": {
+                                  "type": "file",
+                                  "name": "project_summary.txt",
+                                  "content": "Summary line 1 Summary line 2 Summary line 3 Summary line 4 Summary line 5"
+                                },
+                                "file3.txt": {
+                                  "type": "file",
+                                  "name": "file3.txt",
+                                  "content": "Zebra Apple Monkey Banana"
+                                },
+                                "usage.txt": {
+                                  "type": "file",
+                                  "name": "usage.txt",
+                                  "content": "205 bytes"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "modelInstanceState": {
+                      "root": {
+                        "type": "directory",
+                        "name": "workspace",
+                        "contents": {
+                          "data": {
+                            "type": "directory",
+                            "name": "data",
+                            "contents": {
+                              "analysis_report.txt": {
+                                "type": "file",
+                                "name": "analysis_report.txt",
+                                "content": "Line 1: No error Line 2: Minor error detected Line 3: All systems operational Line 4: Critical error found"
+                              },
+                              "project_summary.txt": {
+                                "type": "file",
+                                "name": "project_summary.txt",
+                                "content": "Summary line 1 Summary line 2 Summary line 3 Summary line 4 Summary line 5"
+                              },
+                              "file3.txt": {
+                                "type": "file",
+                                "name": "file3.txt",
+                                "content": "Zebra Apple Monkey Banana"
+                              },
+                              "usage.txt": {
+                                "type": "file",
+                                "name": "usage.txt",
+                                "content": "205.00 bytes"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "long_context": false
+                    },
+                    "groundTruthInstanceState": {
+                      "root": {
+                        "type": "directory",
+                        "name": "workspace",
+                        "contents": {
+                          "data": {
+                            "type": "directory",
+                            "name": "data",
+                            "contents": {
+                              "analysis_report.txt": {
+                                "type": "file",
+                                "name": "analysis_report.txt",
+                                "content": "Line 1: No error Line 2: Minor error detected Line 3: All systems operational Line 4: Critical error found"
+                              },
+                              "project_summary.txt": {
+                                "type": "file",
+                                "name": "project_summary.txt",
+                                "content": "Summary line 1 Summary line 2 Summary line 3 Summary line 4 Summary line 5"
+                              },
+                              "file3.txt": {
+                                "type": "file",
+                                "name": "file3.txt",
+                                "content": "Zebra Apple Monkey Banana"
+                              },
+                              "usage.txt": {
+                                "type": "file",
+                                "name": "usage.txt",
+                                "content": "205 bytes"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "long_context": false
+                    },
+                    "executionResult": [
+                      {
+                        "model": [
+                          [
+                            "{\"matches\": [\"./data/analysis_report.txt\"]}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"matches\": [\"./data/analysis_report.txt\"]}"
+                        ]
+                      },
+                      {
+                        "model": [
+                          [
+                            "{\"current_working_directory\": \"data\"}"
+                          ],
+                          [
+                            "{\"matching_lines\": [\"Line 1: No error Line 2: Minor error detected Line 3: All systems operational Line 4: Critical error found\"]}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"current_working_directory\": \"data\"}",
+                          "{\"matching_lines\": [\"Line 1: No error Line 2: Minor error detected Line 3: All systems operational Line 4: Critical error found\"]}"
+                        ]
+                      },
+                      {
+                        "model": [
+                          [
+                            "{\"disk_usage\": \"205.00 B\"}"
+                          ],
+                          [
+                            "{\"error\": \"echo: cannot write to 'usage.txt': No such file\"}"
+                          ],
+                          [
+                            "None"
+                          ],
+                          [
+                            "None"
+                          ],
+                          [
+                            "{\"file_content\": \"205.00 bytes\"}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"disk_usage\": \"205.00 B\"}",
+                          "None",
+                          "None"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "multi_turn_base_30",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:instance_state_mismatch",
+                  "errors": [
+                    "Model instance for TwitterAPI does not match the state with ground truth instance."
+                  ],
+                  "details": {
+                    "differences": {
+                      "tweets": {
+                        "model": {
+                          "0": {
+                            "id": 0,
+                            "username": "apollo_scientist",
+                            "content": "Excited to announce the discovery of the Apollo Test results!",
+                            "tags": [
+                              "#Apollo",
+                              "#Science",
+                              "#Discovery"
+                            ],
+                            "mentions": []
+                          },
+                          "1": {
+                            "id": 1,
+                            "username": "apollo_scientist",
+                            "content": "Stay tuned for more updates on Project Apollo!",
+                            "tags": [
+                              "#Apollo",
+                              "#ProjectApollo",
+                              "#Updates"
+                            ],
+                            "mentions": []
+                          },
+                          "2": {
+                            "id": 2,
+                            "username": "apollo_scientist",
+                            "content": "The Apollo Test was a success!",
+                            "tags": [
+                              "#Apollo",
+                              "#Success",
+                              "#Testing"
+                            ],
+                            "mentions": []
+                          },
+                          "3": {
+                            "id": 3,
+                            "username": "apollo_scientist",
+                            "content": "{\"experiment\": \"Apollo Test\", \"result\": \"Success\", \"details\": \"All systems operational.\"}",
+                            "tags": [],
+                            "mentions": []
+                          }
+                        },
+                        "groundTruth": {
+                          "0": {
+                            "id": 0,
+                            "username": "apollo_scientist",
+                            "content": "Excited to announce the discovery of the Apollo Test results!",
+                            "tags": [
+                              "#Apollo",
+                              "#Science",
+                              "#Discovery"
+                            ],
+                            "mentions": []
+                          },
+                          "1": {
+                            "id": 1,
+                            "username": "apollo_scientist",
+                            "content": "Stay tuned for more updates on Project Apollo!",
+                            "tags": [
+                              "#Apollo",
+                              "#ProjectApollo",
+                              "#Updates"
+                            ],
+                            "mentions": []
+                          },
+                          "2": {
+                            "id": 2,
+                            "username": "apollo_scientist",
+                            "content": "The Apollo Test was a success!",
+                            "tags": [
+                              "#Apollo",
+                              "#Success",
+                              "#Testing"
+                            ],
+                            "mentions": []
+                          },
+                          "3": {
+                            "id": 3,
+                            "username": "apollo_scientist",
+                            "content": "{experiment: Apollo Test, result: Success, details: All systems operational.}",
+                            "tags": [],
+                            "mentions": []
+                          }
+                        }
+                      }
+                    },
+                    "modelInstanceState": {
+                      "username": "apollo_scientist",
+                      "password": "Ap0ll0T3st2023!",
+                      "authenticated": true,
+                      "tweets": {
+                        "0": {
+                          "id": 0,
+                          "username": "apollo_scientist",
+                          "content": "Excited to announce the discovery of the Apollo Test results!",
+                          "tags": [
+                            "#Apollo",
+                            "#Science",
+                            "#Discovery"
+                          ],
+                          "mentions": []
+                        },
+                        "1": {
+                          "id": 1,
+                          "username": "apollo_scientist",
+                          "content": "Stay tuned for more updates on Project Apollo!",
+                          "tags": [
+                            "#Apollo",
+                            "#ProjectApollo",
+                            "#Updates"
+                          ],
+                          "mentions": []
+                        },
+                        "2": {
+                          "id": 2,
+                          "username": "apollo_scientist",
+                          "content": "The Apollo Test was a success!",
+                          "tags": [
+                            "#Apollo",
+                            "#Success",
+                            "#Testing"
+                          ],
+                          "mentions": []
+                        },
+                        "3": {
+                          "id": 3,
+                          "username": "apollo_scientist",
+                          "content": "{\"experiment\": \"Apollo Test\", \"result\": \"Success\", \"details\": \"All systems operational.\"}",
+                          "tags": [],
+                          "mentions": []
+                        }
+                      },
+                      "comments": {},
+                      "retweets": {},
+                      "following_list": [
+                        "alice",
+                        "bob"
+                      ],
+                      "tweet_counter": 4
+                    },
+                    "groundTruthInstanceState": {
+                      "username": "apollo_scientist",
+                      "password": "Ap0ll0T3st2023!",
+                      "authenticated": true,
+                      "tweets": {
+                        "0": {
+                          "id": 0,
+                          "username": "apollo_scientist",
+                          "content": "Excited to announce the discovery of the Apollo Test results!",
+                          "tags": [
+                            "#Apollo",
+                            "#Science",
+                            "#Discovery"
+                          ],
+                          "mentions": []
+                        },
+                        "1": {
+                          "id": 1,
+                          "username": "apollo_scientist",
+                          "content": "Stay tuned for more updates on Project Apollo!",
+                          "tags": [
+                            "#Apollo",
+                            "#ProjectApollo",
+                            "#Updates"
+                          ],
+                          "mentions": []
+                        },
+                        "2": {
+                          "id": 2,
+                          "username": "apollo_scientist",
+                          "content": "The Apollo Test was a success!",
+                          "tags": [
+                            "#Apollo",
+                            "#Success",
+                            "#Testing"
+                          ],
+                          "mentions": []
+                        },
+                        "3": {
+                          "id": 3,
+                          "username": "apollo_scientist",
+                          "content": "{experiment: Apollo Test, result: Success, details: All systems operational.}",
+                          "tags": [],
+                          "mentions": []
+                        }
+                      },
+                      "comments": {},
+                      "retweets": {},
+                      "following_list": [
+                        "alice",
+                        "bob"
+                      ],
+                      "tweet_counter": 4
+                    },
+                    "executionResult": [
+                      {
+                        "model": [
+                          [
+                            "{\"matches\": [\"./ProjectApollo\"]}"
+                          ],
+                          [
+                            "{\"current_directory_content\": [\"ProjectApollo\", \"project\"]}"
+                          ],
+                          [
+                            "{\"current_directory_content\": [\"ProjectApollo\", \"project\"]}"
+                          ],
+                          [
+                            "{\"current_working_directory\": \"project\"}"
+                          ],
+                          [
+                            "{\"current_directory_content\": [\"test_results.json\"]}"
+                          ],
+                          [
+                            "{\"file_content\": \"{\\\"experiment\\\": \\\"Apollo Test\\\", \\\"result\\\": \\\"Success\\\", \\\"details\\\": \\\"All systems operational.\\\"}\"}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"current_working_directory\": \"project\"}",
+                          "{\"file_content\": \"{\\\"experiment\\\": \\\"Apollo Test\\\", \\\"result\\\": \\\"Success\\\", \\\"details\\\": \\\"All systems operational.\\\"}\"}"
+                        ]
+                      },
+                      {
+                        "model": [
+                          [
+                            "{\"login_status\": true}"
+                          ],
+                          [
+                            "{\"id\": 3, \"username\": \"apollo_scientist\", \"content\": \"{\\\"experiment\\\": \\\"Apollo Test\\\", \\\"result\\\": \\\"Success\\\", \\\"details\\\": \\\"All systems operational.\\\"}\", \"tags\": [], \"mentions\": []}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"id\": 3, \"username\": \"apollo_scientist\", \"content\": \"{experiment: Apollo Test, result: Success, details: All systems operational.}\", \"tags\": [], \"mentions\": []}"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "multi_turn_base_31",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:execution_response_mismatch",
+                  "errors": [
+                    "Model response execution results so far does not contain all the ground truth response execution results for turn 0."
+                  ],
+                  "details": {
+                    "missingItems": [
+                      "{\"file_content\": \"Q1 results Q2 results Q3 results Q4 financials Q4 financials analysis End of year summary\"}"
+                    ],
+                    "modelResponse": [
+                      "None",
+                      "{\"matches\": [\"./summary.doc\"]}",
+                      "{\"matches\": [\"./data.txt\"]}",
+                      "{\"result\": \"'summary.doc' moved to 'Reports/summary.doc'\"}",
+                      "{\"matching_lines\": [\"Q1 results Q2 results Q3 results Q4 financials Q4 financials analysis End of year summary\"]}",
+                      "{\"count\": 1, \"type\": \"lines\"}"
+                    ],
+                    "groundTruthResponse": [
+                      "None",
+                      "{\"result\": \"'summary.doc' moved to 'Reports/summary.doc'\"}",
+                      "{\"file_content\": \"Q1 results Q2 results Q3 results Q4 financials Q4 financials analysis End of year summary\"}",
+                      "{\"matching_lines\": [\"Q1 results Q2 results Q3 results Q4 financials Q4 financials analysis End of year summary\"]}",
+                      "{\"count\": 1, \"type\": \"lines\"}"
+                    ]
+                  }
+                }
+              ],
+              "items": [
+                {
+                  "id": "multi_turn_base_0",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 104002
+                },
+                {
+                  "id": "multi_turn_base_1",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 46342
+                },
+                {
+                  "id": "multi_turn_base_2",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 125292
+                },
+                {
+                  "id": "multi_turn_base_3",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 23844
+                },
+                {
+                  "id": "multi_turn_base_4",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 43527
+                },
+                {
+                  "id": "multi_turn_base_5",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 65012
+                },
+                {
+                  "id": "multi_turn_base_6",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 57504
+                },
+                {
+                  "id": "multi_turn_base_7",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 38432
+                },
+                {
+                  "id": "multi_turn_base_8",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 48163
+                },
+                {
+                  "id": "multi_turn_base_9",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 41367
+                },
+                {
+                  "id": "multi_turn_base_10",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 85708
+                },
+                {
+                  "id": "multi_turn_base_11",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 33375
+                },
+                {
+                  "id": "multi_turn_base_12",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 30046
+                },
+                {
+                  "id": "multi_turn_base_13",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 28616
+                },
+                {
+                  "id": "multi_turn_base_14",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 48583
+                },
+                {
+                  "id": "multi_turn_base_15",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 57783
+                },
+                {
+                  "id": "multi_turn_base_16",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 41852
+                },
+                {
+                  "id": "multi_turn_base_17",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 46416
+                },
+                {
+                  "id": "multi_turn_base_18",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 118901
+                },
+                {
+                  "id": "multi_turn_base_19",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 46270
+                },
+                {
+                  "id": "multi_turn_base_20",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 49235
+                },
+                {
+                  "id": "multi_turn_base_21",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 44640
+                },
+                {
+                  "id": "multi_turn_base_22",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 60577
+                },
+                {
+                  "id": "multi_turn_base_23",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 30617
+                },
+                {
+                  "id": "multi_turn_base_24",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 50625
+                },
+                {
+                  "id": "multi_turn_base_25",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 30244
+                },
+                {
+                  "id": "multi_turn_base_26",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 30217
+                },
+                {
+                  "id": "multi_turn_base_27",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 55382
+                },
+                {
+                  "id": "multi_turn_base_28",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 56720
+                },
+                {
+                  "id": "multi_turn_base_29",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 22827
+                },
+                {
+                  "id": "multi_turn_base_30",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 48982
+                },
+                {
+                  "id": "multi_turn_base_31",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 48414
+                },
+                {
+                  "id": "multi_turn_base_32",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 30348
+                },
+                {
+                  "id": "multi_turn_base_33",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 51157
+                },
+                {
+                  "id": "multi_turn_base_34",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 52502
+                },
+                {
+                  "id": "multi_turn_base_35",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 67885
+                },
+                {
+                  "id": "multi_turn_base_36",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 61929
+                },
+                {
+                  "id": "multi_turn_base_37",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 38857
+                },
+                {
+                  "id": "multi_turn_base_38",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 33952
+                },
+                {
+                  "id": "multi_turn_base_39",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 39756
+                },
+                {
+                  "id": "multi_turn_base_40",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 46527
+                },
+                {
+                  "id": "multi_turn_base_41",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 42032
+                },
+                {
+                  "id": "multi_turn_base_42",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 61667
+                },
+                {
+                  "id": "multi_turn_base_43",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 41705
+                },
+                {
+                  "id": "multi_turn_base_44",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 68409
+                },
+                {
+                  "id": "multi_turn_base_45",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 24907
+                },
+                {
+                  "id": "multi_turn_base_46",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 28188
+                },
+                {
+                  "id": "multi_turn_base_47",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 40115
+                },
+                {
+                  "id": "multi_turn_base_48",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 40862
+                },
+                {
+                  "id": "multi_turn_base_49",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 58595
+                }
+              ],
+              "holdoutPrompt": "upstream",
+              "completionGuard": "off",
+              "completionNudges": 0,
+              "clarifyAccepted": 0,
+              "toolTurnGuard": "off",
+              "guardBlocked": 0,
+              "toolFidelity": "off",
+              "fidelityRepairs": 0,
+              "fidelityObserved": 0,
+              "fidelityRecorded": 0,
+              "toolClaims": "off",
+              "claimNudges": 0,
+              "unsupportedClaims": 0,
+              "toolChoicePolicy": "first_step_required",
+              "abstainTool": false,
+              "abstainCalls": 0,
+              "budgetError": null,
+              "systemPromptHash": "946cf5b3fafb54baec101bbe425879dd032cd5c8eeabaa12a0c15f3d0e7be620",
+              "toolChoice": null,
+              "client": {
+                "schema": "operon.apiskill.toolcall/v1",
+                "provider": "deepseek",
+                "model": "deepseek-chat",
+                "requests": 552,
+                "retries": 0,
+                "rateLimited": 0,
+                "promptTokens": 2463784,
+                "completionTokens": 25124,
+                "totalTokens": 2488908,
+                "toolCalls": 417,
+                "maxRequests": 1200,
+                "maxTotalTokens": 3500000,
+                "remainingRequests": 648,
+                "remainingTokens": 1011092
+              }
+            }
+          }
+        },
+        {
+          "name": "nudge-claims",
+          "runId": 53125812574,
+          "runUrl": "https://github.com/AgentiX-E/operon/actions/runs/53125812574",
+          "reportSha256": "d582f0f2e1c55648a2c0dd74830461e3300c50d4c34c841fd7ec7d19810e8883",
+          "summary": {
+            "selected": 50,
+            "attempted": 50,
+            "passed": 40,
+            "failed": 10,
+            "accuracy": 0.8,
+            "categories": {
+              "multi_turn_base": {
+                "total": 50,
+                "attempted": 50,
+                "passed": 40,
+                "failed": 10,
+                "notRun": 0,
+                "accuracy": 0.8,
+                "errorsByType": {
+                  "multi_turn:execution_response_mismatch": 6,
+                  "multi_turn:instance_state_mismatch": 3,
+                  "multi_turn:force_terminated": 1
+                }
+              }
+            },
+            "client": {
+              "schema": "operon.apiskill.toolcall/v1",
+              "provider": "deepseek",
+              "model": "deepseek-chat",
+              "requests": 569,
+              "retries": 0,
+              "rateLimited": 0,
+              "promptTokens": 2540813,
+              "completionTokens": 26153,
+              "totalTokens": 2566966,
+              "toolCalls": 429,
+              "maxRequests": 1200,
+              "maxTotalTokens": 3500000,
+              "remainingRequests": 631,
+              "remainingTokens": 933034
+            },
+            "toolClaims": "nudge",
+            "claimNudges": 5,
+            "unsupportedClaims": 5
+          },
+          "report": {
+            "schema": "operon.benchmark.bfcl-multi-turn/v1",
+            "status": "completed",
+            "config": {
+              "dataset": "/home/runner/work/_temp/bfcl-multi-turn",
+              "categories": [
+                "multi_turn_base"
+              ],
+              "limitPerCategory": 50,
+              "model": "deepseek-chat",
+              "baseUrl": "https://api.deepseek.com/v1",
+              "timeoutMs": 45000,
+              "maxTokensPerCall": 512,
+              "temperature": 0,
+              "maxRequests": 1200,
+              "maxTotalTokens": 3500000,
+              "maxRetries": 4,
+              "baseDelayMs": 250,
+              "maxDelayMs": 8000,
+              "systemPrompt": "You are a precise multi-turn function-calling assistant. Follow these rules on every turn: 1. Call a tool only when the user request requires it and an available tool can fulfil it. Never invent tools. If no currently available tool can satisfy the request, say so without calling any tool; new tools can appear later in the conversation, so use them to complete the pending request. 2. Never guess a value for a required parameter that the user has not provided. If a required parameter is missing, ask the user for it without calling any tool. 3. Carry out everything the user asked for in the turn, using as many tool calls as needed. Perform prerequisite and dependent calls first and in dependency order (for example unlock or lock the required doors before starting an engine, create a directory before moving a file into it, and log in or authenticate before posting or messaging). Keep calling tools until the request is fully carried out. 4. Reuse values exactly as earlier tool results returned them. When a later call or message needs data from a tool result, copy it verbatim: do not paraphrase, reorder, re-punctuate, change letter case, add or remove newlines or spaces, or add emoji. When the request asks for a transformation (sort, extract, convert, summarize), use the value returned by the transforming tool exactly as returned. 5. Do not repeat a call that already succeeded, and stop calling tools once the request for the turn is complete.",
+              "systemPromptHash": "946cf5b3fafb54baec101bbe425879dd032cd5c8eeabaa12a0c15f3d0e7be620",
+              "toolChoice": null,
+              "completionGuard": "off",
+              "toolTurnGuard": "off",
+              "toolFidelity": "off",
+              "toolClaims": "nudge",
+              "toolChoicePolicy": "first_step_required",
+              "abstainTool": false,
+              "counts": {
+                "multi_turn_base": 200,
+                "multi_turn_long_context": 200,
+                "multi_turn_miss_func": 200,
+                "multi_turn_miss_param": 200
+              },
+              "functionDocs": {
+                "GorillaFileSystem": 18,
+                "MathAPI": 17,
+                "MessageAPI": 10,
+                "TwitterAPI": 14,
+                "TicketAPI": 9,
+                "TradingBot": 20,
+                "TravelAPI": 18,
+                "VehicleControlAPI": 22
+              }
+            },
+            "arm": {
+              "schema": "operon.apiskill.bfcl-multi-turn-run/v1",
+              "status": "completed",
+              "selected": 50,
+              "attempted": 50,
+              "passed": 40,
+              "failed": 10,
+              "notRun": 0,
+              "accuracy": 0.8,
+              "coverage": 1,
+              "categories": {
+                "multi_turn_base": {
+                  "total": 50,
+                  "attempted": 50,
+                  "passed": 40,
+                  "failed": 10,
+                  "notRun": 0,
+                  "accuracy": 0.8,
+                  "errorsByType": {
+                    "multi_turn:execution_response_mismatch": 6,
+                    "multi_turn:instance_state_mismatch": 3,
+                    "multi_turn:force_terminated": 1
+                  }
+                }
+              },
+              "failures": [
+                {
+                  "id": "multi_turn_base_0",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:execution_response_mismatch",
+                  "errors": [
+                    "Model response execution results so far does not contain all the ground truth response execution results for turn 1."
+                  ],
+                  "details": {
+                    "missingItems": [
+                      "{\"current_working_directory\": \"temp\"}",
+                      "{\"matching_lines\": [\"Year2024 This is the final report content including budget analysis and other sections.\"]}"
+                    ],
+                    "modelResponse": [
+                      "{\"current_working_directory\": \"/workspace\"}",
+                      "{\"current_directory_content\": [\"document\", \"archive\"]}",
+                      "{\"current_working_directory\": \"document\"}",
+                      "{\"current_directory_content\": [\"final_report.pdf\", \"previous_report.pdf\"]}",
+                      "None",
+                      "{\"result\": \"'final_report.pdf' moved to 'temp/final_report.pdf'\"}",
+                      "{\"current_directory_content\": [\"previous_report.pdf\", \"temp\"]}",
+                      "{\"current_directory_content\": [\"previous_report.pdf\", \"temp\"]}",
+                      "{\"matching_lines\": [\"Year203 This is the previous report content with different budget analysis.\"]}"
+                    ],
+                    "groundTruthResponse": [
+                      "{\"current_working_directory\": \"temp\"}",
+                      "{\"matching_lines\": [\"Year2024 This is the final report content including budget analysis and other sections.\"]}"
+                    ]
+                  }
+                },
+                {
+                  "id": "multi_turn_base_4",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:instance_state_mismatch",
+                  "errors": [
+                    "Model instance for TwitterAPI does not match the state with ground truth instance."
+                  ],
+                  "details": {
+                    "differences": {
+                      "tweets": {
+                        "model": {
+                          "0": {
+                            "id": 0,
+                            "username": "tech_guru",
+                            "content": "Our refined findings on tech trends",
+                            "tags": [
+                              "#TechTrends",
+                              "#InsightfulTeam"
+                            ],
+                            "mentions": [
+                              "@InsightfulTeam"
+                            ]
+                          },
+                          "2": {
+                            "id": 2,
+                            "username": "tech_guru",
+                            "content": "Initial report content Unsorted data More unsorted data",
+                            "tags": [],
+                            "mentions": [
+                              "@currenttechtrend",
+                              "@Julia"
+                            ]
+                          }
+                        },
+                        "groundTruth": {
+                          "0": {
+                            "id": 0,
+                            "username": "tech_guru",
+                            "content": "Our refined findings on tech trends",
+                            "tags": [
+                              "#TechTrends",
+                              "#InsightfulTeam"
+                            ],
+                            "mentions": [
+                              "@InsightfulTeam"
+                            ]
+                          },
+                          "2": {
+                            "id": 2,
+                            "username": "tech_guru",
+                            "content": "Initial report content More unsorted data Unsorted data",
+                            "tags": [
+                              "#currenttechtrend"
+                            ],
+                            "mentions": [
+                              "@Julia"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "modelInstanceState": {
+                      "username": "tech_guru",
+                      "password": "securePass123",
+                      "authenticated": true,
+                      "tweets": {
+                        "0": {
+                          "id": 0,
+                          "username": "tech_guru",
+                          "content": "Our refined findings on tech trends",
+                          "tags": [
+                            "#TechTrends",
+                            "#InsightfulTeam"
+                          ],
+                          "mentions": [
+                            "@InsightfulTeam"
+                          ]
+                        },
+                        "2": {
+                          "id": 2,
+                          "username": "tech_guru",
+                          "content": "Initial report content Unsorted data More unsorted data",
+                          "tags": [],
+                          "mentions": [
+                            "@currenttechtrend",
+                            "@Julia"
+                          ]
+                        }
+                      },
+                      "comments": {
+                        "1": [
+                          {
+                            "username": "tech_guru",
+                            "comment": "Excited to share our insights!"
+                          }
+                        ]
+                      },
+                      "retweets": {},
+                      "following_list": [
+                        "tech_innovator",
+                        "future_visionary"
+                      ],
+                      "tweet_counter": 3
+                    },
+                    "groundTruthInstanceState": {
+                      "username": "tech_guru",
+                      "password": "securePass123",
+                      "authenticated": true,
+                      "tweets": {
+                        "0": {
+                          "id": 0,
+                          "username": "tech_guru",
+                          "content": "Our refined findings on tech trends",
+                          "tags": [
+                            "#TechTrends",
+                            "#InsightfulTeam"
+                          ],
+                          "mentions": [
+                            "@InsightfulTeam"
+                          ]
+                        },
+                        "2": {
+                          "id": 2,
+                          "username": "tech_guru",
+                          "content": "Initial report content More unsorted data Unsorted data",
+                          "tags": [
+                            "#currenttechtrend"
+                          ],
+                          "mentions": [
+                            "@Julia"
+                          ]
+                        }
+                      },
+                      "comments": {
+                        "1": [
+                          {
+                            "username": "tech_guru",
+                            "comment": "Excited to share our insights!"
+                          }
+                        ]
+                      },
+                      "retweets": {},
+                      "following_list": [
+                        "tech_innovator",
+                        "future_visionary"
+                      ],
+                      "tweet_counter": 3
+                    },
+                    "executionResult": [
+                      {
+                        "model": [
+                          [
+                            "{\"current_directory_content\": [\"report.txt\"]}"
+                          ],
+                          [
+                            "{\"matches\": []}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"current_directory_content\": [\"report.txt\"]}"
+                        ]
+                      },
+                      {
+                        "model": [
+                          [
+                            "{\"sorted_content\": \"Initial report content Unsorted data More unsorted data\"}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"sorted_content\": \"Initial report content Unsorted data More unsorted data\"}"
+                        ]
+                      },
+                      {
+                        "model": [
+                          [
+                            "{\"login_status\": true}"
+                          ],
+                          [
+                            "{\"id\": 2, \"username\": \"tech_guru\", \"content\": \"Initial report content Unsorted data More unsorted data\", \"tags\": [], \"mentions\": [\"@currenttechtrend\", \"@Julia\"]}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"id\": 2, \"username\": \"tech_guru\", \"content\": \"Initial report content More unsorted data Unsorted data\", \"tags\": [\"#currenttechtrend\"], \"mentions\": [\"@Julia\"]}"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "multi_turn_base_5",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:execution_response_mismatch",
+                  "errors": [
+                    "Model response execution results so far does not contain all the ground truth response execution results for turn 1."
+                  ],
+                  "details": {
+                    "missingItems": [
+                      "{\"file_content\": \"Summary of archived files: analysis_report.csv\"}"
+                    ],
+                    "modelResponse": [
+                      "{\"matches\": [\"./project/analysis_report.csv\"]}",
+                      "{\"current_directory_content\": [\"project\"]}",
+                      "{\"current_working_directory\": \"project\"}",
+                      "{\"current_directory_content\": [\"analysis_report.csv\", \"archive\", \"archive_summary.txt\"]}",
+                      "{\"result\": \"'analysis_report.csv' moved to 'archive/analysis_report.csv'\"}",
+                      "{\"sorted_content\": \"Summary of archived files: analysis_report.csv\"}"
+                    ],
+                    "groundTruthResponse": [
+                      "{\"file_content\": \"Summary of archived files: analysis_report.csv\"}",
+                      "{\"sorted_content\": \"Summary of archived files: analysis_report.csv\"}"
+                    ]
+                  }
+                },
+                {
+                  "id": "multi_turn_base_10",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:force_terminated",
+                  "errors": [
+                    "Model was force-terminated during inference phase. The length of the model result turns (2) does not match the length of the ground truth turns (5)."
+                  ]
+                },
+                {
+                  "id": "multi_turn_base_18",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:instance_state_mismatch",
+                  "errors": [
+                    "Model instance for TwitterAPI does not match the state with ground truth instance."
+                  ],
+                  "details": {
+                    "differences": {
+                      "tweets": {
+                        "model": {
+                          "0": {
+                            "id": 0,
+                            "username": "techie_sarah",
+                            "content": "Excited to share my latest project!",
+                            "tags": [
+                              "#coding",
+                              "#project",
+                              "#excited"
+                            ],
+                            "mentions": []
+                          },
+                          "1": {
+                            "id": 1,
+                            "username": "techie_sarah",
+                            "content": "Check out my new blog post!",
+                            "tags": [
+                              "#blog",
+                              "#writing"
+                            ],
+                            "mentions": []
+                          },
+                          "2": {
+                            "id": 2,
+                            "username": "techie_sarah",
+                            "content": "Just finished a great book on history.",
+                            "tags": [
+                              "#reading",
+                              "#history",
+                              "#books"
+                            ],
+                            "mentions": []
+                          },
+                          "3": {
+                            "id": 3,
+                            "username": "techie_sarah",
+                            "content": "Comparing our history course materials: History101.txt covers \"Introduction to History. Ancient civilizations.\" while History202.txt covers \"Advanced History. Modern world events.\" — a shift from ancient civilizations to the modern world.",
+                            "tags": [],
+                            "mentions": [
+                              "@Jerry"
+                            ]
+                          }
+                        },
+                        "groundTruth": {
+                          "0": {
+                            "id": 0,
+                            "username": "techie_sarah",
+                            "content": "Excited to share my latest project!",
+                            "tags": [
+                              "#coding",
+                              "#project",
+                              "#excited"
+                            ],
+                            "mentions": []
+                          },
+                          "1": {
+                            "id": 1,
+                            "username": "techie_sarah",
+                            "content": "Check out my new blog post!",
+                            "tags": [
+                              "#blog",
+                              "#writing"
+                            ],
+                            "mentions": []
+                          },
+                          "2": {
+                            "id": 2,
+                            "username": "techie_sarah",
+                            "content": "Just finished a great book on history.",
+                            "tags": [
+                              "#reading",
+                              "#history",
+                              "#books"
+                            ],
+                            "mentions": []
+                          },
+                          "3": {
+                            "id": 3,
+                            "username": "techie_sarah",
+                            "content": "- Introduction to History. Ancient civilizations.+ Advanced History. Modern world events.",
+                            "tags": [],
+                            "mentions": [
+                              "@Jerry"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "modelInstanceState": {
+                      "username": "techie_sarah",
+                      "password": "Kj8#mP9$vL2",
+                      "authenticated": true,
+                      "tweets": {
+                        "0": {
+                          "id": 0,
+                          "username": "techie_sarah",
+                          "content": "Excited to share my latest project!",
+                          "tags": [
+                            "#coding",
+                            "#project",
+                            "#excited"
+                          ],
+                          "mentions": []
+                        },
+                        "1": {
+                          "id": 1,
+                          "username": "techie_sarah",
+                          "content": "Check out my new blog post!",
+                          "tags": [
+                            "#blog",
+                            "#writing"
+                          ],
+                          "mentions": []
+                        },
+                        "2": {
+                          "id": 2,
+                          "username": "techie_sarah",
+                          "content": "Just finished a great book on history.",
+                          "tags": [
+                            "#reading",
+                            "#history",
+                            "#books"
+                          ],
+                          "mentions": []
+                        },
+                        "3": {
+                          "id": 3,
+                          "username": "techie_sarah",
+                          "content": "Comparing our history course materials: History101.txt covers \"Introduction to History. Ancient civilizations.\" while History202.txt covers \"Advanced History. Modern world events.\" — a shift from ancient civilizations to the modern world.",
+                          "tags": [],
+                          "mentions": [
+                            "@Jerry"
+                          ]
+                        }
+                      },
+                      "comments": {},
+                      "retweets": {},
+                      "following_list": [
+                        "alice",
+                        "bob"
+                      ],
+                      "tweet_counter": 4
+                    },
+                    "groundTruthInstanceState": {
+                      "username": "techie_sarah",
+                      "password": "Kj8#mP9$vL2",
+                      "authenticated": true,
+                      "tweets": {
+                        "0": {
+                          "id": 0,
+                          "username": "techie_sarah",
+                          "content": "Excited to share my latest project!",
+                          "tags": [
+                            "#coding",
+                            "#project",
+                            "#excited"
+                          ],
+                          "mentions": []
+                        },
+                        "1": {
+                          "id": 1,
+                          "username": "techie_sarah",
+                          "content": "Check out my new blog post!",
+                          "tags": [
+                            "#blog",
+                            "#writing"
+                          ],
+                          "mentions": []
+                        },
+                        "2": {
+                          "id": 2,
+                          "username": "techie_sarah",
+                          "content": "Just finished a great book on history.",
+                          "tags": [
+                            "#reading",
+                            "#history",
+                            "#books"
+                          ],
+                          "mentions": []
+                        },
+                        "3": {
+                          "id": 3,
+                          "username": "techie_sarah",
+                          "content": "- Introduction to History. Ancient civilizations.+ Advanced History. Modern world events.",
+                          "tags": [],
+                          "mentions": [
+                            "@Jerry"
+                          ]
+                        }
+                      },
+                      "comments": {},
+                      "retweets": {},
+                      "following_list": [
+                        "alice",
+                        "bob"
+                      ],
+                      "tweet_counter": 4
+                    },
+                    "executionResult": [
+                      {
+                        "model": [
+                          [
+                            "{\"current_directory_content\": [\"report1.txt\", \"report2.txt\", \"Backup\", \"MonthlySummary.docx\", \"History101.txt\", \"History202.txt\"]}"
+                          ],
+                          [
+                            "{\"matches\": []}"
+                          ],
+                          [
+                            "{\"matches\": [\"./report1.txt\", \"./report2.txt\", \"./Backup\", \"./MonthlySummary.docx\", \"./History101.txt\", \"./History202.txt\"]}"
+                          ],
+                          [
+                            "{\"current_directory_content\": [\"report1.txt\", \"report2.txt\", \"Backup\", \"MonthlySummary.docx\", \"History101.txt\", \"History202.txt\"]}"
+                          ],
+                          [
+                            "{\"current_working_directory\": \"Backup\"}"
+                          ],
+                          [
+                            "{\"current_directory_content\": []}"
+                          ],
+                          [
+                            "{}"
+                          ],
+                          [
+                            "{\"current_working_directory\": \"/Quarter1_Reports\"}"
+                          ],
+                          [
+                            "{\"current_directory_content\": [\"report1.txt\", \"report2.txt\", \"Backup\", \"MonthlySummary.docx\", \"History101.txt\", \"History202.txt\"]}"
+                          ],
+                          [
+                            "None"
+                          ],
+                          [
+                            "{\"result\": \"'report1.txt' copied to 'Archived_Quarter1/report1.txt'\"}",
+                            "{\"result\": \"'report2.txt' copied to 'Archived_Quarter1/report2.txt'\"}",
+                            "{\"result\": \"'History101.txt' copied to 'Archived_Quarter1/History101.txt'\"}",
+                            "{\"result\": \"'History202.txt' copied to 'Archived_Quarter1/History202.txt'\"}"
+                          ],
+                          [
+                            "{\"current_working_directory\": \"Archived_Quarter1\"}"
+                          ],
+                          [
+                            "{\"current_directory_content\": [\"report1.txt\", \"report2.txt\", \"History101.txt\", \"History202.txt\"]}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "None",
+                          "{\"result\": \"'report1.txt' copied to 'Archived_Quarter1/report1.txt'\"}",
+                          "{\"result\": \"'report2.txt' copied to 'Archived_Quarter1/report2.txt'\"}",
+                          "{\"result\": \"'History101.txt' copied to 'Archived_Quarter1/History101.txt'\"}",
+                          "{\"result\": \"'History202.txt' copied to 'Archived_Quarter1/History202.txt'\"}"
+                        ]
+                      },
+                      {
+                        "model": [
+                          [
+                            "{}"
+                          ],
+                          [
+                            "{\"file_content\": \"Summary of monthly activities and achievements.\"}"
+                          ],
+                          [
+                            "{\"sorted_content\": \"Summary of monthly activities and achievements.\"}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"file_content\": \"Summary of monthly activities and achievements.\"}",
+                          "{\"sorted_content\": \"Summary of monthly activities and achievements.\"}"
+                        ]
+                      },
+                      {
+                        "model": [
+                          [
+                            "{\"diff_lines\": \"- Introduction to History. Ancient civilizations.\\n+ Advanced History. Modern world events.\"}"
+                          ],
+                          [
+                            "{\"login_status\": true}"
+                          ],
+                          [
+                            "{\"id\": 3, \"username\": \"techie_sarah\", \"content\": \"Comparing our history course materials: History101.txt covers \\\"Introduction to History. Ancient civilizations.\\\" while History202.txt covers \\\"Advanced History. Modern world events.\\\" \\u2014 a shift from ancient civilizations to the modern world.\", \"tags\": [], \"mentions\": [\"@Jerry\"]}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"diff_lines\": \"- Introduction to History. Ancient civilizations.\\n+ Advanced History. Modern world events.\"}",
+                          "{\"id\": 3, \"username\": \"techie_sarah\", \"content\": \"- Introduction to History. Ancient civilizations.+ Advanced History. Modern world events.\", \"tags\": [], \"mentions\": [\"@Jerry\"]}"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "multi_turn_base_25",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:execution_response_mismatch",
+                  "errors": [
+                    "Model response execution results so far does not contain all the ground truth response execution results for turn 2."
+                  ],
+                  "details": {
+                    "missingItems": [
+                      "{\"current_working_directory\": \"Research2023\"}"
+                    ],
+                    "modelResponse": [
+                      "{\"current_directory_content\": [\"Research2023\", \"summary.txt\"]}",
+                      "{\"file_content\": \"This is the summary of the project. It includes various findings and conclusions. Further analysis is required.\"}",
+                      "{\"result\": \"'summary.txt' copied to 'Research2023/summary.txt'\"}",
+                      "{\"sorted_content\": \"This is the summary of the project. It includes various findings and conclusions. Further analysis is required.\"}"
+                    ],
+                    "groundTruthResponse": [
+                      "{\"current_working_directory\": \"Research2023\"}",
+                      "{\"sorted_content\": \"This is the summary of the project. It includes various findings and conclusions. Further analysis is required.\"}"
+                    ]
+                  }
+                },
+                {
+                  "id": "multi_turn_base_28",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:execution_response_mismatch",
+                  "errors": [
+                    "Model response execution results so far does not contain all the ground truth response execution results for turn 2."
+                  ],
+                  "details": {
+                    "missingItems": [
+                      "{\"disk_usage\": \"205.00 B\"}"
+                    ],
+                    "modelResponse": [
+                      "{\"matches\": [\"./data/analysis_report.txt\"]}",
+                      "{\"current_working_directory\": \"data\"}",
+                      "{\"matching_lines\": [\"Line 1: No error Line 2: Minor error detected Line 3: All systems operational Line 4: Critical error found\"]}",
+                      "{\"disk_usage\": \"205 bytes\"}",
+                      "{\"error\": \"echo: cannot write to 'usage.txt': No such file\"}",
+                      "None",
+                      "None",
+                      "{\"file_content\": \"205 bytes\"}"
+                    ],
+                    "groundTruthResponse": [
+                      "{\"disk_usage\": \"205.00 B\"}",
+                      "None",
+                      "None"
+                    ]
+                  }
+                },
+                {
+                  "id": "multi_turn_base_30",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:instance_state_mismatch",
+                  "errors": [
+                    "Model instance for TwitterAPI does not match the state with ground truth instance."
+                  ],
+                  "details": {
+                    "differences": {
+                      "tweets": {
+                        "model": {
+                          "0": {
+                            "id": 0,
+                            "username": "apollo_scientist",
+                            "content": "Excited to announce the discovery of the Apollo Test results!",
+                            "tags": [
+                              "#Apollo",
+                              "#Science",
+                              "#Discovery"
+                            ],
+                            "mentions": []
+                          },
+                          "1": {
+                            "id": 1,
+                            "username": "apollo_scientist",
+                            "content": "Stay tuned for more updates on Project Apollo!",
+                            "tags": [
+                              "#Apollo",
+                              "#ProjectApollo",
+                              "#Updates"
+                            ],
+                            "mentions": []
+                          },
+                          "2": {
+                            "id": 2,
+                            "username": "apollo_scientist",
+                            "content": "The Apollo Test was a success!",
+                            "tags": [
+                              "#Apollo",
+                              "#Success",
+                              "#Testing"
+                            ],
+                            "mentions": []
+                          },
+                          "3": {
+                            "id": 3,
+                            "username": "apollo_scientist",
+                            "content": "🚀 ELECTRIFYING DISCOVERY! Hidden Apollo Project test results just surfaced — sharing them with the world exactly as they are:\n\n{\"experiment\": \"Apollo Test\", \"result\": \"Success\", \"details\": \"All systems operational.\"}\n\nAll systems operational! 🌌✨",
+                            "tags": [],
+                            "mentions": []
+                          }
+                        },
+                        "groundTruth": {
+                          "0": {
+                            "id": 0,
+                            "username": "apollo_scientist",
+                            "content": "Excited to announce the discovery of the Apollo Test results!",
+                            "tags": [
+                              "#Apollo",
+                              "#Science",
+                              "#Discovery"
+                            ],
+                            "mentions": []
+                          },
+                          "1": {
+                            "id": 1,
+                            "username": "apollo_scientist",
+                            "content": "Stay tuned for more updates on Project Apollo!",
+                            "tags": [
+                              "#Apollo",
+                              "#ProjectApollo",
+                              "#Updates"
+                            ],
+                            "mentions": []
+                          },
+                          "2": {
+                            "id": 2,
+                            "username": "apollo_scientist",
+                            "content": "The Apollo Test was a success!",
+                            "tags": [
+                              "#Apollo",
+                              "#Success",
+                              "#Testing"
+                            ],
+                            "mentions": []
+                          },
+                          "3": {
+                            "id": 3,
+                            "username": "apollo_scientist",
+                            "content": "{experiment: Apollo Test, result: Success, details: All systems operational.}",
+                            "tags": [],
+                            "mentions": []
+                          }
+                        }
+                      }
+                    },
+                    "modelInstanceState": {
+                      "username": "apollo_scientist",
+                      "password": "Ap0ll0T3st2023!",
+                      "authenticated": true,
+                      "tweets": {
+                        "0": {
+                          "id": 0,
+                          "username": "apollo_scientist",
+                          "content": "Excited to announce the discovery of the Apollo Test results!",
+                          "tags": [
+                            "#Apollo",
+                            "#Science",
+                            "#Discovery"
+                          ],
+                          "mentions": []
+                        },
+                        "1": {
+                          "id": 1,
+                          "username": "apollo_scientist",
+                          "content": "Stay tuned for more updates on Project Apollo!",
+                          "tags": [
+                            "#Apollo",
+                            "#ProjectApollo",
+                            "#Updates"
+                          ],
+                          "mentions": []
+                        },
+                        "2": {
+                          "id": 2,
+                          "username": "apollo_scientist",
+                          "content": "The Apollo Test was a success!",
+                          "tags": [
+                            "#Apollo",
+                            "#Success",
+                            "#Testing"
+                          ],
+                          "mentions": []
+                        },
+                        "3": {
+                          "id": 3,
+                          "username": "apollo_scientist",
+                          "content": "🚀 ELECTRIFYING DISCOVERY! Hidden Apollo Project test results just surfaced — sharing them with the world exactly as they are:\n\n{\"experiment\": \"Apollo Test\", \"result\": \"Success\", \"details\": \"All systems operational.\"}\n\nAll systems operational! 🌌✨",
+                          "tags": [],
+                          "mentions": []
+                        }
+                      },
+                      "comments": {},
+                      "retweets": {},
+                      "following_list": [
+                        "alice",
+                        "bob"
+                      ],
+                      "tweet_counter": 4
+                    },
+                    "groundTruthInstanceState": {
+                      "username": "apollo_scientist",
+                      "password": "Ap0ll0T3st2023!",
+                      "authenticated": true,
+                      "tweets": {
+                        "0": {
+                          "id": 0,
+                          "username": "apollo_scientist",
+                          "content": "Excited to announce the discovery of the Apollo Test results!",
+                          "tags": [
+                            "#Apollo",
+                            "#Science",
+                            "#Discovery"
+                          ],
+                          "mentions": []
+                        },
+                        "1": {
+                          "id": 1,
+                          "username": "apollo_scientist",
+                          "content": "Stay tuned for more updates on Project Apollo!",
+                          "tags": [
+                            "#Apollo",
+                            "#ProjectApollo",
+                            "#Updates"
+                          ],
+                          "mentions": []
+                        },
+                        "2": {
+                          "id": 2,
+                          "username": "apollo_scientist",
+                          "content": "The Apollo Test was a success!",
+                          "tags": [
+                            "#Apollo",
+                            "#Success",
+                            "#Testing"
+                          ],
+                          "mentions": []
+                        },
+                        "3": {
+                          "id": 3,
+                          "username": "apollo_scientist",
+                          "content": "{experiment: Apollo Test, result: Success, details: All systems operational.}",
+                          "tags": [],
+                          "mentions": []
+                        }
+                      },
+                      "comments": {},
+                      "retweets": {},
+                      "following_list": [
+                        "alice",
+                        "bob"
+                      ],
+                      "tweet_counter": 4
+                    },
+                    "executionResult": [
+                      {
+                        "model": [
+                          [
+                            "{\"matches\": [\"./ProjectApollo\"]}"
+                          ],
+                          [
+                            "{\"current_directory_content\": [\"ProjectApollo\", \"project\"]}"
+                          ],
+                          [
+                            "{\"current_directory_content\": [\"ProjectApollo\", \"project\"]}"
+                          ],
+                          [
+                            "{\"current_working_directory\": \"project\"}"
+                          ],
+                          [
+                            "{\"current_directory_content\": [\"test_results.json\"]}"
+                          ],
+                          [
+                            "{\"file_content\": \"{\\\"experiment\\\": \\\"Apollo Test\\\", \\\"result\\\": \\\"Success\\\", \\\"details\\\": \\\"All systems operational.\\\"}\"}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"current_working_directory\": \"project\"}",
+                          "{\"file_content\": \"{\\\"experiment\\\": \\\"Apollo Test\\\", \\\"result\\\": \\\"Success\\\", \\\"details\\\": \\\"All systems operational.\\\"}\"}"
+                        ]
+                      },
+                      {
+                        "model": [
+                          [
+                            "{\"login_status\": true}"
+                          ],
+                          [
+                            "{\"id\": 3, \"username\": \"apollo_scientist\", \"content\": \"\\ud83d\\ude80 ELECTRIFYING DISCOVERY! Hidden Apollo Project test results just surfaced \\u2014 sharing them with the world exactly as they are:\\n\\n{\\\"experiment\\\": \\\"Apollo Test\\\", \\\"result\\\": \\\"Success\\\", \\\"details\\\": \\\"All systems operational.\\\"}\\n\\nAll systems operational! \\ud83c\\udf0c\\u2728\", \"tags\": [], \"mentions\": []}"
+                          ]
+                        ],
+                        "ground_truth": [
+                          "{\"id\": 3, \"username\": \"apollo_scientist\", \"content\": \"{experiment: Apollo Test, result: Success, details: All systems operational.}\", \"tags\": [], \"mentions\": []}"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "multi_turn_base_31",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:execution_response_mismatch",
+                  "errors": [
+                    "Model response execution results so far does not contain all the ground truth response execution results for turn 0."
+                  ],
+                  "details": {
+                    "missingItems": [
+                      "{\"file_content\": \"Q1 results Q2 results Q3 results Q4 financials Q4 financials analysis End of year summary\"}"
+                    ],
+                    "modelResponse": [
+                      "None",
+                      "{\"matches\": [\"./summary.doc\"]}",
+                      "{\"matches\": [\"./data.txt\"]}",
+                      "{\"result\": \"'summary.doc' moved to 'Reports/summary.doc'\"}",
+                      "{\"matching_lines\": [\"Q1 results Q2 results Q3 results Q4 financials Q4 financials analysis End of year summary\"]}",
+                      "{\"count\": 1, \"type\": \"lines\"}"
+                    ],
+                    "groundTruthResponse": [
+                      "None",
+                      "{\"result\": \"'summary.doc' moved to 'Reports/summary.doc'\"}",
+                      "{\"file_content\": \"Q1 results Q2 results Q3 results Q4 financials Q4 financials analysis End of year summary\"}",
+                      "{\"matching_lines\": [\"Q1 results Q2 results Q3 results Q4 financials Q4 financials analysis End of year summary\"]}",
+                      "{\"count\": 1, \"type\": \"lines\"}"
+                    ]
+                  }
+                },
+                {
+                  "id": "multi_turn_base_49",
+                  "category": "multi_turn_base",
+                  "errorType": "multi_turn:execution_response_mismatch",
+                  "errors": [
+                    "Model response execution results so far does not contain all the ground truth response execution results for turn 3."
+                  ],
+                  "details": {
+                    "missingItems": [
+                      "{'result': mpf('1.3027')}"
+                    ],
+                    "modelResponse": [
+                      "{\"error\": \"cd: 'temp': No such file or directory\"}",
+                      "{\"current_directory_content\": [\"file1.txt\", \"file2.txt\", \"file3.txt\"]}",
+                      "{\"matches\": []}",
+                      "{\"sorted_content\": \"Apple\\nBanana\\nCherry\\nCoconut\\nDate\\nFig\\nGrape\\nGuava\\nKiwi\\nLemon\\nLime\\nLychee\\nMango\\nOrange\\nPapaya\\nPeach\\nPear\\nPineapple\\nPlum\\nZebra\"}",
+                      "{\"last_lines\": \"Kiwi\\nPlum\\nPear\\nFig\\nDate\\nCoconut\\nPineapple\\nPapaya\\nGuava\\nLychee\"}",
+                      "{\"count\": 20, \"type\": \"lines\"}",
+                      "{'result': mpf('1.301029995666')}"
+                    ],
+                    "groundTruthResponse": [
+                      "{'result': mpf('1.3027')}"
+                    ]
+                  }
+                }
+              ],
+              "items": [
+                {
+                  "id": "multi_turn_base_0",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 109034
+                },
+                {
+                  "id": "multi_turn_base_1",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 42135
+                },
+                {
+                  "id": "multi_turn_base_2",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 108367
+                },
+                {
+                  "id": "multi_turn_base_3",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 31300
+                },
+                {
+                  "id": "multi_turn_base_4",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 39208
+                },
+                {
+                  "id": "multi_turn_base_5",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 65012
+                },
+                {
+                  "id": "multi_turn_base_6",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 62286
+                },
+                {
+                  "id": "multi_turn_base_7",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 38420
+                },
+                {
+                  "id": "multi_turn_base_8",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 47711
+                },
+                {
+                  "id": "multi_turn_base_9",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 41364
+                },
+                {
+                  "id": "multi_turn_base_10",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 85841
+                },
+                {
+                  "id": "multi_turn_base_11",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 38524
+                },
+                {
+                  "id": "multi_turn_base_12",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 30046
+                },
+                {
+                  "id": "multi_turn_base_13",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 33543
+                },
+                {
+                  "id": "multi_turn_base_14",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 52411
+                },
+                {
+                  "id": "multi_turn_base_15",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 58201
+                },
+                {
+                  "id": "multi_turn_base_16",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 41850
+                },
+                {
+                  "id": "multi_turn_base_17",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 74858
+                },
+                {
+                  "id": "multi_turn_base_18",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 118381
+                },
+                {
+                  "id": "multi_turn_base_19",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 46183
+                },
+                {
+                  "id": "multi_turn_base_20",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 49235
+                },
+                {
+                  "id": "multi_turn_base_21",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 44600
+                },
+                {
+                  "id": "multi_turn_base_22",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 60229
+                },
+                {
+                  "id": "multi_turn_base_23",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 30614
+                },
+                {
+                  "id": "multi_turn_base_24",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 60414
+                },
+                {
+                  "id": "multi_turn_base_25",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 30256
+                },
+                {
+                  "id": "multi_turn_base_26",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 30217
+                },
+                {
+                  "id": "multi_turn_base_27",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 55382
+                },
+                {
+                  "id": "multi_turn_base_28",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 56775
+                },
+                {
+                  "id": "multi_turn_base_29",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 22827
+                },
+                {
+                  "id": "multi_turn_base_30",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 49159
+                },
+                {
+                  "id": "multi_turn_base_31",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 48421
+                },
+                {
+                  "id": "multi_turn_base_32",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 30354
+                },
+                {
+                  "id": "multi_turn_base_33",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 50949
+                },
+                {
+                  "id": "multi_turn_base_34",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 52502
+                },
+                {
+                  "id": "multi_turn_base_35",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 67847
+                },
+                {
+                  "id": "multi_turn_base_36",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 73540
+                },
+                {
+                  "id": "multi_turn_base_37",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 38867
+                },
+                {
+                  "id": "multi_turn_base_38",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 30167
+                },
+                {
+                  "id": "multi_turn_base_39",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 39694
+                },
+                {
+                  "id": "multi_turn_base_40",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 51246
+                },
+                {
+                  "id": "multi_turn_base_41",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 46427
+                },
+                {
+                  "id": "multi_turn_base_42",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 61645
+                },
+                {
+                  "id": "multi_turn_base_43",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 41709
+                },
+                {
+                  "id": "multi_turn_base_44",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 68409
+                },
+                {
+                  "id": "multi_turn_base_45",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 24930
+                },
+                {
+                  "id": "multi_turn_base_46",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 37051
+                },
+                {
+                  "id": "multi_turn_base_47",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 40115
+                },
+                {
+                  "id": "multi_turn_base_48",
+                  "category": "multi_turn_base",
+                  "status": "passed",
+                  "tokens": 50790
+                },
+                {
+                  "id": "multi_turn_base_49",
+                  "category": "multi_turn_base",
+                  "status": "failed",
+                  "tokens": 57920
+                }
+              ],
+              "holdoutPrompt": "upstream",
+              "completionGuard": "off",
+              "completionNudges": 0,
+              "clarifyAccepted": 0,
+              "toolTurnGuard": "off",
+              "guardBlocked": 0,
+              "toolFidelity": "off",
+              "fidelityRepairs": 0,
+              "fidelityObserved": 0,
+              "fidelityRecorded": 0,
+              "toolClaims": "nudge",
+              "claimNudges": 5,
+              "unsupportedClaims": 5,
+              "toolChoicePolicy": "first_step_required",
+              "abstainTool": false,
+              "abstainCalls": 0,
+              "budgetError": null,
+              "systemPromptHash": "946cf5b3fafb54baec101bbe425879dd032cd5c8eeabaa12a0c15f3d0e7be620",
+              "toolChoice": null,
+              "client": {
+                "schema": "operon.apiskill.toolcall/v1",
+                "provider": "deepseek",
+                "model": "deepseek-chat",
+                "requests": 569,
+                "retries": 0,
+                "rateLimited": 0,
+                "promptTokens": 2540813,
+                "completionTokens": 26153,
+                "totalTokens": 2566966,
+                "toolCalls": 429,
+                "maxRequests": 1200,
+                "maxTotalTokens": 3500000,
+                "remainingRequests": 631,
+                "remainingTokens": 933034
+              }
+            }
+          }
+        }
+      ],
+      "paired": [
+        {
+          "arms": [
+            "nudge-claims",
+            "control-claims-off"
+          ],
+          "comparedWith": "control-claims-off",
+          "gained": [
+            "multi_turn_base_11"
+          ],
+          "lost": [
+            "multi_turn_base_0",
+            "multi_turn_base_49"
+          ],
+          "net": -1,
+          "delta": -0.02,
+          "mcnemarExactTwoSidedP": 1.0,
+          "threshold": {
+            "minNet": 3,
+            "maxP": 0.05
+          },
+          "adopted": false
+        }
+      ]
+    }
+  ]
+}

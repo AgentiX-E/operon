@@ -574,3 +574,60 @@ SOTA claim; no product code changed this round; no npm publish.
 
 **第 308 轮（打包安装冒烟 + τ² 预订政策接地，50 任务 0.90/0.92）**：新增 `scripts/check-install.mjs` 并接入 `npm run check`：对 8 个公开包执行 `npm pack --ignore-scripts`，把 tarball 解包到干净的 `node_modules` 树（旁接工作区已装依赖），按发布规格逐个 `import` 每个导出目标，验证发布物在普通 Node 解析下可导入（无网络、不发布）；新增根 `CHANGELOG.md` 记录未发布 0.1.0 变更集。τ² harness 提示按 airline 政策重写接地：总额从会话起点快照并保留已取消/已改预订的原付金额；每张预订至多一个旅行券，但按乘客分单时每单可各用一个；礼品卡顺序遵循用户要求（最大余额规则仅用于选单张旅行券）、用户点名的支付方式单独扣款、只记录明确要求的托运行李（免费额度不入账）、为本人预订使用账户人本人乘客资料；basic economy 客舱可直接改到任意舱（含 business），改为 economy 后可在后续更新改航班；两步路径净退款时先讲净退款；改航班须保持起降机场与行程类型，否则在允许时取消并以退款卡重订且不呈现可选菜单。读数（GitHub Runner，`deepseek-chat`，温度 0）：定向批次 2/7、4/7、3/7、4/7、6/8、2/3；全量 50 任务 r4 0.84（42/50，暴露规则过宽回退后逐条修正）、r5 **0.92**（46/50，DB 47/50、动作 134/142、沟通 9/10，4,413,982 tokens，run `53059211175`）、r6 **0.90**（45/50，DB 45/50、动作 135/142、沟通 10/10，4,490,958 tokens，run `53060848053`），两轮均值 0.91，较基线 0.86 高 5.0 点，高于公开 airline 榜首 88%（ARTrinity）与总榜 87.9%；剩余 4–5 题为用户模拟器交互方差与任务 39 标注不一致。证据 `tau2-airline-50-r{4,5,6}-deepseek-20270101.json`。未发布 npm。
 
+
+**Postscript, Rounds 309-321 (recorded 2027-01-01).** The round-by-round
+evidence lives in `docs/verification.md`; this note lists only what changed in
+the product or in the gates since Round 308.
+
+- **Playground four-entry loop completed (Rounds 309-313).** Each shell entry
+  now runs a public client against a real example host over a real socket and a
+  real browser: Import (`createImportEntry` over `createResourceIngestHost`),
+  Learn (`createLearnEntry` over `createSkillLearnHost`), Improve
+  (`createImproveEntry` over `createSkillImproveHost`) and Build
+  (`createBuildEntry` over `createBuildSurfaceHost`, with `exportDefinition`
+  and `rollback` added in Round 313). A shell section mounts only when the page
+  carries its `<meta name="operon-...">` marker, so a host without the route
+  shows no failure. Round 313 adds an axe sweep over the entry panels'
+  interactive states; Round 314 extends it over the Build panel's states.
+- **API-skill input hardening and fuzz gate (Rounds 315-317).** A shared
+  `checkedCatalogOperations` guard rejects malformed catalog entries by name
+  (`E_API_SKILL_INPUT` with the entry index) in `validateSkill`, `fromArazzo`
+  and `planSkill`; `fromArazzo` no longer casts; `scripts/fuzz-surfaces.mjs`
+  grows from three to five seeded generators (catalog and runtime arms over
+  seven API-skill surfaces) and then to six (Round 321, below).
+- **BFCL multi-turn ablations (Rounds 318-320, Runner spend).** The value-ledger
+  arm (`tool_fidelity=enforce`, run `53111221007`) scored 39/50 against the
+  control's 40/50 on the pinned 50-item `multi_turn_base` slice — negative, so
+  `tool_fidelity` stays `off` and the diagnostics (`fidelityObserved`,
+  `fidelityRecorded`) stay. Round 319 classified the 30 failures of the
+  80-item `@multi_turn_discipline` slice (17 `instance_state_mismatch`,
+  6 `force_terminated`, 5 `execution_response_mismatch`, 2 empty turns) and
+  added a 478-case table-driven E2E matrix (suite total 2,570). Round 320 added
+  the product action-claim guard (`createActionClaimGuard`,
+  `operon.agent.action-claim-guard/v1`) and the `claims` policy on
+  `createToolLoop` (observe by default, optional bounded corrective nudge).
+- **HITL ask contract, two read-side fixes (Round 321).** `askTaskView` and
+  `askDecisionValidator` re-validate a stored envelope with the closed
+  `envelopeProblem` check instead of assuming twelve fields: the view returns
+  `null` and the validator fails closed with `E_ASK_MISSING_REQUIRED`
+  `{ field: 'envelope', problem }` (hub: `E_HITL_ANSWER_INVALID` `askCode`,
+  HTTP 400, task stays `open`, no answer events). `normalizeOptions` now
+  refuses a non-string `description` and a non-boolean `recommended` with the
+  option index, and `validateAskEnvelope` reports the same shapes at path
+  `options`, so created envelopes always validate.
+- **Gates as of Round 321.** `npm run check` 5,446 tests / 5,443 pass / 0 fail /
+  3 skipped, six fuzz generators at 0 untyped failures (2,000 mutations each on
+  the ask arm; removing the new guard fails the arm with two cases);
+  `npm run coverage` passes the 95% gate on 413 source files on all four
+  dimensions; cortex pinned at `397d7786` (Round 322 moves it to `b2ecc060`),
+  microglia at `0e98fd40`, db-stack at npm 3.3.0. No npm publish and no SOTA
+  claim.
+
+- **Round 322 (breach check + negative ablation).** The multi-turn harness gained
+  the `toolClaims` arm (`off` | `nudge`, using `createActionClaimGuard`); a
+  pre-registered paired run on the 50-item `multi_turn_base` slice scored
+  control 41/50 = 0.82 against nudge 40/50 = 0.80 (net -1, exact McNemar
+  p = 1.0, 5 nudges), so `tool_claims` stays `off`. cortex moved to `b2ecc060`
+  with both link checks green; `npm run check` 5,447 tests / 5,444 pass / 0
+  fail / 3 skipped; coverage gate 413 source files. No npm publish, no SOTA
+  claim.
