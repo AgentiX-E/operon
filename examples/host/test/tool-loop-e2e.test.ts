@@ -133,6 +133,7 @@ test('a host runs a model tool turn through the product loop with real HTTP tran
     assert.deepEqual(executed, [{ id: 'call_1', name: 'get_weather', arguments: { city: 'Paris' } }]);
     assert.deepEqual(loop.stats(), {
       runs: 1, requests: 2, toolCalls: 1, rounds: 1, blocked: 0, invalid: 0, failed: 0, repaired: 0,
+      claimNudges: 0, unsupportedClaims: 0,
     });
 
     assert.equal(llm.requests.length, 2);

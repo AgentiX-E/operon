@@ -916,3 +916,19 @@ the documented roots and refuse every other reference with
 scores, ascending id tie-breaks and non-increasing order; and
 `normalizeObservabilityQuery` returns the closed port shape or `null`, refusing
 unknown/repeated keys, malformed tokens and format-plus-pagination mixes.
+
+**Round 320 note.** `operon-runtime/agent` exports `createActionClaimGuard`,
+`ACTION_CLAIM_GUARD_SCHEMA` and `ACTION_CLAIM_VERDICT_CODES`. A guard is built
+from a non-empty closed list of tool names and is a pure bookkeeper:
+`observe(tool, ok)` counts an observation and only `ok === true` lets a
+successful call support a claim; `inspect(content)` returns a frozen report
+with `code` (`all_supported`, `unsupported`, `no_claims`), `claims`,
+`supported`, `unsupported` and a single `nudge` sentence for the first
+unsupported claim; `stats()` and `reset()` mirror the other deterministic
+guards. `createToolLoop` takes `claims: boolean | { nudge?: boolean;
+maxNudges?: number }`: `true` (default) audits final answers without changing
+the transcript, `{ nudge: true }` injects at most `maxNudges` (default 1,
+allowed 0..5) corrective user messages and continues the loop, and `false`
+disables the audit. A claim is only supported by a tool that actually
+executed successfully in the same run; invalid, blocked and failed calls never
+support one, and a run without resolvable tool names performs no audit.

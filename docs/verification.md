@@ -1785,3 +1785,56 @@ stays at `0e98fd40`; db-stack stays npm 3.3.0.
 
 **Verification.** `npm run check` 5,425 tests / 5,422 pass / 0 fail / 3
 skipped; `npm run coverage` 412 source files at >=95% on every dimension.
+
+## Round 320: action-claim audit for final answers and the tool-loop `claims` policy
+
+**Question.** A model can finish a tool session with prose that reports an
+action no call backs ("I have archived the report", "Done - the message has
+been sent."). Round 319 classified the multi-turn failures into value
+conventions and missing or extra calls, so the loop needs a deterministic,
+provider-free way to audit a final answer against the calls that actually
+succeeded, and an opt-in corrective nudge for hosts that want it.
+
+**Product module (`packages/runtime/src/agent/action-claims.ts`).**
+`createActionClaimGuard({ tools })` is a pure synchronous bookkeeper exported
+from `operon-runtime/agent` with `ACTION_CLAIM_GUARD_SCHEMA` and
+`ACTION_CLAIM_VERDICT_CODES` (`all_supported`, `unsupported`, `no_claims`):
+
+| step | rule |
+|---|---|
+| tool tokenisation | tool names split on camel case, snake case, kebab, dots and digits; tokens of three or more ASCII letters own a verb (`send_message`, `sendMessage`, `messages.send`, `v2_send` all own `send`) |
+| inflection | closed 60-entry irregular past/participle table plus regular forms with e-drop (`archived`), consonant-y (`notified`), single-syllable short doubling (`stopped`, `planned`, `opened` keeps one n), default `-ed` (`posted`) |
+| clause filter | split on sentence punctuation and newlines; a clause is skipped when it is a question, carries a negation, a deontic/future modal, or a conditional (`if`) |
+| completion context | the clause must carry a completion or first-person marker (`i`, `we`, `'ve`, `done`, `completed`, `finished`, `successfully`, `already`, `just`, `has been`, `have been`) |
+| verb position | the matched past/participle form must start the clause or follow an auxiliary, first-person pronoun or common adverb, so a noun-adjacent participle ("the updated file") is not a claim |
+| ownership | iterating tool names in sorted order, the first owner of a surface form wins, so the reported tool is stable across hosts |
+| outcome | `inspect(content)` returns frozen `claims`/`supported`/`unsupported` records, a code and one `nudge` sentence for the first unsupported claim; `observe(tool, ok)` supports a claim only when `ok === true`, so failed, blocked or invalid calls never back one |
+
+**Tool-loop wiring (`packages/runtime/src/agent/tool-loop.ts`).** New `claims`
+option: `true` (default) observes every final answer and counts
+`unsupportedClaims` without changing the transcript; `{ nudge: true,
+maxNudges?: 1..5 }` feeds the nudge back as one user message and continues the
+loop, bounded by `maxNudges` (0 or `nudge: false` keeps observe-only); `false`
+disables the audit. Tool names come from descriptors (`string`, `{ name }`,
+`{ type: 'function', function: { name } }`); a run whose descriptors carry no
+name skips the audit. `ToolLoopRunResult` and `ToolLoopStats` gain
+`claimNudges` and `unsupportedClaims`.
+
+**Tests.** `packages/runtime/test/agent/action-claims.test.ts` (14 cases:
+option and observation validation, unsupported/supported reports, failure wake,
+question/negation/modal/conditional filters, completion-marker and participle
+filters, clause-initial verb, regular inflection table, 18 irregular forms,
+tool-name tokenisation, shared verb determinism, mixed clauses, stats and
+reset) and five new cases in `packages/runtime/test/agent/tool-loop.test.ts`
+(option validation, default observe-only, single nudge and accepted
+correction, `maxNudges: 0`, successful versus failed execution, disabled and
+unnamed-tool runs); the exact `stats()` assertions in `tool-loop.test.ts` and
+`examples/host/test/tool-loop-e2e.test.ts` now include the two new fields.
+`action-claims.ts` reaches 100% lines, branches and functions.
+
+**Verification.** `npm run check` 5,444 tests / 5,441 pass / 0 fail / 3
+skipped (5,425 before this round); `npm run coverage` passes the 95% gate on
+413 source files (412 before). No benchmark run this round (zero LLM spend);
+cortex stays at `397d7786`, microglia at `0e98fd40`, db-stack npm 3.3.0;
+operon has 0 open issues, 0 open PRs and 0 open security alerts; operon-docs
+keeps issues #6-#9 open for their tracked acceptance work.

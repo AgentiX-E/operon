@@ -1,11 +1,12 @@
 // Product tool-turn loop: one user turn of a model-driven tool session.
 //
-// The four deterministic policies that live beside this file only become
+// The five deterministic policies that live beside this file only become
 // useful when one loop applies them together: the turn policy chooses the
 // first request's `tool_choice`, the turn guard refuses an identical repeat,
-// the value ledger repairs a re-quoted tool value before dispatch, and the
-// finalize policy reserves the last round for a tool-free final answer. This
-// module is that loop. It owns no transport, no clock and no provider: the
+// the value ledger repairs a re-quoted tool value before dispatch, the
+// action-claim audit checks a final answer against the calls that succeeded,
+// and the finalize policy reserves the last round for a tool-free final
+// answer. This module is that loop. It owns no transport, no clock and no provider: the
 // host supplies `complete` (a model call) and `execute` (a tool call), and
 // every policy stays a pure function of the conversation so a replay of the
 // same completions and tool outcomes reproduces the same transcript.
@@ -25,6 +26,8 @@ import { AGENT_TOOL_TURN_GUIDANCE, createToolTurnGuard } from './tool-turn.js';
 import type { ToolTurnGuard } from './tool-turn.js';
 import { createToolValueLedger } from './tool-fidelity.js';
 import type { ToolValueLedger } from './tool-fidelity.js';
+import { createActionClaimGuard } from './action-claims.js';
+import type { ActionClaimGuard } from './action-claims.js';
 import { safeAttributeCode } from '../observability/attributes.js';
 import { isObservability } from '../observability/emit.js';
 import type { Observability, ObservabilityIds } from '../observability/emit.js';
@@ -109,6 +112,12 @@ export interface ToolLoopOptions {
   readonly guard?: boolean | { readonly repeatableTools?: readonly string[] };
   /** Value ledger; `true` (default) enables it. */
   readonly fidelity?: boolean | { readonly minLength?: number };
+  /**
+   * Action-claim audit; `true` (default) inspects every final answer and
+   * reports unsupported completion claims without changing the transcript.
+   * `{ nudge: true }` feeds the corrective sentence back once per run.
+   */
+  readonly claims?: boolean | { readonly nudge?: boolean; readonly maxNudges?: number };
   /** `append` (default) adds `AGENT_TOOL_TURN_GUIDANCE` to the system message. */
   readonly guidance?: 'append' | 'none';
   readonly observability?: Observability | null;
@@ -137,6 +146,10 @@ export interface ToolLoopRunResult {
   readonly invalid: number;
   readonly failed: number;
   readonly repaired: number;
+  /** Corrective nudges injected for unsupported action claims. */
+  readonly claimNudges: number;
+  /** Completion claims in final answers that no successful call backed. */
+  readonly unsupportedClaims: number;
   readonly endedBy: ToolLoopEnding;
   readonly finishReason: string | null;
 }
@@ -150,6 +163,8 @@ export interface ToolLoopStats {
   readonly invalid: number;
   readonly failed: number;
   readonly repaired: number;
+  readonly claimNudges: number;
+  readonly unsupportedClaims: number;
 }
 
 export interface ToolLoop {
@@ -342,6 +357,49 @@ function failureOf(error: unknown): { code: string; message: string } {
   return { code, message };
 }
 
+interface ClaimsPolicy {
+  readonly nudge: boolean;
+  readonly maxNudges: number;
+}
+
+function readClaimsPolicy(value: unknown): ClaimsPolicy | null {
+  if (value === false) return null;
+  if (value === undefined || value === true) return { nudge: false, maxNudges: 0 };
+  if (!isObject(value)) fail(TOOL_LOOP_ERRORS.E_TOOL_LOOP_INPUT, 'claims must be a boolean or an options object');
+  const nudge = value.nudge;
+  if (nudge !== undefined && typeof nudge !== 'boolean') {
+    fail(TOOL_LOOP_ERRORS.E_TOOL_LOOP_INPUT, 'claims.nudge must be a boolean');
+  }
+  const rawMax = value.maxNudges;
+  let maxNudges = 1;
+  if (rawMax !== undefined) {
+    if (typeof rawMax !== 'number' || !Number.isInteger(rawMax) || rawMax < 0 || rawMax > 5) {
+      fail(TOOL_LOOP_ERRORS.E_TOOL_LOOP_INPUT, 'claims.maxNudges must be an integer between 0 and 5');
+    }
+    maxNudges = rawMax;
+  }
+  if (nudge !== true || maxNudges === 0) return { nudge: false, maxNudges: 0 };
+  return { nudge: true, maxNudges };
+}
+
+function toolNameOf(descriptor: unknown): string | null {
+  if (typeof descriptor === 'string') return descriptor.trim() === '' ? null : descriptor;
+  if (!isObject(descriptor)) return null;
+  if (typeof descriptor.name === 'string' && descriptor.name.trim() !== '') return descriptor.name;
+  const fn = descriptor.function;
+  if (isObject(fn) && typeof fn.name === 'string' && fn.name.trim() !== '') return fn.name;
+  return null;
+}
+
+function readToolNames(tools: readonly unknown[]): string[] {
+  const names: string[] = [];
+  for (const descriptor of tools) {
+    const name = toolNameOf(descriptor);
+    if (name !== null) names.push(name);
+  }
+  return names;
+}
+
 export function createToolLoop(options: ToolLoopOptions): ToolLoop {
   if (!isObject(options)) fail(TOOL_LOOP_ERRORS.E_TOOL_LOOP_INPUT, 'tool loop needs an options object');
   const record = options as unknown as Record<string, unknown>;
@@ -354,6 +412,7 @@ export function createToolLoop(options: ToolLoopOptions): ToolLoop {
   const turnPolicy = readTurnPolicy(record.turnPolicy);
   const guard = readGuardOption(record.guard);
   const ledger = readLedgerOption(record.fidelity);
+  const claimsPolicy = readClaimsPolicy(record.claims);
   const guidance = readGuidance(record.guidance);
   const rawObservability = record.observability ?? null;
   if (rawObservability !== null && !isObservability(rawObservability)) {
@@ -361,7 +420,10 @@ export function createToolLoop(options: ToolLoopOptions): ToolLoop {
   }
   const obs = rawObservability as Observability | null;
   const ids = (record.ids ?? {}) as ObservabilityIds;
-  const totals = { runs: 0, requests: 0, toolCalls: 0, rounds: 0, blocked: 0, invalid: 0, failed: 0, repaired: 0 };
+  const totals = {
+    runs: 0, requests: 0, toolCalls: 0, rounds: 0, blocked: 0, invalid: 0, failed: 0, repaired: 0,
+    claimNudges: 0, unsupportedClaims: 0,
+  };
 
   async function run(input: ToolLoopRunInput): Promise<ToolLoopRunResult> {
     if (!isObject(input)) fail(TOOL_LOOP_ERRORS.E_TOOL_LOOP_INPUT, 'tool loop input must be an object');
@@ -372,6 +434,9 @@ export function createToolLoop(options: ToolLoopOptions): ToolLoop {
     const working: ToolLoopMessage[] = input.messages.map((message, index) => readMessage(message, index));
     if (guidance === 'append') appendGuidance(working);
     totals.runs += 1;
+    const toolNames = readToolNames(runTools);
+    const claimGuard: ActionClaimGuard | null = claimsPolicy === null || toolNames.length === 0
+      ? null : createActionClaimGuard({ tools: toolNames });
 
     let executedRounds = 0;
     let steps = 0;
@@ -380,6 +445,8 @@ export function createToolLoop(options: ToolLoopOptions): ToolLoop {
     let invalid = 0;
     let failed = 0;
     let repaired = 0;
+    let claimNudges = 0;
+    let unsupportedClaims = 0;
     let answer = '';
     let finishReason: string | null = null;
     let endedBy: ToolLoopEnding = 'answer';
@@ -405,7 +472,19 @@ export function createToolLoop(options: ToolLoopOptions): ToolLoop {
         break;
       }
       if (completion.calls.length === 0) {
-        answer = completion.content;
+        const answerText = completion.content;
+        if (claimGuard !== null) {
+          const report = claimGuard.inspect(answerText);
+          unsupportedClaims += report.unsupported.length;
+          if (claimsPolicy !== null && claimsPolicy.nudge && report.nudge !== null
+            && claimNudges < claimsPolicy.maxNudges) {
+            claimNudges += 1;
+            working.push({ role: 'assistant', content: answerText });
+            working.push({ role: 'user', content: report.nudge });
+            continue;
+          }
+        }
+        answer = answerText;
         endedBy = answer.trim().length === 0 ? 'empty' : 'answer';
         working.push({ role: 'assistant', content: answer });
         break;
@@ -480,6 +559,7 @@ export function createToolLoop(options: ToolLoopOptions): ToolLoop {
           failure = failureOf(error);
         }
         if (guard !== null) guard.record({ tool: call.name, args }, { ok });
+        if (claimGuard !== null) claimGuard.observe(call.name, ok);
         if (ok && ledger !== null) ledger.observe(value);
         if (!ok) failed += 1;
         working.push({
@@ -510,6 +590,8 @@ export function createToolLoop(options: ToolLoopOptions): ToolLoop {
       invalid,
       failed,
       repaired,
+      claimNudges,
+      unsupportedClaims,
       endedBy,
       finishReason,
     });
@@ -520,6 +602,8 @@ export function createToolLoop(options: ToolLoopOptions): ToolLoop {
     totals.invalid += invalid;
     totals.failed += failed;
     totals.repaired += repaired;
+    totals.claimNudges += claimNudges;
+    totals.unsupportedClaims += unsupportedClaims;
     return result;
   }
 

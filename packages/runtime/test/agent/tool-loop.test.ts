@@ -155,6 +155,7 @@ test('tool loop validates completions and answers a plain question', async () =>
   ]);
   assert.deepEqual(loop.stats(), {
     runs: 1, requests: 1, toolCalls: 0, rounds: 0, blocked: 0, invalid: 0, failed: 0, repaired: 0,
+    claimNudges: 0, unsupportedClaims: 0,
   });
 });
 
@@ -588,6 +589,7 @@ test('tool loop accumulates stats across runs and accepts per-run tool overrides
   assert.deepEqual(script.requests[2]!.tools, override);
   assert.deepEqual(loop.stats(), {
     runs: 2, requests: 3, toolCalls: 1, rounds: 1, blocked: 0, invalid: 0, failed: 0, repaired: 0,
+    claimNudges: 0, unsupportedClaims: 0,
   });
   assert.equal(Object.isFrozen(loop.stats()), true);
 });
@@ -621,4 +623,119 @@ test('tool loop propagates completer failures and accepts frozen input messages'
   assert.equal(result.answer, 'ok');
   assert.equal(script.requests[0]!.messages[1]!.toolCalls?.[0]!.id, 'c0');
   assert.equal(script.requests[0]!.messages[2]!.toolCallId, 'c0');
+});
+
+// ── Action-claim audit ───────────────────────────────────────────────────
+
+test('tool loop validates the claims option', () => {
+  const base = { complete: () => ({ content: 'ok' }), execute: echo, limits: { maxSteps: 3 } };
+  loopError(() => createToolLoop({ ...base, claims: 'yes' } as never));
+  loopError(() => createToolLoop({ ...base, claims: { nudge: 'yes' } } as never));
+  loopError(() => createToolLoop({ ...base, claims: { maxNudges: -1 } } as never));
+  loopError(() => createToolLoop({ ...base, claims: { maxNudges: 9 } } as never));
+  loopError(() => createToolLoop({ ...base, claims: { maxNudges: 1.5 } } as never));
+  loopError(() => createToolLoop({ ...base, claims: { maxNudges: '2' } } as never));
+  const observeOnly = createToolLoop({ ...base, guidance: 'none', claims: { nudge: false, maxNudges: 2 } });
+  assert.equal(observeOnly.schema, TOOL_LOOP_SCHEMA);
+  const noNudge = createToolLoop({ ...base, guidance: 'none', claims: { maxNudges: 3 } });
+  assert.equal(noNudge.schema, TOOL_LOOP_SCHEMA);
+});
+
+test('tool loop audits final answers by default without changing the transcript', async () => {
+  const script = scripted([{ content: 'I have sent the message.' }]);
+  const loop = createToolLoop({
+    complete: script.complete, execute: echo, limits: { maxSteps: 3 }, guidance: 'none',
+    guard: false, fidelity: false,
+    tools: [{ type: 'function', function: { name: 'send_message' } }, { name: 'other' }, 'send_mail', 7],
+  });
+  const result = await loop.run({ messages: [{ role: 'user', content: 'send it' }] });
+  assert.equal(result.claimNudges, 0);
+  assert.equal(result.unsupportedClaims, 1);
+  assert.equal(result.endedBy, 'answer');
+  assert.equal(result.steps, 1);
+  assert.equal(script.requests.length, 1);
+  assert.equal(loop.stats().unsupportedClaims, 1);
+  assert.equal(loop.stats().claimNudges, 0);
+});
+
+test('tool loop nudges once on an unsupported claim and accepts the corrected answer', async () => {
+  const script = scripted([
+    { content: 'Done — the report has been archived.' },
+    { content: 'I could not archive the report because archiving is unavailable.' },
+  ]);
+  const loop = createToolLoop({
+    complete: script.complete, execute: echo, limits: { maxSteps: 4 }, guidance: 'none',
+    guard: false, fidelity: false, claims: { nudge: true },
+    tools: [{ name: 'archive_report' }],
+  });
+  const result = await loop.run({ messages: [{ role: 'user', content: 'archive it' }] });
+  assert.equal(result.claimNudges, 1);
+  assert.equal(result.unsupportedClaims, 1);
+  assert.equal(result.steps, 2);
+  assert.equal(result.endedBy, 'answer');
+  assert.equal(script.requests.length, 2);
+  const nudged = script.requests[1]!.messages;
+  assert.equal(nudged[nudged.length - 1]!.role, 'user');
+  assert.match(nudged[nudged.length - 1]!.content, /archive_report/);
+  assert.equal(result.messages[1]!.content, 'Done — the report has been archived.');
+  assert.equal(result.messages[2]!.role, 'user');
+});
+
+test('tool loop respects maxNudges zero while still observing claims', async () => {
+  const script = scripted([{ content: 'I archived the report.' }]);
+  const loop = createToolLoop({
+    complete: script.complete, execute: echo, limits: { maxSteps: 3 }, guidance: 'none',
+    guard: false, fidelity: false, claims: { nudge: true, maxNudges: 0 }, tools: ['archive_report'],
+  });
+  const result = await loop.run({ messages: [{ role: 'user', content: 'go' }] });
+  assert.equal(result.claimNudges, 0);
+  assert.equal(result.unsupportedClaims, 1);
+  assert.equal(result.steps, 1);
+});
+
+test('tool loop supports claims backed by a successful call and not by a failed one', async () => {
+  const okScript = scripted([
+    { calls: [call('c1', 'send_message', { text: 'hi' })], content: '' },
+    { content: 'I have sent the message.' },
+  ]);
+  const okLoop = createToolLoop({
+    complete: okScript.complete, execute: echo, limits: { maxSteps: 4 }, guidance: 'none',
+    guard: false, fidelity: false, claims: { nudge: true }, tools: [{ name: 'send_message' }],
+  });
+  const okResult = await okLoop.run({ messages: [{ role: 'user', content: 'send' }] });
+  assert.equal(okResult.unsupportedClaims, 0);
+  assert.equal(okResult.claimNudges, 0);
+
+  const badScript = scripted([
+    { calls: [call('c1', 'send_message', { text: 'hi' })], content: '' },
+    { content: 'I have sent the message.' },
+    { content: 'The send failed.' },
+  ]);
+  const badLoop = createToolLoop({
+    complete: badScript.complete, execute: () => { throw new Error('smtp down'); }, limits: { maxSteps: 4 },
+    guidance: 'none', guard: false, fidelity: false, claims: { nudge: true }, tools: [{ name: 'send_message' }],
+  });
+  const badResult = await badLoop.run({ messages: [{ role: 'user', content: 'send' }] });
+  assert.equal(badResult.unsupportedClaims, 1);
+  assert.equal(badResult.claimNudges, 1);
+  assert.equal(badResult.failed, 1);
+});
+
+test('tool loop skips the claim audit when disabled or when no tool name is resolvable', async () => {
+  const script = scripted([{ content: 'I have sent the message.' }]);
+  const disabled = createToolLoop({
+    complete: script.complete, execute: echo, limits: { maxSteps: 3 }, guidance: 'none',
+    guard: false, fidelity: false, claims: false, tools: [{ name: 'send_message' }],
+  });
+  const a = await disabled.run({ messages: [{ role: 'user', content: 'go' }] });
+  assert.equal(a.unsupportedClaims, 0);
+
+  const bare = scripted([{ content: 'I have sent the message.' }]);
+  const noTools = createToolLoop({
+    complete: bare.complete, execute: echo, limits: { maxSteps: 3 }, guidance: 'none',
+    guard: false, fidelity: false, tools: [' ', { function: 5 }, { unknown: true }],
+  });
+  const b = await noTools.run({ messages: [{ role: 'user', content: 'go' }] });
+  assert.equal(b.unsupportedClaims, 0);
+  assert.equal(b.claimNudges, 0);
 });
