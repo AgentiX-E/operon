@@ -69,6 +69,18 @@ export interface RecordedShellRequest {
   headers: IncomingHttpHeaders;
 }
 
+export interface ShellEntryRequest {
+  method: string | undefined;
+  path: string;
+  query: Record<string, string>;
+  body: unknown;
+}
+
+export interface ShellEntryReply {
+  status: number;
+  body: unknown;
+}
+
 export interface ShellServer {
   url: string;
   requests: RecordedShellRequest[];
@@ -81,10 +93,15 @@ export interface ShellServer {
  * Serve the shell and its package sources over a real socket and route every
  * /gateway/* path through the real gateway (the same Gateway.handle the
  * node:http adapter calls). The shell page is booted with a server-rendered
- * session handle, as a host would render it.
+ * session handle, as a host would render it. An optional `entries` handler
+ * answers the product-entry routes (`/skills/*`) with the host's own reply.
  */
-export async function startShellServer(input: { gateway: GatewayLike; bootSession: string }): Promise<ShellServer> {
-  const { gateway, bootSession } = input;
+export async function startShellServer(input: {
+  gateway: GatewayLike;
+  bootSession: string;
+  entries?: (request: ShellEntryRequest) => ShellEntryReply | null;
+}): Promise<ShellServer> {
+  const { gateway, bootSession, entries } = input;
   const requests: RecordedShellRequest[] = [];
   let blocked = false;
   let blockedCount = 0;
@@ -115,6 +132,26 @@ export async function startShellServer(input: { gateway: GatewayLike; bootSessio
       res.end(JSON.stringify(result.body));
       return;
     }
+    if (entries && (pathname === '/skills' || pathname.startsWith('/skills/'))) {
+      let body: unknown = null;
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk as Buffer);
+        const raw = Buffer.concat(chunks).toString('utf8');
+        body = raw.length > 0 ? (JSON.parse(raw) as unknown) : null;
+      }
+      const reply = entries({
+        method: req.method,
+        path: pathname,
+        query: Object.fromEntries(url.searchParams),
+        body,
+      });
+      if (reply !== null) {
+        res.writeHead(reply.status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(reply.body));
+        return;
+      }
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { 'content-type': 'text/plain' });
       res.end('GET only');
@@ -135,12 +172,18 @@ export async function startShellServer(input: { gateway: GatewayLike; bootSessio
     }
     if (pathname === `/${shellIndex}`) {
       const html = readFileSync(file, 'utf8');
-      const injected = url.searchParams.get('anonymous') === '1'
+      let injected = url.searchParams.get('anonymous') === '1'
         ? html
         : html.replace(
           '<meta name="operon-session" content="">',
           `<meta name="operon-session" content="${bootSession}">`,
         );
+      if (entries) {
+        injected = injected.replace(
+          '<meta name="operon-import" content="">',
+          '<meta name="operon-import" content="resources">',
+        );
+      }
       res.writeHead(200, { 'content-type': MIME['.html'] });
       res.end(injected);
       return;

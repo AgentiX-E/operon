@@ -29,6 +29,7 @@ import {
 } from '../../packages/playground/dist/index.js';
 import { mountTree } from './mount.mjs';
 import { LABELS } from './labels.mjs';
+import { createImportPanel } from './import-panel.mjs';
 
 const RECONNECT_MS = 400;
 const TYPE_AHEAD_MS = 500;
@@ -139,6 +140,16 @@ async function start() {
   const observabilityHost = document.createElement('div');
   observabilityHost.setAttribute('data-shell', 'observability');
   root.append(barHost, panelHost, observabilityHost);
+  // A host that offers the import surface advertises it in the page meta; the
+  // panel is mounted only then, so a host without the route shows no failure.
+  const importMeta = document.querySelector('meta[name="operon-import"]');
+  if (importMeta !== null && (importMeta.getAttribute('content') ?? '').length > 0) {
+    root.append(createImportPanel({
+      doc: document,
+      transport,
+      reportError: (error, fallback) => renderAlert(error?.code ?? 'E_PLAYGROUND_ENTRY', error?.message ?? fallback),
+    }));
+  }
 
   // The observability panel polls the gateway's read-only snapshot. A refused
   // or unwired snapshot shows the named error code in the panel instead of

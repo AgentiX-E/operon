@@ -1106,3 +1106,84 @@ misses are user-simulator interaction variance and one annotated cancellation
 inconsistency (task 39) rather than missing product capabilities. No npm
 publish.
 
+
+## Round 309: Playground Import entry against a real host and RESTBench readings
+
+**Product (Playground UX + real host wiring).** The shell's Import section runs
+the public `createImportEntry` client end to end against a real host over a
+real socket and a real browser. `examples/host/src/resource-ingest.ts`
+(`createResourceIngestHost`, exported from the example host) answers
+`GET /skills/resources`, `POST /skills/resources:ingest` and
+`GET /skills/wiki?path=` with the five-key envelope:
+
+- ingest maps the import kind (`doc`, `video`, `code`, `ops`) onto the product
+  extractor kind, runs `skills.ingest`, derives the candidate with
+  `candidateFromResource` and evaluates `evaluateGates` in the closed order
+  safety → executability → completeness → lift; each gate is returned as
+  `{gate, passed, code?}`, followed by extractor status/count (the chosen kind
+  `done`, the other three `pending`) and the optional sandbox record;
+- an accepted candidate is recorded as a wiki node carrying the resource digest,
+  the source URI and no aliases; a refused candidate never enters the wiki;
+- options (the URI-keyed resource map, the allowed-op registry, the held-out
+  comparison and an optional `S0..S4` sandbox record) are validated once at
+  construction; malformed requests and unknown routes answer `E_HOST_INPUT`
+  (404 for routes).
+
+`examples/shell/import-panel.mjs` mounts the labelled Import section only when
+the page carries `<meta name="operon-import" content="...">`, so a host without
+the route shows no failure. The panel lists the host's resources, posts the
+selected `{uri, kind}`, renders each extractor row, each candidate with its
+accepted flag, refusal code and gate rows in order, lists the wiki nodes and
+publishes a `data-import-done` run counter. `packages/playground/test/shell-harness.ts`
+accepts an optional `entries` handler for `/skills/*`; the new Chromium E2E
+`packages/playground/test/import-shell.test.ts` selects and imports three
+resources: an accepted document shows four passed gates and one wiki node; an unsafe document stops at safety
+(`E_SKILL_UNSAFE`, one gate row); a code resource stops at completeness
+(`E_SKILL_INCOMPLETE`, safety and executability passed); the refused imports
+leave the wiki list unchanged.
+`examples/host/test/resource-ingest.test.ts` covers construction validation,
+the accepted path (including no duplicate node and prefix lookup), refusing
+gates (safety, executability, lift) and malformed/unknown requests (4 cases).
+`docs/architecture.md`, `docs/user-guide.md` and `CHANGELOG.md` are updated.
+No product package changed; no test or evaluation logic lives in a product
+package.
+
+**RESTBench (GitHub Runner, `deepseek-chat`, temperature 0).** The `restbench`
+job of `benchmark.yml` pins the public RestGPT files by SHA-256 and runs the
+deterministic baseline plus a budgeted model arm. Deterministic baseline:
+TMDB exactShape 4/100 (sequenceF1 0.1817), Spotify 5/57 (0.3211) — this is the
+no-model product composer. Small model arm (10 tasks per dataset, run
+`53063653559`): TMDB exactShape 8/10 (F1 0.9657, judge 10/10), Spotify 6/10
+(F1 0.8807, judge 8/10), 40 requests / 113,889 tokens, 0 retries, 0
+rate-limited. Full model arm (`llm_limit=100`, run `53064469174`, report
+`restbench-llm-157-deepseek-20270101.json`, SHA-256 `f7bc8157…`): TMDB
+exactShape **77/100** (0.77, sequenceF1 0.9217, judge correct **98/100**),
+Spotify **34/57** (0.5965, sequenceF1 0.8590, judge correct **54/57**),
+157/157 judged, 314 requests / 935,534 tokens (budget 360 / 1,800,000), 0
+retries, 0 rate-limited. Reports `restbench-deterministic-20270101.json`
+(`c5bf45a6…`) and `restbench-llm-10-deepseek-20270101.json` (`fbf31997…`) are
+archived beside it. The judge is this harness's own one-verdict protocol
+(predicted vs gold paths, with its stated reasons), so it is reported as a
+separate axis and does not replace the public RestBench table: the public
+best exact-path figures (RestGPT 79.0 TMDB / 74.5 Spotify; RaDAgent 84.0 /
+80.7, as tabulated publicly and read 2027-01-01) are higher than our exact
+match rate on both datasets, so no SOTA claim is made; Spotify path planning
+is the largest gap.
+
+**tau2 residual (documentation only, no code change).** Across the two full
+50-task runs of Round 308, four (r5) and five (r6) tasks scored below 1; only
+tasks 7 and 39 recur. Task 39 is an annotation inconsistency: the gold action
+sequence expects three `cancel_reservation` calls, while the agent cancels the
+two business reservations and refuses the third (an economy reservation with
+travel insurance) because the simulated customer's stated reason ("giving up
+the seat" / "change of plan") is not a covered reason and the other eligibility
+conditions also fail; this follows the policy text given to the agent. The
+other misses differ between runs (user-simulator phrasing and choice of which
+follow-up to ask), which is interaction variance of the self-hosted user
+simulator rather than a missing product capability.
+
+**Verification.** `npm run check` 4,919 tests / 4,916 pass / 0 fail / 3
+skipped; `npm run coverage` 409 source files at ≥95% on every dimension
+(`examples/host/src/resource-ingest.ts` 100.00% bytes, 100.00% lines, 98.65%
+branches, 100.00% functions 13/13). Four-host cortex memory evidence passes
+against the newly synced cortex. No npm publish; no SOTA claim.

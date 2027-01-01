@@ -776,3 +776,13 @@ certificates, gift-card order, recorded baggage, self-booking passenger
 identity, direct cabin changes on basic economy, net-refund wording and
 cancel-then-book payment continuity.
 
+
+**Round 309 note.** The example host exposes the Playground import surface as
+`createResourceIngestHost`: `GET /skills/resources` (offered resources),
+`POST /skills/resources:ingest` (`{uri, kind}` → extractor status/count, one
+candidate with `{gate, passed, code?}` rows in the closed gate order and an
+optional `S0..S4` sandbox record) and `GET /skills/wiki?path=` (accepted
+candidates as wiki nodes), all in the five-key envelope the Playground client
+validates. Kind, registry, held-out comparison and sandbox are host inputs;
+a refused or malformed request is `E_HOST_INPUT`. The shell mounts its Import
+section only when the host sets `<meta name="operon-import">`.

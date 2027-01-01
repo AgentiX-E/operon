@@ -1,0 +1,216 @@
+{
+  "schema": "operon.restbench.benchmark/v1",
+  "datasetRoot": "/home/runner/work/_temp/restbench",
+  "deterministic": {
+    "tmdb": {
+      "operations": 54,
+      "tasks": 100,
+      "compositionErrors": 1,
+      "exactTemplate": 4,
+      "exactShape": 4,
+      "exactShapeRate": 0.04,
+      "meanSequenceF1": 0.181667,
+      "avgPredictedSteps": 0.99,
+      "byGoldLength": {
+        "1": {
+          "n": 5,
+          "exactTemplate": 4,
+          "exactShape": 4,
+          "exactShapeRate": 0.8,
+          "meanSequenceF1": 0.8
+        },
+        "2": {
+          "n": 66,
+          "exactTemplate": 0,
+          "exactShape": 0,
+          "exactShapeRate": 0,
+          "meanSequenceF1": 0.16161616161616157
+        },
+        "3": {
+          "n": 27,
+          "exactTemplate": 0,
+          "exactShape": 0,
+          "exactShapeRate": 0,
+          "meanSequenceF1": 0.12962962962962962
+        },
+        "4+": {
+          "n": 2,
+          "exactTemplate": 0,
+          "exactShape": 0,
+          "exactShapeRate": 0,
+          "meanSequenceF1": 0
+        }
+      },
+      "recall": {
+        "5": {
+          "meanRecallAtK": 0.4525,
+          "allGoldAtKRate": 0.2,
+          "mrr": 0.513458
+        },
+        "10": {
+          "meanRecallAtK": 0.5225,
+          "allGoldAtKRate": 0.24,
+          "mrr": 0.513458
+        },
+        "20": {
+          "meanRecallAtK": 0.639167,
+          "allGoldAtKRate": 0.35,
+          "mrr": 0.513458
+        }
+      },
+      "retrieval": {
+        "lexical": {
+          "5": {
+            "meanRecallAtK": 0.4525,
+            "allGoldAtKRate": 0.2,
+            "mrr": 0.513458
+          },
+          "10": {
+            "meanRecallAtK": 0.5225,
+            "allGoldAtKRate": 0.24,
+            "mrr": 0.513458
+          },
+          "20": {
+            "meanRecallAtK": 0.639167,
+            "allGoldAtKRate": 0.35,
+            "mrr": 0.513458
+          }
+        },
+        "bm25": {
+          "5": {
+            "meanRecallAtK": 0.470833,
+            "allGoldAtKRate": 0.22,
+            "mrr": 0.546599
+          },
+          "10": {
+            "meanRecallAtK": 0.566667,
+            "allGoldAtKRate": 0.31,
+            "mrr": 0.546599
+          },
+          "20": {
+            "meanRecallAtK": 0.711667,
+            "allGoldAtKRate": 0.5,
+            "mrr": 0.546599
+          }
+        }
+      },
+      "singleOperation": {
+        "exactShape": 4,
+        "meanSequenceF1": 0.228333
+      },
+      "sequenceF1Delta": {
+        "mean": -0.046667,
+        "ci95": [
+          -0.083333,
+          -0.011667
+        ],
+        "p": 0.007
+      }
+    },
+    "spotify": {
+      "operations": 40,
+      "tasks": 57,
+      "compositionErrors": 0,
+      "exactTemplate": 5,
+      "exactShape": 5,
+      "exactShapeRate": 0.087719,
+      "meanSequenceF1": 0.321053,
+      "avgPredictedSteps": 1.017544,
+      "byGoldLength": {
+        "1": {
+          "n": 8,
+          "exactTemplate": 5,
+          "exactShape": 5,
+          "exactShapeRate": 0.625,
+          "meanSequenceF1": 0.625
+        },
+        "2": {
+          "n": 18,
+          "exactTemplate": 0,
+          "exactShape": 0,
+          "exactShapeRate": 0,
+          "meanSequenceF1": 0.25925925925925924
+        },
+        "3": {
+          "n": 22,
+          "exactTemplate": 0,
+          "exactShape": 0,
+          "exactShapeRate": 0,
+          "meanSequenceF1": 0.25
+        },
+        "4+": {
+          "n": 9,
+          "exactTemplate": 0,
+          "exactShape": 0,
+          "exactShapeRate": 0,
+          "meanSequenceF1": 0.34814814814814815
+        }
+      },
+      "recall": {
+        "5": {
+          "meanRecallAtK": 0.580409,
+          "allGoldAtKRate": 0.245614,
+          "mrr": 0.672682
+        },
+        "10": {
+          "meanRecallAtK": 0.802632,
+          "allGoldAtKRate": 0.508772,
+          "mrr": 0.672682
+        },
+        "20": {
+          "meanRecallAtK": 0.929825,
+          "allGoldAtKRate": 0.807018,
+          "mrr": 0.672682
+        }
+      },
+      "retrieval": {
+        "lexical": {
+          "5": {
+            "meanRecallAtK": 0.580409,
+            "allGoldAtKRate": 0.245614,
+            "mrr": 0.672682
+          },
+          "10": {
+            "meanRecallAtK": 0.802632,
+            "allGoldAtKRate": 0.508772,
+            "mrr": 0.672682
+          },
+          "20": {
+            "meanRecallAtK": 0.929825,
+            "allGoldAtKRate": 0.807018,
+            "mrr": 0.672682
+          }
+        },
+        "bm25": {
+          "5": {
+            "meanRecallAtK": 0.631579,
+            "allGoldAtKRate": 0.263158,
+            "mrr": 0.774708
+          },
+          "10": {
+            "meanRecallAtK": 0.80848,
+            "allGoldAtKRate": 0.526316,
+            "mrr": 0.774708
+          },
+          "20": {
+            "meanRecallAtK": 0.922515,
+            "allGoldAtKRate": 0.789474,
+            "mrr": 0.774708
+          }
+        }
+      },
+      "singleOperation": {
+        "exactShape": 5,
+        "meanSequenceF1": 0.297661
+      },
+      "sequenceF1Delta": {
+        "mean": 0.023392,
+        "ci95": [
+          -0.052632,
+          0.095921
+        ],
+        "p": 0.544
+      }
+    }
+  }
+}

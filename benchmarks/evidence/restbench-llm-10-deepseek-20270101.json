@@ -1,0 +1,1409 @@
+{
+  "schema": "operon.restbench.benchmark/v1",
+  "datasetRoot": "/home/runner/work/_temp/restbench",
+  "deterministic": {
+    "tmdb": {
+      "operations": 54,
+      "tasks": 100,
+      "compositionErrors": 1,
+      "exactTemplate": 4,
+      "exactShape": 4,
+      "exactShapeRate": 0.04,
+      "meanSequenceF1": 0.181667,
+      "avgPredictedSteps": 0.99,
+      "byGoldLength": {
+        "1": {
+          "n": 5,
+          "exactTemplate": 4,
+          "exactShape": 4,
+          "exactShapeRate": 0.8,
+          "meanSequenceF1": 0.8
+        },
+        "2": {
+          "n": 66,
+          "exactTemplate": 0,
+          "exactShape": 0,
+          "exactShapeRate": 0,
+          "meanSequenceF1": 0.16161616161616157
+        },
+        "3": {
+          "n": 27,
+          "exactTemplate": 0,
+          "exactShape": 0,
+          "exactShapeRate": 0,
+          "meanSequenceF1": 0.12962962962962962
+        },
+        "4+": {
+          "n": 2,
+          "exactTemplate": 0,
+          "exactShape": 0,
+          "exactShapeRate": 0,
+          "meanSequenceF1": 0
+        }
+      },
+      "recall": {
+        "5": {
+          "meanRecallAtK": 0.4525,
+          "allGoldAtKRate": 0.2,
+          "mrr": 0.513458
+        },
+        "10": {
+          "meanRecallAtK": 0.5225,
+          "allGoldAtKRate": 0.24,
+          "mrr": 0.513458
+        },
+        "20": {
+          "meanRecallAtK": 0.639167,
+          "allGoldAtKRate": 0.35,
+          "mrr": 0.513458
+        }
+      },
+      "retrieval": {
+        "lexical": {
+          "5": {
+            "meanRecallAtK": 0.4525,
+            "allGoldAtKRate": 0.2,
+            "mrr": 0.513458
+          },
+          "10": {
+            "meanRecallAtK": 0.5225,
+            "allGoldAtKRate": 0.24,
+            "mrr": 0.513458
+          },
+          "20": {
+            "meanRecallAtK": 0.639167,
+            "allGoldAtKRate": 0.35,
+            "mrr": 0.513458
+          }
+        },
+        "bm25": {
+          "5": {
+            "meanRecallAtK": 0.470833,
+            "allGoldAtKRate": 0.22,
+            "mrr": 0.546599
+          },
+          "10": {
+            "meanRecallAtK": 0.566667,
+            "allGoldAtKRate": 0.31,
+            "mrr": 0.546599
+          },
+          "20": {
+            "meanRecallAtK": 0.711667,
+            "allGoldAtKRate": 0.5,
+            "mrr": 0.546599
+          }
+        }
+      },
+      "singleOperation": {
+        "exactShape": 4,
+        "meanSequenceF1": 0.228333
+      },
+      "sequenceF1Delta": {
+        "mean": -0.046667,
+        "ci95": [
+          -0.083333,
+          -0.011667
+        ],
+        "p": 0.007
+      }
+    },
+    "spotify": {
+      "operations": 40,
+      "tasks": 57,
+      "compositionErrors": 0,
+      "exactTemplate": 5,
+      "exactShape": 5,
+      "exactShapeRate": 0.087719,
+      "meanSequenceF1": 0.321053,
+      "avgPredictedSteps": 1.017544,
+      "byGoldLength": {
+        "1": {
+          "n": 8,
+          "exactTemplate": 5,
+          "exactShape": 5,
+          "exactShapeRate": 0.625,
+          "meanSequenceF1": 0.625
+        },
+        "2": {
+          "n": 18,
+          "exactTemplate": 0,
+          "exactShape": 0,
+          "exactShapeRate": 0,
+          "meanSequenceF1": 0.25925925925925924
+        },
+        "3": {
+          "n": 22,
+          "exactTemplate": 0,
+          "exactShape": 0,
+          "exactShapeRate": 0,
+          "meanSequenceF1": 0.25
+        },
+        "4+": {
+          "n": 9,
+          "exactTemplate": 0,
+          "exactShape": 0,
+          "exactShapeRate": 0,
+          "meanSequenceF1": 0.34814814814814815
+        }
+      },
+      "recall": {
+        "5": {
+          "meanRecallAtK": 0.580409,
+          "allGoldAtKRate": 0.245614,
+          "mrr": 0.672682
+        },
+        "10": {
+          "meanRecallAtK": 0.802632,
+          "allGoldAtKRate": 0.508772,
+          "mrr": 0.672682
+        },
+        "20": {
+          "meanRecallAtK": 0.929825,
+          "allGoldAtKRate": 0.807018,
+          "mrr": 0.672682
+        }
+      },
+      "retrieval": {
+        "lexical": {
+          "5": {
+            "meanRecallAtK": 0.580409,
+            "allGoldAtKRate": 0.245614,
+            "mrr": 0.672682
+          },
+          "10": {
+            "meanRecallAtK": 0.802632,
+            "allGoldAtKRate": 0.508772,
+            "mrr": 0.672682
+          },
+          "20": {
+            "meanRecallAtK": 0.929825,
+            "allGoldAtKRate": 0.807018,
+            "mrr": 0.672682
+          }
+        },
+        "bm25": {
+          "5": {
+            "meanRecallAtK": 0.631579,
+            "allGoldAtKRate": 0.263158,
+            "mrr": 0.774708
+          },
+          "10": {
+            "meanRecallAtK": 0.80848,
+            "allGoldAtKRate": 0.526316,
+            "mrr": 0.774708
+          },
+          "20": {
+            "meanRecallAtK": 0.922515,
+            "allGoldAtKRate": 0.789474,
+            "mrr": 0.774708
+          }
+        }
+      },
+      "singleOperation": {
+        "exactShape": 5,
+        "meanSequenceF1": 0.297661
+      },
+      "sequenceF1Delta": {
+        "mean": 0.023392,
+        "ci95": [
+          -0.052632,
+          0.095921
+        ],
+        "p": 0.544
+      }
+    }
+  },
+  "llm": {
+    "status": "measured",
+    "limit": 10,
+    "maxRequests": 80,
+    "maxTotalTokens": 500000,
+    "budget": {
+      "maxTokensPerCall": 900,
+      "timeoutMs": 45000,
+      "temperature": 0,
+      "responseFormat": true,
+      "maxRepairRounds": 2,
+      "maxRetries": 4,
+      "baseDelayMs": 250,
+      "maxDelayMs": 8000
+    },
+    "stats": {
+      "schema": "operon.apiskill.chat/v1",
+      "provider": "deepseek",
+      "model": "deepseek-chat",
+      "requests": 40,
+      "retries": 0,
+      "rateLimited": 0,
+      "promptTokens": 107541,
+      "completionTokens": 6348,
+      "totalTokens": 113889,
+      "maxRequests": 80,
+      "maxTotalTokens": 500000,
+      "remainingRequests": 40,
+      "remainingTokens": 386111
+    },
+    "arms": {
+      "tmdb": {
+        "n": 10,
+        "plannerAccepted": 10,
+        "plannerFallback": 0,
+        "plannerRepaired": 0,
+        "plannerReflected": 0,
+        "plannerRepairRounds": 0,
+        "errorCodes": [],
+        "errorMessages": [],
+        "deterministic": {
+          "exactTemplate": 0,
+          "exactShape": 0,
+          "exactShapeRate": 0,
+          "meanSequenceF1": 0.2,
+          "avgPredictedSteps": 1,
+          "byGoldLength": {
+            "2": {
+              "n": 8,
+              "exactTemplate": 0,
+              "exactShape": 0,
+              "exactShapeRate": 0,
+              "meanSequenceF1": 0.25
+            },
+            "3": {
+              "n": 2,
+              "exactTemplate": 0,
+              "exactShape": 0,
+              "exactShapeRate": 0,
+              "meanSequenceF1": 0
+            }
+          }
+        },
+        "llmOnly": {
+          "exactTemplate": 8,
+          "exactShape": 8,
+          "exactShapeRate": 0.8,
+          "meanSequenceF1": 0.965714,
+          "avgPredictedSteps": 2.4,
+          "byGoldLength": {
+            "2": {
+              "n": 8,
+              "exactTemplate": 7,
+              "exactShape": 7,
+              "exactShapeRate": 0.875,
+              "meanSequenceF1": 0.975
+            },
+            "3": {
+              "n": 2,
+              "exactTemplate": 1,
+              "exactShape": 1,
+              "exactShapeRate": 0.5,
+              "meanSequenceF1": 0.9285714285714286
+            }
+          }
+        },
+        "hybrid": {
+          "exactTemplate": 8,
+          "exactShape": 8,
+          "exactShapeRate": 0.8,
+          "meanSequenceF1": 0.965714,
+          "avgPredictedSteps": 2.4,
+          "byGoldLength": {
+            "2": {
+              "n": 8,
+              "exactTemplate": 7,
+              "exactShape": 7,
+              "exactShapeRate": 0.875,
+              "meanSequenceF1": 0.975
+            },
+            "3": {
+              "n": 2,
+              "exactTemplate": 1,
+              "exactShape": 1,
+              "exactShapeRate": 0.5,
+              "meanSequenceF1": 0.9285714285714286
+            }
+          }
+        },
+        "llm": {
+          "exactTemplate": 8,
+          "exactShape": 8,
+          "exactShapeRate": 0.8,
+          "meanSequenceF1": 0.965714,
+          "avgPredictedSteps": 2.4,
+          "byGoldLength": {
+            "2": {
+              "n": 8,
+              "exactTemplate": 7,
+              "exactShape": 7,
+              "exactShapeRate": 0.875,
+              "meanSequenceF1": 0.975
+            },
+            "3": {
+              "n": 2,
+              "exactTemplate": 1,
+              "exactShape": 1,
+              "exactShapeRate": 0.5,
+              "meanSequenceF1": 0.9285714285714286
+            }
+          }
+        },
+        "deltaMean": 0.765714,
+        "deltaCi": [
+          0.58,
+          0.931476
+        ],
+        "p": 0,
+        "hybridDelta": {
+          "mean": 0.765714,
+          "ci95": [
+            0.58,
+            0.931476
+          ],
+          "p": 0
+        },
+        "llmOnlyDelta": {
+          "mean": 0.765714,
+          "ci95": [
+            0.58,
+            0.931476
+          ],
+          "p": 0
+        },
+        "judge": {
+          "total": 10,
+          "judged": 10,
+          "correct": 10,
+          "rate": 1,
+          "judgedRate": 1
+        },
+        "judgeLlmOnly": {
+          "total": 10,
+          "judged": 10,
+          "correct": 10,
+          "rate": 1,
+          "judgedRate": 1
+        },
+        "taskDetails": [
+          {
+            "id": "1",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/search/person"
+              },
+              {
+                "method": "GET",
+                "path": "/person/{}/movie_credits"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/search/person"
+              },
+              {
+                "method": "GET",
+                "path": "/person/{}/movie_credits"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "GET",
+                "path": "/discover/movie"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "Both paths search for the person then fetch their movie credits, which yields the count of directed movies."
+            }
+          },
+          {
+            "id": "2",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/search/movie"
+              },
+              {
+                "method": "GET",
+                "path": "/movie/{}/credits"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/search/movie"
+              },
+              {
+                "method": "GET",
+                "path": "/movie/{}/credits"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "GET",
+                "path": "/movie/latest"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "Both paths search for the movie then fetch its credits to identify the lead actor, matching outcome and side effects."
+            }
+          },
+          {
+            "id": "3",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/movie/top_rated"
+              },
+              {
+                "method": "GET",
+                "path": "/movie/{}/credits"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/movie/top_rated"
+              },
+              {
+                "method": "GET",
+                "path": "/movie/{}/credits"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "GET",
+                "path": "/movie/top_rated"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "Both paths fetch the top-rated movies list, then retrieve credits for the top movie to identify the director."
+            }
+          },
+          {
+            "id": "4",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/search/collection"
+              },
+              {
+                "method": "GET",
+                "path": "/collection/{}/images"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/search/collection"
+              },
+              {
+                "method": "GET",
+                "path": "/collection/{}/images"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "GET",
+                "path": "/collection/{}/images"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "The predicted path matches the reference path exactly, retrieving the collection via search and then fetching its images, achieving the same goal with the same side effects."
+            }
+          },
+          {
+            "id": "5",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/search/company"
+              },
+              {
+                "method": "GET",
+                "path": "/company/{}/images"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/search/company"
+              },
+              {
+                "method": "GET",
+                "path": "/company/{}/images"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "GET",
+                "path": "/company/{}/images"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "Both paths search for the company and then fetch its images, matching the reference outcome."
+            }
+          },
+          {
+            "id": "6",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/search/movie"
+              },
+              {
+                "method": "GET",
+                "path": "/movie/{}/credits"
+              },
+              {
+                "method": "GET",
+                "path": "/person/{}/images"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/search/movie"
+              },
+              {
+                "method": "GET",
+                "path": "/movie/{}/credits"
+              },
+              {
+                "method": "GET",
+                "path": "/person/{}"
+              },
+              {
+                "method": "GET",
+                "path": "/person/{}/images"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "GET",
+                "path": "/discover/movie"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "The predicted path adds a GET /person/{} call, which is a harmless read-only extra lookup; it still retrieves the movie, its cast/credits, and the lead actor's images, achieving the same goal with no "
+            }
+          },
+          {
+            "id": "7",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/search/movie"
+              },
+              {
+                "method": "GET",
+                "path": "/movie/{}/similar"
+              },
+              {
+                "method": "GET",
+                "path": "/movie/{}/reviews"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/search/movie"
+              },
+              {
+                "method": "GET",
+                "path": "/movie/{}/similar"
+              },
+              {
+                "method": "GET",
+                "path": "/movie/{}/reviews"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "GET",
+                "path": "/discover/movie"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "The predicted path matches the reference path exactly, using the same sequence of search, similar movies, and reviews endpoints to achieve the goal."
+            }
+          },
+          {
+            "id": "8",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/search/movie"
+              },
+              {
+                "method": "GET",
+                "path": "/movie/{}/recommendations"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/search/movie"
+              },
+              {
+                "method": "GET",
+                "path": "/movie/{}/recommendations"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "GET",
+                "path": "/movie/{}/images"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "The predicted path matches the reference exactly: search for the movie, then fetch its recommendations."
+            }
+          },
+          {
+            "id": "9",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/search/person"
+              },
+              {
+                "method": "GET",
+                "path": "/person/{}/movie_credits"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/search/person"
+              },
+              {
+                "method": "GET",
+                "path": "/person/{}/movie_credits"
+              },
+              {
+                "method": "GET",
+                "path": "/movie/{}"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "GET",
+                "path": "/movie/latest"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "The predicted path includes the same search and credits calls needed to find Nolan's latest directed movie, plus an extra movie-detail lookup that doesn't change the outcome."
+            }
+          },
+          {
+            "id": "10",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/search/person"
+              },
+              {
+                "method": "GET",
+                "path": "/person/{}/movie_credits"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/search/person"
+              },
+              {
+                "method": "GET",
+                "path": "/person/{}/movie_credits"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "GET",
+                "path": "/movie/top_rated"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "Both paths search for the person then fetch their movie credits to find the highest rated directed film."
+            }
+          }
+        ]
+      },
+      "spotify": {
+        "n": 10,
+        "plannerAccepted": 10,
+        "plannerFallback": 0,
+        "plannerRepaired": 0,
+        "plannerReflected": 0,
+        "plannerRepairRounds": 0,
+        "errorCodes": [],
+        "errorMessages": [],
+        "deterministic": {
+          "exactTemplate": 0,
+          "exactShape": 0,
+          "exactShapeRate": 0,
+          "meanSequenceF1": 0.313333,
+          "avgPredictedSteps": 1,
+          "byGoldLength": {
+            "2": {
+              "n": 3,
+              "exactTemplate": 0,
+              "exactShape": 0,
+              "exactShapeRate": 0,
+              "meanSequenceF1": 0.4444444444444444
+            },
+            "3": {
+              "n": 5,
+              "exactTemplate": 0,
+              "exactShape": 0,
+              "exactShapeRate": 0,
+              "meanSequenceF1": 0.2
+            },
+            "4+": {
+              "n": 2,
+              "exactTemplate": 0,
+              "exactShape": 0,
+              "exactShapeRate": 0,
+              "meanSequenceF1": 0.4
+            }
+          }
+        },
+        "llmOnly": {
+          "exactTemplate": 6,
+          "exactShape": 6,
+          "exactShapeRate": 0.6,
+          "meanSequenceF1": 0.880714,
+          "avgPredictedSteps": 2.8,
+          "byGoldLength": {
+            "2": {
+              "n": 3,
+              "exactTemplate": 3,
+              "exactShape": 3,
+              "exactShapeRate": 1,
+              "meanSequenceF1": 1
+            },
+            "3": {
+              "n": 5,
+              "exactTemplate": 2,
+              "exactShape": 2,
+              "exactShapeRate": 0.4,
+              "meanSequenceF1": 0.8114285714285714
+            },
+            "4+": {
+              "n": 2,
+              "exactTemplate": 1,
+              "exactShape": 1,
+              "exactShapeRate": 0.5,
+              "meanSequenceF1": 0.875
+            }
+          }
+        },
+        "hybrid": {
+          "exactTemplate": 6,
+          "exactShape": 6,
+          "exactShapeRate": 0.6,
+          "meanSequenceF1": 0.880714,
+          "avgPredictedSteps": 2.8,
+          "byGoldLength": {
+            "2": {
+              "n": 3,
+              "exactTemplate": 3,
+              "exactShape": 3,
+              "exactShapeRate": 1,
+              "meanSequenceF1": 1
+            },
+            "3": {
+              "n": 5,
+              "exactTemplate": 2,
+              "exactShape": 2,
+              "exactShapeRate": 0.4,
+              "meanSequenceF1": 0.8114285714285714
+            },
+            "4+": {
+              "n": 2,
+              "exactTemplate": 1,
+              "exactShape": 1,
+              "exactShapeRate": 0.5,
+              "meanSequenceF1": 0.875
+            }
+          }
+        },
+        "llm": {
+          "exactTemplate": 6,
+          "exactShape": 6,
+          "exactShapeRate": 0.6,
+          "meanSequenceF1": 0.880714,
+          "avgPredictedSteps": 2.8,
+          "byGoldLength": {
+            "2": {
+              "n": 3,
+              "exactTemplate": 3,
+              "exactShape": 3,
+              "exactShapeRate": 1,
+              "meanSequenceF1": 1
+            },
+            "3": {
+              "n": 5,
+              "exactTemplate": 2,
+              "exactShape": 2,
+              "exactShapeRate": 0.4,
+              "meanSequenceF1": 0.8114285714285714
+            },
+            "4+": {
+              "n": 2,
+              "exactTemplate": 1,
+              "exactShape": 1,
+              "exactShapeRate": 0.5,
+              "meanSequenceF1": 0.875
+            }
+          }
+        },
+        "deltaMean": 0.567381,
+        "deltaCi": [
+          0.42903,
+          0.720012
+        ],
+        "p": 0,
+        "hybridDelta": {
+          "mean": 0.567381,
+          "ci95": [
+            0.42903,
+            0.720012
+          ],
+          "p": 0
+        },
+        "llmOnlyDelta": {
+          "mean": 0.567381,
+          "ci95": [
+            0.42903,
+            0.720012
+          ],
+          "p": 0
+        },
+        "judge": {
+          "total": 10,
+          "judged": 10,
+          "correct": 8,
+          "rate": 0.8,
+          "judgedRate": 1
+        },
+        "judgeLlmOnly": {
+          "total": 10,
+          "judged": 10,
+          "correct": 8,
+          "rate": 0.8,
+          "judgedRate": 1
+        },
+        "taskDetails": [
+          {
+            "id": "1",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/search"
+              },
+              {
+                "method": "GET",
+                "path": "/me"
+              },
+              {
+                "method": "POST",
+                "path": "/users/{}/playlists"
+              },
+              {
+                "method": "POST",
+                "path": "/playlists/{}/tracks"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/me"
+              },
+              {
+                "method": "GET",
+                "path": "/search"
+              },
+              {
+                "method": "POST",
+                "path": "/users/{}/playlists"
+              },
+              {
+                "method": "POST",
+                "path": "/playlists/{}/tracks"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "POST",
+                "path": "/playlists/{}/tracks"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "Both paths perform the same operations: fetch current user, search for Mariah Carey songs, create the playlist 'Love Mariah', and add three tracks. Only the order of the first two read-only GET calls "
+            }
+          },
+          {
+            "id": "2",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/search"
+              },
+              {
+                "method": "GET",
+                "path": "/albums/{}/tracks"
+              },
+              {
+                "method": "POST",
+                "path": "/me/player/queue"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/search"
+              },
+              {
+                "method": "GET",
+                "path": "/albums/{}/tracks"
+              },
+              {
+                "method": "POST",
+                "path": "/me/player/queue"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "POST",
+                "path": "/me/player/queue"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "The predicted path matches the reference path exactly: search for the album, fetch its tracks, then add the first track to the playback queue."
+            }
+          },
+          {
+            "id": "3",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/search"
+              },
+              {
+                "method": "GET",
+                "path": "/me/playlists"
+              },
+              {
+                "method": "POST",
+                "path": "/playlists/{}/tracks"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/search"
+              },
+              {
+                "method": "GET",
+                "path": "/me/playlists"
+              },
+              {
+                "method": "POST",
+                "path": "/playlists/{}/tracks"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "POST",
+                "path": "/playlists/{}/tracks"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "The predicted path matches the reference exactly: search for the track, list the user's playlists to find the first one, then add the track to that playlist."
+            }
+          },
+          {
+            "id": "4",
+            "gold": [
+              {
+                "method": "POST",
+                "path": "/me/player/next"
+              },
+              {
+                "method": "PUT",
+                "path": "/me/player/volume"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "POST",
+                "path": "/me/player/next"
+              },
+              {
+                "method": "PUT",
+                "path": "/me/player/volume"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "POST",
+                "path": "/me/player/next"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "The predicted path matches the reference path exactly, performing the same skip and volume-setting actions."
+            }
+          },
+          {
+            "id": "5",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/me/player/currently-playing"
+              },
+              {
+                "method": "PUT",
+                "path": "/me/tracks"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/me/player/currently-playing"
+              },
+              {
+                "method": "PUT",
+                "path": "/me/tracks"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "PUT",
+                "path": "/me/albums"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "Both paths fetch the currently playing track and save it to the user's library via PUT /me/tracks, matching outcome and side effects."
+            }
+          },
+          {
+            "id": "6",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/me/following"
+              },
+              {
+                "method": "GET",
+                "path": "/artists/{}/albums"
+              },
+              {
+                "method": "GET",
+                "path": "/albums/{}/tracks"
+              },
+              {
+                "method": "POST",
+                "path": "/me/player/queue"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/me/following"
+              },
+              {
+                "method": "GET",
+                "path": "/artists/{}/albums"
+              },
+              {
+                "method": "GET",
+                "path": "/albums/{}/tracks"
+              },
+              {
+                "method": "POST",
+                "path": "/me/player/queue"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "GET",
+                "path": "/artists/{}/albums"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "The predicted path matches the reference path exactly, performing the same sequence of calls to find the followed artist, their newest album, its first track, and append it to the player queue."
+            }
+          },
+          {
+            "id": "7",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/me/player/currently-playing"
+              },
+              {
+                "method": "GET",
+                "path": "/tracks/{}"
+              },
+              {
+                "method": "PUT",
+                "path": "/me/following"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/me/player/currently-playing"
+              },
+              {
+                "method": "PUT",
+                "path": "/me/following"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "GET",
+                "path": "/artists/{}"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "incorrect",
+              "correct": false,
+              "reason": "The predicted path skips GET /tracks/{} to resolve the currently playing song's artist ID, so it lacks the artist identifier needed for PUT /me/following and cannot reliably follow the correct artist."
+            }
+          },
+          {
+            "id": "8",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/search"
+              },
+              {
+                "method": "GET",
+                "path": "/artists/{}/albums"
+              },
+              {
+                "method": "PUT",
+                "path": "/me/player/play"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/search"
+              },
+              {
+                "method": "GET",
+                "path": "/artists/{}/albums"
+              },
+              {
+                "method": "GET",
+                "path": "/albums/{}/tracks"
+              },
+              {
+                "method": "PUT",
+                "path": "/me/player/play"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "GET",
+                "path": "/albums/{}"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "Both paths search, find Taylor Swift's newest album, and start playback; the predicted path additionally fetches album tracks to pick a song, which is a harmless extra read that still achieves the goa"
+            }
+          },
+          {
+            "id": "9",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/search"
+              },
+              {
+                "method": "PUT",
+                "path": "/me/player/play"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/search"
+              },
+              {
+                "method": "PUT",
+                "path": "/me/player/play"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "PUT",
+                "path": "/me/player/play"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "correct",
+              "correct": true,
+              "reason": "Both paths search for quiet songs and then start playback, matching the reference outcome and side effects."
+            }
+          },
+          {
+            "id": "10",
+            "gold": [
+              {
+                "method": "GET",
+                "path": "/me/player/currently-playing"
+              },
+              {
+                "method": "GET",
+                "path": "/tracks/{}"
+              },
+              {
+                "method": "PUT",
+                "path": "/me/following"
+              }
+            ],
+            "accepted": true,
+            "prediction": [
+              {
+                "method": "GET",
+                "path": "/me/player/recently-played"
+              },
+              {
+                "method": "PUT",
+                "path": "/me/following"
+              }
+            ],
+            "deterministic": [
+              {
+                "method": "GET",
+                "path": "/artists/{}"
+              }
+            ],
+            "error": null,
+            "proposal": null,
+            "judge": {
+              "judged": true,
+              "verdict": "incorrect",
+              "correct": false,
+              "reason": "The predicted path skips fetching the track to identify its artist; recently-played returns track objects with artist IDs, so it may still work, but it omits the explicit GET /tracks/{} lookup the ref"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

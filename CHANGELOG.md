@@ -33,6 +33,9 @@ already merged on `master` and verified by `npm run check`.
   and epoch-fenced promotion).
 - `playground`: dependency-free browser client for the four entries, session
   stream, AG-UI model, accessible render tree, review drafts, observability and
-  the `agent.ask` panel, with an external example DOM shell.
+  the `agent.ask` panel, with an external example DOM shell. The shell's Import
+  section drives the import entry against the example host's Resource2Skill
+  surface (`createResourceIngestHost`: resource list, `ingest` and wiki lookup)
+  and renders extractor progress, every quality gate and the wiki nodes.
 - `otel`: OpenTelemetry-compatible projection helpers, opt-in and zero-cost
   when unused.

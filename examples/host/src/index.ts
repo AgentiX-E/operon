@@ -73,3 +73,10 @@ export type {
 } from './adapters/microglia-evaluator.js';
 export { createHostEgressFetch, createHostSandboxToolkit } from './egress.js';
 export type { HostEgressOptions, HostSandboxToolkitOptions } from './egress.js';
+export {
+  RESOURCE_KINDS, createResourceIngestHost,
+} from './resource-ingest.js';
+export type {
+  ResourceIngestHost, ResourceIngestHostOptions, ResourceIngestReply, ResourceIngestRequest,
+  ResourceIngestSandbox, ResourceSource,
+} from './resource-ingest.js';
