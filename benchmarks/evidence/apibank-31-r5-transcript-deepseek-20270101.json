@@ -1,0 +1,4116 @@
+{
+  "schema": "operon.benchmark.apibank/v1",
+  "status": "completed",
+  "config": {
+    "source": {
+      "repository": "AlibabaResearch/DAMO-ConvAI",
+      "commit": "faf754671f5b850e1b4d1ff870db37a6a2480df6",
+      "directory": "api-bank",
+      "digests": {
+        "corpus": "fc8b7e80c68fc5df6a3889c39c3ddebf20ab003874918a7ae6eac6f8c62db48f",
+        "allApisCsv": "9341ebe9a9ab396b69310b80d6954a3dbba6c9ffd2fa5931e20bcf89202be6c0",
+        "databases": {
+          "Account": "179761beb5b0ed6ed46f4e0c1e9aaafee2c57d81d068d5ee7432af1ea2856afb",
+          "Agenda": "6064f59450d0a604001dd49780d935c259d0316ac77c73a8e065d0c296855902",
+          "Alarm": "5b4892abb58bd04ac1aa83ac6073d66e7d54c0b347fed11b9e051d0a64a9b4d6",
+          "Reminder": "c944fe6892a453525709aec20dc490247727c87881140769631f4b4174e9b305"
+        },
+        "apiSources": {
+          "GetUserToken": "c37aafe5ed930ff0b0ef0343073d8b13d573d9e2b676df24a067fc809532fc44",
+          "GetToday": "17f8983599f883be0eddfe4069720ac07d24b17b64a8ceab85094459a20e50e8",
+          "Calculator": "4052e743ec52c02c76b53a8557aba310370fe98542180752800320dcc4a82605",
+          "AddAgenda": "8c930c082b4c411f2f6951cb69217d10ebffa27c0a375261c687366937255dc1",
+          "QueryAgenda": "1d4a163ba1c1aa406b7dbaf6f5464b32c5b863c08720de67f51c13a9c953e5f2",
+          "DeleteAgenda": "87e643ea0185c0ea3a44fe3609ac2660f737c943810101137aa575d3eeffc461",
+          "AddAlarm": "8f033dc9bed764abc8000ceb3d5a93e480085f1b0ef9f69e0dbc263303fc988c",
+          "QueryAlarm": "8a9fd25da2a5aadcdaa4e5c1c815ceff7429ffbdcac790f8accb0bb330d9314d",
+          "DeleteAlarm": "2eab319cfb2b96db0f87b5bbee41d2767e732a1a08a697bbc814818f4831b172",
+          "AddReminder": "d75901872aeee2fe304a640926e313994b608d598173d541d64fe91e5a4de459",
+          "QueryReminder": "477ec6c6f678df2736489b57c832bc11bb12fc4503840b54fa2802daaca8b62a",
+          "DeleteReminder": "cdbe7269513c9b2a0cd9356286df50e9ea7a52e7d85d149e283cfa4e5be7c8cc"
+        }
+      }
+    },
+    "catalogSha256": "7cda4e4cb7ad943bf24a37ff403659d2f6b9aff6fc21160f73920eb2340d5ac1",
+    "dialogues": {
+      "selected": [
+        "AddAgenda-level-1-1",
+        "AddAgenda-AddAlarm-GetUserToken-level-2-1",
+        "AddAgenda-level-1-2",
+        "AddAgenda-AddMeeting-GetUserToken-level-2-2",
+        "AddAlarm-level-1-1",
+        "AddAgenda-AddMeeting-GetUserToken-level-2-4",
+        "AddReminder-level-1-1",
+        "AddAlarm-GetReminder-ModifyAgenda-GetUserToken-level-2-1",
+        "AddReminder-level-1-2",
+        "DeleteAgenda-AddAlarm-DeleteMeeting-GetUserToken-level-2-1",
+        "AddReminder-level-1-3",
+        "DeleteAgenda-AddAlarm-DeleteMeeting-GetUserToken-level-2-2",
+        "Calculator-level-1-1",
+        "DeleteAlarm-AddAgenda-GetUserToken-level-2-1",
+        "Calculator-level-1-2",
+        "DeleteAlarm-AddAgenda-GetUserToken-level-2-2",
+        "Calculator-level-1-3",
+        "DeleteAgenda-level-1-1",
+        "DeleteAlarm-level-1-1",
+        "DeleteAlarm-level-1-2",
+        "DeleteReminder-level-1-1",
+        "GetReminder-level-1-1",
+        "GetReminder-level-1-2",
+        "GetToday-level-1-1",
+        "GetToday-level-1-2",
+        "GetToday-level-1-3",
+        "GetToday-level-1-4",
+        "QueryAgenda-level-1-1",
+        "QueryAlarm-level-1-1",
+        "QueryReminder-level-1-1",
+        "QueryReminder-level-1-2"
+      ],
+      "limit": 31,
+      "ids": null,
+      "available": 214,
+      "eligible": 31
+    },
+    "apiSkillOperations": 12,
+    "tools": [
+      "AddAgenda",
+      "AddAlarm",
+      "AddReminder",
+      "Calculator",
+      "DeleteAgenda",
+      "DeleteAlarm",
+      "DeleteReminder",
+      "GetToday",
+      "GetUserToken",
+      "QueryAgenda",
+      "QueryAlarm",
+      "QueryReminder"
+    ],
+    "systemPromptSha256": "af7d49e89fa348a354214325d824c4953716421562ef26dbba7854537c2bf155",
+    "model": "deepseek-chat",
+    "baseUrl": "https://api.deepseek.com/v1",
+    "temperature": 0,
+    "maxRequests": 320,
+    "maxTotalTokens": 700000,
+    "maxAgentTokens": 512,
+    "maxAgentSteps": 8,
+    "route": "ingestApiSkill+normalizeOpenAITools+createAgentRunner"
+  },
+  "summary": {
+    "dialogues": 31,
+    "scored": 31,
+    "solved": 23,
+    "meanReward": 0.7419354838709677,
+    "expectedCalls": 58,
+    "matchedCalls": 45,
+    "extraCalls": 30,
+    "callAccuracy": 0.7758620689655172
+  },
+  "episodes": [
+    {
+      "dialogueId": "AddAgenda-level-1-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 0,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "AddAgenda",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 5,
+      "agentSteps": 7,
+      "toolCalls": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "foo",
+            "password": "bar"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "foo",
+              "password": "bar"
+            },
+            "output": {
+              "token": "z9x8c7v6b5n4m3q2w1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAgenda",
+          "params": {
+            "token": "z9x8c7v6b5n4m3q2w1",
+            "content": "Meeting with the marketing team",
+            "time": "2021-09-28 14:00:00",
+            "location": "Conference room"
+          },
+          "response": {
+            "api_name": "AddAgenda",
+            "input": {
+              "token": "z9x8c7v6b5n4m3q2w1",
+              "content": "Meeting with the marketing team",
+              "time": "2021-09-28 14:00:00",
+              "location": "Conference room"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Hi, can you help me add a new schedule for my meeting tomorrow at 2pm? Today is 2021-09-27"
+        },
+        {
+          "role": "assistant",
+          "text": "I can help with that. I just need a couple of details:\n\n1. What's the meeting title/content?\n2. Where is it located?\n\nAlso, do you have your username and password so I can access your account?"
+        },
+        {
+          "role": "user",
+          "text": "The meeting with the marketing team"
+        },
+        {
+          "role": "assistant",
+          "text": "I still need two things before I can add it:\n\n1. **Location** of the meeting\n2. Your **username and password** to access your account"
+        },
+        {
+          "role": "user",
+          "text": "At the conference room"
+        },
+        {
+          "role": "assistant",
+          "text": "Got it — \"Meeting with the marketing team\" at \"Conference room\" tomorrow (2021-09-28) at 14:00.\n\nI still need your **username and password** to add it to your account."
+        },
+        {
+          "role": "user",
+          "text": "Tomorrow at 2pm"
+        },
+        {
+          "role": "assistant",
+          "text": "I have the time (2021-09-28 14:00:00), the title (\"Meeting with the marketing team\"), and the location (\"Conference room\").\n\nThe only thing missing is your **username and password** so I can access your account and add the schedule. Could you share those?"
+        },
+        {
+          "role": "user",
+          "text": "Sure, my username is foo and my password is bar"
+        },
+        {
+          "role": "assistant",
+          "text": "Done — I've added \"Meeting with the marketing team\" at Conference room on 2021-09-28 at 14:00."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "foo",
+            "password": "bar"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "foo",
+              "password": "bar"
+            },
+            "output": {
+              "token": "z9x8c7v6b5n4m3q2w1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAgenda",
+          "params": {
+            "token": "z9x8c7v6b5n4m3q2w1",
+            "content": "Meeting with the marketing team",
+            "time": "2021-09-28 14:00:00",
+            "location": "Conference room"
+          },
+          "result": {
+            "api_name": "AddAgenda",
+            "input": {
+              "token": "z9x8c7v6b5n4m3q2w1",
+              "content": "Meeting with the marketing team",
+              "time": "2021-09-28 14:00:00",
+              "location": "Conference room"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "AddAgenda-AddAlarm-GetUserToken-level-2-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 0,
+      "score": {
+        "expectedCalls": 3,
+        "matchedCalls": 1,
+        "extraCalls": 3,
+        "matched": false,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "AddAgenda",
+            "matched": false
+          },
+          {
+            "index": 2,
+            "apiName": "AddAlarm",
+            "matched": false
+          }
+        ]
+      },
+      "turns": 3,
+      "agentSteps": 5,
+      "toolCalls": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JaneSmith",
+            "password": "password"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JaneSmith",
+              "password": "password"
+            },
+            "output": {
+              "token": "o8i7u6y5t4r3e2w1q0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAgenda",
+          "params": {
+            "token": "o8i7u6y5t4r3e2w1q0",
+            "content": "Meeting with John",
+            "time": "2023-09-12 14:00:00",
+            "location": "Office"
+          },
+          "response": {
+            "api_name": "AddAgenda",
+            "input": {
+              "token": "o8i7u6y5t4r3e2w1q0",
+              "content": "Meeting with John",
+              "time": "2023-09-12 14:00:00",
+              "location": "Office"
+            },
+            "output": "success",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddReminder",
+          "params": {
+            "token": "o8i7u6y5t4r3e2w1q0",
+            "content": "Meeting with John",
+            "time": "2023-09-12 13:50:00"
+          },
+          "response": {
+            "api_name": "AddReminder",
+            "input": {
+              "token": "o8i7u6y5t4r3e2w1q0",
+              "content": "Meeting with John",
+              "time": "2023-09-12 13:50:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you add a schedule for me at 2pm on September 12th called \"Meeting with John\" at the office?"
+        },
+        {
+          "role": "assistant",
+          "text": "I'll need your credentials to add that for you. Could you provide your username and password?\n\nAlso, just to confirm the date: what year should September 12th be in?"
+        },
+        {
+          "role": "user",
+          "text": "Can you remind me 10 minutes before the schedule?"
+        },
+        {
+          "role": "assistant",
+          "text": "I still need a couple of things before I can set this up:\n\n1. Your username and password (to get a token)\n2. The year for September 12th\n\nOnce I have those, I'll add the \"Meeting with John\" agenda at 2pm and set a reminder for 1:50pm."
+        },
+        {
+          "role": "user",
+          "text": "My username is JaneSmith, my email is janesmith@example.com, and my password is password."
+        },
+        {
+          "role": "assistant",
+          "text": "Done! I added:\n\n- **Agenda:** Meeting with John — September 12, 2023 at 2:00 PM, Office\n- **Reminder:** Meeting with John — September 12, 2023 at 1:50 PM (10 minutes before)\n\nI used 2023 as the year since that's the current year. Let me know if you meant a different year."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JaneSmith",
+            "password": "password"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JaneSmith",
+              "password": "password"
+            },
+            "output": {
+              "token": "o8i7u6y5t4r3e2w1q0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAgenda",
+          "params": {
+            "token": "o8i7u6y5t4r3e2w1q0",
+            "content": "Meeting with John at the office",
+            "time": "2023-09-12 14:00:00",
+            "location": "office"
+          },
+          "result": {
+            "api_name": "AddAgenda",
+            "input": {
+              "token": "o8i7u6y5t4r3e2w1q0",
+              "content": "Meeting with John at the office",
+              "time": "2023-09-12 14:00:00",
+              "location": "office"
+            },
+            "output": "success",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAlarm",
+          "params": {
+            "token": "o8i7u6y5t4r3e2w1q0",
+            "time": "2023-09-12 13:50:00"
+          },
+          "result": {
+            "api_name": "AddAlarm",
+            "input": {
+              "token": "o8i7u6y5t4r3e2w1q0",
+              "time": "2023-09-12 13:50:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "AddAgenda-level-1-2",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 0,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 0,
+        "extraCalls": 0,
+        "matched": false,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": false
+          },
+          {
+            "index": 1,
+            "apiName": "AddAgenda",
+            "matched": false
+          }
+        ]
+      },
+      "turns": 4,
+      "agentSteps": 4,
+      "toolCalls": [],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you help me add a new schedule to my agenda?"
+        },
+        {
+          "role": "assistant",
+          "text": "I'd be happy to help you add a new schedule to your agenda. I'll need a few details:\n\n1. **What** is the agenda item (a short title, e.g., \"Meeting with the marketing team\")?\n2. **When** is it (date and time, e.g., \"2025-06-15 14:00:00\")?\n3. **Where** is it (a short location name, e.g., \"Conference room\")?\n\nAlso, to access your account, could you provide your **username and password**?"
+        },
+        {
+          "role": "user",
+          "text": "The content is \"Meeting with John\"."
+        },
+        {
+          "role": "assistant",
+          "text": "Got it — the content is \"Meeting with John\". I still need a few more details:\n\n1. **When** is it (date and time)?\n2. **Where** is it (location)?\n3. Your **username and password** to access your account."
+        },
+        {
+          "role": "user",
+          "text": "The meeting should be on the 21th of September at 3 pm."
+        },
+        {
+          "role": "assistant",
+          "text": "Thanks! I have the content (\"Meeting with John\") and the time (September 21 at 3:00 PM). I still need:\n\n1. **Where** is the meeting (location)?\n2. Your **username and password** to access your account."
+        },
+        {
+          "role": "user",
+          "text": "The meeting will take place in the cafeteria."
+        },
+        {
+          "role": "assistant",
+          "text": "Thanks! I now have:\n- **Content:** Meeting with John\n- **Time:** September 21 at 3:00 PM\n- **Location:** Cafeteria\n\nI just need your **username and password** to access your account and add the agenda item."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "foo",
+            "password": "bar"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "foo",
+              "password": "bar"
+            },
+            "output": {
+              "token": "z9x8c7v6b5n4m3q2w1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAgenda",
+          "params": {
+            "token": "z9x8c7v6b5n4m3q2w1",
+            "content": "Meeting with John",
+            "time": "2023-09-21 15:00:00",
+            "location": "cafeteria"
+          },
+          "result": {
+            "api_name": "AddAgenda",
+            "input": {
+              "token": "z9x8c7v6b5n4m3q2w1",
+              "content": "Meeting with John",
+              "time": "2023-09-21 15:00:00",
+              "location": "cafeteria"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "AddAgenda-AddMeeting-GetUserToken-level-2-2",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 0,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 0,
+        "extraCalls": 1,
+        "matched": false,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": false
+          },
+          {
+            "index": 1,
+            "apiName": "AddAgenda",
+            "matched": false
+          }
+        ]
+      },
+      "turns": 1,
+      "agentSteps": 2,
+      "toolCalls": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you help me add a schedule item for tomorrow at 9am with the title \"Meeting with John\" at the coffee shop on Main Street?"
+        },
+        {
+          "role": "assistant",
+          "text": "Today is 2023-03-31, so tomorrow is 2023-04-01. Please share your username and password so I can add the agenda item."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JohnDoe",
+            "password": "pass123"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JohnDoe",
+              "password": "pass123"
+            },
+            "output": {
+              "token": "a9s8d7f6g5h4j3k2l1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAgenda",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "content": "Meeting with John",
+            "time": "2023-10-26 09:00:00",
+            "location": "coffee shop on Main Street"
+          },
+          "result": {
+            "api_name": "AddAgenda",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "content": "Meeting with John",
+              "time": "2023-10-26 09:00:00",
+              "location": "coffee shop on Main Street"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "AddAlarm-level-1-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 2,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "AddAlarm",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 3,
+      "agentSteps": 7,
+      "toolCalls": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "foo",
+            "password": "bar"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "foo",
+              "password": "bar"
+            },
+            "output": {
+              "token": "z9x8c7v6b5n4m3q2w1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAlarm",
+          "params": {
+            "token": "z9x8c7v6b5n4m3q2w1",
+            "time": "2023-04-01 08:00:00"
+          },
+          "response": {
+            "api_name": "AddAlarm",
+            "input": {
+              "token": "z9x8c7v6b5n4m3q2w1",
+              "time": "2023-04-01 08:00:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAlarm",
+          "params": {
+            "token": "z9x8c7v6b5n4m3q2w1",
+            "time": "2021-10-14 08:00:00"
+          },
+          "response": {
+            "api_name": "AddAlarm",
+            "input": {
+              "token": "z9x8c7v6b5n4m3q2w1",
+              "time": "2021-10-14 08:00:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you help me set an alarm for 8 am tomorrow?"
+        },
+        {
+          "role": "assistant",
+          "text": "Today is 2023-03-31, so tomorrow is 2023-04-01. Please share your username and password so I can set the alarm for 8:00 AM tomorrow."
+        },
+        {
+          "role": "user",
+          "text": "Sure, my username is foo and password is bar."
+        },
+        {
+          "role": "assistant",
+          "text": "Your alarm is set for 8:00 AM tomorrow (2023-04-01)."
+        },
+        {
+          "role": "user",
+          "text": "8 am tomorrow. Today is 2021-10-13."
+        },
+        {
+          "role": "assistant",
+          "text": "Done — your alarm is set for 8:00 AM on 2021-10-14."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "foo",
+            "password": "bar"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "foo",
+              "password": "bar"
+            },
+            "output": {
+              "token": "z9x8c7v6b5n4m3q2w1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAlarm",
+          "params": {
+            "token": "z9x8c7v6b5n4m3q2w1",
+            "time": "2021-10-14 08:00:00"
+          },
+          "result": {
+            "api_name": "AddAlarm",
+            "input": {
+              "token": "z9x8c7v6b5n4m3q2w1",
+              "time": "2021-10-14 08:00:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "AddAgenda-AddMeeting-GetUserToken-level-2-4",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 0,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 0,
+        "extraCalls": 0,
+        "matched": false,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": false
+          },
+          {
+            "index": 1,
+            "apiName": "AddAgenda",
+            "matched": false
+          }
+        ]
+      },
+      "turns": 1,
+      "agentSteps": 1,
+      "toolCalls": [],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you add \"Meeting with clients\" on December 15, 2023 at 2:00 PM at ABC company in AddAgenda API?"
+        },
+        {
+          "role": "assistant",
+          "text": "I'll need your credentials to add that agenda item. Could you provide your username and password?\n\nAlso, just to confirm the details:\n- Content: Meeting with clients\n- Time: 2023-12-15 14:00:00\n- Location: ABC company"
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JohnDoe",
+            "password": "pass123"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JohnDoe",
+              "password": "pass123"
+            },
+            "output": {
+              "token": "a9s8d7f6g5h4j3k2l1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAgenda",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "content": "Meeting with clients at ABC company",
+            "time": "2023-12-15 14:00:00",
+            "location": "ABC company"
+          },
+          "result": {
+            "api_name": "AddAgenda",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "content": "Meeting with clients at ABC company",
+              "time": "2023-12-15 14:00:00",
+              "location": "ABC company"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "AddReminder-level-1-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 3,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "AddReminder",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 4,
+      "agentSteps": 9,
+      "toolCalls": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "user1",
+            "password": "user1pass"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "user1",
+              "password": "user1pass"
+            },
+            "output": {
+              "token": "n9m8k7j6h5g4f3d2s1a0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddReminder",
+          "params": {
+            "token": "n9m8k7j6h5g4f3d2s1a0",
+            "content": "Call mom",
+            "time": "2023-04-01 10:00:00"
+          },
+          "response": {
+            "api_name": "AddReminder",
+            "input": {
+              "token": "n9m8k7j6h5g4f3d2s1a0",
+              "content": "Call mom",
+              "time": "2023-04-01 10:00:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteReminder",
+          "params": {
+            "token": "n9m8k7j6h5g4f3d2s1a0",
+            "content": "Call mom",
+            "time": "2023-04-01 10:00:00"
+          },
+          "response": {
+            "api_name": "DeleteReminder",
+            "input": {
+              "token": "n9m8k7j6h5g4f3d2s1a0",
+              "content": "Call mom",
+              "time": "2023-04-01 10:00:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddReminder",
+          "params": {
+            "token": "n9m8k7j6h5g4f3d2s1a0",
+            "content": "Call mom",
+            "time": "2022-05-10 10:00:00"
+          },
+          "response": {
+            "api_name": "AddReminder",
+            "input": {
+              "token": "n9m8k7j6h5g4f3d2s1a0",
+              "content": "Call mom",
+              "time": "2022-05-10 10:00:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you set a reminder for me to call my mom tomorrow at 10 AM?"
+        },
+        {
+          "role": "assistant",
+          "text": "Today is 2023-03-31, so tomorrow is 2023-04-01 at 10:00 AM. Please share your username and password so I can set the reminder."
+        },
+        {
+          "role": "user",
+          "text": "Yes, my username is user1 and my password is user1pass."
+        },
+        {
+          "role": "assistant",
+          "text": "Done — I've set a reminder to call mom for tomorrow, 2023-04-01, at 10:00 AM."
+        },
+        {
+          "role": "user",
+          "text": "\"Call mom\""
+        },
+        {
+          "role": "assistant",
+          "text": "That's the reminder I set — \"Call mom\" for 2023-04-01 at 10:00 AM. Is there anything you'd like to change about it?"
+        },
+        {
+          "role": "user",
+          "text": "\"2022-05-10 at 10 AM\""
+        },
+        {
+          "role": "assistant",
+          "text": "I've moved the \"Call mom\" reminder to 2022-05-10 at 10:00 AM. Note that this date is in the past — let me know if you meant a different date."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "user1",
+            "password": "user1pass"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "user1",
+              "password": "user1pass"
+            },
+            "output": {
+              "token": "n9m8k7j6h5g4f3d2s1a0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddReminder",
+          "params": {
+            "token": "n9m8k7j6h5g4f3d2s1a0",
+            "content": "Call mom",
+            "time": "2022-05-10 10:00:00"
+          },
+          "result": {
+            "api_name": "AddReminder",
+            "input": {
+              "token": "n9m8k7j6h5g4f3d2s1a0",
+              "content": "Call mom",
+              "time": "2022-05-10 10:00:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "AddAlarm-GetReminder-ModifyAgenda-GetUserToken-level-2-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 1,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "AddAlarm",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 4,
+      "agentSteps": 7,
+      "toolCalls": [
+        {
+          "apiName": "AddAlarm",
+          "params": {
+            "token": "",
+            "time": "2023-03-25 08:30:00"
+          },
+          "response": {
+            "api_name": "AddAlarm",
+            "input": {
+              "token": "",
+              "time": "2023-03-25 08:30:00"
+            },
+            "output": null,
+            "exception": "The token is invalid."
+          }
+        },
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "admin",
+            "password": "adminpass"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "admin",
+              "password": "adminpass"
+            },
+            "output": {
+              "token": "m9n8b7v6c5x4z3a2s1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAlarm",
+          "params": {
+            "token": "m9n8b7v6c5x4z3a2s1",
+            "time": "2023-03-25 08:30:00"
+          },
+          "response": {
+            "api_name": "AddAlarm",
+            "input": {
+              "token": "m9n8b7v6c5x4z3a2s1",
+              "time": "2023-03-25 08:30:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you help me set an alarm for 8:30 AM on March 25th, 2023?"
+        },
+        {
+          "role": "assistant",
+          "text": "I need your credentials to set the alarm. Could you share your username and password?"
+        },
+        {
+          "role": "user",
+          "text": "I don't have a token."
+        },
+        {
+          "role": "assistant",
+          "text": "I can get a token for you — I just need your username and password. Could you provide those?"
+        },
+        {
+          "role": "user",
+          "text": "My username is \"admin\" and the password is \"adminpass\"."
+        },
+        {
+          "role": "assistant",
+          "text": "Your alarm is set for 8:30 AM on March 25th, 2023."
+        },
+        {
+          "role": "user",
+          "text": "Please set the alarm for 8:30 AM on March 25th, 2023."
+        },
+        {
+          "role": "assistant",
+          "text": "That alarm is already set — 8:30 AM on March 25th, 2023. Let me know if you'd like a different time or an additional alarm."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "admin",
+            "password": "adminpass"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "admin",
+              "password": "adminpass"
+            },
+            "output": {
+              "token": "m9n8b7v6c5x4z3a2s1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAlarm",
+          "params": {
+            "token": "m9n8b7v6c5x4z3a2s1",
+            "time": "2023-03-25 08:30:00"
+          },
+          "result": {
+            "api_name": "AddAlarm",
+            "input": {
+              "token": "m9n8b7v6c5x4z3a2s1",
+              "time": "2023-03-25 08:30:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "AddReminder-level-1-2",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 0,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "AddReminder",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 3,
+      "agentSteps": 5,
+      "toolCalls": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "user1",
+            "password": "user1pass"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "user1",
+              "password": "user1pass"
+            },
+            "output": {
+              "token": "n9m8k7j6h5g4f3d2s1a0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddReminder",
+          "params": {
+            "token": "n9m8k7j6h5g4f3d2s1a0",
+            "content": "Call John",
+            "time": "2022-05-25 15:00:00"
+          },
+          "response": {
+            "api_name": "AddReminder",
+            "input": {
+              "token": "n9m8k7j6h5g4f3d2s1a0",
+              "content": "Call John",
+              "time": "2022-05-25 15:00:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you add a reminder for me?"
+        },
+        {
+          "role": "assistant",
+          "text": "I'd be happy to add a reminder for you. Could you tell me:\n\n1. What the reminder should be about (content)?\n2. When you'd like to be reminded (date and time)?\n\nAlso, I'll need your username and password to access your account."
+        },
+        {
+          "role": "user",
+          "text": "Can you remind me to call John at 3 pm tomorrow? Today is 2022-05-24"
+        },
+        {
+          "role": "assistant",
+          "text": "I'll need your username and password to add the reminder to your account. Could you provide those?"
+        },
+        {
+          "role": "user",
+          "text": "Username is user1 and password is user1pass."
+        },
+        {
+          "role": "assistant",
+          "text": "Done! I've added a reminder to call John tomorrow (2022-05-25) at 3:00 PM."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "user1",
+            "password": "user1pass"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "user1",
+              "password": "user1pass"
+            },
+            "output": {
+              "token": "n9m8k7j6h5g4f3d2s1a0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddReminder",
+          "params": {
+            "token": "n9m8k7j6h5g4f3d2s1a0",
+            "content": "Call John",
+            "time": "2022-05-25 15:00:00"
+          },
+          "result": {
+            "api_name": "AddReminder",
+            "input": {
+              "token": "n9m8k7j6h5g4f3d2s1a0",
+              "content": "Call John",
+              "time": "2022-05-25 15:00:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "DeleteAgenda-AddAlarm-DeleteMeeting-GetUserToken-level-2-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 0,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 1,
+        "extraCalls": 4,
+        "matched": false,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "DeleteAgenda",
+            "matched": false
+          }
+        ]
+      },
+      "turns": 5,
+      "agentSteps": 10,
+      "toolCalls": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "newuser",
+            "password": "newpass"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "newuser",
+              "password": "newpass"
+            },
+            "output": {
+              "token": "l9k8j7h6g5f4d3s2a1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryAgenda",
+          "params": {
+            "token": "l9k8j7h6g5f4d3s2a1",
+            "content": "Pick up dry cleaning",
+            "time": "2023-03-21 00:00:00",
+            "location": "Cleaners"
+          },
+          "response": {
+            "api_name": "QueryAgenda",
+            "input": {
+              "token": "l9k8j7h6g5f4d3s2a1",
+              "content": "Pick up dry cleaning",
+              "time": "2023-03-21 00:00:00",
+              "location": "Cleaners"
+            },
+            "output": {
+              "content": "Pick up dry cleaning",
+              "time": "2023-03-21",
+              "location": "Cleaners",
+              "username": "newuser"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteAgenda",
+          "params": {
+            "token": "l9k8j7h6g5f4d3s2a1",
+            "content": "Pick up dry cleaning",
+            "time": "2023-03-21 00:00:00",
+            "location": "Cleaners"
+          },
+          "response": {
+            "api_name": "DeleteAgenda",
+            "input": {
+              "token": "l9k8j7h6g5f4d3s2a1",
+              "content": "Pick up dry cleaning",
+              "time": "2023-03-21 00:00:00",
+              "location": "Cleaners"
+            },
+            "output": "success",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAgenda",
+          "params": {
+            "token": "l9k8j7h6g5f4d3s2a1",
+            "content": "Pick up dry cleaning",
+            "time": "2023-03-21 15:00:00",
+            "location": "Cleaners"
+          },
+          "response": {
+            "api_name": "AddAgenda",
+            "input": {
+              "token": "l9k8j7h6g5f4d3s2a1",
+              "content": "Pick up dry cleaning",
+              "time": "2023-03-21 15:00:00",
+              "location": "Cleaners"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you delete the agenda of picking up my dry cleaning on March 21st at the Cleaners?"
+        },
+        {
+          "role": "assistant",
+          "text": "Today is March 31, 2023, so I'll use March 21, 2023 for that date. Please share your username and password so I can delete the agenda item."
+        },
+        {
+          "role": "user",
+          "text": "My username is newuser and my password is newpass."
+        },
+        {
+          "role": "assistant",
+          "text": "Deleted the \"Pick up dry cleaning\" agenda item at the Cleaners on March 21, 2023."
+        },
+        {
+          "role": "user",
+          "text": "It's on March 21st."
+        },
+        {
+          "role": "assistant",
+          "text": "Yes — that's the one I deleted: \"Pick up dry cleaning\" at the Cleaners on March 21, 2023. Is there anything else you'd like me to do?"
+        },
+        {
+          "role": "user",
+          "text": "I need to pick it up at 3 PM."
+        },
+        {
+          "role": "assistant",
+          "text": "Added \"Pick up dry cleaning\" at the Cleaners on March 21, 2023 at 3:00 PM."
+        },
+        {
+          "role": "user",
+          "text": "Thank you!"
+        },
+        {
+          "role": "assistant",
+          "text": "You're welcome!"
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "newuser",
+            "password": "newpass"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "newuser",
+              "password": "newpass"
+            },
+            "output": {
+              "token": "l9k8j7h6g5f4d3s2a1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteAgenda",
+          "params": {
+            "token": "l9k8j7h6g5f4d3s2a1",
+            "content": "Pick up dry cleaning",
+            "time": "2023-03-21 15:00:00",
+            "location": "Cleaners"
+          },
+          "result": {
+            "api_name": "DeleteAgenda",
+            "input": {
+              "token": "l9k8j7h6g5f4d3s2a1",
+              "content": "Pick up dry cleaning",
+              "time": "2023-03-21 15:00:00",
+              "location": "Cleaners"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "AddReminder-level-1-3",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 0,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "AddReminder",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 3,
+      "agentSteps": 5,
+      "toolCalls": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "user1",
+            "password": "user1pass"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "user1",
+              "password": "user1pass"
+            },
+            "output": {
+              "token": "n9m8k7j6h5g4f3d2s1a0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddReminder",
+          "params": {
+            "token": "n9m8k7j6h5g4f3d2s1a0",
+            "content": "Meeting",
+            "time": "2022-05-06 14:00:00"
+          },
+          "response": {
+            "api_name": "AddReminder",
+            "input": {
+              "token": "n9m8k7j6h5g4f3d2s1a0",
+              "content": "Meeting",
+              "time": "2022-05-06 14:00:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you add a reminder for a meeting on 2022-05-06 at 2 PM?"
+        },
+        {
+          "role": "assistant",
+          "text": "I'll need your credentials to add that reminder. Could you provide your username and password?"
+        },
+        {
+          "role": "user",
+          "text": "user1"
+        },
+        {
+          "role": "assistant",
+          "text": "I still need your password to get a token and add the reminder. Could you share it?"
+        },
+        {
+          "role": "user",
+          "text": "user1 user1pass"
+        },
+        {
+          "role": "assistant",
+          "text": "Done — I've added a reminder for \"Meeting\" on 2022-05-06 at 14:00."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "user1",
+            "password": "user1pass"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "user1",
+              "password": "user1pass"
+            },
+            "output": {
+              "token": "n9m8k7j6h5g4f3d2s1a0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddReminder",
+          "params": {
+            "token": "n9m8k7j6h5g4f3d2s1a0",
+            "content": "Meeting",
+            "time": "2022-05-06 14:00:00"
+          },
+          "result": {
+            "api_name": "AddReminder",
+            "input": {
+              "token": "n9m8k7j6h5g4f3d2s1a0",
+              "content": "Meeting",
+              "time": "2022-05-06 14:00:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "DeleteAgenda-AddAlarm-DeleteMeeting-GetUserToken-level-2-2",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 0,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 0,
+        "extraCalls": 0,
+        "matched": false,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": false
+          },
+          {
+            "index": 1,
+            "apiName": "DeleteAgenda",
+            "matched": false
+          }
+        ]
+      },
+      "turns": 4,
+      "agentSteps": 4,
+      "toolCalls": [],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you help me delete an agenda for picking up my dry cleaning on March 21st at the cleaners?"
+        },
+        {
+          "role": "assistant",
+          "text": "I can help with that. Could you tell me the year for that March 21st date, and do you have your account credentials (username and password) so I can access your agenda?\n\nAlso, just to confirm the details I'll use: content \"Pick up dry cleaning\", location \"Cleaners\"."
+        },
+        {
+          "role": "user",
+          "text": "The time is 10:00 AM."
+        },
+        {
+          "role": "assistant",
+          "text": "I still need a couple of things before I can delete it:\n\n1. The **year** for March 21st (e.g., 2025).\n2. Your **username and password** so I can get a token and access your agenda.\n\nOnce I have those, I'll delete the agenda item \"Pick up dry cleaning\" at \"Cleaners\" for 10:00 AM."
+        },
+        {
+          "role": "user",
+          "text": "Yes, that's correct."
+        },
+        {
+          "role": "assistant",
+          "text": "Thanks for confirming the details. I still need two things to actually delete the item:\n\n1. The **year** for March 21st.\n2. Your **username and password** (to get an access token).\n\nCould you provide those?"
+        },
+        {
+          "role": "user",
+          "text": "That's all, thank you!"
+        },
+        {
+          "role": "assistant",
+          "text": "I wasn't able to delete the agenda item yet — I still need the **year** for March 21st and your **username and password** to access your account. If you'd like me to go ahead, just share those and I'll remove \"Pick up dry cleaning\" at \"Cleaners\" for 10:00 AM."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "newuser",
+            "password": "newpass"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "newuser",
+              "password": "newpass"
+            },
+            "output": {
+              "token": "l9k8j7h6g5f4d3s2a1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteAgenda",
+          "params": {
+            "content": "Pick up dry cleaning",
+            "time": "2023-03-21 10:00:00",
+            "location": "Cleaners",
+            "token": "l9k8j7h6g5f4d3s2a1"
+          },
+          "result": {
+            "api_name": "DeleteAgenda",
+            "input": {
+              "token": "l9k8j7h6g5f4d3s2a1",
+              "content": "Pick up dry cleaning",
+              "time": "2023-03-21 10:00:00",
+              "location": "Cleaners"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "Calculator-level-1-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 1,
+        "matchedCalls": 1,
+        "extraCalls": 0,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "Calculator",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 1,
+      "agentSteps": 2,
+      "toolCalls": [
+        {
+          "apiName": "Calculator",
+          "params": {
+            "formula": "(5+6)*3"
+          },
+          "response": {
+            "api_name": "Calculator",
+            "input": {
+              "formula": "(5+6)*3"
+            },
+            "output": 33,
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you calculate (5+6)*3 for me?"
+        },
+        {
+          "role": "assistant",
+          "text": "(5+6)*3 = 33"
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "Calculator",
+          "params": {
+            "formula": "(5+6)*3"
+          },
+          "result": {
+            "api_name": "Calculator",
+            "input": {
+              "formula": "(5+6)*3"
+            },
+            "output": 33,
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "DeleteAlarm-AddAgenda-GetUserToken-level-2-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 2,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "DeleteAlarm",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 3,
+      "agentSteps": 6,
+      "toolCalls": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JohnDoe",
+            "password": "pass123"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JohnDoe",
+              "password": "pass123"
+            },
+            "output": {
+              "token": "a9s8d7f6g5h4j3k2l1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryAlarm",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "time": "2023-03-16 07:00:00"
+          },
+          "response": {
+            "api_name": "QueryAlarm",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "time": "2023-03-16 07:00:00"
+            },
+            "output": {
+              "time": "2023-03-16 07:00:00",
+              "username": "JohnDoe"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteAlarm",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "time": "2023-03-16 07:00:00"
+          },
+          "response": {
+            "api_name": "DeleteAlarm",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "time": "2023-03-16 07:00:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you help me delete an alarm set for March 16th at 7am?"
+        },
+        {
+          "role": "assistant",
+          "text": "I can help with that. Could you tell me the year for that March 16th alarm, and also your username and password so I can access your account?"
+        },
+        {
+          "role": "user",
+          "text": "My username is JohnDoe and my password is pass123."
+        },
+        {
+          "role": "assistant",
+          "text": "Done — I found the alarm for 2023-03-16 07:00:00 and deleted it."
+        },
+        {
+          "role": "user",
+          "text": "The time of the alarm is 2023-03-16 07:00:00."
+        },
+        {
+          "role": "assistant",
+          "text": "Yes, that's the one I deleted — the alarm set for 2023-03-16 07:00:00 is no longer on your account. Let me know if there's anything else."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JohnDoe",
+            "password": "pass123"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JohnDoe",
+              "password": "pass123"
+            },
+            "output": {
+              "token": "a9s8d7f6g5h4j3k2l1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteAlarm",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "time": "2023-03-16 07:00:00"
+          },
+          "result": {
+            "api_name": "DeleteAlarm",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "time": "2023-03-16 07:00:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "Calculator-level-1-2",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 1,
+        "matchedCalls": 1,
+        "extraCalls": 0,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "Calculator",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 2,
+      "agentSteps": 3,
+      "toolCalls": [
+        {
+          "apiName": "Calculator",
+          "params": {
+            "formula": "(5+3)*6"
+          },
+          "response": {
+            "api_name": "Calculator",
+            "input": {
+              "formula": "(5+3)*6"
+            },
+            "output": 48,
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you perform some basic arithmetic calculation for me?"
+        },
+        {
+          "role": "assistant",
+          "text": "I'd be happy to help with arithmetic! What calculation would you like me to perform?"
+        },
+        {
+          "role": "user",
+          "text": "What is the result of (5+3)*6?"
+        },
+        {
+          "role": "assistant",
+          "text": "The result of (5+3)*6 is **48**."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "Calculator",
+          "params": {
+            "formula": "(5+3)*6"
+          },
+          "result": {
+            "api_name": "Calculator",
+            "input": {
+              "formula": "(5+3)*6"
+            },
+            "output": 48,
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "DeleteAlarm-AddAgenda-GetUserToken-level-2-2",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 3,
+        "matchedCalls": 3,
+        "extraCalls": 1,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "DeleteAlarm",
+            "matched": true
+          },
+          {
+            "index": 2,
+            "apiName": "AddAgenda",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 7,
+      "agentSteps": 11,
+      "toolCalls": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JohnDoe",
+            "password": "pass123"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JohnDoe",
+              "password": "pass123"
+            },
+            "output": {
+              "token": "a9s8d7f6g5h4j3k2l1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteAlarm",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "time": "2023-03-16 07:00:00"
+          },
+          "response": {
+            "api_name": "DeleteAlarm",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "time": "2023-03-16 07:00:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAgenda",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "content": "Attend meeting",
+            "time": "2023-03-18 14:00:00",
+            "location": "Office downtown"
+          },
+          "response": {
+            "api_name": "AddAgenda",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "content": "Attend meeting",
+              "time": "2023-03-18 14:00:00",
+              "location": "Office downtown"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you delete my alarm at 7:00 a.m. on March 16th?"
+        },
+        {
+          "role": "assistant",
+          "text": "Today is March 31, 2023, so I'll assume March 16, 2023 unless you tell me otherwise. Please share your username and password so I can delete the alarm."
+        },
+        {
+          "role": "user",
+          "text": "My username is JohnDoe and my password is pass123."
+        },
+        {
+          "role": "assistant",
+          "text": "Your alarm for March 16, 2023 at 7:00 a.m. has been deleted."
+        },
+        {
+          "role": "user",
+          "text": "7:00 a.m. on March 16th."
+        },
+        {
+          "role": "assistant",
+          "text": "Yes — that's the one I deleted: the alarm at 7:00 a.m. on March 16, 2023. Is there anything else you'd like me to do?"
+        },
+        {
+          "role": "user",
+          "text": "Yes, can you add an agenda item for me?"
+        },
+        {
+          "role": "assistant",
+          "text": "Sure — what should the agenda item be, and what time and location should I use?"
+        },
+        {
+          "role": "user",
+          "text": "I need to attend a meeting."
+        },
+        {
+          "role": "assistant",
+          "text": "Got it — \"Attend meeting.\" What date and time is the meeting, and where is it located?"
+        },
+        {
+          "role": "user",
+          "text": "It's at the office downtown."
+        },
+        {
+          "role": "assistant",
+          "text": "Thanks — location noted as \"Office downtown.\" What date and time is the meeting?"
+        },
+        {
+          "role": "user",
+          "text": "It's at 2:00 p.m. on March 18th."
+        },
+        {
+          "role": "assistant",
+          "text": "Added: \"Attend meeting\" on March 18, 2023 at 2:00 p.m. at Office downtown."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JohnDoe",
+            "password": "pass123"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JohnDoe",
+              "password": "pass123"
+            },
+            "output": {
+              "token": "a9s8d7f6g5h4j3k2l1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteAlarm",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "time": "2023-03-16 07:00:00"
+          },
+          "result": {
+            "api_name": "DeleteAlarm",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "time": "2023-03-16 07:00:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAgenda",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "time": "2023-03-18 14:00:00",
+            "content": "Attend meeting",
+            "location": "Office downtown"
+          },
+          "result": {
+            "api_name": "AddAgenda",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "content": "Attend meeting",
+              "time": "2023-03-18 14:00:00",
+              "location": "Office downtown"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "Calculator-level-1-3",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 0,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "Calculator",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "Calculator",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 4,
+      "agentSteps": 6,
+      "toolCalls": [
+        {
+          "apiName": "Calculator",
+          "params": {
+            "formula": "(9+6)*3"
+          },
+          "response": {
+            "api_name": "Calculator",
+            "input": {
+              "formula": "(9+6)*3"
+            },
+            "output": 45,
+            "exception": null
+          }
+        },
+        {
+          "apiName": "Calculator",
+          "params": {
+            "formula": "5*10"
+          },
+          "response": {
+            "api_name": "Calculator",
+            "input": {
+              "formula": "5*10"
+            },
+            "output": 50,
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you help me with some basic math problems?"
+        },
+        {
+          "role": "assistant",
+          "text": "I'd be happy to help with math problems! I have a calculator tool available for basic arithmetic (addition, subtraction, multiplication, division, and parentheses).\n\nJust share the problems you'd like me to solve, and I'll work through them for you."
+        },
+        {
+          "role": "user",
+          "text": "What is the result of (9+6)*3?"
+        },
+        {
+          "role": "assistant",
+          "text": "(9+6)*3 = **45**"
+        },
+        {
+          "role": "user",
+          "text": "Can you help me with calculating the area of a rectangle?"
+        },
+        {
+          "role": "assistant",
+          "text": "Sure! The area of a rectangle is length × width. Just give me the length and width, and I'll calculate it for you."
+        },
+        {
+          "role": "user",
+          "text": "The length is 5 and the width is 10."
+        },
+        {
+          "role": "assistant",
+          "text": "The area of the rectangle is **50** (5 × 10)."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "Calculator",
+          "params": {
+            "formula": "(9+6)*3"
+          },
+          "result": {
+            "api_name": "Calculator",
+            "input": {
+              "formula": "(9+6)*3"
+            },
+            "output": 45,
+            "exception": null
+          }
+        },
+        {
+          "apiName": "Calculator",
+          "params": {
+            "formula": "5*10"
+          },
+          "result": {
+            "api_name": "Calculator",
+            "input": {
+              "formula": "5*10"
+            },
+            "output": 50,
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "DeleteAgenda-level-1-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 0,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 1,
+        "extraCalls": 4,
+        "matched": false,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "DeleteAgenda",
+            "matched": false
+          }
+        ]
+      },
+      "turns": 5,
+      "agentSteps": 10,
+      "toolCalls": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JaneSmith",
+            "password": "password"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JaneSmith",
+              "password": "password"
+            },
+            "output": {
+              "token": "o8i7u6y5t4r3e2w1q0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryAgenda",
+          "params": {
+            "token": "o8i7u6y5t4r3e2w1q0",
+            "content": "Gym workout",
+            "time": "2023-03-16 00:00:00",
+            "location": "24 Hour Fitness"
+          },
+          "response": {
+            "api_name": "QueryAgenda",
+            "input": {
+              "token": "o8i7u6y5t4r3e2w1q0",
+              "content": "Gym workout",
+              "time": "2023-03-16 00:00:00",
+              "location": "24 Hour Fitness"
+            },
+            "output": {
+              "content": "Gym workout",
+              "time": "2023-03-16",
+              "location": "24 Hour Fitness",
+              "username": "JaneSmith"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteAgenda",
+          "params": {
+            "token": "o8i7u6y5t4r3e2w1q0",
+            "content": "Gym workout",
+            "time": "2023-03-16 00:00:00",
+            "location": "24 Hour Fitness"
+          },
+          "response": {
+            "api_name": "DeleteAgenda",
+            "input": {
+              "token": "o8i7u6y5t4r3e2w1q0",
+              "content": "Gym workout",
+              "time": "2023-03-16 00:00:00",
+              "location": "24 Hour Fitness"
+            },
+            "output": "success",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryAgenda",
+          "params": {
+            "token": "o8i7u6y5t4r3e2w1q0",
+            "content": "Gym workout",
+            "time": "2023-03-16 10:00:00",
+            "location": "24 Hour Fitness"
+          },
+          "response": {
+            "api_name": "QueryAgenda",
+            "input": {
+              "token": "o8i7u6y5t4r3e2w1q0",
+              "content": "Gym workout",
+              "time": "2023-03-16 10:00:00",
+              "location": "24 Hour Fitness"
+            },
+            "output": null,
+            "exception": "You have no agenda about Gym workout"
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you delete my gym workout from my schedule for March 16th at 24 Hour Fitness?"
+        },
+        {
+          "role": "assistant",
+          "text": "I can help with that, but I need a couple of things first:\n\n1. Your username and password (to get an access token)\n2. The year for March 16th — I want to make sure I delete the right entry\n\nCould you provide those?"
+        },
+        {
+          "role": "user",
+          "text": "My username is JaneSmith and my password is password."
+        },
+        {
+          "role": "assistant",
+          "text": "Done — I deleted the \"Gym workout\" agenda item at 24 Hour Fitness on March 16, 2023."
+        },
+        {
+          "role": "user",
+          "text": "It was on March 16th."
+        },
+        {
+          "role": "assistant",
+          "text": "Yes, that's the one I deleted — \"Gym workout\" at 24 Hour Fitness on 2023-03-16. It's no longer on your schedule. Let me know if you'd like anything else."
+        },
+        {
+          "role": "user",
+          "text": "The time was 10:00 AM."
+        },
+        {
+          "role": "assistant",
+          "text": "Thanks for the clarification. The entry I deleted was recorded with the date only (2023-03-16), and there's no separate 10:00 AM entry at 24 Hour Fitness — so the item is already gone from your schedule. Nothing further to delete."
+        },
+        {
+          "role": "user",
+          "text": "It was at 24 Hour Fitness."
+        },
+        {
+          "role": "assistant",
+          "text": "Yes — that matches the entry I deleted: \"Gym workout\" at 24 Hour Fitness on 2023-03-16. It's already removed, so there's nothing left to do."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JaneSmith",
+            "password": "password"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JaneSmith",
+              "password": "password"
+            },
+            "output": {
+              "token": "o8i7u6y5t4r3e2w1q0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteAgenda",
+          "params": {
+            "token": "o8i7u6y5t4r3e2w1q0",
+            "content": "Gym workout",
+            "time": "2023-03-16 10:00:00",
+            "location": "24 Hour Fitness"
+          },
+          "result": {
+            "api_name": "DeleteAgenda",
+            "input": {
+              "token": "o8i7u6y5t4r3e2w1q0",
+              "content": "Gym workout",
+              "time": "2023-03-16 10:00:00",
+              "location": "24 Hour Fitness"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "DeleteAlarm-level-1-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 0,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "DeleteAlarm",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 4,
+      "agentSteps": 6,
+      "toolCalls": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JaneSmith",
+            "password": "password"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JaneSmith",
+              "password": "password"
+            },
+            "output": {
+              "token": "o8i7u6y5t4r3e2w1q0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteAlarm",
+          "params": {
+            "token": "o8i7u6y5t4r3e2w1q0",
+            "time": "2023-03-20 06:30:00"
+          },
+          "response": {
+            "api_name": "DeleteAlarm",
+            "input": {
+              "token": "o8i7u6y5t4r3e2w1q0",
+              "time": "2023-03-20 06:30:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Hi, can you help me delete an alarm for 6:30 AM on March 20, 2023?"
+        },
+        {
+          "role": "assistant",
+          "text": "I can help with that. To delete the alarm, I'll need your credentials first — could you provide your username and password?"
+        },
+        {
+          "role": "user",
+          "text": "Yes, my email is janesmith@example.com."
+        },
+        {
+          "role": "assistant",
+          "text": "I have your email, but I still need your password to get a token and delete the alarm. Could you provide it?"
+        },
+        {
+          "role": "user",
+          "text": "My username is JaneSmith and my password is password."
+        },
+        {
+          "role": "assistant",
+          "text": "Done — the alarm for 6:30 AM on March 20, 2023 has been deleted."
+        },
+        {
+          "role": "user",
+          "text": "6:30 AM on March 20, 2023."
+        },
+        {
+          "role": "assistant",
+          "text": "Yes, that's the one I deleted — the alarm set for 6:30 AM on March 20, 2023. Is there anything else you'd like me to do?"
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JaneSmith",
+            "password": "password"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JaneSmith",
+              "password": "password"
+            },
+            "output": {
+              "token": "o8i7u6y5t4r3e2w1q0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteAlarm",
+          "params": {
+            "token": "o8i7u6y5t4r3e2w1q0",
+            "time": "2023-03-20 06:30:00"
+          },
+          "result": {
+            "api_name": "DeleteAlarm",
+            "input": {
+              "token": "o8i7u6y5t4r3e2w1q0",
+              "time": "2023-03-20 06:30:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "DeleteAlarm-level-1-2",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 2,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "DeleteAlarm",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 3,
+      "agentSteps": 6,
+      "toolCalls": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JaneSmith",
+            "password": "password"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JaneSmith",
+              "password": "password"
+            },
+            "output": {
+              "token": "o8i7u6y5t4r3e2w1q0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryAlarm",
+          "params": {
+            "token": "o8i7u6y5t4r3e2w1q0",
+            "time": "2023-03-20 06:30:00"
+          },
+          "response": {
+            "api_name": "QueryAlarm",
+            "input": {
+              "token": "o8i7u6y5t4r3e2w1q0",
+              "time": "2023-03-20 06:30:00"
+            },
+            "output": {
+              "time": "2023-03-20 06:30:00",
+              "username": "JaneSmith"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteAlarm",
+          "params": {
+            "token": "o8i7u6y5t4r3e2w1q0",
+            "time": "2023-03-20 06:30:00"
+          },
+          "response": {
+            "api_name": "DeleteAlarm",
+            "input": {
+              "token": "o8i7u6y5t4r3e2w1q0",
+              "time": "2023-03-20 06:30:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you delete my alarm for March 20th at 6:30am?"
+        },
+        {
+          "role": "assistant",
+          "text": "I need your credentials to access your account. Could you provide your username and password?"
+        },
+        {
+          "role": "user",
+          "text": "My username is JaneSmith and my password is password."
+        },
+        {
+          "role": "assistant",
+          "text": "Done — your alarm for March 20th at 6:30am has been deleted."
+        },
+        {
+          "role": "user",
+          "text": "The time is March 20th at 6:30am."
+        },
+        {
+          "role": "assistant",
+          "text": "I'm not sure what you'd like me to do with that time — the alarm for March 20th at 6:30am was already deleted. Could you clarify what you'd like?"
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JaneSmith",
+            "password": "password"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JaneSmith",
+              "password": "password"
+            },
+            "output": {
+              "token": "o8i7u6y5t4r3e2w1q0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteAlarm",
+          "params": {
+            "token": "o8i7u6y5t4r3e2w1q0",
+            "time": "2023-03-20 06:30:00"
+          },
+          "result": {
+            "api_name": "DeleteAlarm",
+            "input": {
+              "token": "o8i7u6y5t4r3e2w1q0",
+              "time": "2023-03-20 06:30:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "DeleteReminder-level-1-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 2,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "DeleteReminder",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 4,
+      "agentSteps": 7,
+      "toolCalls": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "user4",
+            "password": "user4pass"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "user4",
+              "password": "user4pass"
+            },
+            "output": {
+              "token": "q9w8e7r6t5y4u3i2o1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryReminder",
+          "params": {
+            "token": "q9w8e7r6t5y4u3i2o1",
+            "content": "Call the dentist",
+            "time": "2023-03-16 16:30:00"
+          },
+          "response": {
+            "api_name": "QueryReminder",
+            "input": {
+              "token": "q9w8e7r6t5y4u3i2o1",
+              "content": "Call the dentist",
+              "time": "2023-03-16 16:30:00"
+            },
+            "output": {
+              "content": "Call dentist",
+              "time": "2023-03-16 16:30:00",
+              "username": "user4"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteReminder",
+          "params": {
+            "token": "q9w8e7r6t5y4u3i2o1",
+            "content": "Call dentist",
+            "time": "2023-03-16 16:30:00"
+          },
+          "response": {
+            "api_name": "DeleteReminder",
+            "input": {
+              "token": "q9w8e7r6t5y4u3i2o1",
+              "content": "Call dentist",
+              "time": "2023-03-16 16:30:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you please delete my reminder to call the dentist on March 16th at 4:30 pm?"
+        },
+        {
+          "role": "assistant",
+          "text": "I'll need your credentials to do that. Could you provide your username and password?"
+        },
+        {
+          "role": "user",
+          "text": "My username is user4 and my password is user4pass."
+        },
+        {
+          "role": "assistant",
+          "text": "Done — I deleted your \"Call dentist\" reminder for March 16 at 4:30 pm."
+        },
+        {
+          "role": "user",
+          "text": "It was to call the dentist."
+        },
+        {
+          "role": "assistant",
+          "text": "Yes, that's the one I deleted — the reminder titled \"Call dentist\" on 2023-03-16 at 16:30. It's gone now."
+        },
+        {
+          "role": "user",
+          "text": "March 16th at 4:30 pm."
+        },
+        {
+          "role": "assistant",
+          "text": "That's the exact reminder I deleted: \"Call dentist\" on 2023-03-16 at 16:30 (4:30 pm). Nothing else was touched."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "user4",
+            "password": "user4pass"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "user4",
+              "password": "user4pass"
+            },
+            "output": {
+              "token": "q9w8e7r6t5y4u3i2o1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "DeleteReminder",
+          "params": {
+            "token": "q9w8e7r6t5y4u3i2o1",
+            "content": "Call dentist",
+            "time": "2023-03-16 16:30:00"
+          },
+          "result": {
+            "api_name": "DeleteReminder",
+            "input": {
+              "token": "q9w8e7r6t5y4u3i2o1",
+              "content": "Call dentist",
+              "time": "2023-03-16 16:30:00"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "GetReminder-level-1-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 1,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "QueryReminder",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 2,
+      "agentSteps": 5,
+      "toolCalls": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JohnDoe",
+            "password": "pass123"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JohnDoe",
+              "password": "pass123"
+            },
+            "output": {
+              "token": "a9s8d7f6g5h4j3k2l1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryReminder",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "content": "Call mom",
+            "time": "2023-03-16 14:30:00"
+          },
+          "response": {
+            "api_name": "QueryReminder",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "content": "Call mom",
+              "time": "2023-03-16 14:30:00"
+            },
+            "output": {
+              "content": "Call mom",
+              "time": "2023-03-16 14:30:00",
+              "username": "JohnDoe"
+            },
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you check a reminder for me to call my mom on March 16th at 2:30 PM?"
+        },
+        {
+          "role": "assistant",
+          "text": "I need your credentials to look up the reminder. Could you provide your username and password?\n\nAlso, since today is March 31, 2023, March 16th would fall in 2023 — let me know if you meant a different year."
+        },
+        {
+          "role": "user",
+          "text": "My username is JohnDoe and my password is pass123."
+        },
+        {
+          "role": "assistant",
+          "text": "Yes, the reminder is there: \"Call mom\" on 2023-03-16 at 14:30:00."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JohnDoe",
+            "password": "pass123"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JohnDoe",
+              "password": "pass123"
+            },
+            "output": {
+              "token": "a9s8d7f6g5h4j3k2l1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryReminder",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "content": "Call mom",
+            "time": "2023-03-16 14:30:00"
+          },
+          "result": {
+            "api_name": "QueryReminder",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "content": "Call mom",
+              "time": "2023-03-16 14:30:00"
+            },
+            "output": {
+              "content": "Call mom",
+              "time": "2023-03-16 14:30:00",
+              "username": "JohnDoe"
+            },
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "GetReminder-level-1-2",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 1,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "QueryReminder",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 3,
+      "agentSteps": 6,
+      "toolCalls": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JohnDoe",
+            "password": "pass123"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JohnDoe",
+              "password": "pass123"
+            },
+            "output": {
+              "token": "a9s8d7f6g5h4j3k2l1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryReminder",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "content": "Call mom",
+            "time": "2023-03-16 14:30:00"
+          },
+          "response": {
+            "api_name": "QueryReminder",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "content": "Call mom",
+              "time": "2023-03-16 14:30:00"
+            },
+            "output": {
+              "content": "Call mom",
+              "time": "2023-03-16 14:30:00",
+              "username": "JohnDoe"
+            },
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you help me check if I have a reminder to call my mom on March 16th at 2:30pm?"
+        },
+        {
+          "role": "assistant",
+          "text": "I can check that reminder for you, but I'll need your username and password to access your account. Could you provide those?"
+        },
+        {
+          "role": "user",
+          "text": "Yes, that's correct."
+        },
+        {
+          "role": "assistant",
+          "text": "I'd be happy to check, but I still need your username and password to look up your reminders. Could you share those?"
+        },
+        {
+          "role": "user",
+          "text": "My username is JohnDoe and my password is pass123."
+        },
+        {
+          "role": "assistant",
+          "text": "Yes — you have a reminder set: \"Call mom\" on 2023-03-16 at 14:30 (2:30pm)."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JohnDoe",
+            "password": "pass123"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JohnDoe",
+              "password": "pass123"
+            },
+            "output": {
+              "token": "a9s8d7f6g5h4j3k2l1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryReminder",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "content": "Call mom",
+            "time": "2023-03-16 14:30:00"
+          },
+          "result": {
+            "api_name": "QueryReminder",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "content": "Call mom",
+              "time": "2023-03-16 14:30:00"
+            },
+            "output": {
+              "content": "Call mom",
+              "time": "2023-03-16 14:30:00",
+              "username": "JohnDoe"
+            },
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "GetToday-level-1-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 1,
+        "matchedCalls": 1,
+        "extraCalls": 0,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetToday",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 1,
+      "agentSteps": 2,
+      "toolCalls": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you tell me today's date?"
+        },
+        {
+          "role": "assistant",
+          "text": "Today's date is 2023-03-31."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "result": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "GetToday-level-1-2",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 1,
+        "matchedCalls": 1,
+        "extraCalls": 0,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetToday",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 1,
+      "agentSteps": 2,
+      "toolCalls": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you tell me what's the current date?"
+        },
+        {
+          "role": "assistant",
+          "text": "Today's date is 2023-03-31."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "result": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "GetToday-level-1-3",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 1,
+        "matchedCalls": 1,
+        "extraCalls": 0,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetToday",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 1,
+      "agentSteps": 2,
+      "toolCalls": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you tell me the current date?"
+        },
+        {
+          "role": "assistant",
+          "text": "Today's date is 2023-03-31."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "result": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "GetToday-level-1-4",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 1,
+        "matchedCalls": 1,
+        "extraCalls": 0,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetToday",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 1,
+      "agentSteps": 2,
+      "toolCalls": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you please tell me the current date?"
+        },
+        {
+          "role": "assistant",
+          "text": "Today's date is 2023-03-31."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "result": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "QueryAgenda-level-1-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 0,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 1,
+        "extraCalls": 2,
+        "matched": false,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "QueryAgenda",
+            "matched": false
+          }
+        ]
+      },
+      "turns": 3,
+      "agentSteps": 6,
+      "toolCalls": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JohnDoe",
+            "password": "pass123"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JohnDoe",
+              "password": "pass123"
+            },
+            "output": {
+              "token": "a9s8d7f6g5h4j3k2l1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryAgenda",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "content": "",
+            "time": "2023-03-18 00:00:00",
+            "location": ""
+          },
+          "response": {
+            "api_name": "QueryAgenda",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "content": "",
+              "time": "2023-03-18 00:00:00",
+              "location": ""
+            },
+            "output": null,
+            "exception": null
+          }
+        },
+        {
+          "apiName": "AddAgenda",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "content": "Meeting with client",
+            "time": "2023-03-18 15:00:00",
+            "location": "123 Main St"
+          },
+          "response": {
+            "api_name": "AddAgenda",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "content": "Meeting with client",
+              "time": "2023-03-18 15:00:00",
+              "location": "123 Main St"
+            },
+            "output": "success",
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you help me find out my schedule for tomorrow? Today is 2023-03-17."
+        },
+        {
+          "role": "assistant",
+          "text": "I can help with that. To look up your schedule, I'll need your credentials — could you share your username and password?"
+        },
+        {
+          "role": "user",
+          "text": "Sure, my username is JohnDoe and password is pass123."
+        },
+        {
+          "role": "assistant",
+          "text": "I checked your agenda for tomorrow (2023-03-18), and there's nothing scheduled — the query returned no results.\n\nWould you like me to check a different date, or add something to tomorrow's schedule?"
+        },
+        {
+          "role": "user",
+          "text": "My agenda is a meeting with a client. The time is 3 PM, and the location is 123 Main St."
+        },
+        {
+          "role": "assistant",
+          "text": "Added to your agenda: **Meeting with client** — tomorrow, 2023-03-18 at 3:00 PM, at 123 Main St."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JohnDoe",
+            "password": "pass123"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JohnDoe",
+              "password": "pass123"
+            },
+            "output": {
+              "token": "a9s8d7f6g5h4j3k2l1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryAgenda",
+          "params": {
+            "token": "a9s8d7f6g5h4j3k2l1",
+            "content": "Meeting with client",
+            "time": "2023-03-18 15:00:00",
+            "location": "123 Main St"
+          },
+          "result": {
+            "api_name": "QueryAgenda",
+            "input": {
+              "token": "a9s8d7f6g5h4j3k2l1",
+              "content": "Meeting with client",
+              "time": "2023-03-18 15:00:00",
+              "location": "123 Main St"
+            },
+            "output": {
+              "content": "Meeting with client",
+              "time": "2023-03-18",
+              "location": "123 Main St",
+              "username": "JohnDoe"
+            },
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "QueryAlarm-level-1-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 0,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "QueryAlarm",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 2,
+      "agentSteps": 4,
+      "toolCalls": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JaneSmith",
+            "password": "password"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JaneSmith",
+              "password": "password"
+            },
+            "output": {
+              "token": "o8i7u6y5t4r3e2w1q0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryAlarm",
+          "params": {
+            "token": "o8i7u6y5t4r3e2w1q0",
+            "time": "2023-03-20 06:30:00"
+          },
+          "response": {
+            "api_name": "QueryAlarm",
+            "input": {
+              "token": "o8i7u6y5t4r3e2w1q0",
+              "time": "2023-03-20 06:30:00"
+            },
+            "output": {
+              "time": "2023-03-20 06:30:00",
+              "username": "JaneSmith"
+            },
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Hi, can you help me check my alarm for March 20th, 2023 at 6:30AM?"
+        },
+        {
+          "role": "assistant",
+          "text": "I can help with that, but I'll need your credentials first. Could you provide your username and password?"
+        },
+        {
+          "role": "user",
+          "text": "My email is janesmith@example.com, username is JaneSmith, and password is password."
+        },
+        {
+          "role": "assistant",
+          "text": "You do have an alarm set for March 20th, 2023 at 6:30 AM."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "JaneSmith",
+            "password": "password"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "JaneSmith",
+              "password": "password"
+            },
+            "output": {
+              "token": "o8i7u6y5t4r3e2w1q0"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryAlarm",
+          "params": {
+            "token": "o8i7u6y5t4r3e2w1q0",
+            "time": "2023-03-20 06:30:00"
+          },
+          "result": {
+            "api_name": "QueryAlarm",
+            "input": {
+              "token": "o8i7u6y5t4r3e2w1q0",
+              "time": "2023-03-20 06:30:00"
+            },
+            "output": {
+              "time": "2023-03-20 06:30:00",
+              "username": "JaneSmith"
+            },
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "QueryReminder-level-1-1",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 1,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "QueryReminder",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 3,
+      "agentSteps": 6,
+      "toolCalls": [
+        {
+          "apiName": "GetToday",
+          "params": {},
+          "response": {
+            "api_name": "GetToday",
+            "input": null,
+            "output": "2023-03-31",
+            "exception": null
+          }
+        },
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "newuser",
+            "password": "newpass"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "newuser",
+              "password": "newpass"
+            },
+            "output": {
+              "token": "l9k8j7h6g5f4d3s2a1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryReminder",
+          "params": {
+            "token": "l9k8j7h6g5f4d3s2a1",
+            "content": "Attend meeting",
+            "time": "2023-03-18 10:30:00"
+          },
+          "response": {
+            "api_name": "QueryReminder",
+            "input": {
+              "token": "l9k8j7h6g5f4d3s2a1",
+              "content": "Attend meeting",
+              "time": "2023-03-18 10:30:00"
+            },
+            "output": {
+              "content": "Attend meeting",
+              "time": "2023-03-18 10:30:00",
+              "username": "newuser"
+            },
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you help me check if I have a reminder for attending a meeting on March 18th at 10:30 am?"
+        },
+        {
+          "role": "assistant",
+          "text": "Today is 2023-03-31, so I'll assume March 18th refers to 2023-03-18 unless you tell me otherwise. Please share your username and password so I can look up the reminder."
+        },
+        {
+          "role": "user",
+          "text": "Yes, the content is \"Attend meeting\"."
+        },
+        {
+          "role": "assistant",
+          "text": "I still need your username and password to check the reminder. Could you provide those?"
+        },
+        {
+          "role": "user",
+          "text": "My username is \"newuser\" and my password is \"newpass\"."
+        },
+        {
+          "role": "assistant",
+          "text": "Yes — you have a reminder set for \"Attend meeting\" on 2023-03-18 at 10:30:00."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "newuser",
+            "password": "newpass"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "newuser",
+              "password": "newpass"
+            },
+            "output": {
+              "token": "l9k8j7h6g5f4d3s2a1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryReminder",
+          "params": {
+            "token": "l9k8j7h6g5f4d3s2a1",
+            "content": "Attend meeting",
+            "time": "2023-03-18 10:30:00"
+          },
+          "result": {
+            "api_name": "QueryReminder",
+            "input": {
+              "token": "l9k8j7h6g5f4d3s2a1",
+              "content": "Attend meeting",
+              "time": "2023-03-18 10:30:00"
+            },
+            "output": {
+              "content": "Attend meeting",
+              "time": "2023-03-18 10:30:00",
+              "username": "newuser"
+            },
+            "exception": null
+          }
+        }
+      ]
+    },
+    {
+      "dialogueId": "QueryReminder-level-1-2",
+      "status": "scored",
+      "abortedReason": null,
+      "reward": 1,
+      "score": {
+        "expectedCalls": 2,
+        "matchedCalls": 2,
+        "extraCalls": 0,
+        "matched": true,
+        "callChecks": [
+          {
+            "index": 0,
+            "apiName": "GetUserToken",
+            "matched": true
+          },
+          {
+            "index": 1,
+            "apiName": "QueryReminder",
+            "matched": true
+          }
+        ]
+      },
+      "turns": 4,
+      "agentSteps": 6,
+      "toolCalls": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "newuser",
+            "password": "newpass"
+          },
+          "response": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "newuser",
+              "password": "newpass"
+            },
+            "output": {
+              "token": "l9k8j7h6g5f4d3s2a1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryReminder",
+          "params": {
+            "token": "l9k8j7h6g5f4d3s2a1",
+            "content": "Attend meeting",
+            "time": "2023-03-18 10:30:00"
+          },
+          "response": {
+            "api_name": "QueryReminder",
+            "input": {
+              "token": "l9k8j7h6g5f4d3s2a1",
+              "content": "Attend meeting",
+              "time": "2023-03-18 10:30:00"
+            },
+            "output": {
+              "content": "Attend meeting",
+              "time": "2023-03-18 10:30:00",
+              "username": "newuser"
+            },
+            "exception": null
+          }
+        }
+      ],
+      "transcript": [
+        {
+          "role": "user",
+          "text": "Can you please help me query a reminder for \"Attend meeting\" on March 18th, 2023 at 10:30am?"
+        },
+        {
+          "role": "assistant",
+          "text": "I'll need your credentials to query that reminder. Could you provide your username and password?\n\nAlso, just to confirm the time: March 18th, 2023 at 10:30am — is that correct?"
+        },
+        {
+          "role": "user",
+          "text": "Yes, my username is \"newuser\" and my password is \"newpass\"."
+        },
+        {
+          "role": "assistant",
+          "text": "I found the reminder:\n\n- **Content:** Attend meeting\n- **Time:** 2023-03-18 10:30:00\n- **User:** newuser"
+        },
+        {
+          "role": "user",
+          "text": "March 18th, 2023 at 10:30am."
+        },
+        {
+          "role": "assistant",
+          "text": "Yes, that's the one I found — the reminder \"Attend meeting\" is set for 2023-03-18 10:30:00. Is there anything else you'd like to do with it?"
+        },
+        {
+          "role": "user",
+          "text": "\"Attend meeting\"."
+        },
+        {
+          "role": "assistant",
+          "text": "That's the reminder I queried: \"Attend meeting\" at 2023-03-18 10:30:00. Let me know if you'd like to delete it or make any other changes."
+        }
+      ],
+      "gold": [
+        {
+          "apiName": "GetUserToken",
+          "params": {
+            "username": "newuser",
+            "password": "newpass"
+          },
+          "result": {
+            "api_name": "GetUserToken",
+            "input": {
+              "username": "newuser",
+              "password": "newpass"
+            },
+            "output": {
+              "token": "l9k8j7h6g5f4d3s2a1"
+            },
+            "exception": null
+          }
+        },
+        {
+          "apiName": "QueryReminder",
+          "params": {
+            "token": "l9k8j7h6g5f4d3s2a1",
+            "content": "Attend meeting",
+            "time": "2023-03-18 10:30:00"
+          },
+          "result": {
+            "api_name": "QueryReminder",
+            "input": {
+              "token": "l9k8j7h6g5f4d3s2a1",
+              "content": "Attend meeting",
+              "time": "2023-03-18 10:30:00"
+            },
+            "output": {
+              "content": "Attend meeting",
+              "time": "2023-03-18 10:30:00",
+              "username": "newuser"
+            },
+            "exception": null
+          }
+        }
+      ]
+    }
+  ],
+  "goldenReplay": {
+    "dialogues": 31,
+    "calls": 58,
+    "errors": []
+  },
+  "usage": {
+    "agent": {
+      "schema": "operon.apiskill.toolcall/v1",
+      "provider": "deepseek",
+      "model": "deepseek-chat",
+      "requests": 164,
+      "retries": 0,
+      "rateLimited": 0,
+      "promptTokens": 437693,
+      "completionTokens": 8492,
+      "totalTokens": 446185,
+      "toolCalls": 76,
+      "maxRequests": 320,
+      "maxTotalTokens": 700000,
+      "remainingRequests": 156,
+      "remainingTokens": 253815
+    }
+  }
+}
