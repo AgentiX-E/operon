@@ -8,7 +8,8 @@ import {
   API_SKILL_CATALOG_SCHEMA, API_SKILL_SCHEMA, API_SKILL_ERRORS, ApiSkillError, inputError, isObject, deepFreeze,
 } from './internal.js';
 import { composeSkill } from './compose.js';
-import { validateSkill } from './validate.js';
+import { checkedCatalogOperations, validateSkill } from './validate.js';
+import type { ValidatableCatalogOperation } from './validate.js';
 import { deriveSemantics } from './semantics.js';
 import { resolveLlmObservability } from './llm-telemetry.js';
 import { safeAttributeCode } from '../../observability/attributes.js';
@@ -140,7 +141,7 @@ function failure(stage: PlannerFailure['stage'], error: unknown): PlannerFailure
 // Each rewrite is recorded in `repairs` instead of being silently applied.
 function canonicalStepFields(
   step: Record<string, unknown>,
-  operation: Record<string, unknown>,
+  operation: ValidatableCatalogOperation,
   repairs: PlannerRepairRecord[],
 ): void {
   const stepId = typeof step.stepId === 'string' ? step.stepId : null;
@@ -168,12 +169,12 @@ function normalizeMethodPath(step: Record<string, unknown>): { method: string; p
 
 function canonicalizeProposal(
   candidate: unknown,
-  operations: readonly Record<string, unknown>[],
+  operations: readonly ValidatableCatalogOperation[],
 ): PlannerRepairRecord[] {
   const repairs: PlannerRepairRecord[] = [];
   if (!isObject(candidate) || !Array.isArray(candidate.steps)) return repairs;
   const steps: readonly unknown[] = candidate.steps;
-  const byId = new Map<unknown, Record<string, unknown>>(
+  const byId = new Map<string, ValidatableCatalogOperation>(
     operations.map((operation) => [operation.operationId, operation]),
   );
   for (const rawStep of steps) {
@@ -224,7 +225,7 @@ export async function planSkill(options: PlanSkillOptions = {}): Promise<PlanSki
   if (!isObject(catalog) || catalog.schema !== API_SKILL_CATALOG_SCHEMA || !Array.isArray(catalog.operations)) {
     throw inputError('planSkill needs an API skill catalog');
   }
-  const catalogOperations: readonly Record<string, unknown>[] = catalog.operations;
+  const catalogOperations: readonly ValidatableCatalogOperation[] = checkedCatalogOperations(catalog, 'planSkill');
   if (typeof task !== 'string' || task.trim() === '') throw inputError('planSkill needs a non-empty task');
   if (name !== undefined && (typeof name !== 'string' || name.trim() === '')) {
     throw inputError('skill name must be a non-empty string');

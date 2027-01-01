@@ -2346,6 +2346,35 @@ test('PLANNER wraps a provider-agnostic proposal with validation and determinist
   await assert.rejects(planSkill({ catalog, task, inputs: [], planner: { provider: 'p', propose: () => null } }), errorOf(API_SKILL_ERRORS.INPUT));
 });
 
+test('PLANNER refuses malformed catalog operations before calling the planner', async () => {
+  let calls = 0;
+  const planner = {
+    provider: 'local',
+    propose: () => {
+      calls += 1;
+      return { schema: API_SKILL_SCHEMA, inputs: {}, steps: [] };
+    },
+  };
+  const malformed = [
+    null,
+    'operation',
+    { operationId: 7, method: 'GET', pathTemplate: '/x' },
+    { operationId: 'getX', method: 3, pathTemplate: '/x' },
+    { operationId: 'getX', method: 'GET', pathTemplate: undefined },
+  ];
+  for (const operation of malformed) {
+    await assert.rejects(
+      planSkill({
+        catalog: { schema: API_SKILL_CATALOG_SCHEMA, operations: [operation] },
+        task: 'get an x',
+        planner,
+      }),
+      errorOf(API_SKILL_ERRORS.INPUT),
+    );
+  }
+  assert.equal(calls, 0);
+});
+
 test('PLANNER bounded reflection rounds send validation errors back and accept a repaired proposal', async () => {
   assert.equal(API_SKILL_PLANNER_MAX_REPAIR_ROUNDS, 4);
   const catalog = semanticCatalog();

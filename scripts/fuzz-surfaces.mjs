@@ -23,7 +23,8 @@
 //   5. API-skill runtime mutations. A composed skill, its Arazzo export and its
 //      catalog are mutated structurally and handed to `toArazzo`,
 //      `fromArazzo`, `executeSkill`, `runArazzo`, `projectResponse` and
-//      `planSkill`; every refusal must be a typed `E_API_SKILL_*` error.
+//      `planSkill` (with and without a stub planner whose proposal carries the
+//      composed steps); every refusal must be a typed `E_API_SKILL_*` error.
 //
 // The generators are seeded, so a failing case is reproducible from `--seed`
 // and the reported case index. `--cases` sets mutations per fixture round and
@@ -286,7 +287,7 @@ const API_SKILL_BASE_DOC = {
   const transport = {
     invoke: async () => ({ status: 200, headers: {}, body: { id: 'w1', status: 'ok' } }),
   };
-  const surfaces = ['toArazzo', 'projectResponse', 'executeSkill', 'fromArazzo', 'runArazzo', 'planSkill'];
+  const surfaces = ['toArazzo', 'projectResponse', 'executeSkill', 'fromArazzo', 'runArazzo', 'planSkill', 'planSkillPlanner'];
   let accepted = 0;
   let refused = 0;
   for (let index = 0; index < cases; index += 1) {
@@ -308,9 +309,16 @@ const API_SKILL_BASE_DOC = {
       } else if (mode === 4) {
         document = mutate(arazzo);
         await skills.runArazzo(document, catalog, { inputs: {}, transport });
-      } else {
+      } else if (mode === 5) {
         document = mutate(catalog);
         await skills.planSkill({ catalog: document, task: 'create a widget' });
+      } else {
+        document = mutate(catalog);
+        await skills.planSkill({
+          catalog: document,
+          task: 'create a widget',
+          planner: { provider: 'fuzz', propose: () => JSON.parse(JSON.stringify(skill)) },
+        });
       }
       accepted += 1;
     } catch (error) {
