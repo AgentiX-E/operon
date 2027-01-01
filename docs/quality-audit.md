@@ -631,3 +631,19 @@ the product or in the gates since Round 308.
   with both link checks green; `npm run check` 5,447 tests / 5,444 pass / 0
   fail / 3 skipped; coverage gate 413 source files. No npm publish, no SOTA
   claim.
+
+- **Round 323 (audit/replay surface + prompt addendum).** The Playground gained a
+  fifth surface: `createAuditSurfaceHost` projects exported workflow audit trails
+  (`GET /audit/trails`, `GET /audit/trails/<runId>`) with the product verifier's
+  verdict and trace, serves a tampered trail broken at the exact sequence position,
+  and refuses malformed options at construction; `createAuditEntry` validates every
+  reply field, and the shell Audit panel replays a trail event by event. The
+  multi-panel accessibility case now includes the Audit panel (axe clean in light
+  and dark, 14-stop focus walk). On the benchmark side the
+  `@multi_turn_discipline_fields` prompt addendum (direct read, field ownership) was
+  measured once on the 50-item `multi_turn_base` slice: 42/50 = 0.84 against the
+  recorded 41/50 control (net +1, p = 1.0), so the gate is not met and the preset is
+  pinned but not recommended. microglia moved to `7ce0095` (evidence script green);
+  cortex stays at `b2ecc060`, db-stack at npm 3.3.0. `npm run check` 5,461 tests /
+  5,458 pass / 0 fail / 3 skipped; coverage gate 415 source files, all four
+  dimensions >= 95%. No npm publish, no SOTA claim.

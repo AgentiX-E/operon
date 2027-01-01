@@ -108,8 +108,10 @@ export async function startShellServer(input: {
   build?: { readonly agentId: string; readonly sessionId: string };
   /** When false, the page does not advertise the Import entry (default true). */
   importSurface?: boolean;
+  /** When true, the page advertises the Audit entry over `/audit/*` routes. */
+  auditSurface?: boolean;
 }): Promise<ShellServer> {
-  const { gateway, bootSession, entries, learnAgent, improve, build, importSurface = true } = input;
+  const { gateway, bootSession, entries, learnAgent, improve, build, importSurface = true, auditSurface } = input;
   const requests: RecordedShellRequest[] = [];
   let blocked = false;
   let blockedCount = 0;
@@ -140,7 +142,7 @@ export async function startShellServer(input: {
       res.end(JSON.stringify(result.body));
       return;
     }
-    if (entries && (pathname === '/skills' || pathname.startsWith('/skills/') || pathname.startsWith('/agents/') || pathname === '/runs' || pathname.startsWith('/runs/'))) {
+    if (entries && (pathname === '/skills' || pathname.startsWith('/skills/') || pathname.startsWith('/agents/') || pathname === '/runs' || pathname.startsWith('/runs/') || pathname === '/audit/trails' || pathname.startsWith('/audit/trails/'))) {
       let body: unknown = null;
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         const chunks: Buffer[] = [];
@@ -206,6 +208,12 @@ export async function startShellServer(input: {
         injected = injected.replace(
           '<meta name="operon-improve" content="">',
           `<meta name="operon-improve" content="${payload}">`,
+        );
+      }
+      if (auditSurface === true) {
+        injected = injected.replace(
+          '<meta name="operon-audit" content="">',
+          '<meta name="operon-audit" content="trails">',
         );
       }
       if (build !== undefined) {

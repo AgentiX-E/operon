@@ -65,6 +65,16 @@ already merged on `master` and verified by `npm run check`.
 - `otel`: OpenTelemetry-compatible projection helpers, opt-in and zero-cost
   when unused.
 
+- `playground`/example host: an audit/replay surface — `createAuditSurfaceHost`
+  (`GET /audit/trails`, `GET /audit/trails/<runId>` over the five-key envelope,
+  importing every trail through `importWorkflowAudit` and serving a tampered trail
+  with the verifier's `{ ok: false, seq, reason }`), the public `createAuditEntry`
+  client (`listTrails`, `loadTrail`; closed trace status vocabulary) and the shell
+  Audit panel with First/Previous/Next/Last replay of the selected event.
+- `benchmarks/bfcl`: `@multi_turn_discipline_fields` prompt preset (discipline plus
+  direct-read and field-ownership rules), pinned in `benchmarks/runner-config.json`;
+  measured at 42/50 on the `multi_turn_base` slice against the recorded 41/50 control
+  (net +1, p = 1.0) and therefore not adopted into the recommended configuration.
 ### Verification
 
 - `npm run check` covers the unit, contract, wiring, capability and seeded

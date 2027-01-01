@@ -33,6 +33,7 @@ import { createImportPanel } from './import-panel.mjs';
 import { createLearnPanel } from './learn-panel.mjs';
 import { createImprovePanel } from './improve-panel.mjs';
 import { createBuildPanel } from './build-panel.mjs';
+import { createAuditPanel } from './audit-panel.mjs';
 
 const RECONNECT_MS = 400;
 const TYPE_AHEAD_MS = 500;
@@ -214,6 +215,17 @@ async function start() {
         reportError: (error, fallback) => renderAlert(error?.code ?? 'E_PLAYGROUND_ENTRY', error?.message ?? fallback),
       }));
     }
+  }
+
+  // A host that exports audit trails advertises the audit surface in the page
+  // meta; the panel is mounted only then, like the import surface.
+  const auditMeta = document.querySelector('meta[name="operon-audit"]');
+  if (auditMeta !== null && (auditMeta.getAttribute('content') ?? '').length > 0) {
+    root.append(createAuditPanel({
+      doc: document,
+      transport,
+      reportError: (error, fallback) => renderAlert(error?.code ?? 'E_PLAYGROUND_ENTRY', error?.message ?? fallback),
+    }));
   }
 
   // The observability panel polls the gateway's read-only snapshot. A refused

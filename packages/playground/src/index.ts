@@ -14,7 +14,8 @@
 //               REVIEW_DECISIONS, REVIEW_PENDING_MAX
 //   Bus:        createSelectionClient, SELECTION_ACTION
 //   Ask:        buildAskPanel, validateAskAnswer, buildAskTree, buildAskView, createAskAnswer, buildAskViewTree
-//   Entries:    createBuildEntry, createLearnEntry, createImportEntry, createImproveEntry
+//   Entries:    createBuildEntry, createLearnEntry, createImportEntry, createImproveEntry,
+//               createAuditEntry, AUDIT_TRACE_STATUSES
 //   Observability: normalizeObservability, buildObservabilityModel, buildObservabilityPanel,
 //               createObservabilityClient, normalizeObservabilityAuditPage, normalizeObservabilityAuditExport
 //   Content:    canonical, digest
@@ -59,6 +60,7 @@ export {
 } from './draft-sync.js';
 export { SELECTION_ACTION, SELECTION_PATH, createSelectionClient } from './bus.js';
 export { BUILD_PHASES, BUILD_ACTIONS, actionsFor, createBuildEntry } from './entries/build.js';
+export { AUDIT_TRACE_STATUSES, createAuditEntry } from './entries/audit.js';
 export { LEARN_REFUSALS, supportLabel, judgeCandidate, createLearnEntry } from './entries/learn.js';
 export {
   INGEST_KINDS, EXTRACTOR_STATUSES, GATE_REFUSALS, IMPORT_BENEFIT_BOUNDARY, summarizeExtractors, createImportEntry,

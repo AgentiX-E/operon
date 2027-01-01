@@ -959,3 +959,23 @@ support one, and a run without resolvable tool names performs no audit.
 
 
 **Round 322 note.** The BFCL multi-turn arm gained the `toolClaims` option (`off` by default, `nudge` on an experimental arm) so the product action-claim guard can be measured without product-side branching. Reports carry `toolClaims`, `claimNudges` and `unsupportedClaims`; the workflow exposes `tool_claims` and the script reads `--tool-claims` / `OPERON_BFCL_TOOL_CLAIMS`. Pre-registered paired ablation on the 50-item `multi_turn_base` slice (`@multi_turn_discipline`, `first_step_required`, `tool_fidelity=off` both arms, temperature 0): control 41/50 = 0.82 against nudge 40/50 = 0.80, net -1, delta -0.02, exact two-sided McNemar p = 1.0 (5 nudges fired, 1 rescued item, 2 lost), threshold net >= +3 and p < 0.05 not met, so `tool_claims` stays `off` by default and `createToolLoop` keeps its observe-only `claims` default. Evidence: `benchmarks/evidence/bfcl-multi-turn-claim-nudge-ab-deepseek-20270101.json`.
+
+**Round 323 note.** The example host's audit/replay surface (`createAuditSurfaceHost`)
+projects exported workflow audit trails over the five-key envelope. `GET /audit/trails`
+answers `{ trails: [{ runId, entries, verify, head, status }] }` sorted by run id, where
+`verify` is the product `verify()` verdict (`{ ok: true, seq }` or
+`{ ok: false, seq, reason }`) and `status` is the trace status of that run; `GET
+/audit/trails/<runId>` answers `{ runId, entries, verify, trace }` with the frozen audit
+entries, the same verdict and the product `trace(runId)`; an unknown run id or route is
+404 `E_HOST_INPUT`. Construction imports every trail through `importWorkflowAudit` and
+refuses a non-empty unique `runId`, a trail that is neither an export string nor a parsed
+export object, an unreadable export (`E_HOST_INPUT` with the importer's code as `reason`)
+and a trail that carries no entry for the run it is filed under. A tampered trail is
+never refused at construction: the surface serves it with `verify.ok === false` so the
+broken sequence position stays inspectable. The public audit entry
+(`createAuditEntry({ transport })`) adds `listTrails()` and `loadTrail(runId)`, validating
+every reply field (`E_PLAYGROUND_ENTRY`, closed trace status vocabulary
+`unknown|running|completed|failed`, a broken verdict must name its reason, and a reply
+naming another run is refused). The shell's Audit panel renders the verdict, the trace,
+the entry list and First/Previous/Next/Last replay controls; `data-audit-verify` is
+`ok`, `broken` or `none` and `data-audit-reason` carries the verifier's reason.

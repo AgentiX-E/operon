@@ -1986,3 +1986,67 @@ covering Rounds 309-321 so the audit trail matches `docs/verification.md`.
 (5,446 before, +1 arm test); `npm run coverage` passes the 95% gate on 413
 source files on all four dimensions. Runner spend 5,055,874 tokens across both
 arms (0 retries, 0 rate-limited). Not published to npm; no SOTA claim.
+
+## Round 323: Playground audit/replay surface, and the field-ownership prompt addendum on multi_turn_base
+
+**Product (audit/replay surface).** The Playground had four entries (Import, Learn,
+Improve, Build) but no view of the trail that makes a run auditable. `examples/host/src/
+audit-surface.ts` adds `createAuditSurfaceHost`: at construction it imports every
+exposed trail through the product `importWorkflowAudit`, refuses an empty or
+non-array `trails`, a non-object row, an empty or duplicate `runId`, a trail that is
+neither an export string nor a parsed export object, an unreadable export (naming the
+importer's code) and a trail carrying no entry for the run it is filed under
+(`E_HOST_INPUT`); it then serves `GET /audit/trails` (sorted summaries with entry
+count, `verify()` verdict, head sequence and trace status) and `GET
+/audit/trails/<runId>` (entries, verdict, `trace(runId)`) over the five-key envelope and
+404 `E_HOST_INPUT` for an unknown run or route. A tampered trail is served with
+`verify: { ok: false, seq, reason }` so the broken position stays inspectable.
+`packages/playground/src/entries/audit.ts` adds `createAuditEntry` (`listTrails`,
+`loadTrail`) with closed trace status vocabulary, a required reason on a broken verdict
+and refusal when a reply names another run. `examples/shell/audit-panel.mjs` mounts on
+`<meta name="operon-audit" content="trails">` and renders the verdict, the trace, the
+entry list and First/Previous/Next/Last replay with the selected event's sequence,
+type, previous digest, digest and data.
+
+**Tests.** `examples/host/test/audit-surface.test.ts` 5 cases (construction refusal set,
+sorted summaries, entries/verdict/trace with a retry span, tampered trail served and
+reported at `seq 2` reason `digest`, unknown run/route/method refusals and query
+stripping); `packages/playground/test/audit.test.ts` 6 cases (transport refusal and
+closed vocabulary, list/load, broken-chain reply, malformed reply matrix, refusal
+without reason and reply for another run, open trace with null end and null status
+code); `packages/playground/test/audit-shell.test.ts` 2 real-Chromium cases (clean trail
+verifies, opens on event 5 of 5, replays to first/next/last with the right aria-current
+row; tampered trail shows `chain broken at seq 2 (digest)` and keeps all four entries).
+The multi-panel accessibility case now mounts the Audit panel with the other four:
+WCAG 2.2 axe scan passes in light and dark schemes with zero violations and zero
+undecided contrast, and the 14-stop Tab walk still crosses at least two panels with a
+visible focus ring (a `<pre aria-label>` was refused by axe `aria-prohibited-attr` and
+moved into a labelled `role="group"` wrapper).
+
+**Benchmark (pre-registered addendum, net +1, not adopted).** `benchmarks/bfcl/src/
+bfcl-multi-turn-run.ts` adds `BFCL_MULTI_TURN_DISCIPLINE_FIELDS_PROMPT`, derived from
+`@multi_turn_discipline` plus two generic tool-turn rules (6: read a named item with its
+direct read operation rather than a search or filter; 7: put each value in the parameter
+that owns it instead of appending it to free text), registered as the preset
+`@multi_turn_discipline_fields` and pinned in `benchmarks/runner-config.json` by its
+SHA-256 `8913fb36...`. One treatment arm on the first 50 `multi_turn_base` items
+(`deepseek-chat`, temperature 0, `max_tokens_per_call` 512, `first_step_required`,
+`tool_fidelity` off, `tool_claims` off, run `53128721093`) passed **42/50 = 0.84** with
+554 requests / 2,573,540 tokens (1 retry, 0 rate-limited) against the recorded control of
+Round 322 (`53125807324`, `@multi_turn_discipline`) 41/50 = 0.82: paired both 41,
+control-only 0, treatment-only 1 (`multi_turn_base_11`), net +1, delta +0.02, exact
+two-sided McNemar p = 1.0, error mix instance_state_mismatch 5 -> 4 with
+execution_response_mismatch 3 and force_terminated 1 unchanged. The pre-registered gate
+(net >= +3 and p < 0.05) is not met, so the preset is a measured, pinned preset that is
+not adopted into the recommended configuration; the action is recorded in
+`benchmarks/evidence/bfcl-multi-turn-discipline-fields-ab-deepseek-20270101.json`.
+
+**Housekeeping.** microglia synced to `7ce0095` (worktree commit `d0add47`,
+`pnpm exec tsc -b packages/microglia` rebuilt), the `ci.yml` pin moved from `0e98fd40`
+to `7ce0095a...`, and `scripts/microglia-learning-evidence.mjs` passes. cortex stays at
+`b2ecc060`, db-stack at npm 3.3.0.
+
+**Verification.** `npm run check` 5,461 tests / 5,458 pass / 0 fail / 3 skipped (5,447
+before); `npm run coverage` passes the 95% gate on 415 source files on all four
+dimensions. Runner spend 2,573,540 tokens for the treatment arm (0 rate-limited).
+Not published to npm; no SOTA claim.

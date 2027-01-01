@@ -753,3 +753,58 @@ export interface ObservabilityClientOptions {
   path?: string;
   maxRecords?: number;
 }
+
+// ── Audit / replay entry ───────────────────────────────────────────────────
+
+export interface AuditVerification {
+  readonly ok: boolean;
+  readonly seq: number;
+  readonly reason?: string;
+}
+
+export interface AuditEntryRecord {
+  readonly seq: number;
+  readonly runId: string;
+  readonly type: string;
+  readonly data: Readonly<Record<string, unknown>>;
+  readonly prev: string;
+  readonly digest: string;
+}
+
+export interface AuditTraceSpan {
+  readonly stepId: string;
+  readonly startedSeq: number;
+  readonly endedSeq: number | null;
+  readonly status: string;
+  readonly statusCode: number | null;
+}
+
+export interface AuditTrace {
+  readonly runId: string;
+  readonly status: string;
+  readonly startedSeq: number | null;
+  readonly endedSeq: number | null;
+  readonly spans: readonly AuditTraceSpan[];
+  readonly retries: number;
+}
+
+export interface AuditTrailSummary {
+  readonly runId: string;
+  readonly entries: number;
+  readonly verify: AuditVerification;
+  readonly head: number;
+  readonly status: string;
+}
+
+export interface AuditTrailState {
+  readonly runId: string;
+  readonly entries: readonly AuditEntryRecord[];
+  readonly verify: AuditVerification;
+  readonly trace: AuditTrace;
+}
+
+export interface AuditEntry {
+  getState(): AuditTrailState | null;
+  listTrails(): Promise<readonly AuditTrailSummary[]>;
+  loadTrail(runId: string): Promise<AuditTrailState>;
+}

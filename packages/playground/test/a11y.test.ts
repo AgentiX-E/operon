@@ -7,9 +7,11 @@ import { launchBrowser } from '../../../scripts/test-support/browser.ts';
 import type { Browser } from '../../../scripts/test-support/browser.ts';
 import { startShellServer } from './shell-harness.ts';
 import { injectAxe, runAxe } from './axe.ts';
-import { gateway as __gateway } from '@agentix-e/operon-runtime';
+import { gateway as __gateway, workflow as W } from '@agentix-e/operon-runtime';
 const { ViewRegistry, LinkageBus } = __gateway;
-import { createHost, createSkillLearnHost, createSkillImproveHost, createBuildSurfaceHost } from '@agentix-e/operon-example-host';
+import {
+  createHost, createSkillLearnHost, createSkillImproveHost, createBuildSurfaceHost, createAuditSurfaceHost,
+} from '@agentix-e/operon-example-host';
 
 const shellIndex = 'examples/shell/index.html';
 
@@ -258,7 +260,18 @@ test('the entry panels pass the axe scan and keyboard traversal keeps a visible 
       },
     ],
   });
+  const auditTrail = (() => {
+    const audit = W.createWorkflowAudit();
+    audit.append({ type: 'workflow.run.started', runId: 'run-1' });
+    audit.append({ type: 'workflow.step.completed', runId: 'run-1', data: { stepId: 'fetch', statusCode: 200 } });
+    audit.append({ type: 'workflow.run.completed', runId: 'run-1' });
+    return W.exportWorkflowAudit(audit);
+  })();
+  const auditSurface = createAuditSurfaceHost({ trails: [{ runId: 'run-1', trail: auditTrail }] });
   const entries = (request: { method?: string | undefined; path: string; query: Record<string, string>; body: unknown }) => {
+    if (request.path === '/audit/trails' || request.path.startsWith('/audit/trails/')) {
+      return auditSurface.handle(request);
+    }
     if (request.method === 'GET' && request.path === '/skills/resources') {
       return {
         status: 200,
@@ -279,6 +292,7 @@ test('the entry panels pass the axe scan and keyboard traversal keeps a visible 
     learnAgent: 'agent-7',
     improve: { digest: 'sha256:skill-1', failureRunIds: ['run-1', 'run-2'] },
     build: { agentId: 'agent-1', sessionId: 'sess-1' },
+    auditSurface: true,
     entries,
   });
   let browser = null;
@@ -286,7 +300,7 @@ test('the entry panels pass the axe scan and keyboard traversal keeps a visible 
     browser = await launchBrowser();
     await browser.navigate(`${server.url}/${shellIndex}`);
     await browser.waitFor(`(() => {
-      const names = ['import', 'learn', 'improve', 'build'];
+      const names = ['import', 'learn', 'improve', 'build', 'audit'];
       return names.every((name) => document.querySelector('[data-shell="' + name + '"]') !== null);
     })()`);
     await injectAxe(browser);
