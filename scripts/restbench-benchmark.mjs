@@ -698,6 +698,8 @@ for (const [name, data] of Object.entries(datasets)) {
     exactTemplate: full.exactTemplate,
     exactShape: full.exactShape,
     exactShapeRate: full.exactShapeRate,
+    correctPath: full.correctPath,
+    correctPathRate: full.correctPathRate,
     meanSequenceF1: full.meanSequenceF1,
     avgPredictedSteps: full.avgPredictedSteps,
     byGoldLength: full.byGoldLength,

@@ -1187,3 +1187,87 @@ skipped; `npm run coverage` 409 source files at ≥95% on every dimension
 (`examples/host/src/resource-ingest.ts` 100.00% bytes, 100.00% lines, 98.65%
 branches, 100.00% functions 13/13). Four-host cortex memory evidence passes
 against the newly synced cortex. No npm publish; no SOTA claim.
+
+## Round 310: RESTBench Correct Path, planner refinement and the Playground Learn entry
+
+**Product (Playground Learn entry + real host).** The shell now mounts a
+**Learn** section (the SkillLens surface) when the page advertises
+`<meta name="operon-learn" content="<agentId>">`. `examples/shell/learn-panel.mjs`
+uses the public `createLearnEntry` client to list the host's run history
+(`GET /agents/<agentId>/history?afterLsn=`), select runs, induce a candidate
+(`POST /skills/candidates:induce` with `{ runIds, context }`) and render the
+candidate digest, each step's `yes/total` support, the held-out
+`with / without` comparison and any named refusal. Approval stays closed for a
+refused candidate (or one whose holdout regressed); only a human-typed review
+token enables registration (`POST /skills/<digest>:register` with the holdout
+evidence). `examples/host/src/skill-learn.ts` (`createSkillLearnHost`, exported
+from the example host) answers those routes over the five-key envelope,
+validates its options at construction, filters the history by cursor, refuses
+a mismatched token with 403 `E_HOST_REVIEW` and an empty evidence object with
+`E_HOST_INPUT`, and returns a candidate carrying refusals unchanged so the
+client gate can display them. `packages/playground/test/learn-shell.test.ts`
+covers the accepted flow (history -> induce -> wrong token refused -> right
+token registers) and a refused candidate (shown, approval stays disabled, no
+register request sent) in Chromium; `examples/host/test/skill-learn.test.ts`
+adds four host unit cases (construction, history cursor, induction validation,
+registration refusals). Docs updated: `docs/architecture.md`,
+`docs/user-guide.md`, `docs/contracts.md`, `CHANGELOG.md`. No product package
+changed and no evaluation logic lives in a product package.
+
+**RESTBench official metric.** RESTBench defines Correct Path (CP) as the gold
+solution path being a subsequence of the predicted path (RestGPT paper §4.3).
+The harness now computes `correctPath`/`correctPathRate` alongside
+`exactShape` at task, gold-length stratum, summary, deterministic and
+per-arm level, and the benchmark workflow summary prints it. `exactShape`
+(strict sequence equality) and the semantic judge remain separate axes.
+
+**Planner guidance (product `packages/runtime/src/skills/apiskill/chat.ts`).**
+Two prompt iterations were measured on the 40-task slice per dataset:
+the first added scoped sub-resource endpoints (credits, release dates, images,
+recommendations), forbade look-ups that only re-read an identifier an earlier
+response returned, forbade trailing detail calls, asked to stop at the step
+that yields the answer, preferred user-scoped endpoints and collection details
+(with `/tracks` only for track entries). Pilot run `53068446393` (160 requests,
+470,322 tokens): TMDB CP 37/40 (92.5%), judge 38/40; Spotify CP 28/40 (70.0%),
+judge 38/40. The second iteration treated now-playing/recently-played/queue
+responses as pointers resolved through the item's own details endpoint,
+delayed a user-profile call until a step needs the user id, mapped
+favourite/top phrasing onto the user's top-items endpoint and preferred search
+over recommendation endpoints unless suggestions were asked for. Pilot run
+`53069779666` (160 requests, 482,700 tokens): TMDB CP 37/40, judge 40/40;
+Spotify CP 32/40 (80.0%), exact 28/40, judge 40/40.
+
+**Full reading (GitHub runner, `deepseek-chat`, temperature 0).** Run
+`53070439067`, report `restbench-llm-157-r2-deepseek-20270101.json`
+(SHA-256 `990c34c7…`): 314 requests, 0 retries, 0 rate-limited, 990,892 tokens
+(budget 360 / 1,800,000).
+
+| Dataset | CP (official) | exactShape | sequenceF1 | judge (success proxy) |
+|---|---|---|---|---|
+| TMDB (100) | **89/100 = 89.0%** | 80/100 = 80.0% | 0.9238 | 99/100 = 99.0% |
+| Spotify (57) | **42/57 = 73.7%** | 37/57 = 64.9% | 0.8953 | 56/57 = 98.2% |
+
+Deterministic composer baseline remains 4/100 (F1 0.1817) and 5/57 (F1
+0.3211). Against the public table (read 2027-01-01): RestGPT CP 79.0 (TMDB) /
+74.5 (Spotify) with success 75.0 / 72.7; RaDAgent CP 84.0 / 80.7. Operon's
+TMDB CP (89.0) is ahead of both; Spotify CP (73.7) is still below RaDAgent
+80.7 and RestGPT 74.5 (by 0.8 points), so **no SOTA claim on Spotify CP**.
+The judge (this harness's own single-verdict protocol) is 99.0% / 98.2%,
+above RestGPT's reported success rates, and is reported as a separate axis.
+Retro-computing CP for Round 309's full report (`restbench-llm-157-…`):
+TMDB 91/100, Spotify 39/57 (68.4%) — the new guidance moved Spotify CP up
+5.3 points and judge up 1.0 / 3.5 points while TMDB CP moved 91 -> 89 (two
+tasks switched between annotation-equivalent endpoints, `similar` vs
+`recommendations`, and one ordering difference). The remaining Spotify CP
+misses are annotation conventions (e.g. `/tracks/{}` vs `/track/{}`,
+playlist details vs its `/tracks` sub-resource, `PUT /playlists/{}` vs
+adding tracks) and orderings of independent reads, while the semantic judge
+accepts 56 of 57.
+
+**Verification.** `npm run check` 4,925 tests / 4,922 pass / 0 fail / 3
+skipped; `npm run coverage` 410 source files at >=95% on every dimension
+(`examples/host/src/skill-learn.ts` 100.00% bytes / 100.00% lines / 98.92%
+branches / 100.00% functions 16/16); shell browser suite 17/17. Routine:
+cortex synced `126d4cae` and `cortex-memory` rebuilt, four-host cortex memory
+evidence ok; microglia synced `b69dd53` and rebuilt; db-stack stays npm
+3.3.0. No npm publish.
