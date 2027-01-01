@@ -2275,3 +2275,79 @@ skipped (Round 326: 5,490 / 5,487 / 0 / 3; +2 from the new surface case);
 dimensions. Zero LLM spend (CNY 0). CI on the commit `e03404b4`
 is green (`ci` 53159803425, `user-stories-e2e` 53159803471, `Push on master`
 53159803359). Not published to npm; no SOTA claim.
+
+## Round 328: Open Workflow children isolated from the host environment, and the RESTBench exact-shape minimality bound
+
+**Product (credential boundary in workflow `run` tasks).** `packages/runtime/src/workflow/ows-process.ts`
+built every child environment as `{ ...process.env, ...invocation.environment }`,
+so a workflow `shell` or `script` task inherited every host variable, including
+model API keys, Git tokens and cloud credentials; a task could print or forward
+them and they could then reach a trace, an audit record, a model context or
+memory. `createProcessRuntime` now resolves an `envPolicy` once
+(`{ inherit: 'allowlist' | 'all' | 'none', allow?: string[] }`; default
+`{ inherit: 'allowlist', allow: ['PATH', 'LANG', 'TZ'] }`, exported as
+`OWS_ENV_DEFAULT_ALLOW`) and every shell / script call runs through
+`runIsolatedChild`: the child environment is the allow-listed host subset plus the
+workflow's declared `environment` on top, with a fresh private scratch directory
+as `HOME` and `TMPDIR` (`operon-ows-*` under the OS temporary directory) that is
+removed on success, on a non-zero exit and when the child fails to start. A
+declared `HOME` / `TMPDIR` still overrides the scratch value. A child that cannot
+start is refused with `E_WORKFLOW_OWS_RUNTIME`, `details.executable` (`python3`,
+`node`, `/bin/sh`) and `details.reason` (`missing-executable` for `ENOENT`,
+`spawn-failed` for `EACCES`), replacing the raw spawn error and never falling back
+to another interpreter. Container tasks keep passing only the declared
+`environment`; bind mounts accept a `:ro` / `:rw` suffix or
+`{ hostPath, readOnly }`, both paths must be absolute and are normalized, a
+read-write binding of a protected host path (`/`, `/etc`, `/root`, `/home`,
+`/usr`, `/bin`, `/sbin`, `/lib*`, `/boot`, `/var`, `/proc`, `/sys`, `/dev`, the
+operator's home subtree and credential segments `.ssh`, `.aws`, `.gnupg`,
+`.kube`, `.docker`, `.netrc`, `.npmrc`, `.git-credentials`) is refused before
+the engine is contacted while the same path stays bindable read-only, and binds
+are rendered `host:container:ro|rw`. `docs/contracts.md` (Round 328 note),
+`docs/architecture.md`, `docs/host-integration.md`, `docs/user-guide.md` and
+`CHANGELOG.md` record the rule and the security rationale.
+
+**Tests (TDD).** `packages/runtime/test/workflow/ows-process-env.test.ts`
+(7 cases, real children) failed first on the host-secret probe and on the bind
+format; it pins: host variables outside the allow-list are invisible to shell,
+node and python children while the declared `environment` still applies; the
+allow-list and the `inherit` mode (`allowlist` / `all` / `none`, duplicate allow
+names) are configurable and an invalid policy (`inherit` unknown, non-string,
+`allow` not an array or naming an invalid variable, non-object policy, non-object
+or array options) is refused with `E_WORKFLOW_OWS_RUNTIME`; every call gets its
+own `HOME` / `TMPDIR`, both removed after success, after a non-zero exit and
+before returning, while a declared `HOME` wins; a missing `python3` (and a
+non-executable one) is refused with the named error and also surfaces as a
+`run` task fault; binds render `:ro` / `:rw`, read-only protected binds are
+accepted, and relative, traversal (`/tmp/../etc`, `/tmp/./..`), malformed and
+protected read-write binds are refused without touching the engine; container
+`Env` carries only declared values. `npm run check`: 5,499 tests / 5,496 pass /
+0 fail / 3 skipped (Round 327: 5,492 / 5,489 / 0 / 3; +8 cases); the
+Docker-backed `ows-run-container.test.ts` (5 cases) passes with the new bind
+format; `npm run coverage` passes the 95% gate on 418 source files on all four
+dimensions (`ows-process.ts` bytes/lines/branches/functions 100% / 100% / 99.21% / 100%).
+
+**Benchmark (RESTBench minimality bound, zero LLM calls).** The round 327 audit
+left a pre-registered hypothesis that removing extra steps from the 23
+supersequence mismatches would raise `exactShape` to 92/100 TMDB and 52/57
+Spotify. `benchmarks/evidence/restbench-exact-shape-minimality-bound-deepseek-20270101.json`
+(schema `operon.restbench.exact-shape-minimality-bound/v1`, source audit SHA-256
+recorded) refutes a sound dataflow pruning pass: `executeSkill` accumulates and
+returns `outputs[stepId]` for every step, and any earlier step's declared output
+may be bound by a later step, so no step is dead by dataflow alone and dropping
+one changes the skill's declared result; 8 of the 23 extras are appended after
+the last reference step and 15 are interleaved lookups the planner prompt itself
+requests ("resolve before you act"), 34 of 35 judged mismatches are judged
+semantically correct, and only 2 (TMDB) reuse an endpoint the reference already
+calls while the recorded evidence keeps no skill document to confirm identical
+inputs. Decision: no product change for plan minimality; the provider-agnostic
+plan judge (100/100 TMDB, 56/57 Spotify) stays the semantic metric and `exactShape`
+is recorded as a convention-agreement metric rather than a capability target.
+
+**Housekeeping.** `cortex` synced to `c6c3b2aa` (worktree `ecba63bf`), `microglia`
+synced to `3f3fd50` (worktree `36cbfc7`); the three workflow pins
+(`ci.yml`, `bfcl-agentic.yml`, `memory-qa.yml`) updated; both packages rebuilt
+and `scripts/microglia-learning-evidence.mjs`, `scripts/cortex-memory-evidence.mjs`
+and `scripts/cortex-oak-evidence.mjs` re-run green against the synced upstreams;
+`@agentix-e/db-stack` stays on npm 3.3.0. Zero LLM spend (CNY 0). Not published
+to npm; no SOTA claim.

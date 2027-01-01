@@ -1030,3 +1030,26 @@ thrown. The build surface also treats a non-object `query` as an empty query
 instead of spreading it. `examples/host/test/surface-malformed-requests.test.ts`
 pins the matrix over all six surfaces (five malformed path values, a non-string
 method, five primitive requests) and the build query normalization.
+
+**Round 328 note.** `createProcessRuntime` (`packages/runtime/src/workflow/ows-process.ts`)
+now isolates the host environment. Its `envPolicy` option accepts
+`{ inherit: 'allowlist' | 'all' | 'none', allow?: string[] }`, default
+`{ inherit: 'allowlist', allow: ['PATH', 'LANG', 'TZ'] }` (`OWS_ENV_DEFAULT_ALLOW`):
+a shell or script child sees only the named host variables plus the workflow's
+declared `environment`, which always applies on top; `all` restores the previous
+whole-environment inheritance and `none` forwards nothing. Every shell and script
+call gets a fresh private `HOME` and `TMPDIR` under one scratch directory
+(`operon-ows-*` in the OS temporary directory) that is removed when the child
+exits, fails or could not start; a declared `HOME` / `TMPDIR` overrides the
+scratch value. A child that cannot be started is refused with
+`E_WORKFLOW_OWS_RUNTIME` and `details.executable` naming `python3`, `node` or
+`/bin/sh` (`reason: 'missing-executable'` for `ENOENT`, `'spawn-failed'`
+otherwise), never a raw spawn error and never a fallback interpreter. Container
+tasks pass only the declared `environment`; a volume binding is now either a
+host path with an optional `:ro` / `:rw` suffix or `{ hostPath, readOnly }`, both
+paths must be absolute, and a read-write binding of a protected host path (`/`,
+system directories `/etc` `/root` `/home` `/usr` `/bin` `/sbin` `/lib*` `/boot`
+`/var` `/proc` `/sys` `/dev`, the operator's home directory and any
+credential-bearing segment such as `.ssh`, `.aws`, `.gnupg`, `.kube` `.docker`)
+is refused before the engine is contacted, while the same path stays bindable
+read-only. Binds are rendered `host:container:ro|rw`.

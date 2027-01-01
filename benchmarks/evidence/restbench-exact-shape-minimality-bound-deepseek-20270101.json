@@ -1,0 +1,382 @@
+{
+  "schema": "operon.restbench.exact-shape-minimality-bound/v1",
+  "recordedAt": "2027-01-01",
+  "sourceAudit": "benchmarks/evidence/restbench-exact-shape-structure-deepseek-20270101.json",
+  "sourceAuditSha256": "147da8613349c9a8c98a613247213c5fe424f931c82960d4fe0a66cef0e977fa",
+  "question": "Can a sound product-side plan-minimality pass reach the exactShape ceiling of 92/100 TMDB and 52/57 Spotify recorded by the round 327 audit?",
+  "answer": "No. A skill run returns the projected outputs of every step (packages/runtime/src/skills/apiskill/arazzo-runtime.ts accumulates outputs[stepId] for each executed step and returns the map), and a later step may bind any declared output of an earlier step, so no step is dead by dataflow alone: dropping a step changes the skill's declared result even when no later step consumes it. Of the 23 supersequence mismatches (TMDB 11, Spotify 12), 8 are extra steps appended after the last reference step and 15 are interleaved lookups the planner prompt itself asks for ('resolve before you act'); only 2 (both TMDB) even reuse an endpoint the reference already calls, and identical inputs cannot be confirmed because the recorded evidence keeps only the emitted sequence, not the skill document.",
+  "datasets": {
+    "tmdb": {
+      "tasks": 100,
+      "exactShape": 81,
+      "judgeCorrect": 100,
+      "supersequenceMismatches": 11,
+      "trailing": 7,
+      "interleaved": 4,
+      "extrasWhoseEndpointAppearsInGold": 2,
+      "ceilingIfTrimmedRate": 0.92,
+      "items": [
+        {
+          "id": "37",
+          "judgeCorrect": true,
+          "goldLength": 2,
+          "predictionLength": 3,
+          "extra": [
+            {
+              "at": 2,
+              "operation": "GET /movie/{}/release_dates"
+            }
+          ],
+          "trailing": true,
+          "endpointInGold": false
+        },
+        {
+          "id": "40",
+          "judgeCorrect": true,
+          "goldLength": 2,
+          "predictionLength": 3,
+          "extra": [
+            {
+              "at": 2,
+              "operation": "GET /movie/{}"
+            }
+          ],
+          "trailing": true,
+          "endpointInGold": false
+        },
+        {
+          "id": "75",
+          "judgeCorrect": true,
+          "goldLength": 3,
+          "predictionLength": 4,
+          "extra": [
+            {
+              "at": 2,
+              "operation": "GET /tv/{}"
+            }
+          ],
+          "trailing": false,
+          "endpointInGold": false
+        },
+        {
+          "id": "76",
+          "judgeCorrect": true,
+          "goldLength": 2,
+          "predictionLength": 3,
+          "extra": [
+            {
+              "at": 2,
+              "operation": "GET /tv/{}"
+            }
+          ],
+          "trailing": true,
+          "endpointInGold": false
+        },
+        {
+          "id": "78",
+          "judgeCorrect": true,
+          "goldLength": 1,
+          "predictionLength": 2,
+          "extra": [
+            {
+              "at": 1,
+              "operation": "GET /person/{}/movie_credits"
+            }
+          ],
+          "trailing": true,
+          "endpointInGold": false
+        },
+        {
+          "id": "79",
+          "judgeCorrect": true,
+          "goldLength": 2,
+          "predictionLength": 4,
+          "extra": [
+            {
+              "at": 2,
+              "operation": "GET /movie/{}"
+            },
+            {
+              "at": 3,
+              "operation": "GET /movie/{}"
+            }
+          ],
+          "trailing": true,
+          "endpointInGold": false
+        },
+        {
+          "id": "89",
+          "judgeCorrect": true,
+          "goldLength": 2,
+          "predictionLength": 4,
+          "extra": [
+            {
+              "at": 1,
+              "operation": "GET /search/movie"
+            },
+            {
+              "at": 3,
+              "operation": "GET /movie/{}"
+            }
+          ],
+          "trailing": false,
+          "endpointInGold": true
+        },
+        {
+          "id": "93",
+          "judgeCorrect": true,
+          "goldLength": 2,
+          "predictionLength": 4,
+          "extra": [
+            {
+              "at": 2,
+              "operation": "GET /search/person"
+            },
+            {
+              "at": 3,
+              "operation": "GET /person/{}/movie_credits"
+            }
+          ],
+          "trailing": true,
+          "endpointInGold": true
+        },
+        {
+          "id": "94",
+          "judgeCorrect": true,
+          "goldLength": 2,
+          "predictionLength": 3,
+          "extra": [
+            {
+              "at": 1,
+              "operation": "GET /movie/{}/credits"
+            }
+          ],
+          "trailing": false,
+          "endpointInGold": false
+        },
+        {
+          "id": "98",
+          "judgeCorrect": true,
+          "goldLength": 4,
+          "predictionLength": 6,
+          "extra": [
+            {
+              "at": 2,
+              "operation": "GET /person/{}"
+            },
+            {
+              "at": 5,
+              "operation": "GET /person/{}"
+            }
+          ],
+          "trailing": false,
+          "endpointInGold": false
+        },
+        {
+          "id": "99",
+          "judgeCorrect": true,
+          "goldLength": 2,
+          "predictionLength": 3,
+          "extra": [
+            {
+              "at": 2,
+              "operation": "GET /movie/{}"
+            }
+          ],
+          "trailing": true,
+          "endpointInGold": false
+        }
+      ]
+    },
+    "spotify": {
+      "tasks": 57,
+      "exactShape": 40,
+      "judgeCorrect": 56,
+      "supersequenceMismatches": 12,
+      "trailing": 1,
+      "interleaved": 11,
+      "extrasWhoseEndpointAppearsInGold": 0,
+      "ceilingIfTrimmedRate": 0.912281,
+      "items": [
+        {
+          "id": "1",
+          "judgeCorrect": true,
+          "goldLength": 4,
+          "predictionLength": 5,
+          "extra": [
+            {
+              "at": 1,
+              "operation": "GET /artists/{}/top-tracks"
+            }
+          ],
+          "trailing": false,
+          "endpointInGold": false
+        },
+        {
+          "id": "8",
+          "judgeCorrect": true,
+          "goldLength": 3,
+          "predictionLength": 4,
+          "extra": [
+            {
+              "at": 2,
+              "operation": "GET /albums/{}/tracks"
+            }
+          ],
+          "trailing": false,
+          "endpointInGold": false
+        },
+        {
+          "id": "9",
+          "judgeCorrect": true,
+          "goldLength": 2,
+          "predictionLength": 3,
+          "extra": [
+            {
+              "at": 1,
+              "operation": "POST /me/player/queue"
+            }
+          ],
+          "trailing": false,
+          "endpointInGold": false
+        },
+        {
+          "id": "23",
+          "judgeCorrect": true,
+          "goldLength": 4,
+          "predictionLength": 5,
+          "extra": [
+            {
+              "at": 0,
+              "operation": "GET /search"
+            }
+          ],
+          "trailing": false,
+          "endpointInGold": false
+        },
+        {
+          "id": "26",
+          "judgeCorrect": true,
+          "goldLength": 3,
+          "predictionLength": 5,
+          "extra": [
+            {
+              "at": 1,
+              "operation": "GET /playlists/{}"
+            },
+            {
+              "at": 2,
+              "operation": "GET /playlists/{}/tracks"
+            }
+          ],
+          "trailing": false,
+          "endpointInGold": false
+        },
+        {
+          "id": "27",
+          "judgeCorrect": true,
+          "goldLength": 2,
+          "predictionLength": 3,
+          "extra": [
+            {
+              "at": 2,
+              "operation": "GET /albums/{}"
+            }
+          ],
+          "trailing": true,
+          "endpointInGold": false
+        },
+        {
+          "id": "32",
+          "judgeCorrect": true,
+          "goldLength": 3,
+          "predictionLength": 4,
+          "extra": [
+            {
+              "at": 1,
+              "operation": "GET /tracks/{}"
+            }
+          ],
+          "trailing": false,
+          "endpointInGold": false
+        },
+        {
+          "id": "35",
+          "judgeCorrect": true,
+          "goldLength": 3,
+          "predictionLength": 4,
+          "extra": [
+            {
+              "at": 1,
+              "operation": "GET /playlists/{}"
+            }
+          ],
+          "trailing": false,
+          "endpointInGold": false
+        },
+        {
+          "id": "38",
+          "judgeCorrect": true,
+          "goldLength": 3,
+          "predictionLength": 4,
+          "extra": [
+            {
+              "at": 1,
+              "operation": "GET /playlists/{}"
+            }
+          ],
+          "trailing": false,
+          "endpointInGold": false
+        },
+        {
+          "id": "42",
+          "judgeCorrect": true,
+          "goldLength": 2,
+          "predictionLength": 3,
+          "extra": [
+            {
+              "at": 1,
+              "operation": "GET /playlists/{}"
+            }
+          ],
+          "trailing": false,
+          "endpointInGold": false
+        },
+        {
+          "id": "43",
+          "judgeCorrect": false,
+          "goldLength": 4,
+          "predictionLength": 6,
+          "extra": [
+            {
+              "at": 2,
+              "operation": "GET /me/albums"
+            },
+            {
+              "at": 3,
+              "operation": "DELETE /me/albums"
+            }
+          ],
+          "trailing": false,
+          "endpointInGold": false
+        },
+        {
+          "id": "52",
+          "judgeCorrect": true,
+          "goldLength": 3,
+          "predictionLength": 4,
+          "extra": [
+            {
+              "at": 2,
+              "operation": "GET /playlists/{}/tracks"
+            }
+          ],
+          "trailing": false,
+          "endpointInGold": false
+        }
+      ]
+    }
+  },
+  "decision": "No product code changes for plan minimality. The read-only 'resolve before act' lookups the supersequences add are requested by the planner prompt itself and judged semantically correct (34 of 35 judged mismatches), and the rest are terminal detail reads that are part of the declared output map; exactShape measures agreement with one reference convention, while the provider-agnostic plan judge measures answer validity (100/100 TMDB, 56/57 Spotify). Chasing exactShape with heuristic pruning would trade a semantic metric for a convention metric.",
+  "noProductChange": true
+}

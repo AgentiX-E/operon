@@ -27,6 +27,13 @@ already merged on `master` and verified by `npm run check`.
 - `runtime`: agent loop, workflow, skills, sandbox providers (JIT, Docker,
   gVisor), gateway projection, HTTP/SSE streaming, rate-limited provider
   retries and injection ports for identity, memory, OaK and LLM providers.
+- `runtime` workflow process isolation: `createProcessRuntime({ envPolicy })` keeps
+  the host environment out of Open Workflow `shell` and `script` children (default
+  allow-list `PATH`, `LANG`, `TZ`, plus the workflow's declared `environment`), gives
+  every call a private scratch `HOME` / `TMPDIR` that is removed on every exit path,
+  refuses a child that cannot start with `E_WORKFLOW_OWS_RUNTIME` naming the
+  executable, and requires a read-only marker for container bind mounts of protected
+  host paths.
 - `runtime` agent surfaces: AskUser v1.1 adds the derived `Other` row and
   `freeText` answers with the eight-code refusal order, the optional metadata
   carrier (`E_ASK_METADATA_INVALID`) and a shared HITL `ask` bridge

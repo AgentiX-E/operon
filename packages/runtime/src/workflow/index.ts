@@ -103,9 +103,10 @@ export { createEventBus, readEventValue } from './ows-events.js';
 export type { OwsMemoryEventBus } from './ows-events.js';
 export { isValidCronExpression, nextCronTime, nextScheduledRunAt, scheduledWorkflowInput } from './ows-schedule.js';
 export type { OwsScheduleCursor } from './ows-schedule.js';
-export { createProcessRuntime, isScriptArgumentName } from './ows-process.js';
+export { OWS_ENV_DEFAULT_ALLOW, createProcessRuntime, isScriptArgumentName } from './ows-process.js';
 export type {
-  OwsContainerCleanup, OwsContainerInvocation, OwsProcessOverrides, OwsProcessResult,
-  OwsProcessOptions, OwsProcessRuntime, OwsPullPolicy, OwsScriptInvocation, OwsScriptLanguage, OwsShellInvocation,
+  OwsContainerCleanup, OwsContainerInvocation, OwsEnvInheritance, OwsEnvPolicy, OwsProcessOverrides,
+  OwsProcessResult, OwsProcessOptions, OwsProcessRuntime, OwsPullPolicy, OwsScriptInvocation, OwsScriptLanguage,
+  OwsShellInvocation, OwsVolumeBinding,
 } from './ows-process.js';
 

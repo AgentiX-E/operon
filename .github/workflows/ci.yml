@@ -64,7 +64,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: AgentiX-E/microglia
-          ref: 4f21431f30d43017ed00e05949453659c4fadf2b
+          ref: 3f3fd5010936b1f99f4f6bccbe5755a1eadc6200
           path: microglia-src
       - name: Build @agentix-e/microglia
         working-directory: microglia-src
@@ -90,7 +90,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: AgentiX-E/cortex
-          ref: 4d799d1b579465cde6fb0bfabc8a0f0ef4431e08
+          ref: c6c3b2aaaf9f5c9528ab1974b71814a04d625ce9
           path: cortex-src
       - name: Build cortex-core and cortex-memory
         working-directory: cortex-src
