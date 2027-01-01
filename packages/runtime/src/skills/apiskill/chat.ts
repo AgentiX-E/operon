@@ -474,7 +474,7 @@ export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply wit
   + 'generic search or discover endpoint does not replace an endpoint scoped to the resource the instruction names '
   + '(for example the user\'s own playlists or a resource\'s credits). '
   + 'When the instruction asks for a specific sub-resource or relation of an entity (credits, release dates, images, '
-  + 'videos, recommendations, reviews, seasons, episode credits, albums), call the endpoint that returns '
+  + 'videos, recommendations, reviews, seasons, episode credits, albums, top tracks), call the endpoint that returns '
   + 'that sub-resource directly instead of first fetching the entity\'s general details. '
   + 'Read identifiers and attributes from the response that already returns them: never add a lookup only to re-read '
   + 'a display name a search, list or credits result already provides, and never append a trailing detail call whose '
