@@ -523,7 +523,11 @@ export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply wit
   + 'credits for one episode, season credits for a season) rather than the plain details endpoint. Never call an '
   + 'artist\'s top-tracks endpoint for an instruction that asks for the artist or for one song of the artist; call '
   + 'the artist details endpoint instead. If the instruction asks for the artist\'s popular or top tracks, call the '
-  + 'artist\'s top-tracks endpoint.';
+  + 'artist\'s top-tracks endpoint. When an instruction selects an artist from the user\'s top items and asks for '
+  + 'that artist or one of that artist\'s songs without asking for top or popular tracks, call the artist details '
+  + 'endpoint as the final step and never call the artist\'s top-tracks endpoint. A request to recommend tracks of '
+  + 'the same genre as the song currently playing is a search request: call the currently playing pointer and then '
+  + 'search with the genre; never call the recommendations endpoint for it.';
 
 // Validate and normalize a planner repair input shared by the chat and HTTP
 // planners, so both expose the same reflection contract to `planSkill`.
