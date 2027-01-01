@@ -2142,7 +2142,7 @@ running and cancelled carry none). `packages/playground/src/entries/task-run.ts`
 `task:<digest>` idempotency key, `loadRun`) validating every reply with
 `E_PLAYGROUND_ENTRY`: the closed status vocabulary, a reply naming another run,
 increasing step indexes, usage counters and the same outcome rule; `index.ts` exports
-`createTaskRunEntry` and `TASK_RUN_STATUSES`, `types.ts` adds the eight task-run types.
+`createTaskRunEntry` and `TASK_RUN_STATUSES`, `types.ts` adds the seven task-run types.
 `examples/shell/task-run-panel.mjs` mounts on `<meta name="operon-task-runs">`: the
 panel submits the typed task, renders one row per step (`index. kind name`, `(failed)`
 plus detail), the outcome (`answer` text, `Failed: <error>`, `pending` or `cancelled`),
