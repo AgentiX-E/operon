@@ -472,7 +472,17 @@ export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply wit
   + 'result is unused and whose side effect the instruction does not ask for; never repeat the same operation with '
   + 'the same arguments. Choose the operation whose path, summary and parameters match the requested resource; a '
   + 'generic search or discover endpoint does not replace an endpoint scoped to the resource the instruction names '
-  + '(for example the user\'s own playlists or a resource\'s credits).';
+  + '(for example the user\'s own playlists or a resource\'s credits). '
+  + 'When the instruction asks for a specific sub-resource or relation of an entity (credits, release dates, images, '
+  + 'videos, recommendations, reviews, seasons, episode credits, albums, top tracks), call the endpoint that returns '
+  + 'that sub-resource directly instead of first fetching the entity\'s general details. '
+  + 'Read identifiers and attributes from the response that already returns them: never add a lookup only to re-read '
+  + 'a name or id a search, list or credits result already provides, and never append a trailing detail call whose '
+  + 'fields no later step consumes. Stop at the step that returns the value the instruction asks for; calls after it '
+  + 'never help. Use the user-scoped endpoints (such as /me, /me/tracks, /me/playlists, /me/following) when the '
+  + 'instruction refers to what the authenticated user saved, follows, played or owns, and call a playlist or '
+  + 'album\'s details endpoint when the instruction names that collection itself, keeping its /tracks sub-resource '
+  + 'for when individual track entries are needed.';
 
 // Validate and normalize a planner repair input shared by the chat and HTTP
 // planners, so both expose the same reflection contract to `planSkill`.

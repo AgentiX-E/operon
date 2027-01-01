@@ -464,6 +464,10 @@ test('planner prompt keeps required lookups, allows argument-distinct repeats an
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('never skip such a step'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('never repeat the same operation with the same arguments'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('does not replace an endpoint scoped to the resource'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('call the endpoint that returns'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('never append a trailing detail call'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('Stop at the step that returns the value'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('Use the user-scoped endpoints'), true);
   assert.equal(API_SKILL_PLANNER_REMINDER.includes('repeat an operation only with different arguments'), true);
 });
 
