@@ -136,6 +136,9 @@ const toMcpTools = (catalog: unknown, options?: unknown): TestMcpExport =>
 
 const errorOf = (code: string) => (err: unknown): boolean =>
   err instanceof ApiSkillError && err.code === code;
+const expectInput = (run: () => unknown): void => {
+  assert.throws(run, errorOf(API_SKILL_ERRORS.INPUT));
+};
 
 // ── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -1330,6 +1333,39 @@ test('COMPOSE rejects malformed options, empty catalogs and unmatched or empty c
   assert.throws(() => composeSkill({ catalog: CATALOG, task: 'zebra stripes' }), errorOf(API_SKILL_ERRORS.NO_OPERATION));
   const single = { schema: API_SKILL_CATALOG_SCHEMA, operations: [CATALOG.operations.find((op) => op.operationId === 'getOrders')!] };
   assert.throws(() => composeSkill({ catalog: single, task: 'list orders then list orders' }), errorOf(API_SKILL_ERRORS.NO_OPERATION));
+});
+
+test('COMPOSE rejects malformed catalog operations with typed input errors', () => {
+  const wrap = (operation: unknown) => ({ schema: API_SKILL_CATALOG_SCHEMA, operations: [operation] });
+  const base = { operationId: 'getThing', method: 'GET', pathTemplate: '/things' };
+  expectInput(() => composeSkill({ catalog: wrap(null), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap('op'), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, operationId: '' }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, operationId: 7 }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, method: '  ' }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, method: 3 }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, pathTemplate: null }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, summary: 4 }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, description: false }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, tags: 'x' }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, tags: ['ok', 2] }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, parameters: 'x' }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, parameters: [null] }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, parameters: [{ name: 5 }] }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, parameters: [{ name: 'id', in: 7 }] }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, parameters: [{ name: 'id', required: 'yes' }] }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, semantics: null }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, semantics: { entity: 1, produces: [] } }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, semantics: { entity: 'thing', produces: 'ThingId' } }), task: 'get things' }));
+  expectInput(() => composeSkill({ catalog: wrap({ ...base, semantics: { entity: 'thing', produces: [3] } }), task: 'get things' }));
+  // Minimal documented shapes stay accepted: only operationId, method and pathTemplate are required.
+  const minimal = composeSkill({ catalog: wrap({ ...base, parameters: [{ name: 'id', in: 'path', required: true }] }), task: 'get things' });
+  assert.equal(minimal.steps[0]!.operationId, 'getThing');
+  const detailed = composeSkill({
+    catalog: wrap({ ...base, summary: 'get things', description: 'reads a thing', tags: ['things'], semantics: { entity: 'thing', produces: ['ThingId'] } }),
+    task: 'get things',
+  });
+  assert.equal(detailed.steps[0]!.operationId, 'getThing');
 });
 
 // ── Validate ───────────────────────────────────────────────────────────────

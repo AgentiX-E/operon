@@ -12,6 +12,10 @@
 //      a typed error.
 //   2. Arazzo document mutations. The Arazzo fixtures are mutated the same
 //      way and handed to `validateArazzo`, which must always answer a report.
+//   4. API-skill catalog mutations. A composed catalog is mutated structurally
+//      and handed to `composeSkill`/`validateSkill`; the OpenAPI document is
+//      mutated and handed to `ingestApiSkill`. Every refusal must be a typed
+//      `E_API_SKILL_*` error, never an untyped exception.
 //   3. Random strings and JSON values. Expression evaluation, cron validity,
 //      skill frontmatter/body parsing and the specs normalizers receive random
 //      strings and random JSON values; anything thrown must carry a string
@@ -221,6 +225,50 @@ const specs = await import(pathToFileURL(join(root, 'packages/specs/dist/index.j
   }
   summary.random = { samples, calls, surfaces: surfaces.length };
   console.log(`random: ${samples} samples, ${calls} calls over ${surfaces.length} surfaces, seed ${seed}`);
+}
+
+// ── 4. API-skill catalog and compose mutations ──────────────────────────
+{
+  const baseDoc = {
+    openapi: '3.0.0',
+    info: { title: 'fuzz' },
+    servers: [{ url: 'https://api.example.com' }],
+    paths: {
+      '/widgets': {
+        post: {
+          operationId: 'createWidget',
+          requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } } } },
+          responses: { 200: { description: 'ok', content: { 'application/json': { schema: { type: 'object', properties: { id: { type: 'string' } } } } } } },
+        },
+      },
+      '/payments': {
+        post: {
+          operationId: 'payOrder',
+          requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { orderId: { type: 'string' } }, required: ['orderId'] } } } },
+          responses: { 200: { description: 'ok' } },
+        },
+      },
+    },
+  };
+  const baseCatalog = skills.ingestApiSkill({ openapi: [baseDoc] });
+  let accepted = 0;
+  for (let index = 0; index < cases; index += 1) {
+    const catalog = mutate(baseCatalog);
+    try {
+      const composed = skills.composeSkill({ catalog, task: 'create a widget then pay the order' });
+      skills.validateSkill(composed, catalog);
+      accepted += 1;
+    } catch (error) {
+      if (!typed(error)) record('apiskill.compose', index, 'openapi-catalog', describe(error), catalog);
+    }
+    try {
+      skills.ingestApiSkill({ openapi: [mutate(baseDoc)] });
+    } catch (error) {
+      if (!typed(error)) record('apiskill.ingest', index, 'openapi-doc', describe(error));
+    }
+  }
+  summary.apiskill = { mutations: cases, accepted };
+  console.log(`apiskill: ${cases} catalog mutations, ${accepted} composed and validated, ingest accepted or typed-refused`);
 }
 
 summary.failures = failures.length;

@@ -131,6 +131,48 @@ function scoreOperation(clauseWords: string[], operation: ComposeOperation, meth
   return score;
 }
 
+function checkedOperation(operation: unknown, index: number): ComposeOperation {
+  if (!isObject(operation)) throw inputError(`catalog operation ${index} must be an object`);
+  const { operationId, method, pathTemplate, summary, description, tags, parameters, semantics } = operation;
+  if (typeof operationId !== 'string' || operationId.trim() === '') {
+    throw inputError(`catalog operation ${index} needs a non-empty operationId`);
+  }
+  if (typeof method !== 'string' || method.trim() === '') {
+    throw inputError(`catalog operation ${index} needs a non-empty method`);
+  }
+  if (typeof pathTemplate !== 'string') throw inputError(`catalog operation ${index} needs a string pathTemplate`);
+  if (summary !== undefined && typeof summary !== 'string') {
+    throw inputError(`catalog operation ${index} summary must be a string`);
+  }
+  if (description !== undefined && typeof description !== 'string') {
+    throw inputError(`catalog operation ${index} description must be a string`);
+  }
+  if (tags !== undefined && (!Array.isArray(tags) || tags.some((tag) => typeof tag !== 'string'))) {
+    throw inputError(`catalog operation ${index} tags must be a string array`);
+  }
+  if (parameters !== undefined) {
+    if (!Array.isArray(parameters)) throw inputError(`catalog operation ${index} parameters must be an array`);
+    for (const parameter of parameters) {
+      if (!isObject(parameter) || typeof parameter.name !== 'string') {
+        throw inputError(`catalog operation ${index} parameters need a string name`);
+      }
+      if (parameter.in !== undefined && typeof parameter.in !== 'string') {
+        throw inputError(`catalog operation ${index} parameter ${parameter.name} needs a string in`);
+      }
+      if (parameter.required !== undefined && typeof parameter.required !== 'boolean') {
+        throw inputError(`catalog operation ${index} parameter ${parameter.name} needs a boolean required`);
+      }
+    }
+  }
+  if (semantics !== undefined) {
+    if (!isObject(semantics) || typeof semantics.entity !== 'string'
+      || !Array.isArray(semantics.produces) || semantics.produces.some((type) => typeof type !== 'string')) {
+      throw inputError(`catalog operation ${index} semantics need an entity string and a produces string array`);
+    }
+  }
+  return operation as unknown as ComposeOperation;
+}
+
 function safeInputKey(name: string): string {
   const key = String(name).replace(/[^A-Za-z0-9_]/g, '_');
   return /^[0-9]/.test(key) ? `_${key}` : key;
@@ -232,7 +274,7 @@ export function composeSkill(options: unknown = {}): ComposedSkillDocument {
   if (name !== undefined && (typeof name !== 'string' || name.trim() === '')) throw inputError('skill name must be a non-empty string');
   if (version !== undefined && (typeof version !== 'string' || version.trim() === '')) throw inputError('skill version must be a non-empty string');
   if (providedInputs !== undefined && !isObject(providedInputs)) throw inputError('skill inputs must be an object');
-  const operations = catalog.operations as ComposeOperation[];
+  const operations = (catalog.operations as unknown[]).map(checkedOperation);
   if (operations.length === 0) {
     throw new ApiSkillError(API_SKILL_ERRORS.NO_OPERATION, 'catalog has no operations');
   }
