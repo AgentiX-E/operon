@@ -79,6 +79,23 @@ test('createAskEnvelope builds exactly the twelve closed fields', () => {
   assert.throws(() => createAskEnvelope({ ...baseInput(), options: [{ label: 'A', value: '' }, { label: 'B', value: 'b' }] }), (e) => codeOf(e) === 'E_ASK_MISSING_REQUIRED');
 });
 
+test('option description and recommended types are checked on create and validate', () => {
+  assert.throws(
+    () => createAskEnvelope({ ...baseInput(), options: [{ label: 'A', value: 'a', description: 5 }, { label: 'B', value: 'b' }] }),
+    (e) => e instanceof AskError && e.code === 'E_ASK_MISSING_REQUIRED' && /option 0 description/.test(messageOf(e)),
+  );
+  assert.throws(
+    () => createAskEnvelope({ ...baseInput(), options: [{ label: 'A', value: 'a', recommended: 'yes' }, { label: 'B', value: 'b' }] }),
+    (e) => e instanceof AskError && e.code === 'E_ASK_MISSING_REQUIRED' && /option 0 recommended/.test(messageOf(e)),
+  );
+  const env = createAskEnvelope(baseInput());
+  assert.equal(validateAskEnvelope(env).ok, true);
+  const badDescription = { ...env, options: [{ label: 'US', value: 'us', description: 5 }, env.options[1]!] };
+  assert.equal(validateAskEnvelope(badDescription).errors.some((e) => e.path === 'options'), true);
+  const badRecommended = { ...env, options: [{ label: 'US', value: 'us', recommended: 'yes' }, env.options[1]!] };
+  assert.equal(validateAskEnvelope(badRecommended).errors.some((e) => e.path === 'options'), true);
+});
+
 test('validateAskEnvelope reports paths for every schema violation', () => {
   assert.equal(validateAskEnvelope(null).ok, false);
   const env = createAskEnvelope(baseInput());

@@ -1901,9 +1901,22 @@ and 433 typed refusals, 0 untyped failures. The arm is a real gate: with the
 guard removed from the built module the same run fails with two untyped
 failures (`hitlAnswer` cases 388 and 1078, reading `'0'` and `'some'`).
 
-**Verification.** `npm run check` 5,445 tests / 5,442 pass / 0 fail / 3
+**Second finding (same review).** The option contract had drifted between its
+two halves: `normalizeOptions` kept `description` by truthiness and
+`recommended` by truthiness without checking their types, so
+`createAskEnvelope` accepted `{ description: 5 }` or `{ recommended: 'yes' }`
+and produced an envelope the skills bridge (`optionProblem`) then refused, and
+`validateAskEnvelope` reported `ok: true` for it too. `normalizeOptions` now
+refuses a non-string `description` and a non-boolean `recommended` with
+`E_ASK_MISSING_REQUIRED` naming the option index, and the validator reports the
+same two shapes at path `options`, so creation output always validates and both
+halves of the contract agree on the option shape. Pinned by
+`packages/runtime/test/agent/askuser.test.ts`.
+
+**Verification.** `npm run check` 5,446 tests / 5,443 pass / 0 fail / 3
 skipped (5,444 before); `npm run coverage` passes the 95% gate on 413 source
-files (`ask-contract.ts` 100.00/100.00/100.00/100.00, 14/14). No LLM call and
+files (`ask-contract.ts` 100.00/100.00/100.00/100.00, 14/14; `askuser.ts`
+100.00/100.00/100.00/100.00, 30/30). No LLM call and
 no benchmark run this round; cortex stays at `397d7786`, microglia at
 `0e98fd40`, db-stack stays npm 3.3.0. operon has 0 open issues, 0 open PRs and
 0 open security alerts; operon-docs keeps issues #6-#9 open for their tracked

@@ -150,10 +150,16 @@ const normalizeOptions = (options: unknown): AskOption[] => {
       throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, `option ${index} header exceeds 12 characters`);
     }
     const description = option.description;
+    if (description !== undefined && typeof description !== 'string') {
+      throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, `option ${index} description must be a string`);
+    }
+    if (option.recommended !== undefined && typeof option.recommended !== 'boolean') {
+      throw new AskError(ASK_ERROR_CODES.MISSING_REQUIRED, `option ${index} recommended must be a boolean`);
+    }
     return {
       label,
       value,
-      ...(description ? { description: description as string } : {}),
+      ...(description ? { description } : {}),
       ...(option.recommended ? { recommended: true } : {}),
       ...(header ? { header } : {}),
     };
@@ -297,8 +303,13 @@ export function validateAskEnvelope(envelope: unknown): AskValidationResult {
   if (options !== undefined) {
     if (!isUnknownArray(options) || options.length < 2 || options.length > 4) {
       errors.push({ path: 'options', message: 'must contain 2..4 entries' });
-    } else if (options.some((o) => !isPlainObject(o) || typeof o.label !== 'string' || typeof o.value !== 'string')) {
-      errors.push({ path: 'options', message: 'each option needs string label and value' });
+    } else if (options.some((o) => !isPlainObject(o) || typeof o.label !== 'string' || typeof o.value !== 'string'
+      || (o.description !== undefined && typeof o.description !== 'string')
+      || (o.recommended !== undefined && typeof o.recommended !== 'boolean'))) {
+      errors.push({
+        path: 'options',
+        message: 'each option needs a string label and value, a string description when present and a boolean recommended when present',
+      });
     }
   }
   const slots = envelope.slots;
