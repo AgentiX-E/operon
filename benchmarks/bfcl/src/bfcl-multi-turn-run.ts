@@ -118,10 +118,26 @@ export const BFCL_MULTI_TURN_DISCIPLINE_PROMPT = [
   '5. Do not repeat a call that already succeeded, and stop calling tools once the request for the turn is complete.',
 ].join(' ');
 
+// Field-ownership and direct-read addendum to the multi-turn discipline prompt.
+// Two leaf classes dominate the residual failures of the 50-item
+// `multi_turn_base` slice at the discipline preset (rounds 318/322): replies
+// that reached a named item through a search/filter command and therefore
+// returned partial matches instead of the item's own content
+// (`execution_response_mismatch`), and calls that appended values to free-text
+// content although the tool owns a dedicated field for them
+// (`instance_state_mismatch`). Rules 6/7 are generic tool-turn guidance: they
+// name no benchmark tool, dataset or gold convention.
+export const BFCL_MULTI_TURN_DISCIPLINE_FIELDS_PROMPT = [
+  BFCL_MULTI_TURN_DISCIPLINE_PROMPT,
+  '6. When the request names a specific file, record, message or other existing item, read that item with its direct read operation (a file read, a get-by-identifier call) instead of a search or filter command; use search only to locate an item whose identity is still unknown. When a reading of the item directly answers the request, do not add further calls.',
+  '7. Put every value in the parameter that owns it: when a tool has separate parameters for content, tags, mentions, recipients, labels or similar fields, pass each value in its own parameter and never append it to the free-text content or message text. Copy values into those parameters exactly as the user or an earlier tool result gave them.',
+].join(' ');
+
 export const BFCL_MULTI_TURN_PROMPT_PRESETS: Readonly<Record<string, string>> = Object.freeze({
   '@tool_discipline': BFCL_TOOL_DISCIPLINE_PROMPT,
   '@tool_discipline_strict': BFCL_TOOL_DISCIPLINE_STRICT_PROMPT,
   '@multi_turn_discipline': BFCL_MULTI_TURN_DISCIPLINE_PROMPT,
+  '@multi_turn_discipline_fields': BFCL_MULTI_TURN_DISCIPLINE_FIELDS_PROMPT,
   // Product-owned generic tool-turn guidance (operon-runtime agent surface).
   '@operon_tool_turn': AGENT_TOOL_TURN_GUIDANCE,
 });

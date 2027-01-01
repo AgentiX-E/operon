@@ -10,7 +10,7 @@ import {
   BFCL_MULTI_TURN_TOOL_TURN_GUARD_MODES, BFCL_MULTI_TURN_TOOL_FIDELITY_MODES,
   BFCL_MULTI_TURN_TOOL_CHOICE_POLICIES, BFCL_MULTI_TURN_TOOL_CLAIMS_MODES,
   BFCL_MULTI_TURN_COMPLETION_NUDGE_PROMPT, PyFloat,
-  BFCL_MULTI_TURN_DISCIPLINE_PROMPT, BFCL_MULTI_TURN_PROMPT_PRESETS,
+  BFCL_MULTI_TURN_DISCIPLINE_PROMPT, BFCL_MULTI_TURN_DISCIPLINE_FIELDS_PROMPT, BFCL_MULTI_TURN_PROMPT_PRESETS,
   BFCL_TOOL_DISCIPLINE_PROMPT, BFCL_TOOL_DISCIPLINE_STRICT_PROMPT,
   createBfclWorld, decodeBfclModelStep, pyRepr,
   resolveBfclMultiTurnSystemPrompt, runBfclMultiTurnArm, isBfclClarifyingQuestion,
@@ -1272,10 +1272,14 @@ test('resolveBfclMultiTurnSystemPrompt maps preset tokens and passes text verbat
   assert.equal(resolveBfclMultiTurnSystemPrompt('@tool_discipline'), BFCL_TOOL_DISCIPLINE_PROMPT);
   assert.equal(resolveBfclMultiTurnSystemPrompt('@tool_discipline_strict'), BFCL_TOOL_DISCIPLINE_STRICT_PROMPT);
   assert.equal(resolveBfclMultiTurnSystemPrompt('@multi_turn_discipline'), BFCL_MULTI_TURN_DISCIPLINE_PROMPT);
+  assert.equal(resolveBfclMultiTurnSystemPrompt('@multi_turn_discipline_fields'), BFCL_MULTI_TURN_DISCIPLINE_FIELDS_PROMPT);
+  assert.equal(BFCL_MULTI_TURN_DISCIPLINE_FIELDS_PROMPT.startsWith(BFCL_MULTI_TURN_DISCIPLINE_PROMPT), true);
+  assert.equal(BFCL_MULTI_TURN_DISCIPLINE_FIELDS_PROMPT === BFCL_MULTI_TURN_DISCIPLINE_PROMPT, false);
   assert.equal(resolveBfclMultiTurnSystemPrompt('@operon_tool_turn'), AGENT_TOOL_TURN_GUIDANCE);
   assert.equal(Object.isFrozen(BFCL_MULTI_TURN_PROMPT_PRESETS), true);
   assert.deepEqual(Object.keys(BFCL_MULTI_TURN_PROMPT_PRESETS).sort(), [
-    '@multi_turn_discipline', '@operon_tool_turn', '@tool_discipline', '@tool_discipline_strict',
+    '@multi_turn_discipline', '@multi_turn_discipline_fields', '@operon_tool_turn',
+    '@tool_discipline', '@tool_discipline_strict',
   ]);
   assert.equal(resolveBfclMultiTurnSystemPrompt(' @tool_discipline'), ' @tool_discipline');
   assert.equal(resolveBfclMultiTurnSystemPrompt('be precise'), 'be precise');
