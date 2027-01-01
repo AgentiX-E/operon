@@ -484,7 +484,7 @@ test('planner prompt keeps required lookups, allows argument-distinct repeats an
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('fetch the user profile and create the playlist first'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('look the item up before listing or resolving the playlist'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('Clearing every item of a playlist reads both the playlist details endpoint and its tracks list'), true);
-  assert.equal(API_SKILL_PLANNER_PROMPT.includes('Never call the recently played history endpoint when the instruction names the single song played most recently'), true);
+  assert.equal(API_SKILL_PLANNER_PROMPT.includes('never call the recently played history endpoint: query the currently playing endpoint'), true);
   assert.equal(API_SKILL_PLANNER_PROMPT.includes('call the devices list only when a later step must target a device by name'), true);
   assert.equal(API_SKILL_PLANNER_REMINDER.includes('repeat an operation only with different arguments'), true);
 });
