@@ -1730,3 +1730,58 @@ jobs). operon has 0 open issues, 0 open pull requests and 0 open dependabot
 alerts; operon-docs keeps the four open spec/benchmark issues (#6-#9). No npm
 publish.
 
+
+## Round 319: user-story matrix E2E expansion and BFCL multi-turn failure taxonomy
+
+**Question.** The programme requires at least 2,000 end-to-end user-story cases
+in CI, and Round 318 left one open question: the BFCL v4 multi-turn arm is the
+weakest bucket (550/800 = 68.75%, `multi_turn:instance_state_mismatch`
+dominant) yet the value ledger never rewrote a single argument. What do the
+recorded mismatches actually differ in?
+
+**Matrix suite (`examples/host/test/user-stories-matrix-e2e.test.ts`, 478
+cases).** A table-driven user-story suite over the closed surfaces the other
+E2E files tell one case at a time:
+
+| section | cases | what each case asserts |
+|---|---|---|
+| scheduled-task CRON truth table | 46 + 42 + 20 + 21 + 1 | valid/invalid expressions and the exact UTC next fire for `*`, steps, ranges, lists, day-of-month/weekday OR semantics, leap years and the 400-day ceiling; `every`/`after`/`cron`/`on` schedule projection and event `data`/`envelope`/`raw` reads |
+| audit trail | 17 + 10 + 5 | every credential-shaped key (case-insensitively), nested redaction, control-character collapse, truncation boundary, depth ceiling, digest chain `verify()`, export/import round-trip, tamper detection at the exact sequence, refusal codes and run traces with retries/open spans |
+| host PDP | 18 + 18 + 90 + 4 | the explicit permit/deny/no-match truth table, order independence of the policy snapshot, evaluationId stability and sensitivity, tenant/actingFor projection, malformed policy/request refusals, then a 6 policy set x 5 subject x 3 action contract matrix (sorted positive policy ids, reason/effect consistency, reversed-snapshot identity) |
+| Arazzo expressions | 23 + 18 + 9 + 10 + 3 + 4 + 10 + 1 | `$statusCode`, `$response.body` JSON pointer (with `~0`/`~1`), case-insensitive headers, `$inputs`/`$outputs`/`$steps`/`$workflows` paths, template and refusal cases, regex/jsonpath/`xpath` criteria |
+| memory recall | 10 + 7 + 5 + 20 + 10 | tokenizer stems, stopwords, CJK and punctuation folds; BM25 rank ordering, tie-break by id, empty/limit edges; cosine similarity ranking; property checks (sorted, positive, distinct, bounded) over ten probe queries at two limits |
+| observability query | 15 + 26 + 4 | closed wire query normalisation for cursor/limit/decision/method/host/status/format and 26 named refusals, plus vocabulary and pagination/export exclusivity edges |
+
+The full user-story workflow now runs 2,570 cases across 27 files
+(`node --test` on the E2E list; 2,092 before this suite), all passing in 32 s,
+and `.github/workflows/user-stories-e2e.yml` runs the new file.
+
+**BFCL multi-turn failure taxonomy (offline, no spend).** Re-reading the
+recorded 80-item `@multi_turn_discipline` report (50/80 passed) classifies its
+30 failures as 17 `instance_state_mismatch`, 6 `force_terminated`, 5
+`execution_response_mismatch` and 2 `empty_turn_model_response`. The 17 state
+mismatches decompose by the leaf differences recorded in `details.differences`:
+
+| class | count | cases | evidence |
+|---|---|---|---|
+| model-authored derived text differs from the gold text convention (newline vs space joins, file-header lines kept in a diff, extra hashtag, wrong sort order, trailing template text) | 10 | base_4, base_11, base_18, long_context_4, long_context_11, miss_func_4, miss_param_2, miss_param_4, miss_param_6, miss_param_18 | e.g. `"Initial report content\nUnsorted data\nMore unsorted data"` vs `"Initial report content More unsorted data Unsorted data"` |
+| a required state-changing call was never made (contact created, message sent, directory archived) | 4 | base_14, long_context_14, long_context_18, miss_func_18 | missing `user_map["John Levy"]`, missing `Archived_Quarter1` |
+| wrong destination argument (file moved into `temp` instead of `document`) | 1 | miss_param_0 | `report_final.pdf` under `temp/contents` |
+| unsolicited extra call (an extra comment carrying the diff explanation) | 1 | miss_param_8 | `comments["1"][0]` has the diff text, gold has only `Cheer!` |
+| wrong side effect (tweet deleted instead of retained) | 1 | long_context_8 | `tweets` empty, `tweet_counter` 1 vs 2 |
+
+The dominant class is therefore authored text, not a noisy re-quote of a tool
+value, which is exactly why the Round 318 value journal observed the results
+and rewrote nothing (`fidelityRepairs = 0`). No product package changed this
+round; the taxonomy is recorded so the next multi-turn change targets missing
+calls and text conventions instead of value copying.
+
+**Synced repositories.** cortex moved from `aef81ab2` to upstream `397d7786`
+(worktree commit `6ecd705d`, rebuilt with `pnpm --filter
+@agentix-e/cortex-core --filter @agentix-e/cortex-memory build`); the pins in
+`ci.yml`, `bfcl-agentic.yml` and `memory-qa.yml` were updated and both
+`cortex-memory-evidence.mjs` and `cortex-oak-evidence.mjs` pass. microglia
+stays at `0e98fd40`; db-stack stays npm 3.3.0.
+
+**Verification.** `npm run check` 5,425 tests / 5,422 pass / 0 fail / 3
+skipped; `npm run coverage` 412 source files at >=95% on every dimension.

@@ -900,3 +900,19 @@ hits, so a report can tell "the ledger never saw a candidate value" apart from
 "values were recorded and no noisy re-quote ever matched". Both counters are 0
 when `toolFidelity` is `off`.
 
+
+**Round 319 note.** `examples/host/test/user-stories-matrix-e2e.test.ts` pins
+the closed contracts the matrix traverses without adding product API: CRON
+parsing and next-fire projection are UTC strictly-after semantics with
+day-of-month OR day-of-week when both are restricted and a 400-day search
+ceiling; `redactAuditValue` redacts credential-shaped keys case-insensitively
+at any depth, collapses control characters to spaces and truncates at the
+configured string ceiling; a host PDP decision carries an effect, a reason
+(`PERMIT_POLICY`, `DENY_POLICY`, `NO_MATCHING_POLICY`), sorted matched policy
+ids and an `evaluationId` that is invariant under policy snapshot order and
+sensitive to subject/action/resource/context; Arazzo expressions resolve only
+the documented roots and refuse every other reference with
+`E_WORKFLOW_ARAZZO_EXPRESSION`; memory recall ranks by BM25 with positive
+scores, ascending id tie-breaks and non-increasing order; and
+`normalizeObservabilityQuery` returns the closed port shape or `null`, refusing
+unknown/repeated keys, malformed tokens and format-plus-pagination mixes.

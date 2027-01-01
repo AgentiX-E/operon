@@ -73,6 +73,7 @@ jobs:
           examples/host/test/user-stories-external-skill-e2e.test.ts
           examples/host/test/user-stories-credential-isolation-e2e.test.ts
           examples/host/test/user-stories-skill-evolution-e2e.test.ts
+          examples/host/test/user-stories-matrix-e2e.test.ts
           examples/host/test/observability-composition-e2e.test.ts
           examples/host/test/learning-scenarios.test.ts
           examples/host/test/microglia-evaluator.test.ts
