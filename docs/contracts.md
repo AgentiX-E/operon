@@ -786,3 +786,14 @@ candidates as wiki nodes), all in the five-key envelope the Playground client
 validates. Kind, registry, held-out comparison and sandbox are host inputs;
 a refused or malformed request is `E_HOST_INPUT`. The shell mounts its Import
 section only when the host sets `<meta name="operon-import">`.
+
+**Round 310 note.** The example host's Learn surface (`createSkillLearnHost`) uses
+the same five-key envelope: `GET /agents/<agentId>/history?afterLsn=<n>` returns
+`{ runs: [{ runId, lsn, outcome }] }` filtered past the cursor,
+`POST /skills/candidates:induce` with `{ runIds, context }` returns
+`{ candidate: { digest, steps: [{ kind, support: { yes, total } }], holdout: { with, without },
+refusals, contexts } }`, and `POST /skills/<digest>:register` with
+`{ reviewToken, evidence }` returns `{ digest, registered: true }`; a wrong token
+answers 403 `{ code: E_HOST_REVIEW }` and an unknown digest 404 `E_HOST_INPUT`.
+A refused candidate is still returned so the client gate can display the refusal
+and keep registration closed.

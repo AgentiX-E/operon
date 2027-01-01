@@ -171,6 +171,8 @@ function armSummary(catalog, tasks, predictions) {
     exactTemplate: summary.exactTemplate,
     exactShape: summary.exactShape,
     exactShapeRate: round6(summary.exactShapeRate),
+    correctPath: summary.correctPath,
+    correctPathRate: round6(summary.correctPathRate),
     meanSequenceF1: round6(summary.meanSequenceF1),
     avgPredictedSteps: round6(summary.avgPredictedSteps),
     byGoldLength: summary.byGoldLength,
