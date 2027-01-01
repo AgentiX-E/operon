@@ -27,6 +27,14 @@ already merged on `master` and verified by `npm run check`.
 - `runtime`: agent loop, workflow, skills, sandbox providers (JIT, Docker,
   gVisor), gateway projection, HTTP/SSE streaming, rate-limited provider
   retries and injection ports for identity, memory, OaK and LLM providers.
+- `runtime` agent surfaces: AskUser v1.1 adds the derived `Other` row and
+  `freeText` answers with the eight-code refusal order, the optional metadata
+  carrier (`E_ASK_METADATA_INVALID`) and a shared HITL `ask` bridge
+  (`buildAskTask` / `askDecisionValidator` / `askTaskView`) whose read and
+  validate paths re-check a stored envelope and fail closed on a malformed one;
+  the tool loop adds the action-claim audit with an opt-in bounded corrective
+  nudge, the tool value ledger diagnostics, and a profile-agnostic tool-choice
+  policy, all pure and provider-free.
 - `node`, `cluster`, `federation`: independent host assemblies over
   `@agentix-e/db-node`, `@agentix-e/db-cluster` and `@agentix-e/db-federation`
   3.3.0 (durable journal, mTLS cluster with fencing, multi-cluster mirror reads
@@ -56,3 +64,12 @@ already merged on `master` and verified by `npm run check`.
   colour-only state.
 - `otel`: OpenTelemetry-compatible projection helpers, opt-in and zero-cost
   when unused.
+
+### Verification
+
+- `npm run check` covers the unit, contract, wiring, capability and seeded
+  input-surface fuzz gates (six generators: Open Workflow, Arazzo, random
+  strings/JSON, API-skill catalog and runtime, AskUser/HITL/action-claim); the
+  user-story E2E suite runs more than 2,500 cases across dedicated files in
+  `examples/host/test`, including the table-driven matrix suite, and the
+  benchmark harnesses live only under `benchmarks/`.

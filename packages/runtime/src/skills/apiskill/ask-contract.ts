@@ -263,6 +263,17 @@ export function askDecisionValidator(task: unknown, answer: unknown): AskValidat
   const envelopeValue = isObject(prompt) ? prompt.envelope : undefined;
   if (!isObject(envelopeValue)) return { ok: true };
   const envelope = envelopeValue as AskEnvelope;
+  const malformed = envelopeProblem(envelope);
+  if (malformed !== null) {
+    // A durable hub accepts any object prompt for kind "ask", so a stored
+    // envelope can be partial or stale. Fail closed by name: an answer to an
+    // unverifiable question must never be stored, and the outcome stays a
+    // structured refusal rather than an untyped TypeError.
+    return askRefusal(ASK_ERROR_CODES.MISSING_REQUIRED, 'stored ask envelope is invalid', {
+      field: 'envelope',
+      problem: malformed,
+    });
+  }
 
   const actor = typeof answer.by === 'string' ? answer.by : '';
   if (answer.generation !== undefined && answer.generation !== envelope.generation) {
@@ -322,6 +333,7 @@ export function askTaskView(task: unknown): AskTaskView | null {
   const envelopeValue = prompt.envelope;
   if (!isObject(envelopeValue)) return null;
   const envelope = envelopeValue as AskEnvelope;
+  if (envelopeProblem(envelope) !== null) return null;
   const rows = presentationRows(envelope);
   const rowsDigest = hash(rows);
   const verified = prompt.rowsDigest === rowsDigest

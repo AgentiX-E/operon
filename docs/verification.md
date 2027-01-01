@@ -1838,3 +1838,73 @@ skipped (5,425 before this round); `npm run coverage` passes the 95% gate on
 cortex stays at `397d7786`, microglia at `0e98fd40`, db-stack npm 3.3.0;
 operon has 0 open issues, 0 open PRs and 0 open security alerts; operon-docs
 keeps issues #6-#9 open for their tracked acceptance work.
+
+
+## Round 321: stored-envelope guard for the HITL ask contract and a sixth fuzz arm
+
+**Question.** The durable HITL hub accepts any object `prompt` for a task of
+kind `ask` (the legacy path kept for backward compatibility), and the ask
+bridge is a *reader* of that stored object. Round 320 left the ask contract
+untested against malformed stored state: does a partially written, stale or
+hand-crafted `prompt.envelope` make `askTaskView` or `askDecisionValidator`
+throw, and can the answer path accept an answer into a question it cannot
+verify?
+
+**Findings (offline mutation probe, zero LLM spend).** Mutating a valid task
+and asking the two read paths produced untyped `TypeError`s instead of the
+structured outcomes the signatures promise:
+
+| surface | crash | trigger |
+|---|---|---|
+| `askTaskView` | `TypeError: presentationRows needs an ask envelope with an options array` | stored envelope without `options` or with a non-array `options` (2 cases in 3,000 mutations) |
+| `askDecisionValidator` | `TypeError: Cannot read properties of undefined (reading '0')` | stored envelope without `slots` (read at `envelope.slots[0]`) |
+| `askDecisionValidator` | `TypeError: Cannot read properties of undefined (reading 'some')` | stored envelope without `options` (read at `envelope.options.some`) |
+| `askDecisionValidator` | would read `envelope.actorScope.length` / `envelope.options.some` as well | `actorScope` or `options` not an array |
+
+Both are reachable through `hub.open({ kind: 'ask', prompt })` plus the shared
+validator as `onDecision`, so the HTTP answer route answered 500 from an
+uncaught throw instead of a named 400 and the reader crashed on a task it
+could not verify.
+
+**Fix (`packages/runtime/src/skills/apiskill/ask-contract.ts`).** Both read
+paths re-validate the stored envelope with the same closed `envelopeProblem`
+check that `buildAskTask` uses on write, instead of assuming the twelve
+fields:
+
+- `askTaskView(task)` returns `null` when the stored envelope is malformed, so
+  no presentation rows or digest are derived from untrusted fields.
+- `askDecisionValidator(task, answer)` fails closed with
+  `E_ASK_MISSING_REQUIRED`, `details` `{ field: 'envelope', problem }`, which
+  the hub maps to `E_HITL_ANSWER_INVALID` with `details.askCode`, leaves the
+  task `open` and emits no answer events. Tasks without an envelope keep the
+  legacy pass-through, so the v1.1 backward-compatibility rule is unchanged.
+
+**Tests (`packages/runtime/test/skills/apiskill-ask-contract.test.ts`, one
+new async case covering twelve malformed envelopes).** Each shape (missing
+`options`, non-array `options`, null option element, out-of-bounds options,
+missing/non-array `slots`, missing/non-array `actorScope`, `blocking: true`,
+stale `questionHash`, missing `dedupeKey`, unknown field) is checked on both
+read paths, then through a real hub (`open` → `answer` refused, task still
+`open`, three events) and over a real `node:http` HITL server (`POST
+/hitl/tasks/{id}/answers` answers 400 with `E_HITL_ANSWER_INVALID` and
+`details.askCode`, `GET /hitl/tasks/{id}` still answers 200 `open`).
+`ask-contract.ts` stays at 100.00% on all four dimensions (14/14 functions).
+
+**Sixth fuzz arm (`scripts/fuzz-surfaces.mjs`).** A new seeded generator
+mutates a question envelope, an answer, an ask tool call and a stored ask task
+and drives ten surfaces: `createAskEnvelope`, `validateAskEnvelope`,
+`answerAsk`, `askUserToolArguments`, `askUserRequestFromCall`,
+`buildAskTask`, `askTaskView`, `askDecisionValidator`, a real hub
+(`open` → `askTaskView` → `answer`) and a claim guard `inspect`/`observe`. Run
+with the default seed: 2,000 mutated calls over ten surfaces, 1,567 accepted
+and 433 typed refusals, 0 untyped failures. The arm is a real gate: with the
+guard removed from the built module the same run fails with two untyped
+failures (`hitlAnswer` cases 388 and 1078, reading `'0'` and `'some'`).
+
+**Verification.** `npm run check` 5,445 tests / 5,442 pass / 0 fail / 3
+skipped (5,444 before); `npm run coverage` passes the 95% gate on 413 source
+files (`ask-contract.ts` 100.00/100.00/100.00/100.00, 14/14). No LLM call and
+no benchmark run this round; cortex stays at `397d7786`, microglia at
+`0e98fd40`, db-stack stays npm 3.3.0. operon has 0 open issues, 0 open PRs and
+0 open security alerts; operon-docs keeps issues #6-#9 open for their tracked
+acceptance work. Not published to npm; no SOTA claim.

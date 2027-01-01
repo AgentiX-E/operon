@@ -59,6 +59,12 @@ function makeEnvelope(overrides: EnvelopeOverrides = {}) {
   return { ...base, ...overrides };
 }
 
+function withoutKeys(source: Record<string, unknown>, keys: string[]): Record<string, unknown> {
+  const copy = { ...source };
+  for (const key of keys) delete copy[key];
+  return copy;
+}
+
 test('ASK_CONTRACT validates envelopes and builds task payloads', () => {
   assert.equal(Object.isFrozen(ASK_DECISION_SCHEMA), true);
   assert.deepEqual(ASK_DECISION_SCHEMA, { allowed: ['answer', 'reject'], reasonRequiredFor: ['reject'] });
@@ -180,6 +186,80 @@ test('ASK_CONTRACT views recompute rows and detect cache drift', () => {
   const missingRows = structuredClone(task);
   delete (missingRows.prompt as Record<string, unknown>).rows;
   assert.equal(askTaskView(missingRows)!.verified, false);
+});
+
+test('ASK_CONTRACT malformed stored envelopes fail closed instead of throwing', async () => {
+  const envelope = makeEnvelope();
+  const brokenEnvelopes: Array<[string, Record<string, unknown>]> = [
+    ['no options', withoutKeys(envelope, ['options'])],
+    ['options not an array', { ...envelope, options: 'us,cn' }],
+    ['option element null', { ...envelope, options: [null, { label: 'CN', value: 'cn' }] }],
+    ['options out of bounds', { ...envelope, options: [{ label: 'US', value: 'us' }] }],
+    ['no slots', withoutKeys(envelope, ['slots'])],
+    ['slots not an array', { ...envelope, slots: 'region' }],
+    ['no actorScope', withoutKeys(envelope, ['actorScope'])],
+    ['actorScope not an array', { ...envelope, actorScope: 'human:alice' }],
+    ['blocking true', { ...envelope, blocking: true }],
+    ['stale questionHash', { ...envelope, questionHash: 'deadbeef' }],
+    ['missing dedupeKey', withoutKeys(envelope, ['dedupeKey'])],
+    ['unknown envelope field', { ...envelope, extra: 1 }],
+  ];
+  for (const [label, stored] of brokenEnvelopes) {
+    const task = { kind: 'ask', id: 'hitl_x', prompt: { envelope: stored } };
+    assert.equal(askTaskView(task), null, `askTaskView ${label}`);
+    const outcome = askDecisionValidator(task, { verdict: 'answer', by: 'human:alice', optionValue: 'us' }) as {
+      ok: boolean; askCode?: string; details?: Record<string, unknown>;
+    };
+    assert.equal(outcome.ok, false, `askDecisionValidator ${label}`);
+    assert.equal(outcome.askCode, 'E_ASK_MISSING_REQUIRED', label);
+    assert.equal(outcome.details?.field, 'envelope', label);
+    assert.equal(typeof outcome.details?.problem, 'string', label);
+  }
+
+  // A hub opened through the legacy path accepts any object prompt for kind
+  // "ask"; answering such a task must return the named refusal, keep the task
+  // open and emit no answer events, never surface an untyped TypeError.
+  const hub = createHitlHub({ now: () => 1000, onDecision: askDecisionValidator });
+  const opened = hub.open({
+    kind: 'ask',
+    subjectDigest: 'subject-malformed',
+    prompt: { envelope: brokenEnvelopes[0]![1] },
+  });
+  const refused = asOutcome(hub.answer(opened.id, {
+    answerId: 'a-broken', revision: 1, verdict: 'answer', by: 'human:alice', reason: 'unblock',
+    optionValue: 'us',
+  }));
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, HITL_ANSWER_INVALID);
+  assert.equal(refused.details?.askCode, 'E_ASK_MISSING_REQUIRED');
+  assert.equal(refused.details?.field, 'envelope');
+  assert.equal(hub.get(opened.id)!.status, 'open');
+  const events = (hub.events(opened.id) as { events: unknown[] }).events;
+  assert.equal(events.length, 3);
+
+  // The same refusal crosses the real HTTP edge: 400 with details.askCode and
+  // the task still readable, never a 500 from an untyped throw.
+  const server = createHitlHttpServer({ hub });
+  try {
+    const { url } = await server.listen();
+    const posted = await fetch(`${url}/hitl/tasks/${opened.id}/answers`, {
+      method: 'POST',
+      body: JSON.stringify({
+        answerId: 'a-http', revision: 1, verdict: 'answer', by: 'human:alice', reason: 'unblock', optionValue: 'us',
+      }),
+    });
+    const body = (await posted.json()) as { code?: string; details?: Record<string, unknown> };
+    assert.equal(posted.status, 400);
+    assert.equal(body.code, HITL_ANSWER_INVALID);
+    assert.equal(body.details?.askCode, 'E_ASK_MISSING_REQUIRED');
+    assert.equal(body.details?.field, 'envelope');
+    const read = await fetch(`${url}/hitl/tasks/${opened.id}`);
+    assert.equal(read.status, 200);
+    const readBody = (await read.json()) as { task: { status?: string } };
+    assert.equal(readBody.task.status, 'open');
+  } finally {
+    await server.closeNow();
+  }
 });
 
 test('HITL ask tasks answer through the shared validator and refuse with askCode', () => {

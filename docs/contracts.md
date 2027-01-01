@@ -367,6 +367,8 @@ AskUser has two faces. The durable contract (`createAskEnvelope`, `validateAskEn
 
 **Metadata carrier.** `metadata` is the one optional envelope field (`ASK_OPTIONAL_FIELDS`, `ASK_METADATA = { maxBytes: 2048, maxDepth: 4, maxKeys: 32 }`, problem names `not-an-object`, `empty-key`, `too-many-keys`, `not-json`, `too-deep`, `too-large`) for host or system identification that the closed twelve fields cannot express — a trace id, a ticket reference, the tool call that raised the question. It is opaque: Operon validates the shape (`askMetadataProblem`), freezes a private copy and never reads the keys. It is not part of `questionHash` or `dedupeKey`, so answer matching and identity are unchanged; the key is omitted when no caller supplies one, so an envelope without metadata is byte-identical to AskUser v1.1. In the tool path the model's metadata and the host's context merge shallowly with the host winning on a clash, so a model cannot rewrite a host identifier; invalid carrier values fail with `E_ASK_METADATA_INVALID` (creation) or a `metadata` path error (validation). The skills bridge (`buildAskTask` / `envelopeProblem`) accepts the same optional field and stores the envelope verbatim in the HITL task.
 
+**Stored-envelope guard.** A durable HITL hub accepts any object `prompt` for a task of kind `ask` (the legacy path), so a stored envelope can be partial, stale or mutated. `buildAskTask` validates on write, and `askTaskView` / `askDecisionValidator` re-validate on read through the same closed `envelopeProblem` check instead of assuming the twelve fields: a malformed stored envelope makes `askTaskView` return `null` (no untrusted rows) and makes `askDecisionValidator` fail closed with `E_ASK_MISSING_REQUIRED` and `details` `{ field: 'envelope', problem }`, which the hub surfaces as `E_HITL_ANSWER_INVALID` `askCode` on HTTP 400 and leaves the task `open` with no answer events. Neither reader throws an untyped `TypeError`. The same surface is exercised by the sixth seeded fuzz arm (`scripts/fuzz-surfaces.mjs`), which mutates the envelope, the answer and a stored task across ten ask surfaces.
+
 **Verification.** `packages/specs/test/specs.test.ts` (closed vocabularies including `ASK_OPTIONAL_FIELDS`, `ASK_METADATA`, `E_ASK_METADATA_INVALID`, and every `askMetadataProblem` branch), `packages/runtime/test/agent/askuser.test.ts` (envelope carries metadata without changing question identity, owns a frozen copy, refuses invalid carriers, reports the `metadata` path), `packages/runtime/test/agent/ask-tool.test.ts` (descriptor shape, call shapes, question extraction, call-to-envelope mapping for every context field, metadata merge precedence, malformed refusals) and `packages/runtime/test/skills/apiskill-ask-contract.test.ts` (metadata survives into the HITL task, invalid carriers refuse with `E_API_SKILL_INPUT`). `benchmarks/bfcl` reuses the product descriptor for its ask-the-user ablation instead of declaring its own.
 
 ## 30. Built-in model tool catalog and AskUser executor (`agent.toolbox`)
@@ -582,7 +584,7 @@ every mutant's file, line, operator, before/after and status.
 ## 38. Input-surface fuzz (`operon.fuzz-surfaces/v1`)
 
 Round 299 adds `scripts/fuzz-surfaces.mjs` to `npm run check`, CI and a nightly
-`fuzz-surfaces` workflow. It runs three seeded generators against the built
+`fuzz-surfaces` workflow. It runs six seeded generators against the built
 product modules and fails when untrusted input produces an untyped error
 instead of a named refusal (`code` is a string) or a structured report.
 
@@ -602,6 +604,20 @@ instead of a named refusal (`code` is a string) or a structured report.
   `validateTelemetryRecord` receive seeded random strings (string surfaces) or
   random JSON values (JSON surfaces); anything thrown must carry a string
   `code`.
+- **API-skill catalog mutations.** A composed catalog and the OpenAPI document
+  are mutated structurally and handed to `composeSkill`/`validateSkill` and
+  `ingestApiSkill`; every refusal is a typed `E_API_SKILL_*` error.
+- **API-skill runtime mutations.** A composed skill, its Arazzo export and its
+  catalog are mutated and handed to `toArazzo`, `fromArazzo`, `executeSkill`,
+  `runArazzo`, `projectResponse` and `planSkill` (with and without a stub
+  planner); every refusal is a typed `E_API_SKILL_*` error.
+- **AskUser, HITL ask-contract and action-claim mutations.** A question
+  envelope, an answer and a stored HITL ask task are mutated and handed to
+  `createAskEnvelope`, `validateAskEnvelope`, `answerAsk`,
+  `askUserToolArguments`, `askUserRequestFromCall`, `buildAskTask`,
+  `askTaskView` and `askDecisionValidator`; a legacy-opened ask task is
+  answered through a real hub with the shared validator and a claim guard
+  inspects random prose. Every refusal is a returned outcome or a typed error.
 
 The PRNG is a seeded mulberry32 (`--seed`, default `20261231`; the nightly job
 uses the UTC date) and `--cases` scales the mutation and sample counts (default
@@ -611,7 +627,13 @@ crash: a `goto` action inside a workflow whose `workflowId` failed validation
 read `.has` from an undefined step table in `resolveGoto`
 (`packages/runtime/src/workflow/arazzo.ts`). A goto without a workflow id now
 reports `goto needs a known current workflow` at its own path instead of
-throwing; `arazzo-conformance.test.ts` pins the case.
+throwing; `arazzo-conformance.test.ts` pins the case. The sixth arm found a
+second one: a stored HITL `ask` task whose `prompt.envelope` was malformed made
+`askTaskView` and `askDecisionValidator` throw `TypeError` (reading `.options`,
+`.slots`, `.actorScope` of a partial envelope). Both now re-validate with the
+closed `envelopeProblem` check — the view returns `null`, the validator fails
+closed with `E_ASK_MISSING_REQUIRED` `{ field: 'envelope', problem }` — and
+`apiskill-ask-contract.test.ts` pins the view, hub and HTTP 400 cases.
 
 
 ## 39. tau2-bench airline slice harness (`benchmarks/tau2`)

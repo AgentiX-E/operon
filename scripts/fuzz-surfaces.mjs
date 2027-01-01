@@ -2,7 +2,7 @@
 // Seeded input-surface fuzzers: parsers and validators must refuse untrusted
 // input with a named code, never crash with an untyped error.
 //
-// Five seeded generators run against the built product modules:
+// Six seeded generators run against the built product modules:
 //
 //   1. Workflow document mutations. Every Open Workflow example fixture is
 //      mutated structurally (retype a value, delete a key, push/pop an array
@@ -25,6 +25,15 @@
 //      `fromArazzo`, `executeSkill`, `runArazzo`, `projectResponse` and
 //      `planSkill` (with and without a stub planner whose proposal carries the
 //      composed steps); every refusal must be a typed `E_API_SKILL_*` error.
+//   6. AskUser, HITL ask-contract and action-claim mutations. A question
+//      envelope, an answer and a stored HITL ask task are mutated structurally
+//      and handed to `createAskEnvelope`, `validateAskEnvelope`, `answerAsk`,
+//      `askUserToolArguments`, `askUserRequestFromCall`, `buildAskTask`,
+//      `askTaskView` and `askDecisionValidator`, and a legacy-opened ask task
+//      is answered through a real hub with the shared validator; a claim
+//      guard inspects random prose. Every refusal is a returned outcome or a
+//      typed (`code`) error, never an untyped crash (the reader bug this arm
+//      caught: a malformed stored envelope threw a TypeError).
 //
 // The generators are seeded, so a failing case is reproducible from `--seed`
 // and the reported case index. `--cases` sets mutations per fixture round and
@@ -328,6 +337,62 @@ const API_SKILL_BASE_DOC = {
   }
   summary.apiskillRuntime = { rounds: cases, accepted, refused };
   console.log(`apiskill runtime: ${cases} mutated calls over ${surfaces.length} surfaces, ${accepted} accepted, ${refused} typed refusals`);
+}
+
+// ── 6. AskUser, HITL ask contract and action-claim mutations ─────────────
+{
+  const question = {
+    questionId: 'q-1',
+    slots: ['region'],
+    options: [{ label: 'US', value: 'us' }, { label: 'CN', value: 'cn', recommended: true, header: 'CN' }],
+    actorScope: ['human:alice'],
+    source: 'operon://skills',
+  };
+  const envelope = agent.createAskEnvelope(question);
+  const answer = { answerId: 'ans-1', generation: 0, verdict: 'answer', by: 'human:alice', optionValue: 'us' };
+  const call = {
+    name: agent.ASK_USER_TOOL_NAME,
+    arguments: JSON.stringify({ question: 'Which region?', options: question.options }),
+  };
+  const askTask = skills.buildAskTask({ envelope });
+  const claimGuard = agent.createActionClaimGuard({ tools: ['send_message', 'archive_file'] });
+  const surfaces = [
+    'createAskEnvelope', 'validateAskEnvelope', 'answerAsk', 'askUserToolArguments',
+    'askUserRequestFromCall', 'buildAskTask', 'askTaskView', 'askDecisionValidator',
+    'hitlAnswer', 'claimInspect',
+  ];
+  let accepted = 0;
+  let refused = 0;
+  for (let index = 0; index < cases; index += 1) {
+    const mode = index % surfaces.length;
+    try {
+      if (mode === 0) agent.createAskEnvelope(mutate(question));
+      else if (mode === 1) agent.validateAskEnvelope(mutate(envelope));
+      else if (mode === 2) agent.answerAsk(mutate(envelope), mutate(answer), { seen: new Map() });
+      else if (mode === 3) agent.askUserToolArguments(mutate(call));
+      else if (mode === 4) agent.askUserRequestFromCall(mutate(call), {});
+      else if (mode === 5) skills.buildAskTask(mutate({ envelope }));
+      else if (mode === 6) skills.askTaskView(mutate(askTask));
+      else if (mode === 7) skills.askDecisionValidator(mutate(askTask), mutate(answer));
+      else if (mode === 8) {
+        const hub = skills.createHitlHub({ now: () => 1000, onDecision: skills.askDecisionValidator });
+        const opened = hub.open(mutate({ kind: 'ask', subjectDigest: 'subject-1', prompt: { envelope } }));
+        skills.askTaskView(opened);
+        hub.answer(opened.id, mutate({
+          answerId: 'a-1', revision: 1, verdict: 'answer', by: 'human:alice', reason: 'ok', optionValue: 'us',
+        }));
+      } else {
+        claimGuard.inspect(pick(['I have sent the message', 'Done.', '', 'x']));
+        claimGuard.observe(pick(['send_message', 'archive_file']), chance(0.5));
+      }
+      accepted += 1;
+    } catch (error) {
+      if (!typed(error)) record('ask.surface', index, surfaces[mode], describe(error));
+      else refused += 1;
+    }
+  }
+  summary.ask = { rounds: cases, accepted, refused, surfaces: surfaces.length };
+  console.log(`ask surfaces: ${cases} mutated calls over ${surfaces.length} surfaces, ${accepted} accepted, ${refused} typed refusals`);
 }
 
 summary.failures = failures.length;
