@@ -533,7 +533,8 @@ export const API_SKILL_PLANNER_PROMPT = 'You are an API skill planner. Reply wit
   + 'played): call the currently playing endpoint instead and treat its item as that song. When the instruction '
   + 'asks whether the account or a named device is playing now, or asks to pause, resume or skip the current '
   + 'playback, call the current playback endpoint (/me/player) once: it reports the active device and the playback '
-  + 'state together, so do not call the device list or the currently playing item endpoint for that check.';
+  + 'state together, so do not call the currently playing item endpoint for that check, and call the devices list '
+  + 'only when a later step must target a device by name.';
 
 // Validate and normalize a planner repair input shared by the chat and HTTP
 // planners, so both expose the same reflection contract to `planSkill`.
