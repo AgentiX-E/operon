@@ -31,8 +31,14 @@ already merged on `master` and verified by `npm run check`.
 - `benchmarks/memory-qa` samples and reports the five LongMemEval categories
   (new `--ssu-limit`, `--ssa-limit`, `--ms-limit`, `--tr-limit` options and
   workflow inputs, default 0); the parser also accepts the oracle's
-  `single-session-preference` rows without scoring them. The registry reports
-  70 entries and 8 protocols.
+  `single-session-preference` rows without scoring them. The first
+  authoritative runner run (53312845399, `deepseek-chat`) reads LongMemEval
+  83/120 = 69.2% (single-session-user 17/20, single-session-assistant 20/20,
+  multi-session 3/20, knowledge-update 16/20, temporal-reasoning 8/20,
+  abstention 19/20) and LoCoMo meanF1 0.2676, exact 11/80, abstention 19/20
+  over 685 requests / 308,785 tokens; evidence is recorded in
+  `benchmarks/evidence/memory-qa-five-categories-deepseek-20270102.json`.
+  The registry reports 70 entries and 8 protocols.
 - Trailing-slash trimming in `packages/browser/src/model-downloader.ts` and
   `packages/runtime/src/skills/skill2skills.ts` uses a bounded index loop
   instead of `/\/+$/`, clearing the two open CodeQL `js/polynomial-redos`

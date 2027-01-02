@@ -1,0 +1,311 @@
+{
+  "schema": "operon.lab.memory-qa-five-categories/v1",
+  "recordedAt": "2027-01-02",
+  "repository": "AgentiX-E/operon",
+  "workflow": "memory-qa",
+  "commit": "2b55f7f1",
+  "runId": 53312845399,
+  "artifact": {
+    "id": 18472011260,
+    "name": "memory-qa-report",
+    "file": "memory-qa-report.json"
+  },
+  "reportSchema": "operon.benchmark.memory-qa/v1",
+  "generatedAt": "2027-01-02T14:54:37.716Z",
+  "model": "deepseek-chat",
+  "config": {
+    "retrievalLimit": 8,
+    "maxTextChars": 2000,
+    "readerMaxTokens": 96,
+    "judgeMaxTokens": 8,
+    "readerPrompt": "default",
+    "readerPromptAblation": false,
+    "judgeGoldProbe": false,
+    "retrievalMode": "lexical",
+    "retrievalAblation": false,
+    "memoryBackend": "federation",
+    "locomo": {
+      "limit": 100,
+      "conversations": 10,
+      "categories": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "baseline": true
+    },
+    "longmemeval": {
+      "knowledgeUpdateLimit": 20,
+      "abstentionLimit": 20,
+      "singleSessionUserLimit": 20,
+      "singleSessionAssistantLimit": 20,
+      "multiSessionLimit": 20,
+      "temporalReasoningLimit": 20,
+      "baseline": true
+    }
+  },
+  "note": "Round 348: first authoritative LongMemEval run covering all five scored question categories (single-session-user, single-session-assistant, multi-session, knowledge-update, temporal-reasoning) at 20 items each plus 20 abstention items (120 total), and LoCoMo at 100 items across 10 conversations, together with the paired no-memory baseline, on deepseek-chat temperature 0 through the GitHub Actions runner (workflow_dispatch, commit 2b55f7f1 coinciding with the single-session-preference parsing fix). The public oracle carries 30 single-session-preference rows; they are accepted by the parser but deliberately unscored and outside abstention, matching the five-category protocol. multi-session (0.15) and temporal-reasoning (0.40) are the weakest categories and drive the next product-side retrieval and temporal-reasoning improvements.",
+  "results": {
+    "longmemeval": {
+      "sampleN": 120,
+      "overall": {
+        "n": 120,
+        "correct": 83,
+        "rate": 0.6916666666666667,
+        "wilson95": {
+          "low": 0.6041683512553176,
+          "high": 0.7672738781732428
+        }
+      },
+      "categories": {
+        "singleSessionUser": {
+          "sampleN": 20,
+          "n": 20,
+          "correct": 17,
+          "rate": 0.85,
+          "wilson95": {
+            "low": 0.6395767041130426,
+            "high": 0.9476322080405041
+          }
+        },
+        "singleSessionAssistant": {
+          "sampleN": 20,
+          "n": 20,
+          "correct": 20,
+          "rate": 1,
+          "wilson95": {
+            "low": 0.8388698745050668,
+            "high": 0.9999999999999999
+          }
+        },
+        "multiSession": {
+          "sampleN": 20,
+          "n": 20,
+          "correct": 3,
+          "rate": 0.15,
+          "wilson95": {
+            "low": 0.05236779195949584,
+            "high": 0.36042329588695743
+          }
+        },
+        "knowledgeUpdate": {
+          "sampleN": 20,
+          "n": 20,
+          "correct": 16,
+          "rate": 0.8,
+          "wilson95": {
+            "low": 0.5839782779742401,
+            "high": 0.9193436467288
+          }
+        },
+        "temporalReasoning": {
+          "sampleN": 20,
+          "n": 20,
+          "correct": 8,
+          "rate": 0.4,
+          "wilson95": {
+            "low": 0.21880396741419272,
+            "high": 0.613422057684794
+          }
+        }
+      },
+      "abstention": {
+        "n": 20,
+        "correct": 19,
+        "rate": 0.95,
+        "wilson95": {
+          "low": 0.7638641064874331,
+          "high": 0.9911187805671268
+        }
+      },
+      "meanSessionRecall": 0.9618055555555555,
+      "judgeAudit": {
+        "probes": 5,
+        "correct": 5,
+        "errorRate": 0,
+        "invalid": 0
+      },
+      "judgeInvalid": 0,
+      "judgeDisagreements": 39,
+      "judgeAcceptedTokenMismatch": 39,
+      "judgeRejectedTokenMatch": 0,
+      "answerableFalseAbstention": 26,
+      "abstentionOverAnswered": 1,
+      "baseline": {
+        "overall": {
+          "n": 120,
+          "correct": 20,
+          "rate": 0.16666666666666666,
+          "wilson95": {
+            "low": 0.11055912012704824,
+            "high": 0.24345439391023813
+          }
+        },
+        "knowledgeUpdate": {
+          "n": 20,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 0.1611301254949332
+          }
+        },
+        "abstention": {
+          "n": 20,
+          "correct": 20,
+          "rate": 1,
+          "wilson95": {
+            "low": 0.8388698745050668,
+            "high": 0.9999999999999999
+          }
+        }
+      },
+      "paired": {
+        "leftOnly": 64,
+        "rightOnly": 1,
+        "pValue": 3.577867169202165e-18
+      }
+    },
+    "locomo": {
+      "sampleN": 100,
+      "conversationCount": 10,
+      "meanF1": 0.26762904310601676,
+      "exact": {
+        "n": 80,
+        "correct": 11,
+        "rate": 0.1375,
+        "wilson95": {
+          "low": 0.07854633679551142,
+          "high": 0.22967297199630554
+        }
+      },
+      "meanEvidenceRecall": 0.47842857142857137,
+      "abstention": {
+        "n": 20,
+        "correct": 19,
+        "rate": 0.95,
+        "wilson95": {
+          "low": 0.7638641064874331,
+          "high": 0.9911187805671268
+        }
+      },
+      "answerableAbstained": 42,
+      "unanswerableAnswered": 1,
+      "baseline": {
+        "meanF1": 0.01125,
+        "exact": {
+          "n": 80,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 0.0458197362645751
+          }
+        },
+        "abstention": {
+          "n": 20,
+          "correct": 20,
+          "rate": 1,
+          "wilson95": {
+            "low": 0.8388698745050668,
+            "high": 0.9999999999999999
+          }
+        }
+      },
+      "paired": {
+        "leftOnly": 11,
+        "rightOnly": 1,
+        "pValue": 0.00634765625
+      },
+      "byCategory": {
+        "1": {
+          "n": 20,
+          "meanF1": 0.22576800392589869,
+          "exact": {
+            "n": 20,
+            "correct": 2,
+            "rate": 0.1,
+            "wilson95": {
+              "low": 0.027865893984153206,
+              "high": 0.30103820641179335
+            }
+          },
+          "meanEvidenceRecall": 0.23797619047619048
+        },
+        "2": {
+          "n": 20,
+          "meanF1": 0.29365079365079366,
+          "exact": {
+            "n": 20,
+            "correct": 2,
+            "rate": 0.1,
+            "wilson95": {
+              "low": 0.027865893984153206,
+              "high": 0.30103820641179335
+            }
+          },
+          "meanEvidenceRecall": 0.775
+        },
+        "3": {
+          "n": 20,
+          "meanF1": 0.1325,
+          "exact": {
+            "n": 20,
+            "correct": 2,
+            "rate": 0.1,
+            "wilson95": {
+              "low": 0.027865893984153206,
+              "high": 0.30103820641179335
+            }
+          },
+          "meanEvidenceRecall": 0.2375
+        },
+        "4": {
+          "n": 20,
+          "meanF1": 0.41859737484737486,
+          "exact": {
+            "n": 20,
+            "correct": 5,
+            "rate": 0.25,
+            "wilson95": {
+              "low": 0.11186005278940309,
+              "high": 0.4687050099580636
+            }
+          },
+          "meanEvidenceRecall": 0.5666666666666667
+        },
+        "5": {
+          "n": 20,
+          "meanF1": 0,
+          "exact": {
+            "n": 0,
+            "correct": 0,
+            "rate": 0,
+            "wilson95": {
+              "low": 0,
+              "high": 1
+            }
+          },
+          "meanEvidenceRecall": 0.575
+        }
+      }
+    },
+    "usage": {
+      "schema": "operon.apiskill.chat/v1",
+      "provider": "deepseek",
+      "model": "deepseek-chat",
+      "requests": 685,
+      "retries": 0,
+      "rateLimited": 0,
+      "promptTokens": 306463,
+      "completionTokens": 2322,
+      "totalTokens": 308785,
+      "maxRequests": 1200,
+      "maxTotalTokens": 4000000,
+      "remainingRequests": 515,
+      "remainingTokens": 3691215
+    }
+  }
+}
