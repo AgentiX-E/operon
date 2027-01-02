@@ -7149,3 +7149,281 @@ export function normalizeSkillRewriteResult(
   if (record.files !== undefined) result.files = normalizeSkillRewriteFiles(record.files);
   return Object.freeze(result);
 }
+
+// ── Resource2Skill distill candidate contract ────────────────────────────
+// Contracts `operon.skill.distill/1` and `operon.resource2skill.wiki/1`.
+// The vocabularies are closed: five resource kinds, five evidence locator
+// kinds, five precedence-ordered acceptance gates, two distill kinds and two
+// verification marks. `normalizeSkillDistillCandidate` is the only door a
+// distilled candidate passes through: it rejects malformed shapes with
+// TypeError and returns a deep-frozen candidate whose name already obeys the
+// Agent Skills frontmatter pattern.
+
+export const SKILL_DISTILL_SCHEMA = 'operon.skill.distill/1' as const;
+export const RESOURCE2SKILL_WIKI_SCHEMA = 'operon.resource2skill.wiki/1' as const;
+export const RESOURCE2SKILL_KINDS = Object.freeze([
+  'article', 'repository', 'video', 'artifact', 'api',
+] as const);
+export const RESOURCE2SKILL_EVIDENCE_KINDS = Object.freeze([
+  'paragraph', 'file', 'frame', 'annotation', 'operation',
+] as const);
+export const SKILL_ACCEPT_GATES = Object.freeze([
+  'completeness', 'provenance', 'deduplication', 'modality-consistency', 'structural-executability',
+] as const);
+export const SKILL_DISTILL_KINDS = Object.freeze(['executable', 'reference'] as const);
+export const SKILL_DISTILL_VERIFICATIONS = Object.freeze(['verified', 'unverified-code'] as const);
+
+export const RESOURCE2SKILL_ERRORS = Object.freeze({
+  SOURCE: 'E_RESOURCE_SOURCE',
+  TIMEOUT: 'E_RESOURCE2SKILL_TIMEOUT',
+  PROVIDER: 'E_SKILL_DISTILL_PROVIDER',
+  CANDIDATE: 'E_SKILL_DISTILL_CANDIDATE',
+} as const);
+
+export const SKILL_ACCEPT_ERRORS = Object.freeze({
+  COMPLETENESS: 'E_ACCEPT_COMPLETENESS',
+  PROVENANCE: 'E_ACCEPT_PROVENANCE',
+  DEDUPLICATION: 'E_ACCEPT_DEDUPLICATION',
+  MODALITY: 'E_ACCEPT_MODALITY',
+  EXECUTABILITY: 'E_ACCEPT_EXECUTABILITY',
+} as const);
+
+export const SKILL_DISTILL_LIMITS = Object.freeze({
+  nameChars: 64,
+  descriptionChars: 1024,
+  whenToUseChars: 512,
+  steps: 64,
+  stepChars: 1024,
+  codeBlocks: 16,
+  codeChars: 32768,
+  languages: 16,
+  tags: 32,
+  tagChars: 64,
+  domainSegments: 8,
+  domainSegmentChars: 64,
+  evidenceRefs: 32,
+  locatorChars: 256,
+  operations: 128,
+  operationIdChars: 128,
+} as const);
+
+export type Resource2SkillKind = (typeof RESOURCE2SKILL_KINDS)[number];
+export type ResourceEvidenceKind = (typeof RESOURCE2SKILL_EVIDENCE_KINDS)[number];
+export type SkillAcceptGate = (typeof SKILL_ACCEPT_GATES)[number];
+export type SkillDistillKind = (typeof SKILL_DISTILL_KINDS)[number];
+export type SkillDistillVerification = (typeof SKILL_DISTILL_VERIFICATIONS)[number];
+
+export interface SkillDistillStep {
+  readonly description: string;
+  readonly evidence?: readonly string[];
+}
+
+export interface SkillDistillCodeBlock {
+  readonly language: string;
+  readonly source: string;
+  readonly evidence?: readonly string[];
+}
+
+export interface SkillDistillCandidate {
+  readonly schema: typeof SKILL_DISTILL_SCHEMA;
+  readonly name: string;
+  readonly description: string;
+  readonly whenToUse?: string;
+  readonly kind: SkillDistillKind;
+  readonly tags?: readonly string[];
+  readonly domainPath?: readonly string[];
+  readonly steps: readonly SkillDistillStep[];
+  readonly codeBlocks?: readonly SkillDistillCodeBlock[];
+  readonly visual?: boolean;
+  readonly operations?: readonly string[];
+}
+
+const SKILL_DISTILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SKILL_DISTILL_LANGUAGE_PATTERN = /^[A-Za-z0-9.+#_-]+$/;
+const SKILL_DISTILL_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/;
+const SKILL_DISTILL_OPERATION_PATTERN = /^[A-Za-z0-9._:/-]+$/;
+
+function distillFail(message: string): never {
+  specFail(`skill distill ${message}`);
+}
+
+function distillTrimmed(value: unknown, what: string, maxChars: number): string {
+  if (typeof value !== 'string') distillFail(`${what} must be a string`);
+  const text = (value as string).trim();
+  if (text.length === 0) distillFail(`${what} must not be empty`);
+  if (text.length > maxChars) distillFail(`${what} exceeds ${String(maxChars)} characters`);
+  return text;
+}
+
+function distillEvidenceRefs(value: unknown, what: string): readonly string[] {
+  if (!Array.isArray(value) || value.length === 0) distillFail(`${what} must be a non-empty array`);
+  if (value.length > SKILL_DISTILL_LIMITS.evidenceRefs) distillFail(`${what} has too many entries`);
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') distillFail(`${what} entries must be strings`);
+    const text = (item as string).trim();
+    if (text.length === 0 || text.length > SKILL_DISTILL_LIMITS.locatorChars) {
+      distillFail(`${what} entries must be 1..${String(SKILL_DISTILL_LIMITS.locatorChars)} characters`);
+    }
+    out.push(text);
+  }
+  return Object.freeze(out);
+}
+
+/** Normalize a distilled candidate; rejects every malformed shape with TypeError. */
+export function normalizeSkillDistillCandidate(input: unknown): SkillDistillCandidate {
+  const record = specObject(input, 'skill distill candidate');
+  specKeys(record, [
+    'schema', 'name', 'description', 'whenToUse', 'kind', 'tags', 'domainPath',
+    'steps', 'codeBlocks', 'visual', 'operations',
+  ], 'skill distill candidate');
+  if (record.schema !== SKILL_DISTILL_SCHEMA) distillFail(`candidate schema must be ${SKILL_DISTILL_SCHEMA}`);
+  if (typeof record.name !== 'string') distillFail('candidate name must be a string');
+  const name = record.name as string;
+  if (name.length === 0 || name.length > SKILL_DISTILL_LIMITS.nameChars) {
+    distillFail(`candidate name must be 1..${String(SKILL_DISTILL_LIMITS.nameChars)} characters`);
+  }
+  if (!SKILL_DISTILL_NAME_PATTERN.test(name)) {
+    distillFail('candidate name must be lowercase alphanumerics joined by single hyphens');
+  }
+  const description = distillTrimmed(record.description, 'candidate description',
+    SKILL_DISTILL_LIMITS.descriptionChars);
+  let whenToUse: string | undefined;
+  if (record.whenToUse !== undefined) {
+    whenToUse = distillTrimmed(record.whenToUse, 'candidate whenToUse', SKILL_DISTILL_LIMITS.whenToUseChars);
+  }
+  let kind: SkillDistillKind = 'executable';
+  if (record.kind !== undefined) {
+    if (typeof record.kind !== 'string' || !(SKILL_DISTILL_KINDS as readonly string[]).includes(record.kind)) {
+      distillFail(`candidate kind must be one of ${SKILL_DISTILL_KINDS.join('|')}`);
+    }
+    kind = record.kind as SkillDistillKind;
+  }
+  let tags: readonly string[] | undefined;
+  if (record.tags !== undefined) {
+    if (!Array.isArray(record.tags)) distillFail('candidate tags must be an array');
+    if (record.tags.length > SKILL_DISTILL_LIMITS.tags) distillFail('candidate tags has too many entries');
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of record.tags) {
+      if (typeof item !== 'string') distillFail('candidate tags entries must be strings');
+      const tag = (item as string).trim();
+      if (tag.length === 0 || tag.length > SKILL_DISTILL_LIMITS.tagChars) {
+        distillFail(`candidate tags entries must be 1..${String(SKILL_DISTILL_LIMITS.tagChars)} characters`);
+      }
+      if (seen.has(tag)) continue;
+      seen.add(tag);
+      out.push(tag);
+    }
+    tags = Object.freeze(out);
+  }
+  let domainPath: readonly string[] | undefined;
+  if (record.domainPath !== undefined) {
+    if (!Array.isArray(record.domainPath)) distillFail('candidate domainPath must be an array');
+    if (record.domainPath.length === 0 || record.domainPath.length > SKILL_DISTILL_LIMITS.domainSegments) {
+      distillFail(`candidate domainPath must have 1..${String(SKILL_DISTILL_LIMITS.domainSegments)} segments`);
+    }
+    const out: string[] = [];
+    for (const item of record.domainPath) {
+      if (typeof item !== 'string') distillFail('candidate domainPath segments must be strings');
+      const segment = (item as string).trim();
+      if (segment.length === 0 || segment.length > SKILL_DISTILL_LIMITS.domainSegmentChars
+        || !SKILL_DISTILL_SEGMENT_PATTERN.test(segment)) {
+        distillFail('candidate domainPath segments must be single path-safe words');
+      }
+      out.push(segment);
+    }
+    domainPath = Object.freeze(out);
+  }
+  if (!Array.isArray(record.steps) || record.steps.length === 0) {
+    distillFail('candidate steps must be a non-empty array');
+  }
+  if (record.steps.length > SKILL_DISTILL_LIMITS.steps) distillFail('candidate has too many steps');
+  const steps: SkillDistillStep[] = [];
+  for (const rawStep of record.steps) {
+    if (!isPlainObject(rawStep)) distillFail('candidate steps entries must be objects');
+    specKeys(rawStep, ['description', 'evidence'], 'skill distill step');
+    const step: { description: string; evidence?: readonly string[] } = {
+      description: distillTrimmed(rawStep.description, 'candidate step description',
+        SKILL_DISTILL_LIMITS.stepChars),
+    };
+    if (rawStep.evidence !== undefined) {
+      step.evidence = distillEvidenceRefs(rawStep.evidence, 'candidate step evidence');
+    }
+    steps.push(Object.freeze(step));
+  }
+  let codeBlocks: readonly SkillDistillCodeBlock[] | undefined;
+  if (record.codeBlocks !== undefined) {
+    if (!Array.isArray(record.codeBlocks)) distillFail('candidate codeBlocks must be an array');
+    if (record.codeBlocks.length > SKILL_DISTILL_LIMITS.codeBlocks) distillFail('candidate has too many codeBlocks');
+    const out: SkillDistillCodeBlock[] = [];
+    for (const rawBlock of record.codeBlocks) {
+      if (!isPlainObject(rawBlock)) distillFail('candidate codeBlocks entries must be objects');
+      specKeys(rawBlock, ['language', 'source', 'evidence'], 'skill distill codeBlock');
+      const language = distillTrimmed(rawBlock.language, 'candidate codeBlock language',
+        SKILL_DISTILL_LIMITS.languages);
+      if (!SKILL_DISTILL_LANGUAGE_PATTERN.test(language)) {
+        distillFail('candidate codeBlock language must be a language tag');
+      }
+      if (typeof rawBlock.source !== 'string' || (rawBlock.source as string).trim().length === 0) {
+        distillFail('candidate codeBlock source must be a non-empty string');
+      }
+      if ((rawBlock.source as string).length > SKILL_DISTILL_LIMITS.codeChars) {
+        distillFail('candidate codeBlock source is too long');
+      }
+      const block: { language: string; source: string; evidence?: readonly string[] } = {
+        language, source: rawBlock.source as string,
+      };
+      if (rawBlock.evidence !== undefined) {
+        block.evidence = distillEvidenceRefs(rawBlock.evidence, 'candidate codeBlock evidence');
+      }
+      out.push(Object.freeze(block));
+    }
+    codeBlocks = Object.freeze(out);
+  }
+  let visual: boolean | undefined;
+  if (record.visual !== undefined) {
+    if (typeof record.visual !== 'boolean') distillFail('candidate visual must be a boolean');
+    visual = record.visual as boolean;
+  }
+  let operations: readonly string[] | undefined;
+  if (record.operations !== undefined) {
+    if (!Array.isArray(record.operations) || record.operations.length > SKILL_DISTILL_LIMITS.operations) {
+      distillFail(`candidate operations must be an array of at most ${String(SKILL_DISTILL_LIMITS.operations)} entries`);
+    }
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of record.operations) {
+      if (typeof item !== 'string') distillFail('candidate operations entries must be strings');
+      const operationId = (item as string).trim();
+      if (operationId.length === 0 || operationId.length > SKILL_DISTILL_LIMITS.operationIdChars
+        || !SKILL_DISTILL_OPERATION_PATTERN.test(operationId)) {
+        distillFail('candidate operations entries must be operation ids');
+      }
+      if (seen.has(operationId)) continue;
+      seen.add(operationId);
+      out.push(operationId);
+    }
+    operations = Object.freeze(out);
+  }
+  const candidate: {
+    schema: typeof SKILL_DISTILL_SCHEMA;
+    name: string;
+    description: string;
+    whenToUse?: string;
+    kind: SkillDistillKind;
+    tags?: readonly string[];
+    domainPath?: readonly string[];
+    steps: readonly SkillDistillStep[];
+    codeBlocks?: readonly SkillDistillCodeBlock[];
+    visual?: boolean;
+    operations?: readonly string[];
+  } = { schema: SKILL_DISTILL_SCHEMA, name, description, kind, steps: Object.freeze(steps) };
+  if (whenToUse !== undefined) candidate.whenToUse = whenToUse;
+  if (tags !== undefined) candidate.tags = tags;
+  if (domainPath !== undefined) candidate.domainPath = domainPath;
+  if (codeBlocks !== undefined) candidate.codeBlocks = codeBlocks;
+  if (visual !== undefined) candidate.visual = visual;
+  if (operations !== undefined) candidate.operations = operations;
+  return Object.freeze(candidate);
+}

@@ -188,12 +188,24 @@ export type {
   SkillEvolutionStore, SkillEvolutionState, SkillEvolutionProposalState,
 } from './assembly/skill-evolution.js';
 
-export {
-  createOpenAICompatibleVisionProvider, createNodeVisionRegistry, VisionAdapterError, VISION_ADAPTER_DEFAULTS,
-} from './assembly/vision-provider.js';
+export { createOpenAICompatibleVisionProvider, createNodeVisionRegistry, VisionAdapterError, VISION_ADAPTER_DEFAULTS } from './assembly/vision-provider.js';
 export type {
   OpenAICompatibleVisionProvider, VisionProvider, VisionProviderRegistry, VisionRegistryOptions,
 } from './assembly/vision-provider.js';
+export {
+  RESOURCE2SKILL_IMPORT_STAGES, createResource2SkillImport,
+} from './assembly/resource2skill.js';
+export type {
+  Resource2SkillImportStage, Resource2SkillModelSelection, Resource2SkillSelection,
+  Resource2SkillImportStageRecord, Resource2SkillImportResult, Resource2SkillImportOptions,
+  Resource2SkillImportInput, Resource2SkillImporter,
+} from './assembly/resource2skill.js';
+export {
+  DISTILL_ADAPTER_DEFAULTS, DistillAdapterError, createOpenAICompatibleDistillProvider,
+} from './assembly/distill-provider.js';
+export type {
+  OpenAICompatibleDistillProvider, OpenAICompatibleDistillProviderOptions,
+} from './assembly/distill-provider.js';
 export {
   createOpenAICompatibleModelAdvisor, createNodeModelSelector, ModelAdvisorError,
   MODEL_ADVISOR_DEFAULTS,

@@ -168,3 +168,4 @@ export type {
   SkillExtensionPlan, SkillExtensionResult, SkillTrace, SkillTraceEdit, SkillTraceOptimizeInput,
   SkillTraceOptimizeResult,
 } from './skill2skills.js';
+export * from './resource/index.js';

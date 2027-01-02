@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SKILLS_AI_MODES, createDemoModelRouter, createDemoVisionHost, createDemoSkillSteward, describeVisualFrames,
-  createDemoSkill2Skills,
+  createDemoSkill2Skills, createDemoResource2Skill,
 } from '../dist/index.js';
 
 test('describeVisualFrames summarizes frames through the product visual extractor', () => {
@@ -141,4 +141,88 @@ test('createDemoSkill2Skills wires deterministic and model-backed rewriters', as
   }
   const partial = createDemoSkill2Skills({ env: { OPERON_MODEL_BASE_URL: 'https://llm.example.test' } });
   assert.equal(partial.rewriter.id, 'deterministic');
+});
+
+test('createDemoResource2Skill wires deterministic and model-backed distill providers', async () => {
+  const demo = createDemoResource2Skill();
+  assert.equal((demo.provider as { id: string }).id, 'deterministic-distill');
+  assert.equal((demo.registry as { list(): unknown[] }).list().length, 1);
+  assert.equal(demo.tools.stages.length, 13);
+  const result = await demo.tools.importResource({
+    resource: {
+      kind: 'article',
+      source: 'https://example.test/demo',
+      title: 'Demo guide',
+      text: 'Fetch the demo data from the API.\n\nReport the demo summary.\n',
+    },
+    platform: 'p',
+    category: 'c',
+    approve: true,
+    actor: 'bob',
+    lift: { withSkill: 1, without: 0 },
+  });
+  assert.equal(result.ok, true, String(result.detail));
+  assert.equal((demo.wiki as { list(): unknown[] }).list().length, 1);
+
+  const calls: Array<{ url: string; init: Record<string, unknown> }> = [];
+  const remote = createDemoResource2Skill({
+    env: {
+      OPERON_MODEL_BASE_URL: 'https://llm.example.test',
+      OPERON_MODEL_API_KEY: 'sk-demo',
+      OPERON_MODEL: 'deepseek-chat',
+    },
+    fetchImpl: async (url: string, init: Record<string, unknown>) => {
+      calls.push({ url, init });
+      return {
+        status: 200,
+        text: async () => JSON.stringify({
+          choices: [{
+            finish_reason: 'stop',
+            message: {
+              content: JSON.stringify({
+                schema: 'operon.skill.distill/1',
+                name: 'demo-guide',
+                description: 'Fetch demo data',
+                whenToUse: 'Use for demo data questions.',
+                kind: 'reference',
+                steps: [
+                  { description: 'Fetch the demo data from the API', evidence: ['paragraph:0'] },
+                  { description: 'Report the demo summary', evidence: ['paragraph:1'] },
+                ],
+              }),
+            },
+          }],
+        }),
+      };
+    },
+  });
+  assert.equal((remote.provider as { id: string }).id, 'openai-compatible-distill');
+  const remoteResult = await remote.tools.importResource({
+    resource: {
+      kind: 'article',
+      source: 'https://example.test/remote',
+      title: 'Remote guide',
+      text: 'Fetch the demo data from the API.\n\nReport the demo summary.\n',
+    },
+    platform: 'p',
+    category: 'c',
+    approve: true,
+    actor: 'bob',
+    lift: { withSkill: 1, without: 0 },
+  });
+  assert.equal(remoteResult.ok, true, String(remoteResult.detail));
+  assert.equal(remoteResult.providerId, 'openai-compatible-distill');
+  assert.equal(calls.length, 1);
+  const remoteHeaders = calls[0]!.init.headers as Record<string, string>;
+  assert.equal(remoteHeaders.authorization, 'Bearer sk-demo');
+  const remoteDefaultFetch = createDemoResource2Skill({
+    env: {
+      OPERON_MODEL_BASE_URL: 'https://llm.example.test',
+      OPERON_MODEL_API_KEY: 'sk-demo',
+      OPERON_MODEL: 'deepseek-chat',
+    },
+  });
+  assert.equal((remoteDefaultFetch.provider as { id: string }).id, 'openai-compatible-distill');
+  const partial = createDemoResource2Skill({ env: { OPERON_MODEL_BASE_URL: 'https://llm.example.test' } });
+  assert.equal((partial.provider as { id: string }).id, 'deterministic-distill');
 });

@@ -163,6 +163,33 @@ already merged on `master` and verified by `npm run check`.
   and session wiring on `createBrowserAgentRuntime` (`perceive`, `consult`,
   session context merged into `recall`/`propose`).
 
+## Round 337 — Resource2Skill pre-stages, API2Skill and the distill provider
+
+- `specs`: `operon.skill.distill/1` and `operon.resource2skill.wiki/1` with
+  closed resource, evidence, gate, kind and verification vocabularies,
+  `RESOURCE2SKILL_ERRORS`/`SKILL_ACCEPT_ERRORS`, `SKILL_DISTILL_LIMITS` and the
+  `normalizeSkillDistillCandidate` single validation door.
+- `runtime` (`skills` namespace): deterministic evidence extraction for five
+  resource kinds (`extractResourceEvidence`, `sampleKeyframes`), the distill
+  provider registry and deterministic provider, the four-stage pipeline
+  (`createResource2Skill`, `RESOURCE2SKILL_STAGES`), the five ordered acceptance
+  gates with wiki deduplication (`evaluateResourceAcceptance`,
+  `candidateDedupDigest`) and multi-modal wiki packaging
+  (`buildResourceWikiPackage`).
+- `node`: `createOpenAICompatibleDistillProvider` over chat completions with
+  redaction and one timeout bound, and `createResource2SkillImport` composing
+  `RESOURCE2SKILL_IMPORT_STAGES` (13 stages), temporary materialization,
+  cleanup, opt-in model selection and opt-in online acquisition.
+- `examples/host`: `createDemoResource2Skill` wires the deterministic or
+  OpenAI-compatible distill provider from `OPERON_MODEL_*` and exposes an
+  optional `fetchImpl` seam for host tests.
+
+### Verification
+
+- `npm run check` runs 5,906 tests (5,903 pass, 3 skipped) and the coverage
+  gate holds 95% on all four dimensions across 450 source files; zero LLM
+  calls.
+
 ## Round 336 — Playground session entry, host session surface and shell panel
 
 - `playground`: Entry 7 `createSessionEntry({ transport, sessionId })` over

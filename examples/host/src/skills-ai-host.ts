@@ -7,9 +7,10 @@
 import { skills as __skills } from '@agentix-e/operon-runtime';
 import {
   createNodeModelSelector, createNodeVisionRegistry, createOpenAICompatibleModelAdvisor,
-  createOpenAICompatibleVisionProvider, createSkill2Skills,
+  createOpenAICompatibleDistillProvider, createOpenAICompatibleVisionProvider,
+  createResource2SkillImport, createSkill2Skills,
 } from '@agentix-e/operon-node';
-import type { Skill2Skills } from '@agentix-e/operon-node';
+import type { Resource2SkillImporter, Skill2Skills } from '@agentix-e/operon-node';
 
 const {
   frameText, visualText, visualResourceFromFrames, selectModelHeuristically,
@@ -149,4 +150,38 @@ export function createDemoSkill2Skills(options: {
   const wiki = new SkillWiki();
   const tools = createSkill2Skills({ wiki, rewriter, author: 'demo-skill2skills' });
   return { tools, wiki, rewriter };
+}
+
+export interface DemoResource2SkillHost {
+  readonly tools: Resource2SkillImporter;
+  readonly wiki: unknown;
+  readonly provider: { readonly id: string };
+  readonly registry: unknown;
+}
+
+/** Wire Resource2Skill over a demo wiki: deterministic by default, model-backed when credentials exist. */
+export function createDemoResource2Skill(options: {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly fetchImpl?: (url: string, init: Record<string, unknown>) => Promise<{ status: number; text(): Promise<string> }>;
+} = {}): DemoResource2SkillHost {
+  const env = options.env ?? {};
+  const provider = env.OPERON_MODEL_BASE_URL !== undefined
+    && env.OPERON_MODEL_API_KEY !== undefined
+    && env.OPERON_MODEL !== undefined
+    ? createOpenAICompatibleDistillProvider({
+      baseUrl: env.OPERON_MODEL_BASE_URL,
+      apiKey: () => env.OPERON_MODEL_API_KEY,
+      model: env.OPERON_MODEL,
+      ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+    })
+    : __skills.createDeterministicDistillProvider();
+  const registry = __skills.createSkillDistillRegistry([provider]);
+  const wiki = new SkillWiki();
+  const tools = createResource2SkillImport({
+    wiki,
+    providerId: provider.id,
+    registry,
+    author: 'demo-resource2skill',
+  });
+  return { tools, wiki, provider, registry };
 }
