@@ -911,12 +911,16 @@ function foldEnglishStem(token: string): string {
   if (token.length < 4 || !MEMORY_ASCII_LETTERS.test(token)) return token;
   // A suffix strip can expose another suffix: the plural `weddings` strips to
   // `wedding`, which must still fold its `ing` like the singular does. Re-fold
-  // until the stem is stable so every inflected form lands on one stem.
-  let stem = token;
-  for (let pass = 0; pass < 3 && stem.length >= 4; pass += 1) {
-    const folded = foldEnglishSuffix(stem);
-    if (folded === stem) break;
-    stem = folded;
+  // only the verb/adverb suffixes on later passes so a plural strip never
+  // cascades into a second plural strip (`database` and `databases` agree).
+  let stem = foldEnglishSuffix(token);
+  for (let pass = 0; pass < 2 && stem.length >= 4; pass += 1) {
+    let next = stem;
+    if (stem.endsWith('ing') && stem.length > 5) next = collapseDoubledEnding(stem.slice(0, -3));
+    else if (stem.endsWith('ed') && stem.length > 4) next = collapseDoubledEnding(stem.slice(0, -2));
+    else if (stem.endsWith('ly') && stem.length > 4) next = stem.slice(0, -2);
+    if (next === stem) break;
+    stem = next;
   }
   return stem;
 }
