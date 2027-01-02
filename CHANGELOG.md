@@ -30,8 +30,13 @@ already merged on `master` and verified by `npm run check`.
   local memory recall.
 - `benchmarks/memory-qa` samples and reports the five LongMemEval categories
   (new `--ssu-limit`, `--ssa-limit`, `--ms-limit`, `--tr-limit` options and
-  workflow inputs, default 0); the registry reports 70 entries and 8
-  protocols.
+  workflow inputs, default 0); the parser also accepts the oracle's
+  `single-session-preference` rows without scoring them. The registry reports
+  70 entries and 8 protocols.
+- Trailing-slash trimming in `packages/browser/src/model-downloader.ts` and
+  `packages/runtime/src/skills/skill2skills.ts` uses a bounded index loop
+  instead of `/\/+$/`, clearing the two open CodeQL `js/polynomial-redos`
+  alerts (66 and 67).
 
 ## Round 346 — Container provider isolation fix, E2E task coverage and acceptance audit
 
