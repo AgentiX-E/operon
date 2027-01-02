@@ -55,7 +55,7 @@ on:
         default: '0'
         type: string
       retrieval_limit:
-        description: 'Memory entries recalled per question (1..16)'
+        description: 'Memory entries recalled per question (1..32)'
         required: false
         default: '8'
         type: string
@@ -184,7 +184,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: AgentiX-E/cortex
-          ref: 6eb88b7619c68b06f89688d37f816516b968d539
+          ref: 8e748d6d4e790567c8a9db1c46b1faa2b7fd85f8
           path: cortex-src
 
       - name: Build cortex-core and cortex-memory

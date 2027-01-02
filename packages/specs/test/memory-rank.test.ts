@@ -22,6 +22,10 @@ test('tokenizeMemoryText normalizes, filters stop words and folds English suffix
   ]);
   // Tokens shorter than four letters and suffixed words whose stem would be too short stay unchanged.
   assert.deepEqual(specs.tokenizeMemoryText('cat sing shed ally'), ['cat', 'sing', 'shed', 'ally']);
+  // A stripped suffix can expose another suffix, so plural gerunds fold like their singular.
+  assert.deepEqual(specs.tokenizeMemoryText('weddings wedding meetings meeting paintings painting'), [
+    'wed', 'wed', 'meet', 'meet', 'paint', 'paint',
+  ]);
 });
 
 test('tokenizeMemoryText emits single-character terms for CJK scripts', () => {

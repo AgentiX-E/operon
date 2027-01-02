@@ -688,7 +688,7 @@ export const MEMORY_USABLE_STATES = Object.freeze(['active'] as const);
 export const MEMORY_ORIGIN_RANK = Object.freeze({ local: 0, remote: 1 } as const);
 
 export const MEMORY_LIMITS = Object.freeze({
-  maxItems: 16,
+  maxItems: 32,
   defaultMaxItems: 8,
   maxQueryChars: 500,
   maxTextChars: 2000,
@@ -890,7 +890,7 @@ function collapseDoubledEnding(stem: string): string {
   return MEMORY_DOUBLED_ENDING.test(stem) ? stem.slice(0, -1) : stem;
 }
 
-function foldEnglishStem(token: string): string {
+function foldEnglishSuffix(token: string): string {
   if (token.length < 4 || !MEMORY_ASCII_LETTERS.test(token)) return token;
   let stem = token;
   if (stem.endsWith('sses')) stem = stem.slice(0, -2);
@@ -905,6 +905,20 @@ function foldEnglishStem(token: string): string {
   // A trailing silent `e` folds too, so `move`, `moves`, `moved` and `moving`
   // all land on one stem.
   return stem.length > 3 && stem.endsWith('e') ? stem.slice(0, -1) : stem;
+}
+
+function foldEnglishStem(token: string): string {
+  if (token.length < 4 || !MEMORY_ASCII_LETTERS.test(token)) return token;
+  // A suffix strip can expose another suffix: the plural `weddings` strips to
+  // `wedding`, which must still fold its `ing` like the singular does. Re-fold
+  // until the stem is stable so every inflected form lands on one stem.
+  let stem = token;
+  for (let pass = 0; pass < 3 && stem.length >= 4; pass += 1) {
+    const folded = foldEnglishSuffix(stem);
+    if (folded === stem) break;
+    stem = folded;
+  }
+  return stem;
 }
 
 function addMemoryToken(tokens: string[], word: string): void {

@@ -61,7 +61,7 @@ function sessionStore() {
 
 test('federation memory validates its site, options and request shapes', async () => {
   assert.deepEqual(FEDERATION_MEMORY_DEFAULTS, {
-    defaultLimit: 8, maxLimit: 16, maxTokenChars: 256, maxOwnerChars: 256,
+    defaultLimit: 8, maxLimit: 32, maxTokenChars: 256, maxOwnerChars: 256,
   });
   assert.deepEqual(FEDERATION_MEMORY_KINDS, { ENTRY: 'memory.entry', ERASE: 'memory.erase' });
   assert.equal(FEDERATION_HTTP_ROUTES.length, 10);
@@ -95,7 +95,7 @@ test('federation memory validates its site, options and request shapes', async (
     null, [], {}, { owner: 'o' }, { query: 'x' }, { owner: '', query: 'x' },
     { owner: 'o', query: '' }, { owner: 'o', query: 'q'.repeat(501) },
     { owner: 'o', query: 'x', limit: '1' }, { owner: 'o', query: 'x', limit: 0 },
-    { owner: 'o', query: 'x', limit: 17 }, { owner: 'o', query: 'x', limit: 1.5 },
+    { owner: 'o', query: 'x', limit: 33 }, { owner: 'o', query: 'x', limit: 1.5 },
     { owner: 'o', query: 'x', extra: 1 },
   ];
   for (const input of badRecall) await rejectsWith(memory.recall(input), FEDERATION_ERRORS.MEMORY_INPUT);
@@ -103,7 +103,7 @@ test('federation memory validates its site, options and request shapes', async (
     null, {}, { owner: 'o' }, { token: 't' }, { owner: '', token: 't' },
     { owner: 'o', token: '' }, { owner: 'o', token: 't'.repeat(257) },
     { owner: 'o', token: 't', ids: 'x' }, { owner: 'o', token: 't', ids: [] },
-    { owner: 'o', token: 't', ids: Array.from({ length: 17 }, (_, index) => `i${index}`) },
+    { owner: 'o', token: 't', ids: Array.from({ length: 33 }, (_, index) => `i${index}`) },
     { owner: 'o', token: 't', ids: ['a', 'a'] }, { owner: 'o', token: 't', ids: [''] },
     { owner: 'o', token: 't', ids: [5] }, { owner: 'o', token: 't', extra: 1 },
   ];

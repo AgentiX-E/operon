@@ -50,7 +50,7 @@ test('memory request validators accept closed envelopes and name the first inval
   for (const query of [7, '', '   ', 'a'.repeat(501)]) {
     assert.match(nodeMemoryRecallRequestInvalid(recall({ query }))!, /query/);
   }
-  for (const limit of ['8', 1.5, 0, 17]) {
+  for (const limit of ['8', 1.5, 0, 33]) {
     assert.match(nodeMemoryRecallRequestInvalid(recall({ limit }))!, /limit/);
   }
   assert.match(nodeMemoryRecallRequestInvalid(recall({ owner: 7 }))!, /owner/);

@@ -174,7 +174,7 @@ test('runMemoryQa rejects malformed options with named input errors', async () =
   await bad({ chat, longmemeval: { cases, temporalReasoningLimit: 501 } });
   await bad({ chat, longmemeval: { cases, baseline: 1 } });
   await bad({ chat, locomo: { conversations }, retrievalLimit: 0 });
-  await bad({ chat, locomo: { conversations }, retrievalLimit: 17 });
+  await bad({ chat, locomo: { conversations }, retrievalLimit: 33 });
   await bad({ chat, locomo: { conversations }, maxTextChars: 10 });
   await bad({ chat, locomo: { conversations }, readerMaxTokens: 0 });
   await bad({ chat, locomo: { conversations }, judgeMaxTokens: 0 });

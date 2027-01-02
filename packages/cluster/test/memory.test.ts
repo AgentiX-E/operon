@@ -105,7 +105,7 @@ async function callPort(ports: ClusterMemoryPorts, name: 'write' | 'query' | 'er
 
 test('cluster memory options validate their closed backend seam', () => {
   assert.deepEqual(CLUSTER_MEMORY_DEFAULTS, {
-    defaultLimit: 8, maxLimit: 16, defaultVisibility: 'shared', source: 'cluster',
+    defaultLimit: 8, maxLimit: 32, defaultVisibility: 'shared', source: 'cluster',
   });
   assert.deepEqual([...CLUSTER_MEMORY_VISIBILITIES], ['private', 'shared']);
   const invalid: unknown[] = [
@@ -270,7 +270,7 @@ test('cluster memory request validation rejects every closed-shape violation', a
   }
   const queries: string[] = [
     '', '?q=', '?q=%20', `?q=${'q'.repeat(501)}`, '?q=x&extra=1', '?q=x&limit=0',
-    '?q=x&limit=17', '?q=x&limit=abc', '?q=x&limit=1.5', '?q=x&visibility=secret',
+    '?q=x&limit=33', '?q=x&limit=abc', '?q=x&limit=1.5', '?q=x&visibility=secret',
   ];
   for (const query of queries) {
     const response = await handle(cluster, 'GET', `${path}${query}`, 'read');
@@ -280,7 +280,7 @@ test('cluster memory request validation rejects every closed-shape violation', a
   const erases: unknown[] = [
     null, [], {}, { token: 't', extra: 1 }, { token: '' }, { token: '   ' },
     { token: 't'.repeat(257) }, { token: 't', ids: 'x' }, { token: 't', ids: [] },
-    { token: 't', ids: Array.from({ length: 17 }, (_, index) => `id-${index}`) },
+    { token: 't', ids: Array.from({ length: 33 }, (_, index) => `id-${index}`) },
     { token: 't', ids: ['a', 'a'] }, { token: 't', ids: [''] }, { token: 't', ids: [5] },
   ];
   for (const body of erases) {
@@ -288,7 +288,7 @@ test('cluster memory request validation rejects every closed-shape violation', a
     assert.equal(response.status, 400, JSON.stringify(body));
     assert.equal(problemOf(response), CLUSTER_ERRORS.MEMORY_INPUT);
   }
-  const validLimit = await handle(cluster, 'GET', `${path}?q=x&limit=16`, 'read');
+  const validLimit = await handle(cluster, 'GET', `${path}?q=x&limit=32`, 'read');
   assert.equal(validLimit.status, 200);
   const validIds = await handle(cluster, 'POST', `${path}/erase`, 'admin', { token: 'ok', ids: ['a', 'b'] });
   assert.deepEqual(resultOf(validIds), { erased: 0, replayed: false });

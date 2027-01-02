@@ -253,7 +253,7 @@ function parseOptions(raw: unknown): ParsedOptions {
     chat: chat as unknown as MemoryQaChat,
     locomo,
     longmemeval,
-    retrievalLimit: integerOption(raw.retrievalLimit, 'retrievalLimit', 8, 1, 16),
+    retrievalLimit: integerOption(raw.retrievalLimit, 'retrievalLimit', 8, 1, 32),
     maxTextChars: integerOption(raw.maxTextChars, 'maxTextChars', 2000, 64, 2000),
     readerMaxTokens: integerOption(raw.readerMaxTokens, 'readerMaxTokens', 96, 1, 2048),
     judgeMaxTokens: integerOption(raw.judgeMaxTokens, 'judgeMaxTokens', 8, 1, 128),

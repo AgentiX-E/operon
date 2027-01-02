@@ -174,7 +174,7 @@ const options = {
   chat,
   model,
   maxTextChars: 2000,
-  retrievalLimit: intOption('--retrieval-limit', 8, 1, 16),
+  retrievalLimit: intOption('--retrieval-limit', 8, 1, 32),
   readerMaxTokens: intOption('--reader-max-tokens', 96, 1, 2048),
   judgeMaxTokens: intOption('--judge-max-tokens', 8, 1, 128),
   readerPrompt,
