@@ -35,7 +35,11 @@ already merged on `master` and verified by `npm run check`.
   contract, the `ContainerHostConfig` export, executable-preserving
   environment sealing and the `tasks` field on registry entries;
   `docs/verification.md` Round 346 records the audit findings, the G1-G21 gap
-  receipt, and the still-open section 6.3 authoritative protocol gaps.
+  receipt, and the still-open section 6.3 authoritative protocol gaps. The
+  `model-release` workflow was dispatched on GitHub for a dry run (run
+  `53304188746`): the `check` job verified the descriptor and the release
+  plan while the `release` job was skipped as designed; the file-releasing
+  path is still unverified.
 
 ## Round 345 — Plan DoD reconciliation: perception boundary tests
 
