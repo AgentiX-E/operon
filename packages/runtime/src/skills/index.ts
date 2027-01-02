@@ -146,3 +146,12 @@ export type {
 } from './model-selector.js';
 
 export type * from './types.js';
+export {
+  PROACTIVE_SKILLS_ENV_NAME, PROACTIVE_SKILLS_DEFAULTS, PROACTIVE_SKILLS_ERRORS,
+  ProactiveSkillError, resolveProactiveSkillsSwitch, createProactiveSkillSteward,
+} from './proactive.js';
+export type {
+  ProactiveSkillsSwitch, ProactiveSkillSuggestion, ProactiveSkillDispatcher, ProactiveSkillWikiLike,
+  ProactiveSkillStewardOptions, ProactiveSkillCensus, ProactiveSkillProposal, ConsiderResult,
+  TraceReviewResult, HealthReviewResult, OutcomeRecordResult, ProactiveSkillSteward,
+} from './proactive.js';

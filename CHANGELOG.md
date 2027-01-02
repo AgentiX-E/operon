@@ -188,6 +188,12 @@ already merged on `master` and verified by `npm run check`.
   (`temperature: 0`, JSON-only replies) and `createNodeModelSelector`.
 - `examples/host`: `describeVisualFrames`, `createDemoModelRouter` and
   `createDemoVisionHost` wiring proof.
+- `runtime` `skills` proactive steward: `createProactiveSkillSteward`
+  (`consider` / `reviewTraces` / `reviewHealth` / `recordOutcome` / `census` /
+  `status` / `setEnabled`, disabled by default with zero dispatcher, trace or
+  health calls), `resolveProactiveSkillsSwitch` reading `OPERON_PROACTIVE_SKILLS`;
+  `examples/host` exports `createDemoSkillSteward` over a demo wiki and
+  dispatcher.
 
 ### Verification
 
@@ -197,5 +203,5 @@ already merged on `master` and verified by `npm run check`.
   user-story E2E suite runs more than 2,500 cases across dedicated files in
   `examples/host/test`, including the table-driven matrix suite, and the
   benchmark harnesses live only under `benchmarks/`. The workspace's own gate
-  runs 5,731 tests (5,728 pass, 3 skipped) and the coverage gate holds 95% on
-  all four dimensions across 435 source files.
+  runs 5,742 tests (5,739 pass, 3 skipped) and the coverage gate holds 95% on
+  all four dimensions across 436 source files.

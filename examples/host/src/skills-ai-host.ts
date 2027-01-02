@@ -13,7 +13,8 @@ import {
 const {
   frameText, visualText, visualResourceFromFrames, selectModelHeuristically,
   createModelSelector, selectModelBinding, resourceSelectionFeatures,
-  MODEL_CANDIDATE_MODES,
+  MODEL_CANDIDATE_MODES, SkillWiki, createSkillDispatcher,
+  createProactiveSkillSteward, resolveProactiveSkillsSwitch,
 } = __skills;
 
 export const SKILLS_AI_MODES = MODEL_CANDIDATE_MODES;
@@ -97,4 +98,28 @@ export function createDemoVisionHost(options: {
   const registry = createNodeVisionRegistry([provider]);
   const selector = createModelSelector({});
   return { provider, registry, selector };
+}
+
+
+/** Create the skills-management steward over a tiny demo wiki. */
+export function createDemoSkillSteward(options: {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly now?: () => number;
+} = {}): { readonly steward: unknown; readonly wiki: unknown; readonly dispatcher: unknown } {
+  const enabled = resolveProactiveSkillsSwitch(options.env?.OPERON_PROACTIVE_SKILLS);
+  const wiki = new SkillWiki();
+  wiki.put({
+    path: ['skills', 'demo', 'general', 'sample'],
+    name: 'sample',
+    steps: [{ op: 'read', description: 'read the sample' }],
+  });
+  const dispatcher = createSkillDispatcher(wiki);
+  const steward = createProactiveSkillSteward({
+    switch: enabled,
+    dispatcher,
+    wiki,
+    ...(options.now === undefined ? {} : { now: options.now }),
+    minScore: 0,
+  });
+  return { steward, wiki, dispatcher };
 }

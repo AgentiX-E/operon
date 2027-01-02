@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  SKILLS_AI_MODES, createDemoModelRouter, createDemoVisionHost, describeVisualFrames,
+  SKILLS_AI_MODES, createDemoModelRouter, createDemoVisionHost, createDemoSkillSteward, describeVisualFrames,
 } from '../dist/index.js';
 
 test('describeVisualFrames summarizes frames through the product visual extractor', () => {
@@ -76,4 +76,24 @@ test('createDemoVisionHost constructs a provider and selector pair', () => {
   assert.equal((host.provider as { id: string }).id, 'openai-compatible-vision');
   assert.equal((host.registry as { list(): unknown[] }).list().length, 1);
   assert.equal(typeof (host.selector as { select: unknown }).select, 'function');
+});
+
+
+test('createDemoSkillSteward wires the switch and dispatcher over the demo wiki', () => {
+  const disabled = createDemoSkillSteward();
+  const offSteward = disabled.steward as {
+    consider(input: Record<string, unknown>): { action: string };
+    setEnabled(value: boolean): Record<string, unknown>;
+  };
+  assert.equal(offSteward.consider({ query: 'sample' }).action, 'disabled');
+  const enabled = createDemoSkillSteward({ env: { OPERON_PROACTIVE_SKILLS: 'on' }, now: () => 5 });
+  const steward = enabled.steward as {
+    consider(input: Record<string, unknown>): { action: string; suggestion: { name: string } | null };
+  };
+  const suggested = steward.consider({ query: 'sample' });
+  assert.equal(suggested.action, 'suggest');
+  assert.equal(suggested.suggestion?.name, 'sample');
+  assert.equal((disabled.wiki as { nodes: Map<string, unknown> }).nodes.size, 1);
+  assert.equal(typeof (disabled.dispatcher as { retrieve: unknown }).retrieve, 'function');
+  assert.equal(offSteward.setEnabled(true).enabled, true);
 });
