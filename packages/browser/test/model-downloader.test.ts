@@ -813,3 +813,23 @@ test('zip extraction rejects every structural corruption guard', async () => {
     holder.DecompressionStream = saved;
   }
 });
+
+test('model downloader trims arbitrarily many trailing slashes from a source', async () => {
+  const files = fixtureFiles();
+  const requested: string[] = [];
+  const downloader = createModelDownloader({
+    descriptor: descriptor(),
+    sources: [`https://proxy.example.test/models${'/'.repeat(500)}`],
+    retries: 0,
+    fetchImpl: async (url: string | URL | Request) => {
+      const href = String(url);
+      requested.push(href);
+      const hit = files.find((entry) => href === `https://proxy.example.test/models/${entry.path}`);
+      return hit === undefined ? responseOf('missing', 404) : responseOf(hit.text);
+    },
+  });
+  const ensured = await downloader.ensure();
+  assert.equal(ensured.files.size, 3);
+  assert.equal(requested.length, 3);
+  assert.ok(requested.every((url) => url.startsWith('https://proxy.example.test/models/')));
+});

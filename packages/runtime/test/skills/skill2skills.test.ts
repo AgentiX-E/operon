@@ -884,3 +884,25 @@ test('validateSkillDocument flags prompt-injection content with closed injection
   const benign = validateSkillDocument({ text: doc('Read the script documentation for the administrator guide.') });
   assert.equal(benign.diagnostics.filter((item) => item.code.startsWith('E_SKILL_DOC_INJECTION')).length, 0);
 });
+
+test('skill rewriter trims arbitrarily many trailing slashes from baseUrl', async () => {
+  const urls: string[] = [];
+  const provider = createOpenAICompatibleSkillRewriter({
+    baseUrl: `https://llm.test/v1${'/'.repeat(500)}`,
+    apiKey: 'k',
+    model: 'm',
+    fetchImpl: async (url: string) => {
+      urls.push(url);
+      return {
+        status: 200,
+        text: async () => JSON.stringify({
+          choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
+            schema: 'operon.skill.rewrite/1', skillName: 'demo-skill', text: CLEAN,
+          }) } }],
+        }),
+      };
+    },
+  });
+  assert.equal((await optimizeSkillDocument({ text: `${CLEAN}\n\n\n`, rewriter: provider })).rewritten, true);
+  assert.equal(urls[0], 'https://llm.test/v1/chat/completions');
+});

@@ -181,7 +181,11 @@ function parseDownloaderOptions(options: unknown): {
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       downloaderConfigFail(`model downloader source must be http or https: ${source}`);
     }
-    sources.push(source.replace(/\/+$/, ''));
+    // Trim trailing slashes without a quantifier regex so a source with many
+    // slashes cannot trigger polynomial backtracking.
+    let end = source.length;
+    while (end > 0 && source.charCodeAt(end - 1) === 47) end -= 1;
+    sources.push(source.slice(0, end));
   }
   let cache: ModelCache = memoryCache();
   if (options.cache !== undefined) {

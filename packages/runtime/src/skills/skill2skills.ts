@@ -1406,7 +1406,12 @@ export function createOpenAICompatibleSkillRewriter(options: unknown = {}): Skil
     failCode(SKILL_REWRITE_ERRORS.REWRITER, 'skill rewriter fetchImpl must be a function');
   }
   const fetchImpl = rawFetch as unknown as RewriterFetch;
-  const url = `${(options.baseUrl as string).trim().replace(/\/+$/, '')}${path}`;
+  const baseUrl = (options.baseUrl as string).trim();
+  // Trim trailing slashes without a quantifier regex so a base URL with many
+  // slashes cannot trigger polynomial backtracking.
+  let baseEnd = baseUrl.length;
+  while (baseEnd > 0 && baseUrl.charCodeAt(baseEnd - 1) === 47) baseEnd -= 1;
+  const url = `${baseUrl.slice(0, baseEnd)}${path}`;
   const model = options.model as string;
 
   const resolveKey = (): string => {
