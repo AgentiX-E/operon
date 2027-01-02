@@ -814,8 +814,13 @@ export function createEnvironmentStore(options: EnvironmentStoreOptions): Enviro
         createdAt: new Date(now()).toISOString(),
       });
       writeFileSync(join(staging, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-      setReadOnly(staging);
-      renameSync(staging, rootOf(key));
+      // POSIX rename(2) needs write permission on the directory being moved, so
+      // the staged contents are sealed first and the staging root is only
+      // sealed once the publish lands under its content address.
+      for (const entry of readdirSync(staging)) setReadOnly(join(staging, entry));
+      const published = rootOf(key);
+      renameSync(staging, published);
+      chmodSync(published, 0o555);
       return Object.freeze({
         ok: true,
         code: null,

@@ -4,7 +4,9 @@ import {
   chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
   rmSync, statSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { basename, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   computeEnvironmentKey, createEnvironmentResolver, createEnvironmentStore, createPackageAdapters,
 } from '../dist/index.js';
@@ -1266,6 +1268,62 @@ test('the default runner executes planned argv and maps exits, missing binaries 
     assert.equal(slow.ok, false);
     assert.equal(slow.code, 'E_NODE_PACKAGE_RESOLVE');
     assert.equal(slow.steps[0]?.exitCode, 124);
+  } finally {
+    forceRemove(root);
+  }
+});
+
+test('a non-root process can publish a read-only environment out of its staging directory', (t) => {
+  const root = freshRoot();
+  try {
+    const { scriptsDir, declaration: npm } = nodeFixture(root);
+    if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
+      // A CI runner is already unprivileged, so the kernel enforces the bits here.
+      const store = createEnvironmentStore({ root, runner: nodeRunner() });
+      const result = materialize(store, { skillDigest: 'skill-unprivileged', scriptsDir, declarations: [npm] });
+      assert.equal(result.ok, true);
+      return;
+    }
+    // Root bypasses permission bits, which hides the real rule: POSIX rename(2)
+    // needs write permission on the directory being moved, so a staging tree
+    // made read-only before the rename fails for every ordinary user. Run the
+    // publish in a child that drops to an unprivileged uid.
+    const nodeBin = [process.execPath, '/usr/bin/node', '/usr/local/bin/node', '/bin/node']
+      .find((candidate) => existsSync(candidate)
+        && spawnSync(candidate, ['-e', 'process.exit(0)'], { uid: 65534, gid: 65534 }).status === 0);
+    if (nodeBin === undefined) {
+      t.skip('no world-executable node binary is available to drop privileges');
+      return;
+    }
+    chmodSync(root, 0o777);
+    const entry = pathToFileURL(join(process.cwd(), 'packages', 'node', 'dist', 'env-store.js')).href;
+    const script = `
+      import { mkdirSync, writeFileSync } from 'node:fs';
+      import { join } from 'node:path';
+      const { createEnvironmentStore } = await import(${JSON.stringify(entry)});
+      const store = createEnvironmentStore({
+        root: ${JSON.stringify(root)},
+        runner: (command, options) => {
+          mkdirSync(join(options.cwd, 'node_modules', 'left-pad'), { recursive: true });
+          writeFileSync(join(options.cwd, 'node_modules', 'left-pad', 'package.json'), JSON.stringify({ name: 'left-pad', version: '1.3.0' }));
+          mkdirSync(join(options.cwd, 'node_modules', '.bin'), { recursive: true });
+          return { exitCode: 0, stdout: '', stderr: '', ok: true };
+        },
+      });
+      const result = store.materialize({
+        skillDigest: 'skill-unprivileged',
+        scriptsDir: ${JSON.stringify(scriptsDir)},
+        declarations: [${JSON.stringify(npm)}],
+      });
+      console.log(JSON.stringify({ ok: result.ok, code: result.code, problems: result.problems }));
+    `;
+    const child = spawnSync(nodeBin, ['--input-type=module', '-e', script], {
+      cwd: root, uid: 65534, gid: 65534, encoding: 'utf8',
+    });
+    assert.equal(child.status, 0, child.stderr);
+    const verdict = JSON.parse(child.stdout.trim()) as { ok: boolean; code: string | null; problems: string[] };
+    assert.deepEqual(verdict.problems, []);
+    assert.equal(verdict.ok, true);
   } finally {
     forceRemove(root);
   }
