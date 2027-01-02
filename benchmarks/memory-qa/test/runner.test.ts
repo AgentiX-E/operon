@@ -168,6 +168,10 @@ test('runMemoryQa rejects malformed options with named input errors', async () =
   await bad({ chat, longmemeval: { cases: 'bad' } });
   await bad({ chat, longmemeval: { cases, kuLimit: -1 } });
   await bad({ chat, longmemeval: { cases, absLimit: 1.5 } });
+  await bad({ chat, longmemeval: { cases, singleSessionUserLimit: -1 } });
+  await bad({ chat, longmemeval: { cases, singleSessionAssistantLimit: 1.5 } });
+  await bad({ chat, longmemeval: { cases, multiSessionLimit: '1' } });
+  await bad({ chat, longmemeval: { cases, temporalReasoningLimit: 501 } });
   await bad({ chat, longmemeval: { cases, baseline: 1 } });
   await bad({ chat, locomo: { conversations }, retrievalLimit: 0 });
   await bad({ chat, locomo: { conversations }, retrievalLimit: 17 });
@@ -299,6 +303,148 @@ test('LongMemEval arm scores judged knowledge-update and abstention with audit',
   assert.equal(lme.items[2]?.verdict, true);
 });
 
+function longMemEvalCategoryFixture(): readonly LongMemEvalCase[] {
+  const lmeCase = (
+    id: string,
+    questionType: string,
+    question: string,
+    answer: string,
+    content: string,
+    answerSessionIds: readonly string[] = ['s1'],
+  ) => ({
+    question_id: id,
+    question_type: questionType,
+    question,
+    answer,
+    question_date: '2023/06/01 (Thu) 00:58',
+    haystack_dates: ['2023/05/25 (Thu) 20:21'],
+    haystack_session_ids: ['s1'],
+    haystack_sessions: [[{ role: 'user', content }]],
+    answer_session_ids: [...answerSessionIds],
+  });
+  return parseLongMemEval([
+    lmeCase('ssu-1', 'single-session-user', 'What is my dog name?', 'Rex', 'My dog is named Rex.'),
+    lmeCase(
+      'ssa-1', 'single-session-assistant', 'What dinner did you suggest?', 'pasta',
+      'I suggested pasta for dinner.',
+    ),
+    lmeCase('ms-1', 'multi-session', 'Where did I travel twice?', 'Rome', 'I traveled to Rome twice.'),
+    lmeCase(
+      'ku-1', 'knowledge-update', 'What is my favorite color?', 'blue',
+      'My favorite color is blue.',
+    ),
+    lmeCase(
+      'tr-1', 'temporal-reasoning', 'When did I fix the fence?', 'last week',
+      'I fixed the fence last week.',
+    ),
+    lmeCase(
+      'ssu_abs', 'single-session-user', 'What is my cat name?',
+      'The information provided is not enough.', 'I have a dog.', [],
+    ),
+  ]);
+}
+
+function categoryLongMemRespond(messages: readonly MemoryQaMessage[]): string {
+  const last = messages[messages.length - 1]?.content ?? '';
+  if (last.startsWith('Memory entries:')) {
+    if (last.includes('(no memory entries)')) return 'No information available.';
+    const pairs: readonly (readonly [string, string | null, string])[] = [
+      ['What is my dog name?', 'My dog is named Rex.', 'Rex'],
+      ['What dinner did you suggest?', 'I suggested pasta for dinner.', 'pasta'],
+      ['Where did I travel twice?', 'I traveled to Rome twice.', 'Rome'],
+      ['What is my favorite color?', 'My favorite color is blue.', 'blue'],
+      ['When did I fix the fence?', 'I fixed the fence last week.', 'last week'],
+      ['What is my cat name?', null, 'No information available.'],
+    ];
+    for (const [question, evidence, answer] of pairs) {
+      if (!last.includes(question)) continue;
+      if (evidence === null) return answer;
+      return last.includes(evidence) ? answer : 'No information available.';
+    }
+    return 'No information available.';
+  }
+  return longMemEvalRespond(messages);
+}
+
+test('LongMemEval arm scores all five categories with per-category sampleN', async () => {
+  const report = await runMemoryQa({
+    chat: makeStub(categoryLongMemRespond),
+    longmemeval: {
+      cases: longMemEvalCategoryFixture(),
+      kuLimit: 1,
+      absLimit: 1,
+      singleSessionUserLimit: 1,
+      singleSessionAssistantLimit: 1,
+      multiSessionLimit: 1,
+      temporalReasoningLimit: 1,
+    },
+  });
+  const lme = report.longmemeval!;
+  assert.equal(lme.sampleN, 6);
+  assert.equal(lme.overall.correct, 6);
+  const expected = {
+    singleSessionUser: 1,
+    singleSessionAssistant: 1,
+    multiSession: 1,
+    knowledgeUpdate: 1,
+    temporalReasoning: 1,
+  };
+  for (const key of Object.keys(expected) as (keyof typeof expected)[]) {
+    const category = lme.categories[key];
+    assert.equal(category.sampleN, expected[key]);
+    assert.equal(category.n, 1);
+    assert.equal(category.correct, 1);
+    assert.equal(category.rate, 1);
+  }
+  assert.equal(lme.knowledgeUpdate.correct, 1);
+  assert.equal(lme.categories.knowledgeUpdate.correct, lme.knowledgeUpdate.correct);
+  assert.equal(lme.categories.knowledgeUpdate.n, lme.knowledgeUpdate.n);
+  assert.equal(lme.abstention.correct, 1);
+  assert.equal(lme.items[5]?.kind, 'abstention');
+  assert.deepEqual(
+    lme.items.slice(0, 5).map((item) => item.kind),
+    ['single-session-user', 'single-session-assistant', 'multi-session', 'knowledge-update', 'temporal-reasoning'],
+  );
+  assert.deepEqual(
+    {
+      ...(report.config.longmemeval as Record<string, unknown>),
+    },
+    {
+      knowledgeUpdateLimit: 1,
+      abstentionLimit: 1,
+      singleSessionUserLimit: 1,
+      singleSessionAssistantLimit: 1,
+      multiSessionLimit: 1,
+      temporalReasoningLimit: 1,
+      baseline: false,
+    },
+  );
+
+  const onlySsu = await runMemoryQa({
+    chat: makeStub(categoryLongMemRespond),
+    longmemeval: {
+      cases: longMemEvalCategoryFixture(),
+      kuLimit: 0,
+      absLimit: 0,
+      singleSessionUserLimit: 1,
+      singleSessionAssistantLimit: 0,
+      multiSessionLimit: 0,
+      temporalReasoningLimit: 0,
+    },
+  });
+  const only = onlySsu.longmemeval!;
+  assert.equal(only.sampleN, 1);
+  assert.equal(only.overall.correct, 1);
+  assert.equal(only.categories.singleSessionUser.sampleN, 1);
+  assert.equal(only.categories.singleSessionAssistant.sampleN, 0);
+  assert.equal(only.categories.multiSession.sampleN, 0);
+  assert.equal(only.categories.knowledgeUpdate.sampleN, 0);
+  assert.equal(only.categories.temporalReasoning.sampleN, 0);
+  assert.equal(only.abstention.n, 0);
+  assert.equal(only.items[0]?.id, 'ssu-1');
+  assert.equal(only.items[0]?.kind, 'single-session-user');
+});
+
 test('judge direction decomposes acceptance mismatches from rejected exact matches', async () => {
   const chat = makeStub((messages) => {
     const user = messages[messages.length - 1]?.content ?? '';
@@ -353,6 +499,11 @@ test('non-string chat content is coerced and default limits apply', async () => 
   });
   assert.equal(defaults.longmemeval?.sampleN, 3);
   assert.equal(defaults.longmemeval?.baseline, null);
+  assert.equal(defaults.longmemeval?.categories.knowledgeUpdate.sampleN, 2);
+  assert.equal(defaults.longmemeval?.categories.singleSessionUser.sampleN, 0);
+  assert.equal(defaults.longmemeval?.categories.singleSessionAssistant.sampleN, 0);
+  assert.equal(defaults.longmemeval?.categories.multiSession.sampleN, 0);
+  assert.equal(defaults.longmemeval?.categories.temporalReasoning.sampleN, 0);
 });
 
 function strictAwareLocomoRespond(messages: readonly MemoryQaMessage[]): string {

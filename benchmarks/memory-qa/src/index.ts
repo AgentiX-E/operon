@@ -6,10 +6,10 @@
 // here is exported from a product package.
 
 export {
-  MEMORY_QA_SOURCES, LOCOMO_CATEGORY_LIST, normalizeLoCoMoCategories, datasetError, inputError,
-  sha256Hex, verifySourceBytes, parseJsonText,
+  MEMORY_QA_SOURCES, LOCOMO_CATEGORY_LIST, LONGMEMEVAL_CATEGORIES, normalizeLoCoMoCategories,
+  datasetError, inputError, sha256Hex, verifySourceBytes, parseJsonText,
   parseLocomo, parseLongMemEval, selectLoCoMoQa, selectLongMemEvalSubset,
-  conversationEntries, longMemEvalEntries,
+  longMemEvalCategoryOf, conversationEntries, longMemEvalEntries,
 } from './datasets.js';
 export {
   MEMORY_QA_EMBEDDING_STORE_SCHEMA, MEMORY_QA_EMBEDDING_STORE_MAX_ENTRIES,
@@ -19,7 +19,9 @@ export type {
   MemoryQaEmbeddingCache, MemoryQaEmbeddingCacheOptions, MemoryQaEmbeddingCacheStats,
   MemoryQaEmbeddingFlushResult,
 } from './embed-cache.js';
-export type { MemoryQaSource, LoCoMoSample, LongMemEvalSelection } from './datasets.js';
+export type {
+  MemoryQaSource, LoCoMoSample, LongMemEvalSelection, LongMemEvalCategoryLimits,
+} from './datasets.js';
 export {
   MEMORY_QA_ABSTENTION_PATTERN, MEMORY_QA_READER_SYSTEM, MEMORY_QA_READER_STRICT_SYSTEM,
   MEMORY_QA_READER_TEMPORAL_SYSTEM,
@@ -40,8 +42,10 @@ export type {
   MemoryQaCategory, LoCoMoTurn, LoCoMoQa, LoCoMoConversation, LongMemEvalTurn,
   LongMemEvalSession, LongMemEvalCase, MemoryEntryInput, MemoryQaMessage,
   MemoryQaChatResult, MemoryQaChat, WilsonInterval, BinarySummary, LoCoMoItemRecord,
-  LoCoMoCategorySummary, LoCoMoSummary, LongMemEvalItemRecord, JudgeAuditSummary,
-  LongMemEvalSummary, MemoryQaReport, MemoryQaReaderPrompt, LoCoMoReaderPromptAblationSummary,
+  LoCoMoCategorySummary, LoCoMoSummary, LongMemEvalCategory, LongMemEvalKind,
+  LongMemEvalCategorySummary, LongMemEvalCategoriesSummary, LongMemEvalItemRecord,
+  JudgeAuditSummary, LongMemEvalSummary, MemoryQaReport, MemoryQaReaderPrompt,
+  LoCoMoReaderPromptAblationSummary,
   LongMemEvalReaderPromptAblationSummary, JudgeGoldAcceptanceSummary,
   MemoryQaEmbedder, MemoryQaRetrievalMode, LoCoMoRetrievalAblationSummary,
   LongMemEvalRetrievalAblationSummary, MemoryQaMemoryBackend, MemoryQaSessionHit,

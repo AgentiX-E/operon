@@ -28,12 +28,13 @@ const result = (overrides: Record<string, unknown> = {}): Record<string, unknown
   ...overrides,
 });
 
-test('skill rewrite contract exposes frozen vocabularies and exactly nineteen diagnostics', () => {
+test('skill rewrite contract exposes frozen vocabularies and exactly twenty-four diagnostics', () => {
   assert.equal(specs.SKILL_REWRITE_SCHEMA, 'operon.skill.rewrite/1');
   assert.deepEqual([...specs.SKILL2SKILLS_OPERATIONS], ['validate', 'fix', 'optimize', 'extend', 'import']);
   assert.deepEqual([...specs.SKILL_REWRITE_OPERATIONS], ['optimize', 'extend']);
-  assert.equal(specs.SKILL_DOC_DIAGNOSTICS.length, 19);
-  assert.equal(new Set(specs.SKILL_DOC_DIAGNOSTICS).size, 19);
+  assert.equal(specs.SKILL_DOC_DIAGNOSTICS.length, 24);
+  assert.equal(new Set(specs.SKILL_DOC_DIAGNOSTICS).size, 24);
+  assert.equal(specs.SKILL_DOC_DIAGNOSTICS.filter((code) => code.startsWith('E_SKILL_DOC_INJECTION_')).length, 5);
   for (const code of specs.SKILL_DOC_DIAGNOSTICS) assert.match(code, /^E_SKILL_DOC_[A-Z_]+$/);
   assert.deepEqual([...specs.SKILL_DOC_SEVERITIES], ['error', 'warning']);
   assert.equal(Object.isFrozen(specs.SKILL_DOC_DIAGNOSTICS), true);

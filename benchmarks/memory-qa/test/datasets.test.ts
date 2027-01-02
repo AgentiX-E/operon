@@ -273,6 +273,8 @@ test('parseLongMemEval rejects malformed shapes', () => {
     codeOf(() => parseLongMemEval([mutate(LME_ITEM, change)]));
   assert.equal(bad((c) => { c.question_id = ''; }), 'E_MEMORY_QA_DATASET');
   assert.equal(bad((c) => { c.question_type = ''; }), 'E_MEMORY_QA_DATASET');
+  assert.equal(bad((c) => { c.question_type = 'single-session'; }), 'E_MEMORY_QA_DATASET');
+  assert.equal(bad((c) => { c.question_type = 'bogus-category'; }), 'E_MEMORY_QA_DATASET');
   assert.equal(bad((c) => { c.question = ''; }), 'E_MEMORY_QA_DATASET');
   assert.equal(bad((c) => { c.question_date = ''; }), 'E_MEMORY_QA_DATASET');
   assert.equal(bad((c) => { c.answer = true; }), 'E_MEMORY_QA_DATASET');
@@ -347,10 +349,92 @@ test('selectLongMemEvalSubset filters update and abstention subsets', () => {
   const selection = selectLongMemEvalSubset(cases, 1, 2);
   assert.deepEqual(selection.knowledgeUpdate.map((item) => item.id), ['q-ku']);
   assert.deepEqual(selection.abstention.map((item) => item.id), ['miss_abs', 'q-ku_abs']);
-  assert.deepEqual(selection.available, { knowledgeUpdate: 1, abstention: 2 });
+  assert.deepEqual(selection.available, {
+    singleSessionUser: 0,
+    singleSessionAssistant: 0,
+    multiSession: 1,
+    knowledgeUpdate: 1,
+    temporalReasoning: 0,
+    abstention: 2,
+  });
   const zero = selectLongMemEvalSubset(cases, 0, 0);
   assert.equal(zero.knowledgeUpdate.length, 0);
   assert.equal(zero.abstention.length, 0);
+});
+
+test('selectLongMemEvalSubset counts and limits all five categories independently', () => {
+  const lmeCase = (id: string, questionType: string) => ({
+    ...LME_ITEM,
+    question_id: id,
+    question_type: questionType,
+  });
+  const cases = parseLongMemEval([
+    lmeCase('u1', 'single-session-user'),
+    lmeCase('u2', 'single-session-user'),
+    lmeCase('a1', 'single-session-assistant'),
+    lmeCase('a2', 'single-session-assistant'),
+    lmeCase('m1', 'multi-session'),
+    lmeCase('k1', 'knowledge-update'),
+    lmeCase('k2', 'knowledge-update'),
+    lmeCase('t1', 'temporal-reasoning'),
+    lmeCase('t_abs', 'temporal-reasoning'),
+    lmeCase('u_abs', 'single-session-user'),
+  ]);
+  assert.deepEqual(selectLongMemEvalSubset(cases, 0, 0).available, {
+    singleSessionUser: 2,
+    singleSessionAssistant: 2,
+    multiSession: 1,
+    knowledgeUpdate: 2,
+    temporalReasoning: 1,
+    abstention: 2,
+  });
+
+  // Defaults leave the four new categories empty so old callers are unchanged.
+  const legacy = selectLongMemEvalSubset(cases, 1, 1);
+  assert.deepEqual(legacy.knowledgeUpdate.map((item) => item.id), ['k1']);
+  assert.deepEqual(legacy.abstention.map((item) => item.id), ['t_abs']);
+  assert.deepEqual(legacy.singleSessionUser, []);
+  assert.deepEqual(legacy.singleSessionAssistant, []);
+  assert.deepEqual(legacy.multiSession, []);
+  assert.deepEqual(legacy.temporalReasoning, []);
+
+  const limited = selectLongMemEvalSubset(cases, 1, 0, {
+    singleSessionUser: 2,
+    singleSessionAssistant: 1,
+    multiSession: 1,
+    temporalReasoning: 1,
+  });
+  assert.deepEqual(limited.singleSessionUser.map((item) => item.id), ['u1', 'u2']);
+  assert.deepEqual(limited.singleSessionAssistant.map((item) => item.id), ['a1']);
+  assert.deepEqual(limited.multiSession.map((item) => item.id), ['m1']);
+  assert.deepEqual(limited.knowledgeUpdate.map((item) => item.id), ['k1']);
+  assert.deepEqual(limited.temporalReasoning.map((item) => item.id), ['t1']);
+  assert.deepEqual(limited.abstention, []);
+
+  const ssuOnly = selectLongMemEvalSubset(cases, 0, 0, { singleSessionUser: 1 });
+  assert.deepEqual(ssuOnly.singleSessionUser.map((item) => item.id), ['u1']);
+  assert.equal(ssuOnly.singleSessionAssistant.length, 0);
+  assert.equal(ssuOnly.knowledgeUpdate.length, 0);
+  assert.equal(ssuOnly.abstention.length, 0);
+
+  for (const badLimits of [
+    { singleSessionUser: -1 },
+    { singleSessionAssistant: 1.5 },
+    { multiSession: '1' },
+    { temporalReasoning: Number.NaN },
+    { bogusCategory: 2 },
+    null,
+  ]) {
+    assert.equal(
+      codeOf(() => selectLongMemEvalSubset(cases, 0, 0, badLimits as never)),
+      'E_MEMORY_QA_INPUT',
+    );
+  }
+  const forged = { ...(cases[0] as LongMemEvalCase), questionType: 'forged-category' };
+  assert.equal(
+    codeOf(() => selectLongMemEvalSubset([forged], 1, 0)),
+    'E_MEMORY_QA_INPUT',
+  );
 });
 
 test('conversationEntries chunks long turns and skips blank chunks', () => {

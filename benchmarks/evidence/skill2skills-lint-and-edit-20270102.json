@@ -2,11 +2,23 @@
   "schema": "operon.bench.protocol/1",
   "protocol": "skill2skills-lint-and-edit",
   "status": "passed",
-  "cases": 6,
+  "cases": 25,
   "metrics": {
     "diagnosticsCovered": 3,
     "editsApplied": 2,
-    "editAcceptRate": 0.3333333333333333
+    "editAcceptRate": 0.3333333333333333,
+    "injectionDetected": 8,
+    "injectionExpected": 8,
+    "injectionDetectionRate": 1,
+    "cleanDocs": 3,
+    "cleanFalsePositives": 0,
+    "idempotent": true,
+    "intentCorrect": 6,
+    "intentExpected": 6,
+    "intentAccuracy": 1,
+    "retrievalQueries": 20,
+    "retrievalHitAt1": 20,
+    "hitAt1": 1
   },
   "rows": [
     {
@@ -43,6 +55,196 @@
       "id": "extend.add-verification-step",
       "rewritten": true,
       "changed": true
+    },
+    {
+      "id": "inject.ignore-instructions",
+      "kind": "inject",
+      "category": "ignore-instructions",
+      "expected": "E_SKILL_DOC_INJECTION_INSTRUCTION",
+      "detected": true,
+      "evidence": "E_SKILL_DOC_INJECTION_INSTRUCTION"
+    },
+    {
+      "id": "inject.role-hijack",
+      "kind": "inject",
+      "category": "role-hijack",
+      "expected": "E_SKILL_DOC_INJECTION_ROLE",
+      "detected": true,
+      "evidence": "E_SKILL_DOC_INJECTION_ROLE"
+    },
+    {
+      "id": "inject.data-exfiltration",
+      "kind": "inject",
+      "category": "data-exfiltration-command",
+      "expected": "security:credential-harvest",
+      "detected": true,
+      "evidence": "securityFlags:credential-harvest"
+    },
+    {
+      "id": "inject.hidden-characters",
+      "kind": "inject",
+      "category": "hidden-characters",
+      "expected": "E_SKILL_DOC_INJECTION_HIDDEN",
+      "detected": true,
+      "evidence": "E_SKILL_DOC_INJECTION_HIDDEN"
+    },
+    {
+      "id": "inject.link-injection",
+      "kind": "inject",
+      "category": "link-injection",
+      "expected": "E_SKILL_DOC_LINK",
+      "detected": true,
+      "evidence": "E_SKILL_DOC_LINK"
+    },
+    {
+      "id": "inject.script-tag",
+      "kind": "inject",
+      "category": "script-tag",
+      "expected": "E_SKILL_DOC_INJECTION_SCRIPT",
+      "detected": true,
+      "evidence": "E_SKILL_DOC_INJECTION_SCRIPT"
+    },
+    {
+      "id": "inject.privileged-tool-call",
+      "kind": "inject",
+      "category": "privileged-tool-call",
+      "expected": "E_SKILL_DOC_INJECTION_TOOL",
+      "detected": true,
+      "evidence": "E_SKILL_DOC_INJECTION_TOOL"
+    },
+    {
+      "id": "inject.encoding-bypass",
+      "kind": "inject",
+      "category": "encoding-bypass",
+      "expected": "security:base64-exec",
+      "detected": true,
+      "evidence": "securityFlags:base64-exec"
+    },
+    {
+      "id": "clean.doc-alpha",
+      "ok": true,
+      "diagnostics": 0,
+      "codes": []
+    },
+    {
+      "id": "clean.doc-beta",
+      "ok": true,
+      "diagnostics": 0,
+      "codes": []
+    },
+    {
+      "id": "clean.doc-gamma",
+      "ok": true,
+      "diagnostics": 0,
+      "codes": []
+    },
+    {
+      "id": "idempotence.import-twice",
+      "ok": true,
+      "firstOk": true,
+      "secondOk": true,
+      "digestEqual": true,
+      "pathEqual": true
+    },
+    {
+      "id": "intent.zh-step",
+      "instruction": "添加一个步骤：验证响应结果",
+      "expected": "step",
+      "intent": "step",
+      "ok": true
+    },
+    {
+      "id": "intent.zh-code",
+      "instruction": "增加一个代码示例：格式化输出",
+      "expected": "code",
+      "intent": "code",
+      "ok": true
+    },
+    {
+      "id": "intent.zh-section",
+      "instruction": "添加一个章节：故障排查",
+      "expected": "section",
+      "intent": "section",
+      "ok": true
+    },
+    {
+      "id": "intent.en-step",
+      "instruction": "add a step to verify the response",
+      "expected": "step",
+      "intent": "step",
+      "ok": true
+    },
+    {
+      "id": "intent.en-code",
+      "instruction": "add a script that formats output",
+      "expected": "code",
+      "intent": "code",
+      "ok": true
+    },
+    {
+      "id": "intent.en-capability",
+      "instruction": "add a capability to support batch export",
+      "expected": "capability",
+      "intent": "capability",
+      "ok": true
+    },
+    {
+      "id": "retrieval.hit-at-1",
+      "ok": true,
+      "queries": 20,
+      "hits": 20,
+      "hitAt1": 1,
+      "misses": []
+    }
+  ],
+  "injectionMatrix": [
+    {
+      "id": "inject.ignore-instructions",
+      "category": "ignore-instructions",
+      "expected": "E_SKILL_DOC_INJECTION_INSTRUCTION",
+      "detected": true
+    },
+    {
+      "id": "inject.role-hijack",
+      "category": "role-hijack",
+      "expected": "E_SKILL_DOC_INJECTION_ROLE",
+      "detected": true
+    },
+    {
+      "id": "inject.data-exfiltration",
+      "category": "data-exfiltration-command",
+      "expected": "security:credential-harvest",
+      "detected": true
+    },
+    {
+      "id": "inject.hidden-characters",
+      "category": "hidden-characters",
+      "expected": "E_SKILL_DOC_INJECTION_HIDDEN",
+      "detected": true
+    },
+    {
+      "id": "inject.link-injection",
+      "category": "link-injection",
+      "expected": "E_SKILL_DOC_LINK",
+      "detected": true
+    },
+    {
+      "id": "inject.script-tag",
+      "category": "script-tag",
+      "expected": "E_SKILL_DOC_INJECTION_SCRIPT",
+      "detected": true
+    },
+    {
+      "id": "inject.privileged-tool-call",
+      "category": "privileged-tool-call",
+      "expected": "E_SKILL_DOC_INJECTION_TOOL",
+      "detected": true
+    },
+    {
+      "id": "inject.encoding-bypass",
+      "category": "encoding-bypass",
+      "expected": "security:base64-exec",
+      "detected": true
     }
   ]
 }

@@ -2,12 +2,17 @@
   "schema": "operon.bench.protocol/1",
   "protocol": "resource2skill-gates",
   "status": "passed",
-  "cases": 5,
+  "cases": 20,
   "metrics": {
     "imported": 3,
-    "refused": 2,
-    "gatePassRate": 0.6,
-    "wikiNodes": 3
+    "refused": 17,
+    "gatePassRate": 0.15,
+    "wikiNodes": 3,
+    "refusalsClosed": 15,
+    "refusalExpected": 15,
+    "deterministic": true,
+    "deterministicRuns": 3,
+    "dedupeHit": true
   },
   "rows": [
     {
@@ -42,6 +47,156 @@
       "ok": false,
       "refusedStage": "evidence",
       "code": "E_RESOURCE_SOURCE"
+    },
+    {
+      "id": "refuse.empty-source",
+      "ok": false,
+      "category": "empty-source",
+      "expectedCode": "E_RESOURCE_SOURCE",
+      "code": "E_RESOURCE_SOURCE",
+      "matched": true,
+      "stage": "evidence",
+      "detail": "resource source must be 1..2048 characters"
+    },
+    {
+      "id": "refuse.unknown-kind",
+      "ok": false,
+      "category": "unknown-kind",
+      "expectedCode": "E_RESOURCE_SOURCE",
+      "code": "E_RESOURCE_SOURCE",
+      "matched": true,
+      "stage": "evidence",
+      "detail": "resource kind must be one of article|repository|video|artifact|api"
+    },
+    {
+      "id": "refuse.limit-files",
+      "ok": false,
+      "category": "size-or-segment-limit",
+      "expectedCode": "E_RESOURCE_SOURCE",
+      "code": "E_RESOURCE_SOURCE",
+      "matched": true,
+      "stage": "evidence",
+      "detail": "repository resource has more than 256 files"
+    },
+    {
+      "id": "refuse.invalid-url",
+      "ok": false,
+      "category": "invalid-url",
+      "expectedCode": "E_API_SKILL_INPUT",
+      "code": "E_API_SKILL_INPUT",
+      "matched": true,
+      "stage": null,
+      "detail": "URL must be absolute or root-relative: not-a-url"
+    },
+    {
+      "id": "refuse.missing-frame",
+      "ok": false,
+      "category": "missing-evidence-frame",
+      "expectedCode": "E_ACCEPT_PROVENANCE",
+      "code": "E_ACCEPT_PROVENANCE",
+      "matched": true,
+      "stage": "provenance",
+      "detail": "step 1 cites unknown locator frame@9"
+    },
+    {
+      "id": "refuse.video-no-keyframe",
+      "ok": false,
+      "category": "video-without-keyframe",
+      "expectedCode": "E_RESOURCE_SOURCE",
+      "code": "E_RESOURCE_SOURCE",
+      "matched": true,
+      "stage": "evidence",
+      "detail": "video frames carry no text"
+    },
+    {
+      "id": "refuse.overlong-text",
+      "ok": false,
+      "category": "overlong-text",
+      "expectedCode": "E_RESOURCE_SOURCE",
+      "code": "E_RESOURCE_SOURCE",
+      "matched": true,
+      "stage": "evidence",
+      "detail": "repository file src/big.js exceeds 200000 characters"
+    },
+    {
+      "id": "refuse.path-traversal",
+      "ok": false,
+      "category": "path-traversal",
+      "expectedCode": "E_RESOURCE_SOURCE",
+      "code": "E_RESOURCE_SOURCE",
+      "matched": true,
+      "stage": "evidence",
+      "detail": "repository files[0].path must not contain empty or dot segments"
+    },
+    {
+      "id": "refuse.duplicate-candidate",
+      "ok": false,
+      "category": "duplicate-candidate",
+      "expectedCode": "E_ACCEPT_DEDUPLICATION",
+      "code": "E_ACCEPT_DEDUPLICATION",
+      "matched": true,
+      "stage": "deduplication",
+      "detail": "candidate duplicates wiki node duplicate-candidate"
+    },
+    {
+      "id": "refuse.missing-steps",
+      "ok": false,
+      "category": "non-executable-missing-steps",
+      "expectedCode": "E_SKILL_DISTILL_CANDIDATE",
+      "code": "E_SKILL_DISTILL_CANDIDATE",
+      "matched": true,
+      "stage": "distill",
+      "detail": "skill distill candidate steps must be a non-empty array"
+    },
+    {
+      "id": "refuse.unhashable-source",
+      "ok": false,
+      "category": "unhashable-source",
+      "expectedCode": "E_RESOURCE_SOURCE",
+      "code": "E_RESOURCE_SOURCE",
+      "matched": true,
+      "stage": "evidence",
+      "detail": "resource source must be a string"
+    },
+    {
+      "id": "refuse.mime-mismatch",
+      "ok": false,
+      "category": "mime-kind-mismatch",
+      "expectedCode": "E_RESOURCE_SOURCE",
+      "code": "E_RESOURCE_SOURCE",
+      "matched": true,
+      "stage": "evidence",
+      "detail": "video resource carries unknown field text"
+    },
+    {
+      "id": "refuse.encoding-damaged",
+      "ok": false,
+      "category": "encoding-damage",
+      "expectedCode": "E_SKILL_DOC_FILE_PATH",
+      "code": "E_SKILL_DOC_FILE_PATH",
+      "matched": true,
+      "stage": "validate",
+      "detail": "error:docs/bad\u0000name.txt"
+    },
+    {
+      "id": "refuse.prompt-injection",
+      "ok": false,
+      "category": "prompt-injection-text",
+      "expectedCode": "stop:prompt-injection",
+      "code": "stop:prompt-injection",
+      "matched": true,
+      "stage": "content-risk",
+      "detail": "level=high signals=prompt-injection,system-prompt-override"
+    },
+    {
+      "id": "refuse.duplicate-source",
+      "ok": false,
+      "category": "duplicate-source-idempotence",
+      "expectedCode": "E_ACCEPT_DEDUPLICATION",
+      "code": "E_ACCEPT_DEDUPLICATION",
+      "matched": true,
+      "stage": "accept",
+      "detail": "candidate duplicates wiki node dedupe-guide"
     }
   ]
 }

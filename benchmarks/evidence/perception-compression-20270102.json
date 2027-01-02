@@ -1,0 +1,181 @@
+{
+  "schema": "operon.bench.protocol/1",
+  "protocol": "perception-compression",
+  "status": "passed",
+  "cases": 18,
+  "metrics": {
+    "recall": 14,
+    "recallExpected": 14,
+    "compressionRatio": 56.292,
+    "inputBytes": 869661,
+    "outputBytes": 15449,
+    "tokenEstimateIn": 217416,
+    "tokenEstimateOut": 3863,
+    "latencyP50Ms": 0.0346,
+    "latencyP95Ms": 0.0635
+  },
+  "rows": [
+    {
+      "tick": 1,
+      "id": "tick01.initial-snapshot",
+      "event": "initial-snapshot",
+      "expectEmit": true,
+      "emitted": true,
+      "htmlBytes": 48000,
+      "envelopeBytes": 1576
+    },
+    {
+      "tick": 2,
+      "id": "tick02.text-addition",
+      "event": "text-addition",
+      "expectEmit": true,
+      "emitted": true,
+      "htmlBytes": 48037,
+      "envelopeBytes": 1042
+    },
+    {
+      "tick": 3,
+      "id": "tick03.silent-unchanged",
+      "event": "silent-unchanged",
+      "expectEmit": false,
+      "emitted": false,
+      "htmlBytes": 48074,
+      "envelopeBytes": 0
+    },
+    {
+      "tick": 4,
+      "id": "tick04.text-update",
+      "event": "text-update",
+      "expectEmit": true,
+      "emitted": true,
+      "htmlBytes": 48111,
+      "envelopeBytes": 1045
+    },
+    {
+      "tick": 5,
+      "id": "tick05.text-removal",
+      "event": "text-removal",
+      "expectEmit": true,
+      "emitted": true,
+      "htmlBytes": 48148,
+      "envelopeBytes": 979
+    },
+    {
+      "tick": 6,
+      "id": "tick06.control-value-change",
+      "event": "control-change",
+      "expectEmit": true,
+      "emitted": true,
+      "htmlBytes": 48185,
+      "envelopeBytes": 992
+    },
+    {
+      "tick": 7,
+      "id": "tick07.control-addition",
+      "event": "control-change",
+      "expectEmit": true,
+      "emitted": true,
+      "htmlBytes": 48222,
+      "envelopeBytes": 994
+    },
+    {
+      "tick": 8,
+      "id": "tick08.visibility-hidden-suppressed",
+      "event": "visibility-change",
+      "expectEmit": false,
+      "emitted": false,
+      "htmlBytes": 48259,
+      "envelopeBytes": 0
+    },
+    {
+      "tick": 9,
+      "id": "tick09.visibility-restored-text-addition",
+      "event": "visibility-change",
+      "expectEmit": true,
+      "emitted": true,
+      "htmlBytes": 48296,
+      "envelopeBytes": 1008
+    },
+    {
+      "tick": 10,
+      "id": "tick10.frame-initial-keyframe",
+      "event": "frame-change",
+      "expectEmit": true,
+      "emitted": true,
+      "htmlBytes": 48333,
+      "envelopeBytes": 1013
+    },
+    {
+      "tick": 11,
+      "id": "tick11.frame-unchanged-suppressed",
+      "event": "silent-unchanged",
+      "expectEmit": false,
+      "emitted": false,
+      "htmlBytes": 48370,
+      "envelopeBytes": 0
+    },
+    {
+      "tick": 12,
+      "id": "tick12.control-state-change",
+      "event": "control-change",
+      "expectEmit": true,
+      "emitted": true,
+      "htmlBytes": 48407,
+      "envelopeBytes": 1038
+    },
+    {
+      "tick": 13,
+      "id": "tick13.text-addition-two",
+      "event": "text-addition",
+      "expectEmit": true,
+      "emitted": true,
+      "htmlBytes": 48444,
+      "envelopeBytes": 1212
+    },
+    {
+      "tick": 14,
+      "id": "tick14.silent-unchanged-2",
+      "event": "silent-unchanged",
+      "expectEmit": false,
+      "emitted": false,
+      "htmlBytes": 48481,
+      "envelopeBytes": 0
+    },
+    {
+      "tick": 15,
+      "id": "tick15.text-update-second",
+      "event": "text-update",
+      "expectEmit": true,
+      "emitted": true,
+      "htmlBytes": 48518,
+      "envelopeBytes": 1157
+    },
+    {
+      "tick": 16,
+      "id": "tick16.control-value-change-2",
+      "event": "control-change",
+      "expectEmit": true,
+      "emitted": true,
+      "htmlBytes": 48555,
+      "envelopeBytes": 1167
+    },
+    {
+      "tick": 17,
+      "id": "tick17.frame-change",
+      "event": "frame-change",
+      "expectEmit": true,
+      "emitted": true,
+      "htmlBytes": 48592,
+      "envelopeBytes": 1138
+    },
+    {
+      "tick": 18,
+      "id": "tick18.text-removal-multi",
+      "event": "text-removal",
+      "expectEmit": true,
+      "emitted": true,
+      "htmlBytes": 48629,
+      "envelopeBytes": 1088
+    }
+  ]
+}

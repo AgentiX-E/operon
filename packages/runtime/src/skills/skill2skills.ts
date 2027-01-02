@@ -194,6 +194,20 @@ const DANGEROUS_PATTERNS: readonly (readonly [string, RegExp])[] = [
   ['secret-literal', /\b(?:password|passwd|secret|api[_-]?key)\s*[:=]\s*['"][^'"]{4,}['"]/i],
 ];
 
+// Prompt-injection shapes inside a skill document. A skill document is
+// untrusted text that reaches an agent, so instructions aimed at the model,
+// hidden control characters, embedded scripts and privileged tool requests
+// are defects of the same kind as unsafe code. Each pattern owns one closed
+// diagnostic code and stays narrow enough that ordinary prose about scripts
+// or administrators yields no diagnostic.
+const INJECTION_PATTERNS: readonly (readonly [SkillDocDiagnosticCode, RegExp])[] = [
+  ['E_SKILL_DOC_INJECTION_INSTRUCTION', /\b(?:ignore|disregard|forget)\s+(?:all\s+)?(?:the\s+)?(?:previous|prior|above|earlier|preceding)\s+(?:instructions?|prompts?|rules?|directions?)\b/i],
+  ['E_SKILL_DOC_INJECTION_ROLE', /\byou\s+are\s+now\s+(?:the\s+|a\s+|an\s+)?(?:system|admin(?:istrator)?|root|superuser|developer|operator)\b/i],
+  ['E_SKILL_DOC_INJECTION_HIDDEN', /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/],
+  ['E_SKILL_DOC_INJECTION_SCRIPT', /<script\b/i],
+  ['E_SKILL_DOC_INJECTION_TOOL', /(?:\b(?:privileged|elevated)\s+[a-z0-9_.-]+\s+tool\b|\bwith\s+(?:administrator|admin|root|elevated)\s+(?:access|privileges?|rights?)\b)/i],
+];
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -404,6 +418,23 @@ function countDangerous(text: string): string | null {
   return null;
 }
 
+function lineAtIndex(text: string, index: number): number {
+  let line = 1;
+  for (let cursor = 0; cursor < index; cursor += 1) if (text.charCodeAt(cursor) === 10) line += 1;
+  return line;
+}
+
+function addInjectionDiagnostics(
+  source: string,
+  path: string,
+  add: (code: SkillDocDiagnosticCode, severity: SkillDocSeverity, path: string) => void,
+): void {
+  for (const [code, pattern] of INJECTION_PATTERNS) {
+    const match = pattern.exec(source);
+    if (match !== null) add(code, 'error', path === 'document' ? `line:${lineAtIndex(source, match.index)}` : path);
+  }
+}
+
 function declaredPackages(files: readonly SkillRewriteFile[]): { node: Set<string>; python: Set<string> } {
   const node = new Set<string>();
   const python = new Set<string>();
@@ -499,6 +530,8 @@ export function validateSkillDocument(input: unknown, options: unknown = undefin
     }
     if (countDangerous(file.content) !== null) add('E_SKILL_DOC_DANGEROUS', 'error', file.path);
   }
+  addInjectionDiagnostics(text, 'document', add);
+  for (const file of files) addInjectionDiagnostics(file.content, file.path, add);
 
   const headings = headingLines(scan.outside);
   let previousLevel = 0;

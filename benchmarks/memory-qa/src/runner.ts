@@ -11,8 +11,8 @@ import {
   createFederationCortexMemoryBackend, createFederationMemory, createSite,
 } from '@agentix-e/operon-federation';
 import {
-  LOCOMO_CATEGORY_LIST, conversationEntries, inputError, longMemEvalEntries,
-  normalizeLoCoMoCategories, selectLoCoMoQa, selectLongMemEvalSubset,
+  LOCOMO_CATEGORY_LIST, conversationEntries, inputError, longMemEvalCategoryOf,
+  longMemEvalEntries, normalizeLoCoMoCategories, selectLoCoMoQa, selectLongMemEvalSubset,
 } from './datasets.js';
 import {
   MEMORY_QA_ABSTENTION_PATTERN, buildLongMemEvalJudgePrompt, buildReaderMessages,
@@ -23,7 +23,8 @@ import type { LoCoMoScore, LongMemEvalJudgeInput } from './scoring.js';
 import { MEMORY_QA_ERRORS, MemoryQaError } from './types.js';
 import type {
   BinarySummary, LoCoMoCategorySummary, LoCoMoConversation, LoCoMoItemRecord, LoCoMoQa,
-  LoCoMoReaderPromptAblationSummary, LoCoMoSummary, LongMemEvalCase, LongMemEvalItemRecord,
+  LoCoMoReaderPromptAblationSummary, LoCoMoSummary, LongMemEvalCase, LongMemEvalCategoriesSummary,
+  LongMemEvalCategory, LongMemEvalCategorySummary, LongMemEvalItemRecord, LongMemEvalKind,
   LongMemEvalReaderPromptAblationSummary, LongMemEvalSummary, JudgeGoldAcceptanceSummary,
   LoCoMoRetrievalAblationSummary, LongMemEvalRetrievalAblationSummary, MemoryQaCategory,
   MemoryQaChat, MemoryQaEmbedder, MemoryQaMemoryBackend, MemoryQaReaderPrompt, MemoryQaReport,
@@ -80,6 +81,10 @@ interface LongMemEvalArmOptions {
   readonly cases: readonly LongMemEvalCase[];
   readonly kuLimit: number;
   readonly absLimit: number;
+  readonly singleSessionUserLimit: number;
+  readonly singleSessionAssistantLimit: number;
+  readonly multiSessionLimit: number;
+  readonly temporalReasoningLimit: number;
   readonly baseline: boolean;
 }
 
@@ -130,6 +135,18 @@ function parseLongMemEvalArm(raw: unknown): LongMemEvalArmOptions {
     cases: cases as readonly LongMemEvalCase[],
     kuLimit: integerOption(raw.kuLimit, 'longmemeval.kuLimit', 20, 0, 500),
     absLimit: integerOption(raw.absLimit, 'longmemeval.abstentionLimit', 20, 0, 500),
+    singleSessionUserLimit: integerOption(
+      raw.singleSessionUserLimit, 'longmemeval.singleSessionUserLimit', 0, 0, 500,
+    ),
+    singleSessionAssistantLimit: integerOption(
+      raw.singleSessionAssistantLimit, 'longmemeval.singleSessionAssistantLimit', 0, 0, 500,
+    ),
+    multiSessionLimit: integerOption(
+      raw.multiSessionLimit, 'longmemeval.multiSessionLimit', 0, 0, 500,
+    ),
+    temporalReasoningLimit: integerOption(
+      raw.temporalReasoningLimit, 'longmemeval.temporalReasoningLimit', 0, 0, 500,
+    ),
     baseline: booleanOption(raw.baseline, 'longmemeval.baseline'),
   });
 }
@@ -673,13 +690,26 @@ async function runLongMemEvalArm(
   options: ParsedOptions,
   arm: LongMemEvalArmOptions,
 ): Promise<LongMemEvalSummary> {
-  const selection = selectLongMemEvalSubset(arm.cases, arm.kuLimit, arm.absLimit);
+  const selection = selectLongMemEvalSubset(arm.cases, arm.kuLimit, arm.absLimit, {
+    singleSessionUser: arm.singleSessionUserLimit,
+    singleSessionAssistant: arm.singleSessionAssistantLimit,
+    multiSession: arm.multiSessionLimit,
+    temporalReasoning: arm.temporalReasoningLimit,
+  });
   const judgeAudit = await runJudgeAudit(options.chat, options.judgeMaxTokens);
-  const items = [...selection.knowledgeUpdate, ...selection.abstention];
+  const items = [
+    ...selection.singleSessionUser,
+    ...selection.singleSessionAssistant,
+    ...selection.multiSession,
+    ...selection.knowledgeUpdate,
+    ...selection.temporalReasoning,
+    ...selection.abstention,
+  ];
   const records: LongMemEvalItemRecord[] = [];
   let judgeInvalid = 0;
   for (const item of items) {
-    const kind = item.abstention ? 'abstention' as const : 'knowledge-update' as const;
+    const category = longMemEvalCategoryOf(item);
+    const kind: LongMemEvalKind = category === null ? 'abstention' : category;
     const site = createSite({ epoch: 1, role: 'home' });
     const memory = createArmMemory(site, options);
     const pairedMemory = options.retrievalAblation
@@ -830,12 +860,30 @@ function summarizeLongMemEval(
   const judgeRejectedTokenMatch = records.filter((record) => record.judgeRejectedTokenMatch).length;
   const judgeDisagreements = judgeAcceptedTokenMismatch + judgeRejectedTokenMatch;
   const correctAll = records.map((record) => record.correct);
-  const kuRows = records.filter((record) => record.kind === 'knowledge-update');
+  const rowsFor = (category: LongMemEvalCategory): readonly LongMemEvalItemRecord[] =>
+    records.filter((record) => record.kind === category);
+  const categorySummary = (category: LongMemEvalCategory): LongMemEvalCategorySummary => {
+    const rows = rowsFor(category);
+    return Object.freeze({
+      sampleN: rows.length,
+      ...summarizeBinary(rows.map((row) => row.correct)),
+    });
+  };
+  const categories: LongMemEvalCategoriesSummary = Object.freeze({
+    singleSessionUser: categorySummary('single-session-user'),
+    singleSessionAssistant: categorySummary('single-session-assistant'),
+    multiSession: categorySummary('multi-session'),
+    knowledgeUpdate: categorySummary('knowledge-update'),
+    temporalReasoning: categorySummary('temporal-reasoning'),
+  });
+  const kuRows = rowsFor('knowledge-update');
   const absRows = records.filter((record) => record.kind === 'abstention');
   const baselineAll = records.map((record) => record.baselineCorrect === true);
   const baselineSummary = (rows: readonly LongMemEvalItemRecord[]): BinarySummary =>
     summarizeBinary(rows.map((row) => row.baselineCorrect === true));
-  const answerableFalseAbstention = kuRows.filter((row) => row.readerAbstained).length;
+  const answerableFalseAbstention = records.filter(
+    (row) => row.kind !== 'abstention' && row.readerAbstained,
+  ).length;
   const abstentionOverAnswered = absRows.filter((row) => !row.readerAbstained).length;
   let judgeGoldAcceptance: JudgeGoldAcceptanceSummary | null = null;
   if (summaryOptions.goldProbe) {
@@ -884,6 +932,7 @@ function summarizeLongMemEval(
   return Object.freeze({
     sampleN: records.length,
     overall: summarizeBinary(correctAll),
+    categories,
     knowledgeUpdate: summarizeBinary(kuRows.map((row) => row.correct)),
     abstention: summarizeBinary(absRows.map((row) => row.correct)),
     meanSessionRecall: meanOf(records.map((record) => record.sessionRecall)),
@@ -943,6 +992,10 @@ export async function runMemoryQa(rawOptions: unknown): Promise<MemoryQaReport> 
         : Object.freeze({
           knowledgeUpdateLimit: options.longmemeval.kuLimit,
           abstentionLimit: options.longmemeval.absLimit,
+          singleSessionUserLimit: options.longmemeval.singleSessionUserLimit,
+          singleSessionAssistantLimit: options.longmemeval.singleSessionAssistantLimit,
+          multiSessionLimit: options.longmemeval.multiSessionLimit,
+          temporalReasoningLimit: options.longmemeval.temporalReasoningLimit,
           baseline: options.longmemeval.baseline,
         }),
     }),

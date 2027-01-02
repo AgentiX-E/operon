@@ -4,6 +4,35 @@ All notable changes to the Operon public packages are recorded here. The
 workspace stays on `0.1.0` until the first npm release; every entry below is
 already merged on `master` and verified by `npm run check`.
 
+## Round 348 — Skill2Skills injection diagnostics, deterministic protocol expansion and L5/container E2E
+
+- `packages/runtime/src/skills/skill2skills.ts` now flags prompt-injection
+  content: five closed diagnostic codes (`E_SKILL_DOC_INJECTION_INSTRUCTION`,
+  `_ROLE`, `_HIDDEN`, `_SCRIPT`, `_TOOL`) are added to the spec vocabulary and
+  emitted for the document body and every attached file. The injection matrix
+  goes from 3/8 to 8/8 with zero false positives on clean documents.
+- New deterministic protocol scripts drive the product APIs and enforce their
+  own thresholds: `benchmarks/perception/run.mjs` (18 ticks, recall 14/14,
+  compression 56.3x, p95 0.064 ms), `benchmarks/model-select/run.mjs`
+  (30/30 selections, 0 violations, 4/4 fault fallbacks),
+  `benchmarks/apiskill/run.mjs` (13 operations, 0 signature mismatches, all
+  four quality gates pass). `benchmarks/resource2skill/run.mjs` grows to 20
+  cases with 15 closed refusal probes and byte-deterministic reruns;
+  `benchmarks/skill2skills/run.mjs` grows to 25 cases (injection 8/8, intent
+  6/6, retrieval hit@1 20/20).
+- `examples/host/test/sandbox-venv-container-e2e.test.ts` executes a
+  materialized Python venv inside the container provider on real Docker
+  (`python@sha256:3ed2b2d6...`, `pullPolicy: 'never'`), resolving the
+  interpreter symlink inside the image and refusing writes into the mount.
+- `examples/host/test/browser-tab-story-e2e.test.ts` runs one real headless
+  Chrome tab without CDP: 18 perception ticks (14 emitted, 4 suppressed),
+  vision degradation, two session turns with an isolated second session and
+  local memory recall.
+- `benchmarks/memory-qa` samples and reports the five LongMemEval categories
+  (new `--ssu-limit`, `--ssa-limit`, `--ms-limit`, `--tr-limit` options and
+  workflow inputs, default 0); the registry reports 70 entries and 8
+  protocols.
+
 ## Round 346 — Container provider isolation fix, E2E task coverage and acceptance audit
 
 - `packages/runtime/src/sandbox/container-provider.ts` now nests mounts and

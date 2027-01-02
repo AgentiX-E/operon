@@ -3,7 +3,8 @@ name: user-stories-e2e
 # User-story end-to-end verification on a GitHub-hosted runner.
 #
 # Runs the example-host user-story suites, plus the plan-specific proactive,
-# skills-AI and real-Docker environment-binding E2E suites.
+# skills-AI, real-Docker environment-binding, container virtualenv and
+# single-tab browser story E2E suites.
 # The core suite covers: session and cron tasks, dual-end memory, skill
 # extraction and approval, self-improvement, OpenAPI ingest, web_search
 # authorization and content-risk review, workflow audit, scheduling, OWS and
@@ -82,6 +83,8 @@ jobs:
           examples/host/test/proactive-host-e2e.test.ts
           examples/host/test/skills-ai-host.test.ts
           examples/host/test/sandbox-environment-e2e.test.ts
+          examples/host/test/sandbox-venv-container-e2e.test.ts
+          examples/host/test/browser-tab-story-e2e.test.ts
       - name: Cross-process delegate, skill and memory end-to-end suites
         run: >-
           node --test

@@ -10,9 +10,19 @@
 import { createHash } from 'node:crypto';
 import { MEMORY_QA_ERRORS, MemoryQaError } from './types.js';
 import type {
-  LoCoMoConversation, LoCoMoQa, LoCoMoTurn, LongMemEvalCase, LongMemEvalSession,
-  LongMemEvalTurn, MemoryEntryInput, MemoryQaCategory,
+  LoCoMoConversation, LoCoMoQa, LoCoMoTurn, LongMemEvalCase, LongMemEvalCategory,
+  LongMemEvalSession, LongMemEvalTurn, MemoryEntryInput, MemoryQaCategory,
 } from './types.js';
+
+export const LONGMEMEVAL_CATEGORIES: readonly LongMemEvalCategory[] = Object.freeze([
+  'single-session-user',
+  'single-session-assistant',
+  'multi-session',
+  'knowledge-update',
+  'temporal-reasoning',
+]);
+
+const LONGMEMEVAL_CATEGORY_SET = new Set<string>(LONGMEMEVAL_CATEGORIES);
 
 export interface MemoryQaSource {
   readonly url: string;
@@ -217,6 +227,11 @@ export function parseLongMemEval(raw: unknown): readonly LongMemEvalCase[] {
     if (!isRecord(entry)) throw datasetError(`${label} must be an object`);
     const id = nonEmptyString(entry.question_id, `${label}.question_id`);
     const questionType = nonEmptyString(entry.question_type, `${label}.question_type`);
+    if (!LONGMEMEVAL_CATEGORY_SET.has(questionType)) {
+      throw datasetError(
+        `${label}.question_type must be one of ${LONGMEMEVAL_CATEGORIES.join(', ')}`,
+      );
+    }
     const question = nonEmptyString(entry.question, `${label}.question`);
     const questionDate = nonEmptyString(entry.question_date, `${label}.question_date`);
     const rawAnswer = entry.answer;
@@ -342,17 +357,93 @@ export function selectLoCoMoQa(
   return Object.freeze(selected);
 }
 
-export interface LongMemEvalSelection {
-  readonly knowledgeUpdate: readonly LongMemEvalCase[];
-  readonly abstention: readonly LongMemEvalCase[];
-  readonly available: Readonly<{ knowledgeUpdate: number; abstention: number }>;
+export interface LongMemEvalCategoryLimits {
+  readonly singleSessionUser?: number;
+  readonly singleSessionAssistant?: number;
+  readonly multiSession?: number;
+  readonly temporalReasoning?: number;
 }
 
-/** Select the knowledge-update and abstention calibration subsets in order. */
+type LongMemEvalCategoryKey =
+  | 'singleSessionUser'
+  | 'singleSessionAssistant'
+  | 'multiSession'
+  | 'knowledgeUpdate'
+  | 'temporalReasoning';
+
+const LONGMEMEVAL_CATEGORY_KEY_BY_TYPE: Readonly<Record<LongMemEvalCategory, LongMemEvalCategoryKey>> =
+  Object.freeze({
+    'single-session-user': 'singleSessionUser',
+    'single-session-assistant': 'singleSessionAssistant',
+    'multi-session': 'multiSession',
+    'knowledge-update': 'knowledgeUpdate',
+    'temporal-reasoning': 'temporalReasoning',
+  });
+
+const LONGMEMEVAL_ADDITIONAL_LIMIT_KEYS = new Set([
+  'singleSessionUser', 'singleSessionAssistant', 'multiSession', 'temporalReasoning',
+]);
+
+export interface LongMemEvalSelection {
+  readonly singleSessionUser: readonly LongMemEvalCase[];
+  readonly singleSessionAssistant: readonly LongMemEvalCase[];
+  readonly multiSession: readonly LongMemEvalCase[];
+  readonly knowledgeUpdate: readonly LongMemEvalCase[];
+  readonly temporalReasoning: readonly LongMemEvalCase[];
+  readonly abstention: readonly LongMemEvalCase[];
+  readonly available: Readonly<{
+    singleSessionUser: number;
+    singleSessionAssistant: number;
+    multiSession: number;
+    knowledgeUpdate: number;
+    temporalReasoning: number;
+    abstention: number;
+  }>;
+}
+
+/** Classify a non-abstention case into one of the five LongMemEval categories. */
+export function longMemEvalCategoryOf(item: LongMemEvalCase): LongMemEvalCategory | null {
+  if (item.abstention) return null;
+  if (!LONGMEMEVAL_CATEGORY_SET.has(item.questionType)) {
+    throw inputError(`LongMemEval question_type ${item.questionType} is not one of the five categories`);
+  }
+  return item.questionType as LongMemEvalCategory;
+}
+
+function normalizeCategoryLimits(raw: unknown): Readonly<Record<keyof LongMemEvalCategoryLimits, number>> {
+  const limits = {
+    singleSessionUser: 0,
+    singleSessionAssistant: 0,
+    multiSession: 0,
+    temporalReasoning: 0,
+  };
+  if (raw === undefined) return limits;
+  if (!isRecord(raw)) throw inputError('LongMemEval category limits must be an object');
+  const unknown = Object.keys(raw).filter((key) => !LONGMEMEVAL_ADDITIONAL_LIMIT_KEYS.has(key));
+  if (unknown.length > 0) {
+    throw inputError('LongMemEval category limits have unknown fields', { unknown });
+  }
+  for (const key of LONGMEMEVAL_ADDITIONAL_LIMIT_KEYS) {
+    const value = raw[key];
+    if (value === undefined) continue;
+    if (!Number.isInteger(value) || (value as number) < 0) {
+      throw inputError(`LongMemEval ${key} limit must be a non-negative integer`);
+    }
+    limits[key as keyof LongMemEvalCategoryLimits] = value as number;
+  }
+  return limits;
+}
+
+/**
+ * Select the five LongMemEval categories plus the `_abs` abstention subset in
+ * order. Each category has its own limit; the four category limits beyond
+ * knowledge-update default to 0 so older callers keep their exact sample.
+ */
 export function selectLongMemEvalSubset(
   cases: readonly LongMemEvalCase[],
   knowledgeUpdateLimit: number,
   abstentionLimit: number,
+  categoryLimits?: LongMemEvalCategoryLimits,
 ): LongMemEvalSelection {
   for (const [label, value] of [
     ['knowledge-update limit', knowledgeUpdateLimit],
@@ -360,16 +451,45 @@ export function selectLongMemEvalSubset(
   ] as const) {
     if (!Number.isInteger(value) || value < 0) throw inputError(`${label} must be a non-negative integer`);
   }
-  const kuAll: LongMemEvalCase[] = [];
+  const extra = normalizeCategoryLimits(categoryLimits);
+  const limits: Readonly<Record<LongMemEvalCategoryKey, number>> = {
+    ...extra,
+    knowledgeUpdate: knowledgeUpdateLimit,
+  };
+  const buckets: Record<LongMemEvalCategoryKey, LongMemEvalCase[]> = {
+    singleSessionUser: [],
+    singleSessionAssistant: [],
+    multiSession: [],
+    knowledgeUpdate: [],
+    temporalReasoning: [],
+  };
   const absAll: LongMemEvalCase[] = [];
   for (const item of cases) {
-    if (item.abstention) absAll.push(item);
-    else if (item.questionType === 'knowledge-update') kuAll.push(item);
+    if (item.abstention) {
+      absAll.push(item);
+      continue;
+    }
+    const category = longMemEvalCategoryOf(item) as LongMemEvalCategory;
+    buckets[LONGMEMEVAL_CATEGORY_KEY_BY_TYPE[category]].push(item);
   }
+  const sliced = (key: LongMemEvalCategoryKey): readonly LongMemEvalCase[] =>
+    Object.freeze(buckets[key].slice(0, limits[key]));
+  const count = (key: LongMemEvalCategoryKey): number => buckets[key].length;
   return Object.freeze({
-    knowledgeUpdate: Object.freeze(kuAll.slice(0, knowledgeUpdateLimit)),
+    singleSessionUser: sliced('singleSessionUser'),
+    singleSessionAssistant: sliced('singleSessionAssistant'),
+    multiSession: sliced('multiSession'),
+    knowledgeUpdate: sliced('knowledgeUpdate'),
+    temporalReasoning: sliced('temporalReasoning'),
     abstention: Object.freeze(absAll.slice(0, abstentionLimit)),
-    available: Object.freeze({ knowledgeUpdate: kuAll.length, abstention: absAll.length }),
+    available: Object.freeze({
+      singleSessionUser: count('singleSessionUser'),
+      singleSessionAssistant: count('singleSessionAssistant'),
+      multiSession: count('multiSession'),
+      knowledgeUpdate: count('knowledgeUpdate'),
+      temporalReasoning: count('temporalReasoning'),
+      abstention: absAll.length,
+    }),
   });
 }
 

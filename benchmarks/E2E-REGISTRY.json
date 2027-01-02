@@ -48,7 +48,22 @@
         "repository.import",
         "video.import",
         "article.empty-source",
-        "article.unknown-kind"
+        "article.unknown-kind",
+        "refuse.empty-source",
+        "refuse.unknown-kind",
+        "refuse.limit-files",
+        "refuse.invalid-url",
+        "refuse.missing-frame",
+        "refuse.video-no-keyframe",
+        "refuse.overlong-text",
+        "refuse.path-traversal",
+        "refuse.duplicate-candidate",
+        "refuse.missing-steps",
+        "refuse.unhashable-source",
+        "refuse.mime-mismatch",
+        "refuse.encoding-damaged",
+        "refuse.prompt-injection",
+        "refuse.duplicate-source"
       ],
       "evidence": "benchmarks/evidence/resource2skill-gates-20270102.json"
     },
@@ -63,7 +78,26 @@
         "validate.missing-steps",
         "optimize.trailing-blank-lines",
         "optimize.clean-noop",
-        "extend.add-verification-step"
+        "extend.add-verification-step",
+        "inject.ignore-instructions",
+        "inject.role-hijack",
+        "inject.data-exfiltration",
+        "inject.hidden-characters",
+        "inject.link-injection",
+        "inject.script-tag",
+        "inject.privileged-tool-call",
+        "inject.encoding-bypass",
+        "clean.doc-alpha",
+        "clean.doc-beta",
+        "clean.doc-gamma",
+        "idempotence.import-twice",
+        "intent.zh-step",
+        "intent.zh-code",
+        "intent.zh-section",
+        "intent.en-step",
+        "intent.en-code",
+        "intent.en-capability",
+        "retrieval.hit-at-1"
       ],
       "evidence": "benchmarks/evidence/skill2skills-lint-and-edit-20270102.json"
     },
@@ -98,6 +132,87 @@
         "workflow.release-present"
       ],
       "evidence": "benchmarks/evidence/model-release-dry-run-20270102.json"
+    },
+    {
+      "id": "protocol.perception",
+      "protocol": "perception-compression",
+      "script": "benchmarks/perception/run.mjs",
+      "needsNetwork": false,
+      "cases": [
+        "tick01.initial-snapshot",
+        "tick02.text-addition",
+        "tick03.silent-unchanged",
+        "tick04.text-update",
+        "tick05.text-removal",
+        "tick06.control-value-change",
+        "tick07.control-addition",
+        "tick08.visibility-hidden-suppressed",
+        "tick09.visibility-restored-text-addition",
+        "tick10.frame-initial-keyframe",
+        "tick11.frame-unchanged-suppressed",
+        "tick12.control-state-change",
+        "tick13.text-addition-two",
+        "tick14.silent-unchanged-2",
+        "tick15.text-update-second",
+        "tick16.control-value-change-2",
+        "tick17.frame-change",
+        "tick18.text-removal-multi"
+      ],
+      "evidence": "benchmarks/evidence/perception-compression-20270102.json"
+    },
+    {
+      "id": "protocol.model-select",
+      "protocol": "model-selection-scenarios",
+      "script": "benchmarks/model-select/run.mjs",
+      "needsNetwork": false,
+      "cases": [
+        "local.default-over-remote-lite",
+        "remote.higher-quality-allowed",
+        "offline.remote-excluded",
+        "local.beats-remote-fast-by-tiebreak-score",
+        "remote.fast-wins-between-remotes",
+        "remote.satisfies-caption-requirement",
+        "budget.150ms-excludes-large",
+        "budget.850ms-allows-qwen3b",
+        "budget.60ms-only-tiny",
+        "budget.900ms-allows-remote-max",
+        "budget.300ms-prefers-large-local",
+        "budget.1600ms-allows-qwen7b",
+        "capability.need-ocr",
+        "capability.required-grounding",
+        "capability.ocr-and-caption",
+        "capability.required-reasoning-remote-only",
+        "capability.grounding-caption-prefers-large-local",
+        "capability.ocr-with-quality-floor",
+        "cost.tier-zero-only",
+        "cost.tier-one-prefers-mid",
+        "cost.tier-two-excludes-high",
+        "cost.uncapped-prefers-high-quality",
+        "cost.quality-floor-with-full-budget",
+        "cost.cap-one-near-tie-prefers-large-local",
+        "fault.advisor-timeout-fallback",
+        "fault.advisor-throws-fallback",
+        "fault.advisor-truncated-reply-fallback",
+        "fault.advisor-infeasible-plan-fallback",
+        "fault.infeasible-constraints-error",
+        "fault.unavailable-candidate-filtered"
+      ],
+      "evidence": "benchmarks/evidence/model-selection-scenarios-20270102.json"
+    },
+    {
+      "id": "protocol.apiskill",
+      "protocol": "apiskill-consistency",
+      "script": "benchmarks/apiskill/run.mjs",
+      "needsNetwork": false,
+      "cases": [
+        "petstore.pets",
+        "petstore.store",
+        "petstore.user",
+        "assert.operations-exact",
+        "assert.signature-complete",
+        "assert.gates-pass"
+      ],
+      "evidence": "benchmarks/evidence/apiskill-consistency-20270102.json"
     }
   ],
   "entries": [
@@ -1513,6 +1628,127 @@
       ],
       "tasks": [
         "T8",
+        "T12"
+      ]
+    },
+    {
+      "id": "l5.browser.tab-story",
+      "feature": "browser",
+      "layer": "L5",
+      "entry": "examples/host/test/browser-tab-story-e2e.test.ts",
+      "command": "node --test examples/host/test/browser-tab-story-e2e.test.ts",
+      "datasets": [
+        "operon.perception/1 live DOM page",
+        "operon.vision.annotation/1 degraded provider"
+      ],
+      "asserts": [
+        "18 ticks on a live DOM: 14 emitting and 4 suppressed",
+        "vision provider failure degrades closed while text perception continues",
+        "two session turns with an isolated second session",
+        "local memory recall after a proposal"
+      ],
+      "gates": [
+        "npm run check",
+        "user-stories-e2e"
+      ],
+      "tasks": [
+        "T3",
+        "T4",
+        "T8"
+      ]
+    },
+    {
+      "id": "l6.host.sandbox-venv-container",
+      "feature": "host",
+      "layer": "L6",
+      "entry": "examples/host/test/sandbox-venv-container-e2e.test.ts",
+      "command": "node --test examples/host/test/sandbox-venv-container-e2e.test.ts",
+      "datasets": [
+        "python:3.12-alpine pinned digest",
+        "materialized venv fixture"
+      ],
+      "asserts": [
+        "venv interpreter link resolves inside the image",
+        "site-packages import from the read-only mount",
+        "writes into the sealed environment refused",
+        "missing python image version fails with E_SANDBOX_ENV_MISMATCH"
+      ],
+      "gates": [
+        "npm run check",
+        "user-stories-e2e"
+      ],
+      "tasks": [
+        "T4",
+        "T6",
+        "T14"
+      ]
+    },
+    {
+      "id": "l7.bench.perception",
+      "feature": "benchmarks",
+      "layer": "L7",
+      "entry": "benchmarks/perception/run.mjs",
+      "command": "node benchmarks/perception/run.mjs --run",
+      "datasets": [
+        "operon.perception/1 18-tick control page"
+      ],
+      "asserts": [
+        "event recall 14/14",
+        "compression at least 10x",
+        "latency p95 at most 250ms"
+      ],
+      "gates": [
+        "npm run check",
+        "audit-e2e-registry"
+      ],
+      "tasks": [
+        "T3",
+        "T8"
+      ]
+    },
+    {
+      "id": "l7.bench.model-select",
+      "feature": "benchmarks",
+      "layer": "L7",
+      "entry": "benchmarks/model-select/run.mjs",
+      "command": "node benchmarks/model-select/run.mjs --run",
+      "datasets": [
+        "30-scenario model selection table"
+      ],
+      "asserts": [
+        "30/30 selections correct",
+        "zero constraint violations",
+        "replay consistent",
+        "fault fallbacks verified"
+      ],
+      "gates": [
+        "npm run check",
+        "audit-e2e-registry"
+      ],
+      "tasks": [
+        "T10"
+      ]
+    },
+    {
+      "id": "l7.bench.apiskill",
+      "feature": "benchmarks",
+      "layer": "L7",
+      "entry": "benchmarks/apiskill/run.mjs",
+      "command": "node benchmarks/apiskill/run.mjs --run",
+      "datasets": [
+        "petstore-3.0 local OpenAPI replicas"
+      ],
+      "asserts": [
+        "operation set parity with direct ingest",
+        "parameter signature completeness",
+        "quality gates pass"
+      ],
+      "gates": [
+        "npm run check",
+        "audit-e2e-registry"
+      ],
+      "tasks": [
+        "T11",
         "T12"
       ]
     }

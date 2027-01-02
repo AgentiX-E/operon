@@ -6,8 +6,8 @@ name: memory-qa
 # their exact bytes inside `benchmarks/memory-qa/run.mjs`, ingests the
 # conversations through the product federation memory facade and scores a
 # small stratified sample with the pinned reader prompt and the official
-# LongMemEval judge prompts (knowledge-update and abstention) driven by the
-# org-level `DEEPSEEK_API_KEY` secret under explicit request/token budgets.
+# LongMemEval judge prompts across five categories plus abstention driven by
+# the org-level `DEEPSEEK_API_KEY` secret under explicit request/token budgets.
 # The key is never printed or written to the report. Dispatch-only because the
 # model arms spend tokens; the defaults are a small calibration sample.
 
@@ -33,6 +33,26 @@ on:
         description: 'LongMemEval abstention items sampled'
         required: false
         default: '15'
+        type: string
+      single_session_user_limit:
+        description: 'LongMemEval single-session-user items sampled'
+        required: false
+        default: '0'
+        type: string
+      single_session_assistant_limit:
+        description: 'LongMemEval single-session-assistant items sampled'
+        required: false
+        default: '0'
+        type: string
+      multi_session_limit:
+        description: 'LongMemEval multi-session items sampled'
+        required: false
+        default: '0'
+        type: string
+      temporal_reasoning_limit:
+        description: 'LongMemEval temporal-reasoning items sampled'
+        required: false
+        default: '0'
         type: string
       retrieval_limit:
         description: 'Memory entries recalled per question (1..16)'
@@ -212,6 +232,10 @@ jobs:
             --locomo-categories '${{ inputs.locomo_categories }}' \
             --ku-limit '${{ inputs.ku_limit }}' \
             --abs-limit '${{ inputs.abs_limit }}' \
+            --ssu-limit '${{ inputs.single_session_user_limit }}' \
+            --ssa-limit '${{ inputs.single_session_assistant_limit }}' \
+            --ms-limit '${{ inputs.multi_session_limit }}' \
+            --tr-limit '${{ inputs.temporal_reasoning_limit }}' \
             --retrieval-limit '${{ inputs.retrieval_limit }}' \
             --max-requests '${{ inputs.max_requests }}' \
             --max-total-tokens '${{ inputs.max_total_tokens }}' \

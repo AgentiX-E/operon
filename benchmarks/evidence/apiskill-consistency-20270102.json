@@ -1,0 +1,114 @@
+{
+  "schema": "operon.bench.protocol/1",
+  "protocol": "apiskill-consistency",
+  "status": "passed",
+  "cases": 6,
+  "metrics": {
+    "operationsCompared": 13,
+    "signatureMismatches": 0,
+    "gateFailures": 0,
+    "parityExact": true,
+    "operationsMissing": 0,
+    "operationsExtra": 0,
+    "validationFailures": 0
+  },
+  "rows": [
+    {
+      "id": "petstore.pets",
+      "ok": true,
+      "expectedOperations": 4,
+      "actualOperations": 4,
+      "missing": [],
+      "extra": [],
+      "signatureMismatches": 0,
+      "directDeterministic": true,
+      "parity": true,
+      "catalogDigest": "411452eed57c069912b3c9627044189863294a46f13a45c306c0a25de9f2de9f",
+      "importedCatalogDigest": "411452eed57c069912b3c9627044189863294a46f13a45c306c0a25de9f2de9f",
+      "importedOk": true,
+      "importedStage": "memory",
+      "importedCode": null,
+      "composedSteps": 2,
+      "validationOk": true,
+      "gatesOk": true,
+      "gateOrder": [
+        "safety",
+        "executability",
+        "completeness",
+        "lift"
+      ],
+      "gateRefusal": null
+    },
+    {
+      "id": "petstore.store",
+      "ok": true,
+      "expectedOperations": 4,
+      "actualOperations": 4,
+      "missing": [],
+      "extra": [],
+      "signatureMismatches": 0,
+      "directDeterministic": true,
+      "parity": true,
+      "catalogDigest": "18f69d5bf68515ecdb8797a56c28d225a0e9e7029d864035f777811fe37a7411",
+      "importedCatalogDigest": "18f69d5bf68515ecdb8797a56c28d225a0e9e7029d864035f777811fe37a7411",
+      "importedOk": true,
+      "importedStage": "memory",
+      "importedCode": null,
+      "composedSteps": 2,
+      "validationOk": true,
+      "gatesOk": true,
+      "gateOrder": [
+        "safety",
+        "executability",
+        "completeness",
+        "lift"
+      ],
+      "gateRefusal": null
+    },
+    {
+      "id": "petstore.user",
+      "ok": true,
+      "expectedOperations": 5,
+      "actualOperations": 5,
+      "missing": [],
+      "extra": [],
+      "signatureMismatches": 0,
+      "directDeterministic": true,
+      "parity": true,
+      "catalogDigest": "4e3a2895ffd5ee5e4ebdd8867d988ae80514b0b3e801c9a644f8e523eedc0cf8",
+      "importedCatalogDigest": "4e3a2895ffd5ee5e4ebdd8867d988ae80514b0b3e801c9a644f8e523eedc0cf8",
+      "importedOk": true,
+      "importedStage": "memory",
+      "importedCode": null,
+      "composedSteps": 2,
+      "validationOk": true,
+      "gatesOk": true,
+      "gateOrder": [
+        "safety",
+        "executability",
+        "completeness",
+        "lift"
+      ],
+      "gateRefusal": null
+    },
+    {
+      "id": "assert.operations-exact",
+      "ok": true,
+      "operationsCompared": 13,
+      "operationsMissing": 0,
+      "operationsExtra": 0
+    },
+    {
+      "id": "assert.signature-complete",
+      "ok": true,
+      "operationsCompared": 13,
+      "signatureMismatches": 0
+    },
+    {
+      "id": "assert.gates-pass",
+      "ok": true,
+      "gateFailures": 0,
+      "validationFailures": 0
+    }
+  ]
+}

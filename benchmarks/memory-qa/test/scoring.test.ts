@@ -111,8 +111,22 @@ test('reader messages and judge prompts are pinned templates', () => {
   });
   assert.ok(abs.includes('unanswerable'));
   assert.ok(abs.includes('Explanation: A'));
+  for (const questionType of [
+    'single-session-user', 'single-session-assistant', 'multi-session',
+    'knowledge-update', 'temporal-reasoning',
+  ]) {
+    const prompt = buildLongMemEvalJudgePrompt({
+      questionType,
+      question: 'Q?',
+      answer: 'A',
+      response: 'R',
+      abstention: false,
+    });
+    assert.ok(prompt.includes('Question: Q?'));
+    assert.ok(prompt.includes('Correct Answer: A'));
+  }
   assert.equal(codeOf(() => buildLongMemEvalJudgePrompt({
-    questionType: 'temporal-reasoning',
+    questionType: 'forged-category',
     question: 'Q?',
     answer: 'A',
     response: 'R',

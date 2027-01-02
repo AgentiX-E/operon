@@ -8,7 +8,7 @@
 // LongMemEval answers are scored with the official LongMemEval judge prompts
 // (knowledge-update and abstention) evaluated by the fixed runner model.
 
-import { inputError, sha256Hex } from './datasets.js';
+import { LONGMEMEVAL_CATEGORIES, inputError, sha256Hex } from './datasets.js';
 import type {
   BinarySummary, MemoryQaMessage, MemoryQaReaderPrompt, WilsonInterval,
 } from './types.js';
@@ -239,6 +239,8 @@ export const MEMORY_QA_JUDGE_TEMPLATES = Object.freeze({
   abstention: JUDGE_ABSTENTION_TEMPLATE,
 });
 
+const LONGMEMEVAL_CATEGORY_SET = new Set<string>(LONGMEMEVAL_CATEGORIES);
+
 function fillTemplate(template: string, values: readonly string[]): string {
   const parts = template.split('{}');
   let out = '';
@@ -262,7 +264,7 @@ export function buildLongMemEvalJudgePrompt(input: LongMemEvalJudgeInput): strin
   if (input.abstention) {
     return fillTemplate(JUDGE_ABSTENTION_TEMPLATE, [input.question, input.answer, input.response]);
   }
-  if (input.questionType === 'knowledge-update') {
+  if (LONGMEMEVAL_CATEGORY_SET.has(input.questionType)) {
     return fillTemplate(JUDGE_KNOWLEDGE_UPDATE_TEMPLATE, [input.question, input.answer, input.response]);
   }
   throw inputError(`no pinned LongMemEval judge prompt for question type ${input.questionType}`);

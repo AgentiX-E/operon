@@ -46,6 +46,15 @@ export interface LoCoMoConversation {
   readonly qa: readonly LoCoMoQa[];
 }
 
+export type LongMemEvalCategory =
+  | 'single-session-user'
+  | 'single-session-assistant'
+  | 'multi-session'
+  | 'knowledge-update'
+  | 'temporal-reasoning';
+
+export type LongMemEvalKind = LongMemEvalCategory | 'abstention';
+
 export interface LongMemEvalTurn {
   readonly role: string;
   readonly content: string;
@@ -240,9 +249,21 @@ export interface LoCoMoSummary {
   readonly items: readonly LoCoMoItemRecord[];
 }
 
+export interface LongMemEvalCategorySummary extends BinarySummary {
+  readonly sampleN: number;
+}
+
+export interface LongMemEvalCategoriesSummary {
+  readonly singleSessionUser: LongMemEvalCategorySummary;
+  readonly singleSessionAssistant: LongMemEvalCategorySummary;
+  readonly multiSession: LongMemEvalCategorySummary;
+  readonly knowledgeUpdate: LongMemEvalCategorySummary;
+  readonly temporalReasoning: LongMemEvalCategorySummary;
+}
+
 export interface LongMemEvalItemRecord {
   readonly id: string;
-  readonly kind: 'knowledge-update' | 'abstention';
+  readonly kind: LongMemEvalKind;
   readonly questionType: string;
   readonly correct: boolean;
   readonly verdict: boolean | null;
@@ -276,6 +297,7 @@ export interface JudgeAuditSummary {
 export interface LongMemEvalSummary {
   readonly sampleN: number;
   readonly overall: BinarySummary;
+  readonly categories: LongMemEvalCategoriesSummary;
   readonly knowledgeUpdate: BinarySummary;
   readonly abstention: BinarySummary;
   readonly meanSessionRecall: number;

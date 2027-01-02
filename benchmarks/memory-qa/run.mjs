@@ -198,6 +198,11 @@ if (longmemevalPath !== null) {
     cases: parseLongMemEval(parsed),
     kuLimit: intOption('--ku-limit', 15, 0, 500),
     absLimit: intOption('--abs-limit', 15, 0, 500),
+    // Per-category limits for the remaining four LongMemEval categories (default 0).
+    singleSessionUserLimit: intOption('--ssu-limit', 0, 0, 500),
+    singleSessionAssistantLimit: intOption('--ssa-limit', 0, 0, 500),
+    multiSessionLimit: intOption('--ms-limit', 0, 0, 500),
+    temporalReasoningLimit: intOption('--tr-limit', 0, 0, 500),
     baseline,
   };
 }
@@ -244,6 +249,7 @@ const summary = {
   longmemeval: report.longmemeval === null ? null : {
     sampleN: report.longmemeval.sampleN,
     overall: report.longmemeval.overall,
+    categories: report.longmemeval.categories,
     knowledgeUpdate: report.longmemeval.knowledgeUpdate,
     abstention: report.longmemeval.abstention,
     meanSessionRecall: report.longmemeval.meanSessionRecall,
