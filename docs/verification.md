@@ -2575,3 +2575,9 @@ source files, every dimension >= 95%; the new modules are 100/100/100/100 (`brow
 contracts and host surfaces. `microglia` stays at `3301924` (worktree `003c508`), `cortex` stays
 at `6eb88b76` (worktree `8b962444`), `@agentix-e/db-stack` stays on npm 3.3.0. Zero LLM spend
 (CNY 0). Not published to npm; no SOTA claim.
+
+**CI gate.** Product commit `ee8da89`; `ci` (`53242003949`), `user-stories-e2e`
+(`53242003967`) and `Push on master` (`53242002597`) are green, including the
+coverage gate over 427 source files and the microglia/cortex linkage jobs.
+`operon-docs` commit `0e940de` records the round; docs-only follow-up commits do
+not change the product tree.
