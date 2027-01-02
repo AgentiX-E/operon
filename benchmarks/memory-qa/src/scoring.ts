@@ -8,7 +8,7 @@
 // LongMemEval answers are scored with the official LongMemEval judge prompts
 // (knowledge-update and abstention) evaluated by the fixed runner model.
 
-import { LONGMEMEVAL_CATEGORIES, inputError, sha256Hex } from './datasets.js';
+import { inputError, sha256Hex } from './datasets.js';
 import type {
   BinarySummary, MemoryQaMessage, MemoryQaReaderPrompt, WilsonInterval,
 } from './types.js';
@@ -184,18 +184,31 @@ export const MEMORY_QA_READER_TEMPORAL_SYSTEM = 'Answer the question using only 
   + 'If the entries do not contain enough information to answer, reply exactly: No information available. '
   + 'For date and number questions give the shortest exact answer; otherwise keep the answer concise.';
 
+// Official LongMemEval reading style (`--cot true` / chain-of-note): extract
+// the relevant facts first, then reason over them. Relative dates resolve
+// against the bracketed entry date and the supplied current date.
+export const MEMORY_QA_READER_COT_SYSTEM = 'I will give you several memory entries from earlier chats between you and a user. '
+  + 'Please answer the question based on the relevant entries. Answer step by step: first extract all the relevant '
+  + 'information from the entries, and then reason over the information to get the answer. '
+  + 'Each entry begins with the date its message was sent, in square brackets, and the current date is given after the entries. '
+  + 'Resolve relative time words in an entry against the date in brackets at the start of that same entry, and compare '
+  + 'entry dates when the question asks for an order or a span. Count all matching items across entries before answering. '
+  + 'If the entries do not contain enough information to answer, reply exactly: No information available. '
+  + 'Give the shortest exact answer on the final line.';
+
 export const MEMORY_QA_READER_PROMPTS = Object.freeze({
   default: MEMORY_QA_READER_SYSTEM,
   strict: MEMORY_QA_READER_STRICT_SYSTEM,
   temporal: MEMORY_QA_READER_TEMPORAL_SYSTEM,
+  cot: MEMORY_QA_READER_COT_SYSTEM,
 });
 
 export const MEMORY_QA_READER_PROMPT_NAMES: readonly MemoryQaReaderPrompt[] = Object.freeze([
-  'default', 'strict', 'temporal',
+  'default', 'strict', 'temporal', 'cot',
 ]);
 
 export function isMemoryQaReaderPrompt(value: unknown): value is MemoryQaReaderPrompt {
-  return value === 'default' || value === 'strict' || value === 'temporal';
+  return value === 'default' || value === 'strict' || value === 'temporal' || value === 'cot';
 }
 
 function readerSystemPrompt(variant: MemoryQaReaderPrompt): string {
@@ -209,18 +222,43 @@ export function buildReaderMessages(
   entries: readonly { readonly id: string; readonly text: string }[],
   question: string,
   variant: MemoryQaReaderPrompt = 'default',
+  questionDate?: string | null,
 ): readonly MemoryQaMessage[] {
   const memoryText = entries.length === 0
     ? '(no memory entries)'
     : entries.map((entry) => `[${entry.id}] ${entry.text}`).join('\n');
+  const dateLine = typeof questionDate === 'string' && questionDate.trim().length > 0
+    ? `Current Date: ${questionDate.trim()}\n`
+    : '';
   return Object.freeze([
     Object.freeze({ role: 'system', content: readerSystemPrompt(variant) }),
     Object.freeze({
       role: 'user',
-      content: `Memory entries:\n${memoryText}\n\nQuestion: ${question}\nAnswer:`,
+      content: `Memory entries:\n${memoryText}\n\n${dateLine}Question: ${question}\nAnswer:`,
     }),
   ]);
 }
+
+// Official LongMemEval judge templates per question type, copied verbatim from
+// `src/evaluation/evaluate_qa.py` (xiaowu0162/LongMemEval). Single-session and
+// multi-session questions share the general template that also accepts all
+// intermediate steps; temporal-reasoning adds the official off-by-one day
+// tolerance.
+const JUDGE_GENERAL_TEMPLATE = 'I will give you a question, a correct answer, and a response from a model. '
+  + 'Please answer yes if the response contains the correct answer. Otherwise, answer no. If the response is '
+  + 'equivalent to the correct answer or contains all the intermediate steps to get the correct answer, you '
+  + 'should also answer yes. If the response only contains a subset of the information required by the answer, '
+  + 'answer no. \n\nQuestion: {}\n\nCorrect Answer: {}\n\nModel Response: {}\n\nIs the model response correct? '
+  + 'Answer yes or no only.';
+
+const JUDGE_TEMPORAL_TEMPLATE = 'I will give you a question, a correct answer, and a response from a model. '
+  + 'Please answer yes if the response contains the correct answer. Otherwise, answer no. If the response is '
+  + 'equivalent to the correct answer or contains all the intermediate steps to get the correct answer, you '
+  + 'should also answer yes. If the response only contains a subset of the information required by the answer, '
+  + 'answer no. In addition, do not penalize off-by-one errors for the number of days. If the question asks for '
+  + 'the number of days/weeks/months, etc., and the model makes off-by-one errors (e.g., predicting 19 days when '
+  + 'the answer is 18), the model\'s response is still correct. \n\nQuestion: {}\n\nCorrect Answer: {}\n\n'
+  + 'Model Response: {}\n\nIs the model response correct? Answer yes or no only.';
 
 const JUDGE_KNOWLEDGE_UPDATE_TEMPLATE = 'I will give you a question, a correct answer, and a response from'
   + ' a model. Please answer yes if the response contains the correct answer. Otherwise, answer no. If the '
@@ -235,11 +273,15 @@ const JUDGE_ABSTENTION_TEMPLATE = 'I will give you an unanswerable question, an 
   + 'correctly identify the question as unanswerable? Answer yes or no only.';
 
 export const MEMORY_QA_JUDGE_TEMPLATES = Object.freeze({
+  general: JUDGE_GENERAL_TEMPLATE,
+  temporal: JUDGE_TEMPORAL_TEMPLATE,
   knowledgeUpdate: JUDGE_KNOWLEDGE_UPDATE_TEMPLATE,
   abstention: JUDGE_ABSTENTION_TEMPLATE,
 });
 
-const LONGMEMEVAL_CATEGORY_SET = new Set<string>(LONGMEMEVAL_CATEGORIES);
+const LONGMEMEVAL_GENERAL_CATEGORIES = new Set<string>([
+  'single-session-user', 'single-session-assistant', 'multi-session',
+]);
 
 function fillTemplate(template: string, values: readonly string[]): string {
   const parts = template.split('{}');
@@ -264,7 +306,13 @@ export function buildLongMemEvalJudgePrompt(input: LongMemEvalJudgeInput): strin
   if (input.abstention) {
     return fillTemplate(JUDGE_ABSTENTION_TEMPLATE, [input.question, input.answer, input.response]);
   }
-  if (LONGMEMEVAL_CATEGORY_SET.has(input.questionType)) {
+  if (LONGMEMEVAL_GENERAL_CATEGORIES.has(input.questionType)) {
+    return fillTemplate(JUDGE_GENERAL_TEMPLATE, [input.question, input.answer, input.response]);
+  }
+  if (input.questionType === 'temporal-reasoning') {
+    return fillTemplate(JUDGE_TEMPORAL_TEMPLATE, [input.question, input.answer, input.response]);
+  }
+  if (input.questionType === 'knowledge-update') {
     return fillTemplate(JUDGE_KNOWLEDGE_UPDATE_TEMPLATE, [input.question, input.answer, input.response]);
   }
   throw inputError(`no pinned LongMemEval judge prompt for question type ${input.questionType}`);
@@ -287,6 +335,9 @@ export function memoryQaPromptDigests(
     readerSystemDefault: sha256Hex(MEMORY_QA_READER_SYSTEM),
     readerSystemStrict: sha256Hex(MEMORY_QA_READER_STRICT_SYSTEM),
     readerSystemTemporal: sha256Hex(MEMORY_QA_READER_TEMPORAL_SYSTEM),
+    readerSystemCot: sha256Hex(MEMORY_QA_READER_COT_SYSTEM),
+    judgeGeneral: sha256Hex(JUDGE_GENERAL_TEMPLATE),
+    judgeTemporal: sha256Hex(JUDGE_TEMPORAL_TEMPLATE),
     judgeKnowledgeUpdate: sha256Hex(JUDGE_KNOWLEDGE_UPDATE_TEMPLATE),
     judgeAbstention: sha256Hex(JUDGE_ABSTENTION_TEMPLATE),
   });

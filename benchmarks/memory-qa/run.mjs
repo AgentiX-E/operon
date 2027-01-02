@@ -90,8 +90,9 @@ function loadPinned(filePath, sourceName) {
 }
 
 const readerPrompt = option('--reader-prompt', 'default');
-if (readerPrompt !== 'default' && readerPrompt !== 'strict' && readerPrompt !== 'temporal') {
-  throw new Error('--reader-prompt must be default, strict or temporal');
+if (readerPrompt !== 'default' && readerPrompt !== 'strict' && readerPrompt !== 'temporal'
+  && readerPrompt !== 'cot') {
+  throw new Error('--reader-prompt must be default, strict, temporal or cot');
 }
 const retrievalMode = option('--retrieval-mode', 'lexical');
 if (retrievalMode !== 'lexical' && retrievalMode !== 'hybrid') {

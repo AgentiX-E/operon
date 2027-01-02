@@ -24,7 +24,7 @@ export type {
 } from './datasets.js';
 export {
   MEMORY_QA_ABSTENTION_PATTERN, MEMORY_QA_READER_SYSTEM, MEMORY_QA_READER_STRICT_SYSTEM,
-  MEMORY_QA_READER_TEMPORAL_SYSTEM,
+  MEMORY_QA_READER_TEMPORAL_SYSTEM, MEMORY_QA_READER_COT_SYSTEM,
   MEMORY_QA_READER_PROMPTS, MEMORY_QA_READER_PROMPT_NAMES, MEMORY_QA_JUDGE_TEMPLATES,
   isMemoryQaReaderPrompt, normalizeLoCoMoAnswer, loCoMoTokenF1, loCoMoExactMatch,
   scoreLoCoMoAnswer, wilsonInterval, summarizeBinary, pairedExactMcNemar,

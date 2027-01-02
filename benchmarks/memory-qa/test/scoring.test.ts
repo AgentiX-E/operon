@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MEMORY_QA_JUDGE_TEMPLATES, MEMORY_QA_READER_PROMPTS, MEMORY_QA_READER_PROMPT_NAMES,
-  MEMORY_QA_READER_STRICT_SYSTEM, MEMORY_QA_READER_SYSTEM, MEMORY_QA_READER_TEMPORAL_SYSTEM,
+  MEMORY_QA_READER_COT_SYSTEM, MEMORY_QA_READER_STRICT_SYSTEM, MEMORY_QA_READER_SYSTEM,
+  MEMORY_QA_READER_TEMPORAL_SYSTEM,
   buildLongMemEvalJudgePrompt,
   buildReaderMessages, isMemoryQaReaderPrompt, loCoMoExactMatch, loCoMoTokenF1,
   memoryQaPromptDigests, normalizeLoCoMoAnswer, pairedExactMcNemar, parseJudgeVerdict,
@@ -152,19 +153,25 @@ test('prompt digests are pinned', () => {
     readerSystemDefault: '56e93a37bf5ef5e5e7075a72df593451dd95b725bfbdd053e48c32a8700befcb',
     readerSystemStrict: '80cdaf402e8a784ff82ca488c15d6fe5afd778ea1e1c54b08f35cc828201bb99',
     readerSystemTemporal: '10f86bd760620631e6d1bc1d7dcac6f1b31b14be9aa4509f3c3b0d7a18847e59',
+    readerSystemCot: 'a98cadc4be7059bc051bc2f95bec3560816cf817a0455c61c82db3833d5fa5df',
+    judgeGeneral: 'fba020ba3d57982efdc9a937c1c01f897b789a608c7f88e60244121f6505e5bc',
+    judgeTemporal: '8d33a5fdd83afeeb4592454a965eab43d1fcb2dedc042d1d3892f4254be6c273',
     judgeKnowledgeUpdate: '183a9b3a6197ec620940f610cdc1207201ec98c1113dd633ea685cfc322fafac',
     judgeAbstention: '5c0b365a1e1d06db36377c735432b56e122ca3c428f89faf61d43a0d5a7e050b',
   });
   assert.equal(memoryQaPromptDigests('strict').readerSystem, memoryQaPromptDigests().readerSystemStrict);
   assert.equal(memoryQaPromptDigests('temporal').readerSystem, memoryQaPromptDigests().readerSystemTemporal);
+  assert.equal(memoryQaPromptDigests('cot').readerSystem, memoryQaPromptDigests().readerSystemCot);
   assert.equal(codeOf(() => memoryQaPromptDigests('bogus' as never)), 'E_MEMORY_QA_INPUT');
 });
 
 test('strict reader prompt keeps the output contract and rejects unknown variants', () => {
-  assert.deepEqual([...MEMORY_QA_READER_PROMPT_NAMES], ['default', 'strict', 'temporal']);
+  assert.deepEqual([...MEMORY_QA_READER_PROMPT_NAMES], ['default', 'strict', 'temporal', 'cot']);
   assert.equal(MEMORY_QA_READER_PROMPTS.default, MEMORY_QA_READER_SYSTEM);
   assert.equal(MEMORY_QA_READER_PROMPTS.strict, MEMORY_QA_READER_STRICT_SYSTEM);
   assert.equal(MEMORY_QA_READER_PROMPTS.temporal, MEMORY_QA_READER_TEMPORAL_SYSTEM);
+  assert.equal(MEMORY_QA_READER_PROMPTS.cot, MEMORY_QA_READER_COT_SYSTEM);
+  assert.equal(isMemoryQaReaderPrompt('cot'), true);
   assert.notEqual(MEMORY_QA_READER_STRICT_SYSTEM, MEMORY_QA_READER_SYSTEM);
   assert.ok(MEMORY_QA_READER_STRICT_SYSTEM.includes('No information available.'));
   assert.equal(isMemoryQaReaderPrompt('default'), true);
@@ -187,4 +194,45 @@ test('temporal reader prompt anchors relative time words to entry dates', () => 
   const temporal = buildReaderMessages([{ id: 'D1:3', text: '[8 May 2023] Alice: I went yesterday.' }], 'When?', 'temporal');
   assert.equal(temporal[0]?.content, MEMORY_QA_READER_TEMPORAL_SYSTEM);
   assert.equal(temporal[1]?.content?.includes('[D1:3] [8 May 2023] Alice: I went yesterday.'), true);
+});
+
+test('judge prompts follow the official per-type templates', () => {
+  const base = { question: 'Q?', answer: 'A', response: 'R' };
+  const general = buildLongMemEvalJudgePrompt({
+    ...base, questionType: 'multi-session', abstention: false,
+  });
+  assert.ok(general.includes('contains all the intermediate steps'));
+  assert.ok(general.includes('only contains a subset of the information'));
+  assert.ok(!general.includes('off-by-one'));
+  const temporal = buildLongMemEvalJudgePrompt({
+    ...base, questionType: 'temporal-reasoning', abstention: false,
+  });
+  assert.ok(temporal.includes('do not penalize off-by-one errors for the number of days'));
+  assert.ok(temporal.includes('e.g., predicting 19 days when the answer is 18'));
+  const updated = buildLongMemEvalJudgePrompt({
+    ...base, questionType: 'knowledge-update', abstention: false,
+  });
+  assert.ok(updated.includes('previous information along with an updated answer'));
+  assert.ok(!updated.includes('intermediate steps'));
+  const singleUser = buildLongMemEvalJudgePrompt({
+    ...base, questionType: 'single-session-user', abstention: false,
+  });
+  const singleAssistant = buildLongMemEvalJudgePrompt({
+    ...base, questionType: 'single-session-assistant', abstention: false,
+  });
+  assert.equal(singleUser, general);
+  assert.equal(singleAssistant, general);
+});
+
+test('reader messages include the question date when supplied', () => {
+  const entries = [{ id: 'e1', text: '[2023/05/20 (Sat) 10:00] user: hello' }];
+  const withDate = buildReaderMessages(entries, 'How many days ago?', 'default', '2023/05/30 (Tue) 09:00');
+  assert.ok(withDate[1]?.content.includes('Current Date: 2023/05/30 (Tue) 09:00\nQuestion: How many days ago?'));
+  const withoutDate = buildReaderMessages(entries, 'How many days ago?', 'default');
+  assert.ok(!withoutDate[1]?.content.includes('Current Date:'));
+  assert.ok(withoutDate[1]?.content.includes('\n\nQuestion: How many days ago?'));
+  const blank = buildReaderMessages(entries, 'Q?', 'default', '   ');
+  assert.ok(!blank[1]?.content.includes('Current Date:'));
+  assert.ok(MEMORY_QA_READER_COT_SYSTEM.includes('step by step'));
+  assert.ok(MEMORY_QA_READER_COT_SYSTEM.includes('No information available.'));
 });

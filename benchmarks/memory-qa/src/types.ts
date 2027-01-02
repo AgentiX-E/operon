@@ -153,7 +153,7 @@ export interface PairedTestSummary {
   readonly pValue: number;
 }
 
-export type MemoryQaReaderPrompt = 'default' | 'strict' | 'temporal';
+export type MemoryQaReaderPrompt = 'default' | 'strict' | 'temporal' | 'cot';
 
 export type MemoryQaRetrievalMode = 'lexical' | 'hybrid';
 

@@ -393,8 +393,9 @@ async function readAnswer(
   question: string,
   maxTokens: number,
   variant: MemoryQaReaderPrompt,
+  questionDate?: string | null,
 ): Promise<string> {
-  const reply = await chat.chat(buildReaderMessages(entries, question, variant), { maxTokens });
+  const reply = await chat.chat(buildReaderMessages(entries, question, variant, questionDate), { maxTokens });
   return typeof reply.content === 'string' ? reply.content.trim() : String(reply.content);
 }
 
@@ -823,7 +824,8 @@ async function runLongMemEvalArm(
       );
       pairedSessionRecall = sessionRecallOf(pairedRetrievedIds, item.answerSessionIds);
       pairedPrediction = await readAnswer(
-        options.chat, pairedRecalled.items, item.question, options.readerMaxTokens, options.readerPrompt,
+        options.chat, pairedRecalled.items, item.question, options.readerMaxTokens,
+        options.readerPrompt, item.questionDate,
       );
       const pairedVerdict = await callJudge(options.chat, buildLongMemEvalJudgePrompt({
         questionType: item.questionType,
@@ -836,6 +838,7 @@ async function runLongMemEvalArm(
     }
     const prediction = await readAnswer(
       options.chat, recalled.items, item.question, options.readerMaxTokens, options.readerPrompt,
+      item.questionDate,
     );
     const verdict = await callJudge(options.chat, buildLongMemEvalJudgePrompt({
       questionType: item.questionType,
@@ -866,7 +869,7 @@ async function runLongMemEvalArm(
     if (options.readerPromptAblation) {
       alternativePrediction = await readAnswer(
         options.chat, recalled.items, item.question, options.readerMaxTokens,
-        alternateReaderPrompt(options.readerPrompt),
+        alternateReaderPrompt(options.readerPrompt), item.questionDate,
       );
       alternativeVerdict = await callJudge(options.chat, buildLongMemEvalJudgePrompt({
         questionType: item.questionType,
@@ -882,6 +885,7 @@ async function runLongMemEvalArm(
     if (arm.baseline) {
       baselinePrediction = await readAnswer(
         options.chat, [], item.question, options.readerMaxTokens, options.readerPrompt,
+        item.questionDate,
       );
       const baselineVerdict = await callJudge(options.chat, buildLongMemEvalJudgePrompt({
         questionType: item.questionType,
