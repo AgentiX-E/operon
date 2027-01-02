@@ -109,4 +109,10 @@ export type {
   BuildSurfaceHost, BuildSurfaceHostOptions, BuildSurfaceReply, BuildSurfaceRequest, BuildSurfaceRun,
 } from './build-surface.js';
 
+export { createVisionHost } from './vision-host.js';
+export type { VisionHost, VisionHostOptions } from './vision-host.js';
+export { createSkillsPlaneHost } from './skills-plane-host.js';
+export { createSessionHost } from './session-host.js';
+export type { ScriptedTurn, SessionHost, SessionHostOptions } from './session-host.js';
+
 export * from './skills-ai-host.js';

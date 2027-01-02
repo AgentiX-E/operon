@@ -4,6 +4,26 @@ All notable changes to the Operon public packages are recorded here. The
 workspace stays on `0.1.0` until the first npm release; every entry below is
 already merged on `master` and verified by `npm run check`.
 
+## Round 341 — E2E registry, benchmark protocol scripts and host wiring examples
+
+- `benchmarks/E2E-REGISTRY.json` (`operon.e2e.registry/1`) registers 32
+  layered entries (L0 contracts through L7 protocols) covering ten required
+  features plus eight layers, and five deterministic benchmark protocols.
+- `benchmarks/{proactive,resource2skill,skill2skills,session-memory,model-release}/run.mjs`
+  support `--list` (closed case table), `--run` (deterministic protocol over
+  product dist APIs with metrics and `--out`) and `--llm` (reports
+  `skipped: needs-network` with exit code 3 when `DEEPSEEK_API_KEY` is absent).
+- `scripts/audit-e2e-registry.mjs` validates the registry schema, unique ids,
+  required feature and layer coverage, entry file existence, non-empty
+  assertions/datasets/gates, protocol `--list` agreement and deterministic
+  `--run` pass; `npm run check` now runs it after `audit-contracts`.
+- `examples/host/src`: `createVisionHost`, `createSkillsPlaneHost` and
+  `createSessionHost` show custom VLM injection, skills plane construction
+  with a default wiki and scripted two-turn sessions; covered by
+  `examples/host/test/proactive-host-e2e.test.ts` (3 cases).
+- Docs: `docs/contracts.md` Round 341 note, `docs/host-integration.md`,
+  `docs/user-guide.md`, `docs/verification.md` and this changelog.
+
 ## Round 340 — Content-addressed skill environments on the node plane
 
 - `node`: `skills-plane.ts` adds `materializeEnvironment`, `verifyEnvironment`

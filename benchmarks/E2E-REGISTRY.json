@@ -1,0 +1,367 @@
+{
+  "schema": "operon.e2e.registry/1",
+  "layers": ["L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7"],
+  "requiredFeatures": [
+    "contracts", "engines", "assembly", "env-store", "http", "skills-plane",
+    "binary", "browser", "host", "benchmarks"
+  ],
+  "protocols": [
+    {
+      "id": "protocol.proactive",
+      "protocol": "proactive-window-decisions",
+      "script": "benchmarks/proactive/run.mjs",
+      "needsNetwork": false,
+      "cases": ["speak.open-loop-ready", "declined.low-confidence", "declined.no-overlap", "declined.missing-marker", "speak.control-value-overlap", "declined.visibility-hidden"]
+    },
+    {
+      "id": "protocol.resource2skill",
+      "protocol": "resource2skill-gates",
+      "script": "benchmarks/resource2skill/run.mjs",
+      "needsNetwork": false,
+      "cases": ["article.import", "repository.import", "video.import", "article.empty-source", "article.unknown-kind"]
+    },
+    {
+      "id": "protocol.skill2skills",
+      "protocol": "skill2skills-lint-and-edit",
+      "script": "benchmarks/skill2skills/run.mjs",
+      "needsNetwork": false,
+      "cases": ["validate.clean", "validate.missing-frontmatter", "validate.missing-steps", "optimize.trailing-blank-lines", "optimize.clean-noop", "extend.add-verification-step"]
+    },
+    {
+      "id": "protocol.session-memory",
+      "protocol": "session-memory-adapters",
+      "script": "benchmarks/session-memory/run.mjs",
+      "needsNetwork": false,
+      "cases": ["locomo.adapter", "longmemeval.adapter", "memoryagentbench.adapter", "score.exact-match", "score.token-f1", "session.two-turn-recall"]
+    },
+    {
+      "id": "protocol.model-release",
+      "protocol": "model-release-dry-run",
+      "script": "benchmarks/model-release/run.mjs",
+      "needsNetwork": false,
+      "cases": ["descriptor.load", "descriptor.dry-run", "cache.verify-miss", "cache.verify-hit", "cache.tamper-detected", "proxy.serves-whitelisted", "proxy.refuses-unknown", "workflow.release-present"]
+    }
+  ],
+  "entries": [
+    {
+      "id": "l0.contracts.package-policy",
+      "feature": "contracts",
+      "layer": "L0",
+      "entry": "packages/specs/test/package-detect.test.ts",
+      "command": "node --test packages/specs/test/package-detect.test.ts",
+      "datasets": ["specs package policy fixtures"],
+      "asserts": ["closed policy normalization", "package detection diagnostics", "adapter id vocabulary"],
+      "gates": ["npm run check"]
+    },
+    {
+      "id": "l0.contracts.model-descriptor",
+      "feature": "contracts",
+      "layer": "L0",
+      "entry": "packages/specs/test/model-descriptor.test.ts",
+      "command": "node --test packages/specs/test/model-descriptor.test.ts",
+      "datasets": ["operon.model.descriptor/1 fixtures"],
+      "asserts": ["descriptor normalizer limits", "closed runtime capability fields"],
+      "gates": ["npm run check"]
+    },
+    {
+      "id": "l0.contracts.skill-rewrite",
+      "feature": "contracts",
+      "layer": "L0",
+      "entry": "packages/specs/test/skill-rewrite.test.ts",
+      "command": "node --test packages/specs/test/skill-rewrite.test.ts",
+      "datasets": ["operon.skill.rewrite/1 fixtures"],
+      "asserts": ["rewrite plan and result normalization", "document diagnostics vocabulary"],
+      "gates": ["npm run check"]
+    },
+    {
+      "id": "l1.engines.skill2skills",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/runtime/test/skills/skill2skills.test.ts",
+      "command": "node --test packages/runtime/test/skills/skill2skills.test.ts",
+      "datasets": ["operon.skill.document/1 fixtures"],
+      "asserts": ["validate/optimize/extend operations", "deterministic rewriter behaviour"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l1.engines.session-ledger",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/runtime/test/agent/session.test.ts",
+      "command": "node --test packages/runtime/test/agent/session.test.ts",
+      "datasets": ["session ledger sequences"],
+      "asserts": ["ordered ordinals", "recallContext before next turn"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l1.engines.proactive",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/runtime/test/agent/proactive.test.ts",
+      "command": "node --test packages/runtime/test/agent/proactive.test.ts",
+      "datasets": ["operon.proactive.request/1 fixtures"],
+      "asserts": ["decision normalization", "window status vocabulary"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l1.engines.vision",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/specs/test/skill-distill.test.ts",
+      "command": "node --test packages/specs/test/skill-distill.test.ts",
+      "datasets": ["operon.skill.distill/1 fixtures"],
+      "asserts": ["distill candidate normalization", "evidence schema closure"],
+      "gates": ["npm run check"]
+    },
+    {
+      "id": "l2.assembly.skill-import",
+      "feature": "assembly",
+      "layer": "L2",
+      "entry": "packages/node/test/assembly-skill-import.test.ts",
+      "command": "node --test packages/node/test/assembly-skill-import.test.ts",
+      "datasets": ["nine-stage import directory fixtures"],
+      "asserts": ["nine import stages", "digest stability"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l2.assembly.external-import",
+      "feature": "assembly",
+      "layer": "L2",
+      "entry": "packages/node/test/assembly-external-skill-import.test.ts",
+      "command": "node --test packages/node/test/assembly-external-skill-import.test.ts",
+      "datasets": ["external skill directory fixtures"],
+      "asserts": ["install stage materializes environment only when declarations exist", "environment null for dependency-free skills"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l2.env-store.materialize",
+      "feature": "env-store",
+      "layer": "L2",
+      "entry": "packages/node/test/env-store.test.ts",
+      "command": "node --test packages/node/test/env-store.test.ts",
+      "datasets": ["environment repository fixtures"],
+      "asserts": ["key stability and sensitivity", "cache hit zero spawns", "manifest tamper detection", "gc keep and grace"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l2.assembly.package-adapters",
+      "feature": "assembly",
+      "layer": "L2",
+      "entry": "packages/node/test/assembly-package-adapters.test.ts",
+      "command": "node --test packages/node/test/assembly-package-adapters.test.ts",
+      "datasets": ["package adapter command fixtures"],
+      "asserts": ["strict policy planner commands", "offline and wheelhouse flags"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l2.assembly.skills-plane",
+      "feature": "skills-plane",
+      "layer": "L2",
+      "entry": "packages/node/test/skills-plane.test.ts",
+      "command": "node --test packages/node/test/skills-plane.test.ts",
+      "datasets": ["node skills plane fixtures"],
+      "asserts": ["closed options and defaults", "eleven plane faces", "fromEnv configuration matrix"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l3.http.core",
+      "feature": "http",
+      "layer": "L3",
+      "entry": "packages/node/test/http.test.ts",
+      "command": "node --test packages/node/test/http.test.ts",
+      "datasets": ["loopback node server requests"],
+      "asserts": ["22 route table", "400/404/405 status mapping"],
+      "gates": ["npm run check"]
+    },
+    {
+      "id": "l3.http.skills",
+      "feature": "http",
+      "layer": "L3",
+      "entry": "packages/node/test/skills-http.test.ts",
+      "command": "node --test packages/node/test/skills-http.test.ts",
+      "datasets": ["skills HTTP request fixtures"],
+      "asserts": ["eleven skills routes", "501/405/400/502 ordering", "serve half configuration exit 2"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l3.http.skills-env",
+      "feature": "skills-plane",
+      "layer": "L3",
+      "entry": "packages/node/test/skills-env-http.test.ts",
+      "command": "node --test packages/node/test/skills-env-http.test.ts",
+      "datasets": ["environment HTTP fixtures"],
+      "asserts": ["three env routes", "outside-root 400", "unwired 501 E_NODE_CONFIG", "store failure 502"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l3.http.models",
+      "feature": "http",
+      "layer": "L3",
+      "entry": "packages/node/test/model-proxy.test.ts",
+      "command": "node --test packages/node/test/model-proxy.test.ts",
+      "datasets": ["descriptor proxy fixtures"],
+      "asserts": ["immutable headers", "304 revalidation", "unknown asset 404"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l3.http.proactive",
+      "feature": "http",
+      "layer": "L3",
+      "entry": "packages/node/test/http-proactive.test.ts",
+      "command": "node --test packages/node/test/http-proactive.test.ts",
+      "datasets": ["proactive HTTP fixtures"],
+      "asserts": ["consult and spoken routes", "replay and error mapping"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l3.http.session",
+      "feature": "http",
+      "layer": "L3",
+      "entry": "packages/node/test/http-session.test.ts",
+      "command": "node --test packages/node/test/http-session.test.ts",
+      "datasets": ["session HTTP fixtures"],
+      "asserts": ["turn recall summary routes", "session input errors"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l4.binary.jobs",
+      "feature": "binary",
+      "layer": "L4",
+      "entry": "packages/node/test/bin.test.ts",
+      "command": "node --test packages/node/test/bin.test.ts",
+      "datasets": ["operon-node job envelopes"],
+      "asserts": ["baseline job ops", "exit code contract"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l4.binary.skills-jobs",
+      "feature": "binary",
+      "layer": "L4",
+      "entry": "packages/node/test/skills-http.test.ts",
+      "command": "node --test packages/node/test/skills-http.test.ts",
+      "datasets": ["skills job envelopes"],
+      "asserts": ["fifteen job operations", "named refusal exit 1"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l4.binary.models-cli",
+      "feature": "binary",
+      "layer": "L4",
+      "entry": "packages/node/test/models-cli.test.ts",
+      "command": "node --test packages/node/test/models-cli.test.ts",
+      "datasets": ["models CLI descriptors"],
+      "asserts": ["list verify setup commands", "exit code mapping"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l4.binary.serve",
+      "feature": "binary",
+      "layer": "L4",
+      "entry": "packages/node/test/serve.test.ts",
+      "command": "node --test packages/node/test/serve.test.ts",
+      "datasets": ["serve process lifecycle"],
+      "asserts": ["readiness line", "SIGTERM bounded exit"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l5.browser.host",
+      "feature": "browser",
+      "layer": "L5",
+      "entry": "examples/host/test/user-stories-browser-host-e2e.test.ts",
+      "command": "node --test examples/host/test/user-stories-browser-host-e2e.test.ts",
+      "datasets": ["local control page fixtures"],
+      "asserts": ["browser host cross-origin envelope", "playwright local page flow"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l6.host.servers",
+      "feature": "host",
+      "layer": "L6",
+      "entry": "examples/host/test/user-stories-host-servers-e2e.test.ts",
+      "command": "node --test examples/host/test/user-stories-host-servers-e2e.test.ts",
+      "datasets": ["host server E2E fixtures"],
+      "asserts": ["22 route surface", "host server composition"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l6.host.proactive",
+      "feature": "host",
+      "layer": "L6",
+      "entry": "examples/host/test/proactive-host-e2e.test.ts",
+      "command": "node --test examples/host/test/proactive-host-e2e.test.ts",
+      "datasets": ["scripted vision and skills host fixtures"],
+      "asserts": ["injected vision host", "skills plane host", "two-turn session host"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l6.host.cortex-memory",
+      "feature": "host",
+      "layer": "L6",
+      "entry": "packages/node/test/memory-cortex.test.ts",
+      "command": "node --test packages/node/test/memory-cortex.test.ts",
+      "datasets": ["cortex memory backend fixtures"],
+      "asserts": ["provider contract recall", "propose admission"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l6.host.credential-isolation",
+      "feature": "host",
+      "layer": "L6",
+      "entry": "examples/host/test/user-stories-credential-isolation-e2e.test.ts",
+      "command": "node --test examples/host/test/user-stories-credential-isolation-e2e.test.ts",
+      "datasets": ["credential isolation story fixtures"],
+      "asserts": ["credentials never enter agent context or memory"],
+      "gates": ["npm run coverage"]
+    },
+    {
+      "id": "l7.bench.proactive",
+      "feature": "benchmarks",
+      "layer": "L7",
+      "entry": "benchmarks/proactive/run.mjs",
+      "command": "node benchmarks/proactive/run.mjs --run",
+      "datasets": ["operon.proactive.request/1 synthetic window table"],
+      "asserts": ["window decision accuracy", "replay reported", "PWR metric emitted"],
+      "gates": ["npm run check", "audit-e2e-registry"]
+    },
+    {
+      "id": "l7.bench.resource2skill",
+      "feature": "benchmarks",
+      "layer": "L7",
+      "entry": "benchmarks/resource2skill/run.mjs",
+      "command": "node benchmarks/resource2skill/run.mjs --run",
+      "datasets": ["operon.resource2skill.wiki/1 synthetic fixtures"],
+      "asserts": ["thirteen stage gates", "wiki retrieval after import", "named refusal on invalid resources"],
+      "gates": ["npm run check", "audit-e2e-registry"]
+    },
+    {
+      "id": "l7.bench.skill2skills",
+      "feature": "benchmarks",
+      "layer": "L7",
+      "entry": "benchmarks/skill2skills/run.mjs",
+      "command": "node benchmarks/skill2skills/run.mjs --run",
+      "datasets": ["operon.skill.document/1 synthetic lint defect matrix"],
+      "asserts": ["diagnostic codes", "deterministic optimize edits", "extension rewrite flag"],
+      "gates": ["npm run check", "audit-e2e-registry"]
+    },
+    {
+      "id": "l7.bench.session-memory",
+      "feature": "benchmarks",
+      "layer": "L7",
+      "entry": "benchmarks/session-memory/run.mjs",
+      "command": "node benchmarks/session-memory/run.mjs --run",
+      "datasets": ["LoCoMo-shaped", "LongMemEval-shaped", "MemoryAgentBench-shaped"],
+      "asserts": ["adapter item counts", "exact match and token F1", "two-turn session recall context"],
+      "gates": ["npm run check", "audit-e2e-registry"]
+    },
+    {
+      "id": "l7.bench.model-release",
+      "feature": "benchmarks",
+      "layer": "L7",
+      "entry": "benchmarks/model-release/run.mjs",
+      "command": "node benchmarks/model-release/run.mjs --run",
+      "datasets": ["operon.model.descriptor/1 synthetic fixtures"],
+      "asserts": ["descriptor load", "cache miss hit and tamper", "proxy 200 304 404", "release workflow present"],
+      "gates": ["npm run check", "audit-e2e-registry"]
+    }
+  ]
+}

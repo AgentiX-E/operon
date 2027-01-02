@@ -321,7 +321,10 @@ test('the entry panels pass the axe scan and keyboard traversal keeps a visible 
     await browser.navigate(`${server.url}/${shellIndex}`);
     await browser.waitFor(`(() => {
       const names = ['import', 'learn', 'improve', 'build', 'audit', 'task-runs'];
-      return names.every((name) => document.querySelector('[data-shell="' + name + '"]') !== null);
+      // The entry panels mount before the gateway stream paints the view
+      // panels, and the page's only h1 is the active view's heading; wait for
+      // it so the scan never runs against a half-painted page.
+      return document.querySelector('h1') !== null && names.every((name) => document.querySelector('[data-shell="' + name + '"]') !== null);
     })()`);
     await injectAxe(browser);
 

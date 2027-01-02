@@ -412,7 +412,10 @@ test('environment HTTP routes map missing wiring, bounds, bad bodies and store f
       const materialized = await post(`${base}${NODE_SKILLS_PATHS.envMaterialize}`, { skillDir: inside });
       assert.equal(materialized.status, 200);
       const key = String(materialized.json.result.key);
-      rmSync(join(envRoot, key, 'manifest.json'), { force: true });
+      const envDir = join(envRoot, key);
+      chmodSync(envDir, 0o755);
+      chmodSync(join(envDir, 'manifest.json'), 0o644);
+      rmSync(join(envDir, 'manifest.json'), { force: true });
       const tampered = await post(`${base}${NODE_SKILLS_PATHS.envVerify}`, { key });
       assert.equal(tampered.status, 200);
       assert.equal(tampered.json.ok, true);
