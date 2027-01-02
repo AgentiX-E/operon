@@ -216,7 +216,7 @@ export const MEMORY_QA_READER_COT_SYSTEM = 'I will give you several memory entri
   + 'Resolve relative time words in an entry against the date in brackets at the start of that same entry, compare '
   + 'entry dates when the question asks for an order or a span, and give the calendar date of a named holiday an entry mentions. '
   + 'Combine facts spread across entries: an answer may need a detail from one entry together with a place, name or date from another. '
-  + 'When entries state different values for the same fact at different times, the most recently dated entry holds the current value. '
+  + 'When a later entry explicitly updates or corrects one fact the user stated earlier (such as an amount, a date, an address or an appointment), use the later value for that fact; keep distinct items separate when counting. '
   + 'Count all matching items across entries before answering. Do not abstain only because a descriptive detail in the question '
   + 'is not repeated word for word in an entry; answer from the entry that states the asked fact. If the question names a person, '
   + 'organization or job title that the entries do not mention, or the entries otherwise do not contain enough information to answer, '

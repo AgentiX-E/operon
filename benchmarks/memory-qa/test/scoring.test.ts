@@ -163,7 +163,7 @@ test('prompt digests are pinned', () => {
     readerSystemDefault: '56e93a37bf5ef5e5e7075a72df593451dd95b725bfbdd053e48c32a8700befcb',
     readerSystemStrict: '80cdaf402e8a784ff82ca488c15d6fe5afd778ea1e1c54b08f35cc828201bb99',
     readerSystemTemporal: '10f86bd760620631e6d1bc1d7dcac6f1b31b14be9aa4509f3c3b0d7a18847e59',
-    readerSystemCot: '1d59c095268eb0d492d34600f2e622a1de3c811593d250a539cdd097f26376ed',
+    readerSystemCot: '61e1ef5f216d5ba471be66b5666079054bcc76c5d5269f7e748044d581273f72',
     judgeGeneral: 'fba020ba3d57982efdc9a937c1c01f897b789a608c7f88e60244121f6505e5bc',
     judgeTemporal: '8d33a5fdd83afeeb4592454a965eab43d1fcb2dedc042d1d3892f4254be6c273',
     judgeKnowledgeUpdate: '183a9b3a6197ec620940f610cdc1207201ec98c1113dd633ea685cfc322fafac',
