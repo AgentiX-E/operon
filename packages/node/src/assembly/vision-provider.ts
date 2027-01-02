@@ -153,7 +153,9 @@ export function createOpenAICompatibleVisionProvider(
   if (typeof path !== 'string' || !path.startsWith('/') || path.includes('?') || path.includes('#')) {
     throw adapterFail('vision provider path must start with / and contain no query or fragment');
   }
-  const url = `${baseUrl.trim().replace(/\/+$/, '')}${path}`;
+  let base = baseUrl.trim();
+  while (base.endsWith('/')) base = base.slice(0, -1);
+  const url = `${base}${path}`;
   let apiKeyOption: string | (() => unknown) | undefined;
   if (options.apiKey !== undefined) {
     if (typeof options.apiKey === 'string') {

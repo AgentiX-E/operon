@@ -77,7 +77,7 @@ test('advisor posts temperature 0 JSON and accepts a chosen id with reason', asy
   const calls: Array<{ url: string; init: Record<string, unknown> }> = [];
   const advisor = createOpenAICompatibleModelAdvisor({
     id: 'custom-advisor',
-    baseUrl: 'https://llm.example.test/v1',
+    baseUrl: 'https://llm.example.test/v1/',
     path: '/chat/completions',
     apiKey: 'sk-advice',
     model: 'deepseek-chat',

@@ -124,7 +124,9 @@ export function createOpenAICompatibleModelAdvisor(options: unknown = {}): __ski
   if (typeof path !== 'string' || !path.startsWith('/') || path.includes('?') || path.includes('#')) {
     throw advisorFail('model advisor path must start with / and contain no query or fragment');
   }
-  const url = `${baseUrl.trim().replace(/\/+$/, '')}${path}`;
+  let base = baseUrl.trim();
+  while (base.endsWith('/')) base = base.slice(0, -1);
+  const url = `${base}${path}`;
   const timeoutMs = positiveInt(options.timeoutMs, MODEL_ADVISOR_DEFAULTS.timeoutMs, 'timeoutMs', 600000);
   const maxTokens = positiveInt(options.maxTokens, MODEL_ADVISOR_DEFAULTS.maxTokens, 'maxTokens', 4096);
   const rawFetch = options.fetchImpl === undefined ? globalThis.fetch : options.fetchImpl;

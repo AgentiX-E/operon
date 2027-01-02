@@ -5620,11 +5620,26 @@ function parseBunLock(text: string, entries: Map<string, PackageLockEntry>): str
   return entries.size === 0 ? 'bun.lock has no package entries' : null;
 }
 
+const REQUIREMENT_WHITESPACE = /\s/;
+
+function stripRequirementComment(line: string): string {
+  let index = 0;
+  while (index < line.length) {
+    if (line[index] === '#') {
+      let start = index;
+      while (start > 0 && REQUIREMENT_WHITESPACE.test(line[start - 1] as string)) start -= 1;
+      if (start < index) return line.slice(0, start);
+    }
+    index += 1;
+  }
+  return line;
+}
+
 function parseRequirements(text: string): PackageLockResult {
   const entries = new Map<string, PackageLockEntry>();
   const problems: string[] = [];
   for (const raw of text.split('\n')) {
-    const line = raw.replace(/\s+#.*$/, '').trim();
+    const line = stripRequirementComment(raw).trim();
     if (line.length === 0 || line.startsWith('#')) continue;
     if (line.startsWith('-')) {
       problems.push(`unsupported requirement option: ${line}`);
