@@ -46,6 +46,22 @@ already merged on `master` and verified by `npm run check`.
   `@agentix-e/db-node`, `@agentix-e/db-cluster` and `@agentix-e/db-federation`
   3.3.0 (durable journal, mTLS cluster with fencing, multi-cluster mirror reads
   and epoch-fenced promotion).
+- `node`/`specs` package plane and environments: declared skill dependencies are
+  planned as argv-only commands (twelve adapters: npm, pnpm, yarn, bun, pip, uv,
+  poetry, pipenv, pdm, pipx, conda, mamba; eleven declaration sources) with no
+  shell, no `uv run`, no `pip --target` and no `--no-build-isolation`, and a
+  strict plane refuses a missing, conflicting, drifted, unpinned, PnP, editable,
+  denied-channel or multi-Python lock with one of twelve `PACKAGE_ERRORS` codes.
+  Installs land in a content-addressed, read-only environment keyed by
+  `computeEnvironmentKey` (`operon.env.manifest/1`): staging under `<root>/.tmp`,
+  an `O_EXCL` `<key>.lock` (`E_NODE_ENV_BUSY`), atomic `rename`, a per-file
+  `verify` over digests, sizes and symlink targets (`E_NODE_ENV_TAMPERED`),
+  `list`/`gc`, and a resolver that exposes only allow-listed `pathEntries` with
+  `PYTHONNOUSERSITE`/`PYTHONDONTWRITEBYTECODE`/`VIRTUAL_ENV`/`CONDA_PREFIX`.
+  `createPackagePlane` requires an environment store (or `OPERON_ENV_ROOT` on the
+  import path; `E_NODE_CONFIG` when absent) and reports a resolver `binding`;
+  the SBOM is built from installed metadata (`sbomFromEnvironment`: node
+  `node_modules`, pip `--report`, conda-meta).
 - `playground`: dependency-free browser client for the four entries, session
   stream, AG-UI model, accessible render tree, review drafts, observability and
   the `agent.ask` panel, with an external example DOM shell. The shell's Import
@@ -121,4 +137,6 @@ already merged on `master` and verified by `npm run check`.
   strings/JSON, API-skill catalog and runtime, AskUser/HITL/action-claim); the
   user-story E2E suite runs more than 2,500 cases across dedicated files in
   `examples/host/test`, including the table-driven matrix suite, and the
-  benchmark harnesses live only under `benchmarks/`.
+  benchmark harnesses live only under `benchmarks/`. The workspace's own gate
+  runs 5,578 tests (5,575 pass, 3 skipped) and the coverage gate holds 95% on
+  all four dimensions across 420 source files.

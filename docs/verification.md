@@ -2352,3 +2352,79 @@ and `scripts/cortex-oak-evidence.mjs` re-run green against the synced upstreams;
 `@agentix-e/db-stack` stays on npm 3.3.0. Zero LLM spend (CNY 0). CI on commit `7a20f9a1` is green
 (`ci` 53165162166, `user-stories-e2e` 53165162114, `Push on master`
 53165161961). Not published to npm; no SOTA claim.
+
+## Round 329: package plane hardening (`operon.package.plan/1`) and the content-addressed environment store (`operon.env.manifest/1`)
+
+**Product (argv-only package plane).** `packages/specs/src/index.ts` gains the
+closed contract `operon.package.plan/1`: twelve adapters (`npm`, `pnpm`, `yarn`,
+`bun`, `pip`, `uv`, `poetry`, `pipenv`, `pdm`, `pipx`, `conda`, `mamba`),
+eleven declaration sources, the ecosystem and conda-backend vocabularies,
+twelve `PACKAGE_ERRORS` codes and the five `ENV_ERRORS` codes (`LAYOUT`,
+`TAMPERED`, `SIZE`, `BUSY`, `MISSING`), plus `normalizePackagePolicy`,
+`detectPackageDeclarations`, `parsePackageLock` and `parsePep723`. Every install
+is an argv vector with no shell and no host interpreter: `uv run`,
+`pip install --target` and `--no-build-isolation` are gone, installers run with
+`--ignore-scripts` where the manager supports it, and a strict plane refuses a
+lock that is missing, conflicted, drifted, unpinned, PnP-only, editable, on a
+denied channel or split across several Python environments before anything is
+executed.
+
+**Product (immutable environments).** `packages/node/src/env-store.ts` adds
+`computeEnvironmentKey` (canonical digest over skill digest, sorted declarations,
+policy digest, platform, runtimes and adapters), `createEnvironmentStore`
+(staging under `<root>/.tmp`, `<key>.lock` with `O_EXCL` mapping a held lock to
+`E_NODE_ENV_BUSY`, read-only `0555`/`0444` finalization, atomic `rename`, a
+per-file `verify`, `list` and `gc`), `createEnvironmentResolver` (`pathEntries`
+allow-list plus `PYTHONNOUSERSITE`, `PYTHONDONTWRITEBYTECODE`, `VIRTUAL_ENV` and
+`CONDA_PREFIX`) and `readManifest` structural validation (closed schema/key/layout
+sets, path must be relative, non-empty and traversal-free). `packages/node/src/assembly/package-adapters.ts`
+plans the twelve adapters and builds the SBOM from an environment tree
+(`sbomFromEnvironment`, deduplicated with digest preference for node, pip report
+and conda-meta), and `verifyLockSet` reports lock drift. Two real defects were
+fixed while writing the tests: `setReadOnly`/`setWritable` followed symlinks (a
+staged symlink could chmod its target on the host; both now `lstatSync` and skip
+links, and `verify` checks link targets, unexpected links, missing expected links,
+sizes and digests), and `layoutSubEnvs` built the sub-environment path from
+`join(entry.parentPath, '..')`, which dropped the `venv` segment and reported
+`python` instead of `python/venv`. `createPackagePlane` now requires an
+`environment` (or `OPERON_ENV_ROOT` on the import path, refused with
+`E_NODE_CONFIG` when absent) and returns a `binding` built by the resolver.
+`docs/contracts.md` §10/§12/§16 and its Round 329 note, `docs/architecture.md`,
+`docs/host-integration.md` and `docs/user-guide.md` §25 record the contracts.
+
+**Tests (TDD).** `packages/node/test/env-store.test.ts` (33 cases, real
+filesystem and real child processes: key canonicity and declaration ordering,
+conda/mamba probing and offline fallback, mixed layouts, pipx home layout, PEP 723
+uv materialization, lock exclusion, tampering refusal, symlink recording and
+verification, planted-manifest exclusion, lock cleanup tolerance, default `PATH`
+fallback and the default runner's exit, missing-binary and timeout mapping),
+`packages/node/test/assembly-package-adapters.test.ts` (19 cases: every adapter's
+argv, offline defaults, SBOM extraction for node, pip report and conda-meta
+including nameless, version-less, scoped and duplicate-name entries),
+`packages/specs/test/package-detect.test.ts` (19 cases), plus extended cases in
+`assembly-package-git.test.ts` and `assembly-external-skill-import.test.ts`; the
+two user-story E2E files (`examples/host/test/user-stories-extended-e2e.test.ts`,
+`user-stories-external-skill-e2e.test.ts`) were migrated to the injected
+`environment` and the new structures. `npm run check`: 5,578 tests / 5,575 pass /
+0 fail / 3 skipped (Round 328: 5,499 / 5,496 / 0 / 3; +79 cases); every static
+gate (`check-language`, `check-imports`, `check-packages`, `check-install`,
+`check-runner-config`, `audit-wiring`, `audit-capabilities`, `audit-contracts`,
+`fuzz-surfaces`) is green. `npm run coverage` passes the 95% threshold on 420
+source files on all four dimensions (`env-store.ts` 100/100/99.13/100, all other
+files at or above the gate).
+
+**Evidence.** `scripts/packaging-repro.mjs` now runs against the store: schema
+`operon.packaging.acceptance/2`, `benchmarks/evidence/packaging-repro-20270102.json`
+`allPass: true` with `environment: { freshVerify: true, verifyFailures: [],
+tamperRejected: true }` and every gate true (`wheelBuilt`,
+`reproSameMachine`, `reproSameLockNewDirectory`, `reproDifferentLockDifferentKey`,
+`offlineCacheMissFailClosed`, `sbomCoverage`, `environmentTamperRejected`,
+`manifestTamperRejected`, `scanPatterns`, `importChain`).
+
+**Housekeeping.** `cortex` synced to `6eb88b76` (worktree `8b962444`), `microglia`
+synced to `6788070` (worktree `5b1bf47`); the four workflow pins (`ci.yml` ×2,
+`bfcl-agentic.yml`, `memory-qa.yml`) updated; both packages rebuilt and
+`scripts/microglia-learning-evidence.mjs`, `scripts/cortex-memory-evidence.mjs`
+and `scripts/cortex-oak-evidence.mjs` re-run green against the synced upstreams;
+`@agentix-e/db-stack` stays on npm 3.3.0. Zero LLM spend (CNY 0). Not published
+to npm; no SOTA claim.
