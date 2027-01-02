@@ -4,6 +4,19 @@ All notable changes to the Operon public packages are recorded here. The
 workspace stays on `0.1.0` until the first npm release; every entry below is
 already merged on `master` and verified by `npm run check`.
 
+## Round 345 — Plan DoD reconciliation: perception boundary tests
+
+- `packages/specs/test/perception.test.ts` gains a boundary test: visibility
+  `partial`/`hidden` with empty text, zeroed signals and a tick change each
+  bind the canonical digest, and a re-normalized envelope with that digest is
+  stable.
+- `packages/browser/test/perception.test.ts` gains two tests: a control-only
+  change emits an envelope while a visibility-only change is suppressed, and
+  a `null` previous snapshot is the initial observation.
+- `docs/verification.md` Round 345 records the T1-T15 DoD audit (test-file
+  equivalents for the three renamed suites, protocol evidence files) and the
+  resulting 8/8 case counts for both perception files.
+
 ## Round 344 — Resilient Microsoft Edge installation in CI
 
 - `.github/workflows/ci.yml` enables `pipefail` and retries the Microsoft key

@@ -155,6 +155,27 @@ test('perception keyframe and signals reject malformed shapes', () => {
   ]) expectTypeError(() => specs.normalizePerceptionEnvelope(withSignals(bad), hash), JSON.stringify(bad));
 });
 
+test('perception visibility and boundary content bind the digest to the envelope', () => {
+  const full = specs.normalizePerceptionEnvelope(base(), hash);
+  for (const visibility of ['partial', 'hidden'] as const) {
+    const variant = specs.normalizePerceptionEnvelope({ ...base(), visibility, text: '' }, hash);
+    assert.equal(variant.visibility, visibility);
+    assert.equal(variant.text, '');
+    assert.notEqual(variant.digest, full.digest);
+    assert.equal(specs.normalizePerceptionEnvelope({ ...base(), visibility, text: '', digest: variant.digest }, hash).digest, variant.digest);
+  }
+  const zeroSignals = specs.normalizePerceptionEnvelope({
+    ...base(),
+    tick: 0,
+    visibility: 'full',
+    signals: { domChanged: false, frameChanged: false, nodeCount: 0, htmlBytes: 0 },
+  }, hash);
+  assert.deepEqual(zeroSignals.signals, { domChanged: false, frameChanged: false, nodeCount: 0, htmlBytes: 0 });
+  assert.notEqual(zeroSignals.digest, full.digest);
+  const nextTick = specs.normalizePerceptionEnvelope({ ...base(), tick: 1 }, hash);
+  assert.notEqual(nextTick.digest, full.digest);
+});
+
 test('perception digest rules reject mismatches and missing digests without a hash', () => {
   const raw = base();
   expectTypeError(() => specs.normalizePerceptionEnvelope(raw), 'no digest no hash');

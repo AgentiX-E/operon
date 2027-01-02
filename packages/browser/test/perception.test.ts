@@ -153,6 +153,33 @@ test('diffSnapshots computes added, removed, updated lines and changed controls'
   expectType(() => diffSnapshots(before, { lines: 'x', controls: [] } as never), 'bad next');
 });
 
+test('buildEnvelope emits on a control-only change and ignores a visibility-only change', () => {
+  const before = snapshot();
+  const typed = snapshot({ controls: [{ ref: 'e1', name: 'Search', value: 'typed', disabled: false }] });
+  const envelope = buildEnvelope({ tick: 1, previous: before, current: typed, hash });
+  assert.ok(envelope !== null);
+  assert.deepEqual(envelope.changes.controls, [{ ref: 'e1', name: 'Search', value: 'typed', disabled: false }]);
+  assert.deepEqual(envelope.changes.text, { added: [], removed: [], updated: [] });
+  assert.equal(envelope.signals.domChanged, true);
+  assert.equal(envelope.signals.frameChanged, false);
+  assert.equal(envelope.visibility, 'full');
+  const hidden = snapshot({ visibility: 'hidden' });
+  assert.equal(buildEnvelope({ tick: 2, previous: before, current: hidden, hash }), null);
+});
+
+test('buildEnvelope treats a null previous snapshot as the initial observation', () => {
+  const first = snapshot();
+  const envelope = buildEnvelope({ tick: 0, previous: null, current: first, hash });
+  assert.ok(envelope !== null);
+  assert.equal(envelope.tick, 0);
+  assert.deepEqual(envelope.changes.text, { added: ['alpha', 'beta'], removed: [], updated: [] });
+  assert.equal(envelope.changes.controls.length, 1);
+  assert.equal(envelope.signals.domChanged, true);
+  assert.equal(envelope.signals.nodeCount, first.nodeCount);
+  assert.equal(envelope.signals.htmlBytes, first.htmlBytes);
+  expectType(() => buildEnvelope('x' as never), 'string input');
+});
+
 test('buildEnvelope suppresses unchanged ticks and emits only on text, control or keyframe change', () => {
   const first = snapshot();
   assert.equal(buildEnvelope({ tick: 0, previous: first, current: snapshot(), hash }), null);
