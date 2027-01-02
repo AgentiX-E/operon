@@ -2833,7 +2833,7 @@ LoCoMo over 100 items / 10 conversations: meanF1 0.2676 (no-memory baseline 0.01
 | 53318442834 (`ae375ed3`) | official judge + question_date, default vs cot, limit 8 | 25/40 (0.625) | 7/20 | 18/20 | vs default 13/40 (0.325), leftOnly 13 / rightOnly 1, p=0.00183 |
 | 53319232949 (`ae375ed3`) | cot, limit 16 | 29/40 (0.725) | 11/20 | 18/20 | vs cot@8 same items: leftOnly 2 / rightOnly 6 |
 
-The cortex arm uses the linked `@agentix-e/cortex-memory` `CortexSessionProvider` (cortex pinned `6eb88b76`) built on the runner; its paired session recall was 0.841 vs 0.919 for federation at limit 8, and it missed the single LoCoMo item.
+The cortex arm uses the linked `@agentix-e/cortex-memory` `CortexSessionProvider` (cortex pinned `6eb88b76`) built on the runner; its paired session recall was 0.841 vs 0.919 for federation at limit 8, and it missed the single LoCoMo item. A follow-up paired run under the Round 349 protocol (run 53320910193 on `fe7680e2`, cot + limit 16, 167 requests / 377,706 tokens; evidence `memory-qa-backend-ablation-cot-limit16-deepseek-20270102.json`) reads federation 30/40 (multi-session 12/20, temporal-reasoning 18/20) vs cortex-federation 33/40, paired McNemar leftOnly 2 / rightOnly 5, p=0.453, session recall 0.990 vs 0.953: parity within noise.
 
 **Authoritative five-category reading (run 53319649451, `ae375ed3`, cot reader, limit 16, official judge templates and question_date; 246 requests / 428,824 tokens; evidence `benchmarks/evidence/memory-qa-five-categories-cot-limit16-deepseek-20270102.json`).**
 

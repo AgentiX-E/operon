@@ -16,6 +16,8 @@ already merged on `master` and verified by `npm run check`.
   multi-session, temporal with the off-by-one day tolerance, knowledge-update
   and abstention unchanged); the reader receives `Current Date: question_date`;
   a `cot` chain-of-note reader variant joins the pinned prompt set.
+- Under the new protocol the paired backend run reads federation 30/40 vs
+  cortex-federation 33/40 (paired p=0.453, parity within noise).
 - Runner readings on the 40-item weak slice: default 13/40 vs cot 25/40
   (paired p=0.00183); cot + limit 16 29/40; lexical vs hybrid 13/40 vs 12/40
   (p=1.0); federation vs cortex 11/40 vs 10/40 (p=1.0). Full five-category run

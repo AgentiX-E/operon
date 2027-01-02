@@ -1,0 +1,487 @@
+{
+  "schema": "operon.lab.memory-qa-ablation/v1",
+  "recordedAt": "2027-01-02",
+  "repository": "AgentiX-E/operon",
+  "workflow": "memory-qa",
+  "runId": 53320910193,
+  "commit": "fe7680e2",
+  "model": "deepseek-chat",
+  "temperature": 0,
+  "note": "Round 349 follow-up: paired backend ablation (operon federation primary vs injected cortex-federation) under the Round 349 protocol (cot reader, retrieval limit 16, official judge templates, question_date) on the 40-item weak slice. federation 30/40 (0.75; multi-session 12/20, temporal-reasoning 18/20) vs cortex-federation 33/40 (0.825); paired McNemar leftOnly 2 / rightOnly 5, p=0.453; session recall 0.990 vs 0.953. Parity within noise.",
+  "config": {
+    "retrievalLimit": 16,
+    "readerPrompt": "cot",
+    "memoryBackend": "federation",
+    "memoryBackendAblation": true
+  },
+  "results": {
+    "longmemeval": {
+      "overall": {
+        "n": 40,
+        "correct": 30,
+        "rate": 0.75,
+        "wilson95": {
+          "low": 0.598057409330299,
+          "high": 0.8581303210445048
+        }
+      },
+      "categories": {
+        "singleSessionUser": {
+          "sampleN": 0,
+          "n": 0,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 1
+          }
+        },
+        "singleSessionAssistant": {
+          "sampleN": 0,
+          "n": 0,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 1
+          }
+        },
+        "multiSession": {
+          "sampleN": 20,
+          "n": 20,
+          "correct": 12,
+          "rate": 0.6,
+          "wilson95": {
+            "low": 0.3865779423152061,
+            "high": 0.7811960325858074
+          }
+        },
+        "knowledgeUpdate": {
+          "sampleN": 0,
+          "n": 0,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 1
+          }
+        },
+        "temporalReasoning": {
+          "sampleN": 20,
+          "n": 20,
+          "correct": 18,
+          "rate": 0.9,
+          "wilson95": {
+            "low": 0.6989617935882066,
+            "high": 0.9721341060158468
+          }
+        }
+      },
+      "meanSessionRecall": 0.9895833333333334,
+      "backendAblation": {
+        "secondary": "cortex-federation",
+        "paired": {
+          "leftOnly": 2,
+          "rightOnly": 5,
+          "pValue": 0.453125
+        },
+        "secondaryOverall": {
+          "n": 40,
+          "correct": 33,
+          "rate": 0.825,
+          "wilson95": {
+            "low": 0.6804970794560755,
+            "high": 0.9125469700311694
+          }
+        },
+        "secondaryKnowledgeUpdate": {
+          "n": 0,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 1
+          }
+        },
+        "secondaryAbstention": {
+          "n": 0,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 1
+          }
+        },
+        "secondaryMeanSessionRecall": 0.9525
+      },
+      "items": [
+        {
+          "id": "0a995998",
+          "kind": "multi-session",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "6d550036",
+          "kind": "multi-session",
+          "correct": true,
+          "pairedCorrect": false,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 0.75
+        },
+        {
+          "id": "gpt4_59c863d7",
+          "kind": "multi-session",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 0.75
+        },
+        {
+          "id": "b5ef892d",
+          "kind": "multi-session",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "e831120c",
+          "kind": "multi-session",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "3a704032",
+          "kind": "multi-session",
+          "correct": false,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "gpt4_d84a3211",
+          "kind": "multi-session",
+          "correct": false,
+          "pairedCorrect": false,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "aae3761f",
+          "kind": "multi-session",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "gpt4_f2262a51",
+          "kind": "multi-session",
+          "correct": false,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "dd2973ad",
+          "kind": "multi-session",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "c4a1ceb8",
+          "kind": "multi-session",
+          "correct": false,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "gpt4_a56e767c",
+          "kind": "multi-session",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "6cb6f249",
+          "kind": "multi-session",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "46a3abf7",
+          "kind": "multi-session",
+          "correct": true,
+          "pairedCorrect": false,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "36b9f61e",
+          "kind": "multi-session",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "28dc39ac",
+          "kind": "multi-session",
+          "correct": false,
+          "pairedCorrect": false,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 0.6
+        },
+        {
+          "id": "gpt4_2f8be40d",
+          "kind": "multi-session",
+          "correct": false,
+          "pairedCorrect": false,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "2e6d26dc",
+          "kind": "multi-session",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "gpt4_15e38248",
+          "kind": "multi-session",
+          "correct": false,
+          "pairedCorrect": true,
+          "sessionRecall": 0.75,
+          "pairedSessionRecall": 0.75
+        },
+        {
+          "id": "88432d0a",
+          "kind": "multi-session",
+          "correct": false,
+          "pairedCorrect": false,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 0.75
+        },
+        {
+          "id": "gpt4_2655b836",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "gpt4_2487a7cb",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "gpt4_76048e76",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "gpt4_2312f94c",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "0bb5a684",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "08f4fc43",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "2c63a862",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "gpt4_385a5000",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "2a1811e2",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "bbf86515",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "gpt4_5dcc0aab",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "gpt4_0b2f1d21",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "f0853d11",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "gpt4_6ed717ea",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "gpt4_70e84552",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "a3838d2b",
+          "kind": "temporal-reasoning",
+          "correct": false,
+          "pairedCorrect": false,
+          "sessionRecall": 0.8333333333333334,
+          "pairedSessionRecall": 0.5
+        },
+        {
+          "id": "gpt4_93159ced",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "gpt4_2d58bcd6",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "gpt4_65aabe59",
+          "kind": "temporal-reasoning",
+          "correct": true,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        },
+        {
+          "id": "982b5123",
+          "kind": "temporal-reasoning",
+          "correct": false,
+          "pairedCorrect": true,
+          "sessionRecall": 1,
+          "pairedSessionRecall": 1
+        }
+      ]
+    },
+    "locomo": {
+      "sampleN": 1,
+      "exact": {
+        "n": 1,
+        "correct": 0,
+        "rate": 0,
+        "wilson95": {
+          "low": 0,
+          "high": 0.7934567085261071
+        }
+      },
+      "backendAblation": {
+        "secondary": "cortex-federation",
+        "paired": {
+          "leftOnly": 0,
+          "rightOnly": 0,
+          "pValue": 1
+        },
+        "secondaryMeanF1": 0,
+        "secondaryExact": {
+          "n": 1,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 0.7934567085261071
+          }
+        },
+        "secondaryMeanEvidenceRecall": 0
+      }
+    }
+  },
+  "usage": {
+    "schema": "operon.apiskill.chat/v1",
+    "provider": "deepseek",
+    "model": "deepseek-chat",
+    "requests": 167,
+    "retries": 0,
+    "rateLimited": 0,
+    "promptTokens": 364185,
+    "completionTokens": 13521,
+    "totalTokens": 377706,
+    "maxRequests": 800,
+    "maxTotalTokens": 3500000,
+    "remainingRequests": 633,
+    "remainingTokens": 3122294
+  }
+}
