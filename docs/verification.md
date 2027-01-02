@@ -2496,11 +2496,13 @@ container and scratch directory; engine/lifecycle/pull failures map to
 **Tests (TDD).** `packages/runtime/test/sandbox/request-env.test.ts` (5 cases:
 twelve-field closure, default `environment: null`, frozen key, ten malformed
 envelopes, top-level `env`/`cwd`/`environmentKey` refusal),
-`packages/runtime/test/sandbox/env-binding.test.ts` (9 cases: binding
+`packages/runtime/test/sandbox/env-binding.test.ts` (10 cases: binding
 normalization and constants, sixteen malformed field shapes, resolver
 missing/throw/key/digest/missing rules, `buildEnvVars` and
 `assertExecutableInside` matrices, registry `describe`, gateway refusals with
-zero provider calls, `executeEffect` `environmentKey` wiring),
+zero provider calls, `executeEffect` `environmentKey` wiring, and a source
+scan asserting the environment-bound sandbox path never reads or writes
+`process.env` while `ows-process.ts` never writes it),
 `packages/runtime/test/sandbox/container-provider.test.ts` (13 cases: option
 validation and `describe`; bound run spec mounts, capability drop, env mapping,
 scratch removal; conda/node/mixed layouts and default image; missing python
@@ -2517,8 +2519,8 @@ environment materialized through `createEnvironmentResolver` →
 with `E_SANDBOX_ENV_UNSUPPORTED`, rootfs provider round-trip, wrong digest
 `E_SANDBOX_ENV_MISMATCH`, missing key `E_SANDBOX_ENV_MISSING`) and the
 `RUN_REQUEST_FIELDS` closure updates in the other two E2E files. `npm run
-check`: 5,607 tests / 5,604 pass / 0 fail / 3 skipped (Round 329: 5,579 /
-5,576 / 0 / 3; +28 cases); every static gate (`check-language`,
+check`: 5,608 tests / 5,605 pass / 0 fail / 3 skipped (Round 329: 5,579 /
+5,576 / 0 / 3; +29 cases); every static gate (`check-language`,
 `check-imports`, `check-packages`, `check-install`, `check-runner-config`,
 `audit-wiring`, `audit-capabilities`, `audit-contracts`, `fuzz-surfaces`) is
 green. `npm run coverage` passes the 95% threshold on 422 source files on all

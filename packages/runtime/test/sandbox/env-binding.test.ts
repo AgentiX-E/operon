@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
   ENV_SYSTEM_PATH_ENTRIES, ENV_BINDING_LAYOUTS, ENV_BINDING_VARS,
   normalizeEnvBinding, resolveEnvBinding, buildEnvVars, assertExecutableInside,
@@ -262,4 +264,16 @@ test('an effect carrying environmentKey fills the request field and refuses malf
     assert.equal(rejected.code, EFFECT_ERRORS.E_EFFECT_INVALID);
   }
   assert.equal(seen.length, 2);
+});
+
+test('the environment-bound sandbox path never reads or writes process.env', () => {
+  const source = (relativePath: string): string =>
+    readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), 'utf8');
+  for (const file of ['env.ts', 'request.ts', 'registry.ts', 'gateway.ts', 'container-provider.ts']) {
+    assert.equal(/process\.env/.test(source(`../../src/sandbox/${file}`)), false, `${file} must not touch process.env`);
+  }
+  const write = /(?:process\.env(?:\.[\w$]+|\[[^\]]+\])?\s*=(?!=)|delete\s+process\.env|Object\.assign\(\s*process\.env)/;
+  assert.equal(write.test(source('../../src/agent/execute.ts')), false, 'execute.ts must not write process.env');
+  const ows = source('../../src/workflow/ows-process.ts');
+  assert.equal(write.test(ows), false, 'ows-process.ts may read process.env but never write it');
 });
