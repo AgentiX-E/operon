@@ -2713,3 +2713,10 @@ not change the product tree.
 **Fix (`scripts/coverage.mjs`).** The tests-failed branch now writes synchronously with `writeSync` to file descriptors 1/2: it prints the failure reason (`exit <status>` or `signal <name>`), the number of TAP lines, the last 400 TAP lines, the last 8,000 characters of runner stderr, and the final `tests failed; coverage gate aborted (<reason>)` line before exiting 1. The `run.error` branch also writes synchronously. This makes the failing test or signal visible on the next failure and distinguishes a killed child from an assertion failure. A local `npm run coverage` rerun after the change passes (458 source files; every dimension ≥ 95%; `EXIT 0`).
 
 **Gates.** `node --check scripts/coverage.mjs` passes; `npm run check` is unchanged (no product source or test changed); zero LLM spend (CNY 0); no new dependency; no npm release; `microglia` 3301924, `cortex` 6eb88b76 and `@agentix-e/db-stack` 3.3.0 unchanged.
+
+
+## Round 344 — Resilient Microsoft Edge installation in CI
+
+**CI failure (`53294849233`, `ci` on `c552cfce`).** The packages job failed before running any test at `Install Microsoft Edge`: `curl -fsSL https://packages.microsoft.com/keys/microsoft.asc` received HTTP 429, the pipe left an empty `/usr/share/keyrings/microsoft-edge.gpg`, and because the step ran without `pipefail` the failure was not caught until `apt-get update` rejected the unsigned Edge repository (`NO_PUBKEY EB3E94ADBE1229CF`, exit 100).
+
+**Fix (`.github/workflows/ci.yml`).** The step now sets `set -euo pipefail`, retries the key fetch with `curl --retry 8 --retry-all-errors --retry-delay 5 --retry-connrefused --max-time 60`, asserts that the keyring is non-empty before registering the apt source, and runs the same apt update/install. The workflow YAML parses and `node scripts/check-runner-config.mjs` passes. The earlier `ci` failure on `30abf5ec` (run `53292404909`, coverage step with truncated diagnostics) is addressed by the synchronous `writeSync` TAP-tail reporting added in Round 343; the fixed-tree CI result is recorded in the round gate.

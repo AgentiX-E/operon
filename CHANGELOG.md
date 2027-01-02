@@ -4,6 +4,14 @@ All notable changes to the Operon public packages are recorded here. The
 workspace stays on `0.1.0` until the first npm release; every entry below is
 already merged on `master` and verified by `npm run check`.
 
+## Round 344 — Resilient Microsoft Edge installation in CI
+
+- `.github/workflows/ci.yml` enables `pipefail` and retries the Microsoft key
+  fetch (`curl --retry 8 --retry-all-errors --retry-delay 5`) and refuses an
+  empty keyring before adding the Edge apt source; the unretried fetch hit
+  HTTP 429 and broke the packages job at `apt-get update` with
+  `NO_PUBKEY EB3E94ADBE1229CF`.
+
 ## Round 343 — Coverage gate failure diagnostics
 
 - `scripts/coverage.mjs` now writes the failing TAP tail (last 400 lines),
