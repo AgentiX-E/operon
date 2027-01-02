@@ -4,6 +4,42 @@ All notable changes to the Operon public packages are recorded here. The
 workspace stays on `0.1.0` until the first npm release; every entry below is
 already merged on `master` and verified by `npm run check`.
 
+## Round 350 — cascaded suffix folding, recall cap 32 and paired retrieval-depth ablation
+
+- `packages/specs` fixes the shared lexical ranker's English suffix fold:
+  `tokenizeMemoryText` applied only one suffix rule per token, so a plural
+  gerund stripped its `s` and stopped before `ing` (`wedding` folded to `wed`
+  while `weddings` folded to `wedding`). `foldEnglishStem` now applies the full
+  fold once and then re-folds only the verb/adverb suffixes (`ing`/`ed`/`ly`),
+  so every inflected form lands on one stem while plural forms never double
+  strip (`database` and `databases` both stay `databas`). New cases in
+  `packages/specs/test/memory-rank.test.ts` and the existing matrix tables pin
+  the behaviour.
+- `MEMORY_LIMITS.maxItems` is raised from 16 to 32 (default 8 unchanged) in
+  `packages/specs/src/index.ts`, so federation, cluster, node and runtime hosts
+  accept recall limits and erase id lists up to 32 entries. The memory-qa
+  harness accepts `--retrieval-limit` 1..32 and `docs/user-guide.md` records
+  the maximum 32. All host tests were updated and still pass.
+- Workflow pins are synced to cortex `8e748d6d` and microglia `93d2c9d1` in
+  `ci.yml`, `memory-qa.yml` and `bfcl-agentic.yml`; the linked builds pass
+  `scripts/cortex-memory-evidence.mjs` and `scripts/microglia-learning-evidence.mjs`
+  (zero LLM calls).
+- Authoritative five-category run (53326552173, `2efd810b`, cot reader,
+  limit 32, `reader_max_tokens` 512, deepseek-chat temperature 0, 246 requests
+  / 578,506 tokens) reads 108/120 = 0.90 (Wilson 95% 0.833-0.942):
+  single-session-user 17/20, single-session-assistant 20/20, multi-session
+  14/20 (0.70), knowledge-update 19/20, temporal-reasoning 19/20, abstention
+  19/20; mean session recall 0.99375. Paired against Round 349 (limit 16,
+  reader 256): leftOnly 2 / rightOnly 5, exact McNemar p=0.453.
+- Depth ablation on the 40-item weak slice at the same commit: limit 16 with
+  `reader_max_tokens` 512 reads 28/40 (multi-session 10/20, temporal 18/20) vs
+  limit 32 reading 33/40 (multi-session 14/20, temporal 19/20); leftOnly 0 /
+  rightOnly 5, exact McNemar p=0.0625. The reader budget alone (512 vs 256 at
+  limit 16) changed 29/40 to 28/40, so breadth is the active lever.
+- Evidence files: `benchmarks/evidence/memory-qa-five-categories-cot-limit32-deepseek-20270103.json`,
+  `memory-qa-cot-limit32-slice-deepseek-20270103.json`,
+  `memory-qa-cot-limit16-reader512-slice-deepseek-20270103.json`.
+
 ## Round 349 — memory-qa paired backend ablation, official judge/date protocol and cot reader
 
 - `benchmarks/memory-qa` adds a paired memory backend ablation

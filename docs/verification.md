@@ -2849,4 +2849,42 @@ The cortex arm uses the linked `@agentix-e/cortex-memory` `CortexSessionProvider
 
 Mean session recall 0.9924; judge audit 5/5, 0 invalid, 6 answerable abstentions, 1 unanswerable answered. Run-to-run agreement of the cot@16 slice between the slice run and the full run was 36/40, so single-item swings are noise. Remaining multi-session errors are mostly wrong counts caused by paraphrased evidence missing from the lexical top-16 (`acquire` vs `bought`), not abstention. Four ablation evidence files are in `benchmarks/evidence/`: `memory-qa-backend-ablation-deepseek-20270102.json`, `memory-qa-retrieval-hybrid-ablation-deepseek-20270102.json`, `memory-qa-reader-cot-ablation-deepseek-20270102.json`, `memory-qa-reader-cot-limit16-slice-deepseek-20270102.json`.
 
-**Gates.** `npm run check` 5,994 tests / 5,991 pass / 0 fail / 3 skipped; `npm run coverage` 458 source files at >=95% on all four dimensions (`benchmarks/memory-qa/src/scoring.ts` 100/100/100/100, `runner.ts` 100/100/99.19/100); `audit-e2e-registry` 70 entries / 8 protocols / 10 features / 8 layers / 15 tasks; `audit-contracts` 30 routes / 62 schema ids / 77 error vocabularies; `audit-capabilities` 0 unreachable / 0 unwired; `check-runner-config` passes at the 25-input limit. CI green on `94241ee8` (ci, Push, memory-qa) and `ae375ed3` (ci, Push, and the three dispatched memory-qa runs). No product package changed in this round; no new dependency; no npm release.
+**Gates.** `npm run check` 5,994 tests / 5,991 pass / 0 fail / 3 skipped; `npm run coverage` passes with 458 source files at >=95% on all four dimensions (`packages/specs/src/index.ts` 100/100/97.95/100); `npm run coverage` 458 source files at >=95% on all four dimensions (`benchmarks/memory-qa/src/scoring.ts` 100/100/100/100, `runner.ts` 100/100/99.19/100); `audit-e2e-registry` 70 entries / 8 protocols / 10 features / 8 layers / 15 tasks; `audit-contracts` 30 routes / 62 schema ids / 77 error vocabularies; `audit-capabilities` 0 unreachable / 0 unwired; `check-runner-config` passes at the 25-input limit. CI green on `94241ee8` (ci, Push, memory-qa) and `ae375ed3` (ci, Push, and the three dispatched memory-qa runs). No product package changed in this round; no new dependency; no npm release.
+
+## Round 350 — memory-qa: recall cap 32, cascaded suffix fold and paired retrieval-depth ablation
+
+**Product lexical ranker defect fixed.** `tokenizeMemoryText` applied one suffix rule per token, so a plural gerund stripped its `s` and stopped before `ing`: `wedding` folded to `wed`, while `weddings` folded only to `wedding`, so a query for one never matched the other (offline replay of the round-349 errors showed how much this mattered: the `gpt4_2f8be40d` wedding item had 15 of 51 entries with any query term before and 34 after). `foldEnglishStem` now applies the full fold once and then re-folds only the verb/adverb suffixes (`ing`/`ed`/`ly`), so inflected forms agree while plural stripping never cascades into a second plural strip (`database` and `databases` both stay `databas`). New cases in `packages/specs/test/memory-rank.test.ts` and the matrix/user-story tokenization tables pin the behaviour.
+
+**Recall cap raised to 32.** `MEMORY_LIMITS.maxItems` moves from 16 to 32 (default 8 unchanged) in `packages/specs/src/index.ts`; the federation, cluster, node and runtime hosts accept recall limits and erase id lists up to 32 entries, the memory-qa harness accepts `--retrieval-limit` 1..32 and `docs/user-guide.md` records the maximum 32. Host, contract and story tests were updated together; no product behaviour other than the breadth ceiling changed.
+
+**Upstream pins.** The workflow pins move to cortex `8e748d6d` and microglia `93d2c9d1` in `ci.yml`, `memory-qa.yml` and `bfcl-agentic.yml`. The locally linked builds were synced to those commits and pass `scripts/cortex-memory-evidence.mjs` (node/cluster/federation/browser hosts) and `scripts/microglia-learning-evidence.mjs` (zero LLM calls, 7 recorded kinds, 6 hook nodes, scenarios m1-m4).
+
+**Depth ablation (GitHub runner, `deepseek-chat`, temperature 0, cot reader, 40-item weak slice = 20 multi-session + 20 temporal-reasoning).**
+
+| Run | Commit | Setting | Overall | multi-session | temporal-reasoning | Paired test |
+| --- | --- | --- | --- | --- | --- | --- |
+| 53326264102 | `2eef0084` | limit 32, reader 512 | 33/40 (0.825) | 14/20 | 19/20 | — |
+| 53326851100 | `2efd810b` | limit 16, reader 512 | 28/40 (0.70) | 10/20 | 18/20 | vs limit 32: leftOnly 0 / rightOnly 5, exact McNemar p=0.0625 |
+| 53326552173 (`2efd810b`) 40-item subset | `2efd810b` | limit 32, reader 512 | 33/40 (0.825) | 14/20 | 19/20 | matches the slice run, so narrowing the fold cascade changed nothing on this slice |
+
+The reader budget alone is not the lever: raising `reader_max_tokens` 256 -> 512 at limit 16 read 28/40 against Round 349's 29/40 at reader 256. Raising breadth 16 -> 32 is: five items gained and none lost. Truncated chain-of-note outputs disappear at 512 (longest prediction 1,537 chars); what remains is evidence outside the retrieved set, not clipped reasoning.
+
+**Authoritative five-category reading (run 53326552173, `2efd810b`, cot reader, limit 32, reader 512; 246 requests / 578,506 tokens — 563,519 prompt, 14,987 completion; evidence `benchmarks/evidence/memory-qa-five-categories-cot-limit32-deepseek-20270103.json`).**
+
+| Slice | n | Correct | Rate |
+| --- | --- | --- | --- |
+| LongMemEval overall | 120 | 108 | 0.90 (Wilson 95% 0.833-0.942) |
+| single-session-user | 20 | 17 | 0.85 |
+| single-session-assistant | 20 | 20 | 1.0 |
+| multi-session | 20 | 14 | 0.70 |
+| knowledge-update | 20 | 19 | 0.95 |
+| temporal-reasoning | 20 | 19 | 0.95 |
+| abstention | 20 | 19 | 0.95 |
+
+Mean session recall 0.99375. Paired against the Round 349 limit-16/reader-256 run (105/120): leftOnly 2, rightOnly 5, exact McNemar p=0.453; the weak slice is stable at 33/40 across the two commits. Token cost rose 35% (428,824 -> 578,506) for +3 net items.
+
+**Remaining error classes (offline replay).** Six multi-session counting items (`0a995998`, `gpt4_d84a3211`, `gpt4_f2262a51`, `46a3abf7`, `gpt4_15e38248`, `88432d0a`), three single-session-user items (`51a45a95`, `58ef2f1c`, `af8d2e46`), `852ce960` (knowledge-update), `a3838d2b` (temporal-reasoning) and `031748ae_abs` (abstention). Two mechanisms recur: evidence turns still below rank 32 (`gpt4_d84a3211` price turns at ranks 51/53 of 62; `0a995998` and `88432d0a` spread over 43 and 63 entries), and zero-score dropout in the lexical ranker (`gpt4_f2262a51` has only 13 of 48 entries with any query term; `51a45a95` only 7 of 14, with the `Target` turn carrying no query term so BM25 omits it). Those are the round-351 targets: wider/filled recall or session-coherent breadth, and a provider-agnostic query-expansion or rewrite step.
+
+**Gates.** `npm run check` 5,994 tests / 5,991 pass / 0 fail / 3 skipped; `audit-contracts` 30 routes / 62 schema ids / 77 error vocabularies; `audit-capabilities` 0 unreachable / 0 unwired; `audit-e2e-registry` 70 entries / 8 protocols / 10 features / 8 layers / 15 tasks; `check-runner-config` passes at the 25-input limit; input-surface fuzz 0 failures. CI and user-stories-e2e green on `2efd810b`. No new dependency; no npm release.
+
+**Still open after this round.** A MemoProBench-style balanced window set with strict accuracy, p-value and FTR; a dedicated decision-point PWR protocol; the 12-adapter real offline install matrix including conda/micromamba, 50-round concurrent isolation and quadrant D; `microsoft/RESOURCE2SKILL` corpus sampling (>=10 per resource kind) plus a downstream task score; a public-corpus Skill2Skills hit@1 and SkillOpt held-out trace optimisation; the competitor official suites beyond the 30-item SkillLens BFCL slice; a non-dry-run model release; a MemoryAgentBench harness run; section 6.4.5 credential-literal wording; section 6.4.6 honest-boundary declarations; the LoCoMo new-protocol rerun. `AgentiX-E/operon-docs#14` stays open until these close.
