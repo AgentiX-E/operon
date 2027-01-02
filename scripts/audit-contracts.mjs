@@ -232,7 +232,7 @@ const openapi = read(openapiFile);
   let currentPath = null;
   let currentMethod = null;
   const methodLine = /^    (get|post|put|patch|delete|head|options):\s*$/;
-  const pathLine = /^  (\/[^\s:]*):\s*$/;
+  const pathLine = /^  (\/\S*):\s*$/;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (/^paths:\s*$/.test(line)) { inPaths = true; continue; }

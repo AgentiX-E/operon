@@ -4,6 +4,28 @@ All notable changes to the Operon public packages are recorded here. The
 workspace stays on `0.1.0` until the first npm release; every entry below is
 already merged on `master` and verified by `npm run check`.
 
+## Round 339 — Node skills plane, skills HTTP routes and job operations
+
+- `node`: `skills-plane.ts` exports `NODE_SKILLS_PLANE_DEFAULTS`,
+  `NODE_SKILLS_ENV`, `createNodeSkillsPlane` and
+  `createNodeSkillsPlaneFromEnv` over the Resource2Skill/Skill2Skills
+  assemblies and runtime skill tools, with closed option validation, injected
+  provider seams, default approval/lift propagation for document imports,
+  deterministic offline behaviour and a closed `E_NODE_SKILLS_*` failure
+  vocabulary.
+- `node/http.ts`: `NODE_SKILLS_PATHS`, eight new routes (resources import,
+  validate, optimize, extend, document import, wiki search, vision annotate,
+  model select), unified `{ ok, result }` envelopes, 400/405/501/502 mapping
+  and 19 total `NODE_HTTP_ROUTES`.
+- `bin/operon-node`: eight skills/vision/model job operations and `--serve`
+  plane assembly from `OPERON_MODEL_*` / `OPERON_SKILLS_*` with exit 2 on
+  half configuration.
+- `docs/operon.openapi.yaml`: documents all eight node routes; the contract
+  audit now accepts colon-containing OpenAPI path keys. `scripts/check-imports.mjs`
+  registers the new node exports.
+- `specs`/`runtime`/`browser`: no source change; skills surfaces reuse the
+  existing resource, skill2skills, vision and model-selection contracts.
+
 ## 0.1.0 — unreleased
 
 ### Release readiness

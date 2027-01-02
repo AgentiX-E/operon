@@ -31,7 +31,7 @@ export { createNodeStorage } from './storage.js';
 export { CLOCKS, SANDBOX_TIERS, validateStoragePort, createAssembly } from './assembly.js';
 export {
   NODE_HTTP_DEFAULTS, NODE_HTTP_ROUTES, NODE_MEMORY_PATHS, NODE_PROACTIVE_PATHS, NODE_SESSION_PATHS,
-  createNodeServer,
+  NODE_SKILLS_PATHS, createNodeServer,
 } from './http.js';
 export {
   NODE_SESSION_DEFAULTS, nodeSessionTurnRequestInvalid, nodeSessionRecallRequestInvalid,
@@ -211,6 +211,14 @@ export {
   MODEL_ADVISOR_DEFAULTS,
 } from './assembly/model-advisor.js';
 export type { OpenAICompatibleModelAdvisorOptions } from './assembly/model-advisor.js';
+
+export {
+  NODE_SKILLS_PLANE_DEFAULTS, NODE_SKILLS_ENV, createNodeSkillsPlane, createNodeSkillsPlaneFromEnv,
+} from './skills-plane.js';
+export type {
+  NodeSkillsFetch, NodeSkillsFetchResponse, NodeSkillsPlane, NodeSkillsPlaneEnvDeps,
+  NodeSkillsPlaneOptions, NodeSkillsVisionResult, NodeSkillsWikiHit, NodeSkillsWikiSearch,
+} from './skills-plane.js';
 
 export {
   ModelStoreError, createFileModelCache, loadModelDescriptors, verifyModelCache, modelStoreSha256,

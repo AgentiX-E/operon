@@ -144,6 +144,9 @@ test('node server validates its storage port, body limit, TLS material and optio
     'POST /node/memory/recall', 'POST /node/memory/propose', 'POST /node/memory/tickets',
     'POST /node/proactive/consult', 'POST /node/proactive/spoken',
     'POST /node/session/turn', 'POST /node/session/recall', 'GET /node/session/summary',
+    'POST /node/skills/resources:import', 'POST /node/skills/validate', 'POST /node/skills/optimize',
+    'POST /node/skills/extend', 'POST /node/skills/documents:import', 'GET /node/skills/wiki',
+    'POST /node/vision/annotate', 'POST /node/models/select',
   ]);
   assert.deepEqual(NODE_MEMORY_PATHS, {
     recall: '/node/memory/recall', propose: '/node/memory/propose', tickets: '/node/memory/tickets',

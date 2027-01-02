@@ -10,6 +10,11 @@
 //   { "op": "append", "file"?: path, "body": ..., "epoch"?: 0,
 //     "expectedPosition"?: null | position, "idempotency"?: { key, scope } }
 //   { "op": "position", "file"?: path }
+//   Skills operations (each body matches the matching HTTP route body, minus
+//   `op`): `skills-import`, `skills-validate`, `skills-optimize`,
+//   `skills-extend`, `skills-import-document`, `skills-search`,
+//   `vision-annotate`, `model-select`. They build the skills plane from the
+//   `OPERON_MODEL_*` and `OPERON_SKILLS_*` environment.
 // 2. Standing server (first argument `--serve`):
 //      operon-node --serve [--host H] [--port N] [--config FILE]
 //                  [--shutdown-timeout-ms MS] [--file PATH]
@@ -19,7 +24,9 @@
 //    line each; SIGTERM/SIGINT drain with a bounded window. When
 //    `OPERON_MODELS_DIR` names a descriptor directory, the same listener mounts
 //    the same-origin model proxy at `GET /node/models/<sha256>` and reads its
-//    single upstream credential from `OPERON_MODEL_UPSTREAM_TOKEN`.
+//    single upstream credential from `OPERON_MODEL_UPSTREAM_TOKEN`. The skills
+//    routes are served by the plane built from the `OPERON_MODEL_*` /
+//    `OPERON_SKILLS_*` environment; a half model configuration exits 2.
 // 3. Model setup (first argument `models`):
 //      operon-node models list|verify|setup [--model ID] [--models-dir DIR]
 //                  [--cache-dir DIR] [--proxy-url URL] [--proxy-username USER]
@@ -40,8 +47,20 @@ import {
   loadServeConfig, loadTlsMaterial, parseServeArgs, resolveServeOptions, startServe,
 } from '../dist/serve.js';
 import { runModelsCommand } from '../dist/models-cli.js';
+import { createNodeSkillsPlaneFromEnv } from '../dist/skills-plane.js';
 import { createModelProxy } from '../dist/model-proxy.js';
 import { loadModelDescriptors } from '../dist/model-store.js';
+
+const SKILLS_OPS = new Map([
+  ['skills-import', 'importResource'],
+  ['skills-validate', 'validateSkill'],
+  ['skills-optimize', 'optimizeSkill'],
+  ['skills-extend', 'extendSkill'],
+  ['skills-import-document', 'importSkillDocument'],
+  ['skills-search', 'searchWiki'],
+  ['vision-annotate', 'annotateVision'],
+  ['model-select', 'selectModel'],
+]);
 
 const output = (value, code) => {
   process.stdout.write(`${JSON.stringify(value)}\n`);
@@ -85,10 +104,11 @@ async function serve(args) {
         token: process.env.OPERON_MODEL_UPSTREAM_TOKEN,
       });
     }
+    const skills = createNodeSkillsPlaneFromEnv(process.env);
     phase = 'serve';
     const storage = createNodeStorage({ file: options.file });
     const server = createNodeServer({
-      storage, host: options.host, port: options.port, tls, cors: options.cors,
+      storage, host: options.host, port: options.port, tls, cors: options.cors, skills,
       ...(models === null ? {} : { models }),
     });
     const running = await startServe({ service: 'node', server, options });
@@ -153,6 +173,14 @@ async function run(input) {
     if (op === 'position') {
       const storage = createNodeStorage({ file: input.file ?? null });
       output({ ok: true, storage: await storage.position() }, 0);
+      return;
+    }
+    if (SKILLS_OPS.has(op)) {
+      const plane = createNodeSkillsPlaneFromEnv(process.env);
+      const body = { ...input };
+      delete body.op;
+      const result = await plane[SKILLS_OPS.get(op)](body);
+      output({ ok: true, result }, 0);
       return;
     }
     invalid(`unknown op ${JSON.stringify(op)}`);

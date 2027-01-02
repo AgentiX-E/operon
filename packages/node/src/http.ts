@@ -30,6 +30,7 @@ import { nodeSessionRecallRequestInvalid, nodeSessionTurnRequestInvalid } from '
 import type { NodeSessionHost } from './session.js';
 import type { NodeHttpServer, NodeTlsMaterial } from './types.js';
 import type { NodeModelProxy } from './model-proxy.js';
+import type { NodeSkillsPlane } from './skills-plane.js';
 
 export const NODE_HTTP_DEFAULTS = Object.freeze({
   host: '127.0.0.1',
@@ -54,11 +55,25 @@ export const NODE_SESSION_PATHS = Object.freeze({
   summary: '/node/session/summary',
 });
 
+export const NODE_SKILLS_PATHS = Object.freeze({
+  importResource: '/node/skills/resources:import',
+  validate: '/node/skills/validate',
+  optimize: '/node/skills/optimize',
+  extend: '/node/skills/extend',
+  importDocument: '/node/skills/documents:import',
+  wiki: '/node/skills/wiki',
+  annotateVision: '/node/vision/annotate',
+  selectModel: '/node/models/select',
+});
+
 export const NODE_HTTP_ROUTES = Object.freeze([
   'GET /node/position', 'POST /node/append', 'POST /node/agent/delegate',
   'POST /node/memory/recall', 'POST /node/memory/propose', 'POST /node/memory/tickets',
   'POST /node/proactive/consult', 'POST /node/proactive/spoken',
   'POST /node/session/turn', 'POST /node/session/recall', 'GET /node/session/summary',
+  'POST /node/skills/resources:import', 'POST /node/skills/validate', 'POST /node/skills/optimize',
+  'POST /node/skills/extend', 'POST /node/skills/documents:import', 'GET /node/skills/wiki',
+  'POST /node/vision/annotate', 'POST /node/models/select',
 ]);
 
 const DELEGATE_PATH = '/node/agent/delegate';
@@ -85,6 +100,8 @@ interface NodeServerOptions {
   readonly proactive?: unknown;
   /** The host's session surface, mounted under /node/session/*. */
   readonly session?: unknown;
+  /** Skills plane, mounted under /node/skills/*, /node/vision/annotate and /node/models/select. */
+  readonly skills?: unknown;
   /** Same-origin model asset proxy, mounted at GET /node/models/<sha256>. */
   readonly models?: unknown;
   /** Opt-in cross-origin read policy; absent means no CORS header at all. */
@@ -105,6 +122,14 @@ const isSessionHost = (value: unknown): value is NodeSessionHost => isObject(val
 
 const isModelProxy = (value: unknown): value is NodeModelProxy => isObject(value)
   && typeof (value as Partial<NodeModelProxy>).handle === 'function';
+
+const SKILLS_METHODS = [
+  'importResource', 'validateSkill', 'optimizeSkill', 'extendSkill', 'importSkillDocument',
+  'searchWiki', 'annotateVision', 'selectModel',
+] as const;
+
+const isSkillsPlane = (value: unknown): value is NodeSkillsPlane => isObject(value)
+  && SKILLS_METHODS.every((name) => typeof (value as Record<string, unknown>)[name] === 'function');
 
 const MODEL_PATH_PREFIX = '/node/models/';
 const MODEL_SHA = /^[0-9a-f]{64}$/;
@@ -198,6 +223,9 @@ const STATUS: Readonly<Record<string, number>> = Object.freeze({
   [NODE_ERRORS.SESSION_UNWIRED]: 501,
   [NODE_ERRORS.SESSION_INPUT]: 400,
   [NODE_ERRORS.SESSION_FAILED]: 502,
+  [NODE_ERRORS.SKILLS_UNWIRED]: 501,
+  [NODE_ERRORS.SKILLS_INPUT]: 400,
+  [NODE_ERRORS.SKILLS_FAILED]: 502,
 });
 
 function tlsMaterial(tls: unknown): NodeTlsMaterial | null {
@@ -242,10 +270,83 @@ const headerString = (value: string | string[] | undefined): string | undefined 
   typeof value === 'string' ? value : Array.isArray(value) ? value.join(', ') : undefined
 );
 
+const SKILLS_ROUTE_METHODS = new Map<string, { readonly method: 'GET' | 'POST'; readonly name: keyof NodeSkillsPlane }>([
+  [NODE_SKILLS_PATHS.importResource, { method: 'POST', name: 'importResource' }],
+  [NODE_SKILLS_PATHS.validate, { method: 'POST', name: 'validateSkill' }],
+  [NODE_SKILLS_PATHS.optimize, { method: 'POST', name: 'optimizeSkill' }],
+  [NODE_SKILLS_PATHS.extend, { method: 'POST', name: 'extendSkill' }],
+  [NODE_SKILLS_PATHS.importDocument, { method: 'POST', name: 'importSkillDocument' }],
+  [NODE_SKILLS_PATHS.wiki, { method: 'GET', name: 'searchWiki' }],
+  [NODE_SKILLS_PATHS.annotateVision, { method: 'POST', name: 'annotateVision' }],
+  [NODE_SKILLS_PATHS.selectModel, { method: 'POST', name: 'selectModel' }],
+]);
+
+async function invokeSkills(
+  skills: NodeSkillsPlane, name: keyof NodeSkillsPlane, input: unknown,
+): Promise<unknown> {
+  try {
+    const method = skills[name] as (argument: unknown) => unknown;
+    return await method(input);
+  } catch (error) {
+    const code = isObject(error) && typeof error.code === 'string' ? error.code : '';
+    const message = error instanceof Error ? error.message : String(error);
+    if (code === NODE_ERRORS.SKILLS_INPUT || code === NODE_ERRORS.SKILLS_UNWIRED
+      || code === NODE_ERRORS.SKILLS_FAILED) {
+      throw error;
+    }
+    throw new NodeError(NODE_ERRORS.SKILLS_FAILED, `${code.length > 0 ? code : NODE_ERRORS.INTERNAL}: ${message}`);
+  }
+}
+
+async function handleSkills(
+  req: IncomingMessage, res: ServerResponse, path: string, skills: NodeSkillsPlane | null,
+  maxBodyBytes: number,
+): Promise<boolean> {
+  const route = SKILLS_ROUTE_METHODS.get(path);
+  if (route === undefined) return false;
+  if (req.method !== route.method) {
+    refuse(res, 405, NODE_ERRORS.METHOD_NOT_ALLOWED,
+      route.method === 'GET' ? 'skills wiki only accepts GET' : 'skills routes only accept POST');
+    return true;
+  }
+  if (skills === null) {
+    refuse(res, 501, NODE_ERRORS.SKILLS_UNWIRED, 'no skills plane is wired');
+    return true;
+  }
+  if (route.method === 'GET') {
+    const query = new URL(req.url ?? '', 'http://node.invalid').searchParams;
+    const rawTopK = query.get('topK');
+    const topK = rawTopK === null || rawTopK === ''
+      ? undefined
+      : (/^\d+$/.test(rawTopK) ? Number(rawTopK) : rawTopK);
+    const input = topK === undefined
+      ? { q: query.get('q') ?? '' }
+      : { q: query.get('q') ?? '', topK };
+    const result = await invokeSkills(skills, route.name, input);
+    send(res, 200, { ok: true, result });
+    return true;
+  }
+  const raw = await readBody(req, maxBodyBytes);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    refuse(res, 400, NODE_ERRORS.SKILLS_INPUT, 'skills body is not valid JSON');
+    return true;
+  }
+  if (!isObject(parsed)) {
+    refuse(res, 400, NODE_ERRORS.SKILLS_INPUT, 'skills body must be a JSON object');
+    return true;
+  }
+  const result = await invokeSkills(skills, route.name, parsed);
+  send(res, 200, { ok: true, result });
+  return true;
+}
+
 export function createNodeServer({
   storage, host = NODE_HTTP_DEFAULTS.host, port = NODE_HTTP_DEFAULTS.port, tls = null,
   maxBodyBytes = NODE_HTTP_DEFAULTS.maxBodyBytes, agentDelegate = null, memory = null, proactive = null, session = null,
-  models = null, cors,
+  skills = null, models = null, cors,
 }: NodeServerOptions = {}): NodeHttpServer {
   if (!isStorage(storage)) {
     throw new TypeError('node server requires a storage with position() and append()');
@@ -265,6 +366,9 @@ export function createNodeServer({
   if (session !== null && !isSessionHost(session)) {
     throw configError('session provides turn, recall and summary');
   }
+  if (skills !== null && !isSkillsPlane(skills)) {
+    throw configError('skills provides importResource, validateSkill, optimizeSkill, extendSkill, importSkillDocument, searchWiki, annotateVision and selectModel');
+  }
   if (models !== null && !isModelProxy(models)) {
     throw configError('models provides handle(sha256, options)');
   }
@@ -273,6 +377,7 @@ export function createNodeServer({
   const memoryHost: NodeMemoryHost | null = memory === null ? null : memory as NodeMemoryHost;
   const proactiveAuthority: NodeProactiveAuthority | null = proactive === null ? null : proactive as NodeProactiveAuthority;
   const sessionHost: NodeSessionHost | null = session === null ? null : session as NodeSessionHost;
+  const skillsPlane: NodeSkillsPlane | null = skills === null ? null : skills as NodeSkillsPlane;
   const modelProxy: NodeModelProxy | null = models === null ? null : models as NodeModelProxy;
   const secure = tlsMaterial(tls);
   const listener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -520,6 +625,7 @@ export function createNodeServer({
           return;
         }
       }
+      if (await handleSkills(req, res, path, skillsPlane, maxBodyBytes)) return;
       if (path.startsWith(MODEL_PATH_PREFIX)) {
         if (req.method !== 'GET') {
           refuse(res, 405, NODE_ERRORS.METHOD_NOT_ALLOWED, 'model assets only accept GET');

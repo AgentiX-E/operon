@@ -6599,6 +6599,205 @@ paths:
         '400': { $ref: '#/components/responses/Invalid' }
         '501': { $ref: '#/components/responses/Invalid' }
         '502': { $ref: '#/components/responses/Conflict' }
+  /node/skills/resources:import:
+    post:
+      tags: [host]
+      operationId: postNodeSkillsResourcesImport
+      summary: Import a resource through the node skills plane
+      description: |
+        Runs the Resource2Skill pipeline over an article, repository, video,
+        artifact or API resource. A node without a skills plane answers 501
+        `E_NODE_SKILLS_UNWIRED`; a malformed body answers 400
+        `E_NODE_SKILLS_INPUT`; engine failures answer 502
+        `E_NODE_SKILLS_FAILED`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: The import result envelope `{ ok, result }`.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '405': { $ref: '#/components/responses/Conflict' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/skills/validate:
+    post:
+      tags: [host]
+      operationId: postNodeSkillsValidate
+      summary: Validate a skill document and its extra files
+      description: |
+        Answers `{ ok, result }` with the runtime skill validation, including
+        syntax diagnostics from the host code check. A node without a skills
+        plane answers 501 `E_NODE_SKILLS_UNWIRED`; malformed input answers 400
+        `E_NODE_SKILLS_INPUT`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: The validation result envelope `{ ok, result }`.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '405': { $ref: '#/components/responses/Conflict' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/skills/optimize:
+    post:
+      tags: [host]
+      operationId: postNodeSkillsOptimize
+      summary: Deterministically optimize a skill document with optional rewrite
+      description: |
+        Answers `{ ok, result }` with the optimized document and whether a
+        rewrite ran. A node without a skills plane answers 501
+        `E_NODE_SKILLS_UNWIRED`; malformed input answers 400
+        `E_NODE_SKILLS_INPUT`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: The optimize result envelope `{ ok, result }`.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '405': { $ref: '#/components/responses/Conflict' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/skills/extend:
+    post:
+      tags: [host]
+      operationId: postNodeSkillsExtend
+      summary: Extend a skill document from a natural-language instruction
+      description: |
+        Answers `{ ok, result }` with the extended document. A node without a
+        skills plane answers 501 `E_NODE_SKILLS_UNWIRED`; malformed input
+        answers 400 `E_NODE_SKILLS_INPUT`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: The extend result envelope `{ ok, result }`.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '405': { $ref: '#/components/responses/Conflict' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/skills/documents:import:
+    post:
+      tags: [host]
+      operationId: postNodeSkillsDocumentsImport
+      summary: Import a skill document through the nine audited stages
+      description: |
+        Materializes the document and its extra files into a temporary skill
+        directory, validates it and walks the audited import stages. A node
+        without a skills plane answers 501 `E_NODE_SKILLS_UNWIRED`; malformed
+        input answers 400 `E_NODE_SKILLS_INPUT`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: The import result envelope `{ ok, result }`.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '405': { $ref: '#/components/responses/Conflict' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/skills/wiki:
+    get:
+      tags: [host]
+      operationId: getNodeSkillsWiki
+      summary: Search the node skill wiki
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: topK
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50 }
+      responses:
+        '200':
+          description: The wiki search envelope `{ ok, result }`.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '405': { $ref: '#/components/responses/Conflict' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/vision/annotate:
+    post:
+      tags: [host]
+      operationId: postNodeVisionAnnotate
+      summary: Annotate an image through the node vision providers
+      description: |
+        Answers `{ ok, result }` with the annotation, provider id, status and
+        fallback reason; a node without a vision provider answers an absent
+        result rather than failing. A node without a skills plane answers 501
+        `E_NODE_SKILLS_UNWIRED`; malformed input answers 400
+        `E_NODE_SKILLS_INPUT`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: The vision annotation envelope `{ ok, result }`.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '405': { $ref: '#/components/responses/Conflict' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/models/select:
+    post:
+      tags: [host]
+      operationId: postNodeModelsSelect
+      summary: Select a model candidate for a request kind
+      description: |
+        Accepts a model selection request directly or wrapped as `{ select }`.
+        A node without a skills plane answers 501 `E_NODE_SKILLS_UNWIRED`;
+        malformed input answers 400 `E_NODE_SKILLS_INPUT`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: The model selection envelope `{ ok, result }`.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '405': { $ref: '#/components/responses/Conflict' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
 components:
   securitySchemes:
     bearerAuth:

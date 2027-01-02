@@ -91,7 +91,10 @@ test('createNodeServer validates the storage port, body limit and TLS material',
   assert.deepEqual(NODE_HTTP_ROUTES, ['GET /node/position', 'POST /node/append', 'POST /node/agent/delegate',
     'POST /node/memory/recall', 'POST /node/memory/propose', 'POST /node/memory/tickets',
     'POST /node/proactive/consult', 'POST /node/proactive/spoken',
-    'POST /node/session/turn', 'POST /node/session/recall', 'GET /node/session/summary']);
+    'POST /node/session/turn', 'POST /node/session/recall', 'GET /node/session/summary',
+    'POST /node/skills/resources:import', 'POST /node/skills/validate', 'POST /node/skills/optimize',
+    'POST /node/skills/extend', 'POST /node/skills/documents:import', 'GET /node/skills/wiki',
+    'POST /node/vision/annotate', 'POST /node/models/select']);
   const storage = createNodeStorage();
   assert.throws(() => createNodeServer(), TypeError);
   assert.throws(() => createNodeServer({ storage: null } as unknown as Parameters<typeof createNodeServer>[0]), TypeError);
