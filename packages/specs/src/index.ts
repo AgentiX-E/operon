@@ -2665,6 +2665,7 @@ export const BROWSER_ERRORS = Object.freeze({
   AGENT_CONFIG: 'E_BROWSER_AGENT_CONFIG',
   AGENT_TRANSPORT: 'E_BROWSER_AGENT_TRANSPORT',
   MEMORY_TRANSPORT: 'E_BROWSER_MEMORY_TRANSPORT',
+  VISION_CONFIG: 'E_BROWSER_VISION_CONFIG',
 } as const);
 
 export type BrowserActionKind = (typeof BROWSER_ACTIONS)[number];
@@ -6272,4 +6273,625 @@ export function normalizeProactiveDecision(input: unknown): ProactiveDecision {
     normalized.message = clipCodePoints(specText(record.message, 'proactive decision message', 2000, true), 2000);
   }
   return Object.freeze(normalized);
+}
+
+// ── Vision text contract and dynamic model selection ─────────────────────
+// Contracts `operon.vision.text/1`, `operon.vision.annotation/1` and
+// `operon.model.select/1`. Pure shapes: normalizers reject malformed input
+// with TypeError and return deep-frozen values.
+
+export const VISION_TEXT_CONTRACT = 'operon.vision.text/1' as const;
+export const VISION_ANNOTATION_SCHEMA = 'operon.vision.annotation/1' as const;
+export const MODEL_SELECT_SCHEMA = 'operon.model.select/1' as const;
+
+export const VISION_CAPABILITIES = Object.freeze([
+  'caption', 'ocr', 'labels', 'regions', 'grounding',
+] as const);
+export const VISION_LIMITS = Object.freeze({
+  providerIdChars: 128,
+  captionChars: 4096,
+  ocrItems: 256,
+  ocrTextChars: 900,
+  labels: 64,
+  labelChars: 128,
+  regions: 128,
+  maxFrames: 64,
+  maxTokens: 4096,
+  localeChars: 32,
+  urlChars: 2048,
+  pathChars: 1024,
+  mediaTypeChars: 64,
+  maxImageBytes: 67108864,
+} as const);
+export const VISION_PROVIDER_ERRORS = Object.freeze({
+  CONFIG: 'E_VISION_PROVIDER_CONFIG',
+  DUPLICATE: 'E_VISION_PROVIDER_DUPLICATE',
+  SHAPE: 'E_VISION_PROVIDER_SHAPE',
+  FAILED: 'E_VISION_PROVIDER_FAILED',
+} as const);
+
+export type VisionCapability = (typeof VISION_CAPABILITIES)[number];
+
+export interface VisionBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface VisionOcrItem {
+  readonly text: string;
+  readonly box?: VisionBox;
+}
+
+export interface VisionRegion {
+  readonly label: string;
+  readonly box: VisionBox;
+}
+
+export interface VisionAnnotation {
+  readonly schema: typeof VISION_ANNOTATION_SCHEMA;
+  readonly providerId: string;
+  readonly capabilities: readonly VisionCapability[];
+  readonly caption?: string;
+  readonly ocr?: readonly VisionOcrItem[];
+  readonly labels?: readonly string[];
+  readonly regions?: readonly VisionRegion[];
+  readonly grounding?: readonly VisionRegion[];
+  readonly confidence?: number;
+}
+
+export interface VisionImageSource {
+  readonly path?: string;
+  readonly url?: string;
+  readonly bytes?: Uint8Array;
+}
+
+export interface VisionImageInput {
+  readonly kind: 'image';
+  readonly source: VisionImageSource;
+  readonly mediaType?: string;
+}
+
+export interface VisionFramesInput {
+  readonly kind: 'frames';
+  readonly frames: readonly VisionImageInput[];
+  readonly timestamps?: readonly number[];
+}
+
+export type VisionInput = VisionImageInput | VisionFramesInput;
+
+export interface VisionRequest {
+  readonly tasks: readonly VisionCapability[];
+  readonly maxTokens?: number;
+  readonly locale?: string;
+}
+
+export const MODEL_SELECTION_KINDS = Object.freeze(['vision', 'distill', 'rewrite'] as const);
+export const MODEL_SELECTION_SOURCES = Object.freeze(['heuristic', 'llm'] as const);
+export const MODEL_SELECTION_LIMITS = Object.freeze({
+  maxCandidates: 32,
+  hardMaxCandidates: 64,
+  idChars: 128,
+  capabilityChars: 64,
+  maxCapabilities: 16,
+  maxFeatures: 64,
+  featureKeyChars: 64,
+  featureValueChars: 512,
+  reasonChars: 512,
+  fallbackChars: 200,
+} as const);
+export const MODEL_SELECT_ERRORS = Object.freeze({
+  REQUEST: 'E_MODEL_SELECT_REQUEST',
+} as const);
+export const MODEL_ADVISOR_ERRORS = Object.freeze({
+  ADVISOR: 'E_MODEL_SELECT_ADVISOR',
+} as const);
+
+export type ModelSelectionKind = (typeof MODEL_SELECTION_KINDS)[number];
+export type ModelSelectionSource = (typeof MODEL_SELECTION_SOURCES)[number];
+
+export interface ModelCandidate {
+  readonly id: string;
+  readonly modelId: string;
+  readonly available: boolean;
+  readonly costTier: number;
+  readonly qualityTier: number;
+  readonly latencyMs: number;
+  readonly capabilities: readonly string[];
+  readonly remote: boolean;
+}
+
+export interface ModelConstraints {
+  readonly offline?: boolean;
+  readonly maxLatencyMs?: number;
+  readonly minQualityTier?: number;
+  readonly maxCostTier?: number;
+  readonly requiredCapabilities?: readonly string[];
+  readonly needOcr?: boolean;
+  readonly needCaption?: boolean;
+  readonly maxCandidates?: number;
+}
+
+export interface ModelFeatureValue { readonly value: string | number | boolean }
+export type ModelFeatures = Readonly<Record<string, string | number | boolean>>;
+
+export interface ModelSelectionRequest {
+  readonly kind: ModelSelectionKind;
+  readonly candidates: readonly ModelCandidate[];
+  readonly features?: ModelFeatures;
+  readonly constraints?: ModelConstraints;
+}
+
+export interface ModelSelectionPlan {
+  readonly schema: typeof MODEL_SELECT_SCHEMA;
+  readonly kind: ModelSelectionKind;
+  readonly chosenId: string;
+  readonly fallbackIds: readonly string[];
+  readonly confidence: number;
+  readonly reason: string;
+  readonly source: ModelSelectionSource;
+  readonly advisorId?: string;
+  readonly fallback?: string;
+}
+
+function visionObject(value: unknown, path: string): UnknownRecord {
+  if (!isPlainObject(value)) visionFail(path, 'must be an object');
+  return value as UnknownRecord;
+}
+
+function visionKeys(record: UnknownRecord, allowed: readonly string[], path: string): void {
+  for (const key of Object.keys(record)) {
+    if (!allowed.includes(key)) visionFail(path, `carries unknown field ${key}`);
+  }
+}
+
+function visionFail(path: string, message: string): never {
+  specFail(`invalid-annotation:${path}: ${message}`);
+}
+
+function visionString(value: unknown, path: string, maxChars: number): string {
+  if (typeof value !== 'string') visionFail(path, 'must be a string');
+  const text = value as string;
+  if (text.trim().length === 0) visionFail(path, 'must not be empty');
+  if (text.length > maxChars * 8) visionFail(path, 'is too long');
+  return clipCodePoints(text, maxChars);
+}
+
+function visionBound(value: unknown, path: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    visionFail(path, 'must be a non-negative finite number');
+  }
+  return value as number;
+}
+
+function normalizeVisionBox(raw: unknown, path: string): VisionBox {
+  const box = visionObject(raw, path);
+  visionKeys(box, ['x', 'y', 'width', 'height'], path);
+  return Object.freeze({
+    x: visionBound(box.x, `${path}.x`),
+    y: visionBound(box.y, `${path}.y`),
+    width: visionBound(box.width, `${path}.width`),
+    height: visionBound(box.height, `${path}.height`),
+  });
+}
+
+function normalizeVisionRegion(raw: unknown, path: string): VisionRegion {
+  const region = visionObject(raw, path);
+  visionKeys(region, ['label', 'box'], path);
+  const label = visionString(region.label, `${path}.label`, VISION_LIMITS.labelChars);
+  return Object.freeze({ label, box: normalizeVisionBox(region.box, `${path}.box`) });
+}
+
+function normalizeVisionRegions(raw: unknown, path: string): readonly VisionRegion[] {
+  if (!Array.isArray(raw)) visionFail(path, 'must be an array');
+  const items = raw as readonly unknown[];
+  if (items.length === 0) visionFail(path, 'must not be empty');
+  if (items.length > VISION_LIMITS.regions) visionFail(path, 'has too many items');
+  return Object.freeze(items.map((item, index) => normalizeVisionRegion(item, `${path}[${index}]`)));
+}
+
+/**
+ * Normalize a provider annotation into the closed `operon.vision.annotation/1`
+ * shape. Every rejection message starts with `invalid-annotation:<path>`, the
+ * reason a registry surfaces to a host instead of an exception.
+ */
+export function normalizeVisionAnnotation(input: unknown): VisionAnnotation {
+  const record = visionObject(input, 'annotation');
+  visionKeys(record, [
+    'schema', 'providerId', 'capabilities', 'caption', 'ocr', 'labels',
+    'regions', 'grounding', 'confidence',
+  ], 'annotation');
+  if (record.schema !== VISION_ANNOTATION_SCHEMA) visionFail('schema', `must be ${VISION_ANNOTATION_SCHEMA}`);
+  const providerId = visionString(record.providerId, 'providerId', VISION_LIMITS.providerIdChars);
+  if (!Array.isArray(record.capabilities) || record.capabilities.length === 0) {
+    visionFail('capabilities', 'must be a non-empty array');
+  }
+  if (record.capabilities.length > VISION_CAPABILITIES.length) visionFail('capabilities', 'has too many items');
+  const capabilities: VisionCapability[] = [];
+  for (const capability of record.capabilities) {
+    if (typeof capability !== 'string' || !(VISION_CAPABILITIES as readonly string[]).includes(capability)) {
+      visionFail('capabilities', `unknown capability ${String(capability)}`);
+    }
+    if (capabilities.includes(capability as VisionCapability)) visionFail('capabilities', `duplicate capability ${capability}`);
+    capabilities.push(capability as VisionCapability);
+  }
+  const normalized: {
+    schema: typeof VISION_ANNOTATION_SCHEMA;
+    providerId: string;
+    capabilities: readonly VisionCapability[];
+    caption?: string;
+    ocr?: readonly VisionOcrItem[];
+    labels?: readonly string[];
+    regions?: readonly VisionRegion[];
+    grounding?: readonly VisionRegion[];
+    confidence?: number;
+  } = {
+    schema: VISION_ANNOTATION_SCHEMA,
+    providerId,
+    capabilities: Object.freeze(capabilities),
+  };
+  let content = false;
+  if (record.caption !== undefined) {
+    normalized.caption = visionString(record.caption, 'caption', VISION_LIMITS.captionChars);
+    content = true;
+  }
+  if (record.ocr !== undefined) {
+    if (!Array.isArray(record.ocr)) visionFail('ocr', 'must be an array');
+    const items = record.ocr as readonly unknown[];
+    if (items.length === 0) visionFail('ocr', 'must not be empty');
+    if (items.length > VISION_LIMITS.ocrItems) visionFail('ocr', 'has too many items');
+    normalized.ocr = Object.freeze(items.map((item, index) => {
+      const path = `ocr[${index}]`;
+      const entry = visionObject(item, path);
+      visionKeys(entry, ['text', 'box'], path);
+      const text = visionString(entry.text, `${path}.text`, VISION_LIMITS.ocrTextChars);
+      return Object.freeze(entry.box === undefined ? { text } : { text, box: normalizeVisionBox(entry.box, `${path}.box`) });
+    }));
+    content = true;
+  }
+  if (record.labels !== undefined) {
+    if (!Array.isArray(record.labels)) visionFail('labels', 'must be an array');
+    const items = record.labels as readonly unknown[];
+    if (items.length === 0) visionFail('labels', 'must not be empty');
+    if (items.length > VISION_LIMITS.labels) visionFail('labels', 'has too many items');
+    normalized.labels = Object.freeze(items.map((item, index) => visionString(
+      item, `labels[${index}]`, VISION_LIMITS.labelChars,
+    )));
+    content = true;
+  }
+  if (record.regions !== undefined) {
+    normalized.regions = normalizeVisionRegions(record.regions, 'regions');
+    content = true;
+  }
+  if (record.grounding !== undefined) {
+    normalized.grounding = normalizeVisionRegions(record.grounding, 'grounding');
+    content = true;
+  }
+  if (!content) visionFail('annotation', 'needs at least one content field');
+  if (record.confidence !== undefined) {
+    const confidence = record.confidence;
+    if (typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
+      visionFail('confidence', 'must be a number in [0, 1]');
+    }
+    normalized.confidence = confidence as number;
+  }
+  return Object.freeze(normalized);
+}
+
+function normalizeVisionTasks(raw: unknown): readonly VisionCapability[] {
+  if (raw === undefined) return Object.freeze(['caption'] as VisionCapability[]);
+  if (!Array.isArray(raw) || raw.length === 0) visionFail('request.tasks', 'must be a non-empty array');
+  const tasks: VisionCapability[] = [];
+  for (const task of raw) {
+    if (typeof task !== 'string' || !(VISION_CAPABILITIES as readonly string[]).includes(task)) {
+      visionFail('request.tasks', `unknown capability ${String(task)}`);
+    }
+    if (tasks.includes(task as VisionCapability)) visionFail('request.tasks', `duplicate capability ${task}`);
+    tasks.push(task as VisionCapability);
+  }
+  return Object.freeze(tasks);
+}
+
+/** Normalize a vision request; a missing request asks for `['caption']`. */
+export function normalizeVisionRequest(input: unknown): VisionRequest {
+  if (input === undefined) return Object.freeze({ tasks: Object.freeze(['caption'] as VisionCapability[]) });
+  const record = visionObject(input, 'request');
+  visionKeys(record, ['tasks', 'maxTokens', 'locale'], 'request');
+  const tasks = normalizeVisionTasks(record.tasks);
+  const normalized: {
+    tasks: readonly VisionCapability[];
+    maxTokens?: number;
+    locale?: string;
+  } = { tasks };
+  if (record.maxTokens !== undefined) {
+    const maxTokens = record.maxTokens;
+    if (!Number.isInteger(maxTokens) || (maxTokens as number) < 1 || (maxTokens as number) > VISION_LIMITS.maxTokens) {
+      visionFail('request.maxTokens', `must be an integer in [1, ${VISION_LIMITS.maxTokens}]`);
+    }
+    normalized.maxTokens = maxTokens as number;
+  }
+  if (record.locale !== undefined) {
+    normalized.locale = visionString(record.locale, 'request.locale', VISION_LIMITS.localeChars);
+  }
+  return Object.freeze(normalized);
+}
+
+function normalizeVisionImage(raw: unknown, path: string): VisionImageInput {
+  const record = visionObject(raw, path);
+  visionKeys(record, ['kind', 'source', 'mediaType'], path);
+  if (record.kind !== 'image') visionFail(`${path}.kind`, 'must be image');
+  const sourceRecord = visionObject(record.source, `${path}.source`);
+  visionKeys(sourceRecord, ['path', 'url', 'bytes'], `${path}.source`);
+  const present = (['path', 'url', 'bytes'] as const).filter((key) => sourceRecord[key] !== undefined);
+  if (present.length !== 1) visionFail(`${path}.source`, 'must carry exactly one of path, url or bytes');
+  const source: { path?: string; url?: string; bytes?: Uint8Array } = {};
+  if (sourceRecord.path !== undefined) {
+    source.path = visionString(sourceRecord.path, `${path}.source.path`, VISION_LIMITS.pathChars);
+  }
+  if (sourceRecord.url !== undefined) {
+    const url = visionString(sourceRecord.url, `${path}.source.url`, VISION_LIMITS.urlChars);
+    if (!/^(?:https?:\/\/|data:image\/)/.test(url)) visionFail(`${path}.source.url`, 'must be http(s) or a data image URL');
+    source.url = url;
+  }
+  if (sourceRecord.bytes !== undefined) {
+    if (!(sourceRecord.bytes instanceof Uint8Array)) visionFail(`${path}.source.bytes`, 'must be a Uint8Array');
+    const bytes = sourceRecord.bytes as Uint8Array;
+    if (bytes.length === 0) visionFail(`${path}.source.bytes`, 'must not be empty');
+    if (bytes.length > VISION_LIMITS.maxImageBytes) visionFail(`${path}.source.bytes`, 'is too large');
+    source.bytes = Uint8Array.from(bytes);
+  }
+  const image: { kind: 'image'; source: VisionImageSource; mediaType?: string } = {
+    kind: 'image',
+    source: Object.freeze(source),
+  };
+  if (record.mediaType !== undefined) {
+    image.mediaType = visionString(record.mediaType, `${path}.mediaType`, VISION_LIMITS.mediaTypeChars);
+  }
+  return Object.freeze(image);
+}
+
+/** Normalize a single image or a bounded sequence of keyframes. */
+export function normalizeVisionInput(input: unknown): VisionInput {
+  const record = visionObject(input, 'input');
+  if (record.kind === 'image') return normalizeVisionImage(input, 'input');
+  if (record.kind !== 'frames') visionFail('input.kind', 'must be image or frames');
+  visionKeys(record, ['kind', 'frames', 'timestamps'], 'input');
+  if (!Array.isArray(record.frames)) visionFail('input.frames', 'must be an array');
+  const rawFrames = record.frames as readonly unknown[];
+  if (rawFrames.length === 0) visionFail('input.frames', 'must not be empty');
+  if (rawFrames.length > VISION_LIMITS.maxFrames) visionFail('input.frames', 'has too many frames');
+  const frames = Object.freeze(rawFrames.map((frame, index) => normalizeVisionImage(frame, `input.frames[${index}]`)));
+  const normalized: {
+    kind: 'frames';
+    frames: readonly VisionImageInput[];
+    timestamps?: readonly number[];
+  } = { kind: 'frames', frames };
+  if (record.timestamps !== undefined) {
+    if (!Array.isArray(record.timestamps)) visionFail('input.timestamps', 'must be an array');
+    if (record.timestamps.length !== frames.length) visionFail('input.timestamps', 'must match the frames length');
+    const timestamps = record.timestamps.map((value, index) => {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+        visionFail(`input.timestamps[${index}]`, 'must be a non-negative finite number');
+      }
+      return value as number;
+    });
+    normalized.timestamps = Object.freeze(timestamps);
+  }
+  return Object.freeze(normalized);
+}
+
+function modelFail(message: string): never {
+  specFail(`model selection ${message}`);
+}
+
+function modelIdentifier(value: unknown, what: string, maxChars: number): string {
+  if (typeof value !== 'string') modelFail(`${what} must be a string`);
+  const text = value as string;
+  if (text.trim().length === 0) modelFail(`${what} must not be empty`);
+  if (text.length > maxChars) modelFail(`${what} must be at most ${maxChars} characters`);
+  return text;
+}
+
+function modelNumber(value: unknown, what: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    modelFail(`${what} must be a non-negative finite number`);
+  }
+  return value as number;
+}
+
+function modelCapabilities(value: unknown, what: string): readonly string[] {
+  if (!Array.isArray(value)) modelFail(`${what} must be an array`);
+  const items = value as readonly unknown[];
+  if (items.length > MODEL_SELECTION_LIMITS.maxCapabilities) modelFail(`${what} has too many items`);
+  const out: string[] = [];
+  for (const item of items) {
+    const text = modelIdentifier(item, what, MODEL_SELECTION_LIMITS.capabilityChars);
+    if (out.includes(text)) modelFail(`${what} contains duplicate capability ${text}`);
+    out.push(text);
+  }
+  return Object.freeze(out);
+}
+
+function normalizeModelCandidate(raw: unknown, index: number): ModelCandidate {
+  const path = `candidates[${index}]`;
+  const record = specObject(raw, path);
+  specKeys(record, [
+    'id', 'modelId', 'available', 'costTier', 'qualityTier', 'latencyMs',
+    'capabilities', 'remote',
+  ], path);
+  const id = modelIdentifier(record.id, `${path}.id`, MODEL_SELECTION_LIMITS.idChars);
+  const modelId = modelIdentifier(record.modelId, `${path}.modelId`, MODEL_SELECTION_LIMITS.idChars);
+  if (typeof record.available !== 'boolean') modelFail(`${path}.available must be a boolean`);
+  if (typeof record.remote !== 'boolean') modelFail(`${path}.remote must be a boolean`);
+  return Object.freeze({
+    id,
+    modelId,
+    available: record.available as boolean,
+    costTier: modelNumber(record.costTier, `${path}.costTier`),
+    qualityTier: modelNumber(record.qualityTier, `${path}.qualityTier`),
+    latencyMs: modelNumber(record.latencyMs, `${path}.latencyMs`),
+    capabilities: modelCapabilities(record.capabilities, `${path}.capabilities`),
+    remote: record.remote as boolean,
+  });
+}
+
+function normalizeModelConstraints(raw: unknown): ModelConstraints | undefined {
+  if (raw === undefined) return undefined;
+  const record = specObject(raw, 'model selection constraints');
+  specKeys(record, [
+    'offline', 'maxLatencyMs', 'minQualityTier', 'maxCostTier',
+    'requiredCapabilities', 'needOcr', 'needCaption', 'maxCandidates',
+  ], 'model selection constraints');
+  const constraints: {
+    offline?: boolean;
+    maxLatencyMs?: number;
+    minQualityTier?: number;
+    maxCostTier?: number;
+    requiredCapabilities?: readonly string[];
+    needOcr?: boolean;
+    needCaption?: boolean;
+    maxCandidates?: number;
+  } = {};
+  for (const key of ['offline', 'needOcr', 'needCaption'] as const) {
+    const value = record[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'boolean') modelFail(`constraints.${key} must be a boolean`);
+    constraints[key] = value as boolean;
+  }
+  for (const key of ['maxLatencyMs', 'minQualityTier', 'maxCostTier'] as const) {
+    const value = record[key];
+    if (value === undefined) continue;
+    constraints[key] = modelNumber(value, `constraints.${key}`);
+  }
+  if (record.requiredCapabilities !== undefined) {
+    constraints.requiredCapabilities = modelCapabilities(
+      record.requiredCapabilities, 'constraints.requiredCapabilities',
+    );
+  }
+  if (record.maxCandidates !== undefined) {
+    const maxCandidates = record.maxCandidates;
+    if (!Number.isInteger(maxCandidates) || (maxCandidates as number) < 1
+      || (maxCandidates as number) > MODEL_SELECTION_LIMITS.hardMaxCandidates) {
+      modelFail(`constraints.maxCandidates must be an integer in [1, ${MODEL_SELECTION_LIMITS.hardMaxCandidates}]`);
+    }
+    constraints.maxCandidates = maxCandidates as number;
+  }
+  return Object.freeze(constraints);
+}
+
+function normalizeModelFeatures(raw: unknown): ModelFeatures | undefined {
+  if (raw === undefined) return undefined;
+  const record = specObject(raw, 'model selection features');
+  const keys = Object.keys(record);
+  if (keys.length > MODEL_SELECTION_LIMITS.maxFeatures) modelFail('features has too many entries');
+  const out: Record<string, string | number | boolean> = {};
+  for (const key of keys) {
+    if (key.trim().length === 0 || key.length > MODEL_SELECTION_LIMITS.featureKeyChars) {
+      modelFail('features keys must be non-empty and short');
+    }
+    const value = record[key];
+    if (typeof value === 'string') {
+      if (value.length > MODEL_SELECTION_LIMITS.featureValueChars) modelFail(`features.${key} is too long`);
+      out[key] = value;
+    } else if (typeof value === 'number') {
+      if (!Number.isFinite(value)) modelFail(`features.${key} must be finite`);
+      out[key] = value;
+    } else if (typeof value === 'boolean') {
+      out[key] = value;
+    } else {
+      modelFail(`features.${key} must be a string, number or boolean`);
+    }
+  }
+  return Object.freeze(out);
+}
+
+/** Normalize a dynamic model-selection request (`operon.model.select/1`). */
+export function normalizeModelSelectionRequest(input: unknown): ModelSelectionRequest {
+  const record = specObject(input, 'model selection request');
+  specKeys(record, ['kind', 'candidates', 'features', 'constraints'], 'model selection request');
+  if (typeof record.kind !== 'string' || !(MODEL_SELECTION_KINDS as readonly string[]).includes(record.kind)) {
+    modelFail(`request kind must be one of ${MODEL_SELECTION_KINDS.join(', ')}`);
+  }
+  const kind = record.kind as ModelSelectionKind;
+  const constraints = normalizeModelConstraints(record.constraints);
+  const features = normalizeModelFeatures(record.features);
+  if (!Array.isArray(record.candidates)) modelFail('request candidates must be an array');
+  const rawCandidates = record.candidates as readonly unknown[];
+  if (rawCandidates.length === 0) modelFail('request candidates must not be empty (empty-candidates)');
+  const limit = constraints?.maxCandidates ?? MODEL_SELECTION_LIMITS.maxCandidates;
+  if (rawCandidates.length > limit) modelFail(`request has too many candidates (too-many-candidates > ${limit})`);
+  const candidates = rawCandidates.map((raw, index) => normalizeModelCandidate(raw, index));
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    if (seen.has(candidate.id)) modelFail(`request has duplicate candidate id ${candidate.id} (duplicate-id)`);
+    seen.add(candidate.id);
+  }
+  return Object.freeze({
+    kind,
+    candidates: Object.freeze(candidates),
+    ...(features === undefined ? {} : { features }),
+    ...(constraints === undefined ? {} : { constraints }),
+  });
+}
+
+/** Normalize a model-selection plan (`operon.model.select/1`). */
+export function normalizeModelSelectionPlan(input: unknown): ModelSelectionPlan {
+  const record = specObject(input, 'model selection plan');
+  specKeys(record, [
+    'schema', 'kind', 'chosenId', 'fallbackIds', 'confidence', 'reason',
+    'source', 'advisorId', 'fallback',
+  ], 'model selection plan');
+  if (record.schema !== MODEL_SELECT_SCHEMA) modelFail(`plan schema must be ${MODEL_SELECT_SCHEMA}`);
+  if (typeof record.kind !== 'string' || !(MODEL_SELECTION_KINDS as readonly string[]).includes(record.kind)) {
+    modelFail(`plan kind must be one of ${MODEL_SELECTION_KINDS.join(', ')}`);
+  }
+  if (typeof record.source !== 'string' || !(MODEL_SELECTION_SOURCES as readonly string[]).includes(record.source)) {
+    modelFail(`plan source must be one of ${MODEL_SELECTION_SOURCES.join(', ')}`);
+  }
+  const chosenId = modelIdentifier(record.chosenId, 'plan chosenId', MODEL_SELECTION_LIMITS.idChars);
+  if (!Array.isArray(record.fallbackIds)) modelFail('plan fallbackIds must be an array');
+  const rawFallbacks = record.fallbackIds as readonly unknown[];
+  if (rawFallbacks.length > MODEL_SELECTION_LIMITS.hardMaxCandidates) modelFail('plan fallbackIds has too many items');
+  const fallbackIds: string[] = [];
+  for (const item of rawFallbacks) {
+    const id = modelIdentifier(item, 'plan fallbackIds', MODEL_SELECTION_LIMITS.idChars);
+    if (id === chosenId) modelFail('plan fallbackIds must not include chosenId');
+    if (fallbackIds.includes(id)) modelFail(`plan fallbackIds repeats ${id}`);
+    fallbackIds.push(id);
+  }
+  const confidence = record.confidence;
+  if (typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
+    modelFail('plan confidence must be a number in [0, 1]');
+  }
+  const reason = clipCodePoints(
+    modelIdentifier(record.reason, 'plan reason', MODEL_SELECTION_LIMITS.reasonChars),
+    MODEL_SELECTION_LIMITS.reasonChars,
+  );
+  const plan: {
+    schema: typeof MODEL_SELECT_SCHEMA;
+    kind: ModelSelectionKind;
+    chosenId: string;
+    fallbackIds: readonly string[];
+    confidence: number;
+    reason: string;
+    source: ModelSelectionSource;
+    advisorId?: string;
+    fallback?: string;
+  } = {
+    schema: MODEL_SELECT_SCHEMA,
+    kind: record.kind as ModelSelectionKind,
+    chosenId,
+    fallbackIds: Object.freeze(fallbackIds),
+    confidence: confidence as number,
+    reason,
+    source: record.source as ModelSelectionSource,
+  };
+  if (record.advisorId !== undefined) {
+    plan.advisorId = modelIdentifier(record.advisorId, 'plan advisorId', MODEL_SELECTION_LIMITS.idChars);
+  }
+  if (record.fallback !== undefined) {
+    plan.fallback = modelIdentifier(record.fallback, 'plan fallback', MODEL_SELECTION_LIMITS.fallbackChars);
+  }
+  return Object.freeze(plan);
 }

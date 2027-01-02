@@ -9,3 +9,15 @@
 export * as oak from './oak/index.js';
 export * as agent from './agent/index.js';
 export * as observability from './observability/index.js';
+
+// Vision text provider contract (`operon.vision.text/1`) and registry: pure
+// provider mechanics shared by every host, free of Node builtins.
+export {
+  VisionProviderError, VISION_PROVIDER_DEFAULTS, createVisionProviderRegistry,
+  createFlorence2VisionProvider, FLORENCE2_DEFAULTS,
+} from './vision-provider.js';
+export type {
+  VisionProvider, VisionOutcome, VisionResolveRequest, VisionRegistryOptions, VisionRanker,
+  VisionRegistryAnnotateOptions, VisionProviderRegistry, Florence2Runner, Florence2RunnerRequest,
+  Florence2VisionOptions,
+} from './vision-provider.js';

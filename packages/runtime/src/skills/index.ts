@@ -133,5 +133,16 @@ export {
   catalogGrantImpact, createApiSkillLifecycle,
   API_SKILL_TOOL_TRANSPORT_DEFAULTS, API_SKILL_TOOL_TRANSPORT_ERRORS, createApiCallTransport,
 } from './apiskill/index.js';
+export {
+  VISUAL_RESOURCE_KIND, frameText, visualText, visualResourceFromFrames,
+} from './visual.js';
+export {
+  MODEL_CANDIDATE_MODES, MODEL_SELECTOR_DEFAULTS, ModelSelectError, selectModelHeuristically,
+  createModelSelector, selectModelBinding, resourceSelectionFeatures,
+} from './model-selector.js';
+export type {
+  ModelCandidateMode, ModelAdvisor, ModelAdvisorRequest, ModelSelector, ModelSelectorOptions,
+  ModelSelectorStats, ModelSelectionBinding, ModelSlot,
+} from './model-selector.js';
 
 export type * from './types.js';

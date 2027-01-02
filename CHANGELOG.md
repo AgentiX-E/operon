@@ -163,6 +163,32 @@ already merged on `master` and verified by `npm run check`.
   and session wiring on `createBrowserAgentRuntime` (`perceive`, `consult`,
   session context merged into `recall`/`propose`).
 
+## Round 332 — vision text providers and dynamic model selection
+
+- `specs`: `operon.vision.text/1`, `operon.vision.annotation/1` and
+  `operon.model.select/1` with frozen capability/limit/error vocabularies,
+  `normalizeVisionAnnotation` (`invalid-annotation:<path>`), `normalizeVisionInput`
+  (image or 1..64 frames with copied bytes), `normalizeVisionRequest`,
+  `normalizeModelSelectionRequest` and `normalizeModelSelectionPlan` with
+  deep-frozen outputs and closed error details.
+- `runtime`: shared vision provider registry and Florence-2 adapter
+  (`createVisionProviderRegistry`, `createFlorence2VisionProvider`, closed
+  `ready`/`absent`/`degraded` outcomes), visual frame resource construction
+  (`visualResourceFromFrames`, `frameText`, `visualText`) and dynamic model
+  selection (`createModelSelector`, `selectModelHeuristically`,
+  `selectModelBinding`, `resourceSelectionFeatures` with hard constraints,
+  deterministic score, cache and fallback labels).
+- `browser`: `createBrowserVision`/`resolveVisionSwitch`/`OPERON_VISION` with
+  zero calls when disabled, `createBrowserAgentRuntime({ vision })` and
+  `annotateImage`, plus re-exports of the shared vision provider surface; no
+  dependency added and no ONNX/transformers import.
+- `node`: `createOpenAICompatibleVisionProvider` (OpenAI-compatible image
+  annotations, key redaction, timeout/truncation refusal),
+  `createNodeVisionRegistry`, `createOpenAICompatibleModelAdvisor`
+  (`temperature: 0`, JSON-only replies) and `createNodeModelSelector`.
+- `examples/host`: `describeVisualFrames`, `createDemoModelRouter` and
+  `createDemoVisionHost` wiring proof.
+
 ### Verification
 
 - `npm run check` covers the unit, contract, wiring, capability and seeded
@@ -171,5 +197,5 @@ already merged on `master` and verified by `npm run check`.
   user-story E2E suite runs more than 2,500 cases across dedicated files in
   `examples/host/test`, including the table-driven matrix suite, and the
   benchmark harnesses live only under `benchmarks/`. The workspace's own gate
-  runs 5,654 tests (5,651 pass, 3 skipped) and the coverage gate holds 95% on
-  all four dimensions across 427 source files.
+  runs 5,731 tests (5,728 pass, 3 skipped) and the coverage gate holds 95% on
+  all four dimensions across 435 source files.

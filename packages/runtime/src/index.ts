@@ -15,6 +15,18 @@ export * as gateway from './gateway/index.js';
 export * as observability from './observability/index.js';
 export * as learning from './learning/index.js';
 
+// Shared vision provider registry and Florence-2 adapter (re-exported by the
+// browser package so both environment hosts use one implementation).
+export {
+  VisionProviderError, VISION_PROVIDER_DEFAULTS, createVisionProviderRegistry,
+  createFlorence2VisionProvider, FLORENCE2_DEFAULTS,
+} from './vision-provider.js';
+export type {
+  VisionProvider, VisionOutcome, VisionResolveRequest, VisionRegistryOptions, VisionRanker,
+  VisionRegistryAnnotateOptions, VisionProviderRegistry, Florence2Runner, Florence2RunnerRequest,
+  Florence2VisionOptions,
+} from './vision-provider.js';
+
 // The composition root: the only cross-engine API. A host builds a runtime
 // from its environment instead of assembling engines itself.
 export {

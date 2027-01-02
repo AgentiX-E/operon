@@ -163,4 +163,16 @@ export type {
   SkillEvolutionStore, SkillEvolutionState, SkillEvolutionProposalState,
 } from './assembly/skill-evolution.js';
 
+export {
+  createOpenAICompatibleVisionProvider, createNodeVisionRegistry, VisionAdapterError, VISION_ADAPTER_DEFAULTS,
+} from './assembly/vision-provider.js';
+export type {
+  OpenAICompatibleVisionProvider, VisionProvider, VisionProviderRegistry, VisionRegistryOptions,
+} from './assembly/vision-provider.js';
+export {
+  createOpenAICompatibleModelAdvisor, createNodeModelSelector, ModelAdvisorError,
+  MODEL_ADVISOR_DEFAULTS,
+} from './assembly/model-advisor.js';
+export type { OpenAICompatibleModelAdvisorOptions } from './assembly/model-advisor.js';
+
 export type * from './types.js';

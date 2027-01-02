@@ -25,6 +25,17 @@ export type { EnvelopeBuildInput } from './perception.js';
 export { dhash, hammingDistance } from './dhash.js';
 export type { FrameImage } from './dhash.js';
 export { createBrowserMemoryProvider, createWebStorageStore, createHttpMemoryRemote } from './memory.js';
+export { VISION_ENV_NAME, VISION_DEFAULTS, resolveVisionSwitch, createBrowserVision } from './vision.js';
+export type { BrowserVision, BrowserVisionOptions, VisionCensus } from './vision.js';
+export {
+  VisionProviderError, VISION_PROVIDER_DEFAULTS, createVisionProviderRegistry,
+  createFlorence2VisionProvider, FLORENCE2_DEFAULTS,
+} from './vision-provider.js';
+export type {
+  VisionProvider, VisionOutcome, VisionResolveRequest, VisionRegistryOptions, VisionRanker,
+  VisionRegistryAnnotateOptions, VisionProviderRegistry, Florence2Runner, Florence2RunnerRequest,
+  Florence2VisionOptions,
+} from './vision-provider.js';
 export { BROWSER_CORTEX_OAK_DEFAULTS, createBrowserOakKernelPort } from './oak-cortex.js';
 export { BROWSER_CORTEX_DEFAULTS, createBrowserCortexMemoryBackend } from './memory-cortex.js';
 export type { BrowserCortexMemoryOptions } from './memory-cortex.js';

@@ -104,3 +104,5 @@ export type {
   BuildDiagnosticRecord, BuildDiagnosticsRecord, BuildGenerationRecord, BuildStepRecord,
   BuildSurfaceHost, BuildSurfaceHostOptions, BuildSurfaceReply, BuildSurfaceRequest, BuildSurfaceRun,
 } from './build-surface.js';
+
+export * from './skills-ai-host.js';

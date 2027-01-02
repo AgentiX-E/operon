@@ -49,6 +49,9 @@ import { createGatewayDelegateTransport } from './transport.js';
 import type { BrowserDelegate, GatewayTransportOptions } from './transport.js';
 import { BROWSER_ERRORS, BrowserError } from './errors.js';
 import { buildEnvelope } from './perception.js';
+import { createBrowserVision, resolveVisionSwitch } from './vision.js';
+import type { BrowserVision, BrowserVisionOptions } from './vision.js';
+import type { VisionOutcome } from './vision-provider.js';
 import { captureSnapshot } from './snapshot-diff.js';
 import type { FrameImage } from './dhash.js';
 import type { BrowserSnapshot } from './snapshot-diff.js';
@@ -89,6 +92,7 @@ export interface BrowserAgentRuntimeOptions {
   readonly memory?: BrowserMemoryProviderOptions | null;
   readonly proactive?: boolean | BrowserProactiveOptions | null;
   readonly session?: BrowserSessionOptions | null;
+  readonly vision?: boolean | BrowserVisionOptions | null;
   readonly limits?: AgentHostBudget;
   readonly policy?: AgentHostPolicy | null;
   /** Observer for namespaced fork branch events (passed to the agent host). */
@@ -107,10 +111,12 @@ export interface BrowserAgentRuntime {
   readonly memory: MemoryRuntime | null;
   readonly proactive: ProactiveController | null;
   readonly session: BrowserAgentSession | null;
+  readonly vision: BrowserVision | null;
   run(options?: AgentHostRunOptions): Promise<AgentHostOutcome>;
   recall(input: unknown): Promise<MemoryRecallOutcome | null>;
   propose(input: unknown): Promise<MemoryProposeOutcome | null>;
   consult(input: unknown): Promise<ProactiveDecision | null>;
+  annotateImage(input: unknown, request?: unknown): Promise<VisionOutcome | null>;
   perceive(input: unknown): PerceptionEnvelope | null;
 }
 
@@ -158,6 +164,26 @@ function normalizeProactiveOption(raw: unknown): {
     result.gate = raw.gate as ProactiveGate;
   }
   return result;
+}
+
+function normalizeVisionOption(raw: unknown): BrowserVision | null {
+  if (raw === undefined || raw === null || raw === false) return null;
+  if (typeof raw === 'boolean' || typeof raw === 'string' || typeof raw === 'number') {
+    let enabled: boolean;
+    try {
+      enabled = resolveVisionSwitch(raw);
+    } catch (error) {
+      configFail(errorMessage(error));
+    }
+    if (!enabled) return null;
+    return createBrowserVision({ enabled: true });
+  }
+  if (!isPlainObject(raw)) configFail('browser vision must be a boolean or an options object');
+  try {
+    return createBrowserVision(raw);
+  } catch (error) {
+    configFail(errorMessage(error));
+  }
 }
 
 function normalizeSessionOption(raw: unknown, runId: string): BrowserAgentSession | null {
@@ -208,7 +234,7 @@ function mergeSessionContext(existing: unknown, context: unknown, what: string):
 export function createBrowserAgentRuntime(options: unknown): BrowserAgentRuntime {
   if (!isPlainObject(options)) configFail('browser agent runtime needs an options object');
   const allowed = [
-    'runId', 'program', 'delegate', 'transport', 'memory', 'proactive', 'session',
+    'runId', 'program', 'delegate', 'transport', 'memory', 'proactive', 'session', 'vision',
     'limits', 'policy', 'onEvent', 'hooks', 'telemetry',
   ];
   const unknown = Object.keys(options).filter((key) => !allowed.includes(key));
@@ -228,6 +254,7 @@ export function createBrowserAgentRuntime(options: unknown): BrowserAgentRuntime
     memory = createMemoryRuntime({ provider: createBrowserMemoryProvider(options.memory) });
   }
   const session = normalizeSessionOption(options.session, options.runId as string);
+  const vision = normalizeVisionOption(options.vision);
   const proactiveConfig = normalizeProactiveOption(options.proactive);
   let proactive: ProactiveController | null = null;
   if (proactiveConfig !== null) {
@@ -324,6 +351,11 @@ export function createBrowserAgentRuntime(options: unknown): BrowserAgentRuntime
     return envelope;
   };
 
+  const annotateImage = async (input: unknown, request?: unknown): Promise<VisionOutcome | null> => {
+    if (vision === null) return null;
+    return vision.annotate(input, request);
+  };
+
   return Object.freeze({
     contract: 'operon.browser.agent' as const,
     runId: host.runId,
@@ -332,10 +364,12 @@ export function createBrowserAgentRuntime(options: unknown): BrowserAgentRuntime
     memory,
     proactive,
     session,
+    vision,
     run: host.run,
     recall,
     propose,
     consult,
+    annotateImage,
     perceive,
   });
 }
