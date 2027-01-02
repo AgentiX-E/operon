@@ -589,8 +589,8 @@ test('verify accepts a fresh environment and names every tampering failure', () 
     assert.ok(writable.failures.includes('writable file: node/node_modules/left-pad/package.json'));
     assert.ok(writable.failures.includes('size mismatch: node/node_modules/left-pad/package.json'));
 
-    writeFileSync(join(envDir, 'node', 'extra.txt'), 'surprise');
     chmodSync(join(envDir, 'node'), 0o755);
+    writeFileSync(join(envDir, 'node', 'extra.txt'), 'surprise');
     const extra = store.verify(key);
     assert.ok(extra.failures.includes('unexpected file: node/extra.txt'));
 
