@@ -14,7 +14,16 @@
 
 export { BrowserError, BROWSER_ERRORS } from './errors.js';
 export { createBrowserAgentRuntime } from './agent.js';
-export type { BrowserAgentRuntime, BrowserAgentRuntimeOptions } from './agent.js';
+export type {
+  BrowserAgentRuntime, BrowserAgentRuntimeOptions, BrowserAgentSession, BrowserPerceiveInput,
+  BrowserProactiveOptions, BrowserSessionOptions, BrowserRecallScope,
+} from './agent.js';
+export { captureSnapshot, diffSnapshots } from './snapshot-diff.js';
+export type { BrowserSnapshot, SnapshotControl, SnapshotDiff, DomAccessor } from './snapshot-diff.js';
+export { buildEnvelope } from './perception.js';
+export type { EnvelopeBuildInput } from './perception.js';
+export { dhash, hammingDistance } from './dhash.js';
+export type { FrameImage } from './dhash.js';
 export { createBrowserMemoryProvider, createWebStorageStore, createHttpMemoryRemote } from './memory.js';
 export { BROWSER_CORTEX_OAK_DEFAULTS, createBrowserOakKernelPort } from './oak-cortex.js';
 export { BROWSER_CORTEX_DEFAULTS, createBrowserCortexMemoryBackend } from './memory-cortex.js';

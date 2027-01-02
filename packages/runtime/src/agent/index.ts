@@ -27,6 +27,11 @@ export {
 } from './compiler.js';
 export { interpretStep, runGates, commitBatch, LOOP_ERRORS } from './loop.js';
 export { executeEffect, EFFECT_ERRORS } from './execute.js';
+export type {
+  PerceptionEnvelope, PerceptionChanges, PerceptionControlChange, PerceptionKeyframe, PerceptionSignals,
+  PerceptionVisibility, ProactiveDecision, ProactiveRequest, ProactiveRecalled, ProactiveStatus,
+  SessionContext, SessionScope, SessionSkillRef, SessionTurn, SessionTurnMeta, SessionRole, SessionOrigin,
+} from '@agentix-e/operon-specs';
 export type { EffectExecution, EffectExecutionOptions } from './execute.js';
 export { isOakKernelPort, projectOakTools } from './oak.js';
 export {
@@ -89,6 +94,19 @@ export { createOutboxEntry, planOutbox, dispatchOutbox, OUTBOX_ERRORS } from './
 export { hash, canonical } from './hash.js';
 export { createPreplanGate, AccessGateError } from './access.js';
 export { createMemoryRuntime, fromAnswer, createReferenceMemoryProvider, MemoryError } from './memory.js';
+export {
+  PROACTIVE_ENV_NAME, PROACTIVE_DEFAULTS, PROACTIVE_ERRORS, ProactiveError,
+  resolveProactiveSwitch, createProactiveController,
+} from './proactive.js';
+export type {
+  ProactiveGate, ProactiveController, ProactiveControllerOptions, ProactiveCensus, ProactiveSwitch,
+} from './proactive.js';
+export {
+  SESSION_ERRORS, SessionError, createSessionLedger,
+} from './session.js';
+export type {
+  SessionLedger, SessionLedgerOptions, SessionTurnInput, SessionProposalEntry, SessionPropose, SessionSummary,
+} from './session.js';
 export { createAgentHost, AgentHostError, HOST_ERRORS, HOST_GENESIS, MAX_FORK_DEPTH } from './host.js';
 export type {
   MemoryProvider, MemoryRecallRequest, MemoryProposeRequest, MemoryTicketReference,

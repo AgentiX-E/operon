@@ -147,6 +147,21 @@ already merged on `master` and verified by `npm run check`.
   outcome and usage counters advance without resubmitting the task; a refused
   reload shows `Refresh refused: <code>` in the status line with the host's
   name and keeps the last rendered run.
+- `specs`: perception, proactive and session contracts — `operon.perception/1`,
+  `operon.proactive.request/1`, `operon.proactive.decision/1` and
+  `operon.session.turn/1` with frozen vocabularies, limit tables, URL credential
+  scrubbing, credential-shaped sessionId refusal, injected canonical hashes and
+  deep-frozen normalizers.
+- `runtime`: `createProactiveController` (switch offline by default, spoken
+  ledger, visibility/confidence gate, `open loop:` lexical grounding prefilter,
+  optional injected gate, local/remote recall counts that fail closed to zero)
+  and `createSessionLedger` (digest-chained per-session turns with increasing
+  ordinals, cap eviction, `beforeTurn` recall context, deterministic write-behind
+  `flush` with stop-on-failure).
+- `browser`: driver-free perception — `dhash`/`hammingDistance`,
+  `captureSnapshot`, `diffSnapshots`, `buildEnvelope` — and optional proactive
+  and session wiring on `createBrowserAgentRuntime` (`perceive`, `consult`,
+  session context merged into `recall`/`propose`).
 
 ### Verification
 
@@ -156,5 +171,5 @@ already merged on `master` and verified by `npm run check`.
   user-story E2E suite runs more than 2,500 cases across dedicated files in
   `examples/host/test`, including the table-driven matrix suite, and the
   benchmark harnesses live only under `benchmarks/`. The workspace's own gate
-  runs 5,579 tests (5,576 pass, 3 skipped) and the coverage gate holds 95% on
-  all four dimensions across 420 source files.
+  runs 5,654 tests (5,651 pass, 3 skipped) and the coverage gate holds 95% on
+  all four dimensions across 427 source files.

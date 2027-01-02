@@ -5795,3 +5795,481 @@ export function parsePackageLock(adapter: PackageAdapterId | PackageSource, text
   }
 }
 
+
+// ── Perception envelope, proactive request/decision, session turn ─────────
+// Contracts `operon.perception/1`, `operon.proactive.request/1`,
+// `operon.proactive.decision/1` and `operon.session.turn/1`. Pure shapes:
+// normalizers reject malformed input with TypeError and return frozen values;
+// digests are computed with a caller-supplied canonical hash function so the
+// package stays zero-import.
+
+export const PERCEPTION_SCHEMA = 'operon.perception/1' as const;
+export const PROACTIVE_REQUEST_SCHEMA = 'operon.proactive.request/1' as const;
+export const PROACTIVE_DECISION_SCHEMA = 'operon.proactive.decision/1' as const;
+export const SESSION_TURN_SCHEMA = 'operon.session.turn/1' as const;
+
+export const PERCEPTION_VISIBILITIES = Object.freeze(['full', 'partial', 'hidden'] as const);
+export const PERCEPTION_LIMITS = Object.freeze({
+  urlChars: 512,
+  titleChars: 512,
+  textChars: 4096,
+  changeTextChars: 900,
+  controlRefChars: 128,
+  controlNameChars: 200,
+  controlValueChars: 200,
+  maxChangeItems: 128,
+  maxControls: 256,
+  frameThreshold: 6,
+} as const);
+
+export const SESSION_ROLES = Object.freeze(['user', 'assistant', 'tool', 'system'] as const);
+export const SESSION_ORIGINS = Object.freeze(['browser', 'node', 'host'] as const);
+export const SESSION_SCOPES = Object.freeze(['session', 'cross-session', 'all'] as const);
+export const SESSION_LIMITS = Object.freeze({
+  sessionIdChars: 128,
+  textChars: 8192,
+  refChars: 128,
+  metaChars: 128,
+} as const);
+
+export const PROACTIVE_STATUSES = Object.freeze([
+  'disabled', 'already-spoken', 'low-confidence', 'gate-declined', 'speak',
+] as const);
+export type ProactiveStatus = (typeof PROACTIVE_STATUSES)[number];
+export type PerceptionVisibility = (typeof PERCEPTION_VISIBILITIES)[number];
+export type SessionRole = (typeof SESSION_ROLES)[number];
+export type SessionOrigin = (typeof SESSION_ORIGINS)[number];
+export type SessionScope = (typeof SESSION_SCOPES)[number];
+
+export interface PerceptionControlChange {
+  readonly ref: string;
+  readonly name: string;
+  readonly value?: string;
+  readonly disabled?: boolean;
+}
+
+export interface PerceptionChanges {
+  readonly text: Readonly<{ added: readonly string[]; removed: readonly string[]; updated: readonly string[] }>;
+  readonly controls: readonly PerceptionControlChange[];
+}
+
+export interface PerceptionKeyframe {
+  readonly digest: string;
+  readonly bytes: number;
+  readonly changed: boolean;
+}
+
+export interface PerceptionSignals {
+  readonly domChanged: boolean;
+  readonly frameChanged: boolean;
+  readonly nodeCount: number;
+  readonly htmlBytes: number;
+}
+
+export interface PerceptionEnvelope {
+  readonly schema: typeof PERCEPTION_SCHEMA;
+  readonly tick: number;
+  readonly url: string;
+  readonly title: string;
+  readonly visibility: PerceptionVisibility;
+  readonly text: string;
+  readonly truncated: boolean;
+  readonly changes: PerceptionChanges;
+  readonly keyframe: PerceptionKeyframe | null;
+  readonly signals: PerceptionSignals;
+  readonly digest: string;
+}
+
+export interface ProactiveRequest {
+  readonly schema: typeof PROACTIVE_REQUEST_SCHEMA;
+  readonly sessionId?: string;
+  readonly envelope: PerceptionEnvelope;
+  readonly message: string;
+  readonly confidence: number;
+  readonly query?: string;
+}
+
+export interface ProactiveRecalled {
+  readonly local: number;
+  readonly remote: number;
+  readonly total: number;
+}
+
+export interface ProactiveDecision {
+  readonly schema: typeof PROACTIVE_DECISION_SCHEMA;
+  readonly status: ProactiveStatus;
+  readonly envelopeDigest: string;
+  readonly recalled: ProactiveRecalled;
+  readonly loopDigest?: string;
+  readonly message?: string;
+}
+
+export interface SessionContext {
+  readonly sessionId: string;
+  readonly scope: SessionScope;
+  readonly turn?: number;
+  readonly beforeTurn?: number;
+}
+
+export interface SessionSkillRef {
+  readonly skillId: string;
+  readonly op: 'read' | 'act';
+}
+
+export interface SessionTurnMeta {
+  readonly agentId?: string;
+  readonly model?: string;
+}
+
+export interface SessionTurn {
+  readonly schema: typeof SESSION_TURN_SCHEMA;
+  readonly sessionId: string;
+  readonly ordinal: number;
+  readonly role: SessionRole;
+  readonly text: string;
+  readonly at: number;
+  readonly digest: string;
+  readonly origin?: SessionOrigin;
+  readonly skillRef?: SessionSkillRef;
+  readonly meta?: SessionTurnMeta;
+}
+
+const SPEC_HEX64 = /^[0-9a-f]{64}$/;
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const SECRET_SESSION = /(?:^|[._:-])(?:sk-|ghp_|github_pat_|akia)[A-Za-z0-9_-]*$/i;
+
+function specFail(message: string): never {
+  throw new TypeError(message);
+}
+
+function specObject(value: unknown, what: string): UnknownRecord {
+  if (!isPlainObject(value)) specFail(`${what} must be an object`);
+  return value as UnknownRecord;
+}
+
+function specKeys(record: UnknownRecord, allowed: readonly string[], what: string): void {
+  for (const key of Object.keys(record)) {
+    if (!allowed.includes(key)) specFail(`${what} carries unknown field ${key}`);
+  }
+}
+
+function specText(value: unknown, what: string, maxChars: number, allowEmpty = false): string {
+  if (typeof value !== 'string') specFail(`${what} must be a string`);
+  const text = value as string;
+  if (!allowEmpty && text.trim().length === 0) specFail(`${what} must not be empty`);
+  if (text.length > maxChars * 8) specFail(`${what} is too long`);
+  return text;
+}
+
+function clipCodePoints(text: string, maxChars: number): string {
+  const points = Array.from(text);
+  return points.length <= maxChars ? text : points.slice(0, maxChars).join('');
+}
+
+function specNonNegInt(value: unknown, what: string): number {
+  if (!Number.isInteger(value) || (value as number) < 0) specFail(`${what} must be a non-negative integer`);
+  return value as number;
+}
+
+function specStringArray(value: unknown, what: string): readonly string[] {
+  if (!Array.isArray(value)) specFail(`${what} must be an array`);
+  const items = value as readonly unknown[];
+  if (items.length > PERCEPTION_LIMITS.maxChangeItems) specFail(`${what} has too many items`);
+  return Object.freeze(items.map((item, index) => clipCodePoints(
+    specText(item, `${what}[${index}]`, PERCEPTION_LIMITS.changeTextChars, true),
+    PERCEPTION_LIMITS.changeTextChars,
+  )));
+}
+
+function sanitizePerceptionUrl(value: unknown): string {
+  let url = specText(value, 'perception url', PERCEPTION_LIMITS.urlChars, true);
+  url = url.replace(/(\/\/)[^/@?#]+@/g, '$1');
+  url = url.replace(
+    /([?&](?:access_token|id_token|token|api_key|apikey|key|secret|password|passwd|signature|sig)=)[^&#]*/gi,
+    '$1[redacted]',
+  );
+  return clipCodePoints(url, PERCEPTION_LIMITS.urlChars);
+}
+
+function normalizePerceptionChanges(raw: unknown): PerceptionChanges {
+  const record = specObject(raw, 'perception changes');
+  specKeys(record, ['text', 'controls'], 'perception changes');
+  const text = specObject(record.text, 'perception changes.text');
+  specKeys(text, ['added', 'removed', 'updated'], 'perception changes.text');
+  const added = specStringArray(text.added, 'perception changes.text.added');
+  const removed = specStringArray(text.removed, 'perception changes.text.removed');
+  const updated = specStringArray(text.updated, 'perception changes.text.updated');
+  if (!Array.isArray(record.controls)) specFail('perception changes.controls must be an array');
+  const rawControls = record.controls as readonly unknown[];
+  if (rawControls.length > PERCEPTION_LIMITS.maxControls) specFail('perception changes.controls has too many items');
+  const controls: PerceptionControlChange[] = [];
+  for (let index = 0; index < rawControls.length; index += 1) {
+    const control = specObject(rawControls[index], `perception control[${index}]`);
+    specKeys(control, ['ref', 'name', 'value', 'disabled'], `perception control[${index}]`);
+    const ref = specText(control.ref, `perception control[${index}].ref`, PERCEPTION_LIMITS.controlRefChars);
+    const name = clipCodePoints(specText(control.name, `perception control[${index}].name`, PERCEPTION_LIMITS.controlNameChars, true), PERCEPTION_LIMITS.controlNameChars);
+    const normalized: { ref: string; name: string; value?: string; disabled?: boolean } = { ref, name };
+    if (control.value !== undefined) {
+      normalized.value = clipCodePoints(
+        specText(control.value, `perception control[${index}].value`, PERCEPTION_LIMITS.controlValueChars, true),
+        PERCEPTION_LIMITS.controlValueChars,
+      );
+    }
+    if (control.disabled !== undefined) {
+      if (typeof control.disabled !== 'boolean') specFail(`perception control[${index}].disabled must be a boolean`);
+      normalized.disabled = control.disabled as boolean;
+    }
+    controls.push(Object.freeze(normalized));
+  }
+  return Object.freeze({
+    text: Object.freeze({ added, removed, updated }),
+    controls: Object.freeze(controls),
+  });
+}
+
+function normalizePerceptionKeyframe(raw: unknown): PerceptionKeyframe | null {
+  if (raw === null) return null;
+  const record = specObject(raw, 'perception keyframe');
+  specKeys(record, ['digest', 'bytes', 'changed'], 'perception keyframe');
+  const digest = record.digest;
+  if (typeof digest !== 'string' || !/^[0-9a-f]{16,128}$/.test(digest)) {
+    specFail('perception keyframe digest must be lowercase hexadecimal');
+  }
+  const bytes = specNonNegInt(record.bytes, 'perception keyframe bytes');
+  if (typeof record.changed !== 'boolean') specFail('perception keyframe changed must be a boolean');
+  return Object.freeze({ digest, bytes, changed: record.changed as boolean });
+}
+
+function normalizePerceptionSignals(raw: unknown): PerceptionSignals {
+  const record = specObject(raw, 'perception signals');
+  specKeys(record, ['domChanged', 'frameChanged', 'nodeCount', 'htmlBytes'], 'perception signals');
+  if (typeof record.domChanged !== 'boolean') specFail('perception signals.domChanged must be a boolean');
+  if (typeof record.frameChanged !== 'boolean') specFail('perception signals.frameChanged must be a boolean');
+  const nodeCount = specNonNegInt(record.nodeCount, 'perception signals.nodeCount');
+  const htmlBytes = specNonNegInt(record.htmlBytes, 'perception signals.htmlBytes');
+  return Object.freeze({
+    domChanged: record.domChanged as boolean,
+    frameChanged: record.frameChanged as boolean,
+    nodeCount,
+    htmlBytes,
+  });
+}
+
+/**
+ * Normalize one perception tick into the closed `operon.perception/1`
+ * envelope. Credentials in the URL are stripped, text fields are truncated to
+ * their bounds, and `digest` is either verified against the canonical hash or
+ * computed when the caller supplies a hash function.
+ */
+export function normalizePerceptionEnvelope(input: unknown, hash?: CanonicalHash): PerceptionEnvelope {
+  const record = specObject(input, 'perception envelope');
+  specKeys(record, [
+    'schema', 'tick', 'url', 'title', 'visibility', 'text', 'truncated',
+    'changes', 'keyframe', 'signals', 'digest',
+  ], 'perception envelope');
+  if (record.schema !== PERCEPTION_SCHEMA) specFail(`perception envelope schema must be ${PERCEPTION_SCHEMA}`);
+  const tick = specNonNegInt(record.tick, 'perception envelope tick');
+  const url = sanitizePerceptionUrl(record.url);
+  const title = clipCodePoints(specText(record.title, 'perception envelope title', PERCEPTION_LIMITS.titleChars, true), PERCEPTION_LIMITS.titleChars);
+  if (typeof record.visibility !== 'string' || !(PERCEPTION_VISIBILITIES as readonly string[]).includes(record.visibility)) {
+    specFail(`perception envelope visibility must be one of ${PERCEPTION_VISIBILITIES.join(', ')}`);
+  }
+  const rawText = specText(record.text, 'perception envelope text', PERCEPTION_LIMITS.textChars, true);
+  const clipped = clipCodePoints(rawText, PERCEPTION_LIMITS.textChars);
+  if (typeof record.truncated !== 'boolean') specFail('perception envelope truncated must be a boolean');
+  const truncated = (record.truncated as boolean) || clipped !== rawText;
+  const changes = normalizePerceptionChanges(record.changes);
+  const keyframe = normalizePerceptionKeyframe(record.keyframe);
+  const signals = normalizePerceptionSignals(record.signals);
+  const body = {
+    schema: PERCEPTION_SCHEMA,
+    tick,
+    url,
+    title,
+    visibility: record.visibility as PerceptionVisibility,
+    text: clipped,
+    truncated,
+    changes,
+    keyframe,
+    signals,
+  } as const;
+  let digest: string;
+  if (hash !== undefined) {
+    if (typeof hash !== 'function') specFail('perception hash must be a function');
+    digest = hash(canonicalAskJson(body));
+    if (typeof digest !== 'string' || !SPEC_HEX64.test(digest)) specFail('perception digest must be 64 lowercase hex characters');
+    if (record.digest !== undefined && record.digest !== digest) specFail('perception envelope digest does not match content');
+  } else if (typeof record.digest === 'string' && SPEC_HEX64.test(record.digest)) {
+    digest = record.digest;
+  } else {
+    specFail('perception envelope needs a 64-hex digest or a hash function');
+  }
+  return Object.freeze({ ...body, digest });
+}
+
+/** Validate a session identifier; rejects control characters, emails and secret-like prefixes. */
+export function sessionIdProblem(value: unknown): string | null {
+  if (typeof value !== 'string') return 'not-a-string';
+  if (value.length === 0) return 'empty';
+  if (value.length > SESSION_LIMITS.sessionIdChars) return 'too-long';
+  if (!SESSION_ID.test(value)) return 'invalid-characters';
+  if (SECRET_SESSION.test(value)) return 'secret-like';
+  return null;
+}
+
+export function normalizeSessionContext(input: unknown): SessionContext {
+  const record = specObject(input, 'session context');
+  specKeys(record, ['sessionId', 'scope', 'turn', 'beforeTurn'], 'session context');
+  const problem = sessionIdProblem(record.sessionId);
+  if (problem !== null) specFail(`session context sessionId ${problem}`);
+  const scope = record.scope === undefined ? 'all' : record.scope;
+  if (typeof scope !== 'string' || !(SESSION_SCOPES as readonly string[]).includes(scope)) {
+    specFail(`session context scope must be one of ${SESSION_SCOPES.join(', ')}`);
+  }
+  const context: { sessionId: string; scope: SessionScope; turn?: number; beforeTurn?: number } = {
+    sessionId: record.sessionId as string,
+    scope: scope as SessionScope,
+  };
+  if (record.turn !== undefined) context.turn = specNonNegInt(record.turn, 'session context turn');
+  if (record.beforeTurn !== undefined) context.beforeTurn = specNonNegInt(record.beforeTurn, 'session context beforeTurn');
+  return Object.freeze(context);
+}
+
+export function normalizeSessionTurn(input: unknown, hash: CanonicalHash): SessionTurn {
+  if (typeof hash !== 'function') specFail('session turn needs a hash function');
+  const record = specObject(input, 'session turn');
+  specKeys(record, [
+    'schema', 'sessionId', 'ordinal', 'role', 'text', 'at', 'digest',
+    'origin', 'skillRef', 'meta',
+  ], 'session turn');
+  if (record.schema !== SESSION_TURN_SCHEMA) specFail(`session turn schema must be ${SESSION_TURN_SCHEMA}`);
+  const problem = sessionIdProblem(record.sessionId);
+  if (problem !== null) specFail(`session turn sessionId ${problem}`);
+  const ordinal = specNonNegInt(record.ordinal, 'session turn ordinal');
+  if (typeof record.role !== 'string' || !(SESSION_ROLES as readonly string[]).includes(record.role)) {
+    specFail(`session turn role must be one of ${SESSION_ROLES.join(', ')}`);
+  }
+  const text = clipCodePoints(specText(record.text, 'session turn text', SESSION_LIMITS.textChars), SESSION_LIMITS.textChars);
+  const at = specNonNegInt(record.at, 'session turn at');
+  const body: {
+    schema: typeof SESSION_TURN_SCHEMA;
+    sessionId: string;
+    ordinal: number;
+    role: SessionRole;
+    text: string;
+    at: number;
+    origin?: SessionOrigin;
+    skillRef?: SessionSkillRef;
+    meta?: SessionTurnMeta;
+  } = {
+    schema: SESSION_TURN_SCHEMA,
+    sessionId: record.sessionId as string,
+    ordinal,
+    role: record.role as SessionRole,
+    text,
+    at,
+  };
+  if (record.origin !== undefined) {
+    if (typeof record.origin !== 'string' || !(SESSION_ORIGINS as readonly string[]).includes(record.origin)) {
+      specFail(`session turn origin must be one of ${SESSION_ORIGINS.join(', ')}`);
+    }
+    body.origin = record.origin as SessionOrigin;
+  }
+  if (record.skillRef !== undefined) {
+    const ref = specObject(record.skillRef, 'session turn skillRef');
+    specKeys(ref, ['skillId', 'op'], 'session turn skillRef');
+    const skillId = specText(ref.skillId, 'session turn skillRef.skillId', SESSION_LIMITS.refChars);
+    if (ref.op !== 'read' && ref.op !== 'act') specFail('session turn skillRef.op must be read or act');
+    body.skillRef = Object.freeze({ skillId, op: ref.op });
+  }
+  if (record.meta !== undefined) {
+    const meta = specObject(record.meta, 'session turn meta');
+    specKeys(meta, ['agentId', 'model'], 'session turn meta');
+    const normalized: { agentId?: string; model?: string } = {};
+    for (const key of ['agentId', 'model'] as const) {
+      if (meta[key] !== undefined) {
+        normalized[key] = clipCodePoints(specText(meta[key], `session turn meta.${key}`, SESSION_LIMITS.metaChars), SESSION_LIMITS.metaChars);
+      }
+    }
+    body.meta = Object.freeze(normalized);
+  }
+  const digest = hash(canonicalAskJson(body));
+  if (typeof digest !== 'string' || !SPEC_HEX64.test(digest)) specFail('session turn digest must be 64 lowercase hex characters');
+  if (record.digest !== undefined && record.digest !== digest) specFail('session turn digest does not match content');
+  return Object.freeze({ ...body, digest });
+}
+
+export function normalizeProactiveRequest(input: unknown, hash?: CanonicalHash): ProactiveRequest {
+  const record = specObject(input, 'proactive request');
+  specKeys(record, ['schema', 'sessionId', 'envelope', 'message', 'confidence', 'query'], 'proactive request');
+  if (record.schema !== PROACTIVE_REQUEST_SCHEMA) specFail(`proactive request schema must be ${PROACTIVE_REQUEST_SCHEMA}`);
+  const envelope = normalizePerceptionEnvelope(record.envelope, hash);
+  const message = clipCodePoints(specText(record.message, 'proactive request message', 1000), 1000);
+  const confidence = record.confidence === undefined ? 1 : record.confidence;
+  if (typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
+    specFail('proactive request confidence must be a number in [0, 1]');
+  }
+  const normalized: {
+    schema: typeof PROACTIVE_REQUEST_SCHEMA;
+    sessionId?: string;
+    envelope: PerceptionEnvelope;
+    message: string;
+    confidence: number;
+    query?: string;
+  } = {
+    schema: PROACTIVE_REQUEST_SCHEMA,
+    envelope,
+    message,
+    confidence,
+  };
+  if (record.sessionId !== undefined) {
+    const problem = sessionIdProblem(record.sessionId);
+    if (problem !== null) specFail(`proactive request sessionId ${problem}`);
+    normalized.sessionId = record.sessionId as string;
+  }
+  if (record.query !== undefined) {
+    normalized.query = clipCodePoints(specText(record.query, 'proactive request query', 512), 512);
+  }
+  return Object.freeze(normalized);
+}
+
+export function normalizeProactiveDecision(input: unknown): ProactiveDecision {
+  const record = specObject(input, 'proactive decision');
+  specKeys(record, ['schema', 'status', 'envelopeDigest', 'recalled', 'loopDigest', 'message'], 'proactive decision');
+  if (record.schema !== PROACTIVE_DECISION_SCHEMA) specFail(`proactive decision schema must be ${PROACTIVE_DECISION_SCHEMA}`);
+  if (typeof record.status !== 'string' || !(PROACTIVE_STATUSES as readonly string[]).includes(record.status)) {
+    specFail(`proactive decision status must be one of ${PROACTIVE_STATUSES.join(', ')}`);
+  }
+  if (typeof record.envelopeDigest !== 'string' || !SPEC_HEX64.test(record.envelopeDigest)) {
+    specFail('proactive decision envelopeDigest must be 64 lowercase hex characters');
+  }
+  const recalled = specObject(record.recalled, 'proactive decision recalled');
+  specKeys(recalled, ['local', 'remote', 'total'], 'proactive decision recalled');
+  const local = specNonNegInt(recalled.local, 'proactive decision recalled.local');
+  const remote = specNonNegInt(recalled.remote, 'proactive decision recalled.remote');
+  const total = specNonNegInt(recalled.total, 'proactive decision recalled.total');
+  if (local + remote !== total) specFail('proactive decision recalled.total must equal local plus remote');
+  const normalized: {
+    schema: typeof PROACTIVE_DECISION_SCHEMA;
+    status: ProactiveStatus;
+    envelopeDigest: string;
+    recalled: ProactiveRecalled;
+    loopDigest?: string;
+    message?: string;
+  } = {
+    schema: PROACTIVE_DECISION_SCHEMA,
+    status: record.status as ProactiveStatus,
+    envelopeDigest: record.envelopeDigest,
+    recalled: Object.freeze({ local, remote, total }),
+  };
+  if (record.loopDigest !== undefined) {
+    if (typeof record.loopDigest !== 'string' || !SPEC_HEX64.test(record.loopDigest)) {
+      specFail('proactive decision loopDigest must be 64 lowercase hex characters');
+    }
+    normalized.loopDigest = record.loopDigest;
+  }
+  if (record.message !== undefined) {
+    normalized.message = clipCodePoints(specText(record.message, 'proactive decision message', 2000, true), 2000);
+  }
+  return Object.freeze(normalized);
+}

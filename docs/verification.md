@@ -2547,3 +2547,31 @@ from `process.versions.node`, matching the manifest key source. On `6fd1d44`
 the `ci` (`53233064629`), `user-stories-e2e` (`53233064842`) and `Push on
 master` (`53233064400`) workflows are green, including the coverage gate over
 422 source files. `operon-docs` commits `3318f88` and `7f7944e` record the round.
+
+## Round 331 — perception, proactive consultation and session context
+
+**Contracts (`packages/specs`, T1).** Four closed contracts with frozen vocabularies (`PERCEPTION_VISIBILITIES`, `SESSION_ROLES`, `SESSION_ORIGINS`, `SESSION_SCOPES`, `PROACTIVE_STATUSES`), limit tables (`PERCEPTION_LIMITS` url/title 512, text 4096, change text 900, control ref 128, name/value 200, 128 change items, 256 controls, frame threshold 6; `SESSION_LIMITS` sessionId 128, text 8192, skillRef 128, meta 128), `sessionIdProblem` (strict charset plus credential-shaped refusal: `sk-`, `ghp_`, `github_pat_`, `akia`), URL credential scrubbing in `normalizePerceptionEnvelope` (userinfo removed, `access_token`/`token`/`api_key`/`key`/`secret`/`password`/`sig` query values replaced with `[redacted]`), injected-hash verification with 64-hex digest reuse and mismatch refusal, and deep-frozen results: `operon.perception/1` (`normalizePerceptionEnvelope`), `operon.proactive.request/1` (`normalizeProactiveRequest`), `operon.proactive.decision/1` (`normalizeProactiveDecision`, `local + remote === total`), `operon.session.turn/1` (`normalizeSessionTurn`, `normalizeSessionContext`). Malformed input throws `TypeError`; text beyond 8x a limit is refused, longer text is clipped (text 4096/8192, title/url 512, change text 900, control name/value 200, meta 128, request message 1000, query 512, decision message 2000).
+
+**Runtime (`packages/runtime/src/agent`, T2).** `proactive.ts` exports `PROACTIVE_ENV_NAME`, `PROACTIVE_DEFAULTS`, `PROACTIVE_ERRORS`, `ProactiveError`, `resolveProactiveSwitch` (boolean, 0/1, `1/true/yes/on`, `0/false/no/off`) and `createProactiveController({ enabled?, memory?, gate?, sessionId?, minConfidence?, minTermCoverage?, requireOpenLoop?, ticket? })`: disabled is offline by default with zero recall and zero gate calls; `consult` then checks the spoken ledger (`sessionId\0envelopeDigest\0loopDigest`), visibility/confidence (`low-confidence`), the `open loop:` lexical prefilter with stop-word filtering and grounded-term coverage (`gate-declined`), counts local/remote memory items under a session-scoped context (failures degrade to zero), and calls the optional gate where only `true`/`SPEAK`/`speak` speaks; `markSpoken` suppresses a later utterance; `census()` reports the five status counts plus `total`. `session.ts` exports `SESSION_ERRORS`, `SessionError` and `createSessionLedger({ now?, hash?, maxTurnsPerSession?, writeBehind? })`: monotone per-session ordinals (gaps allowed), digest-chained frozen turns, cap eviction dropping the oldest pending entry, `recallContext` pinning `beforeTurn` to the next ordinal, `proposeContext` naming the turn ordinal, and `flush(propose?)` writing pending turns in session/ordinal order with stop-on-failure semantics (a throw or `{ ok: false }` leaves the remaining queue intact; a non-empty queue without `propose` is `E_SESSION_FLUSH_REQUIRED`).
+
+**Browser (`packages/browser`, T2).** Driver-free perception: `dhash`/`hammingDistance` in `dhash.ts`, `captureSnapshot`/`diffSnapshots` in `snapshot-diff.ts`, `buildEnvelope` in `perception.ts` (quiet ticks return `null`; keyframe change uses hamming distance >= 6 and a first frame always counts). `createBrowserAgentRuntime` adds optional `proactive` (`boolean | { enabled?, minConfidence?, gate? }`) and `session` (`{ id?, ledger?, recallScope? }`) options, `consult` (fills the request schema and sessionId), `perceive` (snapshot/keyframe history, internal tick counter, `E_BROWSER_AGENT_CONFIG` for malformed input or a throwing accessor), and merges the closed session context into `recall`/`propose` requests when a session is active.
+
+**Tests (TDD).** `packages/specs/test/perception.test.ts` (7 cases),
+`packages/specs/test/session-turn.test.ts` (6),
+`packages/runtime/test/agent/proactive.test.ts` (11),
+`packages/runtime/test/agent/session.test.ts` (9),
+`packages/browser/test/perception.test.ts` (6),
+`packages/browser/test/agent-proactive.test.ts` (7): 46 new cases including hostile non-Error throws
+wrapped as typed errors, control labels without values, sameControl value/disabled diffs, malformed
+dhashes and accessors, and default wall-clock session timestamps. `npm run check`: 5,654 tests /
+5,651 pass / 0 fail / 3 skipped (Round 330: 5,608 / 5,605 / 0 / 3; +46). `npm run coverage`: 427
+source files, every dimension >= 95%; the new modules are 100/100/100/100 (`browser/src/agent.ts`
+16/16 functions, `snapshot-diff.ts` 9/9, `perception.ts` 3/3, `dhash.ts` 5/5,
+`runtime/src/agent/proactive.ts` 25/25, `session.ts` 25/25) and `specs/src/index.ts` is
+100/100/97.84/100 (245/245).
+
+**Docs and housekeeping.** `docs/contracts.md` Round 331 note, `docs/architecture.md`,
+`docs/host-integration.md`, `docs/user-guide.md`, `CHANGELOG.md` and this section record the
+contracts and host surfaces. `microglia` stays at `3301924` (worktree `003c508`), `cortex` stays
+at `6eb88b76` (worktree `8b962444`), `@agentix-e/db-stack` stays on npm 3.3.0. Zero LLM spend
+(CNY 0). Not published to npm; no SOTA claim.
