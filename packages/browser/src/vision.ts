@@ -6,6 +6,7 @@
 
 import { VISION_CAPABILITIES, VISION_TEXT_CONTRACT } from '@agentix-e/operon-specs';
 import type { VisionCapability } from '@agentix-e/operon-specs';
+import { createModelDownloader, createModelLoader } from './model-downloader.js';
 import { BROWSER_ERRORS, BrowserError } from './errors.js';
 import {
   createFlorence2VisionProvider, createVisionProviderRegistry,
@@ -34,6 +35,10 @@ export interface BrowserVisionOptions {
   readonly providerId?: string;
   readonly model?: string;
   readonly loader?: () => unknown;
+  readonly downloader?: unknown;
+  readonly modelFactory?: unknown;
+  readonly modelDescriptor?: unknown;
+  readonly sources?: unknown;
   readonly annotate?: (input: unknown, request?: unknown) => unknown;
   readonly capabilities?: readonly VisionCapability[];
   readonly florence?: unknown;
@@ -52,7 +57,9 @@ export interface BrowserVision {
 
 const OPTION_KEYS = Object.freeze([
   'enabled', 'providers', 'provider', 'registry', 'providerId', 'model', 'loader',
-  'annotate', 'capabilities', 'florence', 'ranker', 'loadTimeoutMs', 'taskTimeoutMs',
+  'downloader', 'modelFactory', 'modelDescriptor', 'sources', 'annotate', 'capabilities',
+  'florence', 'ranker',
+  'loadTimeoutMs', 'taskTimeoutMs',
 ] as const);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -141,11 +148,47 @@ export function createBrowserVision(options: unknown = {}): BrowserVision {
     }
     providerId = options.providerId;
   }
+  let modelOptions: Record<string, unknown> = options;
+  const managedModel = options.downloader !== undefined || options.modelFactory !== undefined
+    || options.sources !== undefined || options.modelDescriptor !== undefined;
+  if (managedModel) {
+    if (options.loader !== undefined) {
+      visionConfigFail('vision loader cannot be combined with downloader and modelFactory');
+    }
+    if (options.model === undefined) {
+      visionConfigFail('vision model is required when downloader and modelFactory are configured');
+    }
+    if (options.modelFactory === undefined) {
+      visionConfigFail('vision downloader and modelFactory must be provided together');
+    }
+    const declarative = options.sources !== undefined || options.modelDescriptor !== undefined;
+    if (declarative && (options.sources === undefined || options.modelDescriptor === undefined)) {
+      visionConfigFail('vision sources and modelDescriptor must be provided together');
+    }
+    if (declarative && options.downloader !== undefined) {
+      visionConfigFail('vision sources cannot be combined with downloader');
+    }
+    if (!declarative && options.downloader === undefined) {
+      visionConfigFail('vision downloader and modelFactory must be provided together');
+    }
+    let loader: () => unknown;
+    try {
+      const downloader = declarative
+        ? createModelDownloader({ descriptor: options.modelDescriptor, sources: options.sources })
+        : options.downloader;
+      const model = createModelLoader({ downloader, modelFactory: options.modelFactory });
+      loader = () => model.load();
+    } catch (error) {
+      visionConfigFail(error instanceof Error ? error.message : String(error));
+    }
+    modelOptions = { ...options, loader };
+  }
   let registry: VisionProviderRegistry;
   if (options.registry !== undefined) {
     const conflicts = [
       'providers', 'provider', 'florence', 'model', 'loader', 'annotate',
-      'capabilities', 'ranker', 'loadTimeoutMs', 'taskTimeoutMs',
+      'downloader', 'modelFactory', 'modelDescriptor', 'sources', 'capabilities', 'ranker',
+      'loadTimeoutMs', 'taskTimeoutMs',
     ].filter((key) => options[key] !== undefined);
     if (conflicts.length > 0) {
       visionConfigFail(`vision registry cannot be combined with ${conflicts.join(', ')}`);
@@ -157,7 +200,7 @@ export function createBrowserVision(options: unknown = {}): BrowserVision {
     }
     registry = raw as unknown as VisionProviderRegistry;
   } else {
-    registry = buildRegistry(options);
+    registry = buildRegistry(modelOptions);
   }
 
   const counts = { disabled: 0, absent: 0, ready: 0, degraded: 0, total: 0 };

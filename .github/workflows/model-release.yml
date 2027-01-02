@@ -1,0 +1,77 @@
+name: model-release
+
+# Manual model asset release: verifies the descriptor, optionally downloads
+# and checks every pinned upstream file, builds the archive, and creates an
+# immutable GitHub release asset. No credential literals exist in this file;
+# the release step uses the workflow's own github.token.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Model descriptor id
+        required: true
+        default: florence-2-base-ft
+      force:
+        description: Force overwrite a rolling- tag only
+        required: false
+        default: 'false'
+      dry_run:
+        description: Plan only without creating a release
+        required: false
+        default: 'true'
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Verify model descriptor offline
+        run: node packages/node/bin/operon-node models verify --models-dir models --model "$MODEL"
+        env:
+          MODEL: ${{ inputs.model }}
+      - name: Release plan dry run
+        run: node scripts/publish-model-release.mjs --model "$MODEL" --dry-run
+        env:
+          MODEL: ${{ inputs.model }}
+
+  release:
+    needs: check
+    if: ${{ inputs.dry_run == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Fetch and verify pinned upstream files
+        run: node scripts/publish-model-release.mjs --model "$MODEL" --download "$RUNNER_TEMP/model-fetch"
+        env:
+          MODEL: ${{ inputs.model }}
+      - name: Pack release archive
+        run: |
+          cd "$RUNNER_TEMP/model-fetch"
+          zip -qr "$RUNNER_TEMP/$MODEL.zip" .
+      - name: Create release
+        run: |
+          node scripts/publish-model-release.mjs --model "$MODEL" --archive "$RUNNER_TEMP/$MODEL.zip" --execute $FORCE_FLAG
+        env:
+          MODEL: ${{ inputs.model }}
+          FORCE_FLAG: ${{ inputs.force == 'true' && '--force' || '' }}
+          GH_TOKEN: ${{ github.token }}
+      - name: Smoke verify descriptor set
+        run: node packages/node/bin/operon-node models verify --models-dir models --model "$MODEL"
+        env:
+          MODEL: ${{ inputs.model }}

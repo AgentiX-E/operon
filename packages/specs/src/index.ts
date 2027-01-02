@@ -2666,6 +2666,12 @@ export const BROWSER_ERRORS = Object.freeze({
   AGENT_TRANSPORT: 'E_BROWSER_AGENT_TRANSPORT',
   MEMORY_TRANSPORT: 'E_BROWSER_MEMORY_TRANSPORT',
   VISION_CONFIG: 'E_BROWSER_VISION_CONFIG',
+  MODEL_CONFIG: 'E_BROWSER_MODEL_CONFIG',
+  MODEL_DOWNLOAD: 'E_BROWSER_MODEL_DOWNLOAD',
+  MODEL_CHECKSUM: 'E_BROWSER_MODEL_CHECKSUM',
+  MODEL_EXTRACT: 'E_BROWSER_MODEL_EXTRACT',
+  MODEL_PROXY_AUTH: 'E_BROWSER_MODEL_PROXY_AUTH',
+  MODEL_TIMEOUT: 'E_BROWSER_MODEL_TIMEOUT',
 } as const);
 
 export type BrowserActionKind = (typeof BROWSER_ACTIONS)[number];
@@ -7441,4 +7447,277 @@ export function normalizeSkillDistillCandidate(input: unknown): SkillDistillCand
   if (visual !== undefined) candidate.visual = visual;
   if (operations !== undefined) candidate.operations = operations;
   return Object.freeze(candidate);
+}
+
+
+// ── Model descriptor contract (`operon.model.descriptor/1`) ───────────────
+// A model descriptor pins every downloadable file by relative path, byte count
+// and SHA-256 plus the exact upstream revision, so a download can be verified
+// before any byte reaches an inference factory. Weights never live in the
+// repository; the descriptor only names them.
+
+export const MODEL_DESCRIPTOR_SCHEMA = 'operon.model.descriptor/1' as const;
+export const MODEL_DESCRIPTOR_LIMITS = Object.freeze({
+  modelIdChars: 128,
+  familyChars: 64,
+  licenseChars: 64,
+  repoChars: 128,
+  revisionChars: 64,
+  files: 64,
+  pathChars: 256,
+  archiveNameChars: 128,
+  dtypeChars: 32,
+  executionProviders: 8,
+  providerChars: 32,
+  notesChars: 1024,
+} as const);
+
+export const MODEL_RUNTIME_BROWSER_BACKENDS = Object.freeze(['webgpu', 'wasm'] as const);
+export const MODEL_NODE_EXECUTION_PROVIDERS = Object.freeze([
+  'cpu', 'cuda', 'directml', 'coreml', 'node', 'wasm',
+] as const);
+
+export type ModelRuntimeBrowserBackend = (typeof MODEL_RUNTIME_BROWSER_BACKENDS)[number];
+export type NodeExecutionProvider = (typeof MODEL_NODE_EXECUTION_PROVIDERS)[number];
+
+export interface ModelDescriptorFile {
+  readonly path: string;
+  readonly sha256: string;
+  readonly bytes: number;
+}
+
+export interface ModelDescriptorArchive {
+  readonly name: string;
+  readonly sha256: string;
+  readonly bytes: number;
+}
+
+export interface ModelDescriptorRuntime {
+  readonly browser?: {
+    readonly preferred: readonly ModelRuntimeBrowserBackend[];
+    readonly dtype?: string;
+  };
+  readonly node?: {
+    readonly executionProviders: readonly NodeExecutionProvider[];
+  };
+}
+
+export interface ModelDescriptorSource {
+  readonly repo: string;
+  readonly revision: string;
+}
+
+export interface ModelDescriptor {
+  readonly schema: typeof MODEL_DESCRIPTOR_SCHEMA;
+  readonly modelId: string;
+  readonly family: string;
+  readonly license: string;
+  readonly source: ModelDescriptorSource;
+  readonly files: readonly ModelDescriptorFile[];
+  readonly archive?: ModelDescriptorArchive;
+  readonly runtime: ModelDescriptorRuntime;
+  readonly capabilities: readonly VisionCapability[];
+  readonly tokenizer?: { readonly path: string; readonly sha256: string };
+  readonly notes?: string;
+}
+
+function descriptorFail(message: string): never {
+  specFail(`model descriptor ${message}`);
+}
+
+function descriptorKeys(value: UnknownRecord, allowed: readonly string[], what: string): void {
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) descriptorFail(`${what} carries unknown field ${key}`);
+  }
+}
+
+function descriptorText(value: unknown, what: string, maxChars: number): string {
+  if (typeof value !== 'string') descriptorFail(`${what} must be a string`);
+  const text = value.trim();
+  if (text.length === 0 || text.length > maxChars) descriptorFail(`${what} must be 1..${maxChars} characters`);
+  return text;
+}
+
+function descriptorHex64(value: unknown, what: string): string {
+  if (typeof value !== 'string' || !SPEC_HEX64.test(value)) {
+    descriptorFail(`${what} must be 64 lowercase hex characters`);
+  }
+  return value;
+}
+
+function descriptorBytes(value: unknown, what: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    descriptorFail(`${what} must be a positive integer`);
+  }
+  return value;
+}
+
+function descriptorPath(value: unknown, what: string): string {
+  const text = descriptorText(value, what, MODEL_DESCRIPTOR_LIMITS.pathChars);
+  if (text.startsWith('/') || text.includes('\\') || text.includes('\0')) {
+    descriptorFail(`${what} must be a relative POSIX path`);
+  }
+  const segments = text.split('/');
+  for (const segment of segments) {
+    if (segment.length === 0 || segment === '.' || segment === '..') {
+      descriptorFail(`${what} must not contain empty, dot or parent segments`);
+    }
+  }
+  return text;
+}
+
+/** Normalize and deep-freeze a model descriptor (`operon.model.descriptor/1`). */
+export function normalizeModelDescriptor(input: unknown): ModelDescriptor {
+  const record = specObject(input, 'model descriptor');
+  descriptorKeys(record, [
+    'schema', 'modelId', 'family', 'license', 'source', 'files', 'archive',
+    'runtime', 'capabilities', 'tokenizer', 'notes',
+  ], 'model descriptor');
+  const schema = record.schema === undefined ? MODEL_DESCRIPTOR_SCHEMA : record.schema;
+  if (schema !== MODEL_DESCRIPTOR_SCHEMA) descriptorFail(`schema must be ${MODEL_DESCRIPTOR_SCHEMA}`);
+  const modelId = descriptorText(record.modelId, 'modelId', MODEL_DESCRIPTOR_LIMITS.modelIdChars);
+  if (!/^[a-z0-9][a-z0-9._-]*$/.test(modelId)) {
+    descriptorFail('modelId must be a lowercase slug of [a-z0-9._-]');
+  }
+  const family = descriptorText(record.family, 'family', MODEL_DESCRIPTOR_LIMITS.familyChars);
+  const license = descriptorText(record.license, 'license', MODEL_DESCRIPTOR_LIMITS.licenseChars);
+  const sourceRecord = specObject(record.source, 'model descriptor source');
+  descriptorKeys(sourceRecord, ['repo', 'revision'], 'model descriptor source');
+  const repo = descriptorText(sourceRecord.repo, 'source.repo', MODEL_DESCRIPTOR_LIMITS.repoChars);
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+    descriptorFail('source.repo must be an owner/name repository id');
+  }
+  const revision = descriptorText(sourceRecord.revision, 'source.revision', MODEL_DESCRIPTOR_LIMITS.revisionChars);
+  if (!/^[0-9a-f]{40}$/.test(revision) && !SPEC_HEX64.test(revision)) {
+    descriptorFail('source.revision must be a pinned 40- or 64-character lowercase hex commit');
+  }
+  if (!Array.isArray(record.files) || record.files.length === 0
+    || record.files.length > MODEL_DESCRIPTOR_LIMITS.files) {
+    descriptorFail(`files must be a non-empty array of at most ${MODEL_DESCRIPTOR_LIMITS.files} entries`);
+  }
+  const seenPaths = new Set<string>();
+  const files: ModelDescriptorFile[] = [];
+  for (const raw of record.files) {
+    const file = specObject(raw, 'model descriptor file');
+    descriptorKeys(file, ['path', 'sha256', 'bytes'], 'model descriptor file');
+    const path = descriptorPath(file.path, 'file.path');
+    if (seenPaths.has(path)) descriptorFail(`duplicate file path ${path}`);
+    seenPaths.add(path);
+    files.push(Object.freeze({
+      path,
+      sha256: descriptorHex64(file.sha256, `file ${path} sha256`),
+      bytes: descriptorBytes(file.bytes, `file ${path} bytes`),
+    }));
+  }
+  let archive: ModelDescriptorArchive | undefined;
+  if (record.archive !== undefined) {
+    const rawArchive = specObject(record.archive, 'model descriptor archive');
+    descriptorKeys(rawArchive, ['name', 'sha256', 'bytes'], 'model descriptor archive');
+    const name = descriptorText(rawArchive.name, 'archive.name', MODEL_DESCRIPTOR_LIMITS.archiveNameChars);
+    if (name.includes('/') || name.includes('\\') || name === '.' || name === '..') {
+      descriptorFail('archive.name must be a plain file name');
+    }
+    archive = Object.freeze({
+      name,
+      sha256: descriptorHex64(rawArchive.sha256, 'archive.sha256'),
+      bytes: descriptorBytes(rawArchive.bytes, 'archive.bytes'),
+    });
+  }
+  const runtimeRecord = specObject(record.runtime, 'model descriptor runtime');
+  descriptorKeys(runtimeRecord, ['browser', 'node'], 'model descriptor runtime');
+  if (runtimeRecord.browser === undefined && runtimeRecord.node === undefined) {
+    descriptorFail('runtime must declare a browser or node runtime');
+  }
+  const runtime: { browser?: { preferred: readonly ModelRuntimeBrowserBackend[]; dtype?: string }; node?: { executionProviders: readonly NodeExecutionProvider[] } } = {};
+  if (runtimeRecord.browser !== undefined) {
+    const browser = specObject(runtimeRecord.browser, 'runtime.browser');
+    descriptorKeys(browser, ['preferred', 'dtype'], 'runtime.browser');
+    if (!Array.isArray(browser.preferred) || browser.preferred.length === 0) {
+      descriptorFail('runtime.browser.preferred must be a non-empty array');
+    }
+    const preferred: ModelRuntimeBrowserBackend[] = [];
+    for (const raw of browser.preferred) {
+      if (typeof raw !== 'string' || !(MODEL_RUNTIME_BROWSER_BACKENDS as readonly string[]).includes(raw)) {
+        descriptorFail(`runtime.browser.preferred entries must be one of ${MODEL_RUNTIME_BROWSER_BACKENDS.join(', ')}`);
+      }
+      if (preferred.includes(raw as ModelRuntimeBrowserBackend)) descriptorFail('runtime.browser.preferred has duplicates');
+      preferred.push(raw as ModelRuntimeBrowserBackend);
+    }
+    const block: { preferred: readonly ModelRuntimeBrowserBackend[]; dtype?: string } = { preferred: Object.freeze(preferred) };
+    if (browser.dtype !== undefined) {
+      block.dtype = descriptorText(browser.dtype, 'runtime.browser.dtype', MODEL_DESCRIPTOR_LIMITS.dtypeChars);
+    }
+    runtime.browser = Object.freeze(block);
+  }
+  if (runtimeRecord.node !== undefined) {
+    const node = specObject(runtimeRecord.node, 'runtime.node');
+    descriptorKeys(node, ['executionProviders'], 'runtime.node');
+    if (!Array.isArray(node.executionProviders) || node.executionProviders.length === 0
+      || node.executionProviders.length > MODEL_DESCRIPTOR_LIMITS.executionProviders) {
+      descriptorFail('runtime.node.executionProviders must be a non-empty array');
+    }
+    const providers: NodeExecutionProvider[] = [];
+    for (const raw of node.executionProviders) {
+      if (typeof raw !== 'string'
+        || !(MODEL_NODE_EXECUTION_PROVIDERS as readonly string[]).includes(raw)) {
+        descriptorFail(`runtime.node.executionProviders entries must be one of ${MODEL_NODE_EXECUTION_PROVIDERS.join(', ')}`);
+      }
+      if (providers.includes(raw as NodeExecutionProvider)) descriptorFail('runtime.node.executionProviders has duplicates');
+      providers.push(raw as NodeExecutionProvider);
+    }
+    runtime.node = Object.freeze({ executionProviders: Object.freeze(providers) });
+  }
+  if (!Array.isArray(record.capabilities) || record.capabilities.length === 0) {
+    descriptorFail('capabilities must be a non-empty array');
+  }
+  const capabilities: VisionCapability[] = [];
+  for (const raw of record.capabilities) {
+    if (typeof raw !== 'string' || !(VISION_CAPABILITIES as readonly string[]).includes(raw)) {
+      descriptorFail(`capabilities entries must be one of ${VISION_CAPABILITIES.join(', ')}`);
+    }
+    if (capabilities.includes(raw as VisionCapability)) descriptorFail('capabilities has duplicates');
+    capabilities.push(raw as VisionCapability);
+  }
+  let tokenizer: { path: string; sha256: string } | undefined;
+  if (record.tokenizer !== undefined) {
+    const rawTokenizer = specObject(record.tokenizer, 'model descriptor tokenizer');
+    descriptorKeys(rawTokenizer, ['path', 'sha256'], 'model descriptor tokenizer');
+    const path = descriptorPath(rawTokenizer.path, 'tokenizer.path');
+    const sha256 = descriptorHex64(rawTokenizer.sha256, 'tokenizer.sha256');
+    const match = files.find((entry) => entry.path === path);
+    if (match === undefined || match.sha256 !== sha256) {
+      descriptorFail('tokenizer must name a declared file with the same sha256');
+    }
+    tokenizer = Object.freeze({ path, sha256 });
+  }
+  let notes: string | undefined;
+  if (record.notes !== undefined) {
+    notes = descriptorText(record.notes, 'notes', MODEL_DESCRIPTOR_LIMITS.notesChars);
+  }
+  const descriptor: {
+    schema: typeof MODEL_DESCRIPTOR_SCHEMA;
+    modelId: string;
+    family: string;
+    license: string;
+    source: ModelDescriptorSource;
+    files: readonly ModelDescriptorFile[];
+    archive?: ModelDescriptorArchive;
+    runtime: ModelDescriptorRuntime;
+    capabilities: readonly VisionCapability[];
+    tokenizer?: { readonly path: string; readonly sha256: string };
+    notes?: string;
+  } = {
+    schema: MODEL_DESCRIPTOR_SCHEMA,
+    modelId,
+    family,
+    license,
+    source: Object.freeze({ repo, revision }),
+    files: Object.freeze(files),
+    runtime: Object.freeze(runtime),
+    capabilities: Object.freeze(capabilities),
+  };
+  if (archive !== undefined) descriptor.archive = archive;
+  if (tokenizer !== undefined) descriptor.tokenizer = tokenizer;
+  if (notes !== undefined) descriptor.notes = notes;
+  return Object.freeze(descriptor);
 }

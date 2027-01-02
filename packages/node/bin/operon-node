@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // bin/operon-node -- single-host assembly root.
 //
-// Two modes:
+// Three modes:
 //
 // 1. Job mode (no arguments; one JSON object on stdin, one JSON result on stdout):
 //   { "op": "capabilities", "input"?: profile | bits }
@@ -16,7 +16,17 @@
 //                  [--tls-key FILE] [--tls-cert FILE] [--tls-ca FILE]
 //    The listener exposes the durable journal over HTTP(S): `GET /node/position`
 //    and `POST /node/append`. Readiness and shutdown are reported as one JSON
-//    line each; SIGTERM/SIGINT drain with a bounded window.
+//    line each; SIGTERM/SIGINT drain with a bounded window. When
+//    `OPERON_MODELS_DIR` names a descriptor directory, the same listener mounts
+//    the same-origin model proxy at `GET /node/models/<sha256>` and reads its
+//    single upstream credential from `OPERON_MODEL_UPSTREAM_TOKEN`.
+// 3. Model setup (first argument `models`):
+//      operon-node models list|verify|setup [--model ID] [--models-dir DIR]
+//                  [--cache-dir DIR] [--proxy-url URL] [--proxy-username USER]
+//                  [--proxy-password-file FILE]
+//    Prints one JSON object; `--models-dir` defaults to `OPERON_MODELS_DIR` or
+//    `./models`. Proxy credentials come from the named file only and never
+//    appear in output.
 //
 // Malformed jobs or serve configuration exit 2; named refusals exit 1; success 0.
 
@@ -29,6 +39,9 @@ import { createNodeServer } from '../dist/http.js';
 import {
   loadServeConfig, loadTlsMaterial, parseServeArgs, resolveServeOptions, startServe,
 } from '../dist/serve.js';
+import { runModelsCommand } from '../dist/models-cli.js';
+import { createModelProxy } from '../dist/model-proxy.js';
+import { loadModelDescriptors } from '../dist/model-store.js';
 
 const output = (value, code) => {
   process.stdout.write(`${JSON.stringify(value)}\n`);
@@ -39,6 +52,8 @@ const argv = process.argv.slice(2);
 
 if (argv[0] === '--serve') {
   await serve(argv.slice(1));
+} else if (argv[0] === 'models') {
+  process.exitCode = await runModelsCommand(argv.slice(1));
 } else if (argv.length > 0) {
   invalid(`unknown arguments ${argv.join(' ')}`);
 } else {
@@ -61,10 +76,20 @@ async function serve(args) {
     const file = parsed.config === null ? null : loadServeConfig(parsed.config);
     const options = resolveServeOptions({ overrides: parsed.overrides, env: process.env, file });
     const tls = loadTlsMaterial(options.tls);
+    let models = null;
+    const modelsDir = process.env.OPERON_MODELS_DIR;
+    if (typeof modelsDir === 'string' && modelsDir.length > 0) {
+      const descriptors = await loadModelDescriptors(modelsDir);
+      models = createModelProxy({
+        descriptors,
+        token: process.env.OPERON_MODEL_UPSTREAM_TOKEN,
+      });
+    }
     phase = 'serve';
     const storage = createNodeStorage({ file: options.file });
     const server = createNodeServer({
       storage, host: options.host, port: options.port, tls, cors: options.cors,
+      ...(models === null ? {} : { models }),
     });
     const running = await startServe({ service: 'node', server, options });
     const outcome = await running.stopped;

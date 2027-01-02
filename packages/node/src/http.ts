@@ -29,6 +29,7 @@ import type { NodeProactiveAuthority } from './proactive.js';
 import { nodeSessionRecallRequestInvalid, nodeSessionTurnRequestInvalid } from './session.js';
 import type { NodeSessionHost } from './session.js';
 import type { NodeHttpServer, NodeTlsMaterial } from './types.js';
+import type { NodeModelProxy } from './model-proxy.js';
 
 export const NODE_HTTP_DEFAULTS = Object.freeze({
   host: '127.0.0.1',
@@ -84,6 +85,8 @@ interface NodeServerOptions {
   readonly proactive?: unknown;
   /** The host's session surface, mounted under /node/session/*. */
   readonly session?: unknown;
+  /** Same-origin model asset proxy, mounted at GET /node/models/<sha256>. */
+  readonly models?: unknown;
   /** Opt-in cross-origin read policy; absent means no CORS header at all. */
   readonly cors?: unknown;
 }
@@ -99,6 +102,12 @@ const isSessionHost = (value: unknown): value is NodeSessionHost => isObject(val
   && typeof (value as Partial<NodeSessionHost>).turn === 'function'
   && typeof (value as Partial<NodeSessionHost>).recall === 'function'
   && typeof (value as Partial<NodeSessionHost>).summary === 'function';
+
+const isModelProxy = (value: unknown): value is NodeModelProxy => isObject(value)
+  && typeof (value as Partial<NodeModelProxy>).handle === 'function';
+
+const MODEL_PATH_PREFIX = '/node/models/';
+const MODEL_SHA = /^[0-9a-f]{64}$/;
 
 const isMemoryHost = (value: unknown): value is NodeMemoryHost => isObject(value)
   && isObject(value.provider)
@@ -235,7 +244,8 @@ const headerString = (value: string | string[] | undefined): string | undefined 
 
 export function createNodeServer({
   storage, host = NODE_HTTP_DEFAULTS.host, port = NODE_HTTP_DEFAULTS.port, tls = null,
-  maxBodyBytes = NODE_HTTP_DEFAULTS.maxBodyBytes, agentDelegate = null, memory = null, proactive = null, session = null, cors,
+  maxBodyBytes = NODE_HTTP_DEFAULTS.maxBodyBytes, agentDelegate = null, memory = null, proactive = null, session = null,
+  models = null, cors,
 }: NodeServerOptions = {}): NodeHttpServer {
   if (!isStorage(storage)) {
     throw new TypeError('node server requires a storage with position() and append()');
@@ -255,11 +265,15 @@ export function createNodeServer({
   if (session !== null && !isSessionHost(session)) {
     throw configError('session provides turn, recall and summary');
   }
+  if (models !== null && !isModelProxy(models)) {
+    throw configError('models provides handle(sha256, options)');
+  }
   const corsPolicy: CorsPolicy | null = normalizeCorsPolicy(cors);
   const delegatePort: NodeAgentDelegate | null = agentDelegate === null ? null : agentDelegate as NodeAgentDelegate;
   const memoryHost: NodeMemoryHost | null = memory === null ? null : memory as NodeMemoryHost;
   const proactiveAuthority: NodeProactiveAuthority | null = proactive === null ? null : proactive as NodeProactiveAuthority;
   const sessionHost: NodeSessionHost | null = session === null ? null : session as NodeSessionHost;
+  const modelProxy: NodeModelProxy | null = models === null ? null : models as NodeModelProxy;
   const secure = tlsMaterial(tls);
   const listener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
@@ -282,7 +296,7 @@ export function createNodeServer({
       if (corsDecisionValue.kind === 'cors') {
         for (const [name, value] of Object.entries(corsDecisionValue.headers)) res.setHeader(name, value);
       }
-      const path = req.url!.split('?')[0];
+      const path = req.url!.split('?')[0] ?? '';
       if (path === '/node/position') {
         if (req.method !== 'GET') {
           refuse(res, 405, NODE_ERRORS.METHOD_NOT_ALLOWED, 'position only accepts GET');
@@ -505,6 +519,34 @@ export function createNodeServer({
           refuse(res, 502, NODE_ERRORS.SESSION_FAILED, 'the session host raised');
           return;
         }
+      }
+      if (path.startsWith(MODEL_PATH_PREFIX)) {
+        if (req.method !== 'GET') {
+          refuse(res, 405, NODE_ERRORS.METHOD_NOT_ALLOWED, 'model assets only accept GET');
+          return;
+        }
+        if (modelProxy === null) {
+          refuse(res, 404, NODE_ERRORS.ROUTE_UNKNOWN, `unknown route ${req.method} ${path}`);
+          return;
+        }
+        const sha = path.slice(MODEL_PATH_PREFIX.length);
+        if (!MODEL_SHA.test(sha)) {
+          refuse(res, 404, NODE_ERRORS.ROUTE_UNKNOWN, 'unknown model asset');
+          return;
+        }
+        const ifNoneMatch = headerString(req.headers['if-none-match']);
+        const result = await modelProxy.handle(sha, { ifNoneMatch: ifNoneMatch ?? null });
+        if (result.status === 200 || result.status === 304) {
+          res.writeHead(result.status, { ...result.headers });
+          res.end(result.body === null ? undefined : Buffer.from(result.body));
+          return;
+        }
+        if (result.status === 404) {
+          refuse(res, 404, NODE_ERRORS.ROUTE_UNKNOWN, 'unknown model asset');
+          return;
+        }
+        refuse(res, 502, NODE_ERRORS.INTERNAL, 'model asset upstream failed');
+        return;
       }
       if (path === '/node/append') {
         if (req.method !== 'POST') {

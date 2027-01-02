@@ -1,0 +1,103 @@
+{
+  "schema": "operon.model.descriptor/1",
+  "modelId": "florence-2-base-ft-fp16",
+  "family": "florence",
+  "license": "MIT",
+  "source": {
+    "repo": "onnx-community/Florence-2-base-ft",
+    "revision": "e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f"
+  },
+  "files": [
+    {
+      "path": "config.json",
+      "sha256": "d90c22ed72eb55291f183fcd9b98ebd3bd3d92bfcffb6c7f6e1606085e793525",
+      "bytes": 5432
+    },
+    {
+      "path": "generation_config.json",
+      "sha256": "7b8eb17bbd6cf8a07f619ad83ae03881eff05b6b9237bab89005b40e77783c29",
+      "bytes": 292
+    },
+    {
+      "path": "preprocessor_config.json",
+      "sha256": "c892857e34a7082284983a7717717d39c9bf7e574f1f41d80d4c918c97502efa",
+      "bytes": 2673
+    },
+    {
+      "path": "special_tokens_map.json",
+      "sha256": "72ff172dc769bc1551b1b4211628ce3271643bc60379e4da45d85a9be9332c39",
+      "bytes": 146627
+    },
+    {
+      "path": "tokenizer_config.json",
+      "sha256": "d8e64607233cb53b619fb46664f6cad08176c26e0e8735b2d30d888364f19600",
+      "bytes": 197658
+    },
+    {
+      "path": "vocab.json",
+      "sha256": "394fdc63c71aabe0a9b97117f5d62fb5fcc4d59b2b3ea929a3929e6a53217b3c",
+      "bytes": 1099884
+    },
+    {
+      "path": "merges.txt",
+      "sha256": "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5",
+      "bytes": 456318
+    },
+    {
+      "path": "tokenizer.json",
+      "sha256": "d69dcdb2323e124ac4f800cb9863ddccea0d7bb11e16125e8df3bd60f2f8aeac",
+      "bytes": 2297961
+    },
+    {
+      "path": "added_tokens.json",
+      "sha256": "ba67457c577895525996e7a42d7da60a05856506ea4fd25ff9a023a64662f74b",
+      "bytes": 22410
+    },
+    {
+      "path": "onnx/embed_tokens_fp16.onnx",
+      "sha256": "da2607930eea5e21e4a2bd5fd069de550f1acc30316a4e8f824551a95232ba39",
+      "bytes": 78780290
+    },
+    {
+      "path": "onnx/encoder_model_fp16.onnx",
+      "sha256": "0d1d929f282963e983b8ac5ac4957f19a8fa48233eab41166951b769e5cf2fd2",
+      "bytes": 86747414
+    },
+    {
+      "path": "onnx/vision_encoder_fp16.onnx",
+      "sha256": "a7abcd77199c5d0089cf985ede4dd8089acd84f30fb3fb1462d5930345c688b3",
+      "bytes": 183930536
+    },
+    {
+      "path": "onnx/decoder_model_merged_fp16.onnx",
+      "sha256": "9b9b12107729891cd6ec981b3eca0cc0639ad8c1a3245565c005952d457deb76",
+      "bytes": 194546602
+    }
+  ],
+  "runtime": {
+    "browser": {
+      "preferred": [
+        "webgpu",
+        "wasm"
+      ],
+      "dtype": "fp16"
+    },
+    "node": {
+      "executionProviders": [
+        "cpu"
+      ]
+    }
+  },
+  "capabilities": [
+    "caption",
+    "ocr",
+    "labels",
+    "regions",
+    "grounding"
+  ],
+  "tokenizer": {
+    "path": "tokenizer.json",
+    "sha256": "d69dcdb2323e124ac4f800cb9863ddccea0d7bb11e16125e8df3bd60f2f8aeac"
+  },
+  "notes": "FP16 ONNX weights for higher OCR fidelity where the download budget allows."
+}

@@ -46,5 +46,14 @@ export type {
   BrowserHttpMemoryRemote, BrowserHttpMemoryRemoteOptions, BrowserMemoryProviderOptions, BrowserMemoryRemote,
   BrowserMemoryStore, WebStorageLike,
 } from './memory.js';
+export {
+  MODEL_DOWNLOADER_DEFAULTS, ModelDownloadError, ModelProxyAuthError, ModelChecksumError,
+  ModelExtractError, createModelDownloader, createModelLoader, extractZipArchive,
+  safeArchiveEntryPath,
+} from './model-downloader.js';
+export type {
+  ModelCache, ModelDownloadProgress, ModelDownloaderOptions, ModelDownloadedFiles,
+  ModelCacheReport, ModelDownloader, ModelFactoryInput, ModelFactory, ModelLoader,
+} from './model-downloader.js';
 export { createGatewayDelegateTransport } from './transport.js';
 export type { BrowserDelegate, FetchLike, GatewayTransportOptions } from './transport.js';

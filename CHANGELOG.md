@@ -163,6 +163,34 @@ already merged on `master` and verified by `npm run check`.
   and session wiring on `createBrowserAgentRuntime` (`perceive`, `consult`,
   session context merged into `recall`/`propose`).
 
+## Round 338 — Model descriptors, verified downloads, same-origin proxy, models CLI and release workflow
+
+- `specs`: `operon.model.descriptor/1` (`MODEL_DESCRIPTOR_SCHEMA`,
+  `MODEL_DESCRIPTOR_LIMITS`, `MODEL_RUNTIME_BROWSER_BACKENDS`,
+  `MODEL_NODE_EXECUTION_PROVIDERS`, `normalizeModelDescriptor`) and six
+  `E_BROWSER_MODEL_*` codes in `BROWSER_ERRORS`.
+- `browser`: isomorphic `model-downloader.ts` with streamed, SHA-256 verified
+  downloads from ordered sources, zero-request warm caches, retries and
+  timeout bounds, batch cache cleanup, in-memory `extractZipArchive` with
+  traversal/size guards, `restoreArchive`, single-call `createModelLoader`,
+  and `createBrowserVision` wiring for injected or declarative model sources.
+- `node`: root-confined atomic `createFileModelCache`, descriptor loader and
+  offline `verifyModelCache`; `createModelProxy` plus `GET /node/models/<sha>`
+  with sha whitelist, immutable headers, ETag/304 and server-side Bearer
+  credentials; `operon-node models list|verify|setup`; `--serve` mounts the
+  proxy from `OPERON_MODELS_DIR`.
+- `models/` and releases: two pinned Florence-2 descriptors (int8 and fp16)
+  with real digests from `onnx-community/Florence-2-base-ft`,
+  `scripts/publish-model-release.mjs` (dry-run, archive verification,
+  download, `gh release create` with immutable and `rolling-` tag rules) and
+  `.github/workflows/model-release.yml`.
+
+### Verification
+
+- `npm run check` runs 5,942 tests (5,939 pass, 3 skipped) and the coverage
+  gate holds 95% on all four dimensions across 454 source files; zero LLM
+  calls.
+
 ## Round 337 — Resource2Skill pre-stages, API2Skill and the distill provider
 
 - `specs`: `operon.skill.distill/1` and `operon.resource2skill.wiki/1` with

@@ -212,4 +212,12 @@ export {
 } from './assembly/model-advisor.js';
 export type { OpenAICompatibleModelAdvisorOptions } from './assembly/model-advisor.js';
 
+export {
+  ModelStoreError, createFileModelCache, loadModelDescriptors, verifyModelCache, modelStoreSha256,
+} from './model-store.js';
+export type { FileModelCache, CachedModelReport } from './model-store.js';
+export { MODEL_PROXY_DEFAULTS, createModelProxy } from './model-proxy.js';
+export type { ModelProxyAsset, ModelProxyResponse, NodeModelProxy } from './model-proxy.js';
+export { MODELS_CLI_DEFAULTS, parseModelsArguments, runModelsCommand } from './models-cli.js';
+export type { ModelsCliOptions, ModelsCliArguments } from './models-cli.js';
 export type * from './types.js';
