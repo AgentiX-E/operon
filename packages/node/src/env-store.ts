@@ -171,6 +171,7 @@ export interface EnvironmentResolution {
   readonly skillDigest: string;
   readonly pathEntries: readonly string[];
   readonly vars: Readonly<Record<string, string>>;
+  readonly runtimes: Readonly<{ node: string | null; python: string | null }>;
 }
 
 export interface EnvironmentResolver {
@@ -922,6 +923,10 @@ export function createEnvironmentResolver(store: EnvironmentStore): EnvironmentR
         skillDigest: manifest.skillDigest,
         pathEntries: Object.freeze(pathEntries),
         vars: Object.freeze(vars),
+        runtimes: Object.freeze({
+          node: manifest.runtimes.node ?? null,
+          python: manifest.runtimes.python ?? null,
+        }),
       });
     },
   });

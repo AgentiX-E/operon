@@ -5,8 +5,20 @@
 
 import { SandboxError, SANDBOX_ERRORS } from './errors.js';
 
+export type SandboxProviderFilesystem = 'memory' | 'overlay' | 'rootfs';
+
+/** What a provider promises before a run starts; absent means no promises. */
+export interface SandboxProviderDescription {
+  readonly providerId: string;
+  readonly capabilities: readonly string[];
+  readonly filesystem: SandboxProviderFilesystem;
+  readonly envBinding: boolean;
+  readonly network: boolean;
+}
+
 export interface SandboxProvider {
   run(request: unknown): Promise<Record<string, unknown>>;
+  describe?(): SandboxProviderDescription;
 }
 
 export interface ProviderRegistry {
@@ -15,6 +27,31 @@ export interface ProviderRegistry {
   isFrozen(): boolean;
   list(): string[];
   get(id: string): SandboxProvider;
+  /** The provider's validated description, or null when it declares none. */
+  describe(id: string): SandboxProviderDescription | null;
+}
+
+const FILESYSTEMS: readonly string[] = ['memory', 'overlay', 'rootfs'];
+
+function normalizeDescription(value: unknown, id: string): SandboxProviderDescription {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new SandboxError(SANDBOX_ERRORS.ENV_INVALID, `provider ${id} returned a malformed description`);
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.providerId !== 'string' || record.providerId.length === 0
+    || !Array.isArray(record.capabilities)
+    || !(record.capabilities as unknown[]).every((entry) => typeof entry === 'string')
+    || typeof record.filesystem !== 'string' || !FILESYSTEMS.includes(record.filesystem)
+    || typeof record.envBinding !== 'boolean' || typeof record.network !== 'boolean') {
+    throw new SandboxError(SANDBOX_ERRORS.ENV_INVALID, `provider ${id} returned a malformed description`, { id });
+  }
+  return Object.freeze({
+    providerId: record.providerId,
+    capabilities: Object.freeze([...(record.capabilities as string[])]),
+    filesystem: record.filesystem as SandboxProviderFilesystem,
+    envBinding: record.envBinding,
+    network: record.network,
+  });
 }
 
 export function createProviderRegistry(): ProviderRegistry {
@@ -49,6 +86,11 @@ export function createProviderRegistry(): ProviderRegistry {
         throw new SandboxError(SANDBOX_ERRORS.PROVIDER_UNKNOWN, `unknown sandbox provider ${id}`, { id });
       }
       return provider;
+    },
+    describe(id) {
+      const provider = this.get(id);
+      if (typeof provider.describe !== 'function') return null;
+      return normalizeDescription(provider.describe(), id);
     },
   };
 }

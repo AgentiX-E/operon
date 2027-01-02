@@ -1,14 +1,39 @@
-// The eleven-field closed SandboxRunRequest.
+// The twelve-field closed SandboxRunRequest.
 //
 // Every provider receives the same shape; unknown fields are refused rather
 // than quietly carried, so a request cannot gain a capability by accident.
+// The twelfth field binds a run to one content-addressed environment and holds
+// nothing but its key: request-level `env` / `cwd` freedom does not exist.
 
 import { SandboxError, SANDBOX_ERRORS } from './errors.js';
 
 export const RUN_REQUEST_FIELDS = Object.freeze([
   'opId', 'skillDigest', 'runtime', 'intent', 'capabilities', 'command',
-  'stdinBytes', 'mounts', 'limits', 'network', 'closureEpoch',
+  'stdinBytes', 'mounts', 'limits', 'network', 'closureEpoch', 'environment',
 ] as const);
+
+const ENVIRONMENT_KEY = /^[0-9a-f]{64}$/;
+
+function validateEnvironment(value: unknown): { readonly key: string } | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new SandboxError(SANDBOX_ERRORS.REQUEST_INVALID, 'environment must be an object with a key', { field: 'environment' });
+  }
+  const environment = value as Record<string, unknown>;
+  for (const field of Object.keys(environment)) {
+    if (field !== 'key') {
+      throw new SandboxError(SANDBOX_ERRORS.REQUEST_INVALID, `unknown environment field ${field}`, {
+        field: 'environment', unknown: field,
+      });
+    }
+  }
+  if (typeof environment.key !== 'string' || !ENVIRONMENT_KEY.test(environment.key)) {
+    throw new SandboxError(SANDBOX_ERRORS.REQUEST_INVALID, 'environment.key must be 64 lowercase hex characters', {
+      field: 'environment.key',
+    });
+  }
+  return Object.freeze({ key: environment.key });
+}
 
 export function validateRunRequest(request: unknown): Readonly<Record<string, unknown>> {
   if (request === null || typeof request !== 'object' || Array.isArray(request)) {
@@ -28,6 +53,7 @@ export function validateRunRequest(request: unknown): Readonly<Record<string, un
     || !(command as unknown[]).every((arg) => typeof arg === 'string')) {
     throw new SandboxError(SANDBOX_ERRORS.REQUEST_INVALID, 'command must be a non-empty array of strings');
   }
+  const environment = validateEnvironment(record.environment);
   return Object.freeze({
     opId: record.opId,
     skillDigest: record.skillDigest ?? null,
@@ -40,5 +66,6 @@ export function validateRunRequest(request: unknown): Readonly<Record<string, un
     limits: Object.freeze({ ...((record.limits as Record<string, unknown> | undefined) ?? {}) }),
     network: record.network ?? 'none',
     closureEpoch: record.closureEpoch ?? 0,
+    environment,
   });
 }

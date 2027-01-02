@@ -3298,7 +3298,7 @@ test('just-bash provider rejects non-absolute or unknown request shapes', async 
 test('sandbox run request is the closed eleven-field contract', () => {
   assert.deepEqual([...__sandbox.RUN_REQUEST_FIELDS], [
     'opId', 'skillDigest', 'runtime', 'intent', 'capabilities', 'command',
-    'stdinBytes', 'mounts', 'limits', 'network', 'closureEpoch',
+    'stdinBytes', 'mounts', 'limits', 'network', 'closureEpoch', 'environment',
   ]);
   const normalized = __sandbox.validateRunRequest({ opId: 'op', command: ['echo', 'x'] });
   assert.equal(normalized.runtime, 'host');

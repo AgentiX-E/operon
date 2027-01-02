@@ -163,6 +163,15 @@ export function createMontyProvider(options: MontyProviderOptions = {}): MontySa
   };
 
   return {
+    describe() {
+      return Object.freeze({
+        providerId: MONTY_PROVIDER_ID,
+        capabilities,
+        filesystem: 'memory' as const,
+        envBinding: false,
+        network: false,
+      });
+    },
     async run(request: unknown): Promise<Record<string, unknown>> {
       const validated = validateRunRequest(request);
       for (const capability of validated.capabilities as string[]) {

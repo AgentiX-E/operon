@@ -21,7 +21,7 @@ Every cross-feature call goes through one of these interfaces. Rich engine surfa
 | Port | Defined in | Shape | Produced by | Consumed by |
 |---|---|---|---|---|
 | `IWorkflowClient` | `specs` | `start(def, input, opts)`, `signal(runId, event)`, `inspect(runId)` — all async | `compose` via `toAsyncWorkflowClient(createWorkflowClient(...))` | `agent` (`createAgent({ workflow })`) |
-| `SandboxProvider` | `specs` | `run(request)` over the closed eleven-field `SandboxRunRequest` returning the byte-shaped `SandboxRunResult` | `compose` via `createSandboxPort` over the `sandbox` gateway | `agent`, host tool execution |
+| `SandboxProvider` | `specs` | `run(request)` over the closed twelve-field `SandboxRunRequest` returning the byte-shaped `SandboxRunResult`; optional `describe()` declares `{ providerId, capabilities, filesystem, envBinding, network }` | `compose` via `createSandboxPort` over the `sandbox` gateway | `agent`, host tool execution |
 | `SkillIndex` | `specs` | `retrieve(query, opts?)` returning `SkillEntry[]` (`id`, `path`, `steps`) | `compose` via `createSkillIndexPort` over the `skills` `SkillWiki` | `agent` |
 | `BehaviorLog` | `specs` | append-only history: `append`, `read`, `head`, `verify` | `agent` package | `agent` (replanning reads it) |
 | `MemoryPort` | `specs` | `remember(entry)`, `recall(query)` | host implementation injected into the environment | `agent` through `createAgent` |
@@ -98,7 +98,7 @@ Composition refuses an invalid environment at construction, before any engine is
 
 ## 8. Layered sandbox providers, admission and named degradation
 
-The sandbox engine keeps the closed eleven-field `SandboxRunRequest` and the two-name `SANDBOX_TOOL_NAMES` surface unchanged; new execution capabilities arrive as registered `SandboxProvider` implementations behind the same request.
+The sandbox engine keeps the closed twelve-field `SandboxRunRequest` and the two-name `SANDBOX_TOOL_NAMES` surface; new execution capabilities arrive as registered `SandboxProvider` implementations behind the same request. The twelfth field, `environment`, carries only a 64-character lowercase hex `key` — there is no request-level `env` or `cwd` freedom — and a request that names an environment runs only on a provider whose `describe()` reports `envBinding: true` and `filesystem: 'rootfs'`, otherwise `E_SANDBOX_ENV_UNSUPPORTED` before the provider is called.
 
 | Provider id | Tier | Capabilities | Isolation | Notes |
 |---|---|---|---|---|
@@ -148,7 +148,7 @@ Verification: `packages/runtime/test/sandbox/language-providers.test.ts`, `packa
 - **Git contracts and tool surface.** Provider-neutral config defaults and hosts, 34 invalid-config refusals, feature-branch assertions, PR request shapes, all 15 forbidden subcommands, argument injection, force push and main-branch push denials, switch/commit-message/add-path validation, credential-file permissions and 0600 enforcement, purified environment, redaction, and real repository read/write lifecycles.
 - **Merge-callback bus.** Construction validation, GitHub HMAC and GitLab token verification, publication envelopes, ignored/unmerged/non-main handling, delivery dedupe and payload conflicts, monotonic and backwards-clock HLC keys, SSE frames and cursor parsing, node callback idempotency, unwired/refusing convergence and secret non-disclosure.
 - **Host package plane.** PEP 723 parser matrix (including adversarial linear-time input), pip report parsing, npm listing parsing, declaration detection per source, mount/resolve validation and an offline pip cache-miss refusal.
-- **Layered sandbox.** Tier classes, provider admission ordering and degradation, admission posture, registry freezing, just-bash shell/limits/mount/network/capability behaviour over overlay filesystems, Monty injected-pool determinism/timeouts/failures, and gateway selection/routing/degraded checks with the closed eleven-field request contract.
+- **Layered sandbox.** Tier classes, provider admission ordering and degradation, admission posture, registry freezing, just-bash shell/limits/mount/network/capability behaviour over overlay filesystems, Monty injected-pool determinism/timeouts/failures, and gateway selection/routing/degraded checks with the closed twelve-field request contract.
 - **Cross-feature compositions.** Import-to-PR-to-merge-to-webhook-to-three-node convergence chains across four providers, platform-independent refusal matrices, nested-file scan attribution, review actor and note rules, GitLab base branch and custom prefixes, edit-log shapes, sandbox request validation and frozen-snapshot contracts.
 
 Typecheck: `npx tsc -p examples/host/tsconfig.test.json --noEmit`. Full gate: `npm run check` (3380 tests, 3377 pass, 3 skip, 0 fail) and `npm run coverage` (threshold 95% per dimension).
@@ -1104,3 +1104,41 @@ with `EACCES` while a root test runner never noticed; the contents are now
 sealed first, the rename moves a still-writable staging root, and the published
 directory is sealed to `0555` immediately afterwards (covered by a test that
 drops to uid 65534).
+
+
+**Round 330 note — request-bound sandbox environments.** `SandboxRunRequest`
+gains the twelfth field `environment?: { key }` (`packages/specs`, validated by
+`validateRunRequest` on a closed key-only object; missing, uppercase, short or
+extra fields are `E_SANDBOX_REQUEST_INVALID`). `packages/runtime/src/sandbox/env.ts`
+adds the host-injected `EnvironmentResolver` port (`resolve(key) -> { key,
+root, layout, manifestDigest, skillDigest, pathEntries, vars, runtimes? }`),
+`normalizeEnvBinding`, `resolveEnvBinding` (missing resolver, malformed binding
+or key mismatch -> `E_SANDBOX_ENV_INVALID`; unmaterialized key -> `E_SANDBOX_ENV_MISSING`;
+skill digest mismatch -> `E_SANDBOX_ENV_MISMATCH`), `buildEnvVars` (ordered
+`PATH` from the binding's entries plus `/usr/local/bin:/usr/bin:/bin`, per-run
+`HOME`/`TMPDIR`, fixed `LANG`/`TZ`, `PYTHONNOUSERSITE=1`,
+`PYTHONDONTWRITEBYTECODE=1`, allow-listed `vars` only — `PATH` inside `vars` is
+refused) and `assertExecutableInside` (bare names resolve against the binding
+`PATH` then the system directories; absolute paths, `.` and `..` must stay
+inside the environment root or a fixed system directory, otherwise
+`E_SANDBOX_ENV_EXEC_OUTSIDE`). `SandboxProvider.describe()` and
+`ProviderRegistry.describe(id)` declare capabilities; `createSandboxGateway`
+refuses a bound request on a provider without `envBinding && rootfs`, while the
+same provider still serves unbound requests. `just-bash` and `monty` describe
+themselves as `memory`/`overlay` without environment binding.
+`packages/runtime/src/sandbox/container-provider.ts` adds the reference
+rootfs provider (`createContainerSandboxProvider`): the environment root mounts
+read-only at `/operon/env`, the only writable path is a per-run scratch
+mounted at `/work`, the container runs with a read-only root filesystem,
+`CapDrop: ['ALL']`, `no-new-privileges`, no network and optional memory/PID
+limits, selects `images.python[<major.minor>]` for a venv-bound environment
+(`E_SANDBOX_ENV_MISMATCH` when the runtime python or image is missing), decodes
+Docker's multiplexed log frames, maps engine failures to
+`E_SANDBOX_ENGINE_UNAVAILABLE`, and removes the container and scratch on every
+exit path. A `run` effect carrying `environmentKey` fills the request field
+(malformed keys are `E_EFFECT_INVALID` before any port call). Verification:
+`packages/runtime/test/sandbox/request-env.test.ts` (5 cases),
+`env-binding.test.ts` (9 cases), `container-provider.test.ts` (8 cases), the
+extended `gateway.test.ts` default shape and an external-skill E2E case that
+materializes a real pip environment and drives it through the node resolver and
+a rootfs gateway.

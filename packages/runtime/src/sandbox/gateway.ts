@@ -155,6 +155,20 @@ export function createSandboxGateway({
         }
       }
       const provider = registry.get(effectiveProviderId);
+      if (validated.environment !== null) {
+        const description = registry.describe(effectiveProviderId);
+        if (description === null || !description.envBinding || description.filesystem !== 'rootfs') {
+          throw new SandboxError(
+            SANDBOX_ERRORS.ENV_UNSUPPORTED,
+            `sandbox provider ${effectiveProviderId} cannot bind an environment`,
+            {
+              providerId: effectiveProviderId,
+              filesystem: description === null ? null : description.filesystem,
+              envBinding: description === null ? false : description.envBinding,
+            },
+          );
+        }
+      }
       let result: Record<string, unknown>;
       try {
         result = await provider.run(validated);

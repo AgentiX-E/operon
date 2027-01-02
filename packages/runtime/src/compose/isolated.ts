@@ -1,6 +1,6 @@
 // Projection from a compiled workflow `run` task to the specs sandbox port.
 //
-// The eleven-field SandboxRunRequest carries an argv command; a `shell` run
+// The twelve-field SandboxRunRequest carries an argv command; a `shell` run
 // form already is one, so the default executor derives a deterministic opId
 // from the task identity and submits that argv unchanged. Container and script
 // forms name an image or a content-addressed source the closed request cannot

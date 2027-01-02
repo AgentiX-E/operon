@@ -1,6 +1,6 @@
 // Sandbox session: the port implementation injected into agents and skills.
 //
-// The gateway validates and admits one eleven-field request. A session is the
+// The gateway validates and admits one twelve-field request. A session is the
 // narrow port view of that gateway: it exposes only `run(request)` and
 // returns the byte-shaped result declared in `@agentix-e/operon-specs`, so a
 // consumer depends on the port contract rather than on the gateway object.

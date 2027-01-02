@@ -729,6 +729,7 @@ test('resolver exposes only existing path entries and declared variables', () =>
       skillDigest: 'skill-resolve-node',
       pathEntries: [join(nodeResult.root as string, 'node', 'node_modules', '.bin')],
       vars: { PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1' },
+      runtimes: { node: '22.22', python: '3' },
     });
     assert.match(resolution?.manifestDigest as string, /^[0-9a-f]{64}$/);
     assert.equal(resolver.resolve('bad'), null);
@@ -736,6 +737,7 @@ test('resolver exposes only existing path entries and declared variables', () =>
     assert.equal(Object.isFrozen(resolution), true);
     assert.equal(Object.isFrozen(resolution?.pathEntries), true);
     assert.equal(Object.isFrozen(resolution?.vars), true);
+    assert.equal(Object.isFrozen(resolution?.runtimes), true);
     assert.equal(createEnvironmentResolver(store).resolve(nodeResult.key as string)?.manifestDigest, resolution?.manifestDigest);
 
     const py = fixture(root, 'py-resolve', { 'requirements.txt': `localpkg==0.1.0 --hash=sha256:${hashes}\n` });

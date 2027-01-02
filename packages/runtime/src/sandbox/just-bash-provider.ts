@@ -160,6 +160,15 @@ export function createJustBashProvider(options: JustBashProviderOptions = {}): S
   const defaults = Object.freeze({ ...JUST_BASH_DEFAULT_LIMITS, ...(options.limits ?? {}) });
 
   return {
+    describe() {
+      return Object.freeze({
+        providerId: JUST_BASH_PROVIDER_ID,
+        capabilities,
+        filesystem: options.rootDir === undefined ? 'memory' as const : 'overlay' as const,
+        envBinding: false,
+        network: options.network !== undefined,
+      });
+    },
     async run(request: unknown): Promise<Record<string, unknown>> {
       const validated = validateRunRequest(request);
       for (const capability of validated.capabilities as string[]) {

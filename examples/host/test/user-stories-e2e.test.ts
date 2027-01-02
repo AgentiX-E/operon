@@ -3382,7 +3382,7 @@ test('whitelist pruning drops expired entries and preserves untimed ones', () =>
 });
 
 test('sandbox run requests are closed and fill documented defaults', () => {
-  assert.equal(RUN_REQUEST_FIELDS.length, 11);
+  assert.equal(RUN_REQUEST_FIELDS.length, 12);
   const request = validateRunRequest({ opId: 'op-1', command: ['echo', 'hi'] });
   assert.equal(request.opId, 'op-1');
   assert.equal(request.runtime, 'host');

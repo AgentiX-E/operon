@@ -13,7 +13,14 @@ export type {
   ProviderTier, ProviderCandidate, ProviderAdmissionArgs, ProviderAdmissionResult,
 } from './tiers.js';
 export { createProviderRegistry } from './registry.js';
-export type { SandboxProvider, ProviderRegistry } from './registry.js';
+export type {
+  SandboxProvider, ProviderRegistry, SandboxProviderDescription, SandboxProviderFilesystem,
+} from './registry.js';
+export {
+  ENV_SYSTEM_PATH_ENTRIES, ENV_BINDING_LAYOUTS, ENV_BINDING_VARS,
+  normalizeEnvBinding, resolveEnvBinding, buildEnvVars, assertExecutableInside,
+} from './env.js';
+export type { EnvBinding, EnvBindingLayout, EnvironmentResolver } from './env.js';
 export {
   JUST_BASH_PROVIDER_ID, JUST_BASH_DEFAULT_CAPABILITIES, JUST_BASH_DEFAULT_LIMITS,
   shellJoin, justBashCommandLine, justBashLimits, snapshotVirtualFiles, createJustBashProvider,
@@ -26,6 +33,12 @@ export {
 export type {
   MontyProviderOptions, MontySandboxProvider, MontyPoolLike, MontySessionLike,
 } from './monty-provider.js';
+export {
+  CONTAINER_PROVIDER_ID, CONTAINER_ENV_MOUNT, CONTAINER_WORKDIR, createContainerSandboxProvider,
+} from './container-provider.js';
+export type {
+  ContainerCreateSpec, ContainerEngine, ContainerHandle, ContainerImages, ContainerSandboxProviderOptions,
+} from './container-provider.js';
 export { validateRunRequest, RUN_REQUEST_FIELDS } from './request.js';
 export {
   createMemoryWhitelistStore, createFileWhitelistStore, digestState, digestOf,

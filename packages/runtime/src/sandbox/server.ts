@@ -4,7 +4,7 @@
 // one write side (run). The module owns transport concerns only -- JSON body
 // limits, status mapping and error envelopes -- and delegates every request
 // decision to the injected gateway, so the HTTP layer cannot widen the
-// eleven-field contract or bypass tier admission.
+// twelve-field contract or bypass tier admission.
 
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';

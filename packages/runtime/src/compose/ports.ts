@@ -54,7 +54,7 @@ function recordSandboxRun(
 
 /**
  * Build the specs `SandboxProvider` over the sandbox engine's gateway: the
- * gateway validates the eleven-field request, resolves tier admission and
+ * gateway validates the twelve-field request, resolves tier admission and
  * invokes the registered provider; the adapter returns its result unchanged
  * because the two result shapes are the same bytes. With an observability
  * facade the adapter also exposes the vetoable `sandbox.run.before` hook.

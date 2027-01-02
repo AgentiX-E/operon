@@ -71,6 +71,7 @@ test('request validation fills closed defaults and freezes collections', async (
     limits: {},
     network: 'none',
     closureEpoch: 0,
+    environment: null,
   });
   assert.equal(Object.isFrozen(received), true);
   assert.equal(Object.isFrozen(received.command), true);

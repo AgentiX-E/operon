@@ -515,14 +515,21 @@ export interface StoragePort {
 
 // ── Ports injected into an assembly ──────────────────────────────────────
 
-// The sandbox port is the same eleven-field closed request the user plane
+// The sandbox port is the same twelve-field closed request the user plane
 // accepts (`/sandbox/run`) and the same byte-shaped result the gateway emits.
 // Keeping one shape here means a provider cannot be handed a field that the
 // gateway would refuse, and a caller cannot read a field the gateway never
-// produced.
+// produced. The twelfth field binds a request to a content-addressed
+// environment key; it is the only way to name an installed environment, and a
+// request that carries one never falls back to the host environment.
 export interface SandboxArtifactRef {
   path: string;
   digest: string;
+}
+
+export interface SandboxEnvironmentBinding {
+  /** 64 lowercase hex characters: the content address of a materialized environment. */
+  key: string;
 }
 
 export interface SandboxRunRequest {
@@ -537,6 +544,7 @@ export interface SandboxRunRequest {
   limits?: Record<string, unknown>;
   network?: string;
   closureEpoch?: number;
+  environment?: SandboxEnvironmentBinding | null;
 }
 
 export interface SandboxRunResult {
@@ -551,8 +559,21 @@ export interface SandboxRunResult {
   timings?: unknown;
 }
 
+export type SandboxFilesystem = 'memory' | 'overlay' | 'rootfs';
+
+/** What a sandbox provider can honestly promise before a run starts. */
+export interface SandboxProviderDescription {
+  readonly providerId: string;
+  readonly capabilities: readonly string[];
+  readonly filesystem: SandboxFilesystem;
+  /** Whether a request naming `environment` can be served without host leakage. */
+  readonly envBinding: boolean;
+  readonly network: boolean;
+}
+
 export interface SandboxProvider {
   run(req: SandboxRunRequest): Promise<SandboxRunResult>;
+  describe?(): SandboxProviderDescription;
 }
 
 export interface IWorkflowClient {

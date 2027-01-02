@@ -3,7 +3,7 @@
 //
 // `interpretStep` stays pure and returns an effect; this adapter decides
 // which effects cross a port boundary. `run` effects are executed by the
-// sandbox port with the eleven-field contract, `wait` and `listen` inspect the
+// sandbox port with the twelve-field contract, `wait` and `listen` inspect the
 // workflow run, and every other effect is either pure (no port) or refused
 // with a named code so an executor cannot silently skip it.
 
@@ -69,6 +69,8 @@ const isStringArray = (value: unknown): value is string[] => (
   Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === 'string')
 );
 
+const ENVIRONMENT_KEY = /^[0-9a-f]{64}$/;
+
 function sandboxRequest(effect: Record<string, unknown>, command: string[]): SandboxRunRequest {
   const opId = typeof effect.opId === 'string' && effect.opId.length > 0
     ? effect.opId
@@ -79,6 +81,7 @@ function sandboxRequest(effect: Record<string, unknown>, command: string[]): San
     ...(typeof effect.skillDigest === 'string' ? { skillDigest: effect.skillDigest } : {}),
     ...(typeof effect.runtime === 'string' ? { runtime: effect.runtime } : {}),
     ...(isObject(effect.limits) ? { limits: { ...effect.limits } } : {}),
+    ...(typeof effect.environmentKey === 'string' ? { environment: { key: effect.environmentKey } } : {}),
   };
 }
 
@@ -97,6 +100,13 @@ export async function executeEffect(
       return {
         ok: false, kind: 'sandbox', code: EFFECT_ERRORS.E_EFFECT_INVALID,
         message: 'run effect requires a non-empty string command array',
+      };
+    }
+    if (record.environmentKey !== undefined
+      && (typeof record.environmentKey !== 'string' || !ENVIRONMENT_KEY.test(record.environmentKey))) {
+      return {
+        ok: false, kind: 'sandbox', code: EFFECT_ERRORS.E_EFFECT_INVALID,
+        message: 'run effect environmentKey must be 64 lowercase hex characters',
       };
     }
     try {

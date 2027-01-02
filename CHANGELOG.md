@@ -63,6 +63,23 @@ already merged on `master` and verified by `npm run check`.
   import path; `E_NODE_CONFIG` when absent) and reports a resolver `binding`;
   the SBOM is built from installed metadata (`sbomFromEnvironment`: node
   `node_modules`, pip `--report`, conda-meta).
+- `runtime` request-bound sandbox environments: `SandboxRunRequest` adds the
+  twelfth field `environment: { key }` (key-only, 64 lowercase hex), the
+  host-injected `EnvironmentResolver` port resolves it into a closed binding
+  (`E_SANDBOX_ENV_MISSING` / `E_SANDBOX_ENV_MISMATCH` / `E_SANDBOX_ENV_INVALID`,
+  never a host environment fallback), `buildEnvVars` composes an ordered `PATH`
+  plus per-run `HOME`/`TMPDIR` and allow-listed variables only, and
+  `assertExecutableInside` refuses executables outside the environment root or
+  fixed system directories (`E_SANDBOX_ENV_EXEC_OUTSIDE`). Providers declare
+  `describe()` (`filesystem`, `envBinding`, `network`); the gateway refuses a
+  bound request on any provider that is not `rootfs` with `envBinding`
+  (`E_SANDBOX_ENV_UNSUPPORTED`). `createContainerSandboxProvider` is the
+  reference rootfs provider (read-only environment mount at `/operon/env`,
+  read-only root filesystem, `CapDrop: ['ALL']`, `no-new-privileges`, no
+  network, per-run scratch at `/work`, python-image selection by runtime
+  version, multiplexed log decoding, `E_SANDBOX_ENGINE_UNAVAILABLE`). A `run`
+  effect's `environmentKey` fills the request field and malformed keys are
+  refused before any port call.
 - `playground`: dependency-free browser client for the four entries, session
   stream, AG-UI model, accessible render tree, review drafts, observability and
   the `agent.ask` panel, with an external example DOM shell. The shell's Import

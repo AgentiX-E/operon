@@ -2438,3 +2438,101 @@ and `scripts/cortex-oak-evidence.mjs` re-run green against the synced upstreams;
 keeps its staging root writable until `rename` lands, and the tamper fixture
 restores write bits before planting its extra file. Not published to npm; no
 SOTA claim.
+
+## Round 330: request-bound sandbox environments, provider capability descriptions and a reference rootfs container provider
+
+**Product (request-bound environment binding).** `packages/specs/src/index.ts`
+adds the twelfth closed field `environment?: { key } | null` to
+`SandboxRunRequest` (key-only, 64 lowercase hex; request-level `env`/`cwd` stay
+refused), the `SandboxEnvironmentBinding`, `SandboxFilesystem` and
+`SandboxProviderDescription` contracts, and the optional
+`SandboxProvider.describe?()`. `packages/runtime/src/sandbox/request.ts`
+normalizes `environment` to frozen `null` or `{ key }`; anything else is
+`E_SANDBOX_REQUEST_INVALID`. `packages/runtime/src/sandbox/env.ts` holds the
+host-injected `EnvironmentResolver` port plus the pure helpers:
+`normalizeEnvBinding` (closed layout/vars/pathEntries/runtimes validation,
+`E_SANDBOX_ENV_INVALID`), `resolveEnvBinding` (no resolver, malformed answer or
+key disagreement → `E_SANDBOX_ENV_INVALID`; unmaterialized key →
+`E_SANDBOX_ENV_MISSING`; skill digest disagreement →
+`E_SANDBOX_ENV_MISMATCH`; never falls back to the host environment),
+`buildEnvVars` (binding `pathEntries` + fixed system list, per-run scratch
+`HOME`/`TMPDIR`, fixed `LANG`/`TZ`, Python hygiene variables, allow-listed
+vars only) and `assertExecutableInside` (absolute paths inside the root or
+fixed system directories, bare names resolved over the binding `PATH` order,
+`.`, `..`, relative paths and escapes refused with
+`E_SANDBOX_ENV_EXEC_OUTSIDE`; control characters with `E_SANDBOX_ENV_INVALID`).
+`packages/runtime/src/sandbox/registry.ts` adds `ProviderRegistry.describe(id)`
+(closed six-key description; no `describe` → `null`, malformed →
+`E_SANDBOX_ENV_INVALID`, unknown id → `E_SANDBOX_PROVIDER_UNKNOWN`).
+`packages/runtime/src/sandbox/gateway.ts` refuses a request carrying
+`environment` unless the selected provider describes itself as
+`filesystem: 'rootfs'` with `envBinding: true`, with
+`E_SANDBOX_ENV_UNSUPPORTED` before any provider call (network and capability
+checks still apply). `just-bash` (`memory`, or `overlay` with a `rootDir`) and
+`monty` (`memory`) declare `envBinding: false` and keep serving unbound
+requests. `packages/runtime/src/agent/execute.ts` maps a `run` effect's
+`environmentKey` (64 lowercase hex) to `environment: { key }`; a malformed key
+is `E_EFFECT_INVALID` with zero port calls. `packages/node/src/env-store.ts`
+adds `runtimes: { node, python }` to the resolver answer so the image choice can
+be checked against the manifest; `SANDBOX_ERRORS` gains `ENV_UNSUPPORTED`,
+`ENV_MISSING`, `ENV_MISMATCH`, `ENV_EXEC_OUTSIDE`, `ENV_INVALID` and
+`ENGINE_UNAVAILABLE`.
+
+**Product (reference rootfs container provider).**
+`packages/runtime/src/sandbox/container-provider.ts` exports
+`createContainerSandboxProvider`: lazily imports `dockerode` through an
+injectable `ContainerEngine` seam (`pullPolicy: 'never' | 'ifNotPresent' |
+'always'`), selects a `python` image by `binding.runtimes.python` for
+venv/mixed-with-`VIRTUAL_ENV` bindings (`E_SANDBOX_ENV_MISMATCH` when absent),
+mounts the environment read-only at `/operon/env` and a per-run scratch at
+`/work` (the only writable path), sets `ReadonlyRootfs: true`,
+`CapDrop: ['ALL']`, `no-new-privileges`, `NetworkDisabled: true`, optional
+`Memory`/`PidsLimit`, maps environment paths into the container, validates the
+executable inside the binding, decodes Docker's 8-byte multiplexed log frames
+(falling back to raw text on truncation/trailing bytes), and always removes the
+container and scratch directory; engine/lifecycle/pull failures map to
+`E_SANDBOX_ENGINE_UNAVAILABLE`, and `network` is fixed to `none`.
+
+**Tests (TDD).** `packages/runtime/test/sandbox/request-env.test.ts` (5 cases:
+twelve-field closure, default `environment: null`, frozen key, ten malformed
+envelopes, top-level `env`/`cwd`/`environmentKey` refusal),
+`packages/runtime/test/sandbox/env-binding.test.ts` (9 cases: binding
+normalization and constants, sixteen malformed field shapes, resolver
+missing/throw/key/digest/missing rules, `buildEnvVars` and
+`assertExecutableInside` matrices, registry `describe`, gateway refusals with
+zero provider calls, `executeEffect` `environmentKey` wiring),
+`packages/runtime/test/sandbox/container-provider.test.ts` (13 cases: option
+validation and `describe`; bound run spec mounts, capability drop, env mapping,
+scratch removal; conda/node/mixed layouts and default image; missing python
+image/version/digest/missing environment; unbound run; multiplexed/plain/
+truncated/trailing/Uint8Array/opaque logs and numeric/missing status codes;
+engine/lifecycle/pull failures and cleanup; network/request/binding/executable
+faults with zero container creation; `SandboxError` passthrough; default
+docker engine through a local fake Docker HTTP daemon including lazy loading,
+client caching, pull progress, pull denial and constructor-failure retry),
+`packages/node/test/env-store.test.ts` (34 cases, resolver now returns frozen
+`runtimes`), plus one new external-skill user-story E2E case (real pip
+environment materialized through `createEnvironmentResolver` →
+`resolveEnvBinding`/`buildEnvVars`/`assertExecutableInside`, just-bash refusal
+with `E_SANDBOX_ENV_UNSUPPORTED`, rootfs provider round-trip, wrong digest
+`E_SANDBOX_ENV_MISMATCH`, missing key `E_SANDBOX_ENV_MISSING`) and the
+`RUN_REQUEST_FIELDS` closure updates in the other two E2E files. `npm run
+check`: 5,607 tests / 5,604 pass / 0 fail / 3 skipped (Round 329: 5,579 /
+5,576 / 0 / 3; +28 cases); every static gate (`check-language`,
+`check-imports`, `check-packages`, `check-install`, `check-runner-config`,
+`audit-wiring`, `audit-capabilities`, `audit-contracts`, `fuzz-surfaces`) is
+green. `npm run coverage` passes the 95% threshold on 422 source files on all
+four dimensions (`container-provider.ts` 100/100/96.32/100 with 20/20
+functions, `oauth-fence.ts` 100/100/100/100 17/17, all other files at or above
+the gate).
+
+**Docs and housekeeping.** `docs/contracts.md` §2/§8 plus the Round 330 note,
+`docs/architecture.md`, `docs/host-integration.md` and `docs/user-guide.md`
+record the twelfth field, the describe gate, the environment error codes and
+the container provider; `CHANGELOG.md` adds the runtime entry. `microglia`
+synced to `3301924e838a091321bc508c5c47df7f3f67f394` (worktree `003c508`) and
+the `ci.yml` pin updated; `cortex` stays at `6eb88b76` (worktree `8b962444`);
+both packages rebuilt and `scripts/microglia-learning-evidence.mjs`,
+`scripts/cortex-memory-evidence.mjs` and `scripts/cortex-oak-evidence.mjs` are
+green; `@agentix-e/db-stack` stays on npm 3.3.0. Zero LLM spend (CNY 0). Not
+published to npm; no SOTA claim.

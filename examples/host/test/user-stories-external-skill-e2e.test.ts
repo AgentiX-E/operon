@@ -17,9 +17,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { agent as __agent, skills as __skills } from '@agentix-e/operon-runtime';
+import { agent as __agent, skills as __skills, sandbox as __sandbox } from '@agentix-e/operon-runtime';
 import {
-  createEnvironmentStore, createExternalSkillImport, EXTERNAL_SKILL_IMPORT_STAGES,
+  createEnvironmentResolver, createEnvironmentStore, createExternalSkillImport, EXTERNAL_SKILL_IMPORT_STAGES,
 } from '@agentix-e/operon-node';
 import type { EnvironmentRunner } from '@agentix-e/operon-node';
 
@@ -195,6 +195,97 @@ test('pip declarations materialize into an environment and report an SBOM', asyn
     assert.match(result.packages?.environment?.key ?? '', /^[0-9a-f]{64}$/);
     assert.equal(result.stages[9]!.detail, '2 step(s), 1 sbom entries');
     assert.equal(result.memory?.admitted, true);
+  } finally {
+    forceRemove(envRoot);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a materialized environment binds a sandbox run through the resolver and is refused off rootfs', async () => {
+  const root = temp();
+  const envRoot = freshEnvRoot();
+  try {
+    const dir = writeSkill(root, 'bound-skill', SKILL, {
+      'scripts/requirements.txt': 'requests==2.32.3\n',
+    });
+    const baseRunner = fakeRunner({ pip: [{ name: 'requests', version: '2.32.3' }] });
+    // A real venv has an executable directory; add it so the resolver exposes
+    // the venv bin entry the sandbox binding must use.
+    const runner: EnvironmentRunner = (command, run) => {
+      const result = baseRunner(command, run);
+      if (command[0] === 'python3' && command[2] === 'venv' && typeof command[3] === 'string') {
+        mkdirSync(join(command[3], 'bin'), { recursive: true });
+      }
+      return result;
+    };
+    const environment = createEnvironmentStore({
+      root: envRoot, policy: { offline: true, timeoutMs: 30_000 }, runner,
+    });
+    const importer = createExternalSkillImport({
+      wiki: new __skills.SkillWiki(), environment, memory: memoryRuntime(),
+    });
+    const result = await importer.importSkill(input(dir) as never);
+    assert.equal(result.ok, true, String(result.detail));
+    const key = result.packages?.environment?.key as string;
+    assert.match(key, /^[0-9a-f]{64}$/);
+
+    const resolver = createEnvironmentResolver(environment);
+    const resolved = resolver.resolve(key);
+    assert.ok(resolved !== null);
+    const request = {
+      opId: 'op-env', command: ['python', '--version'],
+      skillDigest: resolved.skillDigest, environment: { key },
+    };
+    const bound = __sandbox.resolveEnvBinding(request, resolver);
+    const vars = __sandbox.buildEnvVars(bound, '/tmp/operon-scratch');
+    assert.equal(vars.PATH, [...resolved.pathEntries, '/usr/local/bin', '/usr/bin', '/bin'].join(':'));
+    assert.ok(String(vars.PATH).endsWith('/usr/local/bin:/usr/bin:/bin'));
+    assert.ok(Object.keys(vars).every((name) => __sandbox.ENV_BINDING_VARS.includes(name) || ['PATH', 'HOME', 'TMPDIR', 'LANG', 'TZ'].includes(name)));
+    assert.equal(vars.HOME, '/tmp/operon-scratch');
+    assert.equal(vars.VIRTUAL_ENV, `${resolved.root}/python/venv`);
+    assert.equal('CONDA_PREFIX' in vars, false);
+    assert.equal(__sandbox.assertExecutableInside(bound, 'python'), `${resolved.root}/python/venv/bin/python`);
+
+    let received: Record<string, unknown> | null = null;
+    let executed = '';
+    const registry = __sandbox.createProviderRegistry();
+    registry.register('just-bash', __sandbox.createJustBashProvider());
+    registry.register('rootfs', {
+      run: async (req: Record<string, unknown>) => {
+        const boundNow = __sandbox.resolveEnvBinding(req, resolver);
+        executed = __sandbox.assertExecutableInside(boundNow, (req.command as string[])[0] as string);
+        received = req;
+        return { exitCode: 0, stdout: executed };
+      },
+      describe: () => ({
+        providerId: 'rootfs', capabilities: ['shell'], filesystem: 'rootfs', envBinding: true, network: false,
+      }),
+    });
+    registry.freeze();
+
+    const unsupported = __sandbox.createSandboxGateway({
+      registry, providerId: 'just-bash', declaredTier: 'J+D', available: ['J+D'],
+    });
+    await assert.rejects(unsupported.run(request), (err: unknown) =>
+      err instanceof __sandbox.SandboxError && err.code === __sandbox.SANDBOX_ERRORS.ENV_UNSUPPORTED);
+
+    const gateway = __sandbox.createSandboxGateway({
+      registry, providerId: 'rootfs', declaredTier: 'J+D', available: ['J+D'],
+    });
+    const outcome = await gateway.run(request);
+    assert.equal(outcome.exitCode, 0);
+    assert.equal(executed, `${resolved.root}/python/venv/bin/python`);
+    assert.equal(Buffer.from(outcome.stdoutBytes).toString('utf8'), executed);
+    assert.deepEqual(received!.environment, { key });
+    assert.equal(received!.skillDigest, resolved.skillDigest);
+
+    await assert.rejects(gateway.run({ ...request, skillDigest: 'f'.repeat(64) }), (err: unknown) =>
+      err instanceof __sandbox.SandboxError && err.code === __sandbox.SANDBOX_ERRORS.ENV_MISMATCH);
+    assert.throws(
+      () => __sandbox.resolveEnvBinding({ ...request, environment: { key: 'b'.repeat(64) } }, resolver),
+      (err: unknown) => err instanceof __sandbox.SandboxError
+        && err.code === __sandbox.SANDBOX_ERRORS.ENV_MISSING,
+    );
   } finally {
     forceRemove(envRoot);
     rmSync(root, { recursive: true, force: true });
