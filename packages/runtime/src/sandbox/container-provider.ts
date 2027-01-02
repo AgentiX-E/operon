@@ -8,7 +8,7 @@
 // the run. The Docker client is loaded lazily through the engine seam so a
 // host that never runs containers never loads it.
 
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { SandboxError, SANDBOX_ERRORS } from './errors.js';
@@ -298,6 +298,11 @@ export function createContainerSandboxProvider(options: ContainerSandboxProvider
       let handle: ContainerHandle | null = null;
       try {
         scratch = await mkdtemp(join(scratchRoot, 'operon-sandbox-'));
+        // The container runs as root with every capability dropped (no
+        // DAC_OVERRIDE), so a 0700 scratch owned by a non-root host user is
+        // not writable inside the container. The unique per-run directory is
+        // made traversable and writable for the run and removed afterwards.
+        await chmod(scratch, 0o777);
         const engine = await engineFor();
         if (pullPolicy !== 'never' && typeof engine.pull === 'function') {
           await engine.pull(image);

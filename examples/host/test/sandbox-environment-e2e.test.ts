@@ -1,7 +1,7 @@
 // Host-level end-to-end story for request-bound sandbox environments.
 //
-// Story: a skill has been materialized into an immutable environment directory;
-// a sandbox run naming that environment must execute on a rootfs-capable
+// Story: a skill environment directory is sealed read-only; a sandbox run
+// naming that environment must execute on a rootfs-capable
 // provider with the environment mounted read-only, a per-run writable scratch
 // directory, no host environment leakage, and complete cleanup afterwards.
 // This suite drives the reference container provider against the real Docker
@@ -12,7 +12,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sandbox as __sandbox } from '@agentix-e/operon-runtime';
@@ -21,6 +23,18 @@ const IMAGE = 'alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163
 const KEY = 'e1'.repeat(32);
 const SKILL = 'f2'.repeat(32);
 const MANIFEST = 'a3'.repeat(32);
+
+function forceRemove(target: string): void {
+  if (!existsSync(target)) return;
+  const release = (path: string): void => {
+    if (statSync(path).isDirectory()) {
+      chmodSync(path, 0o755);
+      for (const entry of readdirSync(path)) release(join(path, entry));
+    }
+  };
+  release(target);
+  rmSync(target, { recursive: true, force: true });
+}
 
 function ensureImage(): void {
   const inspect = spawnSync('docker', ['image', 'inspect', IMAGE], { encoding: 'utf8' });
@@ -31,7 +45,7 @@ function ensureImage(): void {
   }
 }
 
-test('a materialized environment runs through the container provider on real Docker with a read-only mount', { timeout: 180_000 }, async () => {
+test('an environment-bound request executes through the container provider on real Docker with a read-only mount', { timeout: 180_000 }, async () => {
   ensureImage();
   const root = mkdtempSync(join(tmpdir(), 'operon-host-env-binding-'));
   const scratchRoot = mkdtempSync(join(tmpdir(), 'operon-host-env-scratch-'));
@@ -52,7 +66,11 @@ test('a materialized environment runs through the container provider on real Doc
       'exit 0',
       '',
     ].join('\n'));
-    chmodSync(probe, 0o755);
+    // Mirror the sealed environment permissions: directories are 0555 and
+    // executable files stay 0555 while remaining non-writable.
+    chmodSync(probe, 0o555);
+    chmodSync(join(root, 'bin'), 0o555);
+    chmodSync(root, 0o555);
 
     const binding = __sandbox.normalizeEnvBinding({
       key: KEY,
@@ -103,7 +121,7 @@ test('a materialized environment runs through the container provider on real Doc
     );
     assert.equal(existsSync(join(root, 'leak')), false);
   } finally {
-    rmSync(root, { recursive: true, force: true });
-    rmSync(scratchRoot, { recursive: true, force: true });
+    forceRemove(root);
+    forceRemove(scratchRoot);
   }
 });

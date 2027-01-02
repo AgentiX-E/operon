@@ -439,7 +439,10 @@ function setReadOnly(target: string): void {
     for (const entry of readdirSync(target)) setReadOnly(join(target, entry));
     chmodSync(target, 0o555);
   } else {
-    chmodSync(target, 0o444);
+    // Read-only must not strip the execute bit: venv and package scripts run
+    // from the sealed environment, and a 0444 file cannot be executed even by
+    // its owner.
+    chmodSync(target, (stat.mode & 0o111) === 0 ? 0o444 : 0o555);
   }
 }
 
@@ -451,7 +454,7 @@ function setWritable(target: string): void {
       chmodSync(target, 0o755);
       for (const entry of readdirSync(target)) setWritable(join(target, entry));
     } else {
-      chmodSync(target, 0o644);
+      chmodSync(target, (stat.mode & 0o111) === 0 ? 0o644 : 0o755);
     }
   } catch {
     // Already gone; gc tolerates partial trees.

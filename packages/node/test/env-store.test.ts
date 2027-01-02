@@ -73,7 +73,11 @@ const nodeRunner = (
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version }));
   }
-  mkdirSync(join(options.cwd, 'node_modules', '.bin'), { recursive: true });
+  const bin = join(options.cwd, 'node_modules', '.bin');
+  mkdirSync(bin, { recursive: true });
+  const tool = join(bin, 'tool');
+  writeFileSync(tool, '#!/bin/sh\nexit 0\n');
+  chmodSync(tool, 0o755);
   return { exitCode: 0, stdout: '', stderr: '', ok: true };
 };
 
@@ -325,6 +329,11 @@ test('materialize builds a read-only node environment and caches it', () => {
     assert.equal(statSync(manifestPath).mode & 0o222, 0);
     assert.equal(statSync(first.root as string).mode & 0o222, 0);
     assert.equal(statSync(join(first.root as string, 'node')).mode & 0o222, 0);
+    // Sealing keeps the execute bit on executable files while removing write.
+    assert.equal(
+      statSync(join(first.root as string, 'node', 'node_modules', '.bin', 'tool')).mode & 0o777,
+      0o555,
+    );
 
     const second = materialize(store, { skillDigest: 'skill-node', scriptsDir, declarations: [npm] });
     assert.equal(second.ok, true);

@@ -13,11 +13,18 @@ already merged on `master` and verified by `npm run check`.
   real container run had no environment mount, a writable root filesystem,
   all capabilities and networking enabled. `ContainerHostConfig` is exported
   and the fake-engine assertions were updated.
+- `packages/node/src/env-store.ts` no longer strips execute bits when sealing
+  an environment (`0444` -> executable files stay `0555`, and `setWritable`
+  restores `0755`); the container provider chmods its per-run scratch
+  directory to `0777` so a capability-dropped root process can write when the
+  host user is non-root.
 - `examples/host/test/sandbox-environment-e2e.test.ts` runs the container
   provider against real Docker with a pinned Alpine digest and
   `pullPolicy: 'never'`; it asserts the read-only `/operon/env` mount, the
   read-only root filesystem, dropped capabilities, no network interface,
-  scratch write plus cleanup, and the skill-digest mismatch refusal.
+  scratch write plus cleanup, and the skill-digest mismatch refusal. The
+  environment directory is sealed `0555` rather than created by the env
+  store; a materialized venv inside the container remains unverified.
 - `benchmarks/E2E-REGISTRY.json` grows to 65 entries and adds explicit
   `tasks` mappings covering T1-T15; `scripts/audit-e2e-registry.mjs` fails if
   any task has no registered entry and CI now runs the audit. The mislabeled
