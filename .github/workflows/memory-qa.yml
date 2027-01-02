@@ -95,7 +95,7 @@ on:
         default: 'true'
         type: string
       reader_prompt:
-        description: 'Reader system prompt variant: default, strict or temporal (ablation pairs default with strict, others with default)'
+        description: 'Reader system prompt variant: default, strict, temporal or cot (ablation pairs default with strict, others with default)'
         required: false
         default: 'default'
         type: string
