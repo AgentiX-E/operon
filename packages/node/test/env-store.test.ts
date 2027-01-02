@@ -721,6 +721,7 @@ test('resolver exposes only existing path entries and declared variables', () =>
     assert.equal(nodeResult.ok, true);
     const resolver = createEnvironmentResolver(store);
     const resolution = resolver.resolve(nodeResult.key as string);
+    const runtimeNode = process.versions.node.split('.').slice(0, 2).join('.');
     assert.deepEqual(resolution, {
       key: nodeResult.key,
       root: nodeResult.root,
@@ -729,7 +730,7 @@ test('resolver exposes only existing path entries and declared variables', () =>
       skillDigest: 'skill-resolve-node',
       pathEntries: [join(nodeResult.root as string, 'node', 'node_modules', '.bin')],
       vars: { PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1' },
-      runtimes: { node: '22.22', python: '3' },
+      runtimes: { node: runtimeNode, python: '3' },
     });
     assert.match(resolution?.manifestDigest as string, /^[0-9a-f]{64}$/);
     assert.equal(resolver.resolve('bad'), null);
