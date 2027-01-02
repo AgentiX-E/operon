@@ -1,0 +1,137 @@
+{
+  "schema": "operon.packaging.acceptance/2",
+  "generatedAt": "2027-01-02T00:37:59.875Z",
+  "wheel": {
+    "built": true,
+    "name": "localpkg-0.1.0-py3-none-any.whl",
+    "sha256": "f176aa7672ff015dffbc6bb5c8c65c6a3219f6d5b26583460d8f0afab4f22581"
+  },
+  "quadrants": {
+    "a": {
+      "ok": true,
+      "key": "21859cda386957fc78a7e6f7cb2d8c626a996826647a85d26f877654de7ec397",
+      "layout": "venv",
+      "sameKey": true,
+      "materializedOnce": true,
+      "sameDigest": true,
+      "sameSbom": true,
+      "sbom": [
+        "localpkg@0.1.0",
+        "pip@22.3.1",
+        "setuptools@65.5.0"
+      ]
+    },
+    "b": {
+      "ok": true,
+      "sameKey": true,
+      "zeroSteps": true,
+      "sameSbom": true
+    },
+    "c": {
+      "ok": true,
+      "differentKey": true
+    },
+    "d": {
+      "exercised": false,
+      "reason": "single runner OS/architecture; cross-platform byte comparison requires a second runner"
+    }
+  },
+  "offline": {
+    "miss": {
+      "ok": true,
+      "code": "E_NODE_PACKAGE_RESOLVE",
+      "problems": [
+        "pip: exit 1",
+        "ERROR: Could not find a version that satisfies the requirement operon-not-cached-zzz==9.9.9 (from versions: none)\nERROR: No matching distribution found for operon-not-cached-zzz==9.9.9"
+      ],
+      "failedStep": true
+    }
+  },
+  "sbom": {
+    "coverage": true,
+    "entries": [
+      {
+        "ecosystem": "python",
+        "name": "localpkg",
+        "version": "0.1.0",
+        "source": "pip-report",
+        "digest": null
+      },
+      {
+        "ecosystem": "python",
+        "name": "pip",
+        "version": "22.3.1",
+        "source": "pip-freeze",
+        "digest": null
+      },
+      {
+        "ecosystem": "python",
+        "name": "setuptools",
+        "version": "65.5.0",
+        "source": "pip-freeze",
+        "digest": null
+      }
+    ]
+  },
+  "environment": {
+    "freshVerify": true,
+    "verifyFailures": [],
+    "tamperRejected": true
+  },
+  "tamper": {
+    "manifestOk": true,
+    "tamperRejected": true
+  },
+  "scan": {
+    "results": [
+      {
+        "id": "clickfix",
+        "detected": true
+      },
+      {
+        "id": "curl-pipe-shell",
+        "detected": true
+      },
+      {
+        "id": "base64-exec",
+        "detected": true
+      },
+      {
+        "id": "obfuscated-eval",
+        "detected": true
+      },
+      {
+        "id": "credential-harvest",
+        "detected": true
+      },
+      {
+        "id": "external-installer",
+        "detected": true
+      },
+      {
+        "id": "hardcoded-credential",
+        "detected": true
+      }
+    ],
+    "benignClean": true
+  },
+  "importChain": {
+    "ok": true,
+    "stage": "evidence",
+    "code": null,
+    "securityFlags": []
+  },
+  "gates": {
+    "wheelBuilt": true,
+    "reproSameMachine": true,
+    "reproSameLockNewDirectory": true,
+    "reproDifferentLockDifferentKey": true,
+    "offlineCacheMissFailClosed": true,
+    "sbomCoverage": true,
+    "environmentTamperRejected": true,
+    "manifestTamperRejected": true,
+    "scanPatterns": true,
+    "importChain": true
+  },
+  "allPass": true
+}

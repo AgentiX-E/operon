@@ -4801,3 +4801,976 @@ export function corsDecision(policy: CorsPolicy | null, request: CorsRequest): C
     }),
   });
 }
+
+// ── Package plane: package declarations, policy and lock files ───────────
+//
+// Contract `operon.package.plan/1`. Pure detection over a skill's
+// `scripts/` listing: which package manager a skill declares, whether the
+// declaration is locked, and the closed failure vocabulary. Nothing here
+// reads the filesystem, spawns a process or resolves a version online.
+
+export const PACKAGE_PLAN_CONTRACT = 'operon.package.plan/1';
+export const ENV_MANIFEST_SCHEMA = 'operon.env.manifest/1';
+
+export const PACKAGE_ADAPTERS = Object.freeze([
+  'npm', 'pnpm', 'yarn', 'bun', 'pip', 'uv', 'poetry', 'pipenv', 'pdm', 'pipx', 'conda', 'mamba',
+] as const);
+export type PackageAdapterId = (typeof PACKAGE_ADAPTERS)[number];
+
+// `mamba` and `conda` share one declaration family (`conda`), so the closed
+// source set is the adapter set minus the alternative conda CLI.
+export const PACKAGE_SOURCES = Object.freeze([
+  'npm', 'pnpm', 'yarn', 'bun', 'pip', 'uv', 'poetry', 'pipenv', 'pdm', 'pipx', 'conda',
+] as const);
+export type PackageSource = (typeof PACKAGE_SOURCES)[number];
+
+export const PACKAGE_ECOSYSTEMS = Object.freeze(['node', 'python', 'conda'] as const);
+export type PackageEcosystem = (typeof PACKAGE_ECOSYSTEMS)[number];
+
+export const PACKAGE_ERRORS = Object.freeze({
+  PLANE_INVALID: 'E_NODE_PACKAGE_PLANE_INVALID',
+  RESOLVE: 'E_NODE_PACKAGE_RESOLVE',
+  LOCK_MISSING: 'E_NODE_PACKAGE_LOCK_MISSING',
+  LOCK_CONFLICT: 'E_NODE_PACKAGE_LOCK_CONFLICT',
+  LOCK_DRIFT: 'E_NODE_PACKAGE_LOCK_DRIFT',
+  UNPINNED: 'E_NODE_PACKAGE_UNPINNED',
+  PNP_UNSUPPORTED: 'E_NODE_PACKAGE_PNP_UNSUPPORTED',
+  CHANNEL_DENIED: 'E_NODE_PACKAGE_CHANNEL_DENIED',
+  CONDA_PIP_SECTION: 'E_NODE_PACKAGE_CONDA_PIP_SECTION',
+  MULTIPLE_PYTHON_ENVS: 'E_NODE_PACKAGE_MULTIPLE_PYTHON_ENVS',
+  EDITABLE_DENIED: 'E_NODE_PACKAGE_EDITABLE_DENIED',
+  MANAGER_MISSING: 'E_NODE_PACKAGE_MANAGER_MISSING',
+} as const);
+
+export const ENV_ERRORS = Object.freeze({
+  LAYOUT: 'E_NODE_ENV_LAYOUT',
+  TAMPERED: 'E_NODE_ENV_TAMPERED',
+  SIZE: 'E_NODE_ENV_SIZE',
+  BUSY: 'E_NODE_ENV_BUSY',
+  MISSING: 'E_NODE_ENV_MISSING',
+} as const);
+
+export const PACKAGE_POLICY_MODES = Object.freeze(['strict', 'compat'] as const);
+export type PackagePolicyMode = (typeof PACKAGE_POLICY_MODES)[number];
+export const PACKAGE_REQUIRE_HASHES = Object.freeze(['always', 'when-locked', 'never'] as const);
+export type PackageRequireHashes = (typeof PACKAGE_REQUIRE_HASHES)[number];
+export const PACKAGE_CONDA_BACKENDS = Object.freeze(['auto', 'micromamba', 'mamba', 'conda'] as const);
+export type PackageCondaBackend = (typeof PACKAGE_CONDA_BACKENDS)[number];
+
+export interface PackageCondaPolicy {
+  readonly backend: PackageCondaBackend;
+  readonly channels: readonly string[];
+}
+
+export interface PackageNodePolicy {
+  readonly allowPnp: boolean;
+}
+
+export interface PackagePolicy {
+  readonly mode: PackagePolicyMode;
+  readonly offline: boolean;
+  readonly requireLock: boolean;
+  readonly allowScripts: boolean;
+  readonly allowSdist: boolean;
+  readonly requireHashes: PackageRequireHashes;
+  readonly allowGitDependencies: boolean;
+  readonly conda: PackageCondaPolicy;
+  readonly node: PackageNodePolicy;
+  readonly wheelhouse: string | null;
+  readonly timeoutMs: number;
+}
+
+export const PACKAGE_POLICY_DEFAULTS = Object.freeze({
+  mode: 'strict' as const,
+  offline: false,
+  requireLock: true,
+  allowScripts: false,
+  allowSdist: false,
+  requireHashes: 'when-locked' as const,
+  allowGitDependencies: false,
+  conda: Object.freeze({ backend: 'auto' as const, channels: Object.freeze(['conda-forge'] as const) }),
+  node: Object.freeze({ allowPnp: false }),
+  wheelhouse: null,
+  timeoutMs: 600_000,
+});
+
+const packagePolicyError = (message: string): Error & { code: string } => Object.assign(new Error(message), {
+  code: PACKAGE_ERRORS.PLANE_INVALID,
+});
+
+const PACKAGE_POLICY_KEYS = new Set([
+  'mode', 'offline', 'requireLock', 'allowScripts', 'allowSdist', 'requireHashes',
+  'allowGitDependencies', 'conda', 'node', 'wheelhouse', 'timeoutMs',
+]);
+const PACKAGE_CHANNEL_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
+
+/**
+ * Normalize a package policy. Unknown keys, wrong types and out-of-range
+ * values are refused with the contract's invalid-configuration error; every
+ * relaxation is part of the normalized object so it folds into the env key.
+ */
+export function normalizePackagePolicy(value: unknown = {}): PackagePolicy {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw packagePolicyError('package policy must be an object');
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!PACKAGE_POLICY_KEYS.has(key)) throw packagePolicyError(`package policy has an unknown key ${JSON.stringify(key)}`);
+  }
+  const bool = (key: string, fallback: boolean): boolean => {
+    const raw = record[key];
+    if (raw === undefined) return fallback;
+    if (typeof raw !== 'boolean') throw packagePolicyError(`package policy ${key} must be a boolean`);
+    return raw;
+  };
+  const mode = record.mode ?? PACKAGE_POLICY_DEFAULTS.mode;
+  if (typeof mode !== 'string' || !(PACKAGE_POLICY_MODES as readonly string[]).includes(mode)) {
+    throw packagePolicyError('package policy mode must be strict or compat');
+  }
+  const requireHashes = record.requireHashes ?? PACKAGE_POLICY_DEFAULTS.requireHashes;
+  if (typeof requireHashes !== 'string' || !(PACKAGE_REQUIRE_HASHES as readonly string[]).includes(requireHashes)) {
+    throw packagePolicyError('package policy requireHashes must be always, when-locked or never');
+  }
+  let conda: PackageCondaPolicy = PACKAGE_POLICY_DEFAULTS.conda;
+  if (record.conda !== undefined) {
+    const raw = record.conda;
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw packagePolicyError('package policy conda must be an object');
+    }
+    const condaRecord = raw as Record<string, unknown>;
+    for (const key of Object.keys(condaRecord)) {
+      if (key !== 'backend' && key !== 'channels') throw packagePolicyError(`package policy conda has an unknown key ${JSON.stringify(key)}`);
+    }
+    const backend = condaRecord.backend ?? PACKAGE_POLICY_DEFAULTS.conda.backend;
+    if (typeof backend !== 'string' || !(PACKAGE_CONDA_BACKENDS as readonly string[]).includes(backend)) {
+      throw packagePolicyError('package policy conda.backend must be auto, micromamba, mamba or conda');
+    }
+    let channels: readonly string[] = PACKAGE_POLICY_DEFAULTS.conda.channels;
+    if (condaRecord.channels !== undefined) {
+      const list = condaRecord.channels;
+      if (!Array.isArray(list) || list.length === 0) {
+        throw packagePolicyError('package policy conda.channels must be a non-empty array');
+      }
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const item of list) {
+        if (typeof item !== 'string' || !PACKAGE_CHANNEL_PATTERN.test(item)) {
+          throw packagePolicyError('package policy conda.channels entries must be lowercase channel names');
+        }
+        if (seen.has(item)) throw packagePolicyError(`package policy conda.channels repeats ${item}`);
+        seen.add(item);
+        out.push(item);
+      }
+      channels = Object.freeze(out);
+    }
+    conda = Object.freeze({ backend: backend as PackageCondaBackend, channels });
+  }
+  let node: PackageNodePolicy = PACKAGE_POLICY_DEFAULTS.node;
+  if (record.node !== undefined) {
+    const raw = record.node;
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw packagePolicyError('package policy node must be an object');
+    }
+    const nodeRecord = raw as Record<string, unknown>;
+    for (const key of Object.keys(nodeRecord)) {
+      if (key !== 'allowPnp') throw packagePolicyError(`package policy node has an unknown key ${JSON.stringify(key)}`);
+    }
+    const allowPnp = nodeRecord.allowPnp ?? PACKAGE_POLICY_DEFAULTS.node.allowPnp;
+    if (typeof allowPnp !== 'boolean') throw packagePolicyError('package policy node.allowPnp must be a boolean');
+    node = Object.freeze({ allowPnp });
+  }
+  let wheelhouse: string | null = null;
+  if (record.wheelhouse !== undefined && record.wheelhouse !== null) {
+    if (typeof record.wheelhouse !== 'string' || record.wheelhouse.length === 0) {
+      throw packagePolicyError('package policy wheelhouse must be null or a non-empty path');
+    }
+    wheelhouse = record.wheelhouse;
+  }
+  const timeoutMs = record.timeoutMs ?? PACKAGE_POLICY_DEFAULTS.timeoutMs;
+  if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw packagePolicyError('package policy timeoutMs must be a positive number');
+  }
+  return Object.freeze({
+    mode: mode as PackagePolicyMode,
+    offline: bool('offline', PACKAGE_POLICY_DEFAULTS.offline),
+    requireLock: bool('requireLock', PACKAGE_POLICY_DEFAULTS.requireLock),
+    allowScripts: bool('allowScripts', PACKAGE_POLICY_DEFAULTS.allowScripts),
+    allowSdist: bool('allowSdist', PACKAGE_POLICY_DEFAULTS.allowSdist),
+    requireHashes: requireHashes as PackageRequireHashes,
+    allowGitDependencies: bool('allowGitDependencies', PACKAGE_POLICY_DEFAULTS.allowGitDependencies),
+    conda,
+    node,
+    wheelhouse,
+    timeoutMs,
+  });
+}
+
+// ── PEP 723 inline script metadata ───────────────────────────────────────
+
+export const PEP723_START = /^#\s*\/\/\/\s*script\s*$/;
+export const PEP723_END = /^#\s*\/\/\/\s*$/;
+
+export interface Pep723Block {
+  readonly dependencies: readonly string[];
+  readonly requiresPython: string | null;
+}
+
+/**
+ * Parse a PEP 723 inline script block from python source; null when absent.
+ * Linear scanning instead of lazy-quantifier regexes: the block is untrusted
+ * text and a backtracking pattern could go polynomial on it.
+ */
+export function parsePep723(text: string): { dependencies: string[]; requiresPython: string | null } | null {
+  if (typeof text !== 'string') throw new TypeError('parsePep723 expects a string');
+  const lines = text.split('\n');
+  let start = -1;
+  for (let index = 0; index < lines.length; index += 1) {
+    if (PEP723_START.test(lines[index] as string)) { start = index; break; }
+  }
+  if (start < 0) return null;
+  const collected: string[] = [];
+  let closed = false;
+  for (let index = start + 1; index < lines.length; index += 1) {
+    const line = lines[index] as string;
+    if (PEP723_END.test(line)) { closed = true; break; }
+    collected.push(line.replace(/^#\s?/, ''));
+  }
+  if (!closed) return null;
+  const block = collected.join('\n');
+  const dependencies: string[] = [];
+  const depIndex = block.indexOf('dependencies');
+  if (depIndex >= 0) {
+    const afterKey = block.slice(depIndex + 'dependencies'.length);
+    const eq = afterKey.indexOf('=');
+    if (eq >= 0) {
+      const afterEq = afterKey.slice(eq + 1).trimStart();
+      if (afterEq.startsWith('[')) {
+        const close = afterEq.indexOf(']');
+        if (close > 0) {
+          const body = afterEq.slice(1, close);
+          let quoteStart = -1;
+          for (let index = 0; index < body.length; index += 1) {
+            const char = body[index] as string;
+            if (char !== '"' && char !== "'") continue;
+            if (quoteStart < 0) {
+              quoteStart = index;
+            } else if (body[quoteStart] === char) {
+              const value = body.slice(quoteStart + 1, index);
+              if (value.length > 0) dependencies.push(value);
+              quoteStart = -1;
+            }
+          }
+        }
+      }
+    }
+  }
+  let requiresPython: string | null = null;
+  const pyIndex = block.indexOf('requires-python');
+  if (pyIndex >= 0) {
+    const afterKey = block.slice(pyIndex + 'requires-python'.length);
+    const eq = afterKey.indexOf('=');
+    if (eq >= 0) {
+      const afterEq = afterKey.slice(eq + 1).trimStart();
+      const quote = afterEq[0];
+      if (quote === '"' || quote === "'") {
+        const close = afterEq.indexOf(quote, 1);
+        if (close > 0) requiresPython = afterEq.slice(1, close);
+      }
+    }
+  }
+  return { dependencies, requiresPython };
+}
+
+// ── Declaration detection ────────────────────────────────────────────────
+
+export interface PackageDeclarationFile {
+  readonly path: string;
+  readonly text: string;
+}
+
+export interface PackageApp {
+  readonly name: string;
+  readonly version: string;
+}
+
+export interface PackageDeclaration {
+  readonly source: PackageSource;
+  readonly ecosystem: PackageEcosystem;
+  readonly manifests: readonly string[];
+  readonly lock: string | null;
+  readonly scripts: readonly string[];
+  readonly apps: readonly PackageApp[];
+  readonly flavor: 'v1' | 'berry' | null;
+  readonly prefix: 'conda' | null;
+}
+
+export interface PackageProblem {
+  readonly code: string;
+  readonly detail: string;
+  readonly source: string | null;
+}
+
+export interface PackagePep723Declaration {
+  readonly script: string;
+  readonly dependencies: readonly string[];
+  readonly requiresPython: string | null;
+}
+
+export interface PackageDetectResult {
+  readonly declarations: readonly PackageDeclaration[];
+  readonly problems: readonly PackageProblem[];
+  readonly sources: readonly PackageSource[];
+  readonly scriptsFiles: readonly string[];
+  readonly present: {
+    readonly requirements: boolean;
+    readonly packageJson: boolean;
+    readonly pep723: boolean;
+  };
+  readonly pep723: readonly PackagePep723Declaration[];
+}
+
+export interface PackageDetectOptions {
+  readonly requireLock?: boolean;
+  readonly allowPnp?: boolean;
+  readonly requireHashes?: PackageRequireHashes;
+  readonly channels?: readonly string[];
+}
+
+const EXACT_PIN = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,-]+\])?==[A-Za-z0-9][A-Za-z0-9._+-]*$/;
+const SIMPLE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const SIMPLE_VERSION = /^[0-9][A-Za-z0-9._+-]*$/;
+const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+const SHA256_HASH = /--hash=sha256:[0-9a-f]{64}/;
+
+const declaration = (
+  source: PackageSource,
+  ecosystem: PackageEcosystem,
+  fields: Partial<Omit<PackageDeclaration, 'source' | 'ecosystem'>> = {},
+): PackageDeclaration => Object.freeze({
+  source,
+  ecosystem,
+  manifests: Object.freeze(fields.manifests === undefined ? [] : [...fields.manifests]),
+  lock: fields.lock ?? null,
+  scripts: Object.freeze(fields.scripts === undefined ? [] : [...fields.scripts]),
+  apps: Object.freeze(fields.apps === undefined ? [] : [...fields.apps]),
+  flavor: fields.flavor ?? null,
+  prefix: fields.prefix ?? null,
+});
+
+/**
+ * Detect package declarations from a skill's top-level `scripts/` files.
+ * Paths are `scripts/<name>`; anything deeper is ignored. Problems are
+ * reported with the contract's closed error codes; a strict rejection is
+ * still accompanied by the declarations it saw so callers can explain it.
+ */
+export function detectPackageDeclarations(
+  files: readonly PackageDeclarationFile[],
+  options: PackageDetectOptions = {},
+): PackageDetectResult {
+  if (!Array.isArray(files)) throw new TypeError('detectPackageDeclarations expects a file array');
+  const requireLock = options.requireLock ?? true;
+  const allowPnp = options.allowPnp ?? false;
+  const requireHashes = options.requireHashes ?? PACKAGE_POLICY_DEFAULTS.requireHashes;
+  const channels = options.channels ?? PACKAGE_POLICY_DEFAULTS.conda.channels;
+  const texts = new Map<string, string>();
+  for (const entry of files) {
+    if (entry === null || typeof entry !== 'object') continue;
+    if (typeof entry.path !== 'string' || typeof entry.text !== 'string') continue;
+    if (!entry.path.startsWith('scripts/')) continue;
+    const name = entry.path.slice('scripts/'.length);
+    if (name.length === 0 || name.includes('/')) continue;
+    texts.set(name, entry.text);
+  }
+  const has = (name: string): boolean => texts.has(name);
+  const textOf = (name: string): string => texts.get(name) ?? '';
+  const filesOfScripts = [...texts.keys()].sort();
+  const declarations: PackageDeclaration[] = [];
+  const problems: PackageProblem[] = [];
+  const problem = (code: string, detail: string, source: string | null): void => {
+    problems.push(Object.freeze({ code, detail, source }));
+  };
+
+  // node ecosystem: package.json plus exactly one lock file.
+  const nodeLocks: string[] = [];
+  if (has('package-lock.json')) nodeLocks.push('package-lock.json');
+  if (has('pnpm-lock.yaml')) nodeLocks.push('pnpm-lock.yaml');
+  if (has('yarn.lock')) nodeLocks.push('yarn.lock');
+  if (has('bun.lock') || has('bun.lockb')) nodeLocks.push(has('bun.lock') ? 'bun.lock' : 'bun.lockb');
+  const pnp = has('.pnp.cjs') || [...texts.values()].some((text) => /nodeLinker:\s*pnp/i.test(text));
+  if (has('.pnp.cjs') || pnp) {
+    if (!allowPnp) {
+      problem(PACKAGE_ERRORS.PNP_UNSUPPORTED, 'scripts/: Plug-and-Play linking is refused; use a hoisted node_modules layout', 'npm');
+    }
+  }
+  if (has('package.json')) {
+    if (nodeLocks.length > 1) {
+      problem(PACKAGE_ERRORS.LOCK_CONFLICT, `scripts/: multiple node lock files: ${nodeLocks.join(', ')}`, 'npm');
+    } else if (nodeLocks.length === 0) {
+      if (requireLock) problem(PACKAGE_ERRORS.LOCK_MISSING, 'scripts/package.json has no lock file', 'npm');
+      else declarations.push(declaration('npm', 'node', { manifests: ['scripts/package.json'] }));
+    } else {
+      const lock = nodeLocks[0] as string;
+      const source: PackageSource = lock === 'package-lock.json' ? 'npm'
+        : lock === 'pnpm-lock.yaml' ? 'pnpm'
+          : lock === 'yarn.lock' ? 'yarn' : 'bun';
+      const flavor = source === 'yarn' ? (has('.yarnrc.yml') ? 'berry' as const : 'v1' as const) : null;
+      declarations.push(declaration(source, 'node', {
+        manifests: ['scripts/package.json', `scripts/${lock}`],
+        lock: `scripts/${lock}`,
+        flavor,
+      }));
+    }
+  } else if (nodeLocks.length > 0) {
+    problem(PACKAGE_ERRORS.LOCK_MISSING, `scripts/${nodeLocks[0] as string} requires scripts/package.json`, 'npm');
+  }
+
+  // conda ecosystem first: it decides whether requirements.txt is a venv source.
+  const condaLocks: string[] = [];
+  if (has('conda-lock.yml')) condaLocks.push('conda-lock.yml');
+  if (has('environment.lock')) condaLocks.push('environment.lock');
+  let condaPresent = false;
+  if (condaLocks.length > 1) {
+    problem(PACKAGE_ERRORS.LOCK_CONFLICT, `scripts/: multiple conda lock files: ${condaLocks.join(', ')}`, 'conda');
+  } else if (condaLocks.length === 1) {
+    const lock = condaLocks[0] as string;
+    const text = textOf(lock);
+    if (/^[ \t]*pip:[ \t]*$/m.test(text)) {
+      problem(PACKAGE_ERRORS.CONDA_PIP_SECTION, `scripts/${lock} carries a pip section; split it into scripts/requirements.txt`, 'conda');
+    }
+    const urls = text.match(/https?:\/\/[^\s"']+/g) ?? [];
+    for (const url of urls) {
+      const rest = url.replace(/^https?:\/\//, '');
+      const host = rest.split('/')[0] ?? '';
+      const channel = rest.split('/')[1] ?? '';
+      const allowed = (host === 'conda.anaconda.org' && channels.includes(channel))
+        || channels.some((entry) => url.includes(`/${entry}/`));
+      if (!allowed) {
+        problem(PACKAGE_ERRORS.CHANNEL_DENIED, `scripts/${lock}: channel ${host}/${channel} is not allowlisted`, 'conda');
+        break;
+      }
+    }
+    condaPresent = true;
+    declarations.push(declaration('conda', 'conda', { manifests: [`scripts/${lock}`], lock: `scripts/${lock}` }));
+  } else if (has('environment.yml')) {
+    if (requireLock) {
+      problem(PACKAGE_ERRORS.LOCK_MISSING, 'scripts/environment.yml requires conda-lock.yml or environment.lock', 'conda');
+    }
+  }
+
+  // python ecosystem: at most one venv-style source, pipx independent.
+  const venvSources: string[] = [];
+  const pythonLocks = ['uv.lock', 'poetry.lock', 'pdm.lock'].filter((name) => has(name));
+  if (pythonLocks.length > 1) {
+    problem(PACKAGE_ERRORS.LOCK_CONFLICT, `scripts/: multiple python lock files: ${pythonLocks.join(', ')}`, 'pip');
+  } else if (pythonLocks.length === 1) {
+    const lock = pythonLocks[0] as string;
+    if (!has('pyproject.toml')) {
+      problem(PACKAGE_ERRORS.LOCK_MISSING, `scripts/${lock} requires scripts/pyproject.toml`, 'pip');
+    } else {
+      const source: PackageSource = lock === 'uv.lock' ? 'uv' : lock === 'poetry.lock' ? 'poetry' : 'pdm';
+      venvSources.push(source);
+      declarations.push(declaration(source, 'python', {
+        manifests: ['scripts/pyproject.toml', `scripts/${lock}`],
+        lock: `scripts/${lock}`,
+      }));
+    }
+  } else if (has('pyproject.toml') && requireLock) {
+    problem(PACKAGE_ERRORS.LOCK_MISSING, 'scripts/pyproject.toml has no lock file', 'pip');
+  }
+
+  if (has('requirements.txt')) {
+    const prefix: 'conda' | null = condaPresent ? 'conda' : null;
+    if (prefix === null) venvSources.push('pip');
+    if (requireHashes === 'always') {
+      const lines = textOf('requirements.txt').split('\n');
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (line.length === 0 || line.startsWith('#')) continue;
+        if (!SHA256_HASH.test(line)) {
+          problem(PACKAGE_ERRORS.UNPINNED, 'scripts/requirements.txt entry lacks a sha256 hash', 'pip');
+          break;
+        }
+      }
+    }
+    declarations.push(declaration('pip', 'python', { manifests: ['scripts/requirements.txt'], lock: 'scripts/requirements.txt', prefix }));
+  }
+
+  if (has('Pipfile') || has('Pipfile.lock')) {
+    if (has('Pipfile') && has('Pipfile.lock')) {
+      venvSources.push('pipenv');
+      declarations.push(declaration('pipenv', 'python', {
+        manifests: ['scripts/Pipfile', 'scripts/Pipfile.lock'], lock: 'scripts/Pipfile.lock',
+      }));
+    } else if (has('Pipfile.lock')) {
+      venvSources.push('pipenv');
+      declarations.push(declaration('pipenv', 'python', {
+        manifests: ['scripts/Pipfile.lock'], lock: 'scripts/Pipfile.lock',
+      }));
+    } else if (requireLock) {
+      problem(PACKAGE_ERRORS.LOCK_MISSING, 'scripts/Pipfile has no Pipfile.lock', 'pipenv');
+    }
+  }
+
+  if (venvSources.length > 1) {
+    problem(PACKAGE_ERRORS.MULTIPLE_PYTHON_ENVS, `scripts/: multiple python environments: ${[...new Set(venvSources)].join(', ')}`, 'pip');
+  }
+
+  const pep723: PackagePep723Declaration[] = [];
+  for (const name of filesOfScripts) {
+    if (!name.endsWith('.py')) continue;
+    const parsed = parsePep723(textOf(name));
+    if (parsed === null) continue;
+    for (const dependency of parsed.dependencies) {
+      const trimmed = dependency.trim();
+      if (trimmed.startsWith('-e ') || trimmed.includes('--editable')) {
+        problem(PACKAGE_ERRORS.EDITABLE_DENIED, `scripts/${name}: editable dependencies are refused`, 'uv');
+        continue;
+      }
+      if (requireLock && !EXACT_PIN.test(trimmed)) {
+        problem(PACKAGE_ERRORS.UNPINNED, `scripts/${name}: dependency ${dependency} is not pinned as name==version`, 'uv');
+      }
+    }
+    pep723.push(Object.freeze({
+      script: name,
+      dependencies: Object.freeze([...parsed.dependencies]),
+      requiresPython: parsed.requiresPython,
+    }));
+  }
+  if (pep723.length > 0) {
+    declarations.push(declaration('uv', 'python', { scripts: pep723.map((entry) => `scripts/${entry.script}`) }));
+  }
+
+  if (has('pipx.json')) {
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(textOf('pipx.json'));
+    } catch {
+      problem(PACKAGE_ERRORS.PLANE_INVALID, 'scripts/pipx.json is not valid JSON', 'pipx');
+    }
+    if (parsed !== null) {
+      const invalid = (detail: string): void => problem(PACKAGE_ERRORS.PLANE_INVALID, detail, 'pipx');
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        invalid('scripts/pipx.json must be an object');
+      } else {
+        const record = parsed as Record<string, unknown>;
+        for (const key of Object.keys(record)) {
+          if (key !== 'schema' && key !== 'apps') invalid(`scripts/pipx.json has an unknown key ${JSON.stringify(key)}`);
+        }
+        if (record.schema !== 'operon.pipx/1') invalid('scripts/pipx.json schema must be operon.pipx/1');
+        const apps: PackageApp[] = [];
+        const list = record.apps;
+        if (!Array.isArray(list) || list.length === 0) {
+          invalid('scripts/pipx.json apps must be a non-empty array');
+        } else {
+          for (const raw of list) {
+            if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) { invalid('scripts/pipx.json app must be an object'); continue; }
+            const app = raw as Record<string, unknown>;
+            for (const key of Object.keys(app)) {
+              if (key !== 'name' && key !== 'version') invalid(`scripts/pipx.json app has an unknown key ${JSON.stringify(key)}`);
+            }
+            const name = app.name;
+            const version = app.version;
+            if (typeof name !== 'string' || !SIMPLE_NAME.test(name)) { invalid('scripts/pipx.json app needs a plain package name'); continue; }
+            if (version === undefined || (typeof version === 'string' && version.length === 0)) {
+              problem(PACKAGE_ERRORS.UNPINNED, `scripts/pipx.json app ${name} has no pinned version`, 'pipx');
+              continue;
+            }
+            if (typeof version !== 'string') { invalid(`scripts/pipx.json app ${name} version must be a string`); continue; }
+            if (version.includes('--editable') || URL_SCHEME.test(version) || version.includes('@') || version.includes('://')) {
+              problem(PACKAGE_ERRORS.EDITABLE_DENIED, `scripts/pipx.json app ${name} uses a URL or VCS source`, 'pipx');
+              continue;
+            }
+            if (!SIMPLE_VERSION.test(version)) {
+              problem(PACKAGE_ERRORS.UNPINNED, `scripts/pipx.json app ${name} version ${version} is not an exact pin`, 'pipx');
+              continue;
+            }
+            apps.push(Object.freeze({ name, version }));
+          }
+          if (apps.length > 0) declarations.push(declaration('pipx', 'python', { manifests: ['scripts/pipx.json'], apps }));
+        }
+      }
+    }
+  }
+
+  const seenSources = new Set<PackageSource>();
+  const sources: PackageSource[] = [];
+  for (const entry of declarations) {
+    if (seenSources.has(entry.source)) continue;
+    seenSources.add(entry.source);
+    sources.push(entry.source);
+  }
+  return Object.freeze({
+    declarations: Object.freeze(declarations),
+    problems: Object.freeze(problems),
+    sources: Object.freeze(sources),
+    scriptsFiles: Object.freeze(filesOfScripts),
+    present: Object.freeze({
+      requirements: has('requirements.txt'),
+      packageJson: has('package.json'),
+      pep723: pep723.length > 0,
+    }),
+    pep723: Object.freeze(pep723),
+  });
+}
+
+// ── Lock file parsing ────────────────────────────────────────────────────
+
+export interface PackageLockEntry {
+  readonly name: string;
+  readonly version: string;
+  readonly digest: string | null;
+}
+
+export interface PackageLockResult {
+  readonly ok: boolean;
+  readonly packages: readonly PackageLockEntry[];
+  readonly problems: readonly string[];
+}
+
+const lockFailure = (...problems: string[]): PackageLockResult => Object.freeze({
+  ok: false,
+  packages: Object.freeze([]),
+  problems: Object.freeze(problems),
+});
+
+const sortedLockEntries = (entries: Map<string, PackageLockEntry>): readonly PackageLockEntry[] =>
+  Object.freeze([...entries.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version)));
+
+const lockResult = (entries: Map<string, PackageLockEntry>): PackageLockResult => {
+  if (entries.size === 0) return lockFailure('no locked packages found');
+  return Object.freeze({ ok: true, packages: sortedLockEntries(entries), problems: Object.freeze([]) });
+};
+
+/** Split `name@version[(peer)]` / `/name@version`; scoped names start with `@`. */
+function splitPackageSpec(spec: string): { name: string; version: string } | null {
+  let text = spec.trim();
+  if (text.startsWith('/')) text = text.slice(1);
+  if (text.length === 0) return null;
+  const at = text.indexOf('@', text.startsWith('@') ? 1 : 0);
+  if (at <= 0) return null;
+  const name = text.slice(0, at);
+  let version = text.slice(at + 1);
+  const paren = version.indexOf('(');
+  if (paren >= 0) version = version.slice(0, paren);
+  if (name.length === 0 || version.length === 0) return null;
+  return { name, version };
+}
+
+const unquote = (value: string): string => {
+  const text = value.trim();
+  if (text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))) {
+    return text.slice(1, -1);
+  }
+  return text;
+};
+
+function parseNpmLock(text: string, entries: Map<string, PackageLockEntry>): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return 'package-lock.json is not valid JSON';
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return 'package-lock.json must be an object';
+  const record = parsed as Record<string, unknown>;
+  const add = (name: string, version: unknown, digest: unknown): void => {
+    if (typeof version !== 'string' || version.length === 0) return;
+    entries.set(`${name}@${version}`, Object.freeze({
+      name, version, digest: typeof digest === 'string' && digest.length > 0 ? digest : null,
+    }));
+  };
+  if (record.packages !== null && typeof record.packages === 'object' && !Array.isArray(record.packages)) {
+    const packages = record.packages as Record<string, unknown>;
+    for (const key of Object.keys(packages).sort()) {
+      if (key === '') continue;
+      const marker = key.lastIndexOf('node_modules/');
+      const name = marker >= 0 ? key.slice(marker + 'node_modules/'.length) : key;
+      const entry = packages[key];
+      if (name.length === 0 || entry === null || typeof entry !== 'object') continue;
+      const field = entry as Record<string, unknown>;
+      add(name, field.version, field.integrity);
+    }
+    return null;
+  }
+  const walkDeps = (node: Record<string, unknown>): void => {
+    const deps = node.dependencies;
+    if (deps === null || typeof deps !== 'object' || Array.isArray(deps)) return;
+    const map = deps as Record<string, unknown>;
+    for (const name of Object.keys(map)) {
+      const entry = map[name];
+      if (entry === null || typeof entry !== 'object') continue;
+      const field = entry as Record<string, unknown>;
+      add(name, field.version, field.integrity);
+      walkDeps(field);
+    }
+  };
+  const rootDeps = record.dependencies;
+  if (rootDeps === null || typeof rootDeps !== 'object' || Array.isArray(rootDeps)) {
+    return 'package-lock.json has neither packages nor dependencies';
+  }
+  walkDeps(record);
+  return null;
+}
+
+function parsePnpmLock(text: string, entries: Map<string, PackageLockEntry>): string | null {
+  for (const raw of text.split('\n')) {
+    const trimmed = raw.trim();
+    if (!trimmed.endsWith(':')) continue;
+    const indent = raw.length - raw.trimStart().length;
+    if (indent < 2) continue;
+    let key = trimmed.slice(0, -1).trim();
+    key = unquote(key);
+    if (!key.includes('@')) continue;
+    const parsed = splitPackageSpec(key);
+    if (parsed === null) continue;
+    if (!SIMPLE_VERSION.test(parsed.version)) continue;
+    entries.set(`${parsed.name}@${parsed.version}`, Object.freeze({ name: parsed.name, version: parsed.version, digest: null }));
+  }
+  return entries.size === 0 ? 'pnpm-lock.yaml has no package entries' : null;
+}
+
+function parseYarnLock(text: string, entries: Map<string, PackageLockEntry>): string | null {
+  const lines = text.split('\n');
+  const berry = /__metadata:/.test(text) || lines.some((line) => /^\s{2}version:\s+/.test(line));
+  let currentName: string | null = null;
+  let currentVersion: string | null = null;
+  let currentDigest: string | null = null;
+  const flush = (): void => {
+    if (currentName !== null && currentVersion !== null) {
+      entries.set(`${currentName}@${currentVersion}`, Object.freeze({
+        name: currentName, version: currentVersion, digest: currentDigest,
+      }));
+    }
+    currentName = null;
+    currentVersion = null;
+    currentDigest = null;
+  };
+  for (const raw of lines) {
+    if (raw.trim().length === 0 || raw.trimStart().startsWith('#')) continue;
+    if (!raw.startsWith(' ')) {
+      flush();
+      const trimmed = raw.trim();
+      if (!trimmed.endsWith(':')) continue;
+      const header = unquote(trimmed.slice(0, -1));
+      if (header === '__metadata') continue;
+      const firstSpec = header.split(',')[0] ?? '';
+      const spec = firstSpec.trim();
+      const name = spec.startsWith('@')
+        ? spec.slice(0, spec.indexOf('@', Math.max(1, spec.indexOf('/'))))
+        : spec.split('@')[0] ?? '';
+      currentName = name.length > 0 ? name : null;
+      continue;
+    }
+    if (currentName === null) continue;
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('version ')) {
+      currentVersion = unquote(trimmed.slice('version '.length));
+    } else if (trimmed.startsWith('version:')) {
+      currentVersion = unquote(trimmed.slice('version:'.length));
+    } else if (trimmed.startsWith('integrity ')) {
+      currentDigest = unquote(trimmed.slice('integrity '.length));
+    } else if (trimmed.startsWith('checksum:')) {
+      currentDigest = unquote(trimmed.slice('checksum:'.length));
+    }
+  }
+  flush();
+  // Berry headers look like `"name@npm:^1":`; accept those too by retrying name@version keys.
+  if (entries.size === 0) return `yarn.lock (${berry ? 'berry' : 'v1'}) has no package entries`;
+  return null;
+}
+
+function parseBunLock(text: string, entries: Map<string, PackageLockEntry>): string | null {
+  const section = text.indexOf('"packages"');
+  if (section < 0) return 'bun.lock has no packages section';
+  const head = text.slice(section);
+  const pattern = /"((?:@[^"@/]+\/)?[^"@/]+)@([^"]+)":\s*\[/g;
+  let match = pattern.exec(head);
+  while (match !== null) {
+    const name = match[1] as string;
+    const version = match[2] as string;
+    const window = head.slice(match.index, match.index + 400);
+    const digestMatch = /"(sha\d+-[^"]+)"/.exec(window);
+    entries.set(`${name}@${version}`, Object.freeze({
+      name, version, digest: digestMatch === null ? null : digestMatch[1] as string,
+    }));
+    match = pattern.exec(head);
+  }
+  return entries.size === 0 ? 'bun.lock has no package entries' : null;
+}
+
+function parseRequirements(text: string): PackageLockResult {
+  const entries = new Map<string, PackageLockEntry>();
+  const problems: string[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\s+#.*$/, '').trim();
+    if (line.length === 0 || line.startsWith('#')) continue;
+    if (line.startsWith('-')) {
+      problems.push(`unsupported requirement option: ${line}`);
+      continue;
+    }
+    const hashMatch = /--hash=sha256:([0-9a-f]{64})/.exec(line);
+    const body = line.split(' --hash=')[0] as string;
+    const match = /^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]+\])?\s*===?\s*([^\s;]+)$/.exec(body.trim());
+    if (match === null) {
+      problems.push(`unpinned requirement: ${body}`);
+      continue;
+    }
+    const name = match[1] as string;
+    const version = match[2] as string;
+    entries.set(`${name}@${version}`, Object.freeze({ name, version, digest: hashMatch === null ? null : hashMatch[1] as string }));
+  }
+  if (problems.length > 0) return Object.freeze({
+    ok: false, packages: sortedLockEntries(entries), problems: Object.freeze(problems),
+  });
+  return lockResult(entries);
+}
+
+function parseTomlPackages(text: string): PackageLockResult {
+  const entries = new Map<string, PackageLockEntry>();
+  let name: string | null = null;
+  let version: string | null = null;
+  let digest: string | null = null;
+  const flush = (): void => {
+    if (name !== null && version !== null) {
+      entries.set(`${name}@${version}`, Object.freeze({ name, version, digest }));
+    }
+    name = null;
+    version = null;
+    digest = null;
+  };
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (line === '[[package]]' || line === '[package]') { flush(); continue; }
+    if (line.startsWith('name = ') && name === null) name = unquote(line.slice('name = '.length));
+    else if (line.startsWith('version = ') && version === null) version = unquote(line.slice('version = '.length));
+    else if (line.startsWith('sha256 = ') && digest === null) digest = unquote(line.slice('sha256 = '.length));
+  }
+  flush();
+  return lockResult(entries);
+}
+
+function parsePipfileLock(text: string): PackageLockResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return lockFailure('Pipfile.lock is not valid JSON');
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return lockFailure('Pipfile.lock must be an object');
+  const record = parsed as Record<string, unknown>;
+  const entries = new Map<string, PackageLockEntry>();
+  for (const section of ['default', 'develop']) {
+    const group = record[section];
+    if (group === null || typeof group !== 'object' || Array.isArray(group)) continue;
+    for (const name of Object.keys(group as Record<string, unknown>)) {
+      const raw = (group as Record<string, unknown>)[name];
+      if (raw === null || typeof raw !== 'object') continue;
+      const field = raw as Record<string, unknown>;
+      let version = typeof field.version === 'string' ? field.version : '';
+      if (version.startsWith('==')) version = version.slice(2);
+      const hashes = Array.isArray(field.hashes) ? field.hashes : [];
+      const digest = hashes.find((entry) => typeof entry === 'string' && entry.startsWith('sha256:')) as string | undefined;
+      if (version.length === 0) continue;
+      entries.set(`${name}@${version}`, Object.freeze({
+        name, version, digest: digest === undefined ? null : digest.slice('sha256:'.length),
+      }));
+    }
+  }
+  return lockResult(entries);
+}
+
+function parseCondaExplicit(text: string): PackageLockResult {
+  const entries = new Map<string, PackageLockEntry>();
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (line.length === 0 || line.startsWith('#')) continue;
+    const hashAt = line.indexOf('#');
+    const url = hashAt >= 0 ? line.slice(0, hashAt) : line;
+    const digest = hashAt >= 0 ? line.slice(hashAt + 1).trim() : null;
+    if (!url.startsWith('http://') && !url.startsWith('https://')) continue;
+    const file = url.slice(url.lastIndexOf('/') + 1);
+    const base = file.endsWith('.conda') ? file.slice(0, -'.conda'.length)
+      : file.endsWith('.tar.bz2') ? file.slice(0, -'.tar.bz2'.length) : file;
+    const lastDash = base.lastIndexOf('-');
+    if (lastDash <= 0) continue;
+    const secondDash = base.lastIndexOf('-', lastDash - 1);
+    if (secondDash <= 0) continue;
+    const name = base.slice(0, secondDash);
+    const version = base.slice(secondDash + 1, lastDash);
+    entries.set(`${name}@${version}`, Object.freeze({
+      name, version, digest: digest !== null && digest.length > 0 ? digest : null,
+    }));
+  }
+  return lockResult(entries);
+}
+
+function parseCondaLockYml(text: string): PackageLockResult {
+  const entries = new Map<string, PackageLockEntry>();
+  let name: string | null = null;
+  let version: string | null = null;
+  let digest: string | null = null;
+  const flush = (): void => {
+    if (name !== null && version !== null) {
+      entries.set(`${name}@${version}`, Object.freeze({ name, version, digest }));
+    }
+    name = null;
+    version = null;
+    digest = null;
+  };
+  for (const raw of text.split('\n')) {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('- name:')) { flush(); name = unquote(trimmed.slice('- name:'.length)); continue; }
+    if (name === null) continue;
+    if (trimmed.startsWith('version:') && version === null) version = unquote(trimmed.slice('version:'.length));
+    else if (trimmed.startsWith('sha256:') && digest === null) digest = unquote(trimmed.slice('sha256:'.length));
+    else if (trimmed.startsWith('md5:') && digest === null) digest = unquote(trimmed.slice('md5:'.length));
+  }
+  flush();
+  return lockResult(entries);
+}
+
+/**
+ * Parse a lock file into sorted `{ name, version, digest }` entries. The
+ * adapter names the format; `mamba` shares the `conda` parser. Malformed or
+ * empty documents return `ok: false` with the closed set of reasons rather
+ * than throwing, so callers can report them without a try/catch.
+ */
+export function parsePackageLock(adapter: PackageAdapterId | PackageSource, text: string): PackageLockResult {
+  if (typeof text !== 'string') return lockFailure('lock text must be a string');
+  if (!(PACKAGE_ADAPTERS as readonly string[]).includes(adapter)) return lockFailure(`unsupported package adapter ${String(adapter)}`);
+  const entries = new Map<string, PackageLockEntry>();
+  let error: string | null;
+  switch (adapter) {
+    case 'npm':
+      error = parseNpmLock(text, entries);
+      return error === null ? lockResult(entries) : lockFailure(error);
+    case 'pnpm':
+      error = parsePnpmLock(text, entries);
+      return error === null ? lockResult(entries) : lockFailure(error);
+    case 'yarn':
+      error = parseYarnLock(text, entries);
+      return error === null ? lockResult(entries) : lockFailure(error);
+    case 'bun':
+      error = parseBunLock(text, entries);
+      return error === null ? lockResult(entries) : lockFailure(error);
+    case 'pip':
+      return parseRequirements(text);
+    case 'uv':
+      if (text.includes('[[package]]') || text.includes('[package]')) return parseTomlPackages(text);
+      return parseRequirements(text);
+    case 'poetry':
+    case 'pdm':
+      return parseTomlPackages(text);
+    case 'pipenv':
+      return parsePipfileLock(text);
+    case 'pipx':
+      return lockFailure('pipx declarations pin apps in pipx.json, not in a lock file');
+    case 'conda':
+    case 'mamba':
+      if (text.includes('@EXPLICIT') || /^https?:\/\//m.test(text)) return parseCondaExplicit(text);
+      return parseCondaLockYml(text);
+    default:
+      return lockFailure(`unsupported package adapter ${String(adapter)}`);
+  }
+}
+

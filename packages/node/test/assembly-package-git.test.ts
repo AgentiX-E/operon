@@ -2,17 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
-  chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  parsePep723, parseNpmListing, parsePipReport, createPackagePlane, scanTextForSupplyChain,
+  parsePep723, parseNpmListing, parsePipReport, createPackagePlane, detectSkillPackage,
+  createEnvironmentStore, scanTextForSupplyChain,
   scanSkillDirectory, toSecurityScanRecord, resolveGitConfig, assertFeatureBranch,
   buildPrRequest, redactGitOutput, createGitTool,
   GIT_ALLOWED_SUBCOMMANDS, GIT_FORBIDDEN_SUBCOMMANDS, GIT_ENV_ALLOWLIST,
   SUPPLY_CHAIN_PATTERN_IDS,
 } from '../dist/index.js';
+import type { EnvironmentRunner, EnvironmentStore } from '../dist/index.js';
 import { NodeError, NODE_ERRORS } from '../dist/errors.js';
 
 const codeIs = (code: string) => (err: unknown): boolean => err instanceof NodeError && err.code === code;
@@ -64,6 +66,11 @@ test('parseNpmListing treats problems and malformed output as failures', () => {
   assert.equal(parseNpmListing(JSON.stringify({ name: 'odd', dependencies: { weird: null } })).sbom[0]!.version, 'unknown');
   assert.equal(parseNpmListing(JSON.stringify({ name: 'odd', dependencies: 5 })).sbom.length, 0);
   assert.equal(parseNpmListing(JSON.stringify({ name: 'odd' })).ok, true);
+  const nested = parseNpmListing(JSON.stringify({
+    name: 'root',
+    dependencies: { dup: { version: '1.0.0', dependencies: { dup: { version: '2.0.0' } } } },
+  }));
+  assert.deepEqual(nested.sbom.map((entry) => `${entry.name}@${entry.version}`), ['dup@1.0.0', 'dup@2.0.0']);
 });
 
 test('parsePipReport turns an install report into SBOM entries', () => {
@@ -84,118 +91,364 @@ test('parsePipReport turns an install report into SBOM entries', () => {
   const entries = parsePipReport(report);
   assert.deepEqual(entries.map((entry) => `${entry.name}@${entry.version}`), ['alpha@1.0.0', 'beta@2.0.0', 'gamma@3.0.0']);
   assert.equal(entries[0]!.digest, 'a'.repeat(64));
-  assert.match(entries[1]!.digest, /^[0-9a-f]{64}$/);
+  assert.match(entries[1]!.digest as string, /^[0-9a-f]{64}$/);
   assert.notEqual(entries[1]!.digest, 'x');
-  assert.match(entries[2]!.digest, /^[0-9a-f]{64}$/);
+  assert.match(entries[2]!.digest as string, /^[0-9a-f]{64}$/);
   assert.deepEqual(parsePipReport(JSON.stringify({ install: 'no' })), []);
   assert.deepEqual(parsePipReport('[]'), []);
   assert.throws(() => parsePipReport('not json'));
 });
 
-test('package plane detects declarations and resolves offline with standard managers', () => {
-  assert.throws(() => createPackagePlane(null as never), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
-  assert.throws(() => createPackagePlane({ timeoutMs: 0 }), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
-  const plane = createPackagePlane({ offline: true, timeoutMs: 90_000 });
-  assert.throws(() => plane.detect(''), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
-  assert.throws(() => plane.detect(join(tmpdir(), 'does-not-exist-operon-xyz')), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+const envRootBase = (): string => join(process.cwd(), 'node_modules', '.operon-env-tests');
+const freshEnvRoot = (): string => {
+  mkdirSync(envRootBase(), { recursive: true });
+  return mkdtempSync(join(envRootBase(), 'run-'));
+};
+const forceRemove = (target: string): void => {
+  if (!existsSync(target)) return;
+  const release = (path: string): void => {
+    if (statSync(path).isDirectory()) {
+      chmodSync(path, 0o755);
+      for (const entry of readdirSync(path)) release(join(path, entry));
+    }
+  };
+  release(target);
+  rmSync(target, { recursive: true, force: true });
+};
+const frozenStore = (root: string, extra: Record<string, unknown> = {}): EnvironmentStore =>
+  createEnvironmentStore({ root, policy: { offline: true, timeoutMs: 30_000 }, ...extra } as never);
+const nodeRunner = (
+  installed: ReadonlyArray<readonly [string, string]> = [['left-pad', '1.3.0']],
+  seen: Array<readonly string[]> = [],
+): EnvironmentRunner => (command, options) => {
+  seen.push(command);
+  for (const [name, version] of installed) {
+    const dir = join(options.cwd, 'node_modules', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version }));
+  }
+  return { exitCode: 0, stdout: '', stderr: '', ok: true };
+};
 
+test('package plane needs an environment store and validates its options', () => {
+  assert.throws(() => createPackagePlane(null as never), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+  assert.throws(() => createPackagePlane({} as never), (error: unknown) =>
+    codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID)(error) && /needs an environment store/.test((error as Error).message));
+  assert.throws(() => createPackagePlane({ environment: {} } as never), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+  const root = freshEnvRoot();
+  try {
+    const environment = frozenStore(root);
+    assert.throws(() => createPackagePlane({ environment, timeoutMs: 0 }), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+    assert.throws(() => createPackagePlane({ environment, timeoutMs: 'x' as never }), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+    assert.throws(() => createPackagePlane({ environment, offline: 'yes' as never }), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+    assert.throws(() => createPackagePlane({ environment, policy: { mode: 'loose' } } as never), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+    assert.throws(() => createPackagePlane({ environment, adapters: {} } as never), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+    assert.throws(() => createPackagePlane([] as never), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+    const plane = createPackagePlane({ environment, timeoutMs: 45_000 });
+    assert.equal(Object.isFrozen(plane), true);
+  } finally {
+    forceRemove(root);
+  }
+});
+
+test('detectSkillPackage reports declarations, sources and malformed manifests', () => {
   const root = temp();
   try {
+    assert.throws(() => detectSkillPackage(''), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+    assert.throws(() => detectSkillPackage(join(root, 'missing')), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
     const empty = join(root, 'empty');
     mkdirSync(empty);
-    const none = plane.detect(empty);
-    assert.equal(none.sources.length, 0);
-    assert.equal(none.requirements, null);
-    assert.equal(none.packageJson, null);
-    assert.equal(none.pep723.length, 0);
-    const resolvedNone = plane.resolve(none);
-    assert.equal(resolvedNone.ok, true);
-    assert.equal(resolvedNone.steps.length, 0);
-    assert.deepEqual(plane.mount(resolvedNone).mounts, [{ source: join(empty, 'scripts'), mode: 'read-only-overlay' }]);
+    const none = detectSkillPackage(empty);
+    assert.deepEqual([...none.sources], []);
+    assert.deepEqual([...none.declarations], []);
+    assert.deepEqual([...none.scriptsFiles], []);
+    assert.equal(none.present.requirements, false);
+    assert.equal(none.fingerprint.length, 64);
 
     const fileNotDir = join(root, 'file.txt');
     writeFileSync(fileNotDir, 'x');
-    assert.throws(() => plane.detect(fileNotDir), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+    assert.throws(() => detectSkillPackage(fileNotDir), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
 
     const skill = join(root, 'skill');
     const scripts = join(skill, 'scripts');
-    mkdirSync(join(scripts, 'local-dep'), { recursive: true });
-    mkdirSync(join(scripts, 'localpkg'), { recursive: true });
-    writeFileSync(join(scripts, 'package.json'), JSON.stringify({
-      name: 'skill-deps', version: '1.0.0', private: true,
-      dependencies: { 'local-dep': 'file:./local-dep' },
+    mkdirSync(scripts, { recursive: true });
+    writeFileSync(join(scripts, 'package.json'), JSON.stringify({ name: 'skill-deps', version: '1.0.0' }));
+    writeFileSync(join(scripts, 'package-lock.json'), JSON.stringify({
+      lockfileVersion: 3,
+      packages: { '': { name: 'skill-deps' }, 'node_modules/left-pad': { version: '1.3.0', integrity: 'sha512-abc' } },
     }));
-    writeFileSync(join(scripts, 'local-dep', 'package.json'), JSON.stringify({
-      name: 'local-dep', version: '1.2.3', main: 'index.js',
-    }));
-    writeFileSync(join(scripts, 'local-dep', 'index.js'), 'module.exports = 42;\n');
-    writeFileSync(join(scripts, 'localpkg', 'setup.py'), "from setuptools import setup\nsetup(name='localpkg', version='0.1.0', py_modules=['localpkg'])\n");
-    writeFileSync(join(scripts, 'localpkg', 'localpkg.py'), 'VALUE = 1\n');
-    writeFileSync(join(scripts, 'requirements.txt'), './localpkg\n');
-    writeFileSync(join(scripts, 'pep.py'), '# /// script\n# dependencies = []\n# ///\nprint("pep")\n');
-    writeFileSync(join(scripts, 'other.txt'), 'notes');
-
-    const detection = plane.detect(skill);
+    writeFileSync(join(scripts, 'requirements.txt'), 'requests==2.32.3\n');
+    writeFileSync(join(scripts, 'pep.py'), '# /// script\n# requires-python = ">=3.11"\n# dependencies = ["rich==13.7.0"]\n# ///\nprint("pep")\n');
+    writeFileSync(join(scripts, 'plain.py'), 'print(1)\n');
+    writeFileSync(join(scripts, 'notes.txt'), 'x');
+    const detection = detectSkillPackage(skill);
+    assert.deepEqual([...detection.scriptsFiles], ['notes.txt', 'package-lock.json', 'package.json', 'pep.py', 'plain.py', 'requirements.txt']);
+    assert.deepEqual([...detection.sources], ['npm', 'pip', 'uv']);
     assert.equal(detection.present.requirements, true);
     assert.equal(detection.present.packageJson, true);
     assert.equal(detection.present.pep723, true);
-    assert.deepEqual(detection.sources, ['pip:requirements.txt', 'npm:package.json', 'uv:scripts/pep.py']);
-    assert.equal(detection.requirements?.text, './localpkg\n');
-    assert.deepEqual(detection.pep723.map((entry) => entry.script), ['pep.py']);
-    assert.deepEqual(detection.scriptsFiles, ['other.txt', 'package.json', 'pep.py', 'requirements.txt']);
+    assert.deepEqual(detection.declarations.map((entry) => entry.source), ['npm', 'pip', 'uv']);
+    assert.equal(detection.declarations[0]!.lock, 'scripts/package-lock.json');
+    assert.equal(detection.requirements?.text, 'requests==2.32.3\n');
+    assert.equal((detection.packageJson?.parsed as Record<string, unknown>).name, 'skill-deps');
+    assert.deepEqual([...detection.pep723[0]!.dependencies], ['rich==13.7.0']);
+    assert.equal(detection.pep723[0]!.path, join(scripts, 'pep.py'));
 
-    const hasUv = spawnSync('uv', ['--version'], { encoding: 'utf8' }).status === 0;
-    const resolution = plane.resolve(detection);
-    assert.deepEqual(resolution.steps.map((step) => step.source), ['pip', 'npm', 'npm', 'uv']);
-    assert.ok(
-      resolution.steps.slice(0, 3).every((step) => step.ok),
-      resolution.problems.join('; '),
-    );
-    assert.ok(resolution.sbom.some((entry) => entry.name === 'local-dep' && entry.version === '1.2.3'));
-    assert.ok(resolution.sbom.some((entry) => entry.name === 'localpkg' && entry.version === '0.1.0'));
-    assert.ok(resolution.sbom.every((entry) => entry.name.length > 0 && entry.version.length > 0 && entry.digest.length > 0));
-    if (hasUv) {
-      assert.equal(resolution.code, null);
-      assert.equal(resolution.ok, true, resolution.problems.join('; '));
-      assert.equal(resolution.problems.length, 0);
-      assert.equal(typeof resolution.digest, 'string');
-    } else {
-      // uv is an optional host package manager: without it the uv step is
-      // reported as a named resolve failure while pip and npm still succeed.
-      assert.equal(resolution.ok, false);
-      assert.equal(resolution.code, NODE_ERRORS.PACKAGE_RESOLVE);
-      assert.equal(resolution.steps[3]!.ok, false);
-      assert.match(resolution.problems.join('; '), /uv: exit/);
-      assert.throws(() => plane.mount(resolution), codeIs(NODE_ERRORS.PACKAGE_RESOLVE));
-    }
-
-    const mount = plane.mount(hasUv ? resolution : { ...resolution, ok: true, code: null });
-    assert.equal(mount.packageManager, 'host');
-    assert.equal(mount.mounts[0]!.mode, 'read-only-overlay');
-    assert.equal(mount.mounts[0]!.source, scripts);
-    assert.equal(mount.sbom.length, resolution.sbom.length);
-
-    assert.throws(() => plane.resolve(null as never), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
-    assert.throws(() => plane.mount(null as never), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
-    const failed = { ...resolution, ok: false, problems: ['pip: exit 1'] };
-    assert.throws(() => plane.mount(failed), codeIs(NODE_ERRORS.PACKAGE_RESOLVE));
-    assert.throws(() => plane.mount({ ok: false, sbom: [] } as never), codeIs(NODE_ERRORS.PACKAGE_RESOLVE));
-    assert.throws(() => plane.resolve({ skillDir: '', sources: [] } as never), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
-    assert.throws(() => plane.resolve({ skillDir: 'x' } as never), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+    const badJson = join(root, 'bad-json');
+    mkdirSync(join(badJson, 'scripts'), { recursive: true });
+    writeFileSync(join(badJson, 'scripts', 'package.json'), '{ not json');
+    assert.throws(() => detectSkillPackage(badJson), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+    const badShape = join(root, 'bad-shape');
+    mkdirSync(join(badShape, 'scripts'), { recursive: true });
+    writeFileSync(join(badShape, 'scripts', 'package.json'), '[]');
+    assert.throws(() => detectSkillPackage(badShape), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
 
     const scriptsIsFile = join(root, 'scripts-file');
     mkdirSync(scriptsIsFile);
     writeFileSync(join(scriptsIsFile, 'scripts'), 'not a directory');
-    const noScripts = plane.detect(scriptsIsFile);
-    assert.deepEqual(noScripts.scriptsFiles, []);
-    assert.equal(noScripts.sources.length, 0);
+    assert.deepEqual([...detectSkillPackage(scriptsIsFile).scriptsFiles], []);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('package plane surfaces failed installs, npm listing problems, timeouts and spawn errors', () => {
+test('strict package plane materializes a locked node environment and mounts it read-only', () => {
   const root = temp();
+  const envRoot = freshEnvRoot();
+  try {
+    const skill = join(root, 'npm-skill');
+    const scripts = join(skill, 'scripts');
+    mkdirSync(scripts, { recursive: true });
+    writeFileSync(join(scripts, 'package.json'), JSON.stringify({ name: 's', version: '1.0.0' }));
+    writeFileSync(join(scripts, 'package-lock.json'), JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 's', version: '1.0.0' },
+        'node_modules/left-pad': { version: '1.3.0', integrity: 'sha512-abc' },
+      },
+      dependencies: { 'left-pad': { version: '1.3.0', integrity: 'sha512-abc' } },
+    }));
+    const seen: Array<readonly string[]> = [];
+    const environment = frozenStore(envRoot, { runner: nodeRunner([['left-pad', '1.3.0']], seen) });
+    const plane = createPackagePlane({ environment, timeoutMs: 30_000 });
+    const detection = plane.detect(skill);
+    assert.deepEqual([...detection.sources], ['npm']);
+    const resolution = plane.resolve(detection);
+    assert.equal(resolution.ok, true, resolution.problems.join('; '));
+    assert.equal(resolution.code, null);
+    assert.match(resolution.key ?? '', /^[0-9a-f]{64}$/);
+    assert.equal(resolution.layout, 'node_modules');
+    assert.equal(resolution.steps.length, 1);
+    assert.deepEqual([...resolution.steps[0]!.command], ['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund', '--offline']);
+    assert.deepEqual(seen, [['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund', '--offline']]);
+    assert.equal(resolution.sbom.length, 1);
+    assert.deepEqual({ ...resolution.sbom[0]! }, {
+      ecosystem: 'node', name: 'left-pad', version: '1.3.0', source: 'lock', digest: null,
+    });
+    assert.equal(resolution.sbomDigest, resolution.sbomDigest);
+    const mounted = plane.mount(resolution);
+    assert.equal(mounted.packageManager, 'host');
+    assert.equal(mounted.mounts.length, 1);
+    assert.equal(mounted.mounts[0]!.mode, 'read-only');
+    assert.equal(mounted.mounts[0]!.source, resolution.root);
+    assert.deepEqual({ ...mounted.environment }, { key: resolution.key, layout: 'node_modules' });
+    assert.equal(mounted.sbom.length, 1);
+    assert.equal(resolution.binding?.key, resolution.key);
+    assert.equal(resolution.binding?.layout, 'node_modules');
+    assert.match(resolution.binding?.manifestDigest ?? '', /^[0-9a-f]{64}$/);
+    assert.equal(resolution.binding?.vars.PYTHONNOUSERSITE, '1');
+    assert.ok(Array.isArray(resolution.binding?.pathEntries));
+
+    // Second resolution of the same skill hits the cache: zero additional processes.
+    const before = seen.length;
+    const cached = plane.resolve(detection);
+    assert.equal(cached.ok, true);
+    assert.equal(cached.key, resolution.key);
+    assert.equal(cached.steps.length, 0);
+    assert.equal(seen.length, before);
+
+    // An explicit offline override keeps the content-addressed key intact.
+    const offlineOverride = plane.resolve(detection, { offline: true });
+    assert.equal(offlineOverride.ok, true);
+    assert.equal(offlineOverride.key, resolution.key);
+    assert.equal(offlineOverride.binding?.key, resolution.key);
+
+    // A skill with no declarations resolves as a no-op without an environment.
+    const empty = join(root, 'bare');
+    mkdirSync(empty);
+    const emptyDetection = plane.detect(empty);
+    const resolvedEmpty = plane.resolve(emptyDetection);
+    assert.equal(resolvedEmpty.ok, true);
+    assert.equal(resolvedEmpty.key, null);
+    assert.equal(resolvedEmpty.layout, null);
+    assert.equal(resolvedEmpty.binding, null);
+    assert.equal(resolvedEmpty.steps.length, 0);
+    const emptyMount = plane.mount(resolvedEmpty);
+    assert.deepEqual([...emptyMount.mounts], []);
+    assert.equal(emptyMount.environment, null);
+    assert.match(emptyMount.sbomDigest, /^[0-9a-f]{64}$/);
+
+    assert.throws(() => plane.resolve(null as never), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+    assert.throws(() => plane.resolve({ skillDir: 'x' } as never), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+    assert.throws(() => plane.mount(null as never), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+    assert.throws(() => plane.mount({ ok: false, sbom: [], problems: ['npm: exit 1'] } as never), codeIs(NODE_ERRORS.PACKAGE_RESOLVE));
+    assert.throws(() => plane.mount({ ok: false, sbom: [] } as never), codeIs(NODE_ERRORS.PACKAGE_RESOLVE));
+    const synthesized = plane.mount({
+      ok: true, code: null, skillDir: '', scriptsDir: '', steps: [], sbom: [], sbomDigest: null,
+      key: null, layout: null, root: null, binding: null, problems: [], digest: 'd',
+    } as never);
+    assert.match(synthesized.sbomDigest, /^[0-9a-f]{64}$/);
+    assert.deepEqual([...synthesized.mounts], []);
+  } finally {
+    forceRemove(envRoot);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('strict package plane refuses unlocked, unpinned and conflicting declarations', () => {
+  const root = temp();
+  const envRoot = freshEnvRoot();
+  try {
+    const environment = frozenStore(envRoot);
+    const plane = createPackagePlane({ environment });
+    const write = (name: string, files: Record<string, string>): string => {
+      const dir = join(root, name);
+      mkdirSync(join(dir, 'scripts'), { recursive: true });
+      for (const [rel, content] of Object.entries(files)) writeFileSync(join(dir, rel), content);
+      return dir;
+    };
+    const locked = write('unlocked', { 'scripts/package.json': JSON.stringify({ name: 'a', version: '1.0.0' }) });
+    assert.throws(() => plane.detect(locked), codeIs(NODE_ERRORS.PACKAGE_LOCK_MISSING));
+    const bothLocks = write('both-locks', {
+      'scripts/package.json': JSON.stringify({ name: 'a', version: '1.0.0' }),
+      'scripts/package-lock.json': '{}',
+      'scripts/pnpm-lock.yaml': 'lockfileVersion: 6.0\n',
+    });
+    assert.throws(() => plane.detect(bothLocks), codeIs(NODE_ERRORS.PACKAGE_LOCK_CONFLICT));
+    const unpinned = write('unpinned', { 'scripts/pep.py': '# /// script\n# dependencies = ["rich>=13"]\n# ///\nprint(1)\n' });
+    assert.throws(() => plane.detect(unpinned), codeIs(NODE_ERRORS.PACKAGE_UNPINNED));
+    const editable = write('editable', { 'scripts/pipe.py': '# /// script\n# dependencies = ["-e ./pkg"]\n# ///\n' });
+    assert.throws(() => plane.detect(editable), codeIs(NODE_ERRORS.PACKAGE_EDITABLE_DENIED));
+    const pythonPair = write('python-pair', {
+      'scripts/requirements.txt': 'requests==2.32.3\n',
+      'scripts/pyproject.toml': '[project]\nname = "x"\n',
+      'scripts/uv.lock': 'version = 1\n[[package]]\nname = "x"\nversion = "1.0.0"\n',
+    });
+    assert.throws(() => plane.detect(pythonPair), codeIs(NODE_ERRORS.PACKAGE_MULTIPLE_PYTHON_ENVS));
+    const pnp = write('pnp', {
+      'scripts/package.json': JSON.stringify({ name: 'a', version: '1.0.0' }),
+      'scripts/yarn.lock': '# yarn lockfile v1\n',
+      'scripts/.pnp.cjs': '// pnp\n',
+    });
+    assert.throws(() => plane.detect(pnp), codeIs(NODE_ERRORS.PACKAGE_PNP_UNSUPPORTED));
+    const condaLock = write('conda-pip', {
+      'scripts/conda-lock.yml': 'version: 1\npackage:\n  pip:\n    - foo\n',
+    });
+    assert.throws(() => plane.detect(condaLock), codeIs(NODE_ERRORS.PACKAGE_CONDA_PIP_SECTION));
+    const condaChannel = write('conda-channel', {
+      'scripts/environment.lock': '@EXPLICIT\nhttps://repo.anaconda.com/pkgs/main/linux-64/foo-1.0-0.tar.bz2#abc\n',
+    });
+    assert.throws(() => plane.detect(condaChannel), codeIs(NODE_ERRORS.PACKAGE_CHANNEL_DENIED));
+    const envYml = write('env-yml', { 'scripts/environment.yml': 'name: x\n' });
+    assert.throws(() => plane.detect(envYml), codeIs(NODE_ERRORS.PACKAGE_LOCK_MISSING));
+    const badPipx = write('bad-pipx', { 'scripts/pipx.json': JSON.stringify({ schema: 'operon.pipx/1', apps: [{ name: 'ruff', version: '^0.6' }] }) });
+    assert.throws(() => plane.detect(badPipx), codeIs(NODE_ERRORS.PACKAGE_UNPINNED));
+    const urlPipx = write('url-pipx', { 'scripts/pipx.json': JSON.stringify({ schema: 'operon.pipx/1', apps: [{ name: 'ruff', version: 'https://example.com/x.whl' }] }) });
+    assert.throws(() => plane.detect(urlPipx), codeIs(NODE_ERRORS.PACKAGE_EDITABLE_DENIED));
+
+    const pepPinned = write('pep-pinned', {
+      'scripts/pep.py': '# /// script\n# dependencies = ["rich==13.7.0"]\n# ///\nprint(1)\n',
+    });
+    const captured: unknown[] = [];
+    const capturingEnvironment: EnvironmentStore = {
+      ...environment,
+      materialize: (input) => {
+        captured.push(input);
+        return {
+          ok: false, code: NODE_ERRORS.PACKAGE_PLANE_INVALID, key: null, layout: null, root: null,
+          sbom: [], sbomDigest: null, steps: [], problems: ['captured'], digest: 'd',
+        };
+      },
+    };
+    const pepPlane = createPackagePlane({ environment: capturingEnvironment });
+    const pepDetected = pepPlane.detect(pepPinned);
+    assert.deepEqual([...pepDetected.pep723.map((entry) => entry.script)], ['pep.py']);
+    const pepResolved = pepPlane.resolve(pepDetected);
+    assert.equal(pepResolved.ok, false);
+    assert.equal(pepResolved.code, NODE_ERRORS.PACKAGE_PLANE_INVALID);
+    assert.deepEqual((captured[0] as { pep723: unknown }).pep723, [
+      { script: 'pep.py', dependencies: ['rich==13.7.0'] },
+    ]);
+  } finally {
+    forceRemove(envRoot);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('strict package plane reports manager failures, missing managers and lock drift', () => {
+  const root = temp();
+  const envRoot = freshEnvRoot();
+  try {
+    const skill = join(root, 'npm-skill');
+    mkdirSync(join(skill, 'scripts'), { recursive: true });
+    writeFileSync(join(skill, 'scripts', 'package.json'), JSON.stringify({ name: 's', version: '1.0.0' }));
+    writeFileSync(join(skill, 'scripts', 'package-lock.json'), JSON.stringify({
+      lockfileVersion: 3,
+      packages: { '': { name: 's' }, 'node_modules/left-pad': { version: '1.3.0' } },
+    }));
+    const failingStore = frozenStore(envRoot, {
+      runner: () => ({ exitCode: 5, stdout: '', stderr: 'boom output', ok: false }),
+    });
+    const failingPlane = createPackagePlane({ environment: failingStore });
+    const failed = failingPlane.resolve(failingPlane.detect(skill));
+    assert.equal(failed.ok, false);
+    assert.equal(failed.code, NODE_ERRORS.PACKAGE_RESOLVE);
+    assert.equal(failed.steps.length, 1);
+    assert.equal(failed.steps[0]!.ok, false);
+    assert.match(failed.problems.join('; '), /npm: exit 5/);
+    assert.throws(() => failingPlane.mount(failed), codeIs(NODE_ERRORS.PACKAGE_RESOLVE));
+
+    const missingStore = frozenStore(envRoot, {
+      runner: () => ({ exitCode: 127, stdout: '', stderr: 'spawnSync npm ENOENT', ok: false }),
+    });
+    const missingPlane = createPackagePlane({ environment: missingStore });
+    const missing = missingPlane.resolve(missingPlane.detect(skill));
+    assert.equal(missing.code, NODE_ERRORS.PACKAGE_MANAGER_MISSING);
+
+    const driftStore = frozenStore(envRoot, { runner: nodeRunner([['other-pkg', '9.9.9']]) });
+    const driftPlane = createPackagePlane({ environment: driftStore });
+    const drifted = driftPlane.resolve(driftPlane.detect(skill));
+    assert.equal(drifted.ok, false);
+    assert.equal(drifted.code, NODE_ERRORS.PACKAGE_LOCK_DRIFT);
+    assert.match(drifted.problems.join('; '), /left-pad/);
+
+    const env = frozenStore(envRoot, { runner: nodeRunner() });
+    const plane = createPackagePlane({ environment: env });
+    const missingFile = join(root, 'missing-manifest');
+    mkdirSync(join(missingFile, 'scripts'), { recursive: true });
+    const fabricated = {
+      skillDir: missingFile,
+      scriptsDir: join(missingFile, 'scripts'),
+      sources: ['npm'],
+      pep723: [],
+      declarations: [{
+        source: 'npm', ecosystem: 'node', manifests: ['scripts/package.json'],
+        lock: null, scripts: [], apps: [], flavor: null, prefix: null,
+      }],
+    };
+    const refused = plane.resolve(fabricated as never);
+    assert.equal(refused.ok, false);
+    assert.equal(refused.code, NODE_ERRORS.PACKAGE_PLANE_INVALID);
+    assert.match(refused.problems.join('; '), /declared file is missing/);
+  } finally {
+    forceRemove(envRoot);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('compat package plane keeps the legacy three-source commands and reports failures', () => {
+  const root = temp();
+  const envRoot = freshEnvRoot();
   try {
     const makeBin = (label: string, scripts: Record<string, string>): string => {
       const dir = join(root, `bin-${label}`);
@@ -207,57 +460,96 @@ test('package plane surfaces failed installs, npm listing problems, timeouts and
       }
       return dir;
     };
+    const environment = frozenStore(envRoot);
     const npmSkill = join(root, 'npm-skill');
     mkdirSync(join(npmSkill, 'scripts'), { recursive: true });
     writeFileSync(join(npmSkill, 'scripts', 'package.json'), JSON.stringify({ name: 's', version: '1.0.0' }));
     writeFileSync(join(npmSkill, 'scripts', 'plain.py'), 'print(1)\n');
 
     const sbomBin = makeBin('sbom', {
-      npm: 'if [ "$1" = "install" ]; then exit 0; fi\nprintf \'%s\' \'{"dependencies":{"b":{"version":"1.0.0"},"a":{"version":"2.0.0"},"c":{"version":"1.0.0","dependencies":{"a":{"version":"1.0.0"}}}}}\'',
+      npm: 'if [ "$1" = "install" ]; then exit 0; fi\nprintf \'%s\' \'{"dependencies":{"a":{"version":"2.0.0"}}}\'',
     });
-    const sbomPlane = createPackagePlane({ offline: true, timeoutMs: 30_000, env: { PATH: sbomBin } });
-    const sbomResolution = sbomPlane.resolve(sbomPlane.detect(npmSkill));
+    const sbomPlane = createPackagePlane({
+      environment, policy: { mode: 'compat' }, offline: true, timeoutMs: 30_000, env: { PATH: sbomBin },
+    });
+    const sbomDetection = sbomPlane.detect(npmSkill);
+    assert.deepEqual([...sbomDetection.sources], ['npm']);
+    const sbomResolution = sbomPlane.resolve(sbomDetection);
     assert.equal(sbomResolution.ok, true, sbomResolution.problems.join('; '));
-    assert.deepEqual(
-      sbomResolution.sbom.map((entry) => `${entry.name}@${entry.version}`),
-      ['a@1.0.0', 'a@2.0.0', 'b@1.0.0', 'c@1.0.0'],
-    );
+    assert.deepEqual(sbomResolution.sbom.map((entry) => `${entry.name}@${entry.version}`), ['a@2.0.0']);
+    assert.equal(sbomResolution.key, null);
+    assert.equal(sbomResolution.binding, null);
+    const sbomMount = sbomPlane.mount(sbomResolution);
+    assert.equal(sbomMount.mounts[0]!.mode, 'read-only-overlay');
+    assert.equal(sbomMount.mounts[0]!.source, join(npmSkill, 'scripts'));
+    assert.equal(sbomMount.environment, null);
 
     const problemsBin = makeBin('problems', {
       npm: 'if [ "$1" = "install" ]; then exit 0; fi\nif [ "$1" = "ls" ]; then printf \'%s\' \'{"problems":["missing: y"],"dependencies":{}}\'; exit 0; fi\nexit 9',
     });
-    const problemsPlane = createPackagePlane({ offline: true, timeoutMs: 30_000, env: { PATH: problemsBin } });
+    const problemsPlane = createPackagePlane({
+      environment, policy: { mode: 'compat' }, offline: true, timeoutMs: 30_000, env: { PATH: problemsBin },
+    });
     const problems = problemsPlane.resolve(problemsPlane.detect(npmSkill));
     assert.equal(problems.ok, false);
     assert.ok(problems.problems.some((line) => line.includes('npm: missing: y')));
-    assert.equal(problems.steps.length, 3);
-    assert.equal(problems.steps[2]!.ok, false);
-    assert.throws(() => problemsPlane.mount(problems), codeIs(NODE_ERRORS.PACKAGE_RESOLVE));
+    assert.equal(problems.steps.length, 2);
+    assert.equal(problems.code, NODE_ERRORS.PACKAGE_RESOLVE);
 
     const failingBin = makeBin('failing', { npm: 'exit 5' });
-    const failingPlane = createPackagePlane({ offline: false, timeoutMs: 30_000, env: { PATH: failingBin } });
+    const failingPlane = createPackagePlane({
+      environment, policy: { mode: 'compat' }, timeoutMs: 30_000, env: { PATH: failingBin },
+    });
     const failing = failingPlane.resolve(failingPlane.detect(npmSkill));
     assert.equal(failing.ok, false);
-    assert.equal(failing.steps.length, 1);
     assert.ok(failing.problems.some((line) => line.includes('npm: exit 5')));
 
     const pipSkill = join(root, 'pip-skill');
     mkdirSync(join(pipSkill, 'scripts'), { recursive: true });
     writeFileSync(join(pipSkill, 'scripts', 'requirements.txt'), 'local\n');
     const pipBin = makeBin('pip', { python3: 'exit 0' });
-    const defaultPlane = createPackagePlane({ env: { PATH: pipBin }, pythonTargetDir: join(root, 'py' ) });
-    const defaultResolution = defaultPlane.resolve(defaultPlane.detect(pipSkill));
-    assert.equal(defaultResolution.ok, true, defaultResolution.problems.join('; '));
-    assert.equal(defaultResolution.steps[0]!.command.includes('--no-index'), false);
-    assert.ok(defaultResolution.steps[0]!.command.includes(join(root, 'py')));
-    const offlineOverride = defaultPlane.resolve(defaultPlane.detect(pipSkill), { offline: true });
+    const pipPlane = createPackagePlane({
+      environment, policy: { mode: 'compat' }, env: { PATH: pipBin }, pythonTargetDir: join(root, 'py'),
+    });
+    const pipResolution = pipPlane.resolve(pipPlane.detect(pipSkill));
+    assert.equal(pipResolution.ok, true, pipResolution.problems.join('; '));
+    assert.equal(pipResolution.steps[0]!.command.includes('--no-index'), false);
+    assert.ok(pipResolution.steps[0]!.command.includes(join(root, 'py')));
+    const offlineOverride = pipPlane.resolve(pipPlane.detect(pipSkill), { offline: true });
     assert.equal(offlineOverride.steps[0]!.command.includes('--no-index'), true);
+
+    const reportJson = JSON.stringify({
+      install: [
+        { metadata: { name: 'alpha', version: '1.0.0' }, download_info: { archive_info: { hashes: { sha256: 'a'.repeat(64) } } } },
+        { metadata: { name: 'alpha', version: '2.0.0' }, download_info: {} },
+      ],
+    });
+    const reportScript = [
+      'prev=""',
+      'for a in "$@"; do',
+      `  if [ "$prev" = "--report" ]; then printf '%s' '${reportJson}' > "$a"; fi`,
+      '  prev="$a"',
+      'done',
+      'exit 0',
+    ].join('\n');
+    const reportBin = makeBin('pip-report', { python3: reportScript });
+    const reportPlane = createPackagePlane({
+      environment, policy: { mode: 'compat' }, offline: true, env: { PATH: reportBin },
+      pythonTargetDir: join(root, 'py-report'),
+    });
+    const reportResolution = reportPlane.resolve(reportPlane.detect(pipSkill));
+    assert.equal(reportResolution.ok, true, reportResolution.problems.join('; '));
+    assert.deepEqual(reportResolution.sbom.map((entry) => `${entry.name}@${entry.version}`), [
+      'alpha@1.0.0', 'alpha@2.0.0',
+    ]);
 
     const pepSkill = join(root, 'pep-skill');
     mkdirSync(join(pepSkill, 'scripts'), { recursive: true });
     writeFileSync(join(pepSkill, 'scripts', 'pep.py'), '# /// script\n# dependencies = ["x"]\n# ///\nprint(1)\n');
     const slowBin = makeBin('slow', { uv: '/bin/sleep 2' });
-    const slowPlane = createPackagePlane({ timeoutMs: 30, env: { PATH: slowBin } });
+    const slowPlane = createPackagePlane({
+      environment, policy: { mode: 'compat' }, timeoutMs: 50, env: { PATH: slowBin },
+    });
     const slow = slowPlane.resolve(slowPlane.detect(pepSkill));
     assert.equal(slow.ok, false);
     assert.equal(slow.steps[0]!.exitCode, 124);
@@ -265,45 +557,44 @@ test('package plane surfaces failed installs, npm listing problems, timeouts and
 
     const missingBin = join(root, 'bin-empty');
     mkdirSync(missingBin);
-    const missingPlane = createPackagePlane({ env: { PATH: missingBin } });
+    const missingPlane = createPackagePlane({
+      environment, policy: { mode: 'compat' }, env: { PATH: missingBin },
+    });
     const missing = missingPlane.resolve(missingPlane.detect(pipSkill));
     assert.equal(missing.ok, false);
-    assert.notEqual(missing.steps[0]!.exitCode, 124);
     assert.match(missing.steps[0]!.stderr, /ENOENT/);
 
-    const bare = createPackagePlane();
-    assert.equal(bare.detect(pipSkill).present.requirements, true);
-    assert.throws(() => createPackagePlane([] as never), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
+    const okPepBin = makeBin('uv-ok', { uv: 'exit 0' });
+    const okPepPlane = createPackagePlane({
+      environment, policy: { mode: 'compat' }, env: { PATH: okPepBin },
+    });
+    const pepResolution = okPepPlane.resolve(okPepPlane.detect(pepSkill));
+    assert.equal(pepResolution.ok, true);
+    assert.equal(pepResolution.steps[0]!.source, 'uv');
+    assert.equal(pepResolution.sbom.length, 0);
+    const pepOffline = okPepPlane.resolve(okPepPlane.detect(pepSkill), { offline: true });
+    assert.equal(pepOffline.ok, true);
+    assert.equal(pepOffline.steps[0]!.command.includes('--offline'), true);
   } finally {
+    forceRemove(envRoot);
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('package plane rejects malformed manifests and reports resolve failures', () => {
+test('compat package plane falls back to a default PATH when none is provided', () => {
   const root = temp();
+  const envRoot = freshEnvRoot();
+  const savedPath = process.env.PATH;
   try {
-    const badJson = join(root, 'bad-json');
-    mkdirSync(join(badJson, 'scripts'), { recursive: true });
-    writeFileSync(join(badJson, 'scripts', 'package.json'), '{ not json');
-    const plane = createPackagePlane({ offline: true, timeoutMs: 60_000 });
-    assert.throws(() => plane.detect(badJson), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
-
-    const badShape = join(root, 'bad-shape');
-    mkdirSync(join(badShape, 'scripts'), { recursive: true });
-    writeFileSync(join(badShape, 'scripts', 'package.json'), '[]');
-    assert.throws(() => plane.detect(badShape), codeIs(NODE_ERRORS.PACKAGE_PLANE_INVALID));
-
-    const failing = join(root, 'failing');
-    mkdirSync(join(failing, 'scripts'), { recursive: true });
-    writeFileSync(join(failing, 'scripts', 'requirements.txt'), 'operon-definitely-missing-package==9.9.9\n');
-    const detection = plane.detect(failing);
-    const resolution = plane.resolve(detection);
-    assert.equal(resolution.ok, false);
-    assert.equal(resolution.code, NODE_ERRORS.PACKAGE_RESOLVE);
-    assert.ok(resolution.problems.some((line) => line.includes('pip')));
-    assert.equal(resolution.steps[0]!.ok, false);
-    assert.ok(resolution.steps[0]!.exitCode !== 0);
+    delete process.env.PATH;
+    const environment = frozenStore(envRoot);
+    const plane = createPackagePlane({ environment, policy: { mode: 'compat' }, env: { LANG: 'C' } });
+    assert.equal(typeof plane.detect, 'function');
+    assert.equal(typeof plane.resolve, 'function');
   } finally {
+    if (savedPath === undefined) delete process.env.PATH;
+    else process.env.PATH = savedPath;
+    forceRemove(envRoot);
     rmSync(root, { recursive: true, force: true });
   }
 });

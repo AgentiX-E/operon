@@ -1,22 +1,33 @@
-// Host-side package plane: detect declarations, resolve them with the standard
-// package managers, and describe a read-only view for the sandbox.
+// Host-side package plane: detect declarations, resolve them into an
+// immutable environment, and describe the read-only view for a sandbox.
 //
-// Package management never happens inside the sandbox. The three supported
-// declaration sources are the only dependency inputs:
-//   scripts/requirements.txt   -> python3 -m pip install -r requirements.txt
-//   scripts/package.json       -> npm install
-//   SANDBOX PEP 723 block      -> uv run <script>
-// Names are never mapped and artifacts are never downloaded by hand.
+// Contract `operon.package.plan/1`. Package management never happens inside
+// the sandbox. Strict mode (the default) refuses unlocked declarations,
+// installs with scripts and sdist disabled, and materializes the result into
+// the injected content-addressed environment store. `mode: 'compat'` keeps
+// the legacy three-source commands for migration only; it never takes part in
+// an environment key.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {
+  PEP723_END, PEP723_START, detectPackageDeclarations, normalizePackagePolicy, parsePep723,
+} from '@agentix-e/operon-specs';
+import type {
+  PackageDeclaration, PackagePolicy,
+} from '@agentix-e/operon-specs';
 import { NodeError, NODE_ERRORS } from '../errors.js';
 import { hash } from '../hash.js';
+import { createEnvironmentResolver } from '../env-store.js';
+import type { EnvironmentResolution } from '../env-store.js';
+import { createPackageAdapters } from './package-adapters.js';
+import type { PackageAdapters, PackageSbomEntry } from './package-adapters.js';
+import type { EnvironmentStore } from '../env-store.js';
 
-export const PEP723_START = /^#\s*\/\/\/\s*script\s*$/;
-export const PEP723_END = /^#\s*\/\/\/\s*$/;
+export { PEP723_START, PEP723_END, parsePep723 };
+export type { PackageSbomEntry } from './package-adapters.js';
 
 export interface Pep723Declaration {
   readonly path: string;
@@ -38,22 +49,18 @@ export interface PackageDetection {
     readonly pep723: boolean;
   };
   readonly sources: readonly string[];
+  readonly declarations: readonly PackageDeclaration[];
+  readonly fingerprint: string;
 }
 
 export interface PackageStepResult {
-  readonly source: 'pip' | 'npm' | 'uv';
+  readonly source: string;
   readonly command: readonly string[];
   readonly cwd: string;
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
   readonly ok: boolean;
-}
-
-export interface PackageSbomEntry {
-  readonly name: string;
-  readonly version: string;
-  readonly digest: string;
 }
 
 export interface PackageResolution {
@@ -63,8 +70,40 @@ export interface PackageResolution {
   readonly scriptsDir: string;
   readonly steps: readonly PackageStepResult[];
   readonly sbom: readonly PackageSbomEntry[];
+  readonly sbomDigest: string;
+  readonly key: string | null;
+  readonly layout: string | null;
+  readonly root: string | null;
+  /** Resolved environment binding: read-only path entries and variables. */
+  readonly binding: EnvironmentResolution | null;
   readonly problems: readonly string[];
   readonly digest: string;
+}
+
+export interface PackageMountView {
+  readonly mounts: ReadonlyArray<{ readonly source: string; readonly mode: 'read-only' | 'read-only-overlay' }>;
+  readonly packageManager: 'host';
+  readonly environment: { readonly key: string; readonly layout: string } | null;
+  readonly sbomDigest: string;
+  readonly sbom: readonly PackageSbomEntry[];
+}
+
+export interface PackagePlaneOptions {
+  /** Environment store that materializes strict resolutions. */
+  readonly environment: EnvironmentStore;
+  readonly policy?: unknown;
+  readonly adapters?: PackageAdapters;
+  readonly offline?: boolean;
+  readonly timeoutMs?: number;
+  /** Legacy compat-mode pip target directory; unused in strict mode. */
+  readonly pythonTargetDir?: string;
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+export interface PackagePlane {
+  detect(skillDir: string): PackageDetection;
+  resolve(detection: PackageDetection, overrides?: { readonly offline?: boolean; readonly skillDigest?: string }): PackageResolution;
+  mount(resolution: PackageResolution): PackageMountView;
 }
 
 export interface PipReportEntry {
@@ -72,10 +111,22 @@ export interface PipReportEntry {
   readonly download_info?: { readonly archive_info?: { readonly hashes?: { readonly sha256?: unknown } } };
 }
 
+export interface NpmListingParse {
+  readonly ok: boolean;
+  readonly sbom: readonly PackageSbomEntry[];
+  readonly problems: readonly string[];
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const fail = (code: string, message: string, details: Record<string, unknown> = {}): NodeError =>
+  new NodeError(code, message, details);
+
 /**
  * Parse a `pip install --report` document into SBOM entries. Distributions
  * built from a directory carry no archive hash, so those fall back to a
- * digest of the name and version like npm entries do.
+ * digest of the name and version.
  */
 export function parsePipReport(text: string): readonly PackageSbomEntry[] {
   const parsed = JSON.parse(text) as unknown;
@@ -90,108 +141,14 @@ export function parsePipReport(text: string): readonly PackageSbomEntry[] {
     if (typeof version !== 'string' || version.length === 0) continue;
     const sha256 = entry.download_info?.archive_info?.hashes?.sha256;
     entries.push(Object.freeze({
+      ecosystem: 'python' as const,
       name,
       version,
+      source: 'pip-report' as const,
       digest: typeof sha256 === 'string' && sha256.length > 0 ? sha256 : hash({ name, version }),
     }));
   }
   return Object.freeze(entries);
-}
-
-export interface PackageMountView {
-  readonly mounts: ReadonlyArray<{ readonly source: string; readonly mode: 'read-only-overlay' }>;
-  readonly packageManager: 'host';
-  readonly sbomDigest: string;
-  readonly sbom: readonly PackageSbomEntry[];
-}
-
-export interface PackagePlaneOptions {
-  readonly offline?: boolean;
-  readonly timeoutMs?: number;
-  readonly pythonTargetDir?: string;
-  readonly env?: Readonly<Record<string, string>>;
-}
-
-export interface PackagePlane {
-  detect(skillDir: string): PackageDetection;
-  resolve(detection: PackageDetection, overrides?: { readonly offline?: boolean }): PackageResolution;
-  mount(resolution: PackageResolution): PackageMountView;
-}
-
-interface SpawnResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-  readonly ok: boolean;
-}
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
-
-const fail = (code: string, message: string, details: Record<string, unknown> = {}): NodeError =>
-  new NodeError(code, message, details);
-
-/** Parse a PEP 723 inline script block from python source; null when absent. */
-export function parsePep723(text: string): { dependencies: string[]; requiresPython: string | null } | null {
-  const lines = text.split('\n');
-  let start = -1;
-  for (let index = 0; index < lines.length; index += 1) {
-    if (PEP723_START.test(lines[index] as string)) { start = index; break; }
-  }
-  if (start < 0) return null;
-  const collected: string[] = [];
-  let closed = false;
-  for (let index = start + 1; index < lines.length; index += 1) {
-    const line = lines[index] as string;
-    if (PEP723_END.test(line)) { closed = true; break; }
-    collected.push(line.replace(/^#\s?/, ''));
-  }
-  if (!closed) return null;
-  const block = collected.join('\n');
-  // Linear scanning instead of lazy-quantifier regexes: a PEP 723 block is
-  // untrusted text and a backtracking pattern could go polynomial on it.
-  const dependencies: string[] = [];
-  const depIndex = block.indexOf('dependencies');
-  if (depIndex >= 0) {
-    const afterKey = block.slice(depIndex + 'dependencies'.length);
-    const eq = afterKey.indexOf('=');
-    if (eq >= 0) {
-      const afterEq = afterKey.slice(eq + 1).trimStart();
-      if (afterEq.startsWith('[')) {
-        const close = afterEq.indexOf(']');
-        if (close > 0) {
-          const body = afterEq.slice(1, close);
-          let quoteStart = -1;
-          for (let index = 0; index < body.length; index += 1) {
-            const char = body[index] as string;
-            if (char !== '"' && char !== "'") continue;
-            if (quoteStart < 0) {
-              quoteStart = index;
-            } else if (body[quoteStart] === char) {
-              const value = body.slice(quoteStart + 1, index);
-              if (value.length > 0) dependencies.push(value);
-              quoteStart = -1;
-            }
-          }
-        }
-      }
-    }
-  }
-  let requiresPython: string | null = null;
-  const pyIndex = block.indexOf('requires-python');
-  if (pyIndex >= 0) {
-    const afterKey = block.slice(pyIndex + 'requires-python'.length);
-    const eq = afterKey.indexOf('=');
-    if (eq >= 0) {
-      const afterEq = afterKey.slice(eq + 1).trimStart();
-      const quote = afterEq[0];
-      if (quote === '"' || quote === "'") {
-        const close = afterEq.indexOf(quote, 1);
-        if (close > 0) requiresPython = afterEq.slice(1, close);
-      }
-    }
-  }
-  return { dependencies, requiresPython };
 }
 
 function collectNpmSbom(
@@ -203,15 +160,11 @@ function collectNpmSbom(
   for (const name of Object.keys(dependencies).sort()) {
     const entry = dependencies[name];
     const version = isObject(entry) && typeof entry.version === 'string' ? entry.version : 'unknown';
-    out.set(`${name}@${version}`, { name, version, digest: hash({ name, version }) });
+    out.set(`${name}@${version}`, Object.freeze({
+      ecosystem: 'node' as const, name, version, source: 'lock' as const, digest: hash({ name, version }),
+    }));
     if (isObject(entry)) collectNpmSbom(entry, out);
   }
-}
-
-export interface NpmListingParse {
-  readonly ok: boolean;
-  readonly sbom: readonly PackageSbomEntry[];
-  readonly problems: readonly string[];
 }
 
 /**
@@ -247,12 +200,109 @@ export function parseNpmListing(stdout: string): NpmListingParse {
   });
 }
 
-function runCommand(
+function readScriptsFiles(skillDir: string): string[] {
+  const scriptsDir = join(skillDir, 'scripts');
+  let isDir = false;
+  try {
+    isDir = statSync(scriptsDir).isDirectory();
+  } catch {
+    isDir = false;
+  }
+  if (!isDir) return [];
+  return readdirSync(scriptsDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name)
+    .sort();
+}
+
+/**
+ * Detect declarations for a skill directory without an environment store.
+ * This is the detect-only entry a host uses when it only records what a skill
+ * declared; resolution always goes through a package plane.
+ */
+export function detectSkillPackage(skillDir: string, policyInput?: unknown): PackageDetection {
+  if (typeof skillDir !== 'string' || skillDir.length === 0) {
+    throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, 'skillDir must be a non-empty string');
+  }
+  let isDir = false;
+  try {
+    isDir = statSync(skillDir).isDirectory();
+  } catch {
+    isDir = false;
+  }
+  if (!isDir) throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, `skill directory not found: ${skillDir}`, { skillDir });
+  const policy: PackagePolicy = normalizePackagePolicy(policyInput ?? {});
+  const scriptsDir = join(skillDir, 'scripts');
+  const scriptsFiles = readScriptsFiles(skillDir);
+  const texts = new Map<string, string>();
+  for (const name of scriptsFiles) texts.set(name, readFileSync(join(scriptsDir, name), 'utf8'));
+  const requirements = texts.has('requirements.txt')
+    ? { path: join(scriptsDir, 'requirements.txt'), text: texts.get('requirements.txt') as string }
+    : null;
+  let packageJson: PackageDetection['packageJson'] = null;
+  if (texts.has('package.json')) {
+    const path = join(scriptsDir, 'package.json');
+    const raw = texts.get('package.json') as string;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (error) {
+      throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, `invalid package.json: ${(error as Error).message}`, { path });
+    }
+    if (!isObject(parsed)) throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, 'package.json must be an object', { path });
+    packageJson = { path, raw, parsed };
+  }
+  const compat = policy.mode === 'compat';
+  const detectResult = detectPackageDeclarations(
+    scriptsFiles.map((name) => ({ path: `scripts/${name}`, text: texts.get(name) as string })),
+    {
+      requireLock: compat ? false : policy.requireLock,
+      allowPnp: compat ? true : policy.node.allowPnp,
+      requireHashes: compat ? 'never' : policy.requireHashes,
+      channels: policy.conda.channels,
+    },
+  );
+  if (detectResult.problems.length > 0) {
+    const first = detectResult.problems[0] as { code: string; detail: string; source: string | null };
+    throw fail(first.code, first.detail, { source: first.source, problems: [...detectResult.problems] });
+  }
+  const pep723: Pep723Declaration[] = detectResult.pep723.map((entry) => ({
+    path: join(scriptsDir, entry.script),
+    script: entry.script,
+    dependencies: entry.dependencies,
+    requiresPython: entry.requiresPython,
+  }));
+  return Object.freeze({
+    skillDir,
+    scriptsDir,
+    scriptsFiles: Object.freeze(scriptsFiles),
+    requirements: requirements === null ? null : Object.freeze(requirements),
+    packageJson,
+    pep723: Object.freeze(pep723),
+    present: Object.freeze({
+      requirements: requirements !== null,
+      packageJson: packageJson !== null,
+      pep723: pep723.length > 0,
+    }),
+    sources: detectResult.sources,
+    declarations: detectResult.declarations,
+    fingerprint: hash({ skillDigestInput: texts.size, files: [...texts.entries()].sort((a, b) => a[0].localeCompare(b[0])) }),
+  });
+}
+
+interface LegacySpawnResult {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly ok: boolean;
+}
+
+function legacyRun(
   command: readonly string[],
   cwd: string,
   env: Record<string, string>,
   timeoutMs: number,
-): SpawnResult {
+): LegacySpawnResult {
   const [bin, ...args] = command;
   const result = spawnSync(bin as string, args, {
     cwd,
@@ -263,117 +313,65 @@ function runCommand(
   });
   const error = result.error as NodeJS.ErrnoException | undefined;
   const timedOut = error?.code === 'ETIMEDOUT';
-  const exitCode = timedOut ? 124 : (result.status ?? 1);
+  const exitCode = timedOut ? 124 : (result.status ?? 127);
   const stderr = [result.stderr ?? '', error === undefined ? '' : error.message].filter(Boolean).join('\n').trim();
-  return {
-    exitCode,
-    stdout: result.stdout ?? '',
-    stderr,
-    ok: exitCode === 0 && error === undefined,
-  };
+  return { exitCode, stdout: result.stdout ?? '', stderr, ok: exitCode === 0 && error === undefined };
 }
 
 /**
- * Create the package plane. Construction validates options once; every
- * operation is deterministic given the skill directory and the declared files.
+ * Create the package plane. Construction validates options once; the plane
+ * needs an injected environment store because strict resolutions are
+ * materialized as immutable content-addressed environments.
  */
-export function createPackagePlane(options: PackagePlaneOptions = {}): PackagePlane {
+export function createPackagePlane(options: PackagePlaneOptions): PackagePlane {
   if (options === null || typeof options !== 'object' || Array.isArray(options)) {
     throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, 'package plane options must be an object');
   }
-  const timeoutMs = options.timeoutMs ?? 120_000;
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, 'timeoutMs must be a positive number');
+  const environment = options.environment as EnvironmentStore | undefined;
+  if (environment === undefined || environment === null || typeof environment !== 'object'
+    || typeof environment.materialize !== 'function') {
+    throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, 'package plane needs an environment store');
   }
-  const baseEnv: Record<string, string> = {
-    ...(process.env as Record<string, string>),
+  let policy: PackagePolicy;
+  try {
+    policy = normalizePackagePolicy(options.policy ?? {});
+  } catch (error) {
+    throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, (error as Error).message);
+  }
+  if (options.timeoutMs !== undefined) {
+    if (typeof options.timeoutMs !== 'number' || !Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0) {
+      throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, 'timeoutMs must be a positive number');
+    }
+    policy = Object.freeze({ ...policy, timeoutMs: options.timeoutMs });
+  }
+  if (options.offline !== undefined && typeof options.offline !== 'boolean') {
+    throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, 'offline must be a boolean');
+  }
+  const adapters: PackageAdapters = options.adapters ?? createPackageAdapters();
+  if (typeof adapters.plan !== 'function' || typeof adapters.get !== 'function') {
+    throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, 'adapters must expose plan() and get()');
+  }
+  const resolver = createEnvironmentResolver(environment);
+  const legacyEnv: Record<string, string> = {
+    PATH: options.env?.PATH ?? process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+    LANG: options.env?.LANG ?? 'C.UTF-8',
+    TZ: options.env?.TZ ?? 'UTC',
     ...(options.env ?? {}),
   };
 
-  const detect = (skillDir: string): PackageDetection => {
-    if (typeof skillDir !== 'string' || skillDir.length === 0) {
-      throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, 'skillDir must be a non-empty string');
-    }
-    let isDir = false;
-    try {
-      isDir = statSync(skillDir).isDirectory();
-    } catch {
-      isDir = false;
-    }
-    if (!isDir) throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, `skill directory not found: ${skillDir}`, { skillDir });
-    const scriptsDir = join(skillDir, 'scripts');
-    let scriptsFiles: string[] = [];
-    if (existsSync(scriptsDir) && statSync(scriptsDir).isDirectory()) {
-      scriptsFiles = readdirSync(scriptsDir, { withFileTypes: true })
-        .filter((entry) => entry.isFile())
-        .map((entry) => entry.name)
-        .sort();
-    }
-    const requirementsPath = join(scriptsDir, 'requirements.txt');
-    const requirements = scriptsFiles.includes('requirements.txt')
-      ? { path: requirementsPath, text: readFileSync(requirementsPath, 'utf8') }
-      : null;
-    let packageJson: PackageDetection['packageJson'] = null;
-    if (scriptsFiles.includes('package.json')) {
-      const path = join(scriptsDir, 'package.json');
-      const raw = readFileSync(path, 'utf8');
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw);
-      } catch (error) {
-        throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, `invalid package.json: ${(error as Error).message}`, { path });
-      }
-      if (!isObject(parsed)) throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, 'package.json must be an object', { path });
-      packageJson = { path, raw, parsed };
-    }
-    const pep723: Pep723Declaration[] = [];
-    for (const name of scriptsFiles) {
-      if (!name.endsWith('.py')) continue;
-      const path = join(scriptsDir, name);
-      const parsed = parsePep723(readFileSync(path, 'utf8'));
-      if (parsed === null) continue;
-      pep723.push({
-        path,
-        script: name,
-        dependencies: Object.freeze(parsed.dependencies),
-        requiresPython: parsed.requiresPython,
-      });
-    }
-    const sources: string[] = [];
-    if (requirements !== null) sources.push('pip:requirements.txt');
-    if (packageJson !== null) sources.push('npm:package.json');
-    for (const entry of pep723) sources.push(`uv:scripts/${entry.script}`);
-    return Object.freeze({
-      skillDir,
-      scriptsDir,
-      scriptsFiles: Object.freeze(scriptsFiles),
-      requirements: requirements === null ? null : Object.freeze(requirements),
-      packageJson,
-      pep723: Object.freeze(pep723),
-      present: Object.freeze({
-        requirements: requirements !== null,
-        packageJson: packageJson !== null,
-        pep723: pep723.length > 0,
-      }),
-      sources: Object.freeze(sources),
-    });
-  };
+  const detect = (skillDir: string): PackageDetection => detectSkillPackage(skillDir, policy);
 
-  const resolve = (
+  const resolveCompat = (
     detection: PackageDetection,
-    overrides: { readonly offline?: boolean } = {},
+    overrides: { readonly offline?: boolean },
   ): PackageResolution => {
-    if (!isObject(detection) || typeof detection.skillDir !== 'string' || typeof detection.scriptsDir !== 'string'
-      || !Array.isArray(detection.sources) || !Array.isArray(detection.pep723)) {
-      throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, 'resolve requires a detection from detect()');
-    }
     const offline = overrides.offline ?? options.offline ?? false;
     const steps: PackageStepResult[] = [];
     const sbom = new Map<string, PackageSbomEntry>();
     const problems: string[] = [];
     const scriptsDir = detection.scriptsDir;
-    const run = (source: PackageStepResult['source'], command: readonly string[]): SpawnResult => {
-      const outcome = runCommand(command, scriptsDir, baseEnv, timeoutMs);
+    const run = (source: string, command: readonly string[]): LegacySpawnResult => {
+      const outcome = legacyRun(command, scriptsDir, legacyEnv, policy.timeoutMs);
       steps.push(Object.freeze({
         source,
         command: Object.freeze([...command]),
@@ -386,11 +384,8 @@ export function createPackagePlane(options: PackagePlaneOptions = {}): PackagePl
       if (!outcome.ok) problems.push(`${source}: exit ${outcome.exitCode}`);
       return outcome;
     };
-
     if (detection.requirements !== null) {
       const target = options.pythonTargetDir ?? join(detection.skillDir, '.operon', 'packages', 'python');
-      // pip writes an install report so every installed distribution lands in
-      // the SBOM with its version and, when the artifact carries one, its hash.
       const reportDir = mkdtempSync(join(tmpdir(), 'operon-pip-report-'));
       const reportPath = join(reportDir, 'report.json');
       try {
@@ -408,8 +403,7 @@ export function createPackagePlane(options: PackagePlaneOptions = {}): PackagePl
               sbom.set(`${entry.name}@${entry.version}`, entry);
             }
           } catch {
-            // The report is additive SBOM evidence; a missing report cannot
-            // turn a successful install into a failure.
+            // Additive SBOM evidence only.
           }
         }
       } finally {
@@ -423,17 +417,7 @@ export function createPackagePlane(options: PackagePlaneOptions = {}): PackagePl
         if (listed.ok) {
           const parsed = parseNpmListing(listed.stdout);
           if (!parsed.ok) {
-            const message = parsed.problems.join('; ');
-            problems.push(`npm: ${message}`);
-            steps.push(Object.freeze({
-              source: 'npm',
-              command: Object.freeze(['npm', 'ls', '--offline', '--json', '--all']),
-              cwd: scriptsDir,
-              exitCode: 1,
-              stdout: listed.stdout,
-              stderr: message,
-              ok: false,
-            }));
+            problems.push(`npm: ${parsed.problems.join('; ')}`);
           } else {
             for (const entry of parsed.sbom) sbom.set(`${entry.name}@${entry.version}`, entry);
           }
@@ -441,22 +425,69 @@ export function createPackagePlane(options: PackagePlaneOptions = {}): PackagePl
       }
     }
     for (const entry of detection.pep723) {
-      const command = ['uv', 'run', '--no-project', ...(offline ? ['--offline'] : []), entry.script];
-      run('uv', command);
+      run('uv', ['uv', 'run', '--no-project', ...(offline ? ['--offline'] : []), entry.script]);
     }
     const sbomEntries = Object.freeze([...sbom.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version)));
-    const ok = steps.every((step) => step.ok);
-    const resolution: PackageResolution = {
+    const ok = steps.every((step) => step.ok) && problems.length === 0;
+    return Object.freeze({
       ok,
       code: ok ? null : NODE_ERRORS.PACKAGE_RESOLVE,
       skillDir: detection.skillDir,
       scriptsDir,
       steps: Object.freeze(steps),
       sbom: sbomEntries,
+      sbomDigest: hash(sbomEntries),
+      key: null,
+      layout: null,
+      root: scriptsDir,
+      binding: null,
       problems: Object.freeze(problems),
       digest: hash({ ok, steps: steps.map((step) => ({ source: step.source, exitCode: step.exitCode })), sbom: sbomEntries }),
-    };
-    return Object.freeze(resolution);
+    });
+  };
+
+  const resolve = (
+    detection: PackageDetection,
+    overrides: { readonly offline?: boolean; readonly skillDigest?: string } = {},
+  ): PackageResolution => {
+    if (!isObject(detection) || typeof detection.skillDir !== 'string' || typeof detection.scriptsDir !== 'string'
+      || !Array.isArray(detection.sources) || !Array.isArray(detection.pep723) || !Array.isArray(detection.declarations)) {
+      throw fail(NODE_ERRORS.PACKAGE_PLANE_INVALID, 'resolve requires a detection from detect()');
+    }
+    if (policy.mode === 'compat') return resolveCompat(detection, overrides);
+    const skillDigest = overrides.skillDigest ?? detection.fingerprint ?? hash({ skillDir: detection.skillDir, sources: detection.sources });
+    const materialized = environment.materialize({
+      skillDir: detection.skillDir,
+      skillDigest,
+      scriptsDir: detection.scriptsDir,
+      declarations: detection.declarations,
+      pep723: detection.pep723.map((entry) => ({ script: entry.script, dependencies: entry.dependencies })),
+      ...(overrides.offline === undefined ? {} : { offline: overrides.offline }),
+    });
+    const steps: PackageStepResult[] = materialized.steps.map((step) => Object.freeze({
+      source: step.adapter,
+      command: Object.freeze([...step.command]),
+      cwd: step.cwd,
+      exitCode: step.exitCode,
+      stdout: step.stdout,
+      stderr: step.stderr,
+      ok: step.ok,
+    }));
+    return Object.freeze({
+      ok: materialized.ok,
+      code: materialized.code,
+      skillDir: detection.skillDir,
+      scriptsDir: detection.scriptsDir,
+      steps: Object.freeze(steps),
+      sbom: materialized.sbom,
+      sbomDigest: materialized.sbomDigest ?? hash(materialized.sbom),
+      key: materialized.key,
+      layout: materialized.layout,
+      root: materialized.root,
+      binding: materialized.ok && materialized.key !== null ? resolver.resolve(materialized.key) : null,
+      problems: materialized.problems,
+      digest: materialized.digest,
+    });
   };
 
   const mount = (resolution: PackageResolution): PackageMountView => {
@@ -468,10 +499,20 @@ export function createPackagePlane(options: PackagePlaneOptions = {}): PackagePl
         problems: [...(resolution.problems ?? [])],
       });
     }
+    const environmentView = resolution.key === null || resolution.layout === null ? null : Object.freeze({
+      key: resolution.key, layout: resolution.layout,
+    });
+    const mounts = resolution.root === null
+      ? []
+      : [Object.freeze({
+        source: resolution.root,
+        mode: resolution.key === null ? 'read-only-overlay' as const : 'read-only' as const,
+      })];
     return Object.freeze({
-      mounts: Object.freeze([{ source: resolution.scriptsDir, mode: 'read-only-overlay' as const }]),
+      mounts: Object.freeze(mounts),
       packageManager: 'host' as const,
-      sbomDigest: hash(resolution.sbom),
+      environment: environmentView,
+      sbomDigest: resolution.sbomDigest ?? hash(resolution.sbom),
       sbom: resolution.sbom,
     });
   };

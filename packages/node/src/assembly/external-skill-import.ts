@@ -19,10 +19,10 @@
 
 import { oak as __oak } from '@agentix-e/operon-runtime';
 import { NodeError, NODE_ERRORS } from '../errors.js';
-import { createPackagePlane } from './package-plane.js';
-import type {
-  PackageDetection, PackageMountView, PackagePlane, PackageResolution, PackageSbomEntry,
-} from './package-plane.js';
+import { detectSkillPackage } from './package-plane.js';
+import type { PackageDetection, PackageSbomEntry } from './package-plane.js';
+import { createEnvironmentStore } from '../env-store.js';
+import type { EnvironmentStore } from '../env-store.js';
 import { createSkillImport } from './skill-import.js';
 import type { SkillImportInput, SkillImportOptions } from './skill-import.js';
 
@@ -49,8 +49,8 @@ export interface ExternalSkillImportOptions {
   };
   /** Optional memory runtime; when present a deterministic note is proposed. */
   readonly memory?: ExternalSkillImportMemoryPort;
-  /** Package plane used for declaration detection and installation; defaults to the host plane. */
-  readonly plane?: PackagePlane;
+  /** Environment store that materializes declared dependencies; defaults to OPERON_ENV_ROOT when set. */
+  readonly environment?: EnvironmentStore;
   /** Dispatcher used by the index stage; defaults to one over the same wiki. */
   readonly dispatcher?: SkillImportOptions['dispatcher'];
   /** Author recorded on the review; defaults to `operon-external-import`. */
@@ -70,7 +70,7 @@ export interface ExternalSkillImportPackages {
   readonly sources: readonly string[];
   readonly sbom: readonly PackageSbomEntry[];
   readonly sbomDigest: string | null;
-  readonly mounts: readonly PackageMountView['mounts'][number][];
+  readonly environment: { readonly key: string; readonly layout: string } | null;
 }
 
 export interface ExternalSkillImportOntology {
@@ -210,25 +210,27 @@ export function createExternalSkillImport(options: ExternalSkillImportOptions): 
   if (options.memory !== undefined && (!isObject(options.memory) || typeof options.memory.propose !== 'function')) {
     throw new NodeError(NODE_ERRORS.SKILL_IMPORT_INPUT, 'memory must expose a propose function');
   }
-  if (options.plane !== undefined && (!isObject(options.plane)
-    || typeof options.plane.detect !== 'function'
-    || typeof options.plane.resolve !== 'function'
-    || typeof options.plane.mount !== 'function')) {
-    throw new NodeError(NODE_ERRORS.PACKAGE_PLANE_INVALID, 'plane must expose detect(), resolve() and mount()');
+  if (options.environment !== undefined && (!isObject(options.environment)
+    || typeof options.environment.materialize !== 'function')) {
+    throw new NodeError(NODE_ERRORS.PACKAGE_PLANE_INVALID, 'environment must expose materialize()');
   }
   if (options.offline !== undefined && typeof options.offline !== 'boolean') {
     throw new NodeError(NODE_ERRORS.SKILL_IMPORT_INPUT, 'offline must be a boolean');
   }
   const wiki = options.wiki;
   const memory = options.memory;
-  const plane = options.plane === undefined ? createPackagePlane() : options.plane;
   const author = options.author === undefined ? 'operon-external-import' : options.author;
   const offline = options.offline;
   const innerOptions: SkillImportOptions = {
     wiki: wiki as unknown as SkillImportOptions['wiki'],
-    plane,
     author,
     ...(options.dispatcher === undefined ? {} : { dispatcher: options.dispatcher }),
+  };
+  const environmentFor = (): EnvironmentStore | null => {
+    if (options.environment !== undefined) return options.environment;
+    const root = process.env.OPERON_ENV_ROOT;
+    if (root === undefined || root.length === 0) return null;
+    return createEnvironmentStore({ root, ...(offline === undefined ? {} : { policy: { offline } }) });
   };
   const inner = createSkillImport(innerOptions);
 
@@ -271,31 +273,43 @@ export function createExternalSkillImport(options: ExternalSkillImportOptions): 
     const digest = base.digest as string;
     const path = base.path as readonly string[];
 
-    // 10. install: the host package managers install the declared dependencies.
+    // 10. install: the host materializes declared dependencies into an immutable environment.
     let packages: ExternalSkillImportPackages;
     try {
-      const detection: PackageDetection = plane.detect(input.dir);
-      if (detection.sources.length === 0) {
+      const detection: PackageDetection = detectSkillPackage(input.dir);
+      if (detection.declarations.length === 0) {
         packages = Object.freeze({
-          sources: Object.freeze([]),
+          sources: Object.freeze([...detection.sources]),
           sbom: Object.freeze([]),
           sbomDigest: null,
-          mounts: Object.freeze([]),
+          environment: null,
         });
         record('install', true, null, 'no declared dependencies');
       } else {
-        const resolution: PackageResolution = plane.resolve(detection,
-          offline === undefined ? {} : { offline });
+        const environment = environmentFor();
+        if (environment === null) {
+          return refusal('install', NODE_ERRORS.CONFIG,
+            'declared dependencies need an environment store (set OPERON_ENV_ROOT or inject environment)', carried);
+        }
+        const resolution = environment.materialize({
+          skillDir: input.dir,
+          skillDigest: digest,
+          scriptsDir: detection.scriptsDir,
+          declarations: detection.declarations,
+          pep723: detection.pep723.map((entry) => ({ script: entry.script, dependencies: entry.dependencies })),
+          ...(offline === undefined ? {} : { offline }),
+        });
         if (!resolution.ok) {
           return refusal('install', resolution.code ?? NODE_ERRORS.PACKAGE_RESOLVE,
             resolution.problems.join('; ') || 'package resolution failed', carried);
         }
-        const mounted = plane.mount(resolution);
         packages = Object.freeze({
           sources: Object.freeze([...detection.sources]),
           sbom: Object.freeze(resolution.sbom.map((entry) => Object.freeze({ ...entry }))),
-          sbomDigest: mounted.sbomDigest,
-          mounts: Object.freeze(mounted.mounts.map((mount) => Object.freeze({ ...mount }))),
+          sbomDigest: resolution.sbomDigest,
+          environment: resolution.key === null || resolution.layout === null
+            ? null
+            : Object.freeze({ key: resolution.key, layout: resolution.layout }),
         });
         record('install', true, null, `${resolution.steps.length} step(s), ${packages.sbom.length} sbom entries`);
       }

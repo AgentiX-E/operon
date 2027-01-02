@@ -23,7 +23,7 @@ import { basename, join, relative } from 'node:path';
 import { agent as __agent, skills as __skills } from '@agentix-e/operon-runtime';
 import { SKILL_ERRORS } from '@agentix-e/operon-specs';
 import { NodeError, NODE_ERRORS } from '../errors.js';
-import { createPackagePlane } from './package-plane.js';
+import { detectSkillPackage } from './package-plane.js';
 import type { PackagePlane } from './package-plane.js';
 import { scanSkillDirectory, toSecurityScanRecord } from './supply-chain-scan.js';
 
@@ -147,7 +147,7 @@ export function createSkillImport(options: SkillImportOptions): SkillImporter {
   }
   const wiki = options.wiki;
   const registry = options.registry === undefined ? __skills.NORMALIZE_OPS : options.registry;
-  const plane = options.plane === undefined ? createPackagePlane() : options.plane;
+  const plane = options.plane;
   const dispatcher = options.dispatcher === undefined
     ? __skills.createSkillDispatcher(wiki)
     : options.dispatcher;
@@ -222,7 +222,7 @@ export function createSkillImport(options: SkillImportOptions): SkillImporter {
     try {
       const scan = scanSkillDirectory(dir);
       securityScan = toSecurityScanRecord(scan);
-      const detection = plane.detect(dir);
+      const detection = plane === undefined ? detectSkillPackage(dir) : plane.detect(dir);
       declaration = {
         present: { ...detection.present },
         sources: [...detection.sources],

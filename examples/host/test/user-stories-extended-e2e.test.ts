@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -26,7 +26,7 @@ import {
   createGitTool, GIT_ALLOWED_SUBCOMMANDS, GIT_FORBIDDEN_SUBCOMMANDS, GIT_ENV_ALLOWLIST,
   GIT_COMMIT_MESSAGE, redactGitOutput,
   createCallbackBus, hlcKey, parseSseCursor, resumeEvents, encodeSseFrame, CALLBACK_PROVIDERS,
-  parsePep723, parsePipReport, parseNpmListing, createPackagePlane,
+  parsePep723, parsePipReport, parseNpmListing, createPackagePlane, detectSkillPackage, createEnvironmentStore,
   SUPPLY_CHAIN_PATTERN_IDS, SUPPLY_CHAIN_PATTERNS, scanTextForSupplyChain, scanSkillDirectory,
   toSecurityScanRecord, NODE_ERRORS,
 } from '@agentix-e/operon-node';
@@ -34,6 +34,26 @@ import type { GitRemoteConfig, PrRequest, PrSubmitResult } from '@agentix-e/oper
 import { skills as __skills, sandbox as __sandbox } from '@agentix-e/operon-runtime';
 
 const tempRoot = (label: string): string => mkdtempSync(join(tmpdir(), `operon-story-${label}-`));
+const freshEnvRoot = (): string => {
+  const base = join(process.cwd(), 'node_modules', '.operon-env-tests');
+  mkdirSync(base, { recursive: true });
+  return mkdtempSync(join(base, 'run-'));
+};
+const forceRemove = (target: string): void => {
+  if (!existsSync(target)) return;
+  const release = (path: string): void => {
+    if (statSync(path).isDirectory()) {
+      chmodSync(path, 0o755);
+      for (const entry of readdirSync(path)) release(join(path, entry));
+    }
+  };
+  release(target);
+  rmSync(target, { recursive: true, force: true });
+};
+const NPM_LOCK_FIXTURE = JSON.stringify({
+  lockfileVersion: 3,
+  packages: { '': { name: 's' }, 'node_modules/left-pad': { version: '1.3.0' } },
+});
 const errCode = (error: unknown): string | undefined => (error as { code?: string } | null)?.code;
 
 const skillMarkdown = (
@@ -800,6 +820,7 @@ test('skill import records declaration sources for requirements, package.json an
     const dir = writeSkillDir(root, 'demo-skill', skillMarkdown('demo-skill', VALID_BODY), {
       'scripts/requirements.txt': 'requests==2.32.3\n',
       'scripts/package.json': JSON.stringify({ name: 'demo', version: '1.0.0' }),
+      'scripts/package-lock.json': NPM_LOCK_FIXTURE,
       'scripts/tool.py': [
         '# /// script',
         '# dependencies = ["requests==2.32.3"]',
@@ -813,7 +834,8 @@ test('skill import records declaration sources for requirements, package.json an
     const compatibility = node.compatibility as Record<string, unknown>;
     const declaration = compatibility.declaration as Record<string, unknown>;
     assert.deepEqual(declaration.present, { requirements: true, packageJson: true, pep723: true });
-    assert.deepEqual(declaration.scriptsFiles, ['package.json', 'requirements.txt', 'tool.py']);
+    assert.deepEqual(declaration.sources, ['npm', 'pip', 'uv']);
+    assert.deepEqual(declaration.scriptsFiles, ['package-lock.json', 'package.json', 'requirements.txt', 'tool.py']);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -837,12 +859,9 @@ test('skill import maps a declare stage plane failure to the coded refusal', () 
   const root = tempRoot('import-declare-fail');
   try {
     const dir = writeSkillDir(root, 'demo-skill', skillMarkdown('demo-skill', VALID_BODY));
-    const plane = createPackagePlane();
     const failing = {
       detect: () => { throw Object.assign(new Error('detect exploded'), { code: NODE_ERRORS.SUPPLY_CHAIN_INVALID }); },
-      resolve: plane.resolve,
-      mount: plane.mount,
-    };
+    } as never;
     const { result } = importSkill(dir, {}, { plane: failing });
     assert.equal(result.ok, false);
     assert.equal(result.stage, 'declare');
@@ -857,12 +876,9 @@ test('skill import maps an uncoded declare failure to the named input error', ()
   const root = tempRoot('import-declare-plain');
   try {
     const dir = writeSkillDir(root, 'demo-skill', skillMarkdown('demo-skill', VALID_BODY));
-    const plane = createPackagePlane();
     const failing = {
       detect: () => { throw new Error('plain detect failure'); },
-      resolve: plane.resolve,
-      mount: plane.mount,
-    };
+    } as never;
     const { result } = importSkill(dir, {}, { plane: failing });
     assert.equal(result.ok, false);
     assert.equal(result.stage, 'declare');
@@ -2712,8 +2728,8 @@ test('parsePipReport keeps sha256 hashes and falls back to name/version digests'
   assert.equal(entries.length, 3);
   assert.deepEqual(entries.map((entry) => entry.name), ['requests', 'localpkg', 'gamma']);
   assert.equal(entries[0]!.digest, 'a'.repeat(64));
-  assert.match(entries[1]!.digest, /^[0-9a-f]{64}$/);
-  assert.match(entries[2]!.digest, /^[0-9a-f]{64}$/);
+  assert.match(entries[1]!.digest as string, /^[0-9a-f]{64}$/);
+  assert.match(entries[2]!.digest as string, /^[0-9a-f]{64}$/);
   assert.notEqual(entries[1]!.digest, entries[2]!.digest);
 });
 
@@ -2724,7 +2740,7 @@ test('parsePipReport falls back deterministically for hash-less distributions', 
   const first = parsePipReport(text);
   const second = parsePipReport(text);
   assert.equal(first[0]!.digest, second[0]!.digest);
-  assert.match(first[0]!.digest, /^[0-9a-f]{64}$/);
+  assert.match(first[0]!.digest as string, /^[0-9a-f]{64}$/);
 });
 
 test('parsePipReport skips malformed entries', () => {
@@ -2773,7 +2789,7 @@ test('parseNpmListing reads the dependency tree into sorted SBOM entries', () =>
   assert.equal(parsed.ok, true);
   assert.deepEqual(parsed.sbom.map((entry) => `${entry.name}@${entry.version}`), ['alpha@2.0.0', 'inner@0.5.0', 'leaf@0.0.1', 'zebra@1.0.0']);
   for (const entry of parsed.sbom) {
-    assert.match(entry.digest, /^[0-9a-f]{64}$/);
+    assert.match(entry.digest as string, /^[0-9a-f]{64}$/);
   }
   assert.deepEqual(parsed.problems, []);
 });
@@ -2824,18 +2840,18 @@ test('package plane detect reads requirements, package.json and PEP 723 declarat
     const dir = writeSkillDir(root, 'demo-skill', skillMarkdown('demo-skill', VALID_BODY), {
       'scripts/requirements.txt': 'requests==2.32.3\n',
       'scripts/package.json': JSON.stringify({ name: 'demo', version: '1.0.0' }),
-      'scripts/tool.py': ['# /// script', '# dependencies = ["rich>=13"]', '# ///', 'print(1)'].join('\n'),
+      'scripts/package-lock.json': NPM_LOCK_FIXTURE,
+      'scripts/tool.py': ['# /// script', '# dependencies = ["rich==13.7.0"]', '# ///', 'print(1)'].join('\n'),
       'scripts/plain.py': 'print("no metadata")\n',
       'scripts/sub/ignored.txt': 'ignored\n',
     });
-    const plane = createPackagePlane();
-    const detection = plane.detect(dir);
-    assert.deepEqual([...detection.scriptsFiles], ['package.json', 'plain.py', 'requirements.txt', 'tool.py']);
+    const detection = detectSkillPackage(dir);
+    assert.deepEqual([...detection.scriptsFiles], ['package-lock.json', 'package.json', 'plain.py', 'requirements.txt', 'tool.py']);
     assert.deepEqual(detection.present, { requirements: true, packageJson: true, pep723: true });
-    assert.deepEqual([...detection.sources], ['pip:requirements.txt', 'npm:package.json', 'uv:scripts/tool.py']);
+    assert.deepEqual([...detection.sources], ['npm', 'pip', 'uv']);
     assert.equal(detection.pep723.length, 1);
     assert.equal(detection.pep723[0]!.script, 'tool.py');
-    assert.deepEqual([...(detection.pep723[0]!.dependencies as string[])], ['rich>=13']);
+    assert.deepEqual([...(detection.pep723[0]!.dependencies as string[])], ['rich==13.7.0']);
     assert.equal(detection.packageJson!.parsed.name, 'demo');
     assert.equal(detection.requirements!.text, 'requests==2.32.3\n');
   } finally {
@@ -2847,7 +2863,7 @@ test('package plane detect reports an empty declaration set for a bare skill', (
   const root = tempRoot('plane-empty');
   try {
     const dir = writeSkillDir(root, 'demo-skill', skillMarkdown('demo-skill', VALID_BODY));
-    const detection = createPackagePlane().detect(dir);
+    const detection = detectSkillPackage(dir);
     assert.deepEqual(detection.present, { requirements: false, packageJson: false, pep723: false });
     assert.deepEqual([...detection.scriptsFiles], []);
     assert.deepEqual([...detection.sources], []);
@@ -2862,24 +2878,24 @@ test('package plane detect reports an empty declaration set for a bare skill', (
 test('package plane detect reports each declaration source independently', () => {
   const root = tempRoot('plane-single');
   try {
-    const plane = createPackagePlane();
     const reqDir = writeSkillDir(root, 'req-only', skillMarkdown('req-only', VALID_BODY), {
       'scripts/requirements.txt': 'a==1\n',
     });
-    const req = plane.detect(reqDir);
-    assert.deepEqual([...req.sources], ['pip:requirements.txt']);
+    const req = detectSkillPackage(reqDir);
+    assert.deepEqual([...req.sources], ['pip']);
     assert.deepEqual(req.present, { requirements: true, packageJson: false, pep723: false });
     const npmDir = writeSkillDir(root, 'npm-only', skillMarkdown('npm-only', VALID_BODY), {
       'scripts/package.json': JSON.stringify({ name: 'only', version: '0.1.0' }),
+      'scripts/package-lock.json': NPM_LOCK_FIXTURE,
     });
-    const npm = plane.detect(npmDir);
-    assert.deepEqual([...npm.sources], ['npm:package.json']);
+    const npm = detectSkillPackage(npmDir);
+    assert.deepEqual([...npm.sources], ['npm']);
     assert.deepEqual(npm.present, { requirements: false, packageJson: true, pep723: false });
     const uvDir = writeSkillDir(root, 'uv-only', skillMarkdown('uv-only', VALID_BODY), {
       'scripts/run.py': ['# /// script', '# dependencies = ["x==1"]', '# ///'].join('\n'),
     });
-    const uv = plane.detect(uvDir);
-    assert.deepEqual([...uv.sources], ['uv:scripts/run.py']);
+    const uv = detectSkillPackage(uvDir);
+    assert.deepEqual([...uv.sources], ['uv']);
     assert.deepEqual(uv.present, { requirements: false, packageJson: false, pep723: true });
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -2893,14 +2909,14 @@ test('package plane detect refuses invalid package.json files', () => {
       'scripts/package.json': '{not valid',
     });
     assert.throws(
-      () => createPackagePlane().detect(invalid),
+      () => detectSkillPackage(invalid),
       (error: unknown) => errCode(error) === NODE_ERRORS.PACKAGE_PLANE_INVALID,
     );
     const array = writeSkillDir(root, 'bad-array', skillMarkdown('bad-array', VALID_BODY), {
       'scripts/package.json': '[]',
     });
     assert.throws(
-      () => createPackagePlane().detect(array),
+      () => detectSkillPackage(array),
       (error: unknown) => errCode(error) === NODE_ERRORS.PACKAGE_PLANE_INVALID,
     );
   } finally {
@@ -2909,49 +2925,61 @@ test('package plane detect refuses invalid package.json files', () => {
 });
 
 test('package plane detect refuses missing or non-directory skill paths', () => {
-  const plane = createPackagePlane();
   for (const bad of ['', null, 7, join(tmpdir(), 'operon-definitely-missing-dir')]) {
     assert.throws(
-      () => plane.detect(bad as never),
+      () => detectSkillPackage(bad as never),
       (error: unknown) => errCode(error) === NODE_ERRORS.PACKAGE_PLANE_INVALID,
     );
   }
 });
 
 test('package plane construction validates options and timeouts', () => {
-  for (const bad of [null, [], 'x', { timeoutMs: 0 }, { timeoutMs: -1 }, { timeoutMs: 'x' }]) {
-    assert.throws(
-      () => createPackagePlane(bad as never),
-      (error: unknown) => errCode(error) === NODE_ERRORS.PACKAGE_PLANE_INVALID,
-    );
+  const root = freshEnvRoot();
+  try {
+    const environment = createEnvironmentStore({ root });
+    for (const bad of [null, [], 'x', {}, { timeoutMs: 0 }, { timeoutMs: -1 }, { timeoutMs: 'x' },
+      { environment, timeoutMs: 0 }, { environment, policy: { mode: 'bad' } }]) {
+      assert.throws(
+        () => createPackagePlane(bad as never),
+        (error: unknown) => errCode(error) === NODE_ERRORS.PACKAGE_PLANE_INVALID,
+      );
+    }
+  } finally {
+    forceRemove(root);
   }
 });
 
 test('package plane resolve and mount validate their inputs', () => {
-  const plane = createPackagePlane();
-  for (const bad of [null, {}, { skillDir: 'x' }, { skillDir: 'x', scriptsDir: 'y' }]) {
+  const root = freshEnvRoot();
+  try {
+    const plane = createPackagePlane({ environment: createEnvironmentStore({ root }) });
+    for (const bad of [null, {}, { skillDir: 'x' }, { skillDir: 'x', scriptsDir: 'y' }]) {
+      assert.throws(
+        () => plane.resolve(bad as never),
+        (error: unknown) => errCode(error) === NODE_ERRORS.PACKAGE_PLANE_INVALID,
+      );
+    }
+    for (const bad of [null, {}, { ok: 'yes', sbom: [] }, { ok: true, sbom: 'x' }]) {
+      assert.throws(
+        () => plane.mount(bad as never),
+        (error: unknown) => errCode(error) === NODE_ERRORS.PACKAGE_PLANE_INVALID,
+      );
+    }
     assert.throws(
-      () => plane.resolve(bad as never),
-      (error: unknown) => errCode(error) === NODE_ERRORS.PACKAGE_PLANE_INVALID,
+      () => plane.mount({ ok: false, sbom: [], problems: ['npm: exit 1'] } as never),
+      (error: unknown) => errCode(error) === NODE_ERRORS.PACKAGE_RESOLVE,
     );
+  } finally {
+    forceRemove(root);
   }
-  for (const bad of [null, {}, { ok: 'yes', sbom: [] }, { ok: true, sbom: 'x' }]) {
-    assert.throws(
-      () => plane.mount(bad as never),
-      (error: unknown) => errCode(error) === NODE_ERRORS.PACKAGE_PLANE_INVALID,
-    );
-  }
-  assert.throws(
-    () => plane.mount({ ok: false, sbom: [], problems: ['pip: exit 1'] } as never),
-    (error: unknown) => errCode(error) === NODE_ERRORS.PACKAGE_RESOLVE,
-  );
 });
 
 test('package plane resolve and mount a skill with no declarations as a no-op', () => {
   const root = tempRoot('plane-noop');
+  const envRoot = freshEnvRoot();
   try {
     const dir = writeSkillDir(root, 'bare-skill', skillMarkdown('bare-skill', VALID_BODY));
-    const plane = createPackagePlane();
+    const plane = createPackagePlane({ environment: createEnvironmentStore({ root: envRoot }) });
     const detection = plane.detect(dir);
     const resolution = plane.resolve(detection);
     assert.equal(resolution.ok, true);
@@ -2959,34 +2987,46 @@ test('package plane resolve and mount a skill with no declarations as a no-op', 
     assert.deepEqual([...resolution.steps], []);
     assert.deepEqual([...resolution.sbom], []);
     assert.deepEqual([...resolution.problems], []);
+    assert.equal(resolution.key, null);
     assert.match(resolution.digest, /^[0-9a-f]{64}$/);
     const mounted = plane.mount(resolution);
-    assert.deepEqual([...mounted.mounts], [{ source: detection.scriptsDir, mode: 'read-only-overlay' }]);
+    assert.deepEqual([...mounted.mounts], []);
     assert.equal(mounted.packageManager, 'host');
+    assert.equal(mounted.environment, null);
     assert.match(mounted.sbomDigest, /^[0-9a-f]{64}$/);
     assert.deepEqual([...mounted.sbom], []);
   } finally {
+    forceRemove(envRoot);
     rmSync(root, { recursive: true, force: true });
   }
 });
 
 test('package plane offline pip resolution fails closed with recorded steps and problems', () => {
   const root = tempRoot('plane-pip-fail');
+  const envRoot = freshEnvRoot();
   try {
     const dir = writeSkillDir(root, 'missing-dep', skillMarkdown('missing-dep', VALID_BODY), {
       'scripts/requirements.txt': 'definitely-not-cached-operon==9.9.9\n',
     });
-    const plane = createPackagePlane({ offline: true, timeoutMs: 60_000 });
+    const environment = createEnvironmentStore({
+      root: envRoot, policy: { offline: true, timeoutMs: 60_000 },
+      runner: (command) => {
+        if (command.includes('venv')) return { exitCode: 0, stdout: '', stderr: '', ok: true };
+        return { exitCode: 1, stdout: '', stderr: 'no matching distribution', ok: false };
+      },
+    });
+    const plane = createPackagePlane({ environment });
     const detection = plane.detect(dir);
     const resolution = plane.resolve(detection);
     assert.equal(resolution.ok, false);
     assert.equal(resolution.code, NODE_ERRORS.PACKAGE_RESOLVE);
-    assert.equal(resolution.steps.length, 1);
-    assert.equal(resolution.steps[0]!.source, 'pip');
-    assert.equal(resolution.steps[0]!.ok, false);
-    assert.notEqual(resolution.steps[0]!.exitCode, 0);
-    assert.match(resolution.steps[0]!.command[0]!, /^python3$/);
-    assert.ok(resolution.steps[0]!.command.includes('--no-index'));
+    assert.equal(resolution.steps.length, 2);
+    assert.equal(resolution.steps[0]!.ok, true);
+    const pipStep = resolution.steps[1]!;
+    assert.equal(pipStep.source, 'pip');
+    assert.equal(pipStep.ok, false);
+    assert.equal(pipStep.exitCode, 1);
+    assert.ok(pipStep.command.includes('--no-index'));
     assert.match(resolution.problems[0]!, /^pip: exit /);
     assert.match(resolution.digest, /^[0-9a-f]{64}$/);
     assert.throws(
@@ -2994,6 +3034,7 @@ test('package plane offline pip resolution fails closed with recorded steps and 
       (error: unknown) => errCode(error) === NODE_ERRORS.PACKAGE_RESOLVE,
     );
   } finally {
+    forceRemove(envRoot);
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -3874,10 +3915,11 @@ test('package plane detects multiple PEP 723 scripts in sorted order', () => {
       'scripts/zeta.py': ['# /// script', '# dependencies = ["zeta-dep==1"]', '# ///'].join('\n'),
       'scripts/alpha.py': ['# /// script', '# dependencies = ["alpha-dep==1"]', '# ///'].join('\n'),
     });
-    const detection = createPackagePlane().detect(dir);
+    const detection = detectSkillPackage(dir);
     assert.deepEqual([...detection.scriptsFiles], ['alpha.py', 'zeta.py']);
     assert.deepEqual(detection.pep723.map((entry) => entry.script), ['alpha.py', 'zeta.py']);
-    assert.deepEqual([...detection.sources], ['uv:scripts/alpha.py', 'uv:scripts/zeta.py']);
+    assert.deepEqual([...detection.sources], ['uv']);
+    assert.deepEqual([...detection.declarations[0]!.scripts], ['scripts/alpha.py', 'scripts/zeta.py']);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -3891,8 +3933,9 @@ test('package plane preserves requirement and package.json source text verbatim'
     const dir = writeSkillDir(root, 'raw-skill', skillMarkdown('raw-skill', VALID_BODY), {
       'scripts/requirements.txt': requirementText,
       'scripts/package.json': packageRaw,
+      'scripts/package-lock.json': NPM_LOCK_FIXTURE,
     });
-    const detection = createPackagePlane().detect(dir);
+    const detection = detectSkillPackage(dir);
     assert.equal(detection.requirements!.text, requirementText);
     assert.equal(detection.packageJson!.raw, packageRaw);
     assert.deepEqual({ ...(detection.packageJson!.parsed.dependencies as Record<string, string>) }, { 'left-pad': '1.3.0' });
@@ -4209,7 +4252,7 @@ test('package plane ignores a scripts path that is a file, not a directory', () 
     const dir = writeSkillDir(root, 'scripts-file', skillMarkdown('scripts-file', VALID_BODY), {
       scripts: 'not a directory\n',
     });
-    const detection = createPackagePlane().detect(dir);
+    const detection = detectSkillPackage(dir);
     assert.deepEqual([...detection.scriptsFiles], []);
     assert.deepEqual([...detection.sources], []);
     assert.deepEqual(detection.present, { requirements: false, packageJson: false, pep723: false });
@@ -4252,7 +4295,7 @@ test('package plane detection exposes absolute PEP 723 script paths', () => {
     const dir = writeSkillDir(root, 'pep-path', skillMarkdown('pep-path', VALID_BODY), {
       'scripts/tool.py': ['# /// script', '# dependencies = ["p==1"]', '# ///'].join('\n'),
     });
-    const detection = createPackagePlane().detect(dir);
+    const detection = detectSkillPackage(dir);
     assert.equal(detection.pep723[0]!.path, join(detection.scriptsDir, 'tool.py'));
     assert.equal(detection.scriptsDir, join(dir, 'scripts'));
     assert.equal(detection.skillDir, dir);
@@ -4327,11 +4370,16 @@ test('git allowlist and supply-chain pattern ids contain no duplicates', () => {
 });
 
 test('package plane instances expose the three frozen operations', () => {
-  const plane = createPackagePlane();
-  assert.equal(Object.isFrozen(plane), true);
-  assert.equal(typeof plane.detect, 'function');
-  assert.equal(typeof plane.resolve, 'function');
-  assert.equal(typeof plane.mount, 'function');
+  const root = freshEnvRoot();
+  try {
+    const plane = createPackagePlane({ environment: createEnvironmentStore({ root }) });
+    assert.equal(Object.isFrozen(plane), true);
+    assert.equal(typeof plane.detect, 'function');
+    assert.equal(typeof plane.resolve, 'function');
+    assert.equal(typeof plane.mount, 'function');
+  } finally {
+    forceRemove(root);
+  }
 });
 
 test('validated sandbox requests are frozen snapshots', () => {

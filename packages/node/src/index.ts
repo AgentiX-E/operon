@@ -62,12 +62,29 @@ export type {
 } from './memory-cortex.js';
 export {
   PEP723_START, PEP723_END, parsePep723, parseNpmListing, parsePipReport, createPackagePlane,
+  detectSkillPackage,
 } from './assembly/package-plane.js';
 export type {
   Pep723Declaration, PackageDetection, PackageStepResult, PackageSbomEntry, NpmListingParse,
   PipReportEntry,
   PackageResolution, PackageMountView, PackagePlaneOptions, PackagePlane,
 } from './assembly/package-plane.js';
+export {
+  createPackageAdapters, sbomFromEnvironment, verifyLockSet,
+} from './assembly/package-adapters.js';
+export type {
+  PackageAdapter, PackageAdapters, PackageInstallStep, AdapterPlanInput, LockDrift, LockVerification,
+} from './assembly/package-adapters.js';
+export {
+  computeEnvironmentKey, createEnvironmentStore, createEnvironmentResolver,
+} from './env-store.js';
+export type {
+  EnvironmentStore, EnvironmentStoreOptions, EnvironmentKeyInput, EnvironmentMaterializeInput,
+  EnvironmentPlatform, EnvironmentRuntimes, EnvironmentLayout, EnvironmentCommandResult,
+  EnvironmentRunner, EnvironmentStepRecord, MaterializeResult, EnvironmentVerifyResult,
+  EnvironmentSummary, EnvironmentGcReport, EnvironmentResolution, EnvironmentResolver,
+  EnvManifest, EnvManifestFile, EnvSubEnvironment, EnvironmentDeclarationDigest,
+} from './env-store.js';
 export {
   SUPPLY_CHAIN_PATTERN_IDS, SUPPLY_CHAIN_PATTERNS, scanTextForSupplyChain,
   scanSkillDirectory, toSecurityScanRecord,
