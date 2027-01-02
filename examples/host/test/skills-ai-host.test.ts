@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SKILLS_AI_MODES, createDemoModelRouter, createDemoVisionHost, createDemoSkillSteward, describeVisualFrames,
+  createDemoSkill2Skills,
 } from '../dist/index.js';
 
 test('describeVisualFrames summarizes frames through the product visual extractor', () => {
@@ -96,4 +97,48 @@ test('createDemoSkillSteward wires the switch and dispatcher over the demo wiki'
   assert.equal((disabled.wiki as { nodes: Map<string, unknown> }).nodes.size, 1);
   assert.equal(typeof (disabled.dispatcher as { retrieve: unknown }).retrieve, 'function');
   assert.equal(offSteward.setEnabled(true).enabled, true);
+});
+
+
+test('createDemoSkill2Skills wires deterministic and model-backed rewriters', async () => {
+  const demo = createDemoSkill2Skills();
+  assert.equal(demo.rewriter.id, 'deterministic');
+  const doc = [
+    '---', 'name: demo-skill', 'description: demo', '---', '',
+    '1. Fetch the orders from the API', '2. Report the summary', '',
+  ].join('\n');
+  assert.equal(demo.tools.validate({ text: doc }).ok, true);
+  const extended = await demo.tools.extend({ text: doc, instruction: 'Add steps: verify' });
+  assert.equal(extended.text.includes('3. verify'), true);
+  assert.equal(extended.rewritten, true);
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => ({
+    status: 200,
+    text: async () => JSON.stringify({
+      choices: [{
+        finish_reason: 'stop',
+        message: {
+          content: JSON.stringify({ schema: 'operon.skill.rewrite/1', skillName: 'demo-skill', text: doc }),
+        },
+      }],
+    }),
+  })) as unknown as typeof fetch;
+  try {
+    const remote = createDemoSkill2Skills({
+      env: {
+        OPERON_MODEL_BASE_URL: 'https://llm.example.test',
+        OPERON_MODEL_API_KEY: 'sk-demo',
+        OPERON_MODEL: 'deepseek-chat',
+      },
+    });
+    assert.equal(remote.rewriter.id, 'openai-compatible-skill-rewriter');
+    const rewritten = await remote.tools.optimize({ text: `${doc}\n\n` });
+    assert.equal(rewritten.rewritten, true);
+    assert.equal(rewritten.text, doc);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  const partial = createDemoSkill2Skills({ env: { OPERON_MODEL_BASE_URL: 'https://llm.example.test' } });
+  assert.equal(partial.rewriter.id, 'deterministic');
 });

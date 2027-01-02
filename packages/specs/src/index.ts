@@ -6895,3 +6895,257 @@ export function normalizeModelSelectionPlan(input: unknown): ModelSelectionPlan 
   }
   return Object.freeze(plan);
 }
+
+// ── Skill document diagnostics and rewrite contract ──────────────────────
+// Contract `operon.skill.rewrite/1`. The closed diagnostic vocabulary names
+// every Skill2Skills document defect exactly once; the normalizers reject a
+// malformed rewrite plan or a rewrite result that renames the skill.
+
+export const SKILL_REWRITE_SCHEMA = 'operon.skill.rewrite/1' as const;
+export const SKILL2SKILLS_OPERATIONS = Object.freeze([
+  'validate', 'fix', 'optimize', 'extend', 'import',
+] as const);
+export const SKILL_REWRITE_OPERATIONS = Object.freeze(['optimize', 'extend'] as const);
+
+export const SKILL_DOC_DIAGNOSTICS = Object.freeze([
+  'E_SKILL_DOC_FRONTMATTER',
+  'E_SKILL_DOC_NAME',
+  'E_SKILL_DOC_DESCRIPTION',
+  'E_SKILL_DOC_DESCRIPTION_LENGTH',
+  'E_SKILL_DOC_STEPS',
+  'E_SKILL_DOC_STEP_NUMBERING',
+  'E_SKILL_DOC_DUPLICATE_STEP',
+  'E_SKILL_DOC_FENCE',
+  'E_SKILL_DOC_CODE_SYNTAX',
+  'E_SKILL_DOC_DANGEROUS',
+  'E_SKILL_DOC_LINK',
+  'E_SKILL_DOC_SCRIPT_MISSING',
+  'E_SKILL_DOC_DEPENDENCY',
+  'E_SKILL_DOC_FILE_PATH',
+  'E_SKILL_DOC_EMPTY_SECTION',
+  'E_SKILL_DOC_WHITESPACE',
+  'E_SKILL_DOC_TOO_LONG',
+  'E_SKILL_DOC_HEADING_LEVEL',
+  'E_SKILL_DOC_CODE_LANGUAGE',
+] as const);
+export const SKILL_DOC_SEVERITIES = Object.freeze(['error', 'warning'] as const);
+
+export const SKILL_REWRITE_ERRORS = Object.freeze({
+  INPUT: 'E_SKILL_REWRITE_INPUT',
+  PROVIDER: 'E_SKILL_REWRITE_PROVIDER',
+  REWRITER: 'E_SKILL_REWRITER',
+  NAME: 'E_SKILL_REWRITE_NAME',
+  DIAGNOSTICS: 'E_SKILL_REWRITE_DIAGNOSTICS',
+  SYNTAX: 'E_SKILL_REWRITE_SYNTAX',
+  DANGEROUS: 'E_SKILL_REWRITE_DANGEROUS',
+  EXTENSION: 'E_SKILL_REWRITE_EXTENSION',
+  TRACE: 'E_SKILL_REWRITE_TRACE',
+  PLAN: 'E_SKILL_REWRITE_PLAN',
+} as const);
+
+export const SKILL_REWRITE_LIMITS = Object.freeze({
+  nameChars: 64,
+  instructionChars: 2000,
+  textChars: 200000,
+  fileCount: 64,
+  filePathChars: 256,
+  fileContentChars: 200000,
+  diagnostics: 64,
+  maxSteps: 64,
+} as const);
+
+export type Skill2SkillsOperation = (typeof SKILL2SKILLS_OPERATIONS)[number];
+export type SkillRewriteOperation = (typeof SKILL_REWRITE_OPERATIONS)[number];
+export type SkillDocDiagnosticCode = (typeof SKILL_DOC_DIAGNOSTICS)[number];
+export type SkillDocSeverity = (typeof SKILL_DOC_SEVERITIES)[number];
+
+export interface SkillDocDiagnostic {
+  readonly code: SkillDocDiagnosticCode;
+  readonly severity: SkillDocSeverity;
+  readonly path?: string;
+}
+
+export interface SkillRewritePlan {
+  readonly schema: typeof SKILL_REWRITE_SCHEMA;
+  readonly operation: SkillRewriteOperation;
+  readonly skillName: string;
+  readonly diagnostics: readonly SkillDocDiagnostic[];
+  readonly instruction?: string;
+  readonly maxChars: number;
+  readonly maxSteps: number;
+}
+
+export interface SkillRewriteFile {
+  readonly path: string;
+  readonly content: string;
+}
+
+export interface SkillRewriteResult {
+  readonly schema: typeof SKILL_REWRITE_SCHEMA;
+  readonly skillName: string;
+  readonly text: string;
+  readonly files?: readonly SkillRewriteFile[];
+}
+
+const SKILL_REWRITE_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function rewriteFail(message: string): never {
+  specFail(`skill rewrite ${message}`);
+}
+
+function rewriteSkillName(value: unknown, what: string): string {
+  if (typeof value !== 'string') rewriteFail(`${what} must be a string`);
+  const name = value as string;
+  if (name.length === 0 || name.length > SKILL_REWRITE_LIMITS.nameChars) {
+    rewriteFail(`${what} must be 1..${SKILL_REWRITE_LIMITS.nameChars} characters`);
+  }
+  if (!SKILL_REWRITE_NAME_PATTERN.test(name)) {
+    rewriteFail(`${what} must be lowercase alphanumerics joined by single hyphens`);
+  }
+  return name;
+}
+
+function rewriteSafePath(value: unknown, what: string): string {
+  if (typeof value !== 'string' || value.length === 0) rewriteFail(`${what} must be a non-empty path`);
+  const path = value as string;
+  if (path.length > SKILL_REWRITE_LIMITS.filePathChars) rewriteFail(`${what} is too long`);
+  if (path.startsWith('/') || path.includes('\\') || path.includes('\0')) {
+    rewriteFail(`${what} must be a relative POSIX path`);
+  }
+  const segments = path.split('/');
+  if (segments.some((segment) => segment.length === 0 || segment === '.' || segment === '..')) {
+    rewriteFail(`${what} must not contain empty, . or .. segments`);
+  }
+  return path;
+}
+
+function normalizeSkillRewriteFiles(value: unknown): readonly SkillRewriteFile[] {
+  if (!Array.isArray(value)) rewriteFail('files must be an array');
+  const items = value as readonly unknown[];
+  if (items.length > SKILL_REWRITE_LIMITS.fileCount) rewriteFail('files has too many entries');
+  const seen = new Set<string>();
+  const files = items.map((raw, index) => {
+    const path = `files[${index}]`;
+    const record = specObject(raw, `skill rewrite ${path}`);
+    specKeys(record, ['path', 'content'], `skill rewrite ${path}`);
+    const filePath = rewriteSafePath(record.path, `${path}.path`);
+    if (seen.has(filePath)) rewriteFail(`${path}.path repeats ${filePath}`);
+    seen.add(filePath);
+    const content = specText(record.content, `${path}.content`, SKILL_REWRITE_LIMITS.fileContentChars, true);
+    if (content.length > SKILL_REWRITE_LIMITS.fileContentChars) rewriteFail(`${path}.content is too long`);
+    return Object.freeze({ path: filePath, content });
+  });
+  return Object.freeze(files);
+}
+
+function normalizeSkillDocDiagnostic(raw: unknown, index: number): SkillDocDiagnostic {
+  const path = `diagnostics[${index}]`;
+  const record = specObject(raw, `skill rewrite ${path}`);
+  specKeys(record, ['code', 'severity', 'path'], `skill rewrite ${path}`);
+  if (typeof record.code !== 'string' || !(SKILL_DOC_DIAGNOSTICS as readonly string[]).includes(record.code)) {
+    rewriteFail(`${path}.code must be one of SKILL_DOC_DIAGNOSTICS`);
+  }
+  if (typeof record.severity !== 'string'
+    || !(SKILL_DOC_SEVERITIES as readonly string[]).includes(record.severity)) {
+    rewriteFail(`${path}.severity must be one of ${SKILL_DOC_SEVERITIES.join(', ')}`);
+  }
+  const diagnostic: {
+    code: SkillDocDiagnosticCode;
+    severity: SkillDocSeverity;
+    path?: string;
+  } = {
+    code: record.code as SkillDocDiagnosticCode,
+    severity: record.severity as SkillDocSeverity,
+  };
+  if (record.path !== undefined) {
+    const value = specText(record.path, `${path}.path`, SKILL_REWRITE_LIMITS.filePathChars, true);
+    if (value.length > SKILL_REWRITE_LIMITS.filePathChars) rewriteFail(`${path}.path is too long`);
+    diagnostic.path = value;
+  }
+  return Object.freeze(diagnostic);
+}
+
+/** Normalize a Skill2Skills rewrite plan (`operon.skill.rewrite/1`). */
+export function normalizeSkillRewritePlan(input: unknown): SkillRewritePlan {
+  const record = specObject(input, 'skill rewrite plan');
+  specKeys(record, [
+    'schema', 'operation', 'skillName', 'diagnostics', 'instruction', 'maxChars', 'maxSteps',
+  ], 'skill rewrite plan');
+  if (record.schema !== SKILL_REWRITE_SCHEMA) rewriteFail(`plan schema must be ${SKILL_REWRITE_SCHEMA}`);
+  if (typeof record.operation !== 'string'
+    || !(SKILL_REWRITE_OPERATIONS as readonly string[]).includes(record.operation)) {
+    rewriteFail(`plan operation must be one of ${SKILL_REWRITE_OPERATIONS.join(', ')}`);
+  }
+  const skillName = rewriteSkillName(record.skillName, 'plan skillName');
+  if (!Array.isArray(record.diagnostics)) rewriteFail('plan diagnostics must be an array');
+  const rawDiagnostics = record.diagnostics as readonly unknown[];
+  if (rawDiagnostics.length > SKILL_REWRITE_LIMITS.diagnostics) {
+    rewriteFail('plan diagnostics has too many entries');
+  }
+  const diagnostics = Object.freeze(rawDiagnostics.map(normalizeSkillDocDiagnostic));
+  const maxChars = record.maxChars === undefined ? SKILL_REWRITE_LIMITS.textChars : record.maxChars;
+  if (typeof maxChars !== 'number' || !Number.isInteger(maxChars)
+    || maxChars < 1 || maxChars > SKILL_REWRITE_LIMITS.textChars) {
+    rewriteFail(`plan maxChars must be an integer in [1, ${SKILL_REWRITE_LIMITS.textChars}]`);
+  }
+  const maxSteps = record.maxSteps === undefined ? SKILL_REWRITE_LIMITS.maxSteps : record.maxSteps;
+  if (typeof maxSteps !== 'number' || !Number.isInteger(maxSteps)
+    || maxSteps < 1 || maxSteps > SKILL_REWRITE_LIMITS.maxSteps) {
+    rewriteFail(`plan maxSteps must be an integer in [1, ${SKILL_REWRITE_LIMITS.maxSteps}]`);
+  }
+  const plan: {
+    schema: typeof SKILL_REWRITE_SCHEMA;
+    operation: SkillRewriteOperation;
+    skillName: string;
+    diagnostics: readonly SkillDocDiagnostic[];
+    instruction?: string;
+    maxChars: number;
+    maxSteps: number;
+  } = {
+    schema: SKILL_REWRITE_SCHEMA,
+    operation: record.operation as SkillRewriteOperation,
+    skillName,
+    diagnostics,
+    maxChars,
+    maxSteps,
+  };
+  if (record.instruction !== undefined) {
+    const instruction = specText(record.instruction, 'plan instruction', SKILL_REWRITE_LIMITS.instructionChars, true);
+    if (instruction.length > SKILL_REWRITE_LIMITS.instructionChars) rewriteFail('plan instruction is too long');
+    plan.instruction = instruction;
+  }
+  return Object.freeze(plan);
+}
+
+/** Normalize a rewrite result, refusing a changed skill name when checked. */
+export function normalizeSkillRewriteResult(
+  input: unknown,
+  options: { readonly expectedName?: string } = {},
+): SkillRewriteResult {
+  if (!isPlainObject(options)) rewriteFail('result options must be an object');
+  const optionKeys = Object.keys(options);
+  if (optionKeys.some((key) => key !== 'expectedName')) rewriteFail('result options carry an unknown field');
+  let expectedName: string | undefined;
+  if (options.expectedName !== undefined) {
+    expectedName = rewriteSkillName(options.expectedName, 'result expectedName');
+  }
+  const record = specObject(input, 'skill rewrite result');
+  specKeys(record, ['schema', 'skillName', 'text', 'files'], 'skill rewrite result');
+  if (record.schema !== SKILL_REWRITE_SCHEMA) rewriteFail(`result schema must be ${SKILL_REWRITE_SCHEMA}`);
+  const skillName = rewriteSkillName(record.skillName, 'result skillName');
+  if (expectedName !== undefined && skillName !== expectedName) {
+    rewriteFail(`result renamed the skill from ${expectedName} to ${skillName}`);
+  }
+  if (typeof record.text !== 'string') rewriteFail('result text must be a string');
+  const text = record.text as string;
+  if (text.trim().length === 0) rewriteFail('result text must not be empty');
+  if (text.length > SKILL_REWRITE_LIMITS.textChars) rewriteFail('result text is too long');
+  const result: {
+    schema: typeof SKILL_REWRITE_SCHEMA;
+    skillName: string;
+    text: string;
+    files?: readonly SkillRewriteFile[];
+  } = { schema: SKILL_REWRITE_SCHEMA, skillName, text };
+  if (record.files !== undefined) result.files = normalizeSkillRewriteFiles(record.files);
+  return Object.freeze(result);
+}

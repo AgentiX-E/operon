@@ -163,6 +163,40 @@ already merged on `master` and verified by `npm run check`.
   and session wiring on `createBrowserAgentRuntime` (`perceive`, `consult`,
   session context merged into `recall`/`propose`).
 
+## Round 335 — Skill2Skills document and code tools
+
+- `specs`: `operon.skill.rewrite/1` with closed operations
+  (`validate`/`fix`/`optimize`/`extend`/`import`), the nineteen
+  `SKILL_DOC_DIAGNOSTICS` codes, `SKILL_REWRITE_ERRORS` and
+  `SKILL_REWRITE_LIMITS`, plus `normalizeSkillRewritePlan` and
+  `normalizeSkillRewriteResult` (rename, empty/overlong text and unsafe,
+  duplicate or overlong paths refused; results deep-frozen).
+- `runtime`: `validateSkillDocument`, idempotent `fixSkillDocumentSync`,
+  `optimizeSkillDocumentSync`, `optimizeSkillDocument`, `extendSkillDocument`,
+  `planSkillExtension`, `applySkillExtension`, `optimizeSkillFromTraces`,
+  `createDeterministicSkillRewriter` and
+  `createOpenAICompatibleSkillRewriter` (`temperature: 0`, JSON-only replies,
+  truncation refusal, redacted errors, string or resolver API key). Rewrites
+  are re-validated and compared by diagnostic code set against a baseline
+  recomputed in the same file context when files are introduced.
+- `node`: `createVmCodeCheck()` (`node:vm` compile-only JavaScript,
+  `JSON.parse` for JSON), `SKILL2SKILLS_IMPORT_STAGES` and
+  `createSkill2Skills({ wiki, rewriter?, codeCheck?, author?, dispatcher?,
+  modelSelector?, rewriteModels? })` with `validate`, `fix`, `optimizeSync`,
+  `optimize`, `extend`, `importDocument` (validate, materialize, run the nine
+  baseline stages, clean up, no wiki write on refusal) and
+  `optimizeFromTraces`; a model selection binding is recorded only when a
+  rewrite actually ran.
+- `examples/host`: `createDemoSkill2Skills` over a demo wiki, deterministic by
+  default and OpenAI-compatible when the three `OPERON_MODEL_*` variables are
+  present.
+
+### Verification
+
+- `npm run check` runs 5,807 tests (5,804 pass, 3 skipped) and the coverage
+  gate holds 95% on all four dimensions across 441 source files; zero LLM
+  calls.
+
 ## Round 334 — node proactive authority and session surface
 
 - `node`: `createNodeProactiveAuthority` commits one closed decision per `opId`

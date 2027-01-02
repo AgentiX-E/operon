@@ -137,6 +137,14 @@ export type {
   SkillImportStage, SkillImportInput, SkillImportOptions, SkillImportResult, SkillImportStageRecord,
   SkillImportLift, SkillImporter,
 } from './assembly/skill-import.js';
+export { createVmCodeCheck } from './assembly/code-check.js';
+export type { VmCodeCheck, VmCodeCheckResult } from './assembly/code-check.js';
+export { SKILL2SKILLS_IMPORT_STAGES, createSkill2Skills } from './assembly/skill2skills.js';
+export type {
+  Skill2Skills, Skill2SkillsOptions, Skill2SkillsImportStage, Skill2SkillsImportStageRecord,
+  Skill2SkillsImportResult, Skill2SkillsSelection, Skill2SkillsOptimizeResult,
+  Skill2SkillsOptimizeSyncResult, Skill2SkillsExtendResult, Skill2SkillsTraceResult,
+} from './assembly/skill2skills.js';
 export {
   SKILL_WORKFLOW_PROFILES, SKILL_WORKFLOW_PROFILE_SPECS, LFS_ARTIFACT_BYTES, createSkillWorkflow,
 } from './assembly/skill-workflow.js';

@@ -155,3 +155,16 @@ export type {
   ProactiveSkillStewardOptions, ProactiveSkillCensus, ProactiveSkillProposal, ConsiderResult,
   TraceReviewResult, HealthReviewResult, OutcomeRecordResult, ProactiveSkillSteward,
 } from './proactive.js';
+export {
+  SKILL2SKILLS_OPERATIONS, SKILL_REWRITE_OPERATIONS, SKILL_DOC_DIAGNOSTICS, SKILL2SKILLS_DEFAULTS,
+  SKILL_EXTENSION_INTENTS, Skill2SkillsError, SKILL_REWRITER_DEFAULTS, validateSkillDocument,
+  fixSkillDocumentSync, optimizeSkillDocumentSync, optimizeSkillDocument, extendSkillDocument,
+  planSkillExtension, applySkillExtension, optimizeSkillFromTraces,
+  createDeterministicSkillRewriter, createOpenAICompatibleSkillRewriter,
+} from './skill2skills.js';
+export type {
+  CodeCheckResult, CodeCheckPort, SkillDocumentInput, SkillMetrics, SkillValidation, SkillFixResult,
+  SkillOptimizeResult, SkillRewriteRequest, SkillRewriteProvider, SkillExtensionIntent,
+  SkillExtensionPlan, SkillExtensionResult, SkillTrace, SkillTraceEdit, SkillTraceOptimizeInput,
+  SkillTraceOptimizeResult,
+} from './skill2skills.js';

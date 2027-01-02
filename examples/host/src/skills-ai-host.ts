@@ -7,14 +7,16 @@
 import { skills as __skills } from '@agentix-e/operon-runtime';
 import {
   createNodeModelSelector, createNodeVisionRegistry, createOpenAICompatibleModelAdvisor,
-  createOpenAICompatibleVisionProvider,
+  createOpenAICompatibleVisionProvider, createSkill2Skills,
 } from '@agentix-e/operon-node';
+import type { Skill2Skills } from '@agentix-e/operon-node';
 
 const {
   frameText, visualText, visualResourceFromFrames, selectModelHeuristically,
   createModelSelector, selectModelBinding, resourceSelectionFeatures,
   MODEL_CANDIDATE_MODES, SkillWiki, createSkillDispatcher,
   createProactiveSkillSteward, resolveProactiveSkillsSwitch,
+  createDeterministicSkillRewriter, createOpenAICompatibleSkillRewriter,
 } = __skills;
 
 export const SKILLS_AI_MODES = MODEL_CANDIDATE_MODES;
@@ -122,4 +124,29 @@ export function createDemoSkillSteward(options: {
     minScore: 0,
   });
   return { steward, wiki, dispatcher };
+}
+
+export interface DemoSkill2SkillsHost {
+  readonly tools: Skill2Skills;
+  readonly wiki: unknown;
+  readonly rewriter: { readonly id: string };
+}
+
+/** Wire Skill2Skills over a demo wiki: deterministic by default, model-backed when credentials exist. */
+export function createDemoSkill2Skills(options: {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+} = {}): DemoSkill2SkillsHost {
+  const env = options.env ?? {};
+  const rewriter = env.OPERON_MODEL_BASE_URL !== undefined
+    && env.OPERON_MODEL_API_KEY !== undefined
+    && env.OPERON_MODEL !== undefined
+    ? createOpenAICompatibleSkillRewriter({
+      baseUrl: env.OPERON_MODEL_BASE_URL,
+      apiKey: () => env.OPERON_MODEL_API_KEY,
+      model: env.OPERON_MODEL,
+    })
+    : createDeterministicSkillRewriter();
+  const wiki = new SkillWiki();
+  const tools = createSkill2Skills({ wiki, rewriter, author: 'demo-skill2skills' });
+  return { tools, wiki, rewriter };
 }

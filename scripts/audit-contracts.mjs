@@ -7,9 +7,10 @@
 //      `operon.*` contract id named in `docs/contracts.md` exists as a string
 //      literal in product source, and every schema id is either an `operon.*`
 //      id or a reviewed external format (recorded in the baseline).
-//   2. Error vocabularies. Every exported `*_ERRORS` table is frozen, carries
-//      codes of the shape `E_*` (non-conforming codes are baselined), and no
-//      code is owned by two vocabularies (shared codes are baselined).
+//   2. Error vocabularies. Every exported `*_ERRORS` table and closed
+//      `*_DIAGNOSTICS` array is frozen, carries codes of the shape `E_*`
+//      (non-conforming codes are baselined), and no code is owned by two
+//      vocabularies (shared codes are baselined).
 //   3. Error-code usage. Every `E_*` string literal in product source is
 //      declared by some vocabulary (undeclared codes are baselined) and every
 //      AskUser code literal lives in the specs vocabulary only.
@@ -135,7 +136,7 @@ for (const file of sourceFiles) {
         schemas.get(id).push(rel(file));
       }
     }
-    if (/_ERRORS$|_ERROR_CODES$/.test(name)) {
+    if (/_ERRORS$|_ERROR_CODES$|_DIAGNOSTICS$/.test(name)) {
       let cursor = after;
       let frozen = false;
       const freeze = /^Object\.freeze\s*\(/.exec(text.slice(cursor, cursor + 40));
