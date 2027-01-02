@@ -207,6 +207,23 @@ export interface LongMemEvalRetrievalAblationSummary {
   readonly secondaryMeanSessionRecall: number;
 }
 
+export interface LoCoMoBackendAblationSummary {
+  readonly secondary: MemoryQaMemoryBackend;
+  readonly paired: PairedTestSummary;
+  readonly secondaryMeanF1: number;
+  readonly secondaryExact: BinarySummary;
+  readonly secondaryMeanEvidenceRecall: number;
+}
+
+export interface LongMemEvalBackendAblationSummary {
+  readonly secondary: MemoryQaMemoryBackend;
+  readonly paired: PairedTestSummary;
+  readonly secondaryOverall: BinarySummary;
+  readonly secondaryKnowledgeUpdate: BinarySummary;
+  readonly secondaryAbstention: BinarySummary;
+  readonly secondaryMeanSessionRecall: number;
+}
+
 export interface LoCoMoReaderPromptAblationSummary {
   readonly secondary: MemoryQaReaderPrompt;
   readonly paired: PairedTestSummary;
@@ -239,6 +256,7 @@ export interface LoCoMoSummary {
   readonly unanswerableAnswered: number;
   readonly readerPromptAblation: LoCoMoReaderPromptAblationSummary | null;
   readonly retrievalAblation: LoCoMoRetrievalAblationSummary | null;
+  readonly backendAblation: LoCoMoBackendAblationSummary | null;
   readonly baseline: {
     readonly meanF1: number;
     readonly exact: BinarySummary;
@@ -311,6 +329,7 @@ export interface LongMemEvalSummary {
   readonly judgeGoldAcceptance: JudgeGoldAcceptanceSummary | null;
   readonly readerPromptAblation: LongMemEvalReaderPromptAblationSummary | null;
   readonly retrievalAblation: LongMemEvalRetrievalAblationSummary | null;
+  readonly backendAblation: LongMemEvalBackendAblationSummary | null;
   readonly baseline: {
     readonly overall: BinarySummary;
     readonly knowledgeUpdate: BinarySummary;

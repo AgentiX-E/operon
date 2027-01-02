@@ -98,16 +98,23 @@ if (retrievalMode !== 'lexical' && retrievalMode !== 'hybrid') {
   throw new Error('--retrieval-mode must be lexical or hybrid');
 }
 const retrievalAblation = boolOption('--retrieval-ablation', false);
-const memoryBackend = option('--memory-backend', 'federation');
-if (memoryBackend !== 'federation' && memoryBackend !== 'cortex-federation') {
-  throw new Error('--memory-backend must be federation or cortex-federation');
+const rawMemoryBackend = option('--memory-backend', 'federation');
+if (rawMemoryBackend !== 'federation' && rawMemoryBackend !== 'cortex-federation'
+  && rawMemoryBackend !== 'both') {
+  throw new Error('--memory-backend must be federation, cortex-federation or both');
 }
+const memoryBackend = rawMemoryBackend === 'both' ? 'federation' : rawMemoryBackend;
+const memoryBackendAblation = boolOption('--memory-backend-ablation', false)
+  || rawMemoryBackend === 'both';
 if (memoryBackend === 'cortex-federation' && (retrievalMode === 'hybrid' || retrievalAblation)) {
   throw new Error('--memory-backend cortex-federation does not take --retrieval-mode hybrid or --retrieval-ablation');
 }
+if (memoryBackendAblation && (retrievalMode === 'hybrid' || retrievalAblation)) {
+  throw new Error('--memory-backend-ablation pairs both backends on lexical retrieval and does not take --retrieval-mode hybrid or --retrieval-ablation');
+}
 const CORTEX_SESSION_NOW = 1_700_000_000_000;
 let cortexSessions = null;
-if (memoryBackend === 'cortex-federation') {
+if (memoryBackend === 'cortex-federation' || memoryBackendAblation) {
   let cortexMemory;
   try {
     cortexMemory = await import('@agentix-e/cortex-memory');
@@ -175,6 +182,7 @@ const options = {
   retrievalMode,
   retrievalAblation,
   memoryBackend,
+  memoryBackendAblation,
   ...(cortexSessions === null ? {} : { cortexSessions }),
   ...(embedder === null ? {} : { embedder }),
 };
@@ -216,7 +224,11 @@ const summary = {
   schema: report.schema,
   memory: {
     backend: memoryBackend,
-    cortexSessionNow: memoryBackend === 'cortex-federation' ? CORTEX_SESSION_NOW : null,
+    backendAblation: memoryBackendAblation,
+    alternateBackend: memoryBackendAblation
+      ? (memoryBackend === 'federation' ? 'cortex-federation' : 'federation')
+      : null,
+    cortexSessionNow: memoryBackend === 'cortex-federation' || memoryBackendAblation ? CORTEX_SESSION_NOW : null,
   },
   retrieval: {
     mode: retrievalMode,
@@ -243,6 +255,7 @@ const summary = {
     unanswerableAnswered: report.locomo.unanswerableAnswered,
     readerPromptAblation: report.locomo.readerPromptAblation,
     retrievalAblation: report.locomo.retrievalAblation,
+    backendAblation: report.locomo.backendAblation,
     baseline: report.locomo.baseline,
     paired: report.locomo.paired,
   },
@@ -263,6 +276,7 @@ const summary = {
     judgeGoldAcceptance: report.longmemeval.judgeGoldAcceptance,
     readerPromptAblation: report.longmemeval.readerPromptAblation,
     retrievalAblation: report.longmemeval.retrievalAblation,
+    backendAblation: report.longmemeval.backendAblation,
     baseline: report.longmemeval.baseline,
     paired: report.longmemeval.paired,
   },

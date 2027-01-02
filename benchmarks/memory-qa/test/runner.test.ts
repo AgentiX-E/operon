@@ -1026,3 +1026,75 @@ test('cortex-federation reports a factory that does not return a session store',
   }));
   assert.equal(code, 'E_FEDERATION_MEMORY_BACKEND');
 });
+
+test('memory-qa validates backend ablation options', async () => {
+  const chat = makeStub(() => 'x');
+  const conversations = locomoFixture();
+  const bad = async (options: unknown): Promise<void> => {
+    assert.equal(await asyncCodeOf(() => runMemoryQa(options)), 'E_MEMORY_QA_INPUT');
+  };
+  await bad({ chat, locomo: { conversations }, memoryBackendAblation: 'true' });
+  await bad({ chat, locomo: { conversations }, memoryBackendAblation: true });
+  await bad({
+    chat, locomo: { conversations }, memoryBackendAblation: true,
+    retrievalMode: 'hybrid', cortexSessions: makeCortexSessions().factory,
+  });
+  await bad({
+    chat, locomo: { conversations }, memoryBackendAblation: true, retrievalAblation: true,
+    cortexSessions: makeCortexSessions().factory,
+  });
+  await bad({
+    chat, locomo: { conversations }, memoryBackendAblation: true,
+    cortexSessions: makeCortexSessions().factory, embedder: semanticEmbedder({ calls: 0 }),
+  });
+  await bad({
+    chat, locomo: { conversations },
+    memoryBackend: 'cortex-federation', memoryBackendAblation: true,
+  });
+});
+
+test('memory backend ablation pairs federation primary with cortex-federation on the same items', async () => {
+  const cortex = makeCortexSessions();
+  const chat = makeStub(locomoRespond);
+  const report = await runMemoryQa({
+    chat,
+    locomo: { conversations: locomoFixture(), limit: 6, baseline: false },
+    memoryBackend: 'federation',
+    memoryBackendAblation: true,
+    cortexSessions: cortex.factory,
+  });
+  assert.equal(report.config.memoryBackend, 'federation');
+  assert.equal(report.config.memoryBackendAblation, true);
+  assert.equal(report.config.retrievalAblation, false);
+  const locomo = report.locomo!;
+  assert.equal(locomo.retrievalAblation, null);
+  assert.equal(locomo.backendAblation?.secondary, 'cortex-federation');
+  assert.equal(locomo.exact.correct, 4);
+  assert.equal(locomo.backendAblation?.secondaryExact.correct, 4);
+  assert.deepEqual(locomo.backendAblation?.paired, { leftOnly: 0, rightOnly: 0, pValue: 1 });
+  assert.equal(locomo.backendAblation?.secondaryMeanEvidenceRecall, locomo.meanEvidenceRecall);
+  assert.deepEqual(cortex.owners, ['conv-loco']);
+  assert.ok(locomo.items[1]?.pairedRetrievedIds?.includes('D2:1'));
+  assert.ok(locomo.items[0]?.retrievedIds.includes('D1:1'));
+});
+
+test('memory backend ablation from a cortex primary pairs with federation on LongMemEval', async () => {
+  const cortex = makeCortexSessions();
+  const chat = makeStub(longMemEvalRespond);
+  const report = await runMemoryQa({
+    chat,
+    longmemeval: { cases: longMemEvalFixture(), kuLimit: 2, absLimit: 1, baseline: false },
+    memoryBackend: 'cortex-federation',
+    memoryBackendAblation: true,
+    cortexSessions: cortex.factory,
+  });
+  assert.equal(report.config.memoryBackendAblation, true);
+  const lme = report.longmemeval!;
+  assert.equal(lme.backendAblation?.secondary, 'federation');
+  assert.equal(lme.overall.correct, 3);
+  assert.equal(lme.backendAblation?.secondaryOverall.correct, 3);
+  assert.deepEqual(lme.backendAblation?.paired, { leftOnly: 0, rightOnly: 0, pValue: 1 });
+  assert.equal(lme.items[0]?.pairedCorrect, true);
+  assert.deepEqual(lme.items[0]?.pairedRetrievedIds, ['s1:0']);
+  assert.equal(lme.backendAblation?.secondaryMeanSessionRecall, lme.meanSessionRecall);
+});

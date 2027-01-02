@@ -120,7 +120,7 @@ on:
         default: 'false'
         type: string
       memory_backend:
-        description: 'Federation memory backend: federation (built-in log backend) or cortex-federation (federation facade over a linked cortex session memory)'
+        description: 'Federation memory backend: federation (built-in log backend), cortex-federation (federation facade over a linked cortex session memory), or both (paired ablation of federation primary vs cortex-federation)'
         required: false
         default: 'federation'
         type: string
@@ -180,7 +180,7 @@ jobs:
         run: npm run build
 
       - name: Check out cortex at the pinned commit
-        if: ${{ inputs.memory_backend == 'cortex-federation' }}
+        if: ${{ inputs.memory_backend == 'cortex-federation' || inputs.memory_backend == 'both' }}
         uses: actions/checkout@v4
         with:
           repository: AgentiX-E/cortex
@@ -188,7 +188,7 @@ jobs:
           path: cortex-src
 
       - name: Build cortex-core and cortex-memory
-        if: ${{ inputs.memory_backend == 'cortex-federation' }}
+        if: ${{ inputs.memory_backend == 'cortex-federation' || inputs.memory_backend == 'both' }}
         working-directory: cortex-src
         run: |
           npm install -g pnpm@9.15.0
@@ -196,7 +196,7 @@ jobs:
           pnpm --filter @agentix-e/cortex-core --filter @agentix-e/cortex-memory build
 
       - name: Link cortex-memory for the cortex-federation arm
-        if: ${{ inputs.memory_backend == 'cortex-federation' }}
+        if: ${{ inputs.memory_backend == 'cortex-federation' || inputs.memory_backend == 'both' }}
         run: ln -sfn "$PWD/cortex-src/packages/cortex-memory" node_modules/@agentix-e/cortex-memory
 
       - name: Download pinned public memory-qa datasets

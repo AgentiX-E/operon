@@ -27,6 +27,7 @@ import type {
   LongMemEvalCategory, LongMemEvalCategorySummary, LongMemEvalItemRecord, LongMemEvalKind,
   LongMemEvalReaderPromptAblationSummary, LongMemEvalSummary, JudgeGoldAcceptanceSummary,
   LoCoMoRetrievalAblationSummary, LongMemEvalRetrievalAblationSummary, MemoryQaCategory,
+  LoCoMoBackendAblationSummary, LongMemEvalBackendAblationSummary,
   MemoryQaChat, MemoryQaEmbedder, MemoryQaMemoryBackend, MemoryQaReaderPrompt, MemoryQaReport,
   MemoryQaRetrievalMode, MemoryQaSessionsFactory,
 } from './types.js';
@@ -102,6 +103,7 @@ interface ParsedOptions {
   readonly retrievalMode: MemoryQaRetrievalMode;
   readonly retrievalAblation: boolean;
   readonly memoryBackend: MemoryQaMemoryBackend;
+  readonly memoryBackendAblation: boolean;
   readonly cortexSessions: MemoryQaSessionsFactory | null;
   readonly embedder: MemoryQaEmbedder | null;
   readonly model: string | null;
@@ -155,6 +157,7 @@ const OPTION_KEYS = new Set([
   'chat', 'locomo', 'longmemeval', 'retrievalLimit', 'maxTextChars',
   'readerMaxTokens', 'judgeMaxTokens', 'readerPrompt', 'readerPromptAblation',
   'judgeGoldProbe', 'retrievalMode', 'retrievalAblation', 'memoryBackend',
+  'memoryBackendAblation',
   'cortexSessions', 'embedder', 'model', 'now',
 ]);
 
@@ -214,8 +217,20 @@ function parseOptions(raw: unknown): ParsedOptions {
   const retrievalMode = retrievalModeOption(raw.retrievalMode);
   const retrievalAblation = booleanOption(raw.retrievalAblation, 'retrievalAblation');
   const memoryBackend = memoryBackendOption(raw.memoryBackend);
+  const memoryBackendAblation = booleanOption(raw.memoryBackendAblation, 'memoryBackendAblation');
   const cortexSessions = cortexSessionsOption(raw.cortexSessions);
   const embedder = embedderOption(raw.embedder);
+  if (memoryBackendAblation) {
+    if (retrievalAblation || retrievalMode !== 'lexical') {
+      throw inputError('memoryBackendAblation pairs both memory backends on lexical retrieval and does not take hybrid retrieval or retrievalAblation');
+    }
+    if (cortexSessions === null) {
+      throw inputError('memoryBackendAblation needs a cortexSessions factory');
+    }
+    if (embedder !== null) {
+      throw inputError('memoryBackendAblation does not take a memory-qa embedder');
+    }
+  }
   if (memoryBackend === 'cortex-federation') {
     if (cortexSessions === null) {
       throw inputError('memoryBackend cortex-federation needs a cortexSessions factory');
@@ -227,8 +242,8 @@ function parseOptions(raw: unknown): ParsedOptions {
       throw inputError('memoryBackend cortex-federation does not take a memory-qa embedder');
     }
   } else {
-    if (cortexSessions !== null) {
-      throw inputError('cortexSessions is only valid with memoryBackend cortex-federation');
+    if (cortexSessions !== null && !memoryBackendAblation) {
+      throw inputError('cortexSessions is only valid with memoryBackend cortex-federation or memoryBackendAblation');
     }
     if ((retrievalMode === 'hybrid' || retrievalAblation) && embedder === null) {
       throw inputError('memory-qa hybrid retrieval needs an embedder');
@@ -248,6 +263,7 @@ function parseOptions(raw: unknown): ParsedOptions {
     retrievalMode,
     retrievalAblation,
     memoryBackend,
+    memoryBackendAblation,
     cortexSessions,
     embedder,
     model: modelOption(raw.model),
@@ -284,6 +300,50 @@ function createArmMemory(
     });
   }
   return createFederationMemory(site, memoryFacadeOptions(options.retrievalMode, options.embedder));
+}
+
+function alternateMemoryBackend(backend: MemoryQaMemoryBackend): MemoryQaMemoryBackend {
+  return backend === 'federation' ? 'cortex-federation' : 'federation';
+}
+
+function createBackendMemory(
+  site: ReturnType<typeof createSite>,
+  options: ParsedOptions,
+  backend: MemoryQaMemoryBackend,
+): ReturnType<typeof createFederationMemory> {
+  if (backend === 'cortex-federation') {
+    return createFederationMemory(site, {
+      backend: createFederationCortexMemoryBackend({ cortex: options.cortexSessions }),
+    });
+  }
+  return createFederationMemory(site);
+}
+
+// The paired memory runs the other ablation dimension on the same items: the
+// alternate retrieval mode when `retrievalAblation` is on, or the alternate
+// memory backend (product federation vs injected cortex-federation) when
+// `memoryBackendAblation` is on.
+function createPairedMemory(
+  site: ReturnType<typeof createSite>,
+  options: ParsedOptions,
+): ReturnType<typeof createFederationMemory> | null {
+  if (options.memoryBackendAblation) {
+    return createBackendMemory(site, options, alternateMemoryBackend(options.memoryBackend));
+  }
+  if (options.retrievalAblation) {
+    return createFederationMemory(
+      site,
+      memoryFacadeOptions(alternateRetrievalMode(options.retrievalMode), options.embedder),
+    );
+  }
+  return null;
+}
+
+function pairedMapsByText(options: ParsedOptions): boolean {
+  if (options.memoryBackendAblation) {
+    return alternateMemoryBackend(options.memoryBackend) === 'cortex-federation';
+  }
+  return options.memoryBackend === 'cortex-federation';
 }
 
 // The federation cortex adapter maps a session store whose search hits carry
@@ -366,14 +426,12 @@ async function runLoCoMoArm(
   for (const [conversationId, group] of groups) {
     const site = createSite({ epoch: 1, role: 'home' });
     const memory = createArmMemory(site, options);
-    const pairedMemory = options.retrievalAblation
-      ? createFederationMemory(
-        site,
-        memoryFacadeOptions(alternateRetrievalMode(options.retrievalMode), options.embedder),
-      )
-      : null;
+    const pairedMemory = createPairedMemory(site, options);
     const entries = conversationEntries(group.conversation, options.maxTextChars);
     await ingestEntries(memory, conversationId, entries);
+    if (options.memoryBackendAblation && pairedMemory !== null) {
+      await ingestEntries(pairedMemory, conversationId, entries);
+    }
     for (const qa of group.items) {
       const recalled = await memory.recall({
         owner: conversationId, query: qa.question, limit: options.retrievalLimit,
@@ -395,7 +453,9 @@ async function runLoCoMoArm(
         const pairedRecalled = await pairedMemory.recall({
           owner: conversationId, query: qa.question, limit: options.retrievalLimit,
         });
-        pairedRetrievedIds = pairedRecalled.items.map((item) => item.id);
+        pairedRetrievedIds = resolveRetrievedIds(
+          pairedRecalled.items, entries, pairedMapsByText(options),
+        );
         let pairedHits = 0;
         for (const evidenceId of qa.evidence) {
           if (pairedRetrievedIds.includes(evidenceId)) pairedHits += 1;
@@ -465,6 +525,8 @@ interface ArmSummaryOptions {
   readonly readerAblation: boolean;
   readonly goldProbe: boolean;
   readonly retrievalAblation: boolean;
+  readonly backendAblation: boolean;
+  readonly memoryBackend: MemoryQaMemoryBackend;
   readonly readerPrompt: MemoryQaReaderPrompt;
   readonly retrievalMode: MemoryQaRetrievalMode;
 }
@@ -475,6 +537,8 @@ function summaryOptionsOf(options: ParsedOptions, baseline: boolean): ArmSummary
     readerAblation: options.readerPromptAblation,
     goldProbe: options.judgeGoldProbe,
     retrievalAblation: options.retrievalAblation,
+    backendAblation: options.memoryBackendAblation,
+    memoryBackend: options.memoryBackend,
     readerPrompt: options.readerPrompt,
     retrievalMode: options.retrievalMode,
   };
@@ -484,7 +548,9 @@ function summarizeLoCoMo(
   records: readonly LoCoMoItemRecord[],
   conversationCount: number,
   summaryOptions: Readonly<Pick<
-    ArmSummaryOptions, 'baseline' | 'readerAblation' | 'readerPrompt' | 'retrievalAblation' | 'retrievalMode'
+    ArmSummaryOptions,
+    'baseline' | 'readerAblation' | 'readerPrompt' | 'retrievalAblation' | 'retrievalMode'
+    | 'backendAblation' | 'memoryBackend'
   >>,
 ): LoCoMoSummary {
   const withBaseline = summaryOptions.baseline;
@@ -578,6 +644,24 @@ function summarizeLoCoMo(
       secondaryMeanEvidenceRecall: meanOf(records.map((record) => record.pairedEvidenceRecall as number)),
     });
   }
+  let backendAblation: LoCoMoBackendAblationSummary | null = null;
+  if (summaryOptions.backendAblation) {
+    const pairedF1: number[] = [];
+    const pairedExact: boolean[] = [];
+    const pairedCorrect: boolean[] = [];
+    for (const record of records) {
+      if (record.pairedF1 !== null) pairedF1.push(record.pairedF1);
+      if (record.pairedExact !== null) pairedExact.push(record.pairedExact);
+      pairedCorrect.push(record.pairedCorrect === true);
+    }
+    backendAblation = Object.freeze({
+      secondary: alternateMemoryBackend(summaryOptions.memoryBackend),
+      paired: pairedExactMcNemar(correctFlags, pairedCorrect),
+      secondaryMeanF1: meanOf(pairedF1),
+      secondaryExact: summarizeBinary(pairedExact),
+      secondaryMeanEvidenceRecall: meanOf(records.map((record) => record.pairedEvidenceRecall as number)),
+    });
+  }
   return Object.freeze({
     sampleN: records.length,
     conversationCount,
@@ -589,6 +673,7 @@ function summarizeLoCoMo(
     unanswerableAnswered,
     readerPromptAblation,
     retrievalAblation,
+    backendAblation,
     baseline,
     paired,
     byCategory: Object.freeze(byCategory),
@@ -712,14 +797,12 @@ async function runLongMemEvalArm(
     const kind: LongMemEvalKind = category === null ? 'abstention' : category;
     const site = createSite({ epoch: 1, role: 'home' });
     const memory = createArmMemory(site, options);
-    const pairedMemory = options.retrievalAblation
-      ? createFederationMemory(
-        site,
-        memoryFacadeOptions(alternateRetrievalMode(options.retrievalMode), options.embedder),
-      )
-      : null;
+    const pairedMemory = createPairedMemory(site, options);
     const entries = longMemEvalEntries(item, options.maxTextChars);
     await ingestEntries(memory, item.id, entries);
+    if (options.memoryBackendAblation && pairedMemory !== null) {
+      await ingestEntries(pairedMemory, item.id, entries);
+    }
     const recalled = await memory.recall({
       owner: item.id, query: item.question, limit: options.retrievalLimit,
     });
@@ -735,7 +818,9 @@ async function runLongMemEvalArm(
       const pairedRecalled = await pairedMemory.recall({
         owner: item.id, query: item.question, limit: options.retrievalLimit,
       });
-      pairedRetrievedIds = pairedRecalled.items.map((entry) => entry.id);
+      pairedRetrievedIds = resolveRetrievedIds(
+        pairedRecalled.items, entries, pairedMapsByText(options),
+      );
       pairedSessionRecall = sessionRecallOf(pairedRetrievedIds, item.answerSessionIds);
       pairedPrediction = await readAnswer(
         options.chat, pairedRecalled.items, item.question, options.readerMaxTokens, options.readerPrompt,
@@ -929,6 +1014,22 @@ function summarizeLongMemEval(
       secondaryMeanSessionRecall: meanOf(records.map((record) => record.pairedSessionRecall as number)),
     });
   }
+  let backendAblation: LongMemEvalBackendAblationSummary | null = null;
+  if (summaryOptions.backendAblation) {
+    const pairedAll = records.map((record) => record.pairedCorrect === true);
+    backendAblation = Object.freeze({
+      secondary: alternateMemoryBackend(summaryOptions.memoryBackend),
+      paired: pairedExactMcNemar(correctAll, pairedAll),
+      secondaryOverall: summarizeBinary(pairedAll),
+      secondaryKnowledgeUpdate: summarizeBinary(
+        kuRows.map((row) => row.pairedCorrect === true),
+      ),
+      secondaryAbstention: summarizeBinary(
+        absRows.map((row) => row.pairedCorrect === true),
+      ),
+      secondaryMeanSessionRecall: meanOf(records.map((record) => record.pairedSessionRecall as number)),
+    });
+  }
   return Object.freeze({
     sampleN: records.length,
     overall: summarizeBinary(correctAll),
@@ -946,6 +1047,7 @@ function summarizeLongMemEval(
     judgeGoldAcceptance,
     readerPromptAblation,
     retrievalAblation,
+    backendAblation,
     baseline: withBaseline
       ? Object.freeze({
         overall: summarizeBinary(baselineAll),
@@ -979,6 +1081,7 @@ export async function runMemoryQa(rawOptions: unknown): Promise<MemoryQaReport> 
       retrievalMode: options.retrievalMode,
       retrievalAblation: options.retrievalAblation,
       memoryBackend: options.memoryBackend,
+      memoryBackendAblation: options.memoryBackendAblation,
       locomo: options.locomo === null
         ? null
         : Object.freeze({
