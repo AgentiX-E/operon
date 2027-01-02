@@ -54,7 +54,8 @@ already merged on `master` and verified by `npm run check`.
   denied-channel or multi-Python lock with one of twelve `PACKAGE_ERRORS` codes.
   Installs land in a content-addressed, read-only environment keyed by
   `computeEnvironmentKey` (`operon.env.manifest/1`): staging under `<root>/.tmp`,
-  an `O_EXCL` `<key>.lock` (`E_NODE_ENV_BUSY`), atomic `rename`, a per-file
+  an `O_EXCL` `<key>.lock` (`E_NODE_ENV_BUSY`), contents sealed before the
+  atomic `rename` and the published root sealed to `0555` after it, a per-file
   `verify` over digests, sizes and symlink targets (`E_NODE_ENV_TAMPERED`),
   `list`/`gc`, and a resolver that exposes only allow-listed `pathEntries` with
   `PYTHONNOUSERSITE`/`PYTHONDONTWRITEBYTECODE`/`VIRTUAL_ENV`/`CONDA_PREFIX`.
@@ -138,5 +139,5 @@ already merged on `master` and verified by `npm run check`.
   user-story E2E suite runs more than 2,500 cases across dedicated files in
   `examples/host/test`, including the table-driven matrix suite, and the
   benchmark harnesses live only under `benchmarks/`. The workspace's own gate
-  runs 5,578 tests (5,575 pass, 3 skipped) and the coverage gate holds 95% on
+  runs 5,579 tests (5,576 pass, 3 skipped) and the coverage gate holds 95% on
   all four dimensions across 420 source files.

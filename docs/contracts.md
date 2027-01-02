@@ -1091,10 +1091,16 @@ The five environment refusal codes live in `ENV_ERRORS` (`LAYOUT`, `TAMPERED`,
 with a resolved host interpreter, injected `PATH`, a local wheelhouse and a
 tamper/fresh-verify report arm. Verification: `packages/specs/test/package-detect.test.ts`
 (19 cases), `packages/node/test/assembly-package-adapters.test.ts` (19 cases),
-`packages/node/test/env-store.test.ts` (33 cases) and the migrated package-plane,
+`packages/node/test/env-store.test.ts` (34 cases) and the migrated package-plane,
 external-import and example-host suites; `npm run coverage` clears the 95% gate
-on all four dimensions across 420 source files. A real permission bug was found
-and fixed while verifying symlink handling: read-only tightening used `stat`
-and followed venv interpreter symlinks into the host toolchain, so
+on all four dimensions across 420 source files. Two real permission bugs were found
+and fixed while testing the publish path. Read-only tightening used `stat` and
+followed venv interpreter symlinks into the host toolchain, so
 `setReadOnly`/`setWritable`/`collectFiles`/`verify` now use `lstat`/`readlink`
-and record link targets in the manifest.
+and record link targets in the manifest. The staged contents were also sealed
+including the staging root before `rename`, and `rename(2)` needs write
+permission on the directory being moved, so every unprivileged publish failed
+with `EACCES` while a root test runner never noticed; the contents are now
+sealed first, the rename moves a still-writable staging root, and the published
+directory is sealed to `0555` immediately afterwards (covered by a test that
+drops to uid 65534).

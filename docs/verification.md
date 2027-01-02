@@ -2380,19 +2380,25 @@ allow-list plus `PYTHONNOUSERSITE`, `PYTHONDONTWRITEBYTECODE`, `VIRTUAL_ENV` and
 sets, path must be relative, non-empty and traversal-free). `packages/node/src/assembly/package-adapters.ts`
 plans the twelve adapters and builds the SBOM from an environment tree
 (`sbomFromEnvironment`, deduplicated with digest preference for node, pip report
-and conda-meta), and `verifyLockSet` reports lock drift. Two real defects were
-fixed while writing the tests: `setReadOnly`/`setWritable` followed symlinks (a
-staged symlink could chmod its target on the host; both now `lstatSync` and skip
-links, and `verify` checks link targets, unexpected links, missing expected links,
-sizes and digests), and `layoutSubEnvs` built the sub-environment path from
-`join(entry.parentPath, '..')`, which dropped the `venv` segment and reported
-`python` instead of `python/venv`. `createPackagePlane` now requires an
+and conda-meta), and `verifyLockSet` reports lock drift. Three real defects were
+fixed while writing the tests and watching CI: `setReadOnly`/`setWritable`
+followed symlinks (a staged symlink could chmod its target on the host; both now
+`lstatSync` and skip links, and `verify` checks link targets, unexpected links,
+missing expected links, sizes and digests); `layoutSubEnvs` built the
+sub-environment path from `join(entry.parentPath, '..')`, which dropped the
+`venv` segment and reported `python` instead of `python/venv`; and the staged
+tree was sealed read-only including its root before `rename`, so every
+unprivileged `materialize` failed with `EACCES` on CI (root locally bypassed the
+bit) — contents are now sealed first, the rename moves a writable staging root
+and the published directory is sealed to `0555` right after, pinned by a test
+that drops to uid 65534 (`a non-root process can publish a read-only environment
+out of its staging directory`, 34 cases in `env-store.test.ts`). `createPackagePlane` now requires an
 `environment` (or `OPERON_ENV_ROOT` on the import path, refused with
 `E_NODE_CONFIG` when absent) and returns a `binding` built by the resolver.
 `docs/contracts.md` §10/§12/§16 and its Round 329 note, `docs/architecture.md`,
 `docs/host-integration.md` and `docs/user-guide.md` §25 record the contracts.
 
-**Tests (TDD).** `packages/node/test/env-store.test.ts` (33 cases, real
+**Tests (TDD).** `packages/node/test/env-store.test.ts` (34 cases, real
 filesystem and real child processes: key canonicity and declaration ordering,
 conda/mamba probing and offline fallback, mixed layouts, pipx home layout, PEP 723
 uv materialization, lock exclusion, tampering refusal, symlink recording and
@@ -2405,8 +2411,8 @@ including nameless, version-less, scoped and duplicate-name entries),
 `assembly-package-git.test.ts` and `assembly-external-skill-import.test.ts`; the
 two user-story E2E files (`examples/host/test/user-stories-extended-e2e.test.ts`,
 `user-stories-external-skill-e2e.test.ts`) were migrated to the injected
-`environment` and the new structures. `npm run check`: 5,578 tests / 5,575 pass /
-0 fail / 3 skipped (Round 328: 5,499 / 5,496 / 0 / 3; +79 cases); every static
+`environment` and the new structures. `npm run check`: 5,579 tests / 5,576 pass /
+0 fail / 3 skipped (Round 328: 5,499 / 5,496 / 0 / 3; +80 cases); every static
 gate (`check-language`, `check-imports`, `check-packages`, `check-install`,
 `check-runner-config`, `audit-wiring`, `audit-capabilities`, `audit-contracts`,
 `fuzz-surfaces`) is green. `npm run coverage` passes the 95% threshold on 420
