@@ -4,6 +4,24 @@ All notable changes to the Operon public packages are recorded here. The
 workspace stays on `0.1.0` until the first npm release; every entry below is
 already merged on `master` and verified by `npm run check`.
 
+## Round 349 — memory-qa paired backend ablation, official judge/date protocol and cot reader
+
+- `benchmarks/memory-qa` adds a paired memory backend ablation
+  (`memoryBackendAblation`; CLI `--memory-backend-ablation`; workflow
+  `memory_backend: both`) so one run scores operon product federation and the
+  injected cortex-federation backend on identical items with paired McNemar
+  summaries. Paired cortex hits resolve back to entry ids by text.
+- The LongMemEval judge prompt now uses the official per-type templates from
+  `evaluate_qa.py` (general with intermediate steps for single-session and
+  multi-session, temporal with the off-by-one day tolerance, knowledge-update
+  and abstention unchanged); the reader receives `Current Date: question_date`;
+  a `cot` chain-of-note reader variant joins the pinned prompt set.
+- Runner readings on the 40-item weak slice: default 13/40 vs cot 25/40
+  (paired p=0.00183); cot + limit 16 29/40; lexical vs hybrid 13/40 vs 12/40
+  (p=1.0); federation vs cortex 11/40 vs 10/40 (p=1.0). Full five-category run
+  (53319649451) reads 105/120 = 0.875 (multi-session 0.55,
+  temporal-reasoning 0.90). Evidence files are under `benchmarks/evidence/`.
+
 ## Round 348 — Skill2Skills injection diagnostics, deterministic protocol expansion and L5/container E2E
 
 - `packages/runtime/src/skills/skill2skills.ts` now flags prompt-injection

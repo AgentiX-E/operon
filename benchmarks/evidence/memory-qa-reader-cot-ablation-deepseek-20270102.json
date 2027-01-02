@@ -1,0 +1,168 @@
+{
+  "schema": "operon.lab.memory-qa-ablation/v1",
+  "recordedAt": "2027-01-02",
+  "repository": "AgentiX-E/operon",
+  "workflow": "memory-qa",
+  "model": "deepseek-chat",
+  "temperature": 0,
+  "runId": 53318442834,
+  "commit": "ae375ed3",
+  "artifact": {
+    "id": 18474361790,
+    "name": "memory-qa-report",
+    "file": "memory-qa-report.json"
+  },
+  "note": "Round 349: paired reader prompt ablation (cot primary vs default secondary) on identical recalled entries (40 LongMemEval items: 20 multi-session + 20 temporal-reasoning) with the official per-type judge templates, question_date in the reader message and lexical retrieval at limit 8. cot 25/40 (0.625) vs default 13/40 (0.325); paired McNemar leftOnly 13 / rightOnly 1, p=0.00183. temporal-reasoning 18/20, multi-session 7/20.",
+  "config": {
+    "retrievalLimit": 8,
+    "readerPrompt": "cot",
+    "readerPromptAblation": true,
+    "memoryBackend": "federation"
+  },
+  "results": {
+    "longmemeval": {
+      "overall": {
+        "n": 40,
+        "correct": 25,
+        "rate": 0.625,
+        "wilson95": {
+          "low": 0.47032160054531913,
+          "high": 0.7577722646420829
+        }
+      },
+      "categories": {
+        "singleSessionUser": {
+          "sampleN": 0,
+          "n": 0,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 1
+          }
+        },
+        "singleSessionAssistant": {
+          "sampleN": 0,
+          "n": 0,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 1
+          }
+        },
+        "multiSession": {
+          "sampleN": 20,
+          "n": 20,
+          "correct": 7,
+          "rate": 0.35,
+          "wilson95": {
+            "low": 0.18118954786794464,
+            "high": 0.5671494897805354
+          }
+        },
+        "knowledgeUpdate": {
+          "sampleN": 0,
+          "n": 0,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 1
+          }
+        },
+        "temporalReasoning": {
+          "sampleN": 20,
+          "n": 20,
+          "correct": 18,
+          "rate": 0.9,
+          "wilson95": {
+            "low": 0.6989617935882066,
+            "high": 0.9721341060158468
+          }
+        }
+      },
+      "meanSessionRecall": 0.91875,
+      "readerPromptAblation": {
+        "secondary": "default",
+        "paired": {
+          "leftOnly": 13,
+          "rightOnly": 1,
+          "pValue": 0.0018310546875
+        },
+        "secondaryOverall": {
+          "n": 40,
+          "correct": 13,
+          "rate": 0.325,
+          "wilson95": {
+            "low": 0.20084316962661725,
+            "high": 0.4798254191110201
+          }
+        },
+        "secondaryKnowledgeUpdate": {
+          "n": 0,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 1
+          }
+        },
+        "secondaryAbstention": {
+          "n": 0,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 1
+          }
+        }
+      }
+    },
+    "locomo": {
+      "sampleN": 1,
+      "exact": {
+        "n": 1,
+        "correct": 0,
+        "rate": 0,
+        "wilson95": {
+          "low": 0,
+          "high": 0.7934567085261071
+        }
+      },
+      "readerPromptAblation": {
+        "secondary": "default",
+        "paired": {
+          "leftOnly": 0,
+          "rightOnly": 1,
+          "pValue": 1
+        },
+        "secondaryMeanF1": 1,
+        "secondaryExact": {
+          "n": 1,
+          "correct": 1,
+          "rate": 1,
+          "wilson95": {
+            "low": 0.20654329147389294,
+            "high": 1
+          }
+        }
+      }
+    }
+  },
+  "usage": {
+    "schema": "operon.apiskill.chat/v1",
+    "provider": "deepseek",
+    "model": "deepseek-chat",
+    "requests": 167,
+    "retries": 0,
+    "rateLimited": 0,
+    "promptTokens": 190583,
+    "completionTokens": 7129,
+    "totalTokens": 197712,
+    "maxRequests": 600,
+    "maxTotalTokens": 2500000,
+    "remainingRequests": 433,
+    "remainingTokens": 2302288
+  }
+}

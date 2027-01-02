@@ -1,0 +1,139 @@
+{
+  "schema": "operon.lab.memory-qa-ablation/v1",
+  "recordedAt": "2027-01-02",
+  "repository": "AgentiX-E/operon",
+  "workflow": "memory-qa",
+  "model": "deepseek-chat",
+  "temperature": 0,
+  "runId": 53318466398,
+  "commit": "ae375ed3",
+  "artifact": {
+    "id": 18473817479,
+    "name": "memory-qa-report",
+    "file": "memory-qa-report.json"
+  },
+  "note": "Round 349: paired retrieval ablation (lexical BM25 primary vs hybrid BM25 + Zhipu embedding-3 RRF secondary) on identical entries (40 LongMemEval items: 20 multi-session + 20 temporal-reasoning), default reader, official judge templates and question_date. lexical 13/40 vs hybrid 12/40; paired McNemar p=1.0; session recall 0.919 vs 0.904.",
+  "config": {
+    "retrievalLimit": 8,
+    "retrievalMode": "lexical",
+    "retrievalAblation": true,
+    "readerPrompt": "default"
+  },
+  "results": {
+    "longmemeval": {
+      "overall": {
+        "n": 40,
+        "correct": 13,
+        "rate": 0.325,
+        "wilson95": {
+          "low": 0.20084316962661725,
+          "high": 0.4798254191110201
+        }
+      },
+      "categories": {
+        "singleSessionUser": {
+          "sampleN": 0,
+          "n": 0,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 1
+          }
+        },
+        "singleSessionAssistant": {
+          "sampleN": 0,
+          "n": 0,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 1
+          }
+        },
+        "multiSession": {
+          "sampleN": 20,
+          "n": 20,
+          "correct": 3,
+          "rate": 0.15,
+          "wilson95": {
+            "low": 0.05236779195949584,
+            "high": 0.36042329588695743
+          }
+        },
+        "knowledgeUpdate": {
+          "sampleN": 0,
+          "n": 0,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 1
+          }
+        },
+        "temporalReasoning": {
+          "sampleN": 20,
+          "n": 20,
+          "correct": 10,
+          "rate": 0.5,
+          "wilson95": {
+            "low": 0.2992949144298199,
+            "high": 0.7007050855701801
+          }
+        }
+      },
+      "meanSessionRecall": 0.91875,
+      "retrievalAblation": {
+        "secondary": "hybrid",
+        "paired": {
+          "leftOnly": 2,
+          "rightOnly": 1,
+          "pValue": 1
+        },
+        "secondaryOverall": {
+          "n": 40,
+          "correct": 12,
+          "rate": 0.3,
+          "wilson95": {
+            "low": 0.18074670915695296,
+            "high": 0.454303106543204
+          }
+        },
+        "secondaryKnowledgeUpdate": {
+          "n": 0,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 1
+          }
+        },
+        "secondaryAbstention": {
+          "n": 0,
+          "correct": 0,
+          "rate": 0,
+          "wilson95": {
+            "low": 0,
+            "high": 1
+          }
+        },
+        "secondaryMeanSessionRecall": 0.9037499999999999
+      }
+    }
+  },
+  "usage": {
+    "schema": "operon.apiskill.chat/v1",
+    "provider": "deepseek",
+    "model": "deepseek-chat",
+    "requests": 167,
+    "retries": 0,
+    "rateLimited": 0,
+    "promptTokens": 172439,
+    "completionTokens": 505,
+    "totalTokens": 172944,
+    "maxRequests": 600,
+    "maxTotalTokens": 2500000,
+    "remainingRequests": 433,
+    "remainingTokens": 2327056
+  }
+}
