@@ -4,6 +4,46 @@ All notable changes to the Operon public packages are recorded here. The
 workspace stays on `0.1.0` until the first npm release; every entry below is
 already merged on `master` and verified by `npm run check`.
 
+## Round 351 — irregular lemmas, recall cap 64, hybrid depth ablation and LoCoMo answer-line scoring
+
+- `packages/specs` maps irregular English inflections to their base form before
+  the suffix fold (`bought`/`buy`, `sold`/`sell`, `children`/`child`, `took`/
+  `take` and 90 more forms whose part of speech is unambiguous), so past forms
+  and irregular plurals share one stem. `left`, `felt` and `lives` stay
+  untouched because they are also common base words.
+- `MEMORY_LIMITS.maxItems` is raised from 32 to 64 (default 8 unchanged) and
+  the memory-qa harness accepts `--retrieval-limit` 1..64; federation, cluster,
+  node and runtime hosts and their tests follow.
+- `benchmarks/memory-qa` extracts the final non-empty answer line before
+  scoring a LoCoMo prediction (`extractLoCoMoAnswer`), so chain-of-note
+  predictions are scored on their short answer while concise answers pass
+  through unchanged.
+- Depth-64 weak slice (20 multi-session + 20 temporal-reasoning, cot reader,
+  reader 512, deepseek-chat temperature 0, commit `7a770fd7`): lexical
+  34/40 = 0.85 (multi-session 14/20, temporal 20/20), hybrid (BM25 + Zhipu
+  embedding-3 RRF) 35/40 = 0.875 (multi-session 16/20, temporal 19/20).
+  Against Round 350 limit-32 33/40 the paired McNemar p-values are 1.0 and
+  1.0; both moves sit inside the per-item fluctuation band.
+- Full 120-item reading with hybrid retrieval, limit 64 and cot reader
+  (`7a770fd7`): 108/120 = 0.90 (Wilson 95% 0.833-0.942; ssu 17/20, ssa 20/20,
+  ms 15/20, ku 19/20, tr 18/20, abstention 19/20; mean session recall 1.0;
+  246 requests / 847,010 tokens). Reader budget 1024 read the same 108/120
+  (paired leftOnly 2 / rightOnly 2, p=1.0).
+- Two cot-prompt wording variants (cross-entry synthesis, date conversion,
+  recency, abstention scope) were rejected and reverted: no net gain on the
+  weak slice (32/40 and 31/40) and one variant inverted the recency rule into
+  dropping distinct counting items.
+- LoCoMo 100-item reading under the new protocol (cot reader, final-line
+  extraction, limit 64, reader 512): meanF1 0.4897 (from 0.2676 at limit 8
+  with the default reader), exact 24/80 = 0.30 (from 11/80 = 0.1375), mean
+  evidence recall 0.6943 (from 0.4784), category-5 abstention 19/20; 105
+  requests / 320,087 tokens.
+- Evidence files: `memory-qa-cot-limit64-lexical-slice-deepseek-20270103.json`,
+  `memory-qa-cot-limit64-hybrid-slice-deepseek-20270103.json`,
+  `memory-qa-five-categories-cot-hybrid-limit64-deepseek-20270103.json`,
+  `memory-qa-five-categories-cot-hybrid-limit64-reader1024-deepseek-20270103.json`,
+  `memory-qa-locomo-cot-limit64-deepseek-20270103.json`.
+
 ## Round 350 — cascaded suffix folding, recall cap 32 and paired retrieval-depth ablation
 
 - `packages/specs` fixes the shared lexical ranker's English suffix fold:

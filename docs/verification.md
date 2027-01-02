@@ -2888,3 +2888,38 @@ Mean session recall 0.99375. Paired against the Round 349 limit-16/reader-256 ru
 **Gates.** `npm run check` 5,994 tests / 5,991 pass / 0 fail / 3 skipped; `audit-contracts` 30 routes / 62 schema ids / 77 error vocabularies; `audit-capabilities` 0 unreachable / 0 unwired; `audit-e2e-registry` 70 entries / 8 protocols / 10 features / 8 layers / 15 tasks; `check-runner-config` passes at the 25-input limit; input-surface fuzz 0 failures. CI and user-stories-e2e green on `2efd810b`. No new dependency; no npm release.
 
 **Still open after this round.** A MemoProBench-style balanced window set with strict accuracy, p-value and FTR; a dedicated decision-point PWR protocol; the 12-adapter real offline install matrix including conda/micromamba, 50-round concurrent isolation and quadrant D; `microsoft/RESOURCE2SKILL` corpus sampling (>=10 per resource kind) plus a downstream task score; a public-corpus Skill2Skills hit@1 and SkillOpt held-out trace optimisation; the competitor official suites beyond the 30-item SkillLens BFCL slice; a non-dry-run model release; a MemoryAgentBench harness run; section 6.4.5 credential-literal wording; section 6.4.6 honest-boundary declarations; the LoCoMo new-protocol rerun. `AgentiX-E/operon-docs#14` stays open until these close.
+
+## Round 351 — memory-qa: irregular lemmas, recall cap 64, hybrid depth ablation and LoCoMo answer-line scoring
+
+**Product lexical ranker.** `tokenizeMemoryText` now maps irregular English inflections to their base form before the suffix fold, so `bought`/`buy`, `sold`/`sell`, `took`/`take`, `children`/`child` and the rest of the 93-form table share one stem where the old s/ed/ing rules could not reach. Forms whose part of speech is ambiguous stay untouched (`left`, `felt`, `lives`); `packages/specs/test/memory-rank.test.ts` pins both sides. `MEMORY_LIMITS.maxItems` moves from 32 to 64 (default 8 unchanged), and the memory-qa harness accepts `--retrieval-limit` 1..64; the federation, cluster, node and runtime hosts and their boundary tests were updated together.
+
+**LoCoMo scoring.** `extractLoCoMoAnswer` takes the final non-empty line of a prediction, strips a leading bullet, emphasis markers and an `Answer:`/`Final answer:` label, and falls back to that line when stripping empties it. The LoCoMo arm scores the extracted line for the primary, paired, baseline and alternative-reader predictions, so chain-of-note outputs are scored on their short answer while concise single-line answers pass through unchanged.
+
+**Depth-64 weak slice (20 multi-session + 20 temporal-reasoning, cot reader, reader 512, deepseek-chat temperature 0, commit `7a770fd7`).**
+
+| Run | Mode | Overall | multi-session | temporal-reasoning | Notes |
+| --- | --- | --- | --- | --- | --- |
+| 53330765538 | lexical, limit 64 | 34/40 (0.85) | 14/20 | 20/20 | 86 requests / 339,363 tokens; vs Round 350 limit 32: leftOnly 2, rightOnly 3, p=1.0 |
+| 53331102393 | hybrid (BM25 + embedding-3 RRF), limit 64 | 35/40 (0.875) | 16/20 | 19/20 | 86 requests / 431,224 tokens; mean session recall 1.0; vs lexical limit 64: leftOnly 3, rightOnly 4, p=1.0 |
+
+The depth-64 slice gains `gpt4_d84a3211`, `46a3abf7` and `a3838d2b` but loses `6d550036` and `c4a1ceb8`; the hybrid arm additionally recovers the paraphrase items `gpt4_f2262a51` and `gpt4_15e38248` while losing `46a3abf7`, `28dc39ac` and `982b5123`. Sampling the same retrieval set twice (`6d550036`, identical ids, same prompt, temperature 0) gave different answers, so per-item flips at this scale are within the runner's fluctuation band and neither move is significant.
+
+**Full 120-item reading with hybrid retrieval (limit 64, cot reader, commit `7a770fd7`).**
+
+| Run | Reader budget | Overall | ssu | ssa | multi-session | knowledge-update | temporal-reasoning | abstention |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 53331415482 | 512 | 108/120 = 0.90 (Wilson 0.833-0.942) | 17/20 | 20/20 | 15/20 | 19/20 | 18/20 | 19/20 |
+| 53332134563 | 1024 | 108/120 = 0.90 (same split) | 17/20 | 20/20 | 15/20 | 19/20 | 18/20 | 19/20 |
+
+Mean session recall 1.0; 246 requests / 847,010 tokens at 512 (14,243 completion) and 246 / 846,689 at 1024. Paired against Round 350 (lexical, limit 32, 108/120): leftOnly 5 (`6ade9755`, `28dc39ac`, `gpt4_2f8be40d`, `gpt4_2655b836`, `982b5123`), rightOnly 5 (`af8d2e46`, `gpt4_d84a3211`, `gpt4_f2262a51`, `gpt4_15e38248`, `a3838d2b`), exact McNemar p=1.0. Reader budget 1024 against 512: leftOnly 2, rightOnly 2, p=1.0; truncation was not the bottleneck (`88432d0a` still failed at 1024).
+
+**Rejected prompt variants.** Two wording expansions of the cot system prompt were measured on the weak slice and reverted. Variant one added cross-entry synthesis, calendar-date conversion, latest-dated-value precedence and abstention-scope sentences: 32/40 at limit 64 (multi-session 12/20, temporal 20/20) and 31/40 at limit 32 against 33/40 at Round 350's limit 32. The recency sentence was narrowed to explicitly updated single facts after it caused `28dc39ac` to drop a separate playthrough; the narrowed variant still read 31/40 at limit 32, so the original Round 349 cot prompt is restored byte-for-byte (digest `a98cadc4...` unchanged). The two earlier variant commits (`8cd4c987`, `0f3a874c`) remain in history as negative evidence.
+
+**LoCoMo new-protocol reading (run 53332702266, commit `7a770fd7`, cot reader, final-answer-line extraction, limit 64, reader 512, temperature 0, 100 items across all 10 conversations).** meanF1 0.4897 (Round 349 reading: 0.2676 at limit 8 with the concise default reader), exact 24/80 = 0.30 (11/80 = 0.1375), mean evidence recall 0.6943 (0.4784), category-5 abstention 19/20; 105 requests / 320,087 tokens. By category: multi-hop F1 0.4903 / evidence 0.6005; temporal F1 0.5471 / evidence 0.9; open-domain F1 0.2949 / evidence 0.2875; single-hop F1 0.6265; adversarial abstention 19/20. Open-domain items stay the weakest (evidence recall 0.2875) and are the next LoCoMo target.
+
+**Where the remaining errors sit.** At 0.90 the twelve misses split into reader reasoning over already-retrieved evidence (`51a45a95` coupon-to-store link, `58ef2f1c` Valentine's Day date, `0a995998`/`88432d0a`/`28dc39ac`/`gpt4_2f8be40d` counting and dedup, `852ce960` recency, `982b5123` date arithmetic, `031748ae_abs` title-grounded abstention) and three items whose evidence is still incomplete (`gpt4_2655b836`, `46a3abf7`, `2e6d26dc`). With retrieval at limit 64 and mean session recall 1.0, breadth is no longer the lever; counting discipline, dedup rules, calendar arithmetic and update handling are.
+
+**Gates.** `npm run check` 5,995 tests / 5,992 pass / 0 fail / 3 skipped; `npm run coverage` 458 source files at >=95% on all four dimensions (`packages/specs/src/index.ts` 100/100/97.95/100); static checks (runner config at the 25-input ceiling, language, imports, package metadata) pass. CI and user-stories-e2e green on `7a770fd7`. No new dependency; no npm release.
+
+**Still open after this round.** The same section 6.3 items carry forward: a MemoProBench-style balanced window set with strict accuracy, p-value and FTR; a dedicated decision-point PWR protocol; the 12-adapter offline install matrix; the `microsoft/RESOURCE2SKILL` corpus sample and downstream task score; a public-corpus Skill2Skills hit@1 and SkillOpt held-out trace optimisation; competitor official suites beyond the 30-item SkillLens BFCL slice; a non-dry-run model release; a MemoryAgentBench harness run; section 6.4.5 credential-literal wording; section 6.4.6 honest-boundary declarations. `AgentiX-E/operon-docs#14` stays open until these close.
+
