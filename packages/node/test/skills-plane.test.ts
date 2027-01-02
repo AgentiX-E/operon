@@ -122,6 +122,10 @@ test('skills plane exposes the defaults, env names and validated option surface'
     remoteMaxTokens: 16000,
     visionMaxTokens: 512,
     advisorMaxTokens: 300,
+    packagePolicy: 'strict',
+    condaBackend: 'auto',
+    condaChannels: 'conda-forge',
+    packageTimeoutMs: 600000,
   });
   assert.deepEqual(NODE_SKILLS_ENV, {
     baseUrl: 'OPERON_MODEL_BASE_URL',
@@ -134,12 +138,21 @@ test('skills plane exposes the defaults, env names and validated option surface'
     timeoutMs: 'OPERON_MODEL_TIMEOUT_MS',
     maxTokens: 'OPERON_MODEL_MAX_TOKENS',
     offline: 'OPERON_SKILLS_OFFLINE',
+    envRoot: 'OPERON_ENV_ROOT',
+    skillsRoot: 'OPERON_SKILLS_ROOT',
+    pkgPolicy: 'OPERON_PKG_POLICY',
+    pkgOffline: 'OPERON_PKG_OFFLINE',
+    pkgWheelhouse: 'OPERON_PKG_WHEELHOUSE',
+    pkgCondaChannels: 'OPERON_PKG_CONDA_CHANNELS',
+    pkgCondaBackend: 'OPERON_PKG_CONDA_BACKEND',
+    pkgTimeoutMs: 'OPERON_PKG_TIMEOUT_MS',
   });
   const wiki = new __skills.SkillWiki();
   const plane = createNodeSkillsPlane({ wiki });
   assert.deepEqual(Object.keys(plane).sort(), [
-    'annotateVision', 'extendSkill', 'importResource', 'importSkillDocument', 'optimizeSkill',
-    'searchWiki', 'selectModel', 'validateSkill',
+    'annotateVision', 'extendSkill', 'gcEnvironments', 'importResource', 'importSkillDocument',
+    'materializeEnvironment', 'optimizeSkill', 'searchWiki', 'selectModel', 'validateSkill',
+    'verifyEnvironment',
   ]);
   const selector = { select: async (request: any) => planFor(request, request.candidates[0].id) };
   const provider = { id: 'd1', contract: SKILL_DISTILL_SCHEMA, distill: async () => ({}) };

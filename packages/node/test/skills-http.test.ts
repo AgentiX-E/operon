@@ -196,6 +196,9 @@ test('skills routes refuse missing planes, wrong methods and unknown paths in a 
       [NODE_SKILLS_PATHS.wiki, 'searchWiki', 'GET'],
       [NODE_SKILLS_PATHS.annotateVision, 'annotateVision', 'POST'],
       [NODE_SKILLS_PATHS.selectModel, 'selectModel', 'POST'],
+      [NODE_SKILLS_PATHS.envMaterialize, 'materializeEnvironment', 'POST'],
+      [NODE_SKILLS_PATHS.envVerify, 'verifyEnvironment', 'POST'],
+      [NODE_SKILLS_PATHS.envGc, 'gcEnvironments', 'POST'],
     ] as const) {
       assert.equal(typeof name, 'string');
       const response = method === 'GET'

@@ -94,7 +94,9 @@ test('createNodeServer validates the storage port, body limit and TLS material',
     'POST /node/session/turn', 'POST /node/session/recall', 'GET /node/session/summary',
     'POST /node/skills/resources:import', 'POST /node/skills/validate', 'POST /node/skills/optimize',
     'POST /node/skills/extend', 'POST /node/skills/documents:import', 'GET /node/skills/wiki',
-    'POST /node/vision/annotate', 'POST /node/models/select']);
+    'POST /node/vision/annotate', 'POST /node/models/select',
+    'POST /node/skills/environments:materialize', 'POST /node/skills/environments:verify',
+    'POST /node/skills/environments:gc']);
   const storage = createNodeStorage();
   assert.throws(() => createNodeServer(), TypeError);
   assert.throws(() => createNodeServer({ storage: null } as unknown as Parameters<typeof createNodeServer>[0]), TypeError);

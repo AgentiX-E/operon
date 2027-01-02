@@ -13,8 +13,10 @@
 //   Skills operations (each body matches the matching HTTP route body, minus
 //   `op`): `skills-import`, `skills-validate`, `skills-optimize`,
 //   `skills-extend`, `skills-import-document`, `skills-search`,
-//   `vision-annotate`, `model-select`. They build the skills plane from the
-//   `OPERON_MODEL_*` and `OPERON_SKILLS_*` environment.
+//   `vision-annotate`, `model-select`, `skills-env-materialize`,
+//   `skills-env-verify`, `skills-env-gc`. They build the skills plane from the
+//   `OPERON_MODEL_*`, `OPERON_SKILLS_*`, `OPERON_ENV_ROOT` and `OPERON_PKG_*`
+//   environment.
 // 2. Standing server (first argument `--serve`):
 //      operon-node --serve [--host H] [--port N] [--config FILE]
 //                  [--shutdown-timeout-ms MS] [--file PATH]
@@ -60,6 +62,9 @@ const SKILLS_OPS = new Map([
   ['skills-search', 'searchWiki'],
   ['vision-annotate', 'annotateVision'],
   ['model-select', 'selectModel'],
+  ['skills-env-materialize', 'materializeEnvironment'],
+  ['skills-env-verify', 'verifyEnvironment'],
+  ['skills-env-gc', 'gcEnvironments'],
 ]);
 
 const output = (value, code) => {

@@ -7,6 +7,9 @@
 // for engine failures carrying `"${code}: ${message}"`), and nothing here
 // performs network I/O at construction time.
 
+import { createHash } from 'node:crypto';
+import { readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import {
   normalizeVisionInput, normalizeVisionRequest,
 } from '@agentix-e/operon-specs';
@@ -30,6 +33,14 @@ import type {
 } from './assembly/skill2skills.js';
 import { createOpenAICompatibleVisionProvider } from './assembly/vision-provider.js';
 import { createVmCodeCheck } from './assembly/code-check.js';
+import { detectSkillPackage } from './assembly/package-plane.js';
+import type { PackageDetection } from './assembly/package-plane.js';
+import { listSkillFiles } from './assembly/skill-import.js';
+import { createEnvironmentStore } from './env-store.js';
+import type {
+  EnvironmentGcReport, EnvironmentVerifyResult, MaterializeResult,
+} from './env-store.js';
+import { hash } from './hash.js';
 
 export const NODE_SKILLS_PLANE_DEFAULTS = Object.freeze({
   platform: 'operon-node',
@@ -43,6 +54,10 @@ export const NODE_SKILLS_PLANE_DEFAULTS = Object.freeze({
   remoteMaxTokens: 16000,
   visionMaxTokens: 512,
   advisorMaxTokens: 300,
+  packagePolicy: 'strict',
+  condaBackend: 'auto',
+  condaChannels: 'conda-forge',
+  packageTimeoutMs: 600000,
 });
 
 export const NODE_SKILLS_ENV = Object.freeze({
@@ -56,6 +71,14 @@ export const NODE_SKILLS_ENV = Object.freeze({
   timeoutMs: 'OPERON_MODEL_TIMEOUT_MS',
   maxTokens: 'OPERON_MODEL_MAX_TOKENS',
   offline: 'OPERON_SKILLS_OFFLINE',
+  envRoot: 'OPERON_ENV_ROOT',
+  skillsRoot: 'OPERON_SKILLS_ROOT',
+  pkgPolicy: 'OPERON_PKG_POLICY',
+  pkgOffline: 'OPERON_PKG_OFFLINE',
+  pkgWheelhouse: 'OPERON_PKG_WHEELHOUSE',
+  pkgCondaChannels: 'OPERON_PKG_CONDA_CHANNELS',
+  pkgCondaBackend: 'OPERON_PKG_CONDA_BACKEND',
+  pkgTimeoutMs: 'OPERON_PKG_TIMEOUT_MS',
 });
 
 export interface NodeSkillsFetchResponse {
@@ -96,6 +119,18 @@ export interface NodeSkillsPlane {
   searchWiki(input: unknown): NodeSkillsWikiSearch;
   annotateVision(input: unknown): Promise<NodeSkillsVisionResult>;
   selectModel(input: unknown): Promise<ModelSelectionPlan>;
+  materializeEnvironment(input: unknown): MaterializeResult;
+  verifyEnvironment(input: unknown): EnvironmentVerifyResult;
+  gcEnvironments(input: unknown): EnvironmentGcReport;
+}
+
+/** Structural view of the host environment store the plane delegates to. */
+export interface NodeSkillsEnvironment {
+  readonly root?: unknown;
+  readonly policy?: unknown;
+  materialize(input: unknown): MaterializeResult;
+  verify(key: string): EnvironmentVerifyResult;
+  gc(options?: { readonly keep?: readonly string[]; readonly graceMs?: number }): EnvironmentGcReport;
 }
 
 export interface NodeSkillsPlaneOptions {
@@ -122,6 +157,8 @@ export interface NodeSkillsPlaneOptions {
   readonly approve?: boolean;
   readonly lift?: unknown;
   readonly onlineAcquire?: boolean;
+  readonly environment?: unknown;
+  readonly skillsRoot?: string;
 }
 
 export interface NodeSkillsPlaneEnvDeps extends Partial<Omit<NodeSkillsPlaneOptions, 'wiki'>> {
@@ -133,7 +170,7 @@ const OPTION_KEYS = Object.freeze([
   'wiki', 'platform', 'category', 'author', 'wikiTopK', 'wikiTopKMax', 'advisorTimeoutMs',
   'advisorCacheSize', 'distillProvider', 'providerId', 'registry', 'visionProvider',
   'visionProviders', 'rewriter', 'codeCheck', 'modelSelector', 'advisor', 'distillModels',
-  'visionModels', 'rewriteModels', 'approve', 'lift', 'onlineAcquire',
+  'visionModels', 'rewriteModels', 'approve', 'lift', 'onlineAcquire', 'environment', 'skillsRoot',
 ]);
 const ENV_DEP_KEYS = Object.freeze([...OPTION_KEYS, 'fetchImpl']);
 
@@ -178,6 +215,8 @@ interface ParsedOptions {
   readonly approve: boolean | null;
   readonly lift: unknown;
   readonly onlineAcquire: boolean | null;
+  readonly environment: NodeSkillsEnvironment | null;
+  readonly skillsRoot: string | null;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -365,11 +404,28 @@ function parseOptions(options: unknown): ParsedOptions {
     }
     lift = Object.freeze({ withSkill: candidate.withSkill, without: candidate.without });
   }
+  let environment: NodeSkillsEnvironment | null = null;
+  if (options.environment !== undefined && options.environment !== null) {
+    const candidate = options.environment;
+    if (!isRecord(candidate) || typeof candidate.materialize !== 'function'
+      || typeof candidate.verify !== 'function' || typeof candidate.gc !== 'function') {
+      throw inputError('skills plane environment must expose materialize(), verify() and gc()');
+    }
+    environment = candidate as unknown as NodeSkillsEnvironment;
+  }
+  let skillsRoot: string | null = null;
+  if (options.skillsRoot !== undefined) {
+    if (typeof options.skillsRoot !== 'string' || options.skillsRoot.trim().length === 0
+      || !isAbsolute(options.skillsRoot)) {
+      throw inputError('skills plane skillsRoot must be an absolute path');
+    }
+    skillsRoot = options.skillsRoot;
+  }
   return {
     wiki, canStore, platform, category, author, wikiTopK, wikiTopKMax, advisorTimeoutMs,
     advisorCacheSize, codeCheck, rewriter, rewriteModels, distillProvider, providerId,
     registry, visionProvider, visionRegistry, selector, distillModels, visionModels,
-    approve, lift, onlineAcquire,
+    approve, lift, onlineAcquire, environment, skillsRoot,
   };
 }
 
@@ -658,10 +714,152 @@ export function createNodeSkillsPlane(options: NodeSkillsPlaneOptions): NodeSkil
     }
   };
 
+  const requireEnvironment = (): NodeSkillsEnvironment => {
+    if (parsed.environment === null) {
+      throw configError('OPERON_ENV_ROOT is required for environment operations');
+    }
+    return parsed.environment;
+  };
+
+  const resolveEnvironmentSkillDir = (skillDir: string): string => {
+    if (parsed.skillsRoot === null) return skillDir;
+    let rootReal: string;
+    try {
+      rootReal = realpathSync(parsed.skillsRoot);
+    } catch {
+      throw inputError('skillsRoot is not accessible');
+    }
+    let target = resolve(skillDir);
+    try {
+      target = realpathSync(skillDir);
+    } catch {
+      // A missing directory falls through so the detector names it.
+    }
+    if (!target.startsWith(`${rootReal}${sep}`)) {
+      throw inputError('skillDir is outside skillsRoot');
+    }
+    return target;
+  };
+
+  const materializeEnvironment = (input: unknown): MaterializeResult => {
+    const environment = requireEnvironment();
+    if (!isRecord(input)) throw inputError('skills environment materialize input must be an object');
+    for (const key of Object.keys(input)) {
+      if (key !== 'skillDir' && key !== 'offline' && key !== 'skillDigest') {
+        throw inputError(`skills environment materialize input carries unknown field ${key}`);
+      }
+    }
+    if (typeof input.skillDir !== 'string' || input.skillDir.trim().length === 0) {
+      throw inputError('skills environment materialize needs a string skillDir');
+    }
+    if (input.offline !== undefined && typeof input.offline !== 'boolean') {
+      throw inputError('skills environment materialize offline must be a boolean');
+    }
+    if (input.skillDigest !== undefined
+      && (typeof input.skillDigest !== 'string' || input.skillDigest.length === 0)) {
+      throw inputError('skills environment materialize skillDigest must be a non-empty string');
+    }
+    const skillDir = resolveEnvironmentSkillDir(input.skillDir);
+    let detection: PackageDetection;
+    try {
+      detection = detectSkillPackage(skillDir, environment.policy);
+    } catch (error) {
+      throw wrapEnvironmentFailure(error);
+    }
+    const skillDigest = typeof input.skillDigest === 'string'
+      ? input.skillDigest
+      : digestSkillDirectory(skillDir);
+    let result: MaterializeResult;
+    try {
+      result = environment.materialize({
+        skillDir,
+        skillDigest,
+        scriptsDir: detection.scriptsDir,
+        declarations: detection.declarations,
+        pep723: detection.pep723.map((entry) => ({ script: entry.script, dependencies: [...entry.dependencies] })),
+        ...(input.offline === undefined ? {} : { offline: input.offline }),
+      });
+    } catch (error) {
+      throw wrapEnvironmentFailure(error);
+    }
+    if (!result.ok) {
+      const code = result.code ?? NODE_ERRORS.PACKAGE_RESOLVE;
+      const reason = result.problems.length > 0
+        ? result.problems.join('; ')
+        : 'environment materialization failed';
+      throw new NodeError(NODE_ERRORS.SKILLS_FAILED, `${code}: ${reason}`);
+    }
+    return result;
+  };
+
+  const verifyEnvironment = (input: unknown): EnvironmentVerifyResult => {
+    const environment = requireEnvironment();
+    if (!isRecord(input)) throw inputError('skills environment verify input must be an object');
+    for (const key of Object.keys(input)) {
+      if (key !== 'key') throw inputError(`skills environment verify input carries unknown field ${key}`);
+    }
+    if (typeof input.key !== 'string' || input.key.length === 0) {
+      throw inputError('skills environment verify needs a string key');
+    }
+    try {
+      return environment.verify(input.key);
+    } catch (error) {
+      throw wrapEnvironmentFailure(error);
+    }
+  };
+
+  const gcEnvironments = (input: unknown): EnvironmentGcReport => {
+    const environment = requireEnvironment();
+    if (!isRecord(input)) throw inputError('skills environment gc input must be an object');
+    for (const key of Object.keys(input)) {
+      if (key !== 'keep' && key !== 'graceMs') {
+        throw inputError(`skills environment gc input carries unknown field ${key}`);
+      }
+    }
+    let keep: string[] | undefined;
+    if (input.keep !== undefined) {
+      if (!Array.isArray(input.keep) || input.keep.some((entry) => typeof entry !== 'string')) {
+        throw inputError('skills environment gc keep must be an array of strings');
+      }
+      keep = [...input.keep] as string[];
+    }
+    let graceMs: number | undefined;
+    if (input.graceMs !== undefined) {
+      if (typeof input.graceMs !== 'number' || !Number.isFinite(input.graceMs) || input.graceMs < 0) {
+        throw inputError('skills environment gc graceMs must be a non-negative number');
+      }
+      graceMs = input.graceMs;
+    }
+    try {
+      return environment.gc({
+        ...(keep === undefined ? {} : { keep }),
+        ...(graceMs === undefined ? {} : { graceMs }),
+      });
+    } catch (error) {
+      throw wrapEnvironmentFailure(error);
+    }
+  };
+
   return Object.freeze({
     importResource, validateSkill, optimizeSkill, extendSkill, importSkillDocument,
-    searchWiki, annotateVision, selectModel,
+    searchWiki, annotateVision, selectModel, materializeEnvironment, verifyEnvironment, gcEnvironments,
   });
+}
+
+function wrapEnvironmentFailure(error: unknown): NodeError {
+  if (codeOf(error) === NODE_ERRORS.CONFIG) {
+    return error instanceof NodeError ? error : new NodeError(NODE_ERRORS.CONFIG, messageOf(error));
+  }
+  return wrapFailure(error);
+}
+
+/** Content digest of every skill file, independent of its absolute location. */
+function digestSkillDirectory(skillDir: string): string {
+  const files = listSkillFiles(skillDir).map((file) => ({
+    path: relative(skillDir, file).split('\\').join('/'),
+    sha256: createHash('sha256').update(readFileSync(file)).digest('hex'),
+  }));
+  return hash({ skillFiles: files });
 }
 
 function envText(env: Record<string, unknown>, name: string): string | undefined {
@@ -731,6 +929,36 @@ export function createNodeSkillsPlaneFromEnv(
     env, NODE_SKILLS_ENV.maxTokens, 1, 32768, NODE_SKILLS_PLANE_DEFAULTS.remoteMaxTokens,
   );
   const offline = envSwitch(env, NODE_SKILLS_ENV.offline);
+  const envRoot = envText(env, NODE_SKILLS_ENV.envRoot);
+  const skillsRoot = envText(env, NODE_SKILLS_ENV.skillsRoot);
+  if (skillsRoot !== undefined && !isAbsolute(skillsRoot)) {
+    throw configError('OPERON_SKILLS_ROOT must be an absolute path');
+  }
+  const pkgPolicy = envText(env, NODE_SKILLS_ENV.pkgPolicy);
+  if (pkgPolicy !== undefined && pkgPolicy !== 'strict' && pkgPolicy !== 'compat') {
+    throw configError('OPERON_PKG_POLICY must be strict or compat');
+  }
+  const pkgOffline = envSwitch(env, NODE_SKILLS_ENV.pkgOffline);
+  const wheelhouse = envText(env, NODE_SKILLS_ENV.pkgWheelhouse);
+  if (wheelhouse !== undefined && !isAbsolute(wheelhouse)) {
+    throw configError('OPERON_PKG_WHEELHOUSE must be an absolute path');
+  }
+  const rawChannels = envText(env, NODE_SKILLS_ENV.pkgCondaChannels);
+  let condaChannels: string[] | undefined;
+  if (rawChannels !== undefined) {
+    condaChannels = rawChannels.split(',').map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+    if (condaChannels.length === 0
+      || condaChannels.some((entry) => !/^[a-z0-9][a-z0-9._-]*$/.test(entry))) {
+      throw configError('OPERON_PKG_CONDA_CHANNELS must be a comma-separated list of channel names');
+    }
+  }
+  const condaBackend = envText(env, NODE_SKILLS_ENV.pkgCondaBackend);
+  if (condaBackend !== undefined && !['auto', 'micromamba', 'mamba', 'conda'].includes(condaBackend)) {
+    throw configError('OPERON_PKG_CONDA_BACKEND must be auto, micromamba, mamba or conda');
+  }
+  const pkgTimeoutMs = envInteger(
+    env, NODE_SKILLS_ENV.pkgTimeoutMs, 1, 3600000, NODE_SKILLS_PLANE_DEFAULTS.packageTimeoutMs,
+  );
 
   const options: Record<string, unknown> = { ...deps };
   delete options.fetchImpl;
@@ -781,6 +1009,26 @@ export function createNodeSkillsPlaneFromEnv(
       }
     } catch (error) {
       throw configError(`skills plane model configuration is invalid: ${messageOf(error)}`);
+    }
+  }
+  if (options.skillsRoot === undefined && skillsRoot !== undefined) options.skillsRoot = skillsRoot;
+  if (options.environment === undefined && envRoot !== undefined) {
+    const policy: Record<string, unknown> = {
+      mode: pkgPolicy ?? NODE_SKILLS_PLANE_DEFAULTS.packagePolicy,
+    };
+    if (pkgOffline) policy.offline = true;
+    if (wheelhouse !== undefined) policy.wheelhouse = wheelhouse;
+    if (condaChannels !== undefined || condaBackend !== undefined) {
+      policy.conda = {
+        ...(condaBackend === undefined ? {} : { backend: condaBackend }),
+        ...(condaChannels === undefined ? {} : { channels: condaChannels }),
+      };
+    }
+    policy.timeoutMs = pkgTimeoutMs;
+    try {
+      options.environment = createEnvironmentStore({ root: envRoot, policy });
+    } catch (error) {
+      throw configError(`skills plane environment configuration is invalid: ${messageOf(error)}`);
     }
   }
   return createNodeSkillsPlane(options as unknown as NodeSkillsPlaneOptions);

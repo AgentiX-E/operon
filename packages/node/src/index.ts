@@ -18,8 +18,9 @@
 //               STORAGE_ERRORS, STORAGE_IDEMPOTENCY_SCOPES
 
 export {
-  STORAGE_METHODS, STORAGE_ERRORS, STORAGE_IDEMPOTENCY_SCOPES,
+  STORAGE_METHODS, STORAGE_ERRORS, STORAGE_IDEMPOTENCY_SCOPES, PACKAGE_ADAPTERS,
 } from '@agentix-e/operon-specs';
+export type { PackageAdapterId } from '@agentix-e/operon-specs';
 export { NodeError, NODE_ERRORS, StorageError, STORAGE_ERROR_CODES } from './errors.js';
 export { canonical, hash } from './hash.js';
 export {
@@ -216,8 +217,9 @@ export {
   NODE_SKILLS_PLANE_DEFAULTS, NODE_SKILLS_ENV, createNodeSkillsPlane, createNodeSkillsPlaneFromEnv,
 } from './skills-plane.js';
 export type {
-  NodeSkillsFetch, NodeSkillsFetchResponse, NodeSkillsPlane, NodeSkillsPlaneEnvDeps,
-  NodeSkillsPlaneOptions, NodeSkillsVisionResult, NodeSkillsWikiHit, NodeSkillsWikiSearch,
+  NodeSkillsEnvironment, NodeSkillsFetch, NodeSkillsFetchResponse, NodeSkillsPlane,
+  NodeSkillsPlaneEnvDeps, NodeSkillsPlaneOptions, NodeSkillsVisionResult, NodeSkillsWikiHit,
+  NodeSkillsWikiSearch,
 } from './skills-plane.js';
 
 export {

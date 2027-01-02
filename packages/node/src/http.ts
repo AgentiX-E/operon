@@ -64,6 +64,9 @@ export const NODE_SKILLS_PATHS = Object.freeze({
   wiki: '/node/skills/wiki',
   annotateVision: '/node/vision/annotate',
   selectModel: '/node/models/select',
+  envMaterialize: '/node/skills/environments:materialize',
+  envVerify: '/node/skills/environments:verify',
+  envGc: '/node/skills/environments:gc',
 });
 
 export const NODE_HTTP_ROUTES = Object.freeze([
@@ -74,6 +77,8 @@ export const NODE_HTTP_ROUTES = Object.freeze([
   'POST /node/skills/resources:import', 'POST /node/skills/validate', 'POST /node/skills/optimize',
   'POST /node/skills/extend', 'POST /node/skills/documents:import', 'GET /node/skills/wiki',
   'POST /node/vision/annotate', 'POST /node/models/select',
+  'POST /node/skills/environments:materialize', 'POST /node/skills/environments:verify',
+  'POST /node/skills/environments:gc',
 ]);
 
 const DELEGATE_PATH = '/node/agent/delegate';
@@ -126,6 +131,7 @@ const isModelProxy = (value: unknown): value is NodeModelProxy => isObject(value
 const SKILLS_METHODS = [
   'importResource', 'validateSkill', 'optimizeSkill', 'extendSkill', 'importSkillDocument',
   'searchWiki', 'annotateVision', 'selectModel',
+  'materializeEnvironment', 'verifyEnvironment', 'gcEnvironments',
 ] as const;
 
 const isSkillsPlane = (value: unknown): value is NodeSkillsPlane => isObject(value)
@@ -226,6 +232,7 @@ const STATUS: Readonly<Record<string, number>> = Object.freeze({
   [NODE_ERRORS.SKILLS_UNWIRED]: 501,
   [NODE_ERRORS.SKILLS_INPUT]: 400,
   [NODE_ERRORS.SKILLS_FAILED]: 502,
+  [NODE_ERRORS.CONFIG]: 501,
 });
 
 function tlsMaterial(tls: unknown): NodeTlsMaterial | null {
@@ -279,6 +286,9 @@ const SKILLS_ROUTE_METHODS = new Map<string, { readonly method: 'GET' | 'POST'; 
   [NODE_SKILLS_PATHS.wiki, { method: 'GET', name: 'searchWiki' }],
   [NODE_SKILLS_PATHS.annotateVision, { method: 'POST', name: 'annotateVision' }],
   [NODE_SKILLS_PATHS.selectModel, { method: 'POST', name: 'selectModel' }],
+  [NODE_SKILLS_PATHS.envMaterialize, { method: 'POST', name: 'materializeEnvironment' }],
+  [NODE_SKILLS_PATHS.envVerify, { method: 'POST', name: 'verifyEnvironment' }],
+  [NODE_SKILLS_PATHS.envGc, { method: 'POST', name: 'gcEnvironments' }],
 ]);
 
 async function invokeSkills(
@@ -291,7 +301,7 @@ async function invokeSkills(
     const code = isObject(error) && typeof error.code === 'string' ? error.code : '';
     const message = error instanceof Error ? error.message : String(error);
     if (code === NODE_ERRORS.SKILLS_INPUT || code === NODE_ERRORS.SKILLS_UNWIRED
-      || code === NODE_ERRORS.SKILLS_FAILED) {
+      || code === NODE_ERRORS.SKILLS_FAILED || code === NODE_ERRORS.CONFIG) {
       throw error;
     }
     throw new NodeError(NODE_ERRORS.SKILLS_FAILED, `${code.length > 0 ? code : NODE_ERRORS.INTERNAL}: ${message}`);
@@ -367,7 +377,7 @@ export function createNodeServer({
     throw configError('session provides turn, recall and summary');
   }
   if (skills !== null && !isSkillsPlane(skills)) {
-    throw configError('skills provides importResource, validateSkill, optimizeSkill, extendSkill, importSkillDocument, searchWiki, annotateVision and selectModel');
+    throw configError('skills provides importResource, validateSkill, optimizeSkill, extendSkill, importSkillDocument, searchWiki, annotateVision, selectModel, materializeEnvironment, verifyEnvironment and gcEnvironments');
   }
   if (models !== null && !isModelProxy(models)) {
     throw configError('models provides handle(sha256, options)');

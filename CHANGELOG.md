@@ -4,6 +4,28 @@ All notable changes to the Operon public packages are recorded here. The
 workspace stays on `0.1.0` until the first npm release; every entry below is
 already merged on `master` and verified by `npm run check`.
 
+## Round 340 — Content-addressed skill environments on the node plane
+
+- `node`: `skills-plane.ts` adds `materializeEnvironment`, `verifyEnvironment`
+  and `gcEnvironments` backed by the host `EnvironmentStore`, a `skillsRoot`
+  realpath containment guard (`skillDir is outside skillsRoot`), a
+  location-independent skill content digest, and `OPERON_ENV_ROOT` /
+  `OPERON_SKILLS_ROOT` / `OPERON_PKG_*` parsing with `E_NODE_CONFIG` on
+  invalid values. `NODE_SKILLS_PLANE_DEFAULTS` and `NODE_SKILLS_ENV` gain
+  the package policy keys; a missing environment reports `E_NODE_CONFIG`
+  with `OPERON_ENV_ROOT is required for environment operations`.
+- `node/http.ts`: `NODE_SKILLS_PATHS` adds the three environment routes
+  (`/node/skills/environments:materialize`, `:verify`, `:gc`),
+  `NODE_HTTP_ROUTES` grows 19 → 22, and `E_NODE_CONFIG` maps to 501.
+- `bin/operon-node`: `skills-env-materialize`, `skills-env-verify` and
+  `skills-env-gc` job operations (12 → 15), wired through `--serve`.
+- `node/index.ts`: exports `PACKAGE_ADAPTERS`, `PackageAdapterId` and the
+  `NodeSkillsEnvironment` type; `scripts/check-imports.mjs` registers the
+  environment store exports.
+- Tests: `packages/node/test/skills-env-http.test.ts` (7 cases) plus updated
+  route tables and defaults assertions; total suite and coverage recorded in
+  `docs/verification.md`.
+
 ## Round 339 — Node skills plane, skills HTTP routes and job operations
 
 - `node`: `skills-plane.ts` exports `NODE_SKILLS_PLANE_DEFAULTS`,

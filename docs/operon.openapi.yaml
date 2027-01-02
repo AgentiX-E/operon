@@ -6798,6 +6798,97 @@ paths:
         '405': { $ref: '#/components/responses/Conflict' }
         '501': { $ref: '#/components/responses/Invalid' }
         '502': { $ref: '#/components/responses/Conflict' }
+  /node/skills/environments:materialize:
+    post:
+      tags: [host]
+      operationId: postNodeSkillsEnvironmentsMaterialize
+      summary: Materialize a content-addressed skill environment
+      description: |
+        Detects the skill's package declarations under `skillDir`, which must
+        resolve (realpath) inside `OPERON_SKILLS_ROOT` when that root is
+        configured, then materializes the immutable environment through the
+        host environment store. A node without `OPERON_ENV_ROOT` answers 501
+        `E_NODE_CONFIG`; an out-of-root or malformed body answers 400
+        `E_NODE_SKILLS_INPUT`; named store failures (busy, size, tampered or
+        package policy refusals) answer 502 `E_NODE_SKILLS_FAILED` carrying
+        the underlying `E_NODE_ENV_*` / `E_NODE_PACKAGE_*` reason.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [skillDir]
+              properties:
+                skillDir: { type: string }
+                offline: { type: boolean }
+                skillDigest: { type: string }
+      responses:
+        '200':
+          description: The materialize envelope `{ ok, result }` carrying key, layout, sbom and digest.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '405': { $ref: '#/components/responses/Conflict' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/skills/environments:verify:
+    post:
+      tags: [host]
+      operationId: postNodeSkillsEnvironmentsVerify
+      summary: Verify a materialized environment against its manifest
+      description: |
+        Verifies every recorded file digest, the read-only mode and the
+        absence of stray files. A failed verdict still answers 200 with
+        `result: { ok: false, key, failures }`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key]
+              properties:
+                key: { type: string, pattern: '^[0-9a-f]{64}$' }
+      responses:
+        '200':
+          description: The verify envelope `{ ok, result: { ok, key, failures } }`.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '405': { $ref: '#/components/responses/Conflict' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/skills/environments:gc:
+    post:
+      tags: [host]
+      operationId: postNodeSkillsEnvironmentsGc
+      summary: Collect unreferenced skill environments
+      description: |
+        Removes environments that are neither in `keep` nor younger than
+        `graceMs`, restoring write permission before deletion, and returns
+        `result: { removed, kept }`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                keep: { type: array, items: { type: string } }
+                graceMs: { type: number, minimum: 0 }
+      responses:
+        '200':
+          description: The gc envelope `{ ok, result: { removed, kept } }`.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '405': { $ref: '#/components/responses/Conflict' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
 components:
   securitySchemes:
     bearerAuth:
