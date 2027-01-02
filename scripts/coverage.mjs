@@ -8,7 +8,7 @@
 // is mocked and nothing is excluded.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,14 +51,25 @@ const run = spawnSync(process.execPath, ['--test', ...testFiles], {
 });
 if (run.error) {
   rmSync(rawDir, { recursive: true, force: true });
-  console.error(`coverage test runner failed to spawn or buffer output: ${run.error.code ?? run.error.name}: ${run.error.message}`);
+  writeSync(2, `coverage test runner failed to spawn or buffer output: ${run.error.code ?? run.error.name}: ${run.error.message}\n`);
   process.exit(1);
 }
 if (run.status !== 0) {
-  process.stderr.write(run.stdout ?? '');
-  process.stderr.write(run.stderr ?? '');
+  // process.exit drops buffered stream writes, which previously truncated a
+  // failing CI runner's TAP output to its first ~1,800 lines and hid the
+  // failing test. Write the diagnostic tail synchronously and report a signal
+  // termination distinctly from a test assertion failure.
+  const reason = run.signal ? `signal ${run.signal}` : `exit ${String(run.status)}`;
+  const tapText = (run.stdout ?? '').trimEnd();
+  const tapLines = tapText.length === 0 ? [] : tapText.split('\n');
+  const kept = tapLines.slice(-400).join('\n');
+  writeSync(1, `coverage gate: test runner failed (${reason}); ${tapLines.length} TAP lines, last ${Math.min(400, tapLines.length)} shown:\n${kept}${kept.length > 0 ? '\n' : ''}`);
+  const stderrTail = (run.stderr ?? '').trimEnd();
+  if (stderrTail.length > 0) {
+    writeSync(2, `coverage gate: runner stderr (last 8000 chars):\n${stderrTail.slice(-8000)}\n`);
+  }
   rmSync(rawDir, { recursive: true, force: true });
-  console.error('tests failed; coverage gate aborted');
+  writeSync(2, `tests failed; coverage gate aborted (${reason})\n`);
   process.exit(1);
 }
 

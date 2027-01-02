@@ -4,6 +4,16 @@ All notable changes to the Operon public packages are recorded here. The
 workspace stays on `0.1.0` until the first npm release; every entry below is
 already merged on `master` and verified by `npm run check`.
 
+## Round 343 — Coverage gate failure diagnostics
+
+- `scripts/coverage.mjs` now writes the failing TAP tail (last 400 lines),
+  the runner stderr tail and the exit status or signal synchronously with
+  `writeSync` before exiting; the previous buffered `process.stderr.write`
+  followed by `process.exit` dropped the end of the output (only ~1,800 TAP
+  lines reached the CI log) and hid the failing test.
+- `docs/verification.md` Round 343 records the CI run 53292404909 coverage
+  failure diagnosis and the local pass (458 files, every dimension >= 95%).
+
 ## Round 342 — Protocol evidence result files and the registry evidence gate
 
 - `benchmarks/evidence/{proactive-window-decisions,resource2skill-gates,skill2skills-lint-and-edit,session-memory-adapters,model-release-dry-run}-20270102.json`
