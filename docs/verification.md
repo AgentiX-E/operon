@@ -2432,5 +2432,9 @@ synced to `6788070` (worktree `5b1bf47`); the four workflow pins (`ci.yml` ×2,
 `bfcl-agentic.yml`, `memory-qa.yml`) updated; both packages rebuilt and
 `scripts/microglia-learning-evidence.mjs`, `scripts/cortex-memory-evidence.mjs`
 and `scripts/cortex-oak-evidence.mjs` re-run green against the synced upstreams;
-`@agentix-e/db-stack` stays on npm 3.3.0. Zero LLM spend (CNY 0). Not published
-to npm; no SOTA claim.
+`@agentix-e/db-stack` stays on npm 3.3.0. Zero LLM spend (CNY 0). CI on commit
+`acb4111` is green (`ci` 53226631564, `user-stories-e2e` 53226631904,
+`Push on master` 53226631116) after two CI-only fixes: the publish path now
+keeps its staging root writable until `rename` lands, and the tamper fixture
+restores write bits before planting its extra file. Not published to npm; no
+SOTA claim.
