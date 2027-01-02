@@ -31,7 +31,10 @@ already merged on `master` and verified by `npm run check`.
   `l1.engines.vision` row now points at the runtime visual suite.
 - `packages/node/test/http-session.test.ts` is split into seven cases to meet
   the plan's section 6.1 reference count.
-- `docs/verification.md` Round 346 records the audit findings, the G1-G21 gap
+- `docs/contracts.md` Round 346 note documents the nested `HostConfig`
+  contract, the `ContainerHostConfig` export, executable-preserving
+  environment sealing and the `tasks` field on registry entries;
+  `docs/verification.md` Round 346 records the audit findings, the G1-G21 gap
   receipt, and the still-open section 6.3 authoritative protocol gaps.
 
 ## Round 345 — Plan DoD reconciliation: perception boundary tests
