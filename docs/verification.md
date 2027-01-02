@@ -2538,3 +2538,12 @@ both packages rebuilt and `scripts/microglia-learning-evidence.mjs`,
 `scripts/cortex-memory-evidence.mjs` and `scripts/cortex-oak-evidence.mjs` are
 green; `@agentix-e/db-stack` stays on npm 3.3.0. Zero LLM spend (CNY 0). Not
 published to npm; no SOTA claim.
+
+**CI gate.** Product commits `b9aa29c` -> `04038d5` -> `6fd1d44`; the first CI run
+(`53232380629`) failed only on the new env-store resolver assertion because the
+hosted runner is Node 22.24 while the expected `runtimes.node` was hard-coded to
+`22.22` - `packages/node/test/env-store.test.ts` now derives the major.minor
+from `process.versions.node`, matching the manifest key source. On `6fd1d44`
+the `ci` (`53233064629`), `user-stories-e2e` (`53233064842`) and `Push on
+master` (`53233064400`) workflows are green, including the coverage gate over
+422 source files. `operon-docs` commits `3318f88` and `7f7944e` record the round.
