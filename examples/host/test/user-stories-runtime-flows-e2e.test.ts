@@ -684,7 +684,7 @@ test('cluster transparency ports validate their options', () => {
 test('cluster memory ports validate options and expose write/query/erase', () => {
   assert.deepEqual([...CLUSTER_MEMORY_VISIBILITIES], ['private', 'shared']);
   assert.equal(CLUSTER_MEMORY_DEFAULTS.defaultLimit, 8);
-  assert.equal(CLUSTER_MEMORY_DEFAULTS.maxLimit, 32);
+  assert.equal(CLUSTER_MEMORY_DEFAULTS.maxLimit, 64);
   assert.equal(CLUSTER_MEMORY_DEFAULTS.defaultVisibility, 'shared');
   const ports = createClusterMemoryPorts();
   assert.deepEqual(Object.keys(ports.memory).sort(), ['erase', 'query', 'write']);

@@ -55,7 +55,7 @@ on:
         default: '0'
         type: string
       retrieval_limit:
-        description: 'Memory entries recalled per question (1..32)'
+        description: 'Memory entries recalled per question (1..64)'
         required: false
         default: '8'
         type: string

@@ -15,7 +15,7 @@ import {
   longMemEvalEntries, normalizeLoCoMoCategories, selectLoCoMoQa, selectLongMemEvalSubset,
 } from './datasets.js';
 import {
-  MEMORY_QA_ABSTENTION_PATTERN, buildLongMemEvalJudgePrompt, buildReaderMessages,
+  MEMORY_QA_ABSTENTION_PATTERN, buildLongMemEvalJudgePrompt, buildReaderMessages, extractLoCoMoAnswer,
   isMemoryQaReaderPrompt, loCoMoExactMatch, memoryQaPromptDigests, pairedExactMcNemar,
   parseJudgeVerdict, scoreLoCoMoAnswer, summarizeBinary,
 } from './scoring.js';
@@ -253,7 +253,7 @@ function parseOptions(raw: unknown): ParsedOptions {
     chat: chat as unknown as MemoryQaChat,
     locomo,
     longmemeval,
-    retrievalLimit: integerOption(raw.retrievalLimit, 'retrievalLimit', 8, 1, 32),
+    retrievalLimit: integerOption(raw.retrievalLimit, 'retrievalLimit', 8, 1, 64),
     maxTextChars: integerOption(raw.maxTextChars, 'maxTextChars', 2000, 64, 2000),
     readerMaxTokens: integerOption(raw.readerMaxTokens, 'readerMaxTokens', 96, 1, 2048),
     judgeMaxTokens: integerOption(raw.judgeMaxTokens, 'judgeMaxTokens', 8, 1, 128),
@@ -465,19 +465,19 @@ async function runLoCoMoArm(
         pairedPrediction = await readAnswer(
           options.chat, pairedRecalled.items, qa.question, options.readerMaxTokens, options.readerPrompt,
         );
-        pairedScore = scoreLoCoMoAnswer(qa.category, pairedPrediction, qa.answer);
+        pairedScore = scoreLoCoMoAnswer(qa.category, extractLoCoMoAnswer(pairedPrediction), qa.answer);
       }
       const prediction = await readAnswer(
         options.chat, items, qa.question, options.readerMaxTokens, options.readerPrompt,
       );
-      const score: LoCoMoScore = scoreLoCoMoAnswer(qa.category, prediction, qa.answer);
+      const score: LoCoMoScore = scoreLoCoMoAnswer(qa.category, extractLoCoMoAnswer(prediction), qa.answer);
       let baselinePrediction: string | null = null;
       let baselineScore: LoCoMoScore | null = null;
       if (arm.baseline) {
         baselinePrediction = await readAnswer(
           options.chat, [], qa.question, options.readerMaxTokens, options.readerPrompt,
         );
-        baselineScore = scoreLoCoMoAnswer(qa.category, baselinePrediction, qa.answer);
+        baselineScore = scoreLoCoMoAnswer(qa.category, extractLoCoMoAnswer(baselinePrediction), qa.answer);
       }
       let alternativePrediction: string | null = null;
       let alternativeScore: LoCoMoScore | null = null;
@@ -486,7 +486,7 @@ async function runLoCoMoArm(
           options.chat, items, qa.question, options.readerMaxTokens,
           alternateReaderPrompt(options.readerPrompt),
         );
-        alternativeScore = scoreLoCoMoAnswer(qa.category, alternativePrediction, qa.answer);
+        alternativeScore = scoreLoCoMoAnswer(qa.category, extractLoCoMoAnswer(alternativePrediction), qa.answer);
       }
       records.push(Object.freeze({
         id: qa.id,

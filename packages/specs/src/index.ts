@@ -688,7 +688,7 @@ export const MEMORY_USABLE_STATES = Object.freeze(['active'] as const);
 export const MEMORY_ORIGIN_RANK = Object.freeze({ local: 0, remote: 1 } as const);
 
 export const MEMORY_LIMITS = Object.freeze({
-  maxItems: 32,
+  maxItems: 64,
   defaultMaxItems: 8,
   maxQueryChars: 500,
   maxTextChars: 2000,
@@ -886,6 +886,29 @@ const MEMORY_WORD_RUN = /[\p{L}\p{N}]+/gu;
 const MEMORY_ASCII_LETTERS = /^[a-z]+$/;
 const MEMORY_DOUBLED_ENDING = /([b-df-hj-np-tv-z])\1$/;
 
+// Irregular English inflections that a suffix fold cannot reach. Each entry
+// maps an irregular form to the regular base form, which is then folded like
+// any other token, so `bought` and `buy` share one stem. Only forms whose
+// part of speech is unambiguous are listed: words such as `left`, `felt` or
+// `lives` are also common base forms and stay untouched.
+const MEMORY_IRREGULAR_WORDS: ReadonlyMap<string, string> = new Map(Object.entries({
+  ate: 'eat', begun: 'begin', began: 'begin', broke: 'break', broken: 'break',
+  built: 'build', bought: 'buy', caught: 'catch', children: 'child', chose: 'choose',
+  chosen: 'choose', came: 'come', drank: 'drink', drunk: 'drink', drove: 'drive',
+  driven: 'drive', drew: 'draw', drawn: 'draw', eaten: 'eat', fed: 'feed',
+  fell: 'fall', fallen: 'fall', feet: 'foot', flew: 'fly', flown: 'fly',
+  found: 'find', geese: 'goose', given: 'give', gave: 'give', gone: 'go',
+  got: 'get', gotten: 'get', grew: 'grow', grown: 'grow', held: 'hold',
+  kept: 'keep', knew: 'know', known: 'know', lost: 'lose', made: 'make',
+  men: 'man', met: 'meet', mice: 'mouse', paid: 'pay', people: 'person',
+  ran: 'run', ridden: 'ride', rode: 'ride', sat: 'sit', saw: 'see',
+  seen: 'see', sent: 'send', slept: 'sleep', sold: 'sell', spoke: 'speak',
+  spoken: 'speak', spent: 'spend', stood: 'stand', taught: 'teach', teeth: 'tooth',
+  told: 'tell', took: 'take', taken: 'take', thought: 'think', threw: 'throw',
+  thrown: 'throw', went: 'go', won: 'win', wore: 'wear', worn: 'wear',
+  women: 'woman', wrote: 'write', written: 'write',
+}));
+
 function collapseDoubledEnding(stem: string): string {
   return MEMORY_DOUBLED_ENDING.test(stem) ? stem.slice(0, -1) : stem;
 }
@@ -927,15 +950,16 @@ function foldEnglishStem(token: string): string {
 
 function addMemoryToken(tokens: string[], word: string): void {
   if (MEMORY_STOPWORDS.has(word)) return;
-  tokens.push(foldEnglishStem(word));
+  const base = MEMORY_IRREGULAR_WORDS.get(word) ?? word;
+  tokens.push(foldEnglishStem(base));
 }
 
 /**
  * Analyze memory text into ranking terms. Text is NFKC-normalized and
  * lowercased, split into letter/digit runs, CJK characters become single-character
- * terms, English stop words are dropped and English tokens fold a conservative
- * set of suffixes. The returned list keeps duplicates so term frequencies are
- * observable.
+ * terms, English stop words are dropped, irregular English inflections map to
+ * their base form and English tokens fold a conservative set of suffixes. The
+ * returned list keeps duplicates so term frequencies are observable.
  */
 export function tokenizeMemoryText(text: string): readonly string[] {
   const tokens: string[] = [];

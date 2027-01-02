@@ -70,7 +70,7 @@ test('runtime validates options, provider shape and maxItems', () => {
       'E_MEMORY_PROVIDER_INVALID',
     );
   }
-  for (const maxItems of [0, 33, 1.5, '2', null]) {
+  for (const maxItems of [0, 65, 1.5, '2', null]) {
     if (maxItems === null) continue;
     expectSync(() => createMemoryRuntime({ provider: baseProvider(), maxItems }), 'E_MEMORY_PROVIDER_INVALID');
   }

@@ -143,7 +143,7 @@ test('memory contract vocabulary is closed and additive-within-major', () => {
   assert.deepEqual([...MEMORY_PROVIDER_FIELDS], ['name', 'recall', 'describe', 'deviceId', 'ownerOf', 'propose']);
   assert.deepEqual([...MEMORY_USABLE_STATES], ['active']);
   assert.deepEqual({ ...MEMORY_ORIGIN_RANK }, { local: 0, remote: 1 });
-  assert.equal(MEMORY_LIMITS.maxItems, 32);
+  assert.equal(MEMORY_LIMITS.maxItems, 64);
   assert.equal(MEMORY_LIMITS.defaultMaxItems, 8);
   assert.equal(MEMORY_SCHEMA_POLICY, 'additive-within-major');
   assert.equal(MEMORY_AGUI.TRIGGER_NAME, 'on_interrupt');

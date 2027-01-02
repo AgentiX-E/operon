@@ -70,6 +70,28 @@ export function loCoMoExactMatch(prediction: string, gold: string): boolean {
 
 export const MEMORY_QA_ABSTENTION_PATTERN = /no information available|not mentioned/i;
 
+/**
+ * Extract the answer line to score from a reader prediction. A concise reader
+ * answers on one line; the chain-of-note reader reasons first and puts the
+ * short answer on its final non-empty line, optionally behind a label or
+ * markdown emphasis. The last non-empty line loses a leading bullet, emphasis
+ * markers and an `Answer:`/`Final answer:` label; a blank removal falls back to
+ * that last line.
+ */
+export function extractLoCoMoAnswer(prediction: string): string {
+  const lines = prediction
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const last = lines.length === 0 ? prediction.trim() : (lines[lines.length - 1] as string);
+  const stripped = last
+    .replace(/^[\s>*_`-]+/, '')
+    .replace(/^(?:\*\*|__)?(?:final\s+)?answer\s*:(?:\*\*|__)?\s*/i, '')
+    .replace(/[\s*_`]+$/, '')
+    .trim();
+  return stripped.length === 0 ? last : stripped;
+}
+
 export interface LoCoMoScore {
   readonly f1: number | null;
   readonly exact: boolean | null;
@@ -191,10 +213,14 @@ export const MEMORY_QA_READER_COT_SYSTEM = 'I will give you several memory entri
   + 'Please answer the question based on the relevant entries. Answer step by step: first extract all the relevant '
   + 'information from the entries, and then reason over the information to get the answer. '
   + 'Each entry begins with the date its message was sent, in square brackets, and the current date is given after the entries. '
-  + 'Resolve relative time words in an entry against the date in brackets at the start of that same entry, and compare '
-  + 'entry dates when the question asks for an order or a span. Count all matching items across entries before answering. '
-  + 'If the entries do not contain enough information to answer, reply exactly: No information available. '
-  + 'Give the shortest exact answer on the final line.';
+  + 'Resolve relative time words in an entry against the date in brackets at the start of that same entry, compare '
+  + 'entry dates when the question asks for an order or a span, and give the calendar date of a named holiday an entry mentions. '
+  + 'Combine facts spread across entries: an answer may need a detail from one entry together with a place, name or date from another. '
+  + 'When entries state different values for the same fact at different times, the most recently dated entry holds the current value. '
+  + 'Count all matching items across entries before answering. Do not abstain only because a descriptive detail in the question '
+  + 'is not repeated word for word in an entry; answer from the entry that states the asked fact. If the question names a person, '
+  + 'organization or job title that the entries do not mention, or the entries otherwise do not contain enough information to answer, '
+  + 'reply exactly: No information available. Give the shortest exact answer on the final line.';
 
 export const MEMORY_QA_READER_PROMPTS = Object.freeze({
   default: MEMORY_QA_READER_SYSTEM,

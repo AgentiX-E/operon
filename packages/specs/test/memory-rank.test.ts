@@ -26,6 +26,16 @@ test('tokenizeMemoryText normalizes, filters stop words and folds English suffix
   assert.deepEqual(specs.tokenizeMemoryText('weddings wedding meetings meeting paintings painting'), [
     'wed', 'wed', 'meet', 'meet', 'paint', 'paint',
   ]);
+  // Irregular inflections map to their base form before the suffix fold, so
+  // past forms and plural nouns share the stem of the base word.
+  assert.deepEqual(specs.tokenizeMemoryText('bought buys buying sold sells made making'), [
+    'buy', 'buy', 'buy', 'sell', 'sell', 'mak', 'mak',
+  ]);
+  assert.deepEqual(specs.tokenizeMemoryText('children people feet took taken'), [
+    'child', 'person', 'foot', 'tak', 'tak',
+  ]);
+  // Forms that are also common base words keep their own token.
+  assert.deepEqual(specs.tokenizeMemoryText('left felt lives'), ['left', 'felt', 'liv']);
 });
 
 test('tokenizeMemoryText emits single-character terms for CJK scripts', () => {

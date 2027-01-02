@@ -28,7 +28,7 @@ export {
   MEMORY_QA_READER_PROMPTS, MEMORY_QA_READER_PROMPT_NAMES, MEMORY_QA_JUDGE_TEMPLATES,
   isMemoryQaReaderPrompt, normalizeLoCoMoAnswer, loCoMoTokenF1, loCoMoExactMatch,
   scoreLoCoMoAnswer, wilsonInterval, summarizeBinary, pairedExactMcNemar,
-  buildReaderMessages, buildLongMemEvalJudgePrompt, parseJudgeVerdict, memoryQaPromptDigests,
+  buildReaderMessages, buildLongMemEvalJudgePrompt, parseJudgeVerdict, memoryQaPromptDigests, extractLoCoMoAnswer,
 } from './scoring.js';
 export type { LoCoMoScore, PairedTest, LongMemEvalJudgeInput } from './scoring.js';
 export {
