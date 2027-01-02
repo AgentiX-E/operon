@@ -2619,3 +2619,5 @@ not change the product tree.
 **Docs and housekeeping.** `docs/contracts.md` Round 336 note, `docs/architecture.md`, `docs/host-integration.md`, `docs/user-guide.md`, `CHANGELOG.md` and this section record the entry, surface and panel. Zero LLM spend (CNY 0). Not published to npm.
 
 **Verification summary.** `npm run check` passes 5,820 tests (5,817 pass, 3 skipped, 0 fail); `npm run coverage` holds 95% on all four dimensions across 443 source files; `audit-contracts`, `audit-capabilities`, `check-imports` and `check-language` are green.
+
+**CI gate.** Product commit `5c7b6c37745c4e08e6f9ce4dcff3dd5813eb7834`; `ci` (`53265426297`), `user-stories-e2e` (`53265426019`) and `Push on master` (`53265425617`) are green, including the coverage gate over 443 source files and the microglia/cortex linkage jobs. `operon-docs` commit `9104317` records the round; a later docs commit records these gate results. Zero LLM spend (CNY 0).
