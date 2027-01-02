@@ -99,7 +99,7 @@ export interface ShellServer {
 export async function startShellServer(input: {
   gateway: GatewayLike;
   bootSession: string;
-  entries?: (request: ShellEntryRequest) => ShellEntryReply | null;
+  entries?: (request: ShellEntryRequest) => ShellEntryReply | null | Promise<ShellEntryReply | null>;
   /** When set, the page advertises the Learn entry for this agent id. */
   learnAgent?: string;
   /** When set, the page advertises the Improve entry with this payload. */
@@ -112,8 +112,10 @@ export async function startShellServer(input: {
   auditSurface?: boolean;
   /** When true, the page advertises the task-run surface over `/task-runs*` routes. */
   taskRunSurface?: boolean;
+  /** When set, the page advertises the session panel with this default session id. */
+  sessionSurface?: string;
 }): Promise<ShellServer> {
-  const { gateway, bootSession, entries, learnAgent, improve, build, importSurface = true, auditSurface, taskRunSurface } = input;
+  const { gateway, bootSession, entries, learnAgent, improve, build, importSurface = true, auditSurface, taskRunSurface, sessionSurface } = input;
   const requests: RecordedShellRequest[] = [];
   let blocked = false;
   let blockedCount = 0;
@@ -144,7 +146,7 @@ export async function startShellServer(input: {
       res.end(JSON.stringify(result.body));
       return;
     }
-    if (entries && (pathname === '/skills' || pathname.startsWith('/skills/') || pathname.startsWith('/agents/') || pathname === '/runs' || pathname.startsWith('/runs/') || pathname === '/audit/trails' || pathname.startsWith('/audit/trails/') || pathname === '/task-runs' || pathname.startsWith('/task-runs/'))) {
+    if (entries && (pathname === '/skills' || pathname.startsWith('/skills/') || pathname.startsWith('/agents/') || pathname === '/runs' || pathname.startsWith('/runs/') || pathname === '/audit/trails' || pathname.startsWith('/audit/trails/') || pathname === '/task-runs' || pathname.startsWith('/task-runs/') || pathname === '/sessions/turns' || pathname === '/sessions/summary' || pathname === '/sessions/recall')) {
       let body: unknown = null;
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         const chunks: Buffer[] = [];
@@ -152,7 +154,7 @@ export async function startShellServer(input: {
         const raw = Buffer.concat(chunks).toString('utf8');
         body = raw.length > 0 ? (JSON.parse(raw) as unknown) : null;
       }
-      const reply = entries({
+      const reply = await entries({
         method: req.method,
         path: pathname,
         query: Object.fromEntries(url.searchParams),
@@ -222,6 +224,13 @@ export async function startShellServer(input: {
         injected = injected.replace(
           '<meta name="operon-task-runs" content="">',
           '<meta name="operon-task-runs" content="runs">',
+        );
+      }
+      if (sessionSurface !== undefined) {
+        const escaped = sessionSurface.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+        injected = injected.replace(
+          '<meta name="operon-sessions" content="">',
+          `<meta name="operon-sessions" content="${escaped}">`,
         );
       }
       if (build !== undefined) {

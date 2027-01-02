@@ -692,7 +692,8 @@ const required = {
     'OBSERVABILITY_STREAM_SCHEMA', 'OBSERVABILITY_STREAM_EVENTS', 'OBSERVABILITY_STREAM_RESET_REASONS',
     'OBSERVABILITY_STREAM_RETRY_MS', 'OBSERVABILITY_STREAM_HEARTBEAT_MS',
     'OBSERVABILITY_STREAM_POLL_MS_DEFAULT', 'OBSERVABILITY_STREAM_POLL_MS_MAX',
-    'buildObservabilityModel', 'buildObservabilityPanel', 'createObservabilityClient'],
+    'buildObservabilityModel', 'buildObservabilityPanel', 'createObservabilityClient',
+    'SESSION_ENTRY_PATHS', 'createSessionEntry'],
 };
 // RESTBench evaluation harnesses moved to benchmarks/restbench; none of these
 // symbols may reappear on the product export surface.

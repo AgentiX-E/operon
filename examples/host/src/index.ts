@@ -99,6 +99,10 @@ export type {
   TaskRunInput, TaskRunOutcomeRecord, TaskRunStatus, TaskRunStepRecord, TaskRunSurfaceHost,
   TaskRunSurfaceHostOptions, TaskRunSurfaceReply, TaskRunSurfaceRequest, TaskRunUsageRecord,
 } from './task-run-surface.js';
+export { SESSION_SURFACE_PATHS, createSessionSurfaceHost } from './session-surface.js';
+export type {
+  SessionSurfaceHost, SessionSurfaceHostOptions, SessionSurfaceReply, SessionSurfaceRequest,
+} from './session-surface.js';
 export { createBuildSurfaceHost } from './build-surface.js';
 export type {
   BuildDiagnosticRecord, BuildDiagnosticsRecord, BuildGenerationRecord, BuildStepRecord,

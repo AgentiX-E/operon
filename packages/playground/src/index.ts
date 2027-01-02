@@ -15,7 +15,8 @@
 //   Bus:        createSelectionClient, SELECTION_ACTION
 //   Ask:        buildAskPanel, validateAskAnswer, buildAskTree, buildAskView, createAskAnswer, buildAskViewTree
 //   Entries:    createBuildEntry, createLearnEntry, createImportEntry, createImproveEntry,
-//               createAuditEntry, AUDIT_TRACE_STATUSES, createTaskRunEntry, TASK_RUN_STATUSES
+//               createAuditEntry, AUDIT_TRACE_STATUSES, createTaskRunEntry, TASK_RUN_STATUSES,
+//               createSessionEntry, SESSION_ENTRY_PATHS
 //   Observability: normalizeObservability, buildObservabilityModel, buildObservabilityPanel,
 //               createObservabilityClient, normalizeObservabilityAuditPage, normalizeObservabilityAuditExport
 //   Content:    canonical, digest
@@ -62,6 +63,7 @@ export { SELECTION_ACTION, SELECTION_PATH, createSelectionClient } from './bus.j
 export { BUILD_PHASES, BUILD_ACTIONS, actionsFor, createBuildEntry } from './entries/build.js';
 export { AUDIT_TRACE_STATUSES, createAuditEntry } from './entries/audit.js';
 export { TASK_RUN_STATUSES, createTaskRunEntry } from './entries/task-run.js';
+export { SESSION_ENTRY_PATHS, createSessionEntry } from './entries/session.js';
 export { LEARN_REFUSALS, supportLabel, judgeCandidate, createLearnEntry } from './entries/learn.js';
 export {
   INGEST_KINDS, EXTRACTOR_STATUSES, GATE_REFUSALS, IMPORT_BENEFIT_BOUNDARY, summarizeExtractors, createImportEntry,

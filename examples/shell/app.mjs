@@ -35,6 +35,7 @@ import { createImprovePanel } from './improve-panel.mjs';
 import { createBuildPanel } from './build-panel.mjs';
 import { createAuditPanel } from './audit-panel.mjs';
 import { createTaskRunPanel } from './task-run-panel.mjs';
+import { createSessionPanel } from './session-panel.mjs';
 
 const RECONNECT_MS = 400;
 const TYPE_AHEAD_MS = 500;
@@ -236,6 +237,19 @@ async function start() {
     root.append(createTaskRunPanel({
       doc: document,
       transport,
+      reportError: (error, fallback) => renderAlert(error?.code ?? 'E_PLAYGROUND_ENTRY', error?.message ?? fallback),
+    }));
+  }
+
+  // A host that exposes the session surface advertises its default session id
+  // in the page meta; the panel is mounted only then, like the audit surface.
+  const sessionsMeta = document.querySelector('meta[name="operon-sessions"]');
+  const sessionDefault = sessionsMeta === null ? '' : (sessionsMeta.getAttribute('content') ?? '');
+  if (sessionDefault.length > 0) {
+    root.append(createSessionPanel({
+      doc: document,
+      transport,
+      sessionId: sessionDefault,
       reportError: (error, fallback) => renderAlert(error?.code ?? 'E_PLAYGROUND_ENTRY', error?.message ?? fallback),
     }));
   }

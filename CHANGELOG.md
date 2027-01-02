@@ -163,6 +163,35 @@ already merged on `master` and verified by `npm run check`.
   and session wiring on `createBrowserAgentRuntime` (`perceive`, `consult`,
   session context merged into `recall`/`propose`).
 
+## Round 336 — Playground session entry, host session surface and shell panel
+
+- `playground`: Entry 7 `createSessionEntry({ transport, sessionId })` over
+  `/sessions/turns`, `/sessions/summary` and `/sessions/recall` with
+  `SESSION_ENTRY_PATHS`, closed option keys (`E_PLAYGROUND_CONFIG`),
+  `sessionIdProblem` validation (`E_PLAYGROUND_SESSION`) and strict per-call
+  input and reply validation (`E_PLAYGROUND_ENTRY`). Every call names its
+  session explicitly in the body or query — never derived from the opaque
+  transport handle — and `select` clears cached turns/summary/recall.
+- `examples/host`: `createSessionSurfaceHost({ memory? })` and
+  `SESSION_SURFACE_PATHS` project one runtime `createSessionLedger` and one
+  node `createNodeSessionHost` onto the five-key envelope, mapping malformed
+  requests and `E_NODE_SESSION_INPUT` to `E_HOST_INPUT`, node failures to
+  `E_HOST_SESSION_FAILED`, a recall without a memory host to
+  `E_HOST_SESSION_UNWIRED` (after validating the request shape) and unknown
+  routes to 404 `E_HOST_INPUT`.
+- `examples/shell`: `createSessionPanel` loads the advertised default session,
+  renders the ordinal summary and turns, appends turns, recalls memory before
+  the next turn and switches sessions by explicit id; the panel mounts only
+  when `<meta name="operon-sessions">` is non-empty.
+- `playground` test harness: `/sessions/*` proxy routes, async entry replies
+  and meta placeholder replacement for real Chromium shell tests.
+
+### Verification
+
+- `npm run check` runs 5,820 tests (5,817 pass, 3 skipped) and the coverage
+  gate holds 95% on all four dimensions across 443 source files; zero LLM
+  calls.
+
 ## Round 335 — Skill2Skills document and code tools
 
 - `specs`: `operon.skill.rewrite/1` with closed operations

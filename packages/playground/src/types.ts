@@ -7,6 +7,7 @@
 
 import type {
   PLAYGROUND_VIEW_KINDS, REVIEW_DECISIONS, OBSERVABILITY_EXPORT_FORMATS, OBSERVABILITY_STREAM_RESET_REASONS,
+  SessionContext, SessionOrigin, SessionRole, SessionScope, SessionSkillRef, SessionTurn, SessionTurnMeta,
 } from '@agentix-e/operon-specs';
 import type { AskPanel, AskTreeOptions } from './ask.js';
 
@@ -858,4 +859,58 @@ export interface TaskRunEntry {
   listRuns(): Promise<readonly TaskRunSummary[]>;
   submitTask(task: string): Promise<TaskRunReceipt>;
   loadRun(runId: string): Promise<TaskRunDetail>;
+}
+
+// ── Session entry ──────────────────────────────────────────────────────────
+
+export type SessionTurnRecord = SessionTurn;
+
+export interface SessionSummaryRecord {
+  readonly sessionId: string;
+  readonly turns: number;
+  readonly pending: number;
+  readonly nextOrdinal: number;
+  readonly lastDigest: string | null;
+  readonly lastAt: number | null;
+}
+
+export interface SessionRecallRecord {
+  readonly sessionId: string;
+  readonly context: SessionContext;
+  readonly recalled: Readonly<Record<string, unknown>>;
+}
+
+export interface SessionTurnInput {
+  readonly sessionId?: string;
+  readonly role: SessionRole;
+  readonly text: string;
+  readonly origin?: SessionOrigin;
+  readonly skillRef?: SessionSkillRef;
+  readonly meta?: SessionTurnMeta;
+}
+
+export interface SessionRecallInput {
+  readonly sessionId?: string;
+  readonly query: string;
+  readonly scope?: SessionScope;
+  readonly limit?: number;
+  readonly ticket?: Readonly<Record<string, unknown>> | null;
+}
+
+export interface SessionEntryState {
+  /** The session the last completed operation addressed. */
+  readonly sessionId: string;
+  readonly turns: readonly SessionTurnRecord[];
+  readonly summary: SessionSummaryRecord | null;
+  readonly recall: SessionRecallRecord | null;
+}
+
+export interface SessionEntry {
+  /** The session id every call falls back to when it names none. */
+  readonly sessionId: string;
+  getState(): SessionEntryState;
+  appendTurn(input: SessionTurnInput): Promise<SessionTurnRecord>;
+  listTurns(sessionId?: string): Promise<readonly SessionTurnRecord[]>;
+  summary(sessionId?: string): Promise<SessionSummaryRecord>;
+  recall(input: SessionRecallInput): Promise<SessionRecallRecord>;
 }
