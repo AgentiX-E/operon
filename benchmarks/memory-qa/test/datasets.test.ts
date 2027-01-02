@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   MEMORY_QA_SOURCES, conversationEntries, longMemEvalEntries, parseJsonText, parseLocomo,
   parseLongMemEval, selectLoCoMoQa, selectLongMemEvalSubset, sha256Hex, verifySourceBytes,
+  longMemEvalCategoryOf,
 } from '../dist/index.js';
 import type { LoCoMoConversation, LongMemEvalCase } from '../dist/index.js';
 
@@ -499,3 +500,16 @@ test('longMemEvalEntries flattens sessions with dates and chunk suffixes', () =>
 // Keep the async helper referenced so the import stays intentional for future
 // async dataset fetchers without tripping noUnusedLocals.
 void asyncCodeOf;
+
+test('single-session-preference rows parse but stay out of the five scored categories', () => {
+  const cases = parseLongMemEval([
+    { ...LME_ITEM, question_id: 'pref-1', question_type: 'single-session-preference' },
+    { ...LME_ITEM, question_id: 'q-ssu', question_type: 'single-session-user' },
+  ]);
+  const selection = selectLongMemEvalSubset(cases, 0, 0, { singleSessionUser: 5 });
+  assert.equal(selection.available.singleSessionUser, 1);
+  assert.equal(selection.available.multiSession, 0);
+  assert.equal(selection.available.abstention, 0);
+  assert.equal(selection.singleSessionUser.length, 1);
+  assert.equal(longMemEvalCategoryOf(cases[0]!), null);
+});

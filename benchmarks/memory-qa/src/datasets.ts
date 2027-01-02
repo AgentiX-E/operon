@@ -3,9 +3,11 @@
 // LoCoMo (`snap-research/locomo`, MIT) ships `data/locomo10.json` with ten
 // long conversations and 1,986 QA items across five categories. LongMemEval
 // (`xiaowu0162/LongMemEval`, MIT) ships `longmemeval_oracle.json` with 500
-// questions; the calibration subset is `knowledge-update` plus the `_abs`
-// abstention questions. Both files are pinned by byte length and SHA-256 so a
-// reported number can be traced to the exact bytes it was measured on.
+// questions; the calibration subset is the five question categories plus the
+// `_abs` abstention questions (`single-session-preference` rows are accepted
+// by the parser but stay out of the scored subsets). Both files are pinned by
+// byte length and SHA-256 so a reported number can be traced to the exact
+// bytes it was measured on.
 
 import { createHash } from 'node:crypto';
 import { MEMORY_QA_ERRORS, MemoryQaError } from './types.js';
@@ -23,6 +25,11 @@ export const LONGMEMEVAL_CATEGORIES: readonly LongMemEvalCategory[] = Object.fre
 ]);
 
 const LONGMEMEVAL_CATEGORY_SET = new Set<string>(LONGMEMEVAL_CATEGORIES);
+// The public oracle also carries `single-session-preference` items. They are
+// valid dataset rows but stay outside the five scored categories and outside
+// the abstention subset, so parsing accepts them and selection skips them.
+export const LONGMEMEVAL_PREFERENCE_CATEGORY = 'single-session-preference';
+const LONGMEMEVAL_ACCEPTED_TYPES = new Set<string>([...LONGMEMEVAL_CATEGORIES, LONGMEMEVAL_PREFERENCE_CATEGORY]);
 
 export interface MemoryQaSource {
   readonly url: string;
@@ -227,9 +234,9 @@ export function parseLongMemEval(raw: unknown): readonly LongMemEvalCase[] {
     if (!isRecord(entry)) throw datasetError(`${label} must be an object`);
     const id = nonEmptyString(entry.question_id, `${label}.question_id`);
     const questionType = nonEmptyString(entry.question_type, `${label}.question_type`);
-    if (!LONGMEMEVAL_CATEGORY_SET.has(questionType)) {
+    if (!LONGMEMEVAL_ACCEPTED_TYPES.has(questionType)) {
       throw datasetError(
-        `${label}.question_type must be one of ${LONGMEMEVAL_CATEGORIES.join(', ')}`,
+        `${label}.question_type must be one of ${[...LONGMEMEVAL_ACCEPTED_TYPES].join(', ')}`,
       );
     }
     const question = nonEmptyString(entry.question, `${label}.question`);
@@ -401,9 +408,14 @@ export interface LongMemEvalSelection {
   }>;
 }
 
-/** Classify a non-abstention case into one of the five LongMemEval categories. */
+/**
+ * Classify a non-abstention case into one of the five LongMemEval categories.
+ * `single-session-preference` rows parse but belong to no scored category and
+ * return null; any other unknown type is refused.
+ */
 export function longMemEvalCategoryOf(item: LongMemEvalCase): LongMemEvalCategory | null {
   if (item.abstention) return null;
+  if (item.questionType === LONGMEMEVAL_PREFERENCE_CATEGORY) return null;
   if (!LONGMEMEVAL_CATEGORY_SET.has(item.questionType)) {
     throw inputError(`LongMemEval question_type ${item.questionType} is not one of the five categories`);
   }
@@ -469,7 +481,8 @@ export function selectLongMemEvalSubset(
       absAll.push(item);
       continue;
     }
-    const category = longMemEvalCategoryOf(item) as LongMemEvalCategory;
+    const category = longMemEvalCategoryOf(item);
+    if (category === null) continue;
     buckets[LONGMEMEVAL_CATEGORY_KEY_BY_TYPE[category]].push(item);
   }
   const sliced = (key: LongMemEvalCategoryKey): readonly LongMemEvalCase[] =>
