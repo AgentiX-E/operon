@@ -1,9 +1,26 @@
 {
   "schema": "operon.e2e.registry/1",
-  "layers": ["L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7"],
+  "layers": [
+    "L0",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L5",
+    "L6",
+    "L7"
+  ],
   "requiredFeatures": [
-    "contracts", "engines", "assembly", "env-store", "http", "skills-plane",
-    "binary", "browser", "host", "benchmarks"
+    "contracts",
+    "engines",
+    "assembly",
+    "env-store",
+    "http",
+    "skills-plane",
+    "binary",
+    "browser",
+    "host",
+    "benchmarks"
   ],
   "protocols": [
     {
@@ -11,7 +28,14 @@
       "protocol": "proactive-window-decisions",
       "script": "benchmarks/proactive/run.mjs",
       "needsNetwork": false,
-      "cases": ["speak.open-loop-ready", "declined.low-confidence", "declined.no-overlap", "declined.missing-marker", "speak.control-value-overlap", "declined.visibility-hidden"],
+      "cases": [
+        "speak.open-loop-ready",
+        "declined.low-confidence",
+        "declined.no-overlap",
+        "declined.missing-marker",
+        "speak.control-value-overlap",
+        "declined.visibility-hidden"
+      ],
       "evidence": "benchmarks/evidence/proactive-window-decisions-20270102.json"
     },
     {
@@ -19,7 +43,13 @@
       "protocol": "resource2skill-gates",
       "script": "benchmarks/resource2skill/run.mjs",
       "needsNetwork": false,
-      "cases": ["article.import", "repository.import", "video.import", "article.empty-source", "article.unknown-kind"],
+      "cases": [
+        "article.import",
+        "repository.import",
+        "video.import",
+        "article.empty-source",
+        "article.unknown-kind"
+      ],
       "evidence": "benchmarks/evidence/resource2skill-gates-20270102.json"
     },
     {
@@ -27,7 +57,14 @@
       "protocol": "skill2skills-lint-and-edit",
       "script": "benchmarks/skill2skills/run.mjs",
       "needsNetwork": false,
-      "cases": ["validate.clean", "validate.missing-frontmatter", "validate.missing-steps", "optimize.trailing-blank-lines", "optimize.clean-noop", "extend.add-verification-step"],
+      "cases": [
+        "validate.clean",
+        "validate.missing-frontmatter",
+        "validate.missing-steps",
+        "optimize.trailing-blank-lines",
+        "optimize.clean-noop",
+        "extend.add-verification-step"
+      ],
       "evidence": "benchmarks/evidence/skill2skills-lint-and-edit-20270102.json"
     },
     {
@@ -35,7 +72,14 @@
       "protocol": "session-memory-adapters",
       "script": "benchmarks/session-memory/run.mjs",
       "needsNetwork": false,
-      "cases": ["locomo.adapter", "longmemeval.adapter", "memoryagentbench.adapter", "score.exact-match", "score.token-f1", "session.two-turn-recall"],
+      "cases": [
+        "locomo.adapter",
+        "longmemeval.adapter",
+        "memoryagentbench.adapter",
+        "score.exact-match",
+        "score.token-f1",
+        "session.two-turn-recall"
+      ],
       "evidence": "benchmarks/evidence/session-memory-adapters-20270102.json"
     },
     {
@@ -43,30 +87,151 @@
       "protocol": "model-release-dry-run",
       "script": "benchmarks/model-release/run.mjs",
       "needsNetwork": false,
-      "cases": ["descriptor.load", "descriptor.dry-run", "cache.verify-miss", "cache.verify-hit", "cache.tamper-detected", "proxy.serves-whitelisted", "proxy.refuses-unknown", "workflow.release-present"],
+      "cases": [
+        "descriptor.load",
+        "descriptor.dry-run",
+        "cache.verify-miss",
+        "cache.verify-hit",
+        "cache.tamper-detected",
+        "proxy.serves-whitelisted",
+        "proxy.refuses-unknown",
+        "workflow.release-present"
+      ],
       "evidence": "benchmarks/evidence/model-release-dry-run-20270102.json"
     }
   ],
   "entries": [
-    {
-      "id": "l0.contracts.package-policy",
-      "feature": "contracts",
-      "layer": "L0",
-      "entry": "packages/specs/test/package-detect.test.ts",
-      "command": "node --test packages/specs/test/package-detect.test.ts",
-      "datasets": ["specs package policy fixtures"],
-      "asserts": ["closed policy normalization", "package detection diagnostics", "adapter id vocabulary"],
-      "gates": ["npm run check"]
-    },
     {
       "id": "l0.contracts.model-descriptor",
       "feature": "contracts",
       "layer": "L0",
       "entry": "packages/specs/test/model-descriptor.test.ts",
       "command": "node --test packages/specs/test/model-descriptor.test.ts",
-      "datasets": ["operon.model.descriptor/1 fixtures"],
-      "asserts": ["descriptor normalizer limits", "closed runtime capability fields"],
-      "gates": ["npm run check"]
+      "datasets": [
+        "operon.model.descriptor/1 fixtures"
+      ],
+      "asserts": [
+        "descriptor normalizer limits",
+        "closed runtime capability fields"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T1",
+        "T5"
+      ]
+    },
+    {
+      "id": "l0.contracts.model-select",
+      "feature": "contracts",
+      "layer": "L0",
+      "entry": "packages/specs/test/model-select.test.ts",
+      "command": "node --test packages/specs/test/model-select.test.ts",
+      "datasets": [
+        "model selection fixtures"
+      ],
+      "asserts": [
+        "request validation",
+        "plan validation",
+        "fallback fields"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T1",
+        "T9"
+      ]
+    },
+    {
+      "id": "l0.contracts.package-policy",
+      "feature": "contracts",
+      "layer": "L0",
+      "entry": "packages/specs/test/package-detect.test.ts",
+      "command": "node --test packages/specs/test/package-detect.test.ts",
+      "datasets": [
+        "specs package policy fixtures"
+      ],
+      "asserts": [
+        "closed policy normalization",
+        "package detection diagnostics",
+        "adapter id vocabulary"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T1",
+        "T13"
+      ]
+    },
+    {
+      "id": "l0.contracts.perception",
+      "feature": "contracts",
+      "layer": "L0",
+      "entry": "packages/specs/test/perception.test.ts",
+      "command": "node --test packages/specs/test/perception.test.ts",
+      "datasets": [
+        "perception envelope fixtures"
+      ],
+      "asserts": [
+        "envelope normalization",
+        "visibility closed set",
+        "truncation and digest stability"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T1",
+        "T2"
+      ]
+    },
+    {
+      "id": "l0.contracts.session-turn",
+      "feature": "contracts",
+      "layer": "L0",
+      "entry": "packages/specs/test/session-turn.test.ts",
+      "command": "node --test packages/specs/test/session-turn.test.ts",
+      "datasets": [
+        "session turn fixtures"
+      ],
+      "asserts": [
+        "turn normalization",
+        "ordinal monotonicity",
+        "digest stability",
+        "credential-shaped id refusal"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T1",
+        "T10"
+      ]
+    },
+    {
+      "id": "l0.contracts.skill-distill",
+      "feature": "contracts",
+      "layer": "L0",
+      "entry": "packages/specs/test/skill-distill.test.ts",
+      "command": "node --test packages/specs/test/skill-distill.test.ts",
+      "datasets": [
+        "distill candidate fixtures"
+      ],
+      "asserts": [
+        "candidate normalization",
+        "provenance",
+        "modality agreement"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T1",
+        "T7"
+      ]
     },
     {
       "id": "l0.contracts.skill-rewrite",
@@ -74,29 +239,191 @@
       "layer": "L0",
       "entry": "packages/specs/test/skill-rewrite.test.ts",
       "command": "node --test packages/specs/test/skill-rewrite.test.ts",
-      "datasets": ["operon.skill.rewrite/1 fixtures"],
-      "asserts": ["rewrite plan and result normalization", "document diagnostics vocabulary"],
-      "gates": ["npm run check"]
+      "datasets": [
+        "operon.skill.rewrite/1 fixtures"
+      ],
+      "asserts": [
+        "rewrite plan and result normalization",
+        "document diagnostics vocabulary"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T1",
+        "T8"
+      ]
     },
     {
-      "id": "l1.engines.skill2skills",
-      "feature": "engines",
-      "layer": "L1",
-      "entry": "packages/runtime/test/skills/skill2skills.test.ts",
-      "command": "node --test packages/runtime/test/skills/skill2skills.test.ts",
-      "datasets": ["operon.skill.document/1 fixtures"],
-      "asserts": ["validate/optimize/extend operations", "deterministic rewriter behaviour"],
-      "gates": ["npm run coverage"]
+      "id": "l0.contracts.vision-text",
+      "feature": "contracts",
+      "layer": "L0",
+      "entry": "packages/specs/test/vision-text.test.ts",
+      "command": "node --test packages/specs/test/vision-text.test.ts",
+      "datasets": [
+        "vision text fixtures"
+      ],
+      "asserts": [
+        "capability closed set",
+        "request mapping",
+        "annotation normalization"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T1",
+        "T4"
+      ]
     },
     {
-      "id": "l1.engines.session-ledger",
+      "id": "l1.engines.browser-perception",
       "feature": "engines",
       "layer": "L1",
-      "entry": "packages/runtime/test/agent/session.test.ts",
-      "command": "node --test packages/runtime/test/agent/session.test.ts",
-      "datasets": ["session ledger sequences"],
-      "asserts": ["ordered ordinals", "recallContext before next turn"],
-      "gates": ["npm run coverage"]
+      "entry": "packages/browser/test/perception.test.ts",
+      "command": "node --test packages/browser/test/perception.test.ts",
+      "datasets": [
+        "DOM snapshot fixtures"
+      ],
+      "asserts": [
+        "line diff",
+        "dHash threshold",
+        "quiet tick suppression"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T2"
+      ]
+    },
+    {
+      "id": "l1.engines.browser-proactive-session",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/browser/test/agent-proactive.test.ts",
+      "command": "node --test packages/browser/test/agent-proactive.test.ts",
+      "datasets": [
+        "browser proactive fixtures"
+      ],
+      "asserts": [
+        "proactive default null",
+        "consult behavior",
+        "session context on recall/propose",
+        "tick history"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T2",
+        "T10"
+      ]
+    },
+    {
+      "id": "l1.engines.browser-vision",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/browser/test/vision.test.ts",
+      "command": "node --test packages/browser/test/vision.test.ts",
+      "datasets": [
+        "browser vision fixtures"
+      ],
+      "asserts": [
+        "switch parsing",
+        "four degraded observations",
+        "zero loader calls when off"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T4"
+      ]
+    },
+    {
+      "id": "l1.engines.container-provider",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/runtime/test/sandbox/container-provider.test.ts",
+      "command": "node --test packages/runtime/test/sandbox/container-provider.test.ts",
+      "datasets": [
+        "container engine fixtures"
+      ],
+      "asserts": [
+        "HostConfig mounts and isolation",
+        "cleanup",
+        "exit code mapping"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T15"
+      ]
+    },
+    {
+      "id": "l1.engines.model-downloader",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/browser/test/model-downloader.test.ts",
+      "command": "node --test packages/browser/test/model-downloader.test.ts",
+      "datasets": [
+        "model descriptor fixtures"
+      ],
+      "asserts": [
+        "byte and SHA checks",
+        "cache hit zero requests",
+        "path traversal refusal"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T5"
+      ]
+    },
+    {
+      "id": "l1.engines.model-selector",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/runtime/test/skills/model-selector.test.ts",
+      "command": "node --test packages/runtime/test/skills/model-selector.test.ts",
+      "datasets": [
+        "30 selection scenarios"
+      ],
+      "asserts": [
+        "hard filtering",
+        "cache",
+        "three advisor fallbacks"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T9"
+      ]
+    },
+    {
+      "id": "l1.engines.ows-env",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/runtime/test/workflow/ows-process-env.test.ts",
+      "command": "node --test packages/runtime/test/workflow/ows-process-env.test.ts",
+      "datasets": [
+        "OWS environment fixtures"
+      ],
+      "asserts": [
+        "host secrets excluded",
+        "temporary HOME/TMPDIR",
+        "read-only volume validation"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T15"
+      ]
     },
     {
       "id": "l1.engines.proactive",
@@ -104,29 +431,270 @@
       "layer": "L1",
       "entry": "packages/runtime/test/agent/proactive.test.ts",
       "command": "node --test packages/runtime/test/agent/proactive.test.ts",
-      "datasets": ["operon.proactive.request/1 fixtures"],
-      "asserts": ["decision normalization", "window status vocabulary"],
-      "gates": ["npm run coverage"]
+      "datasets": [
+        "operon.proactive.request/1 fixtures"
+      ],
+      "asserts": [
+        "decision normalization",
+        "window status vocabulary"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T2"
+      ]
+    },
+    {
+      "id": "l1.engines.proactive-skills",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/runtime/test/skills/proactive-skills.test.ts",
+      "command": "node --test packages/runtime/test/skills/proactive-skills.test.ts",
+      "datasets": [
+        "skill steward fixtures"
+      ],
+      "asserts": [
+        "switch matrix",
+        "zero search when off",
+        "threshold and cooldown",
+        "census"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T6"
+      ]
+    },
+    {
+      "id": "l1.engines.resource-acceptance",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/runtime/test/skills/resource-acceptance.test.ts",
+      "command": "node --test packages/runtime/test/skills/resource-acceptance.test.ts",
+      "datasets": [
+        "acceptance gate fixtures"
+      ],
+      "asserts": [
+        "five gates in fixed order",
+        "refusal codes",
+        "executability downgrade"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T7"
+      ]
+    },
+    {
+      "id": "l1.engines.resource-distill",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/runtime/test/skills/resource-distill.test.ts",
+      "command": "node --test packages/runtime/test/skills/resource-distill.test.ts",
+      "datasets": [
+        "distill fixtures"
+      ],
+      "asserts": [
+        "four stages",
+        "deterministic replay",
+        "timeout and malformed output refusal"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T7"
+      ]
+    },
+    {
+      "id": "l1.engines.resource-evidence",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/runtime/test/skills/resource-evidence.test.ts",
+      "command": "node --test packages/runtime/test/skills/resource-evidence.test.ts",
+      "datasets": [
+        "resource evidence fixtures"
+      ],
+      "asserts": [
+        "five resource kinds",
+        "invalid input refusal"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T7"
+      ]
+    },
+    {
+      "id": "l1.engines.resource-package",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/runtime/test/skills/resource-package.test.ts",
+      "command": "node --test packages/runtime/test/skills/resource-package.test.ts",
+      "datasets": [
+        "resource package fixtures"
+      ],
+      "asserts": [
+        "wiki package structure",
+        "extras mapping"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T7"
+      ]
+    },
+    {
+      "id": "l1.engines.sandbox-env-binding",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/runtime/test/sandbox/env-binding.test.ts",
+      "command": "node --test packages/runtime/test/sandbox/env-binding.test.ts",
+      "datasets": [
+        "sandbox binding fixtures"
+      ],
+      "asserts": [
+        "resolver refusal",
+        "skill digest mismatch",
+        "PATH order",
+        "exec confinement"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T15"
+      ]
+    },
+    {
+      "id": "l1.engines.sandbox-request-env",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/runtime/test/sandbox/request-env.test.ts",
+      "command": "node --test packages/runtime/test/sandbox/request-env.test.ts",
+      "datasets": [
+        "sandbox request fixtures"
+      ],
+      "asserts": [
+        "12 field closed set",
+        "environment key validation"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T15"
+      ]
+    },
+    {
+      "id": "l1.engines.session-ledger",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/runtime/test/agent/session.test.ts",
+      "command": "node --test packages/runtime/test/agent/session.test.ts",
+      "datasets": [
+        "session ledger sequences"
+      ],
+      "asserts": [
+        "ordered ordinals",
+        "recallContext before next turn"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T2",
+        "T10"
+      ]
+    },
+    {
+      "id": "l1.engines.skill2skills",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/runtime/test/skills/skill2skills.test.ts",
+      "command": "node --test packages/runtime/test/skills/skill2skills.test.ts",
+      "datasets": [
+        "operon.skill.document/1 fixtures"
+      ],
+      "asserts": [
+        "validate/optimize/extend operations",
+        "deterministic rewriter behaviour"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T8"
+      ]
     },
     {
       "id": "l1.engines.vision",
       "feature": "engines",
       "layer": "L1",
-      "entry": "packages/specs/test/skill-distill.test.ts",
-      "command": "node --test packages/specs/test/skill-distill.test.ts",
-      "datasets": ["operon.skill.distill/1 fixtures"],
-      "asserts": ["distill candidate normalization", "evidence schema closure"],
-      "gates": ["npm run check"]
+      "entry": "packages/runtime/test/skills/visual.test.ts",
+      "command": "node --test packages/runtime/test/skills/visual.test.ts",
+      "datasets": [
+        "visual frame fixtures"
+      ],
+      "asserts": [
+        "visual resource dedup",
+        "empty input refusal",
+        "gates 4/4 and dispatch top-1"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T4"
+      ]
     },
     {
-      "id": "l2.assembly.skill-import",
+      "id": "l1.engines.vision-provider",
+      "feature": "engines",
+      "layer": "L1",
+      "entry": "packages/browser/test/vision-provider.test.ts",
+      "command": "node --test packages/browser/test/vision-provider.test.ts",
+      "datasets": [
+        "Florence-2 annotation fixtures"
+      ],
+      "asserts": [
+        "contract matrix",
+        "registry duplicate refusal",
+        "request mapping",
+        "multi-frame merge"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T4"
+      ]
+    },
+    {
+      "id": "l2.assembly.distill-provider",
       "feature": "assembly",
       "layer": "L2",
-      "entry": "packages/node/test/assembly-skill-import.test.ts",
-      "command": "node --test packages/node/test/assembly-skill-import.test.ts",
-      "datasets": ["nine-stage import directory fixtures"],
-      "asserts": ["nine import stages", "digest stability"],
-      "gates": ["npm run coverage"]
+      "entry": "packages/node/test/assembly-distill-provider.test.ts",
+      "command": "node --test packages/node/test/assembly-distill-provider.test.ts",
+      "datasets": [
+        "OpenAI-compatible distill fixtures"
+      ],
+      "asserts": [
+        "multimodal payload",
+        "truncated output refusal",
+        "redacted errors"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T7"
+      ]
     },
     {
       "id": "l2.assembly.external-import",
@@ -134,19 +702,60 @@
       "layer": "L2",
       "entry": "packages/node/test/assembly-external-skill-import.test.ts",
       "command": "node --test packages/node/test/assembly-external-skill-import.test.ts",
-      "datasets": ["external skill directory fixtures"],
-      "asserts": ["install stage materializes environment only when declarations exist", "environment null for dependency-free skills"],
-      "gates": ["npm run coverage"]
+      "datasets": [
+        "external skill directory fixtures"
+      ],
+      "asserts": [
+        "install stage materializes environment only when declarations exist",
+        "environment null for dependency-free skills"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T14"
+      ]
     },
     {
-      "id": "l2.env-store.materialize",
-      "feature": "env-store",
+      "id": "l2.assembly.model-advisor",
+      "feature": "assembly",
       "layer": "L2",
-      "entry": "packages/node/test/env-store.test.ts",
-      "command": "node --test packages/node/test/env-store.test.ts",
-      "datasets": ["environment repository fixtures"],
-      "asserts": ["key stability and sensitivity", "cache hit zero spawns", "manifest tamper detection", "gc keep and grace"],
-      "gates": ["npm run coverage"]
+      "entry": "packages/node/test/assembly-model-advisor.test.ts",
+      "command": "node --test packages/node/test/assembly-model-advisor.test.ts",
+      "datasets": [
+        "model advisor fixtures"
+      ],
+      "asserts": [
+        "gateway roundtrip",
+        "timeout fallback",
+        "truncated output refusal"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T9"
+      ]
+    },
+    {
+      "id": "l2.assembly.model-selection",
+      "feature": "assembly",
+      "layer": "L2",
+      "entry": "packages/node/test/assembly-model-selection.test.ts",
+      "command": "node --test packages/node/test/assembly-model-selection.test.ts",
+      "datasets": [
+        "model selection wiring fixtures"
+      ],
+      "asserts": [
+        "selector wiring",
+        "default path field equality"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T9"
+      ]
     },
     {
       "id": "l2.assembly.package-adapters",
@@ -154,9 +763,150 @@
       "layer": "L2",
       "entry": "packages/node/test/assembly-package-adapters.test.ts",
       "command": "node --test packages/node/test/assembly-package-adapters.test.ts",
-      "datasets": ["package adapter command fixtures"],
-      "asserts": ["strict policy planner commands", "offline and wheelhouse flags"],
-      "gates": ["npm run coverage"]
+      "datasets": [
+        "package adapter command fixtures"
+      ],
+      "asserts": [
+        "strict policy planner commands",
+        "offline and wheelhouse flags"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T13"
+      ]
+    },
+    {
+      "id": "l2.assembly.package-plane",
+      "feature": "assembly",
+      "layer": "L2",
+      "entry": "packages/node/test/assembly-package-git.test.ts",
+      "command": "node --test packages/node/test/assembly-package-git.test.ts",
+      "datasets": [
+        "package plane fixtures"
+      ],
+      "asserts": [
+        "strict materialization",
+        "unlocked refusal",
+        "lock drift",
+        "SBOM parity"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T13",
+        "T14"
+      ]
+    },
+    {
+      "id": "l2.assembly.playground-session",
+      "feature": "assembly",
+      "layer": "L2",
+      "entry": "packages/playground/test/session.test.ts",
+      "command": "node --test packages/playground/test/session.test.ts",
+      "datasets": [
+        "playground session fixtures"
+      ],
+      "asserts": [
+        "session entry validation",
+        "appendTurn",
+        "recall context",
+        "summary"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T10"
+      ]
+    },
+    {
+      "id": "l2.assembly.proactive-authority",
+      "feature": "assembly",
+      "layer": "L2",
+      "entry": "packages/node/test/proactive-authority.test.ts",
+      "command": "node --test packages/node/test/proactive-authority.test.ts",
+      "datasets": [
+        "proactive authority fixtures"
+      ],
+      "asserts": [
+        "CAS monotonicity",
+        "stale refusal",
+        "opId replay",
+        "single winner"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T3"
+      ]
+    },
+    {
+      "id": "l2.assembly.resource2skill",
+      "feature": "assembly",
+      "layer": "L2",
+      "entry": "packages/node/test/assembly-resource2skill.test.ts",
+      "command": "node --test packages/node/test/assembly-resource2skill.test.ts",
+      "datasets": [
+        "Resource2Skill fixtures"
+      ],
+      "asserts": [
+        "13 stage import",
+        "dedup",
+        "approval and lift",
+        "API resource parity"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T7"
+      ]
+    },
+    {
+      "id": "l2.assembly.skill-import",
+      "feature": "assembly",
+      "layer": "L2",
+      "entry": "packages/node/test/assembly-skill-import.test.ts",
+      "command": "node --test packages/node/test/assembly-skill-import.test.ts",
+      "datasets": [
+        "nine-stage import directory fixtures"
+      ],
+      "asserts": [
+        "nine import stages",
+        "digest stability"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T11"
+      ]
+    },
+    {
+      "id": "l2.assembly.skill2skills",
+      "feature": "assembly",
+      "layer": "L2",
+      "entry": "packages/node/test/assembly-skill2skills.test.ts",
+      "command": "node --test packages/node/test/assembly-skill2skills.test.ts",
+      "datasets": [
+        "Skill2Skills fixtures"
+      ],
+      "asserts": [
+        "nine stage import",
+        "extras materialization",
+        "path refusal",
+        "temp cleanup"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T8"
+      ]
     },
     {
       "id": "l2.assembly.skills-plane",
@@ -164,9 +914,64 @@
       "layer": "L2",
       "entry": "packages/node/test/skills-plane.test.ts",
       "command": "node --test packages/node/test/skills-plane.test.ts",
-      "datasets": ["node skills plane fixtures"],
-      "asserts": ["closed options and defaults", "eleven plane faces", "fromEnv configuration matrix"],
-      "gates": ["npm run coverage"]
+      "datasets": [
+        "node skills plane fixtures"
+      ],
+      "asserts": [
+        "closed options and defaults",
+        "eleven plane faces",
+        "fromEnv configuration matrix"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T11"
+      ]
+    },
+    {
+      "id": "l2.assembly.vision-provider",
+      "feature": "assembly",
+      "layer": "L2",
+      "entry": "packages/node/test/assembly-vision-provider.test.ts",
+      "command": "node --test packages/node/test/assembly-vision-provider.test.ts",
+      "datasets": [
+        "OpenAI-compatible vision fixtures"
+      ],
+      "asserts": [
+        "auth header",
+        "image payload",
+        "timeout",
+        "redacted errors"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T4"
+      ]
+    },
+    {
+      "id": "l2.env-store.materialize",
+      "feature": "env-store",
+      "layer": "L2",
+      "entry": "packages/node/test/env-store.test.ts",
+      "command": "node --test packages/node/test/env-store.test.ts",
+      "datasets": [
+        "environment repository fixtures"
+      ],
+      "asserts": [
+        "key stability and sensitivity",
+        "cache hit zero spawns",
+        "manifest tamper detection",
+        "gc keep and grace"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T14"
+      ]
     },
     {
       "id": "l3.http.core",
@@ -174,29 +979,21 @@
       "layer": "L3",
       "entry": "packages/node/test/http.test.ts",
       "command": "node --test packages/node/test/http.test.ts",
-      "datasets": ["loopback node server requests"],
-      "asserts": ["22 route table", "400/404/405 status mapping"],
-      "gates": ["npm run check"]
-    },
-    {
-      "id": "l3.http.skills",
-      "feature": "http",
-      "layer": "L3",
-      "entry": "packages/node/test/skills-http.test.ts",
-      "command": "node --test packages/node/test/skills-http.test.ts",
-      "datasets": ["skills HTTP request fixtures"],
-      "asserts": ["eleven skills routes", "501/405/400/502 ordering", "serve half configuration exit 2"],
-      "gates": ["npm run coverage"]
-    },
-    {
-      "id": "l3.http.skills-env",
-      "feature": "skills-plane",
-      "layer": "L3",
-      "entry": "packages/node/test/skills-env-http.test.ts",
-      "command": "node --test packages/node/test/skills-env-http.test.ts",
-      "datasets": ["environment HTTP fixtures"],
-      "asserts": ["three env routes", "outside-root 400", "unwired 501 E_NODE_CONFIG", "store failure 502"],
-      "gates": ["npm run coverage"]
+      "datasets": [
+        "loopback node server requests"
+      ],
+      "asserts": [
+        "22 route table",
+        "400/404/405 status mapping"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T3",
+        "T10",
+        "T11"
+      ]
     },
     {
       "id": "l3.http.models",
@@ -204,9 +1001,20 @@
       "layer": "L3",
       "entry": "packages/node/test/model-proxy.test.ts",
       "command": "node --test packages/node/test/model-proxy.test.ts",
-      "datasets": ["descriptor proxy fixtures"],
-      "asserts": ["immutable headers", "304 revalidation", "unknown asset 404"],
-      "gates": ["npm run coverage"]
+      "datasets": [
+        "descriptor proxy fixtures"
+      ],
+      "asserts": [
+        "immutable headers",
+        "304 revalidation",
+        "unknown asset 404"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T5"
+      ]
     },
     {
       "id": "l3.http.proactive",
@@ -214,9 +1022,20 @@
       "layer": "L3",
       "entry": "packages/node/test/http-proactive.test.ts",
       "command": "node --test packages/node/test/http-proactive.test.ts",
-      "datasets": ["proactive HTTP fixtures"],
-      "asserts": ["consult and spoken routes", "replay and error mapping"],
-      "gates": ["npm run coverage"]
+      "datasets": [
+        "proactive HTTP fixtures"
+      ],
+      "asserts": [
+        "proactive consult and spoken routes",
+        "error mapping",
+        "authority replay"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T3"
+      ]
     },
     {
       "id": "l3.http.session",
@@ -224,9 +1043,65 @@
       "layer": "L3",
       "entry": "packages/node/test/http-session.test.ts",
       "command": "node --test packages/node/test/http-session.test.ts",
-      "datasets": ["session HTTP fixtures"],
-      "asserts": ["turn recall summary routes", "session input errors"],
-      "gates": ["npm run coverage"]
+      "datasets": [
+        "session HTTP fixtures"
+      ],
+      "asserts": [
+        "turn/recall/summary routes",
+        "400/405/501/502 error mapping",
+        "session context propagation"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T10"
+      ]
+    },
+    {
+      "id": "l3.http.skills",
+      "feature": "http",
+      "layer": "L3",
+      "entry": "packages/node/test/skills-http.test.ts",
+      "command": "node --test packages/node/test/skills-http.test.ts",
+      "datasets": [
+        "skills HTTP request fixtures"
+      ],
+      "asserts": [
+        "eleven skills routes",
+        "501/405/400/502 ordering",
+        "serve half configuration exit 2"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T4",
+        "T8",
+        "T11"
+      ]
+    },
+    {
+      "id": "l3.http.skills-env",
+      "feature": "skills-plane",
+      "layer": "L3",
+      "entry": "packages/node/test/skills-env-http.test.ts",
+      "command": "node --test packages/node/test/skills-env-http.test.ts",
+      "datasets": [
+        "environment HTTP fixtures"
+      ],
+      "asserts": [
+        "three env routes",
+        "outside-root 400",
+        "unwired 501 E_NODE_CONFIG",
+        "store failure 502"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T14"
+      ]
     },
     {
       "id": "l4.binary.jobs",
@@ -234,19 +1109,20 @@
       "layer": "L4",
       "entry": "packages/node/test/bin.test.ts",
       "command": "node --test packages/node/test/bin.test.ts",
-      "datasets": ["operon-node job envelopes"],
-      "asserts": ["baseline job ops", "exit code contract"],
-      "gates": ["npm run coverage"]
-    },
-    {
-      "id": "l4.binary.skills-jobs",
-      "feature": "binary",
-      "layer": "L4",
-      "entry": "packages/node/test/skills-http.test.ts",
-      "command": "node --test packages/node/test/skills-http.test.ts",
-      "datasets": ["skills job envelopes"],
-      "asserts": ["fifteen job operations", "named refusal exit 1"],
-      "gates": ["npm run coverage"]
+      "datasets": [
+        "operon-node job envelopes"
+      ],
+      "asserts": [
+        "baseline job ops",
+        "exit code contract"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T11",
+        "T14"
+      ]
     },
     {
       "id": "l4.binary.models-cli",
@@ -254,9 +1130,19 @@
       "layer": "L4",
       "entry": "packages/node/test/models-cli.test.ts",
       "command": "node --test packages/node/test/models-cli.test.ts",
-      "datasets": ["models CLI descriptors"],
-      "asserts": ["list verify setup commands", "exit code mapping"],
-      "gates": ["npm run coverage"]
+      "datasets": [
+        "models CLI descriptors"
+      ],
+      "asserts": [
+        "list verify setup commands",
+        "exit code mapping"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T5"
+      ]
     },
     {
       "id": "l4.binary.serve",
@@ -264,9 +1150,41 @@
       "layer": "L4",
       "entry": "packages/node/test/serve.test.ts",
       "command": "node --test packages/node/test/serve.test.ts",
-      "datasets": ["serve process lifecycle"],
-      "asserts": ["readiness line", "SIGTERM bounded exit"],
-      "gates": ["npm run coverage"]
+      "datasets": [
+        "serve process lifecycle"
+      ],
+      "asserts": [
+        "readiness line",
+        "SIGTERM bounded exit"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T11",
+        "T14"
+      ]
+    },
+    {
+      "id": "l4.binary.skills-jobs",
+      "feature": "binary",
+      "layer": "L4",
+      "entry": "packages/node/test/skills-http.test.ts",
+      "command": "node --test packages/node/test/skills-http.test.ts",
+      "datasets": [
+        "skills job envelopes"
+      ],
+      "asserts": [
+        "fifteen job operations",
+        "named refusal exit 1"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T11",
+        "T14"
+      ]
     },
     {
       "id": "l5.browser.host",
@@ -274,29 +1192,42 @@
       "layer": "L5",
       "entry": "examples/host/test/user-stories-browser-host-e2e.test.ts",
       "command": "node --test examples/host/test/user-stories-browser-host-e2e.test.ts",
-      "datasets": ["local control page fixtures"],
-      "asserts": ["browser host cross-origin envelope", "playwright local page flow"],
-      "gates": ["npm run coverage"]
+      "datasets": [
+        "local control page fixtures"
+      ],
+      "asserts": [
+        "browser host cross-origin envelope",
+        "playwright local page flow"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T2",
+        "T10",
+        "T12"
+      ]
     },
     {
-      "id": "l6.host.servers",
-      "feature": "host",
-      "layer": "L6",
-      "entry": "examples/host/test/user-stories-host-servers-e2e.test.ts",
-      "command": "node --test examples/host/test/user-stories-host-servers-e2e.test.ts",
-      "datasets": ["host server E2E fixtures"],
-      "asserts": ["22 route surface", "host server composition"],
-      "gates": ["npm run coverage"]
-    },
-    {
-      "id": "l6.host.proactive",
-      "feature": "host",
-      "layer": "L6",
-      "entry": "examples/host/test/proactive-host-e2e.test.ts",
-      "command": "node --test examples/host/test/proactive-host-e2e.test.ts",
-      "datasets": ["scripted vision and skills host fixtures"],
-      "asserts": ["injected vision host", "skills plane host", "two-turn session host"],
-      "gates": ["npm run coverage"]
+      "id": "l5.browser.session-shell",
+      "feature": "browser",
+      "layer": "L5",
+      "entry": "packages/playground/test/session-shell.test.ts",
+      "command": "node --test packages/playground/test/session-shell.test.ts",
+      "datasets": [
+        "playground shell fixtures"
+      ],
+      "asserts": [
+        "session panel load/append/recall",
+        "host refusal",
+        "unmounted without meta tag"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T10"
+      ]
     },
     {
       "id": "l6.host.cortex-memory",
@@ -304,9 +1235,19 @@
       "layer": "L6",
       "entry": "packages/node/test/memory-cortex.test.ts",
       "command": "node --test packages/node/test/memory-cortex.test.ts",
-      "datasets": ["cortex memory backend fixtures"],
-      "asserts": ["provider contract recall", "propose admission"],
-      "gates": ["npm run coverage"]
+      "datasets": [
+        "cortex memory backend fixtures"
+      ],
+      "asserts": [
+        "provider contract recall",
+        "propose admission"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T10"
+      ]
     },
     {
       "id": "l6.host.credential-isolation",
@@ -314,49 +1255,147 @@
       "layer": "L6",
       "entry": "examples/host/test/user-stories-credential-isolation-e2e.test.ts",
       "command": "node --test examples/host/test/user-stories-credential-isolation-e2e.test.ts",
-      "datasets": ["credential isolation story fixtures"],
-      "asserts": ["credentials never enter agent context or memory"],
-      "gates": ["npm run coverage"]
+      "datasets": [
+        "credential isolation story fixtures"
+      ],
+      "asserts": [
+        "credentials never enter agent context or memory"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T11",
+        "T12",
+        "T14"
+      ]
     },
     {
-      "id": "l7.bench.proactive",
-      "feature": "benchmarks",
-      "layer": "L7",
-      "entry": "benchmarks/proactive/run.mjs",
-      "command": "node benchmarks/proactive/run.mjs --run",
-      "datasets": ["operon.proactive.request/1 synthetic window table"],
-      "asserts": ["window decision accuracy", "replay reported", "PWR metric emitted"],
-      "gates": ["npm run check", "audit-e2e-registry"]
+      "id": "l6.host.external-skill",
+      "feature": "host",
+      "layer": "L6",
+      "entry": "examples/host/test/user-stories-external-skill-e2e.test.ts",
+      "command": "node --test examples/host/test/user-stories-external-skill-e2e.test.ts",
+      "datasets": [
+        "external skill stories"
+      ],
+      "asserts": [
+        "materialize environment",
+        "read-only mount binding",
+        "memory note provenance"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T12",
+        "T13",
+        "T14",
+        "T15"
+      ]
     },
     {
-      "id": "l7.bench.resource2skill",
-      "feature": "benchmarks",
-      "layer": "L7",
-      "entry": "benchmarks/resource2skill/run.mjs",
-      "command": "node benchmarks/resource2skill/run.mjs --run",
-      "datasets": ["operon.resource2skill.wiki/1 synthetic fixtures"],
-      "asserts": ["thirteen stage gates", "wiki retrieval after import", "named refusal on invalid resources"],
-      "gates": ["npm run check", "audit-e2e-registry"]
+      "id": "l6.host.proactive",
+      "feature": "host",
+      "layer": "L6",
+      "entry": "examples/host/test/proactive-host-e2e.test.ts",
+      "command": "node --test examples/host/test/proactive-host-e2e.test.ts",
+      "datasets": [
+        "scripted vision and skills host fixtures"
+      ],
+      "asserts": [
+        "injected vision host",
+        "skills plane host",
+        "two-turn session host"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T2",
+        "T4",
+        "T6",
+        "T7",
+        "T8",
+        "T9",
+        "T10",
+        "T12"
+      ]
     },
     {
-      "id": "l7.bench.skill2skills",
-      "feature": "benchmarks",
-      "layer": "L7",
-      "entry": "benchmarks/skill2skills/run.mjs",
-      "command": "node benchmarks/skill2skills/run.mjs --run",
-      "datasets": ["operon.skill.document/1 synthetic lint defect matrix"],
-      "asserts": ["diagnostic codes", "deterministic optimize edits", "extension rewrite flag"],
-      "gates": ["npm run check", "audit-e2e-registry"]
+      "id": "l6.host.sandbox-environment",
+      "feature": "host",
+      "layer": "L6",
+      "entry": "examples/host/test/sandbox-environment-e2e.test.ts",
+      "command": "node --test examples/host/test/sandbox-environment-e2e.test.ts",
+      "datasets": [
+        "real Docker alpine fixture"
+      ],
+      "asserts": [
+        "environment bound run on container provider",
+        "read-only env and rootfs",
+        "cap drop and network none",
+        "scratch cleanup"
+      ],
+      "gates": [
+        "npm run check",
+        "docker engine available"
+      ],
+      "tasks": [
+        "T12",
+        "T15"
+      ]
     },
     {
-      "id": "l7.bench.session-memory",
-      "feature": "benchmarks",
-      "layer": "L7",
-      "entry": "benchmarks/session-memory/run.mjs",
-      "command": "node benchmarks/session-memory/run.mjs --run",
-      "datasets": ["LoCoMo-shaped", "LongMemEval-shaped", "MemoryAgentBench-shaped"],
-      "asserts": ["adapter item counts", "exact match and token F1", "two-turn session recall context"],
-      "gates": ["npm run check", "audit-e2e-registry"]
+      "id": "l6.host.servers",
+      "feature": "host",
+      "layer": "L6",
+      "entry": "examples/host/test/user-stories-host-servers-e2e.test.ts",
+      "command": "node --test examples/host/test/user-stories-host-servers-e2e.test.ts",
+      "datasets": [
+        "host server E2E fixtures"
+      ],
+      "asserts": [
+        "22 route surface",
+        "host server composition"
+      ],
+      "gates": [
+        "npm run coverage"
+      ],
+      "tasks": [
+        "T3",
+        "T10",
+        "T11",
+        "T12",
+        "T14"
+      ]
+    },
+    {
+      "id": "l6.host.skills-ai",
+      "feature": "host",
+      "layer": "L6",
+      "entry": "examples/host/test/skills-ai-host.test.ts",
+      "command": "node --test examples/host/test/skills-ai-host.test.ts",
+      "datasets": [
+        "host skills AI fixtures"
+      ],
+      "asserts": [
+        "visual frames summary",
+        "heuristic model router",
+        "steward wiring",
+        "skill2skills and resource2skill demos"
+      ],
+      "gates": [
+        "npm run check"
+      ],
+      "tasks": [
+        "T4",
+        "T6",
+        "T7",
+        "T8",
+        "T9",
+        "T12"
+      ]
     },
     {
       "id": "l7.bench.model-release",
@@ -364,9 +1403,118 @@
       "layer": "L7",
       "entry": "benchmarks/model-release/run.mjs",
       "command": "node benchmarks/model-release/run.mjs --run",
-      "datasets": ["operon.model.descriptor/1 synthetic fixtures"],
-      "asserts": ["descriptor load", "cache miss hit and tamper", "proxy 200 304 404", "release workflow present"],
-      "gates": ["npm run check", "audit-e2e-registry"]
+      "datasets": [
+        "operon.model.descriptor/1 synthetic fixtures"
+      ],
+      "asserts": [
+        "descriptor load",
+        "cache miss hit and tamper",
+        "proxy 200 304 404",
+        "release workflow present"
+      ],
+      "gates": [
+        "npm run check",
+        "audit-e2e-registry"
+      ],
+      "tasks": [
+        "T5",
+        "T12"
+      ]
+    },
+    {
+      "id": "l7.bench.proactive",
+      "feature": "benchmarks",
+      "layer": "L7",
+      "entry": "benchmarks/proactive/run.mjs",
+      "command": "node benchmarks/proactive/run.mjs --run",
+      "datasets": [
+        "operon.proactive.request/1 synthetic window table"
+      ],
+      "asserts": [
+        "window decision accuracy",
+        "replay reported",
+        "PWR metric emitted"
+      ],
+      "gates": [
+        "npm run check",
+        "audit-e2e-registry"
+      ],
+      "tasks": [
+        "T2",
+        "T3",
+        "T12"
+      ]
+    },
+    {
+      "id": "l7.bench.resource2skill",
+      "feature": "benchmarks",
+      "layer": "L7",
+      "entry": "benchmarks/resource2skill/run.mjs",
+      "command": "node benchmarks/resource2skill/run.mjs --run",
+      "datasets": [
+        "operon.resource2skill.wiki/1 synthetic fixtures"
+      ],
+      "asserts": [
+        "thirteen stage gates",
+        "wiki retrieval after import",
+        "named refusal on invalid resources"
+      ],
+      "gates": [
+        "npm run check",
+        "audit-e2e-registry"
+      ],
+      "tasks": [
+        "T7",
+        "T12"
+      ]
+    },
+    {
+      "id": "l7.bench.session-memory",
+      "feature": "benchmarks",
+      "layer": "L7",
+      "entry": "benchmarks/session-memory/run.mjs",
+      "command": "node benchmarks/session-memory/run.mjs --run",
+      "datasets": [
+        "LoCoMo-shaped",
+        "LongMemEval-shaped",
+        "MemoryAgentBench-shaped"
+      ],
+      "asserts": [
+        "adapter item counts",
+        "exact match and token F1",
+        "two-turn session recall context"
+      ],
+      "gates": [
+        "npm run check",
+        "audit-e2e-registry"
+      ],
+      "tasks": [
+        "T10",
+        "T12"
+      ]
+    },
+    {
+      "id": "l7.bench.skill2skills",
+      "feature": "benchmarks",
+      "layer": "L7",
+      "entry": "benchmarks/skill2skills/run.mjs",
+      "command": "node benchmarks/skill2skills/run.mjs --run",
+      "datasets": [
+        "operon.skill.document/1 synthetic lint defect matrix"
+      ],
+      "asserts": [
+        "diagnostic codes",
+        "deterministic optimize edits",
+        "extension rewrite flag"
+      ],
+      "gates": [
+        "npm run check",
+        "audit-e2e-registry"
+      ],
+      "tasks": [
+        "T8",
+        "T12"
+      ]
     }
   ]
 }

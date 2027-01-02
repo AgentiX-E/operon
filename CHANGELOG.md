@@ -4,6 +4,29 @@ All notable changes to the Operon public packages are recorded here. The
 workspace stays on `0.1.0` until the first npm release; every entry below is
 already merged on `master` and verified by `npm run check`.
 
+## Round 346 — Container provider isolation fix, E2E task coverage and acceptance audit
+
+- `packages/runtime/src/sandbox/container-provider.ts` now nests mounts and
+  isolation fields under Docker's `HostConfig` and sets `NetworkMode: 'none'`.
+  Passing `Binds`, `ReadonlyRootfs`, `CapDrop`, `SecurityOpt` and
+  `NetworkDisabled` at the top level was silently ignored by dockerode, so a
+  real container run had no environment mount, a writable root filesystem,
+  all capabilities and networking enabled. `ContainerHostConfig` is exported
+  and the fake-engine assertions were updated.
+- `examples/host/test/sandbox-environment-e2e.test.ts` runs the container
+  provider against real Docker with a pinned Alpine digest and
+  `pullPolicy: 'never'`; it asserts the read-only `/operon/env` mount, the
+  read-only root filesystem, dropped capabilities, no network interface,
+  scratch write plus cleanup, and the skill-digest mismatch refusal.
+- `benchmarks/E2E-REGISTRY.json` grows to 65 entries and adds explicit
+  `tasks` mappings covering T1-T15; `scripts/audit-e2e-registry.mjs` fails if
+  any task has no registered entry and CI now runs the audit. The mislabeled
+  `l1.engines.vision` row now points at the runtime visual suite.
+- `packages/node/test/http-session.test.ts` is split into seven cases to meet
+  the plan's section 6.1 reference count.
+- `docs/verification.md` Round 346 records the audit findings, the G1-G21 gap
+  receipt, and the still-open section 6.3 authoritative protocol gaps.
+
 ## Round 345 — Plan DoD reconciliation: perception boundary tests
 
 - `packages/specs/test/perception.test.ts` gains a boundary test: visibility

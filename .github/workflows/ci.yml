@@ -25,6 +25,7 @@ jobs:
       - run: node scripts/audit-wiring.mjs
       - run: node scripts/audit-capabilities.mjs
       - run: node scripts/audit-contracts.mjs
+      - run: node scripts/audit-e2e-registry.mjs
       - run: node scripts/fuzz-surfaces.mjs
       - run: node scripts/pack-smoke.mjs
       - name: Install Firefox runtime libraries

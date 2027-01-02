@@ -23,22 +23,27 @@ export const CONTAINER_PROVIDER_ID = 'container';
 export const CONTAINER_ENV_MOUNT = '/operon/env';
 export const CONTAINER_WORKDIR = '/work';
 
-export interface ContainerCreateSpec {
-  readonly Image: string;
-  readonly Cmd: readonly string[];
-  readonly WorkingDir: string;
-  readonly Env: readonly string[];
+export interface ContainerHostConfig {
   readonly Binds: readonly string[];
   readonly ReadonlyRootfs: boolean;
   readonly CapDrop: readonly string[];
   readonly SecurityOpt: readonly string[];
   readonly NetworkDisabled: boolean;
+  readonly NetworkMode: 'none';
+  readonly Memory?: number;
+  readonly PidsLimit?: number;
+}
+
+export interface ContainerCreateSpec {
+  readonly Image: string;
+  readonly Cmd: readonly string[];
+  readonly WorkingDir: string;
+  readonly Env: readonly string[];
+  readonly HostConfig: ContainerHostConfig;
   readonly Tty: boolean;
   readonly OpenStdin: boolean;
   readonly AttachStdout: boolean;
   readonly AttachStderr: boolean;
-  readonly Memory?: number;
-  readonly PidsLimit?: number;
 }
 
 export interface ContainerHandle {
@@ -305,17 +310,24 @@ export function createContainerSandboxProvider(options: ContainerSandboxProvider
           Cmd: command,
           WorkingDir: CONTAINER_WORKDIR,
           Env: Object.entries(vars).map(([name, value]) => `${name}=${value}`),
-          Binds: binds,
-          ReadonlyRootfs: true,
-          CapDrop: ['ALL'],
-          SecurityOpt: ['no-new-privileges'],
-          NetworkDisabled: true,
+          // Docker's API expects mounts and isolation flags inside HostConfig;
+          // top-level keys are silently ignored, which would leave the run with
+          // no environment mount, a writable rootfs, all capabilities and
+          // networking enabled.
+          HostConfig: {
+            Binds: binds,
+            ReadonlyRootfs: true,
+            CapDrop: ['ALL'],
+            SecurityOpt: ['no-new-privileges'],
+            NetworkDisabled: true,
+            NetworkMode: 'none',
+            ...(options.memoryBytes === undefined ? {} : { Memory: options.memoryBytes }),
+            ...(options.pidsLimit === undefined ? {} : { PidsLimit: options.pidsLimit }),
+          },
           Tty: false,
           OpenStdin: false,
           AttachStdout: false,
           AttachStderr: false,
-          ...(options.memoryBytes === undefined ? {} : { Memory: options.memoryBytes }),
-          ...(options.pidsLimit === undefined ? {} : { PidsLimit: options.pidsLimit }),
         });
         await handle.start();
         const waited = await handle.wait();

@@ -37,7 +37,8 @@ export {
   CONTAINER_PROVIDER_ID, CONTAINER_ENV_MOUNT, CONTAINER_WORKDIR, createContainerSandboxProvider,
 } from './container-provider.js';
 export type {
-  ContainerCreateSpec, ContainerEngine, ContainerHandle, ContainerImages, ContainerSandboxProviderOptions,
+  ContainerCreateSpec, ContainerEngine, ContainerHandle, ContainerHostConfig, ContainerImages,
+  ContainerSandboxProviderOptions,
 } from './container-provider.js';
 export { validateRunRequest, RUN_REQUEST_FIELDS } from './request.js';
 export {

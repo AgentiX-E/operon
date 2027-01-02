@@ -125,9 +125,11 @@ for (const protocol of protocols) {
 
 const entries = Array.isArray(registry.entries) ? registry.entries : [];
 if (entries.length === 0) fail('registry needs at least one entry');
+const requiredTasks = Array.from({ length: 15 }, (_, index) => `T${index + 1}`);
 const entryIds = new Set();
 const featureCounts = new Map();
 const layerCounts = new Map();
+const taskCounts = new Map();
 const coveredScripts = new Set();
 for (const entry of entries) {
   if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
@@ -146,6 +148,21 @@ for (const entry of entries) {
   if (!isStringArray(entry.datasets)) fail(`${label}: datasets must be a non-empty string array`);
   if (!isStringArray(entry.asserts)) fail(`${label}: asserts must be a non-empty string array`);
   if (!isStringArray(entry.gates)) fail(`${label}: gates must be a non-empty string array`);
+  if (entry.tasks !== undefined) {
+    if (!Array.isArray(entry.tasks) || entry.tasks.length === 0) {
+      fail(`${label}: tasks must be a non-empty array when present`);
+    } else {
+      const seenTasks = new Set();
+      for (const task of entry.tasks) {
+        if (!requiredTasks.includes(task)) fail(`${label}: unknown task ${String(task)}`);
+        else if (seenTasks.has(task)) fail(`${label}: duplicate task ${task}`);
+        else {
+          seenTasks.add(task);
+          taskCounts.set(task, (taskCounts.get(task) ?? 0) + 1);
+        }
+      }
+    }
+  }
   if (entry.feature) featureCounts.set(entry.feature, (featureCounts.get(entry.feature) ?? 0) + 1);
   if (entry.layer) layerCounts.set(entry.layer, (layerCounts.get(entry.layer) ?? 0) + 1);
   if (protocolScripts.has(entry.entry)) coveredScripts.add(entry.entry);
@@ -156,6 +173,9 @@ for (const feature of requiredFeatures) {
 for (const layer of layers) {
   if (!layerCounts.has(layer)) fail(`layer has no E2E entry: ${layer}`);
 }
+for (const task of requiredTasks) {
+  if (!taskCounts.has(task)) fail(`plan task ${task} has no E2E registry entry`);
+}
 for (const script of protocolScripts) {
   if (!coveredScripts.has(script)) fail(`protocol script has no registry entry: ${script}`);
 }
@@ -164,4 +184,4 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(`FAIL ${failure}`);
   process.exit(1);
 }
-console.log(`e2e registry audit ok: ${entries.length} entries, ${protocols.length} protocols, ${featureCounts.size} features, ${layerCounts.size} layers`);
+console.log(`e2e registry audit ok: ${entries.length} entries, ${protocols.length} protocols, ${featureCounts.size} features, ${layerCounts.size} layers, ${taskCounts.size} tasks`);

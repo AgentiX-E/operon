@@ -231,17 +231,18 @@ test('a bound run mounts the environment read-only, seals the container and maps
     assert.equal(spec.Image, 'operon/python:3.11');
     assert.deepEqual(spec.Cmd, [`${CONTAINER_ENV_MOUNT}/python/venv/bin/python`, 'script.py', '--flag']);
     assert.equal(spec.WorkingDir, CONTAINER_WORKDIR);
-    assert.equal(spec.ReadonlyRootfs, true);
-    assert.deepEqual(spec.CapDrop, ['ALL']);
-    assert.deepEqual(spec.SecurityOpt, ['no-new-privileges']);
-    assert.equal(spec.NetworkDisabled, true);
+    assert.equal(spec.HostConfig.ReadonlyRootfs, true);
+    assert.deepEqual(spec.HostConfig.CapDrop, ['ALL']);
+    assert.deepEqual(spec.HostConfig.SecurityOpt, ['no-new-privileges']);
+    assert.equal(spec.HostConfig.NetworkDisabled, true);
+    assert.equal(spec.HostConfig.NetworkMode, 'none');
     assert.equal(spec.Tty, false);
     assert.equal(spec.OpenStdin, false);
-    assert.equal(spec.Memory, 268435456);
-    assert.equal(spec.PidsLimit, 64);
-    assert.equal(spec.Binds.length, 2);
-    assert.equal(spec.Binds[0], `${ROOT}:${CONTAINER_ENV_MOUNT}:ro`);
-    const scratchBind = spec.Binds[1]!;
+    assert.equal(spec.HostConfig.Memory, 268435456);
+    assert.equal(spec.HostConfig.PidsLimit, 64);
+    assert.equal(spec.HostConfig.Binds.length, 2);
+    assert.equal(spec.HostConfig.Binds[0], `${ROOT}:${CONTAINER_ENV_MOUNT}:ro`);
+    const scratchBind = spec.HostConfig.Binds[1]!;
     assert.match(scratchBind, /:\/work:rw$/);
     const scratch = scratchBind.slice(0, -':/work:rw'.length);
     assert.ok(scratch.startsWith(scratchRoot));
@@ -368,8 +369,8 @@ test('an unbound request runs on the default image with no environment mount', a
     await provider.run({ opId: 'op', command: ['echo', 'hi'] });
     const spec = calls.specs[0]!;
     assert.equal(spec.Image, 'operon/node:22');
-    assert.equal(spec.Binds.length, 1);
-    assert.match(spec.Binds[0]!, /:\/work:rw$/);
+    assert.equal(spec.HostConfig.Binds.length, 1);
+    assert.match(spec.HostConfig.Binds[0]!, /:\/work:rw$/);
     assert.deepEqual(spec.Cmd, ['echo', 'hi']);
     const env = Object.fromEntries(spec.Env.map((entry) => {
       const index = entry.indexOf('=');
