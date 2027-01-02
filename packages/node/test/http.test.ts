@@ -89,7 +89,9 @@ const errorCode = (err: unknown): unknown =>
 test('createNodeServer validates the storage port, body limit and TLS material', () => {
   assert.deepEqual(NODE_HTTP_DEFAULTS, { host: '127.0.0.1', port: 0, maxBodyBytes: 1048576 });
   assert.deepEqual(NODE_HTTP_ROUTES, ['GET /node/position', 'POST /node/append', 'POST /node/agent/delegate',
-    'POST /node/memory/recall', 'POST /node/memory/propose', 'POST /node/memory/tickets']);
+    'POST /node/memory/recall', 'POST /node/memory/propose', 'POST /node/memory/tickets',
+    'POST /node/proactive/consult', 'POST /node/proactive/spoken',
+    'POST /node/session/turn', 'POST /node/session/recall', 'GET /node/session/summary']);
   const storage = createNodeStorage();
   assert.throws(() => createNodeServer(), TypeError);
   assert.throws(() => createNodeServer({ storage: null } as unknown as Parameters<typeof createNodeServer>[0]), TypeError);

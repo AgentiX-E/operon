@@ -22,6 +22,12 @@ import {
   nodeMemoryProposeRequestInvalid, nodeMemoryRecallRequestInvalid, nodeMemoryTicketRequestInvalid,
 } from './memory.js';
 import type { NodeMemoryHost } from './memory.js';
+import {
+  nodeProactiveConsultInvalid, nodeProactiveSpokenInvalid,
+} from './proactive.js';
+import type { NodeProactiveAuthority } from './proactive.js';
+import { nodeSessionRecallRequestInvalid, nodeSessionTurnRequestInvalid } from './session.js';
+import type { NodeSessionHost } from './session.js';
 import type { NodeHttpServer, NodeTlsMaterial } from './types.js';
 
 export const NODE_HTTP_DEFAULTS = Object.freeze({
@@ -36,9 +42,22 @@ export const NODE_MEMORY_PATHS = Object.freeze({
   tickets: '/node/memory/tickets',
 });
 
+export const NODE_PROACTIVE_PATHS = Object.freeze({
+  consult: '/node/proactive/consult',
+  spoken: '/node/proactive/spoken',
+});
+
+export const NODE_SESSION_PATHS = Object.freeze({
+  turn: '/node/session/turn',
+  recall: '/node/session/recall',
+  summary: '/node/session/summary',
+});
+
 export const NODE_HTTP_ROUTES = Object.freeze([
   'GET /node/position', 'POST /node/append', 'POST /node/agent/delegate',
   'POST /node/memory/recall', 'POST /node/memory/propose', 'POST /node/memory/tickets',
+  'POST /node/proactive/consult', 'POST /node/proactive/spoken',
+  'POST /node/session/turn', 'POST /node/session/recall', 'GET /node/session/summary',
 ]);
 
 const DELEGATE_PATH = '/node/agent/delegate';
@@ -61,12 +80,25 @@ interface NodeServerOptions {
   readonly agentDelegate?: unknown;
   /** The host's durable memory host, mounted under /node/memory/*. */
   readonly memory?: unknown;
+  /** The host's proactive authority, mounted under /node/proactive/*. */
+  readonly proactive?: unknown;
+  /** The host's session surface, mounted under /node/session/*. */
+  readonly session?: unknown;
   /** Opt-in cross-origin read policy; absent means no CORS header at all. */
   readonly cors?: unknown;
 }
 
 const isDelegatePort = (value: unknown): value is NodeAgentDelegate =>
   isObject(value) && typeof (value as Partial<NodeAgentDelegate>).delegate === 'function';
+
+const isProactiveAuthority = (value: unknown): value is NodeProactiveAuthority => isObject(value)
+  && typeof (value as Partial<NodeProactiveAuthority>).decide === 'function'
+  && typeof (value as Partial<NodeProactiveAuthority>).markSpoken === 'function';
+
+const isSessionHost = (value: unknown): value is NodeSessionHost => isObject(value)
+  && typeof (value as Partial<NodeSessionHost>).turn === 'function'
+  && typeof (value as Partial<NodeSessionHost>).recall === 'function'
+  && typeof (value as Partial<NodeSessionHost>).summary === 'function';
 
 const isMemoryHost = (value: unknown): value is NodeMemoryHost => isObject(value)
   && isObject(value.provider)
@@ -151,6 +183,12 @@ const STATUS: Readonly<Record<string, number>> = Object.freeze({
   [STORAGE_ERRORS.EPOCH_FENCED]: 409,
   [STORAGE_ERRORS.READ_ONLY]: 409,
   [STORAGE_ERRORS.UNSUPPORTED]: 409,
+  [NODE_ERRORS.PROACTIVE_UNWIRED]: 501,
+  [NODE_ERRORS.PROACTIVE_INPUT]: 400,
+  [NODE_ERRORS.PROACTIVE_FAILED]: 502,
+  [NODE_ERRORS.SESSION_UNWIRED]: 501,
+  [NODE_ERRORS.SESSION_INPUT]: 400,
+  [NODE_ERRORS.SESSION_FAILED]: 502,
 });
 
 function tlsMaterial(tls: unknown): NodeTlsMaterial | null {
@@ -197,7 +235,7 @@ const headerString = (value: string | string[] | undefined): string | undefined 
 
 export function createNodeServer({
   storage, host = NODE_HTTP_DEFAULTS.host, port = NODE_HTTP_DEFAULTS.port, tls = null,
-  maxBodyBytes = NODE_HTTP_DEFAULTS.maxBodyBytes, agentDelegate = null, memory = null, cors,
+  maxBodyBytes = NODE_HTTP_DEFAULTS.maxBodyBytes, agentDelegate = null, memory = null, proactive = null, session = null, cors,
 }: NodeServerOptions = {}): NodeHttpServer {
   if (!isStorage(storage)) {
     throw new TypeError('node server requires a storage with position() and append()');
@@ -211,9 +249,17 @@ export function createNodeServer({
   if (memory !== null && !isMemoryHost(memory)) {
     throw configError('memory provides provider.recall, provider.propose and issueTicket');
   }
+  if (proactive !== null && !isProactiveAuthority(proactive)) {
+    throw configError('proactive provides decide and markSpoken');
+  }
+  if (session !== null && !isSessionHost(session)) {
+    throw configError('session provides turn, recall and summary');
+  }
   const corsPolicy: CorsPolicy | null = normalizeCorsPolicy(cors);
   const delegatePort: NodeAgentDelegate | null = agentDelegate === null ? null : agentDelegate as NodeAgentDelegate;
   const memoryHost: NodeMemoryHost | null = memory === null ? null : memory as NodeMemoryHost;
+  const proactiveAuthority: NodeProactiveAuthority | null = proactive === null ? null : proactive as NodeProactiveAuthority;
+  const sessionHost: NodeSessionHost | null = session === null ? null : session as NodeSessionHost;
   const secure = tlsMaterial(tls);
   const listener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
@@ -356,6 +402,107 @@ export function createNodeServer({
           return;
         } catch {
           refuse(res, 502, NODE_ERRORS.MEMORY_FAILED, 'the memory host raised');
+          return;
+        }
+      }
+      if (path === NODE_PROACTIVE_PATHS.consult || path === NODE_PROACTIVE_PATHS.spoken) {
+        if (req.method !== 'POST') {
+          refuse(res, 405, NODE_ERRORS.METHOD_NOT_ALLOWED, 'proactive routes only accept POST');
+          return;
+        }
+        if (proactiveAuthority === null) {
+          refuse(res, 501, NODE_ERRORS.PROACTIVE_UNWIRED, 'no proactive authority is wired');
+          return;
+        }
+        const raw = await readBody(req, maxBodyBytes);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          refuse(res, 400, NODE_ERRORS.PROACTIVE_INPUT, 'proactive body is not valid JSON');
+          return;
+        }
+        const invalid = path === NODE_PROACTIVE_PATHS.consult
+          ? nodeProactiveConsultInvalid(parsed) : nodeProactiveSpokenInvalid(parsed);
+        if (invalid !== null) {
+          refuse(res, 400, NODE_ERRORS.PROACTIVE_INPUT, invalid);
+          return;
+        }
+        try {
+          if (path === NODE_PROACTIVE_PATHS.consult) {
+            const result = await proactiveAuthority.decide(parsed);
+            send(res, 200, { ok: true, result });
+            return;
+          }
+          const result = await proactiveAuthority.markSpoken(parsed);
+          send(res, 200, { ok: true, result });
+          return;
+        } catch (error) {
+          const code = (error as { code?: unknown } | null | undefined)?.code;
+          if (code === NODE_ERRORS.PROACTIVE_INPUT) throw error;
+          if (code === 'E_AGENT_HOST_AUTHORITY_STALE') {
+            refuse(res, 409, code, 'the proactive authority moved past the expected position');
+            return;
+          }
+          refuse(res, 502, NODE_ERRORS.PROACTIVE_FAILED, 'the proactive authority raised');
+          return;
+        }
+      }
+      if (path === NODE_SESSION_PATHS.turn || path === NODE_SESSION_PATHS.recall
+        || path === NODE_SESSION_PATHS.summary) {
+        const wantsGet = path === NODE_SESSION_PATHS.summary;
+        if (wantsGet && req.method !== 'GET') {
+          refuse(res, 405, NODE_ERRORS.METHOD_NOT_ALLOWED, 'session summary only accepts GET');
+          return;
+        }
+        if (!wantsGet && req.method !== 'POST') {
+          refuse(res, 405, NODE_ERRORS.METHOD_NOT_ALLOWED, 'session routes only accept POST');
+          return;
+        }
+        if (sessionHost === null) {
+          refuse(res, 501, NODE_ERRORS.SESSION_UNWIRED, 'no session host is wired');
+          return;
+        }
+        try {
+          if (wantsGet) {
+            const query = new URL(req.url ?? '', 'http://node.invalid').searchParams;
+            const summary = sessionHost.summary(query.get('sessionId') ?? '');
+            send(res, 200, { ok: true, summary });
+            return;
+          }
+          const raw = await readBody(req, maxBodyBytes);
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(raw);
+          } catch {
+            refuse(res, 400, NODE_ERRORS.SESSION_INPUT, 'session body is not valid JSON');
+            return;
+          }
+          if (path === NODE_SESSION_PATHS.turn) {
+            const invalid = nodeSessionTurnRequestInvalid(parsed);
+            if (invalid !== null) {
+              refuse(res, 400, NODE_ERRORS.SESSION_INPUT, invalid);
+              return;
+            }
+            const turn = await sessionHost.turn(parsed);
+            send(res, 200, { ok: true, turn });
+            return;
+          }
+          const invalid = nodeSessionRecallRequestInvalid(parsed);
+          if (invalid !== null) {
+            refuse(res, 400, NODE_ERRORS.SESSION_INPUT, invalid);
+            return;
+          }
+          const recalled = await sessionHost.recall(parsed);
+          send(res, 200, { ok: true, result: recalled });
+          return;
+        } catch (error) {
+          const code = (error as { code?: unknown } | null | undefined)?.code;
+          if (code === NODE_ERRORS.SESSION_INPUT) {
+            refuse(res, 400, NODE_ERRORS.SESSION_INPUT, (error as Error).message);
+            return;
+          }
+          refuse(res, 502, NODE_ERRORS.SESSION_FAILED, 'the session host raised');
           return;
         }
       }

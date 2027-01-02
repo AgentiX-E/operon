@@ -29,7 +29,24 @@ export {
 } from './capabilities.js';
 export { createNodeStorage } from './storage.js';
 export { CLOCKS, SANDBOX_TIERS, validateStoragePort, createAssembly } from './assembly.js';
-export { NODE_HTTP_DEFAULTS, NODE_HTTP_ROUTES, NODE_MEMORY_PATHS, createNodeServer } from './http.js';
+export {
+  NODE_HTTP_DEFAULTS, NODE_HTTP_ROUTES, NODE_MEMORY_PATHS, NODE_PROACTIVE_PATHS, NODE_SESSION_PATHS,
+  createNodeServer,
+} from './http.js';
+export {
+  NODE_SESSION_DEFAULTS, nodeSessionTurnRequestInvalid, nodeSessionRecallRequestInvalid,
+  createNodeSessionHost,
+} from './session.js';
+export type { NodeSessionHost, NodeSessionHostOptions } from './session.js';
+export {
+  NODE_PROACTIVE_DEFAULTS, NODE_PROACTIVE_KIND, NODE_PROACTIVE_SPOKEN_KIND, NODE_PROACTIVE_ERRORS,
+  nodeProactiveConsultInvalid, nodeProactiveSpokenInvalid, createNodeProactiveAuthority,
+} from './proactive.js';
+export type {
+  NodeProactiveLocalBranch, NodeProactiveRemoteBranch, NodeProactiveBranches,
+  NodeProactiveConsultResult, NodeProactiveSpokenResult, NodeProactiveCensus,
+  NodeProactiveAuthority, NodeProactiveAuthorityOptions,
+} from './proactive.js';
 export {
   createNodeAgentDelegate, nodeDelegateRequestInvalid, NODE_DELEGATE_KIND,
 } from './delegate.js';

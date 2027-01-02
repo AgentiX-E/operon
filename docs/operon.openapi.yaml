@@ -6485,6 +6485,120 @@ paths:
               schema: { type: object }
         '400': { $ref: '#/components/responses/Invalid' }
         '502': { $ref: '#/components/responses/Conflict' }
+  /node/proactive/consult:
+    post:
+      tags: [host]
+      operationId: postNodeProactiveConsult
+      summary: Answer one proactive consultation from the node authority
+      description: |
+        Commits one closed proactive decision per `opId` to the node journal.
+        A stale `expectedAuthority` is refused as 409
+        `E_AGENT_HOST_AUTHORITY_STALE`; a replay of one `opId` answers the
+        committed result with `replayed: true`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: The committed decision, branches and authority receipt.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/proactive/spoken:
+    post:
+      tags: [host]
+      operationId: postNodeProactiveSpoken
+      summary: Record a spoken proactive utterance on the node authority
+      description: |
+        Records one spoken ledger entry so a later consult for the same
+        session, envelope digest and loop digest answers `already-spoken`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: Whether the entry is new, plus the authority receipt.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/session/turn:
+    post:
+      tags: [host]
+      operationId: postNodeSessionTurn
+      summary: Append one turn to the node session ledger
+      description: |
+        Appends a closed session turn with a strictly increasing ordinal and a
+        digest chain. Malformed turns are refused as 400
+        `E_NODE_SESSION_INPUT`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: The normalized session turn.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/session/recall:
+    post:
+      tags: [host]
+      operationId: postNodeSessionRecall
+      summary: Recall memory inside one session context
+      description: |
+        Sends a closed `SessionContext` as the memory request `context` with
+        `beforeTurn` set to the next ordinal, so the current turn never echoes
+        itself. A missing or failing memory host is refused as 502
+        `E_NODE_SESSION_FAILED`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: The session context and the memory host recall result.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
+  /node/session/summary:
+    get:
+      tags: [host]
+      operationId: getNodeSessionSummary
+      summary: Read the bounded summary of one node session
+      parameters:
+        - name: sessionId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Turn count, pending count, next ordinal and last digest.
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '501': { $ref: '#/components/responses/Invalid' }
+        '502': { $ref: '#/components/responses/Conflict' }
 components:
   securitySchemes:
     bearerAuth:

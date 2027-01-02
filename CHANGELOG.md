@@ -163,6 +163,30 @@ already merged on `master` and verified by `npm run check`.
   and session wiring on `createBrowserAgentRuntime` (`perceive`, `consult`,
   session context merged into `recall`/`propose`).
 
+## Round 334 — node proactive authority and session surface
+
+- `node`: `createNodeProactiveAuthority` commits one closed decision per `opId`
+  to the journal (receipt position is the monotonic authority, optional
+  `expectedAuthority` is a compare-and-swap append, one in-flight promise per
+  `opId` plus a bounded replay cache, `local-prefilter` and `remote-recall`
+  branches with ticket-degraded and `E_REMOTE_DENIED` outcomes),
+  `markSpoken` records a unique spoken entry, and `createNodeSessionHost`
+  appends turns through the shared ledger and sends the closed
+  `SessionContext` (`beforeTurn` at the next ordinal) on memory recall.
+- `node` HTTP: `POST /node/proactive/consult`, `POST /node/proactive/spoken`,
+  `POST /node/session/turn`, `POST /node/session/recall` and
+  `GET /node/session/summary` (route table eleven entries, documented in
+  `docs/operon.openapi.yaml`) with closed option checks and
+  `E_NODE_PROACTIVE_*` / `E_NODE_SESSION_*` refusals.
+- `examples/host`: `createDemoSkillSteward` wiring proof over a demo wiki and
+  dispatcher.
+
+### Verification
+
+- `npm run check` runs 5,763 tests (5,760 pass, 3 skipped) and the coverage
+  gate holds 95% on all four dimensions across 438 source files; zero LLM
+  calls.
+
 ## Round 332 — vision text providers and dynamic model selection
 
 - `specs`: `operon.vision.text/1`, `operon.vision.annotation/1` and
@@ -203,5 +227,5 @@ already merged on `master` and verified by `npm run check`.
   user-story E2E suite runs more than 2,500 cases across dedicated files in
   `examples/host/test`, including the table-driven matrix suite, and the
   benchmark harnesses live only under `benchmarks/`. The workspace's own gate
-  runs 5,742 tests (5,739 pass, 3 skipped) and the coverage gate holds 95% on
-  all four dimensions across 436 source files.
+  runs 5,763 tests (5,760 pass, 3 skipped) and the coverage gate holds 95% on
+  all four dimensions across 438 source files.
