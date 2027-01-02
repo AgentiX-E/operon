@@ -1,0 +1,40 @@
+{
+  "schema": "operon.bench.protocol/1",
+  "protocol": "session-memory-adapters",
+  "status": "passed",
+  "cases": 6,
+  "metrics": {
+    "adapters": 3,
+    "exactMatch": 1,
+    "tokenF1": 0.8,
+    "sessionTurns": 2,
+    "recallItems": 1
+  },
+  "rows": [
+    {
+      "id": "locomo.adapter",
+      "items": 2
+    },
+    {
+      "id": "longmemeval.adapter",
+      "items": 1
+    },
+    {
+      "id": "memoryagentbench.adapter",
+      "items": 1
+    },
+    {
+      "id": "score.exact-match",
+      "value": 1
+    },
+    {
+      "id": "score.token-f1",
+      "value": 0.8
+    },
+    {
+      "id": "session.two-turn-recall",
+      "turns": 2,
+      "recalled": 1
+    }
+  ]
+}

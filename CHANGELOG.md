@@ -4,6 +4,19 @@ All notable changes to the Operon public packages are recorded here. The
 workspace stays on `0.1.0` until the first npm release; every entry below is
 already merged on `master` and verified by `npm run check`.
 
+## Round 342 — Protocol evidence result files and the registry evidence gate
+
+- `benchmarks/evidence/{proactive-window-decisions,resource2skill-gates,skill2skills-lint-and-edit,session-memory-adapters,model-release-dry-run}-20270102.json`
+  record the deterministic `--run --out` result (`operon.bench.protocol/1`,
+  `status: passed`, metrics and rows) of every registered local protocol.
+- `benchmarks/E2E-REGISTRY.json` protocols now carry `evidence` alongside
+  `{ id, protocol, script, needsNetwork, cases }`.
+- `scripts/audit-e2e-registry.mjs` verifies each evidence file exists, parses
+  as JSON, and matches the protocol schema, name, passed status and registry
+  case count inside `npm run check`.
+- Docs: `docs/contracts.md` Round 342 note, `docs/architecture.md`,
+  `docs/user-guide.md`, `docs/verification.md` and this changelog.
+
 ## Round 341 — E2E registry, benchmark protocol scripts and host wiring examples
 
 - `benchmarks/E2E-REGISTRY.json` (`operon.e2e.registry/1`) registers 32

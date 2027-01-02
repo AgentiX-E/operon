@@ -1,0 +1,45 @@
+{
+  "schema": "operon.bench.protocol/1",
+  "protocol": "proactive-window-decisions",
+  "status": "passed",
+  "cases": 6,
+  "metrics": {
+    "speak": 2,
+    "declined": 4,
+    "decisionAccuracy": 1,
+    "proactiveWindowRate": 0.3333333333333333,
+    "replayed": 1
+  },
+  "rows": [
+    {
+      "id": "speak.open-loop-ready",
+      "status": "speak",
+      "authority": 1
+    },
+    {
+      "id": "declined.low-confidence",
+      "status": "low-confidence",
+      "authority": 2
+    },
+    {
+      "id": "declined.no-overlap",
+      "status": "gate-declined",
+      "authority": 3
+    },
+    {
+      "id": "declined.missing-marker",
+      "status": "gate-declined",
+      "authority": 4
+    },
+    {
+      "id": "speak.control-value-overlap",
+      "status": "speak",
+      "authority": 5
+    },
+    {
+      "id": "declined.visibility-hidden",
+      "status": "low-confidence",
+      "authority": 6
+    }
+  ]
+}

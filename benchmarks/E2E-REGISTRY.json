@@ -11,35 +11,40 @@
       "protocol": "proactive-window-decisions",
       "script": "benchmarks/proactive/run.mjs",
       "needsNetwork": false,
-      "cases": ["speak.open-loop-ready", "declined.low-confidence", "declined.no-overlap", "declined.missing-marker", "speak.control-value-overlap", "declined.visibility-hidden"]
+      "cases": ["speak.open-loop-ready", "declined.low-confidence", "declined.no-overlap", "declined.missing-marker", "speak.control-value-overlap", "declined.visibility-hidden"],
+      "evidence": "benchmarks/evidence/proactive-window-decisions-20270102.json"
     },
     {
       "id": "protocol.resource2skill",
       "protocol": "resource2skill-gates",
       "script": "benchmarks/resource2skill/run.mjs",
       "needsNetwork": false,
-      "cases": ["article.import", "repository.import", "video.import", "article.empty-source", "article.unknown-kind"]
+      "cases": ["article.import", "repository.import", "video.import", "article.empty-source", "article.unknown-kind"],
+      "evidence": "benchmarks/evidence/resource2skill-gates-20270102.json"
     },
     {
       "id": "protocol.skill2skills",
       "protocol": "skill2skills-lint-and-edit",
       "script": "benchmarks/skill2skills/run.mjs",
       "needsNetwork": false,
-      "cases": ["validate.clean", "validate.missing-frontmatter", "validate.missing-steps", "optimize.trailing-blank-lines", "optimize.clean-noop", "extend.add-verification-step"]
+      "cases": ["validate.clean", "validate.missing-frontmatter", "validate.missing-steps", "optimize.trailing-blank-lines", "optimize.clean-noop", "extend.add-verification-step"],
+      "evidence": "benchmarks/evidence/skill2skills-lint-and-edit-20270102.json"
     },
     {
       "id": "protocol.session-memory",
       "protocol": "session-memory-adapters",
       "script": "benchmarks/session-memory/run.mjs",
       "needsNetwork": false,
-      "cases": ["locomo.adapter", "longmemeval.adapter", "memoryagentbench.adapter", "score.exact-match", "score.token-f1", "session.two-turn-recall"]
+      "cases": ["locomo.adapter", "longmemeval.adapter", "memoryagentbench.adapter", "score.exact-match", "score.token-f1", "session.two-turn-recall"],
+      "evidence": "benchmarks/evidence/session-memory-adapters-20270102.json"
     },
     {
       "id": "protocol.model-release",
       "protocol": "model-release-dry-run",
       "script": "benchmarks/model-release/run.mjs",
       "needsNetwork": false,
-      "cases": ["descriptor.load", "descriptor.dry-run", "cache.verify-miss", "cache.verify-hit", "cache.tamper-detected", "proxy.serves-whitelisted", "proxy.refuses-unknown", "workflow.release-present"]
+      "cases": ["descriptor.load", "descriptor.dry-run", "cache.verify-miss", "cache.verify-hit", "cache.tamper-detected", "proxy.serves-whitelisted", "proxy.refuses-unknown", "workflow.release-present"],
+      "evidence": "benchmarks/evidence/model-release-dry-run-20270102.json"
     }
   ],
   "entries": [

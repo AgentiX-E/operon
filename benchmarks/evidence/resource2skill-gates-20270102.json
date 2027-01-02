@@ -1,0 +1,47 @@
+{
+  "schema": "operon.bench.protocol/1",
+  "protocol": "resource2skill-gates",
+  "status": "passed",
+  "cases": 5,
+  "metrics": {
+    "imported": 3,
+    "refused": 2,
+    "gatePassRate": 0.6,
+    "wikiNodes": 3
+  },
+  "rows": [
+    {
+      "id": "article.import",
+      "ok": true,
+      "gates": 13,
+      "stages": 13,
+      "hits": 1
+    },
+    {
+      "id": "repository.import",
+      "ok": true,
+      "gates": 13,
+      "stages": 13,
+      "hits": 2
+    },
+    {
+      "id": "video.import",
+      "ok": true,
+      "gates": 13,
+      "stages": 13,
+      "hits": 1
+    },
+    {
+      "id": "article.empty-source",
+      "ok": false,
+      "refusedStage": "evidence",
+      "code": "E_RESOURCE_SOURCE"
+    },
+    {
+      "id": "article.unknown-kind",
+      "ok": false,
+      "refusedStage": "evidence",
+      "code": "E_RESOURCE_SOURCE"
+    }
+  ]
+}

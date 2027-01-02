@@ -1,0 +1,48 @@
+{
+  "schema": "operon.bench.protocol/1",
+  "protocol": "skill2skills-lint-and-edit",
+  "status": "passed",
+  "cases": 6,
+  "metrics": {
+    "diagnosticsCovered": 3,
+    "editsApplied": 2,
+    "editAcceptRate": 0.3333333333333333
+  },
+  "rows": [
+    {
+      "id": "validate.clean",
+      "ok": true,
+      "errors": 0,
+      "warnings": 0
+    },
+    {
+      "id": "validate.missing-frontmatter",
+      "ok": false,
+      "errors": 2,
+      "warnings": 0
+    },
+    {
+      "id": "validate.missing-steps",
+      "ok": false,
+      "errors": 1,
+      "warnings": 0
+    },
+    {
+      "id": "optimize.trailing-blank-lines",
+      "changed": true,
+      "applied": 1,
+      "valid": true
+    },
+    {
+      "id": "optimize.clean-noop",
+      "changed": false,
+      "applied": 0,
+      "valid": true
+    },
+    {
+      "id": "extend.add-verification-step",
+      "rewritten": true,
+      "changed": true
+    }
+  ]
+}

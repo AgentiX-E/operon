@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// E2E registry gate: validates benchmarks/E2E-REGISTRY.json and runs every
-// registered benchmark protocol's --list (and deterministic --run) command.
+// E2E registry gate: validates benchmarks/E2E-REGISTRY.json, runs every
+// registered benchmark protocol's --list (and deterministic --run) command and
+// checks the recorded evidence result file of each protocol.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -93,6 +94,30 @@ for (const protocol of protocols) {
         if (!Number.isInteger(report.cases) || report.cases === 0) fail(`${label}: --run must report case count`);
       } catch (error) {
         fail(`${label}: --run output is not JSON: ${error.message}`);
+      }
+    }
+  }
+  if (!isNonEmptyString(protocol.evidence)) {
+    fail(`${label}: evidence result file is required`);
+  } else {
+    const evidencePath = join(root, protocol.evidence);
+    if (!existsSync(evidencePath)) {
+      fail(`${label}: evidence file does not exist: ${protocol.evidence}`);
+    } else {
+      try {
+        const evidence = JSON.parse(readFileSync(evidencePath, 'utf8'));
+        if (evidence === null || typeof evidence !== 'object' || Array.isArray(evidence)) {
+          fail(`${label}: evidence must be a JSON object`);
+        } else {
+          if (evidence.schema !== 'operon.bench.protocol/1') fail(`${label}: evidence schema must be operon.bench.protocol/1`);
+          if (evidence.protocol !== protocol.protocol) fail(`${label}: evidence protocol does not match the registry`);
+          if (evidence.status !== 'passed') fail(`${label}: evidence status must be passed`);
+          if (Array.isArray(protocol.cases) && evidence.cases !== protocol.cases.length) {
+            fail(`${label}: evidence case count must match the registry`);
+          }
+        }
+      } catch (error) {
+        fail(`${label}: evidence is not JSON: ${error.message}`);
       }
     }
   }

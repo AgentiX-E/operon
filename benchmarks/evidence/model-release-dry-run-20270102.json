@@ -1,0 +1,48 @@
+{
+  "schema": "operon.bench.protocol/1",
+  "protocol": "model-release-dry-run",
+  "status": "passed",
+  "cases": 8,
+  "metrics": {
+    "descriptorFiles": 1,
+    "proxyDefaults": "https://huggingface.co",
+    "cacheVerified": true,
+    "tamperDetected": true
+  },
+  "rows": [
+    {
+      "id": "descriptor.load",
+      "files": 1
+    },
+    {
+      "id": "proxy.serves-whitelisted",
+      "status": 200,
+      "cached": 304
+    },
+    {
+      "id": "proxy.refuses-unknown",
+      "status": 404
+    },
+    {
+      "id": "cache.verify-miss",
+      "missing": 1
+    },
+    {
+      "id": "cache.verify-hit",
+      "bytes": 16
+    },
+    {
+      "id": "cache.tamper-detected",
+      "mismatched": 1
+    },
+    {
+      "id": "descriptor.dry-run",
+      "proxyDefaults": 120000,
+      "refused": true
+    },
+    {
+      "id": "workflow.release-present",
+      "bytes": 2523
+    }
+  ]
+}
