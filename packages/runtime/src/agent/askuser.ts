@@ -317,6 +317,11 @@ export function validateAskEnvelope(envelope: unknown): AskValidationResult {
     && (!isUnknownArray(slots) || slots.length < 1 || slots.length > 4)) {
     errors.push({ path: 'slots', message: 'must contain 1..4 entries' });
   }
+  const actorScope = envelope.actorScope;
+  if (actorScope !== undefined
+    && (!isUnknownArray(actorScope) || actorScope.some((entry) => typeof entry !== 'string' || entry.length === 0))) {
+    errors.push({ path: 'actorScope', message: 'must be an array of non-empty strings' });
+  }
   return { ok: errors.length === 0, errors };
 }
 

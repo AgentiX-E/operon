@@ -185,9 +185,13 @@ already merged on `master` and verified by `npm run check`.
   download, `gh release create` with immutable and `rolling-` tag rules) and
   `.github/workflows/model-release.yml`.
 
+- `runtime`: `toArazzo` normalizes omitted optional step inputs and outputs,
+  and `validateAskEnvelope` rejects malformed `actorScope` values, closing
+  two input-surface fuzz findings with regression tests.
+
 ### Verification
 
-- `npm run check` runs 5,942 tests (5,939 pass, 3 skipped) and the coverage
+- `npm run check` runs 5,944 tests (5,941 pass, 3 skipped) and the coverage
   gate holds 95% on all four dimensions across 454 source files; zero LLM
   calls.
 

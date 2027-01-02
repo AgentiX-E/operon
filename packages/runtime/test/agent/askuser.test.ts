@@ -351,3 +351,16 @@ test('createAskEnvelope carries optional metadata without changing question iden
   assert.equal(answered.ok, true);
   assert.deepEqual(field(answered, 'values'), { region: 'us' });
 });
+
+test('validateAskEnvelope rejects malformed actor scopes before answerAsk reads them', () => {
+  const env = createAskEnvelope(baseInput());
+  for (const actorScope of [null, 'human', [7], ['']]) {
+    const malformed = { ...env, actorScope };
+    const check = validateAskEnvelope(malformed);
+    assert.equal(check.ok, false);
+    assert.equal(check.errors.some((e) => e.path === 'actorScope'), true);
+    const result = answerAsk(malformed, baseAnswer(), { actor: 'human:alice' });
+    assert.equal(result.ok, false);
+  }
+  assert.equal(validateAskEnvelope({ ...env, actorScope: [] }).ok, true);
+});

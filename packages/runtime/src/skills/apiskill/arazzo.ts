@@ -99,20 +99,25 @@ function outputsToArazzo(outputs: Record<string, unknown>): Record<string, strin
   return out;
 }
 
+const asRecord = (value: unknown): Record<string, unknown> => (isObject(value) ? value : {});
+
 /** Export a validated skill as an Arazzo 1.0.1 description. */
 export function toArazzo(skill: unknown, catalog: unknown): ArazzoDocument {
   validateSkill(skill, catalog);
   const skillDoc = skill as ArazzoSkill;
   const catalogDoc = catalog as ArazzoCatalog;
   const steps = skillDoc.steps.map((step) => {
+    const inputs = asRecord(step.inputs);
+    const pathInputs = asRecord(inputs.path);
+    const queryInputs = asRecord(inputs.query);
+    const body = asRecord(inputs.body);
     const parameters: Array<Record<string, unknown>> = [];
-    for (const [name, value] of Object.entries(step.inputs.path)) {
+    for (const [name, value] of Object.entries(pathInputs)) {
       parameters.push({ name, in: 'path', value: rewrite(value) });
     }
-    for (const [name, value] of Object.entries(step.inputs.query)) {
+    for (const [name, value] of Object.entries(queryInputs)) {
       parameters.push({ name, in: 'query', value: rewrite(value) });
     }
-    const body = step.inputs.body;
     const entry: Record<string, unknown> = { stepId: step.stepId, operationId: step.operationId };
     if (parameters.length > 0) entry.parameters = parameters;
     if (Object.keys(body).length > 0) {
@@ -126,7 +131,7 @@ export function toArazzo(skill: unknown, catalog: unknown): ArazzoDocument {
         : { contentType, payload: rewriteDeep(body) };
     }
     entry.successCriteria = step.successCriteria;
-    entry.outputs = outputsToArazzo(step.extract.outputs);
+    entry.outputs = outputsToArazzo(asRecord(asRecord(step.extract).outputs));
     entry.onSuccess = step.onSuccess;
     entry.onFailure = step.onFailure;
     return entry;

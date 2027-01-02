@@ -2521,3 +2521,26 @@ test('PLANNER reflection is bounded, records failed attempts and validates its c
     errorOf(API_SKILL_ERRORS.INPUT),
   );
 });
+
+test('toArazzo tolerates validated skills with omitted optional step fields', () => {
+  const skill = composeSkill({ catalog: CATALOG, task: 'create an order' });
+  const bare = JSON.parse(JSON.stringify(skill)) as Record<string, unknown>;
+  const bareSteps = bare.steps as Array<Record<string, unknown>>;
+  delete bareSteps[0]!.inputs;
+  delete bareSteps[0]!.extract;
+  const bareArazzo = toArazzo(bare, CATALOG);
+  const bareStep = bareArazzo.workflows[0]!.steps[0]!;
+  assert.deepEqual(bareStep.parameters ?? [], []);
+  assert.deepEqual(bareStep.outputs, {});
+  assert.equal((bareStep as unknown as Record<string, unknown>).requestBody, undefined);
+
+  const partial = JSON.parse(JSON.stringify(skill)) as Record<string, unknown>;
+  const partialSteps = partial.steps as Array<Record<string, unknown>>;
+  partialSteps[0]!.inputs = {};
+  delete partialSteps[0]!.extract;
+  const partialArazzo = toArazzo(partial, CATALOG);
+  const partialStep = partialArazzo.workflows[0]!.steps[0]!;
+  assert.deepEqual(partialStep.parameters ?? [], []);
+  assert.deepEqual(partialStep.outputs, {});
+  assert.equal((partialStep as unknown as Record<string, unknown>).requestBody, undefined);
+});
